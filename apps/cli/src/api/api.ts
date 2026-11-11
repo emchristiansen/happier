@@ -34,6 +34,8 @@ import {
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   createConnectedServiceCredentialApi,
   type ConnectedServiceAuthGroupApi,
+  type ConnectedServiceAuthGroupCreateApi,
+  type ConnectedServiceAuthGroupCreateRequest,
   type ConnectedServiceCredentialApi,
   type ConnectedServiceCredentialPlainResponse,
   type ConnectedServiceCredentialSealedResponse,
@@ -104,6 +106,7 @@ import { readSessionRuntimeActivityProjectionBoundary } from './session/runtimeA
 import { lazySchema } from '@happier-dev/protocol';
 
 export {
+  ConnectedServiceAuthGroupCreateError,
   ConnectedServiceAuthGroupGenerationConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   ConnectedServiceCredentialUnsupportedFormatError,
@@ -393,7 +396,9 @@ export class ApiClient {
 
   private readonly credential: Credentials;
   private readonly pushClient: PushNotificationClient;
-  private readonly connectedServiceCredentialApi: ConnectedServiceCredentialApi & ConnectedServiceAuthGroupApi;
+  private readonly connectedServiceCredentialApi: ConnectedServiceCredentialApi
+    & ConnectedServiceAuthGroupApi
+    & ConnectedServiceAuthGroupCreateApi;
   private readonly connectedServiceProfileListCache = new Map<ConnectedServiceId, ConnectedServiceProfileListCacheEntry>();
   private accountEncryptionModeCache: AccountEncryptionModeCacheEntry | null = null;
 
@@ -1028,6 +1033,14 @@ export class ApiClient {
     signal?: AbortSignal;
   }): Promise<ConnectedServiceAuthGroupV1 | null> {
     return await this.connectedServiceCredentialApi.getConnectedServiceAuthGroup(params);
+  }
+
+  async createConnectedServiceAuthGroup(params: {
+    serviceId: ConnectedServiceId;
+    request: ConnectedServiceAuthGroupCreateRequest;
+    signal?: AbortSignal;
+  }): Promise<ConnectedServiceAuthGroupV1> {
+    return await this.connectedServiceCredentialApi.createConnectedServiceAuthGroup(params);
   }
 
   async listConnectedServiceAuthGroups(params: {

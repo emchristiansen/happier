@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import { z } from 'zod';
 
 import {
@@ -6,6 +6,7 @@ import {
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER,
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
   appendConnectedServiceAuthGroupReaderCapabilities,
+  ConnectedServiceAuthGroupCreateRequestV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,
   ConnectedServiceAuthGroupListResponseV1Schema,
   ConnectedServiceAuthGroupResponseV1Schema,
@@ -14,6 +15,7 @@ import {
   StoredJsonContentEnvelopeSchema,
   assertConnectedServiceCredentialRecordBinding,
   readConnectedServiceCredentialRevisionBoundaryV1,
+  type ConnectedServiceAuthGroupErrorResponseV1,
   type ConnectedServiceAuthGroupV1,
   type ConnectedServiceCredentialRecordV1,
   type ConnectedServiceCredentialRevisionBoundaryV1,
@@ -24,7 +26,7 @@ import {
 import type { Credentials } from '@/persistence';
 import { logger } from '@/ui/logger';
 
-import { createHttpStatusError } from '../client/httpStatusError';
+import { createHttpStatusError, isPermanentRequestStatus } from '../client/httpStatusError';
 import { logServerEndpointFailure } from '../client/serverEndpointFailureLog';
 import { resolveServerHttpBaseUrl } from '../client/serverHttpBaseUrl';
 import { resolveConnectedServicesServerApiTimeoutMs } from './serverApiTimeout';
@@ -50,6 +52,33 @@ export function isConnectedServiceAuthGroupUnavailableError(error: unknown): boo
     && 'code' in error
     && error.code === connectedServiceAuthGroupUnavailableCode,
   );
+}
+
+export type ConnectedServiceAuthGroupCreateRequest = z.input<typeof ConnectedServiceAuthGroupCreateRequestV1Schema>;
+
+/**
+ * How a group-create POST ended without returning a validated group.
+ *
+ * - `already_exists`: the group id is taken, possibly by an earlier attempt whose result was lost.
+ * - `rejected`: the server understood and refused these exact bytes; nothing was created.
+ * - `unknown`: the request may or may not have been applied (no response, redirect, retryable
+ *   status, a post-commit read-back failure, or a success body that does not validate as the
+ *   requested service and group). It is never replayed here; read the group before
+ *   deciding to send it again.
+ */
+export type ConnectedServiceAuthGroupCreateFailure =
+  | Readonly<{ outcome: 'already_exists'; status: 409; code: 'connect_group_already_exists' }>
+  | Readonly<{ outcome: 'rejected'; status: number; code: ConnectedServiceAuthGroupErrorResponseV1['error'] | null }>
+  | Readonly<{ outcome: 'unknown'; status: number | null }>;
+
+export class ConnectedServiceAuthGroupCreateError extends Error {
+  readonly failure: ConnectedServiceAuthGroupCreateFailure;
+
+  constructor(failure: ConnectedServiceAuthGroupCreateFailure) {
+    super(`Connected service auth group create ${failure.outcome} (${failure.status ?? 'no response'})`);
+    this.name = 'ConnectedServiceAuthGroupCreateError';
+    this.failure = failure;
+  }
 }
 
 export class ConnectedServiceCredentialUnsupportedFormatError extends Error {
@@ -102,6 +131,14 @@ export type ConnectedServiceCredentialApi = Readonly<{
   }) => Promise<ConnectedServiceCredentialPlainResponse | null>;
 }>;
 
+export type ConnectedServiceAuthGroupCreateApi = Readonly<{
+  createConnectedServiceAuthGroup: (params: {
+    serviceId: ConnectedServiceId;
+    request: ConnectedServiceAuthGroupCreateRequest;
+    signal?: AbortSignal;
+  }) => Promise<ConnectedServiceAuthGroupV1>;
+}>;
+
 export type ConnectedServiceAuthGroupApi = Readonly<{
   listConnectedServiceAuthGroups: (params: {
     serviceId: ConnectedServiceId;
@@ -152,7 +189,7 @@ function createCausePreservingError(message: string, cause: unknown): Error {
 
 export function createConnectedServiceCredentialApi(
   credentials: Credentials,
-): ConnectedServiceCredentialApi & ConnectedServiceAuthGroupApi {
+): ConnectedServiceCredentialApi & ConnectedServiceAuthGroupApi & ConnectedServiceAuthGroupCreateApi {
   const token = credentials.token;
 
   return {
@@ -162,6 +199,7 @@ export function createConnectedServiceCredentialApi(
     }),
     getConnectedServiceCredentialSealed: async (params) => getConnectedServiceCredentialSealed({ token, ...params }),
     getConnectedServiceCredentialPlain: async (params) => getConnectedServiceCredentialPlain({ token, ...params }),
+    createConnectedServiceAuthGroup: async (params) => createConnectedServiceAuthGroup({ token, ...params }),
     listConnectedServiceAuthGroups: async (params) => listConnectedServiceAuthGroups({ token, ...params }),
     getConnectedServiceAuthGroup: async (params) => getConnectedServiceAuthGroup({ token, ...params }),
   };
@@ -330,6 +368,67 @@ export async function getConnectedServiceCredentialPlain(params: Readonly<{
     });
     throw new Error(`Failed to get connected service credential: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
+}
+
+export async function createConnectedServiceAuthGroup(params: Readonly<{
+  token: string;
+  serviceId: ConnectedServiceId;
+  request: ConnectedServiceAuthGroupCreateRequest;
+  signal?: AbortSignal;
+}>): Promise<ConnectedServiceAuthGroupV1> {
+  const body = ConnectedServiceAuthGroupCreateRequestV1Schema.parse(params.request);
+  const serverUrl = resolveServerHttpBaseUrl();
+  const serviceId = encodeURIComponent(params.serviceId);
+  const operation = 'Failed to create connected service auth group';
+
+  let response: AxiosResponse<unknown>;
+  try {
+    response = await axios.post(
+      appendConnectedServiceAuthGroupReaderCapabilities(`${serverUrl}/v3/connect/${serviceId}/groups`),
+      body,
+      {
+        headers: {
+          ...authHeaders(params.token),
+          [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
+        },
+        timeout: resolveConnectedServicesServerApiTimeoutMs(),
+        signal: params.signal,
+        // Following a 307/308 would resend this POST, with the credential, to another location.
+        maxRedirects: 0,
+        validateStatus: () => true,
+      },
+    );
+  } catch (error: unknown) {
+    logServerEndpointFailure({ logger, operation, error });
+    throw new ConnectedServiceAuthGroupCreateError({ outcome: 'unknown', status: null });
+  }
+
+  if (response.status === 200) {
+    const parsed = ConnectedServiceAuthGroupResponseV1Schema.safeParse(response.data);
+    if (
+      parsed.success
+      && parsed.data.group.serviceId === params.serviceId
+      && parsed.data.group.groupId === body.groupId
+    ) {
+      return parsed.data.group;
+    }
+  }
+  const errorBody = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(response.data);
+  const code = errorBody.success ? errorBody.data.error : null;
+  logServerEndpointFailure({
+    logger,
+    operation,
+    error: createHttpStatusError(response.status, `${operation} (${response.status})`, code ?? undefined),
+  });
+  if (response.status === 409 && code === 'connect_group_already_exists') {
+    throw new ConnectedServiceAuthGroupCreateError({ outcome: 'already_exists', status: 409, code });
+  }
+  // The server sends 404 connect_group_not_found after committing the group, when it cannot read it back.
+  const committedButUnreadable = response.status === 404 && code === 'connect_group_not_found';
+  if (isPermanentRequestStatus(response.status) && !committedButUnreadable) {
+    throw new ConnectedServiceAuthGroupCreateError({ outcome: 'rejected', status: response.status, code });
+  }
+  throw new ConnectedServiceAuthGroupCreateError({ outcome: 'unknown', status: response.status });
 }
 
 export async function listConnectedServiceAuthGroups(params: Readonly<{
