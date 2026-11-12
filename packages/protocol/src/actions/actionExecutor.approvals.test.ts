@@ -534,6 +534,42 @@ describe('createActionExecutor (approvals)', () => {
     }));
   });
 
+  it('refuses an approval-required pending-input read without creating an approval request', async () => {
+    const approvalsCreate = vi.fn(async () => ({ artifactId: 'a1' }));
+    const sessionPendingInputList = vi.fn(async () => ({ sessionId: 's1', rows: [] }));
+    const executor = createExecutor({
+      approvalsCreate,
+      sessionPendingInputList,
+      isActionApprovalRequired: (actionId) => actionId === 'session.pendingInput.list',
+    });
+
+    await expect(executor.execute('session.pendingInput.list', { sessionId: 's1' }, { surface: 'cli' })).resolves.toEqual({
+      ok: false,
+      errorCode: 'approval_required_refused',
+      error: 'approval_required_refused:session.pendingInput.list',
+    });
+    expect(approvalsCreate).not.toHaveBeenCalled();
+    expect(sessionPendingInputList).not.toHaveBeenCalled();
+
+    await expect(executor.execute('approval.request.create' as any, {
+      actionId: 'session.pendingInput.list',
+      actionArgs: { sessionId: 's1' },
+      summary: 'List pending inputs',
+      createdBy: { surface: 'system' },
+    })).resolves.toEqual({
+      ok: false,
+      errorCode: 'approval_required_refused',
+      error: 'approval_required_refused:session.pendingInput.list',
+    });
+    expect(approvalsCreate).not.toHaveBeenCalled();
+
+    // Without an approval policy the read runs normally.
+    const ungated = createExecutor({ approvalsCreate, sessionPendingInputList });
+    await expect(ungated.execute('session.pendingInput.list', { sessionId: 's1' }, { surface: 'cli' }))
+      .resolves.toEqual({ ok: true, result: { sessionId: 's1', rows: [] } });
+    expect(approvalsCreate).not.toHaveBeenCalled();
+  });
+
   it('allows approval.request.create for any action (except approval actions)', async () => {
     const approvalsCreate = vi.fn(async () => ({ artifactId: 'a1' }));
 

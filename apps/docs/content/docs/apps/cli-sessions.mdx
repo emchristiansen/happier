@@ -209,7 +209,7 @@ Current development source can list a session's queued inputs without delivering
 happier session pending list <session-id-or-prefix> --json
 ```
 
-Each row has its `localId`, timestamps, delivery state and any blocked reason, role, requested action, and decrypted body. If your key cannot open a body, the row reports it as `undecryptable` and still appears. The command only reads the queue. It never claims, delivers, marks, discards, or steers a row. It is not available in released CLI versions.
+Each row has its `localId`, timestamps, delivery state and any blocked reason, role, requested action, and decrypted body. If your key cannot open a body, the row reports it as `undecryptable` and still appears. The command only reads the queue. It never claims, delivers, marks, discards, or steers a row. If your action settings require approval for `session.pendingInput.list`, the command refuses with `approval_required_refused` and sends no request, rather than creating an approval request. It is not available in released CLI versions.
 
 ## Session control
 

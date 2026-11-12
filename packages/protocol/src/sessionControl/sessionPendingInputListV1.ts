@@ -35,8 +35,15 @@ export const SessionPendingInputListedRowV1Schema = lazySchema(() => SessionPend
   .extend({
     createdAt: z.number().int().nullable(),
     updatedAt: z.number().int().nullable(),
-    /** The server's canonical typed delivery status, as the shared pending-status parser reads it. */
-    deliveryStatus: z.custom<PendingDeliveryStatusV1>((value) => parsePendingDeliveryStatusV1(value) !== null),
+    /** The server's typed delivery status, returned as the shared pending-status parser's canonical value. */
+    deliveryStatus: z.unknown().transform((value, ctx): PendingDeliveryStatusV1 => {
+      const status = parsePendingDeliveryStatusV1(value);
+      if (status === null) {
+        ctx.addIssue({ code: 'custom', message: 'Unreadable pending delivery status' });
+        return z.NEVER;
+      }
+      return status;
+    }),
     messageRole: SessionMessageRoleSchema.nullable(),
     requestedAction: PendingRequestedActionV1Schema.nullable(),
     requestedActionMalformed: z.boolean(),

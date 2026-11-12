@@ -242,6 +242,12 @@ export const ActionSpecSchema = lazySchema(() => z.object({
   toolExposure: ActionToolExposureSchema.optional(),
   contextualDefaults: ActionContextualDefaultsSchema.optional(),
   approval: ActionApprovalSchema,
+  /**
+   * `refuse`: this action can never run through an approval request. When an approval policy
+   * requires approval for it, the executor refuses the call instead of creating a request, and
+   * `approval.request.create` refuses it as a target. Default: approval requests are allowed.
+   */
+  approvalGating: z.enum(['request', 'refuse']).optional(),
   surfaces: ActionSurfaceSchema,
   inputSchema: ZodSchemaLike,
   inputHints: ActionInputHintsSchema.optional(),
@@ -2754,6 +2760,8 @@ export const ACTION_SPECS: readonly ActionSpec[] = Object.freeze([
     description: 'Read one session\'s pending-input queue with each row\'s delivery state, requested action and decrypted body. Read-only: it never claims, materializes, marks, discards or steers a row.',
     safety: 'safe',
     approval: APPROVAL_RESULT_REQUIRED,
+    // An approval request is itself a server write; a policy requiring approval refuses this read instead.
+    approvalGating: 'refuse',
     placements: [],
     surfaces: {
       ui_button: false,

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 
 import { normalizeSessionMetadataForRead, stringifySerializedJsonValue } from '@happier-dev/protocol';
 import { requireEncryptionCredentials, type Credentials } from '@/persistence';
-import { decodeBase64, decrypt, encodeBase64, encrypt, encryptWithDerivedNonce } from '@/api/encryption';
+import { decodeBase64, decrypt, encodeBase64, encrypt, encryptWithDerivedNonce, tryDecrypt, type DecryptResult } from '@/api/encryption';
 import { openSessionDataEncryptionKey } from '@/api/client/openSessionDataEncryptionKey';
 import { tryParseJsonRecord } from '@/utils/tryParseJsonRecord';
 
@@ -174,6 +174,19 @@ function deriveIdempotentSessionPayloadNonce(params: Readonly<{
   const digest = createHmac('sha256', params.ctx.encryptionKey).update(input).digest();
   const nonceLength = params.ctx.encryptionVariant === 'legacy' ? 24 : 12;
   return new Uint8Array(digest.subarray(0, nonceLength));
+}
+
+/** Like `decryptSessionPayload`, but says whether the key opened the payload, so JSON null stays a value. */
+export function tryDecryptSessionPayload(params: Readonly<{
+  ctx: SessionEncryptionContext;
+  ciphertextBase64: string;
+}>): DecryptResult {
+  requireEncryptedSessionContext(params.ctx);
+  return tryDecrypt(
+    params.ctx.encryptionKey,
+    params.ctx.encryptionVariant,
+    decodeBase64(params.ciphertextBase64, 'base64'),
+  );
 }
 
 export function decryptSessionPayload(params: Readonly<{

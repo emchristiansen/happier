@@ -97,15 +97,22 @@ export function encryptLegacy(data: any, secret: Uint8Array): Uint8Array {
  * @returns The decrypted data
  */
 export function decryptLegacy(data: Uint8Array, secret: Uint8Array): any | null {
+  const result = tryDecryptLegacy(data, secret);
+  return result.ok ? result.value : null;
+}
+
+/**
+ * Whether the key opened the payload, kept apart from its value: an authentic payload may itself be
+ * JSON null, which the null-returning decryptors cannot distinguish from failure.
+ */
+export type DecryptResult = Readonly<{ ok: true; value: unknown }> | Readonly<{ ok: false }>;
+
+function tryDecryptLegacy(data: Uint8Array, secret: Uint8Array): DecryptResult {
   const nonce = data.slice(0, tweetnacl.secretbox.nonceLength);
   const encrypted = data.slice(tweetnacl.secretbox.nonceLength);
   const decrypted = tweetnacl.secretbox.open(encrypted, nonce, secret);
-  if (!decrypted) {
-    // Decryption failed - returning null is sufficient for error handling
-    // Callers should handle the null case appropriately
-    return null;
-  }
-  return parseSerializedJsonValue(new TextDecoder().decode(decrypted));
+  if (!decrypted) return { ok: false };
+  return { ok: true, value: parseSerializedJsonValue(new TextDecoder().decode(decrypted)) };
 }
 
 /**
@@ -149,14 +156,19 @@ export function encryptWithDataKey(data: any, dataKey: Uint8Array): Uint8Array {
  * @returns The decrypted data or null if decryption fails
  */
 export function decryptWithDataKey(bundle: Uint8Array, dataKey: Uint8Array): any | null {
+  const result = tryDecryptWithDataKey(bundle, dataKey);
+  return result.ok ? result.value : null;
+}
+
+function tryDecryptWithDataKey(bundle: Uint8Array, dataKey: Uint8Array): DecryptResult {
   if (bundle.length < 1) {
-    return null;
+    return { ok: false };
   }
   if (bundle[0] !== 0) { // Only verision 0
-    return null;
+    return { ok: false };
   }
   if (bundle.length < 12 + 16 + 1) { // Minimum: version nonce + auth tag
-    return null;
+    return { ok: false };
   }
 
 
@@ -173,10 +185,10 @@ export function decryptWithDataKey(bundle: Uint8Array, dataKey: Uint8Array): any
       decipher.final()
     ]);
 
-    return parseSerializedJsonValue(new TextDecoder().decode(decrypted));
+    return { ok: true, value: parseSerializedJsonValue(new TextDecoder().decode(decrypted)) };
   } catch (error) {
     // Decryption failed
-    return null;
+    return { ok: false };
   }
 }
 
@@ -208,11 +220,12 @@ export function encryptWithDerivedNonce(
 }
 
 export function decrypt(key: Uint8Array, variant: 'legacy' | 'dataKey', data: Uint8Array): any | null {
-  if (variant === 'legacy') {
-    return decryptLegacy(data, key);
-  } else {
-    return decryptWithDataKey(data, key);
-  }
+  const result = tryDecrypt(key, variant, data);
+  return result.ok ? result.value : null;
+}
+
+export function tryDecrypt(key: Uint8Array, variant: 'legacy' | 'dataKey', data: Uint8Array): DecryptResult {
+  return variant === 'legacy' ? tryDecryptLegacy(data, key) : tryDecryptWithDataKey(data, key);
 }
 
 /**

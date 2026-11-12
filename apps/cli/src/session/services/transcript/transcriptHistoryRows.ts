@@ -1,4 +1,4 @@
-import { decryptSessionPayload, type SessionEncryptionContext } from '@/session/transport/encryption/sessionEncryptionContext';
+import { tryDecryptSessionPayload, type SessionEncryptionContext } from '@/session/transport/encryption/sessionEncryptionContext';
 import { SessionMessageContentSchema } from '@/api/types';
 
 export type CompactHistoryRow = Readonly<{
@@ -99,14 +99,14 @@ export function decodeStoredSessionMessageContent(params: Readonly<{
   const parsed = SessionMessageContentSchema.safeParse(params.content);
   if (!parsed.success) return { ok: false, reason: 'invalid_content' };
   if (parsed.data.t === 'plain') return { ok: true, encoding: 'plain', value: parsed.data.v };
-  let value: unknown;
   try {
-    value = decryptSessionPayload({ ctx: params.ctx, ciphertextBase64: parsed.data.c });
+    const decrypted = tryDecryptSessionPayload({ ctx: params.ctx, ciphertextBase64: parsed.data.c });
+    return decrypted.ok
+      ? { ok: true, encoding: 'encrypted', value: decrypted.value }
+      : { ok: false, reason: 'decrypt_failed' };
   } catch {
     return { ok: false, reason: 'decrypt_failed' };
   }
-  // The decryptor answers null when the key does not open the ciphertext.
-  return value === null ? { ok: false, reason: 'decrypt_failed' } : { ok: true, encoding: 'encrypted', value };
 }
 
 export function tryResolveDecryptedTranscriptPayload(params: Readonly<{

@@ -24,7 +24,7 @@ function dataKeyCredentials() {
 }
 
 describe('happier session pending list (integration)', () => {
-  const envKeys = ['HAPPIER_SERVER_URL', 'HAPPIER_WEBAPP_URL', 'HAPPIER_HOME_DIR'] as const;
+  const envKeys = ['HAPPIER_SERVER_URL', 'HAPPIER_WEBAPP_URL', 'HAPPIER_HOME_DIR', 'HAPPIER_ACTIONS_SETTINGS_V1'] as const;
   let envScope = createEnvKeyScope(envKeys);
   let server: Server | null = null;
   let happyHomeDir = '';
@@ -108,6 +108,19 @@ describe('happier session pending list (integration)', () => {
         position: 3,
         createdAt: 1_700_000_003_000,
         updatedAt: 1_700_000_003_000,
+        discardedAt: null,
+        discardedReason: null,
+        authorAccountId: 'acct-1',
+      },
+      {
+        localId: 'pending-local-0004',
+        messageRole: 'user',
+        content: { t: 'encrypted', c: encrypt(null) },
+        status: 'queued',
+        deliveryStatus: { status: 'queued' },
+        position: 4,
+        createdAt: 1_700_000_004_000,
+        updatedAt: 1_700_000_004_000,
         discardedAt: null,
         discardedReason: null,
         authorAccountId: 'acct-1',
@@ -239,11 +252,57 @@ describe('happier session pending list (integration)', () => {
           requestedActionMalformed: false,
           body: { status: 'undecryptable', reason: 'decrypt_failed' },
         },
+        {
+          localId: 'pending-local-0004',
+          position: 4,
+          createdAt: 1_700_000_004_000,
+          updatedAt: 1_700_000_004_000,
+          status: 'queued',
+          deliveryState: null,
+          deliveryBlockedReason: null,
+          deliveryStatus: { status: 'queued' },
+          messageRole: 'user',
+          requestedAction: null,
+          requestedActionMalformed: false,
+          body: { status: 'decoded', encoding: 'encrypted', value: null },
+        },
       ]);
 
       // Read-only: the pending list was read, and nothing was claimed, materialized, marked or written.
       expect(requests.some((request) => request.path === `/v2/sessions/${SESSION_ID}/pending`)).toBe(true);
       expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
+    } finally {
+      output.restore();
+    }
+  });
+
+  it('refuses an approval-required read with no POST or other write request', async () => {
+    process.env.HAPPIER_ACTIONS_SETTINGS_V1 = JSON.stringify({
+      v: 1,
+      actions: {
+        'session.pendingInput.list': {
+          enabled: true,
+          disabledSurfaces: [],
+          disabledPlacements: [],
+          approvalRequiredSurfaces: ['cli'],
+        },
+      },
+    });
+    const { handleSessionCommand } = await import('./index');
+    const output = captureConsoleJsonOutput();
+
+    try {
+      await handleSessionCommand(['pending', 'list', SESSION_ID, '--json'], {
+        readCredentialsFn: async () => dataKeyCredentials(),
+      });
+
+      expect(output.json()).toEqual(expect.objectContaining({
+        ok: false,
+        kind: 'session_pending_list',
+        error: expect.objectContaining({ code: 'approval_required_refused' }),
+      }));
+      expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
+      expect(requests.some((request) => request.path.endsWith('/pending'))).toBe(false);
     } finally {
       output.restore();
     }

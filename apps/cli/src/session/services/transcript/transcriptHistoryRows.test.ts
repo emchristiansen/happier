@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractCompactRow, extractRawRow } from './transcriptHistoryRows';
+import { encryptSessionPayload } from '@/session/transport/encryption/sessionEncryptionContext';
+
+import { decodeStoredSessionMessageContent, extractCompactRow, extractRawRow, tryResolveDecryptedTranscriptPayload } from './transcriptHistoryRows';
 
 const localCommandArtifactRows = [
   {
@@ -280,5 +282,28 @@ describe('extractRawRow', () => {
     });
 
     expect(row).toBeNull();
+  });
+});
+
+describe('decodeStoredSessionMessageContent', () => {
+  it.each(['legacy', 'dataKey'] as const)('decodes an authentic encrypted JSON null with a %s key and refuses a wrong key', (encryptionVariant) => {
+    const ctx = { encryptionKey: new Uint8Array(32).fill(7), encryptionVariant };
+    const wrongKey = { encryptionKey: new Uint8Array(32).fill(9), encryptionVariant };
+    const nullContent = { t: 'encrypted', c: encryptSessionPayload({ ctx, payload: null }) };
+    const objectContent = { t: 'encrypted', c: encryptSessionPayload({ ctx, payload: { text: 'kept' } }) };
+
+    expect(decodeStoredSessionMessageContent({ content: nullContent, ctx }))
+      .toEqual({ ok: true, encoding: 'encrypted', value: null });
+    expect(decodeStoredSessionMessageContent({ content: objectContent, ctx }))
+      .toEqual({ ok: true, encoding: 'encrypted', value: { text: 'kept' } });
+    expect(decodeStoredSessionMessageContent({ content: nullContent, ctx: wrongKey }))
+      .toEqual({ ok: false, reason: 'decrypt_failed' });
+    expect(decodeStoredSessionMessageContent({ content: { t: 'encrypted', c: 'AAAA' }, ctx }))
+      .toEqual({ ok: false, reason: 'decrypt_failed' });
+    expect(decodeStoredSessionMessageContent({ content: { t: 'nope' }, ctx }))
+      .toEqual({ ok: false, reason: 'invalid_content' });
+    // The transcript helper keeps its value-or-null interface.
+    expect(tryResolveDecryptedTranscriptPayload({ content: objectContent, ctx })).toEqual({ text: 'kept' });
+    expect(tryResolveDecryptedTranscriptPayload({ content: nullContent, ctx: wrongKey })).toBeNull();
   });
 });

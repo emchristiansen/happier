@@ -1311,6 +1311,12 @@ export function createActionExecutor(deps: ActionExecutorDeps): Readonly<{
       isActionEnabled: (id) => policyAllowsAction(id, ctx),
     });
   const isActionEnabled = (spec: ActionSpec, ctx: ActionExecutorContext) => resolveAvailability(spec, ctx).available;
+  const approvalGatingRefused = (refusedActionId: ActionId): ActionExecuteResult => ({
+    ok: false,
+    errorCode: 'approval_required_refused',
+    error: `approval_required_refused:${refusedActionId}`,
+  });
+
   const actionDisabled = (availability: ActionSurfaceAvailability): ActionExecuteResult => ({
     ok: false,
     errorCode: 'action_disabled',
@@ -1463,6 +1469,9 @@ export function createActionExecutor(deps: ActionExecutorDeps): Readonly<{
     });
 
     try {
+      if (approvalRouting?.required && !isApprovalAction && spec.approvalGating === 'refuse') {
+        return approvalGatingRefused(actionId);
+      }
       if (approvalRouting?.required && !isApprovalAction) {
         if (!deps.approvalsCreate) {
           return { ok: false, errorCode: 'approvals_not_supported', error: 'approvals_not_supported' };
@@ -3083,6 +3092,9 @@ export function createActionExecutor(deps: ActionExecutorDeps): Readonly<{
         const targetActionId = (parsed.data as any).actionId as ActionId;
         if (isApprovalActionId(targetActionId)) {
           return { ok: false, errorCode: 'invalid_parameters', error: 'invalid_parameters' };
+        }
+        if (getActionSpec(targetActionId).approvalGating === 'refuse') {
+          return approvalGatingRefused(targetActionId);
         }
 
         // Approvals eligibility is policy-driven (settings/surface), not safety-driven.
