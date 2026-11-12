@@ -201,6 +201,16 @@ This returns semantic transcript items, including tool calls and results. Add
 `"includeRaw":true` when you also need their underlying records. Follow the returned
 pagination cursor to read more items. Compact history remains a text-focused view.
 
+## Pending inputs (development)
+
+Current development source can list a session's queued inputs without delivering or changing any of them:
+
+```bash
+happier session pending list <session-id-or-prefix> --json
+```
+
+Each row has its `localId`, timestamps, delivery state and any blocked reason, role, requested action, and decrypted body. If your key cannot open a body, the row reports it as `undecryptable` and still appears. The command only reads the queue. It never claims, delivers, marks, discards, or steers a row. It is not available in released CLI versions.
+
 ## Session control
 
 Stop a session:

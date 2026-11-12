@@ -518,6 +518,8 @@ The public shape may contain bounded row/attempt correlation, phase, outcome, re
 
 Viewers may inspect derived state. Editors may enqueue, edit/reorder/discard/restore safe pending rows, cancel before write, and request ordinary dispatch/steer/interrupt actions. Provider cancellation, hide/mark-handled, ambiguity resolution, and duplicate-risk resend are owner-only and remain distinct operations.
 
+Inspection from the CLI (development) is the read-only `session.pendingInput.list` action, run as `happier session pending list`. It uses the caller's own credentials and session key against `GET /v2/sessions/:sessionId/pending`, which requires pending-view access. It reports each queued row's persisted and typed delivery state, role, requested action, timestamps and body. It decrypts the body through the CLI's shared stored-content decoder (`decodeStoredSessionMessageContent`) and marks a body it cannot read as undecryptable. It issues no other request to the queue, so it never claims, materializes, marks, discards or steers a row. Session agents and MCP cannot call it by default.
+
 Human ownership never substitutes for authenticated current-runtime authority, the scoped claim idempotency key, expected-revision CAS, or exact provider evidence. UI removal is not provider cancellation and cannot delete replay fences.
 
 ## Physical compatibility fence

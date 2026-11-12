@@ -4,6 +4,7 @@ import { argvBeforeOptionTerminator, hasFlag } from '@/cli/commands/shared/argvF
 
 import { cmdSessionList } from './list';
 import { cmdSessionHistory } from './history';
+import { cmdSessionPendingList, SESSION_PENDING_LIST_USAGE } from './pending';
 import { cmdSessionStatus } from './status';
 import { cmdSessionCreate } from './create';
 import { SESSION_CREATE_USAGE } from './create/parseSessionCreateSpawnOptions';
@@ -55,6 +56,11 @@ function inferSessionKind(argv: readonly string[]): string {
   if (sub === 'archive') return 'session_archive';
   if (sub === 'unarchive') return 'session_unarchive';
   if (sub === 'history') return 'session_history';
+  if (sub === 'pending') {
+    const pendingSub = String(argv[1] ?? '').trim();
+    if (pendingSub === 'list') return 'session_pending_list';
+    return 'session_pending_unknown';
+  }
   if (sub === 'actions') {
     const actionSub = String(argv[1] ?? '').trim();
     if (actionSub === 'list') return 'session_actions_list';
@@ -91,6 +97,7 @@ const SESSION_HELP_BY_COMMAND = {
   wait: 'happier session wait <session-id-or-prefix-or-tag> [--timeout <seconds>] [--json]',
   stop: 'happier session stop <session-id-or-prefix-or-tag> [--json]',
   history: 'happier session history <session-id-or-prefix-or-tag> [--limit N] [--format compact|raw] [--include-meta] [--include-structured-payload] [--json]',
+  'pending list': SESSION_PENDING_LIST_USAGE,
   'set-title': 'happier session set-title <session-id-or-prefix-or-tag> <title> [--json]',
   folders: SESSION_FOLDERS_USAGE,
   'set-folder': SESSION_SET_FOLDER_USAGE,
@@ -123,6 +130,7 @@ const SESSION_HELP_GROUPS: Readonly<Record<string, readonly (keyof typeof SESSIO
   delegate: ['delegate start'],
   'voice-agent': ['voice-agent start'],
   actions: ['actions list', 'actions describe', 'actions execute'],
+  pending: ['pending list'],
   run: [
     'run start',
     'run list',
@@ -246,6 +254,14 @@ export async function handleSessionCommand(
       case 'history':
         await cmdSessionHistory(argv, { readCredentialsFn });
         return;
+      case 'pending': {
+        const pendingSub = String(argv[1] ?? '').trim();
+        if (pendingSub === 'list') {
+          await cmdSessionPendingList(argv, { readCredentialsFn });
+          return;
+        }
+        throw new Error(pendingSub ? `Unknown session pending subcommand: ${pendingSub}` : `Usage: ${SESSION_PENDING_LIST_USAGE}`);
+      }
       case 'run': {
         const runSub = String(argv[1] ?? '').trim();
         if (!runSub) throw new Error('Usage: happier session run <subcommand> ...');

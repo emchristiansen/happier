@@ -1896,6 +1896,17 @@ export {
 } from './sessionControl/sessionPendingInputMarkHandledV1.js';
 
 export {
+  SessionPendingInputBodyV1Schema,
+  SessionPendingInputListedRowV1Schema,
+  SessionPendingInputListRequestV1Schema,
+  SessionPendingInputListResultV1Schema,
+  type SessionPendingInputBodyV1,
+  type SessionPendingInputListedRowV1,
+  type SessionPendingInputListRequestV1,
+  type SessionPendingInputListResultV1,
+} from './sessionControl/sessionPendingInputListV1.js';
+
+export {
   DefaultSessionFoldersV1,
   MoveSessionFolderAssignmentsRequestSchema,
   MoveSessionFolderAssignmentsResponseSchema,

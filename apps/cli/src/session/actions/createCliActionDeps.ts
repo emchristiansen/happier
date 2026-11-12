@@ -61,6 +61,7 @@ import { getSessionStatus } from '@/session/services/getSessionStatus';
 import { getSessionTranscript } from '@/session/services/getSessionTranscript';
 import { listSessions } from '@/session/services/listSessions';
 import { markSessionPendingInputHandled } from '@/session/services/markSessionPendingInputHandled';
+import { listSessionPendingInput } from '@/session/services/listSessionPendingInput';
 import { requestSessionStop } from '@/session/services/requestSessionStop';
 import {
   requestInactiveSessionResume,
@@ -1868,6 +1869,14 @@ export function createCliActionDeps(params: Readonly<{
           ...(expectedBlockedReason ? { expectedBlockedReason } : {}),
         },
       });
+    },
+
+    sessionPendingInputList: async ({ sessionId }) => {
+      // Read-only, with this CLI's own credentials and session key; never through the session runner.
+      if (!params.credentials) {
+        return { ok: false, errorCode: 'not_authenticated', error: 'not_authenticated' };
+      }
+      return await listSessionPendingInput({ credentials: params.credentials, idOrPrefix: sessionId });
     },
 
     sessionVendorPluginCatalogList: async ({ sessionId, cwd }) => {

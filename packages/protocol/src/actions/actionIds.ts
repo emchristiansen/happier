@@ -43,6 +43,7 @@ export const ACTION_IDS = [
   'session.terminalComposer.clear',
   'session.pendingInput.interruptAndRun',
   'session.pendingInput.markHandled',
+  'session.pendingInput.list',
   'session.usageLimit.waitResume.enable',
   'session.usageLimit.waitResume.cancel',
   'session.usageLimit.checkNow',

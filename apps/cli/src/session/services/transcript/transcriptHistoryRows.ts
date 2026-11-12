@@ -84,18 +84,37 @@ export function isHistoryArtifactDecryptedRow(value: unknown): boolean {
   return isClaudeLocalCommandArtifactText(text);
 }
 
+export type DecodedStoredSessionMessageContent =
+  | Readonly<{ ok: true; encoding: 'encrypted' | 'plain'; value: unknown }>
+  | Readonly<{ ok: false; reason: 'invalid_content' | 'decrypt_failed' }>;
+
+/**
+ * Reads a stored `{ t: 'encrypted', c }` or `{ t: 'plain', v }` session message envelope with the
+ * session's key, saying why when it cannot.
+ */
+export function decodeStoredSessionMessageContent(params: Readonly<{
+  content: unknown;
+  ctx: SessionEncryptionContext;
+}>): DecodedStoredSessionMessageContent {
+  const parsed = SessionMessageContentSchema.safeParse(params.content);
+  if (!parsed.success) return { ok: false, reason: 'invalid_content' };
+  if (parsed.data.t === 'plain') return { ok: true, encoding: 'plain', value: parsed.data.v };
+  let value: unknown;
+  try {
+    value = decryptSessionPayload({ ctx: params.ctx, ciphertextBase64: parsed.data.c });
+  } catch {
+    return { ok: false, reason: 'decrypt_failed' };
+  }
+  // The decryptor answers null when the key does not open the ciphertext.
+  return value === null ? { ok: false, reason: 'decrypt_failed' } : { ok: true, encoding: 'encrypted', value };
+}
+
 export function tryResolveDecryptedTranscriptPayload(params: Readonly<{
   content: unknown;
   ctx: SessionEncryptionContext;
 }>): unknown | null {
-  const parsed = SessionMessageContentSchema.safeParse(params.content);
-  if (!parsed.success) return null;
-  if (parsed.data.t === 'plain') return parsed.data.v;
-  try {
-    return decryptSessionPayload({ ctx: params.ctx, ciphertextBase64: parsed.data.c });
-  } catch {
-    return null;
-  }
+  const decoded = decodeStoredSessionMessageContent(params);
+  return decoded.ok ? decoded.value : null;
 }
 
 function extractOutputText(body: unknown): string {

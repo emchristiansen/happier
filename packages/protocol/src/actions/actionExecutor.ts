@@ -32,6 +32,7 @@ import type {
   SessionPendingInputMarkHandledExpectedDeliveryStateV1,
   SessionPendingInputMarkHandledRequestV1,
 } from '../sessionControl/sessionPendingInputMarkHandledV1.js';
+import type { SessionPendingInputListRequestV1 } from '../sessionControl/sessionPendingInputListV1.js';
 import {
   SessionHandoffWorkspaceTransferSchema,
   type SessionHandoffWorkspaceTransfer,
@@ -329,6 +330,8 @@ export type ActionExecutorDeps = Readonly<{
     expectedBlockedReason?: PendingDeliveryBlockedReason;
     serverId?: string | null;
   }>) => Promise<unknown>;
+  /** Read-only: lists one session's pending rows; never claims, materializes, marks or steers one. */
+  sessionPendingInputList?: (args: Readonly<{ sessionId: string; serverId?: string | null }>) => Promise<unknown>;
   sessionVendorPluginCatalogList?: (args: Readonly<{ sessionId: string; cwd?: string; serverId?: string | null }>) => Promise<unknown>;
   sessionSkillCatalogList?: (args: Readonly<{ sessionId: string; cwd?: string; serverId?: string | null }>) => Promise<unknown>;
   sessionUsageLimitWaitResumeEnable?: (args: Readonly<{
@@ -2537,6 +2540,19 @@ export function createActionExecutor(deps: ActionExecutorDeps): Readonly<{
             localId: request.localId,
             expectedDeliveryState: request.expectedDeliveryState,
             ...(request.expectedBlockedReason ? { expectedBlockedReason: request.expectedBlockedReason } : {}),
+            ...(serverId ? { serverId } : {}),
+          });
+          return { ok: true, result: res };
+        }
+
+        if (actionId === 'session.pendingInput.list') {
+          if (!deps.sessionPendingInputList) {
+            return { ok: false, errorCode: 'unsupported_action', error: 'unsupported_action:session.pendingInput.list' };
+          }
+          const request = parsed.data as SessionPendingInputListRequestV1;
+          const serverId = resolveServerIdForSession(deps, ctx, request.sessionId);
+          const res = await deps.sessionPendingInputList({
+            sessionId: request.sessionId,
             ...(serverId ? { serverId } : {}),
           });
           return { ok: true, result: res };

@@ -628,6 +628,41 @@ export async function readPendingQueueV2RowSnapshotsFromServer(params: {
     token: string;
     sessionId: string;
 }): Promise<PendingQueueV2RowSnapshot[]> {
+    const rows = await readPendingQueueV2ListedRowsFromServer(params);
+    return rows.map(({ localId, status, deliveryState, deliveryBlockedReason, position }) => ({
+        localId,
+        status,
+        deliveryState,
+        deliveryBlockedReason,
+        position,
+    }));
+}
+
+/** One pending row as the server's pending list reported it, including its stored body. */
+export type PendingQueueV2ListedRow = PendingQueueV2RowSnapshot & Readonly<{
+    createdAt: number | null;
+    updatedAt: number | null;
+    deliveryStatus: PendingDeliveryStatusV1;
+    messageRole: SessionMessageRole | null;
+    requestedAction: PendingRequestedActionV1 | null;
+    requestedActionMalformed: boolean;
+    /** The stored session message envelope, exactly as the server returned it. */
+    content: unknown;
+}>;
+
+function readOptionalSafeInteger(value: unknown): number | null {
+    return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * Reads every row of the server's pending list together with its stored body and metadata. Each row
+ * passes the snapshot row parser, so this read fails closed exactly where the snapshot reader does.
+ * It only reads: no row is claimed, materialized, marked or discarded.
+ */
+export async function readPendingQueueV2ListedRowsFromServer(params: {
+    token: string;
+    sessionId: string;
+}): Promise<PendingQueueV2ListedRow[]> {
     const data = await fetchPendingQueueV2List(params);
     const record = data && typeof data === 'object' && !Array.isArray(data)
         ? data as Record<string, unknown>
@@ -638,7 +673,22 @@ export async function readPendingQueueV2RowSnapshotsFromServer(params: {
         const snapshot = parsePendingQueueV2RowSnapshot(row);
         if (seenLocalIds.has(snapshot.localId)) throw invalidPendingRowSnapshot();
         seenLocalIds.add(snapshot.localId);
-        return snapshot;
+        const rowRecord = row as Record<string, unknown>;
+        const deliveryStatus = readPendingRowDeliveryStatus(rowRecord);
+        if (deliveryStatus === null) throw invalidPendingRowSnapshot();
+        const messageRole = SessionMessageRoleSchema.safeParse(rowRecord.messageRole);
+        const requestedAction = PendingRequestedActionV1Schema.safeParse(rowRecord.requestedAction);
+        return {
+            ...snapshot,
+            createdAt: readOptionalSafeInteger(rowRecord.createdAt),
+            updatedAt: readOptionalSafeInteger(rowRecord.updatedAt),
+            deliveryStatus,
+            messageRole: messageRole.success ? messageRole.data : null,
+            requestedAction: requestedAction.success ? requestedAction.data : null,
+            requestedActionMalformed: rowRecord.requestedActionMalformed === true
+                || (rowRecord.requestedAction !== undefined && rowRecord.requestedAction !== null && !requestedAction.success),
+            content: rowRecord.content,
+        };
     });
 }
 

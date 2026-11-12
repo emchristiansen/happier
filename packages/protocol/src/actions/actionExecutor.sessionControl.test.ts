@@ -776,6 +776,27 @@ describe('createActionExecutor (session control)', () => {
     expect(sessionPendingInputMarkHandled).not.toHaveBeenCalled();
   });
 
+  it('executes the read-only pending-input list through protocol deps on the CLI surface only', async () => {
+    const sessionPendingInputList = vi.fn(async () => ({ sessionId: 's1', rows: [] }));
+    const executor = createExecutor({
+      sessionPendingInputList,
+      resolveServerIdForSessionId: (sessionId) => sessionId === 's1' ? 'server-a' : null,
+    });
+
+    await expect(executor.execute('session.pendingInput.list', { sessionId: 's1' }, { surface: 'cli' }))
+      .resolves.toEqual({ ok: true, result: { sessionId: 's1', rows: [] } });
+    expect(sessionPendingInputList).toHaveBeenCalledWith({ sessionId: 's1', serverId: 'server-a' });
+
+    sessionPendingInputList.mockClear();
+    for (const surface of ['session_agent', 'mcp'] as const) {
+      const res = await executor.execute('session.pendingInput.list', { sessionId: 's1' }, { surface });
+      expect(res.ok).toBe(false);
+    }
+    expect(sessionPendingInputList).not.toHaveBeenCalled();
+    await expect(createExecutor().execute('session.pendingInput.list', { sessionId: 's1' }, { surface: 'cli' }))
+      .resolves.toEqual({ ok: false, errorCode: 'unsupported_action', error: 'unsupported_action:session.pendingInput.list' });
+  });
+
   it('executes vendor plugin and skill catalog list actions through protocol deps', async () => {
     const sessionVendorPluginCatalogList = vi.fn(async () => ({ vendorPlugins: [] }));
     const sessionSkillCatalogList = vi.fn(async () => ({ skills: [] }));

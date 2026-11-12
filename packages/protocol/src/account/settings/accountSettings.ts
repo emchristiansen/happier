@@ -151,6 +151,7 @@ export const DEFAULT_ACTIONS_SETTINGS_V1: ActionsSettingsV1 = ActionsSettingsV1S
     'session.terminalComposer.clear': { disabledSurfaces: ['session_agent'] },
     'session.pendingInput.interruptAndRun': { disabledSurfaces: ['session_agent'] },
     'session.pendingInput.markHandled': { disabledSurfaces: ['session_agent'] },
+    'session.pendingInput.list': { disabledSurfaces: ['session_agent'] },
   },
 });
 
@@ -167,6 +168,7 @@ const CURRENT_DEFAULT_SESSION_AGENT_DISABLED_ACTION_IDS_V1 = Object.freeze([
   'session.terminalComposer.clear',
   'session.pendingInput.interruptAndRun',
   'session.pendingInput.markHandled',
+  'session.pendingInput.list',
 ] as const satisfies readonly string[]);
 
 const CURRENT_DEFAULT_SESSION_AGENT_DISABLED_ACTION_ID_SET_V1 = new Set<string>(

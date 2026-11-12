@@ -27,6 +27,7 @@ import {
 import { SessionTerminalComposerClearRequestV1Schema } from '../sessionControl/sessionTerminalComposerClearV1.js';
 import { SessionPendingInputInterruptAndRunRequestV1Schema } from '../sessionControl/sessionPendingInputInterruptAndRunV1.js';
 import { SessionPendingInputMarkHandledRequestV1Schema } from '../sessionControl/sessionPendingInputMarkHandledV1.js';
+import { SessionPendingInputListRequestV1Schema } from '../sessionControl/sessionPendingInputListV1.js';
 import { PendingRequestedActionV1Schema } from '../sessionMessages/pendingRequestedActionV1.js';
 import { SessionWorkStateStatusV1Schema } from '../sessionWorkState/sessionWorkStateV1.js';
 import { STRUCTURED_QUESTION_LIMITS } from '../tools/structuredQuestionAnswersV1.js';
@@ -2746,6 +2747,30 @@ export const ACTION_SPECS: readonly ActionSpec[] = Object.freeze([
       ],
     },
     inputSchema: SessionPendingInputMarkHandledRequestV1Schema,
+  },
+  {
+    id: 'session.pendingInput.list',
+    title: 'List pending inputs',
+    description: 'Read one session\'s pending-input queue with each row\'s delivery state, requested action and decrypted body. Read-only: it never claims, materializes, marks, discards or steers a row.',
+    safety: 'safe',
+    approval: APPROVAL_RESULT_REQUIRED,
+    placements: [],
+    surfaces: {
+      ui_button: false,
+      ui_slash_command: false,
+      voice_tool: false,
+      voice_action_block: false,
+      session_agent: false,
+      mcp: false,
+      cli: true,
+    },
+    inputHints: {
+      title: 'List pending inputs',
+      fields: [
+        { path: 'sessionId', title: 'Session id', widget: 'text', required: true },
+      ],
+    },
+    inputSchema: SessionPendingInputListRequestV1Schema,
   },
   {
     id: 'session.usageLimit.waitResume.enable',
