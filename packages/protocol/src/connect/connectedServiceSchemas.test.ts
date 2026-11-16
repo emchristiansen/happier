@@ -697,8 +697,8 @@ describe('connectedServiceSchemas', () => {
             cooldownMs: 30_000,
             honorProviderResetsAt: true,
             autoRestorePrimaryWhenReset: false,
-            maxSwitchesPerTurn: 1,
-            maxSwitchesPerSessionHour: 3,
+            maxSwitchesPerTurn: Number.MAX_SAFE_INTEGER,
+            maxSwitchesPerSessionHour: Number.MAX_SAFE_INTEGER,
             softSwitchRemainingPercent: 15,
             probeIfSnapshotOlderThanMs: 300_000,
             preTurnProbeMode: 'when_stale',
@@ -713,6 +713,13 @@ describe('connectedServiceSchemas', () => {
         expect(expectSchema('ConnectedServiceAuthGroupPolicyPatchV1Schema').parse({
             resumePromptMode: 'off',
         }).resumePromptMode).toBe('off');
+        // The switch budget defaults to unlimited; explicit budgets, including 0 (switching
+        // disabled), are kept, and the unlimited value is an ordinary integer for strict readers.
+        expect(protocol.CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES).toBe(Number.MAX_SAFE_INTEGER);
+        expect(ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, maxSwitchesPerTurn: 0, maxSwitchesPerSessionHour: 2 }))
+            .toMatchObject({ maxSwitchesPerTurn: 0, maxSwitchesPerSessionHour: 2 });
+        expect(protocol.isConnectedServiceAuthGroupSwitchBudgetUnlimited(Number.MAX_SAFE_INTEGER)).toBe(true);
+        expect(protocol.isConnectedServiceAuthGroupSwitchBudgetUnlimited(3)).toBe(false);
         expect(ConnectedServiceAuthGroupPolicyV1Schema.safeParse({ v: 1, strategy: 'round_robin' }).success).toBe(false);
         // Existing pools that persisted an explicit `priority` strategy must NOT be silently migrated.
         expect(ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, strategy: 'priority' }).strategy).toBe('priority');

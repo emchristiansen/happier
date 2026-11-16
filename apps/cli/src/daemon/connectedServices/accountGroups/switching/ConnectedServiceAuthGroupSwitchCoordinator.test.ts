@@ -1134,7 +1134,10 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       nowMs: () => 1_000,
       quotaFreshnessMs: 60_000,
       emitEvent: (event) => events.push(event),
-      loadState: async () => state('primary', 1),
+      loadState: async () => {
+        const limited = state('primary', 1);
+        return { ...limited, policy: { ...limited.policy, maxSwitchesPerTurn: 1 } };
+      },
       commitSwitch: async () => state('backup', 2),
       applyGeneration: async () => {},
     });
@@ -1159,6 +1162,25 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
         success: false,
       }),
     ]);
+  });
+
+  it('keeps switching under the default unlimited budget however many switches the turn already made', async () => {
+    const coordinator = new ConnectedServiceAuthGroupSwitchCoordinator({
+      leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
+      nowMs: () => 1_000,
+      quotaFreshnessMs: 60_000,
+      emitEvent: () => {},
+      loadState: async () => state('primary', 1),
+      commitSwitch: async () => state('backup', 2),
+      applyGeneration: async () => {},
+    });
+
+    await expect(coordinator.switchAfterClassifiedFailure({
+      serviceId: 'openai-codex',
+      groupId: 'main',
+      reason: 'usage_limit',
+      switchesThisTurn: 50,
+    })).resolves.toMatchObject({ status: 'switched' });
   });
 
   it('honors per-session hourly switch limits from group policy', async () => {

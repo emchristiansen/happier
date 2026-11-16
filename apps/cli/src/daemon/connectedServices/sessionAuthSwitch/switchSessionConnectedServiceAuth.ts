@@ -49,6 +49,7 @@ import type {
 import {
   CONNECTED_SERVICE_MATERIALIZATION_REASONS,
   collectBlockingConnectedServicesMaterializationDiagnostics,
+  ConnectedServiceNativeSourceProvenanceError,
   isAuthoritativeGroupTargetSupersededMaterializationDiagnostic,
   type ConnectedServicesMaterializationDiagnostic,
 } from '../materialize/providerMaterializerTypes';
@@ -160,7 +161,10 @@ export type SessionConnectedServiceAuthSwitchErrorCode =
   | 'restart_disallowed_by_execution_policy'
   // The runner's restart would retire it with no replacement launch (the respawn owner cannot
   // relaunch it), so the switch refuses before persisting bindings or signaling.
-  | 'restart_replacement_unavailable';
+  | 'restart_replacement_unavailable'
+  // The target home has no admitted native source to produce it from (or a conflicting or
+  // invalid one); the provenance refusal is kept and reported instead of escaping as a throw.
+  | ConnectedServiceNativeSourceProvenanceError['code'];
 
 export type SessionConnectedServiceAuthSwitchServiceResult = Readonly<{
   status: 'applied' | 'failed' | 'not_attempted';
@@ -1283,6 +1287,18 @@ async function awaitRuntimeAuthCredentialWriteCommitted(runtimeAuthSelection: un
   await committed;
 }
 
+const NATIVE_SOURCE_PROVENANCE_CODES: ReadonlySet<string> = new Set<ConnectedServiceNativeSourceProvenanceError['code']>([
+  'connected_service_native_source_unrecorded',
+  'connected_service_native_source_conflict',
+  'connected_service_native_source_invalid',
+]);
+
+function readNativeSourceProvenanceCode(code: string | undefined): ConnectedServiceNativeSourceProvenanceError['code'] | null {
+  return code !== undefined && NATIVE_SOURCE_PROVENANCE_CODES.has(code)
+    ? code as ConnectedServiceNativeSourceProvenanceError['code']
+    : null;
+}
+
 function buildRuntimeAuthMaterializationFailureResult(input: Readonly<{
   agentId: CatalogAgentId;
   serviceId: ConnectedServiceId;
@@ -1299,7 +1315,8 @@ function buildRuntimeAuthMaterializationFailureResult(input: Readonly<{
     ? sanitizeConnectedServiceDiagnosticString(primary.reason)
     : null;
   const superseded = input.diagnostics.some(isAuthoritativeGroupTargetSupersededMaterializationDiagnostic);
-  return failureResult(superseded ? 'credential_revision_superseded' : 'post_switch_verification_failed', {
+  const provenanceCode = readNativeSourceProvenanceCode(primary?.code);
+  return failureResult(superseded ? 'credential_revision_superseded' : provenanceCode ?? 'post_switch_verification_failed', {
     serviceId: input.serviceId,
     failurePhase: 'materialization',
     diagnosticSource: input.diagnosticSource,
@@ -1557,7 +1574,28 @@ async function maybeMaterializeRuntimeAuthSelection(input: Readonly<{
   expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
 }>): Promise<unknown | null> {
   if (!input.materializeRuntimeAuthSelection || input.next.source !== 'connected') return null;
-  const materialized = await input.materializeRuntimeAuthSelection({
+  try {
+    return await materializeRuntimeAuthSelectionOnce(input, input.materializeRuntimeAuthSelection);
+  } catch (error) {
+    if (!(error instanceof ConnectedServiceNativeSourceProvenanceError)) throw error;
+    // Every caller turns a blocking materialization diagnostic into a typed failure before
+    // any binding is persisted, so the refusal reaches the requester instead of a bare 500.
+    const diagnostic: ConnectedServicesMaterializationDiagnostic = {
+      code: error.code,
+      providerId: input.agentId,
+      severity: 'blocking',
+      serviceId: input.serviceId,
+      reason: error.message,
+    };
+    return { materializationDiagnostics: [diagnostic] };
+  }
+}
+
+async function materializeRuntimeAuthSelectionOnce(
+  input: Parameters<typeof maybeMaterializeRuntimeAuthSelection>[0],
+  materializeRuntimeAuthSelection: NonNullable<SwitchSessionConnectedServiceAuthInput['materializeRuntimeAuthSelection']>,
+): Promise<unknown> {
+  const materialized = await materializeRuntimeAuthSelection({
     mode: input.mode,
     tracked: input.tracked,
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),

@@ -606,6 +606,17 @@ export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
 /** Services that may use per_session_softmax in version 1. */
 export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription'] as const);
 
+/**
+ * The switch budget that never limits automatic failover. It is the largest exact integer, so
+ * it stays a valid value for every existing strict reader of the integer budget fields, and a
+ * switch counter can never reach it.
+ */
+export const CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES = Number.MAX_SAFE_INTEGER;
+
+export function isConnectedServiceAuthGroupSwitchBudgetUnlimited(budget: number): boolean {
+    return budget >= CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES;
+}
+
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
     .object({
         v: z.literal(1).default(1),
@@ -634,8 +645,10 @@ export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
         cooldownMs: z.number().int().min(0).default(30_000),
         honorProviderResetsAt: z.boolean().default(true),
         autoRestorePrimaryWhenReset: z.boolean().default(false),
-        maxSwitchesPerTurn: z.number().int().min(0).default(1),
-        maxSwitchesPerSessionHour: z.number().int().min(0).default(3),
+        // CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES means no budget: real exhaustion,
+        // provider resets and failure cooldowns still exclude members; 0 disables switching.
+        maxSwitchesPerTurn: z.number().int().min(0).default(CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES),
+        maxSwitchesPerSessionHour: z.number().int().min(0).default(CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES),
         softSwitchRemainingPercent: z.number().finite().min(0).max(100).default(15),
         // per_session_softmax only. Absence means the defaults below; optional so strict older
         // readers never receive them (reader negotiation strips them).

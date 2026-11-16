@@ -645,6 +645,8 @@ export {
   ConnectedServiceAuthGroupPatchRequestV1Schema,
   ConnectedServiceAuthGroupPolicyPatchV1Schema,
   ConnectedServiceAuthGroupPolicyV1Schema,
+  CONNECTED_SERVICE_AUTH_GROUP_UNLIMITED_SWITCHES,
+  isConnectedServiceAuthGroupSwitchBudgetUnlimited,
   ConnectedServiceAuthGroupStrategyV1Schema,
   ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,

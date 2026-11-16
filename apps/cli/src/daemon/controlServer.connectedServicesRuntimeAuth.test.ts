@@ -1232,6 +1232,61 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     }
   });
 
+  it('returns a typed, logged 500 when the session auth switch handler throws', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const app = createDaemonControlApp({
+      getChildren: () => [],
+      machineId: 'machine',
+      stopSession: async () => ({ status: 'not_found' as const }),
+      spawnSession: async () => ({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED,
+        errorMessage: 'unused',
+      }),
+      requestShutdown: () => {},
+      onHappySessionWebhook: () => {},
+      controlToken: 'token',
+      handleSessionConnectedServiceAuthSwitch: async () => {
+        throw new Error('materializer exploded');
+      },
+    });
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/connected-service-auth/session/switch',
+        headers: { 'x-happier-daemon-token': 'token' },
+        payload: {
+          sessionId: 'sess_1',
+          agentId: 'claude',
+          bindings: {
+            v: 1,
+            bindingsByServiceId: {
+              'claude-subscription': { source: 'connected', selection: 'group', groupId: 'rollover' },
+            },
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(500);
+      expect(response.json()).toEqual({
+        ok: false,
+        errorCode: 'connected_service_auth_switch_failed',
+        error: 'materializer exploded',
+      });
+      expect(warn).toHaveBeenCalledWith(
+        '[CONTROL SERVER] Session connected-service auth switch failed',
+        expect.objectContaining({
+          sessionId: 'sess_1',
+          error: expect.objectContaining({ name: 'Error', message: 'materializer exploded', stack: expect.any(String) }),
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+      await app.close();
+    }
+  });
+
   it('dispatches reported provider runtime auth failure kinds to the daemon handler', async () => {
     const handleConnectedServiceRuntimeAuthFailure = vi.fn(async () => ({
       status: 'switch_attempted',

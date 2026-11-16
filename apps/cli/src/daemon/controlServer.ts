@@ -1085,6 +1085,11 @@ export function createDaemonControlApp({
           result: z.unknown(),
         }),
         401: authSchema401,
+        500: z.object({
+          ok: z.literal(false),
+          errorCode: z.literal('connected_service_auth_switch_failed'),
+          error: z.string(),
+        }),
         501: z.object({
           ok: z.literal(false),
           errorCode: z.literal('connected_service_auth_switch_handler_unavailable'),
@@ -1104,8 +1109,23 @@ export function createDaemonControlApp({
     if (forgedSwitchAssignment) {
       return { ok: true as const, result: { ok: false, errorCode: forgedSwitchAssignment.errorCode, fields: forgedSwitchAssignment.fields } };
     }
-    const result = await handleSessionConnectedServiceAuthSwitch(request.body);
-    return { ok: true as const, result };
+    try {
+      const result = await handleSessionConnectedServiceAuthSwitch(request.body);
+      return { ok: true as const, result };
+    } catch (error) {
+      // This server runs without a Fastify logger, so an unexpected throw would otherwise
+      // leave only a bare 500 with no record of what failed.
+      const message = error instanceof Error ? error.message : String(error);
+      logger.warn('[CONTROL SERVER] Session connected-service auth switch failed', {
+        sessionId: request.body.sessionId,
+        agentId: request.body.agentId,
+        error: error instanceof Error
+          ? { name: error.name, message: error.message, stack: error.stack, code: (error as { code?: unknown }).code }
+          : message,
+      });
+      reply.code(500);
+      return { ok: false as const, errorCode: 'connected_service_auth_switch_failed' as const, error: message };
+    }
   });
 
   typed.post('/session-pending-queue-wake', {

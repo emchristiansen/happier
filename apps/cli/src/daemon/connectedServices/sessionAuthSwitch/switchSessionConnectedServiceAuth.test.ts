@@ -19,6 +19,7 @@ import { ConnectedServiceSessionAuthSwitchLockRegistry, createConnectedServiceSe
 import { createSessionConnectedServiceAuthHotApply } from './sessionConnectedServiceAuthHotApply';
 import { switchSessionConnectedServiceAuth, type SwitchSessionConnectedServiceAuthInput } from './switchSessionConnectedServiceAuth';
 import { createQuotaRecoveryGuard } from './quotaRecoveryGuard';
+import { ConnectedServiceNativeSourceProvenanceError } from '../materialize/providerMaterializerTypes';
 import type { RuntimeAuthRecoveryIntent } from '../runtimeAuth/RuntimeAuthRecoveryScheduler';
 
 const credentialRevision = 'csr_abcdefghijklmnopqrstuv';
@@ -714,6 +715,94 @@ describe('switchSessionConnectedServiceAuth', () => {
       toProfileId: 'new-profile',
       reason: 'manual',
     }));
+  });
+
+  it.each([
+    { name: 'stopped session', tracked: false },
+    { name: 'running session', tracked: true },
+  ])('reports a native-source provenance refusal as a typed failure for a $name, persisting nothing', async ({ tracked }) => {
+    const restartSession = vi.fn();
+    const persistSessionBindings = vi.fn();
+    const emitSessionEvent = vi.fn();
+    const resolveContinuity = vi.fn(async () => ({ mode: 'restart_rematerialize' as const }));
+    const refusal = new ConnectedServiceNativeSourceProvenanceError(
+      'connected_service_native_source_unrecorded',
+      '/homes/claude-subscription/__groups/new-group/claude/claude-config',
+      'Claude connected-service group home records no admitted native source; refusing to produce it',
+    );
+
+    const result = await switchSessionConnectedServiceAuth({
+      core: createCore(),
+      postSwitchVerificationMode: {
+        kind: 'disabled_for_test_only',
+        reason: 'the refusal happens before any provider adoption',
+      },
+      getChildren: () => tracked ? [trackedSession({ happySessionId: 'sess_refused' })] : [],
+      resolveInactiveSession: async () => ({
+        agentId: 'claude',
+        connectedServices: bindings('old-profile'),
+        connectedServiceMaterializationIdentityV1: materializationIdentity,
+        vendorResumeId: 'vendor-inactive-1',
+      }),
+      api: exactProfileHealthApi({
+        profiles: async () => ({
+          serviceId: 'anthropic',
+          profiles: [{ profileId: 'new-profile', status: 'connected' }],
+        }),
+        getConnectedServiceAuthGroup: async () => null,
+      }),
+      materializeRuntimeAuthSelection: async () => { throw refusal; },
+      resolveContinuity,
+      restartSession,
+      hotApply: async () => {
+        throw new Error('A refused materialization must not hot-apply');
+      },
+      registerHotApplyTargets: () => {},
+      emitSessionEvent,
+      persistSessionBindings,
+      request: {
+        sessionId: 'sess_refused',
+        agentId: 'claude',
+        bindings: bindings('new-profile'),
+      },
+    } as any);
+
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: 'connected_service_native_source_unrecorded',
+      diagnostics: expect.objectContaining({ failurePhase: 'materialization', retryable: false }),
+    });
+    expect(persistSessionBindings).not.toHaveBeenCalled();
+    expect(restartSession).not.toHaveBeenCalled();
+    expect(emitSessionEvent).not.toHaveBeenCalledWith('sess_refused', expect.objectContaining({
+      type: 'connected_service_account_switch',
+    }));
+  });
+
+  it('still propagates an unexpected materializer exception', async () => {
+    await expect(switchSessionConnectedServiceAuth({
+      core: createCore(),
+      postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'throws before adoption' },
+      getChildren: () => [],
+      resolveInactiveSession: async () => ({
+        agentId: 'claude',
+        connectedServices: bindings('old-profile'),
+        connectedServiceMaterializationIdentityV1: materializationIdentity,
+        vendorResumeId: 'vendor-inactive-1',
+      }),
+      api: exactProfileHealthApi({
+        profiles: async () => ({ serviceId: 'anthropic', profiles: [{ profileId: 'new-profile', status: 'connected' }] }),
+        getConnectedServiceAuthGroup: async () => null,
+      }),
+      materializeRuntimeAuthSelection: async () => { throw new Error('disk full'); },
+      resolveContinuity: vi.fn(async () => ({ mode: 'restart_rematerialize' as const })),
+      restartSession: vi.fn(),
+      hotApply: async () => { throw new Error('unexpected'); },
+      registerHotApplyTargets: () => {},
+      emitSessionEvent: vi.fn(),
+      persistSessionBindings: vi.fn(),
+      request: { sessionId: 'sess_refused', agentId: 'claude', bindings: bindings('new-profile') },
+    } as any)).rejects.toThrow('disk full');
   });
 
   it('threads the inactive session cwd and persisted session-file hint into the continuity check', async () => {
