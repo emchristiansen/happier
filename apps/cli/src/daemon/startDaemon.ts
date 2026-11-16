@@ -580,6 +580,11 @@ import {
   resolvePerSessionAssignmentLedgerPath,
 } from './connectedServices/accountGroups/perSession/PerSessionAssignmentLedger';
 import { PerSessionAssignmentRuntime, type PerSessionSpawnCustody } from './connectedServices/accountGroups/perSession/PerSessionAssignmentRuntime';
+import {
+  CONNECTED_SERVICE_GROUPS_FULL_MEMBERSHIP_ENV_KEY,
+  ConnectedServiceGroupFullMembershipReconciler,
+  parseConnectedServiceGroupsFullMembershipServiceIds,
+} from './connectedServices/accountGroups/membership/ConnectedServiceGroupFullMembershipReconciler';
 import { buildPerSessionSpawnErrorResult } from './connectedServices/buildPerSessionSpawnErrorResult';
 import { ConnectedServicePerSessionSpawnError } from './connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import {
@@ -2073,6 +2078,32 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         if (event === 'per_session_decision_trace') logger.infoFile(`[ConnectedServices] ${event}`, detail);
         else logger.debug(`[ConnectedServices] ${event}`, detail);
       };
+      const fullMembershipConfig = parseConnectedServiceGroupsFullMembershipServiceIds(
+        process.env[CONNECTED_SERVICE_GROUPS_FULL_MEMBERSHIP_ENV_KEY],
+      );
+      if (fullMembershipConfig.invalid.length > 0) {
+        logger.warn('[DAEMON RUN] Ignoring unknown connected-service ids in full group membership configuration', {
+          envKey: CONNECTED_SERVICE_GROUPS_FULL_MEMBERSHIP_ENV_KEY,
+          invalid: fullMembershipConfig.invalid,
+        });
+      }
+      // Keeps every stored subscription a member of every group of the configured services, so a
+      // newly connected account is available to automatic failover without a manual pool edit.
+      const groupFullMembershipReconciler = new ConnectedServiceGroupFullMembershipReconciler({
+        api,
+        serviceIds: fullMembershipConfig.serviceIds,
+        onResult: (result) => {
+          if (result.added.length > 0) {
+            logger.info('[DAEMON RUN] Added connected subscriptions to account groups', { added: result.added });
+          }
+          if (result.failures.length > 0) {
+            logger.warn('[DAEMON RUN] Connected-service group membership reconciliation incomplete', { failures: result.failures });
+          }
+        },
+        onError: (error) => {
+          logger.warn('[DAEMON RUN] Connected-service group membership reconciliation failed', serializeAxiosErrorForLog(error));
+        },
+      });
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
@@ -8778,6 +8809,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       connectedServiceRefreshCoordinator = refreshStartup.coordinator;
       connectedServiceRefreshLoopHandle = refreshStartup.loopHandle;
       perSessionAssignmentRuntime.start();
+      groupFullMembershipReconciler.start();
 
       const connectedServicesQuotasEnabled = await resolveConnectedServicesQuotasDaemonEnabled({
         env: process.env,
@@ -10177,6 +10209,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         connectedServiceRefreshLoopHandle = null;
       }
       perSessionAssignmentRuntime.stop();
+      groupFullMembershipReconciler.stop();
       if (connectedServiceQuotasLoopHandle) {
         await connectedServiceQuotasLoopHandle.stop();
         connectedServiceQuotasLoopHandle = null;
