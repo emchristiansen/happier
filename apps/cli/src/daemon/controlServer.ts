@@ -1894,11 +1894,14 @@ export function createDaemonControlApp({
   }, async (request) => ({
     children: getChildren().map((child) => {
       const binding = readPerSessionSessionBinding(child, request.body.serviceId, request.body.groupId);
+      // Spawn options can contain an earlier member selection; only local webhook metadata
+      // can establish the daemon's reported applied member for this tracked child.
+      const observedBinding = readPerSessionSessionBinding({ ...child, spawnOptions: undefined }, request.body.serviceId, request.body.groupId);
       return {
         sessionId: child.happySessionId ?? null,
         pid: child.pid,
         // A launch selection is not proof of adoption. Unknown remains null.
-        currentProfileId: binding?.member?.profileId ?? null,
+        currentProfileId: observedBinding?.member?.profileId ?? null,
         pendingProfileId: binding?.materializedAssignment?.profileId ?? null,
       };
     }),

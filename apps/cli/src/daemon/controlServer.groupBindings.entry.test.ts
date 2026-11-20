@@ -14,6 +14,7 @@ describe('group-bindings CLI to daemon', () => {
     const app = createDaemonControlApp({ getChildren: () => [
       { startedBy: 'daemon', happySessionId: 's1', pid: 123, happySessionMetadataFromLocalWebhook: metadata },
       { startedBy: 'daemon', happySessionId: 'launch', pid: 124, spawnOptions: { directory: '/', connectedServices: launchOnly, environmentVariables: { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([{ kind: 'group', serviceId: 'claude-subscription', groupId: 'pool', activeProfileId: 'replacement', fallbackProfileId: 'replacement', generation: 7 }]) } } },
+      { startedBy: 'daemon', happySessionId: 'launch-member', pid: 125, spawnOptions: { directory: '/', connectedServices: metadata.connectedServices } },
     ], machineId: 'machine', controlToken: 'test-token', stopSession: async () => ({ status: 'not_found' as const }), spawnSession: async () => ({ type: 'success', sessionId: 'unused' }), requestShutdown: () => {}, onHappySessionWebhook: () => {} });
     try {
       const address = await app.listen({ port: 0, host: '127.0.0.1' });
@@ -29,6 +30,7 @@ describe('group-bindings CLI to daemon', () => {
       expect(JSON.parse(result.stdout)).toEqual({ children: [
         { sessionId: 's1', pid: 123, currentProfileId: 'old', pendingProfileId: 'next' },
         { sessionId: 'launch', pid: 124, currentProfileId: null, pendingProfileId: null },
+        { sessionId: 'launch-member', pid: 125, currentProfileId: null, pendingProfileId: 'next' },
       ] });
     } finally { await app.close(); removeTempDirSync(home); }
   }, 70_000);
