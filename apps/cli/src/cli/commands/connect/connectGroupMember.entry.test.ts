@@ -15,6 +15,8 @@ describe('connect group-member from the CLI entry', () => {
   let succeed: boolean;
   let createResponse: unknown;
   let createStatus: number;
+  let memberStatus: number;
+  let memberResponse: unknown;
   let requests: Array<{ method: string; path: string; body: unknown; authorization: string | undefined }>;
   beforeEach(async () => {
     home = createTempDirSync('happier-member-entry-');
@@ -23,6 +25,8 @@ describe('connect group-member from the CLI entry', () => {
     requests = [];
     succeed = false;
     createStatus = 200;
+    memberStatus = 200;
+    memberResponse = { group: { v: 1, serviceId: 'claude-subscription', groupId: 'pool', displayName: null, policy: { v: 1, autoSwitch: true }, activeProfileId: 'other', generation: 8, runtimeStateRevision: 0, state: { v: 1 }, members: [{ v: 1, serviceId: 'claude-subscription', groupId: 'pool', profileId: 'reserved', enabled: false, priority: 1, state: { v: 1 }, createdAt: 1, updatedAt: 1 }], createdAt: 1, updatedAt: 1 } };
     createResponse = { group: { v: 1, serviceId: 'claude-subscription', groupId: 'pool', displayName: null, policy: { v: 1, autoSwitch: true }, activeProfileId: 'other', generation: 1, runtimeStateRevision: 0, state: { v: 1 }, members: [{ v: 1, serviceId: 'claude-subscription', groupId: 'pool', profileId: 'other', enabled: true, priority: 17, state: { v: 1 }, createdAt: 1, updatedAt: 1 }], createdAt: 1, updatedAt: 1 } };
     server = createServer((req, res) => {
       let body = '';
@@ -34,8 +38,8 @@ describe('connect group-member from the CLI entry', () => {
           res.end(JSON.stringify(createResponse));
           return;
         }
-        res.writeHead(succeed ? 200 : 409, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(succeed ? { group: { v: 1, serviceId: 'claude-subscription', groupId: 'pool', displayName: null, policy: { v: 1, autoSwitch: true }, activeProfileId: 'other', generation: 8, runtimeStateRevision: 0, state: { v: 1 }, members: [{ v: 1, serviceId: 'claude-subscription', groupId: 'pool', profileId: 'reserved', enabled: false, priority: 1, state: { v: 1 }, createdAt: 1, updatedAt: 1 }], createdAt: 1, updatedAt: 1 } } : { error: 'connect_group_generation_conflict', generation: 8 }));
+        res.writeHead(succeed ? (req.url?.startsWith('/redirect-target') ? 200 : memberStatus) : 409, { 'content-type': 'application/json', ...(succeed && [301, 302, 303, 307, 308].includes(memberStatus) && req.url?.startsWith('/v3/') ? { location: '/redirect-target' } : {}) });
+        res.end(JSON.stringify(succeed ? memberResponse : { error: 'connect_group_generation_conflict', generation: 8 }));
       });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -134,8 +138,37 @@ describe('connect group-member from the CLI entry', () => {
     expect(requests).toEqual([{ method: 'PATCH', path: '/v3/connect/claude-subscription/groups/pool/members/reserved', body: { enabled: false, expectedGeneration: 7 }, authorization: 'Bearer own-cli-token' }]);
     expect(result.stderr).toContain('generation');
   }, 70_000);
-  it('returns the server-confirmed disabled member on success', async () => {
+  it.each([301, 302, 303, 307, 308])('does not follow member-disable redirect %i or replay the mutation', async status => {
     succeed = true;
+    memberStatus = status;
+    const result = await run(['disable', '--service', 'claude-subscription', '--group', 'pool', '--profile', 'reserved', '--expected-generation', '7']);
+    expect({ code: result.code, requests }).toMatchObject({ code: 1, requests: [{ method: 'PATCH', path: '/v3/connect/claude-subscription/groups/pool/members/reserved' }] });
+    expect(requests).toHaveLength(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('reconcile');
+  }, 70_000);
+  it.each(['wrong-service', 'wrong-group', 'missing-members', 'wrong-profile', 'wrong-member-service', 'wrong-member-group', 'enabled', 'missing-enabled', 'duplicate-profile', 'stale-generation'])('does not confirm member-disable with %s receipt', async variant => {
+    succeed = true;
+    const group = (memberResponse as { group: Record<string, unknown> }).group;
+    const members = group.members as Array<Record<string, unknown>>;
+    if (variant === 'wrong-service') group.serviceId = 'openai-codex';
+    if (variant === 'wrong-group') group.groupId = 'another';
+    if (variant === 'missing-members') delete group.members;
+    if (variant === 'wrong-profile') members[0].profileId = 'another';
+    if (variant === 'wrong-member-service') members[0].serviceId = 'openai-codex';
+    if (variant === 'wrong-member-group') members[0].groupId = 'another';
+    if (variant === 'enabled') members[0].enabled = true;
+    if (variant === 'missing-enabled') delete members[0].enabled;
+    if (variant === 'duplicate-profile') members.push({ ...members[0] });
+    if (variant === 'stale-generation') group.generation = 6;
+    const result = await run(['disable', '--service', 'claude-subscription', '--group', 'pool', '--profile', 'reserved', '--expected-generation', '7']);
+    expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 1, stdout: '' });
+    expect(result.stderr).toContain('reconcile');
+    expect(requests).toHaveLength(1);
+  }, 70_000);
+  it.each([7, 8, 9])('returns the server-confirmed disabled member at generation %i (including a no-op)', async generation => {
+    succeed = true;
+    (memberResponse as { group: { generation: number } }).group.generation = generation;
     const result = await run(['disable', '--service', 'claude-subscription', '--group', 'pool', '--profile', 'reserved', '--expected-generation', '7']);
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).group.members[0]).toMatchObject({ profileId: 'reserved', enabled: false });

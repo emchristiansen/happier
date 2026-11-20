@@ -380,7 +380,9 @@ describe('ApiClient connected service auth groups v3', () => {
 
   it('sends auth group member mutations through CAS contracts', async () => {
     mockPost.mockResolvedValue({ status: 200, data: authGroupResponse('primary', 2) });
-    mockPatch.mockResolvedValue({ status: 200, data: authGroupResponse('primary', 3) });
+    const updatedResponse = authGroupResponse('backup', 3);
+    updatedResponse.group.members[0].enabled = false;
+    mockPatch.mockResolvedValue({ status: 200, data: updatedResponse });
     mockDelete.mockResolvedValue({ status: 200, data: authGroupResponse('primary', 4) });
     const api = await ApiClient.create({
       token: 'happy-token',

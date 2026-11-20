@@ -1301,6 +1301,8 @@ export class ApiClient {
             [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
           },
           timeout: resolveConnectedServicesServerApiTimeoutMs(),
+          // Never replay a membership mutation at a redirect target.
+          maxRedirects: 0,
         },
       );
       if (response.status !== 200) {
@@ -1310,7 +1312,22 @@ export class ApiClient {
       if (!parsed.success) {
         throw new Error('Invalid connected service auth group response');
       }
-      return parsed.data.group;
+      const group = parsed.data.group;
+      // Schema defaults are not evidence that the requested member edit was applied.
+      const rawMembers: unknown = response.data?.group?.members;
+      const matchingMembers = Array.isArray(rawMembers)
+        ? rawMembers.filter((member: unknown): member is Record<string, unknown> =>
+          typeof member === 'object' && member !== null && 'profileId' in member && member.profileId === params.profileId)
+        : [];
+      const member = matchingMembers[0];
+      if (group.serviceId !== params.serviceId || group.groupId !== params.groupId
+        || group.generation < expectedGeneration || matchingMembers.length !== 1
+        || member.serviceId !== params.serviceId || member.groupId !== params.groupId
+        || (params.enabled !== undefined && member.enabled !== params.enabled)
+        || (params.priority !== undefined && member.priority !== params.priority)) {
+        throw new Error('Connected service auth group member response does not confirm the requested update');
+      }
+      return group;
     } catch (error: unknown) {
       if (axios.isAxiosError(error) && error.response?.status === 409) {
         const parsed = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(error.response.data);
@@ -1330,7 +1347,7 @@ export class ApiClient {
         operation: 'Failed to update connected service auth group member',
         error,
       });
-      throw new Error(`Failed to update connected service auth group member: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(`Failed to update connected service auth group member: ${error instanceof Error ? error.message : 'Unknown error'}. Update outcome unconfirmed; reconcile the group before retrying.`);
     }
   }
 
