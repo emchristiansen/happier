@@ -943,6 +943,12 @@ export async function queryDaemonOpenCodeBrokerLoadHandshake(
   return (result as { observed?: unknown }).observed === true;
 }
 
+export async function readDaemonGroupBindings(input: { serviceId: ConnectedServiceId; groupId: string }): Promise<{ children: Array<{ sessionId: string | null; pid: number; currentProfileId: string | null; pendingProfileId: string | null }> }> {
+  const result = await daemonPost('/connected-service-auth/group-bindings', input);
+  if (result?.error) throw new Error(String(result.error));
+  return z.object({ children: z.array(z.object({ sessionId: z.string().nullable(), pid: z.number(), currentProfileId: z.string().nullable(), pendingProfileId: z.string().nullable() })) }).parse(result);
+}
+
 export async function listDaemonSessions(): Promise<any[]> {
   const result = await daemonPost('/list');
   if (result?.error) {

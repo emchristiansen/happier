@@ -4,7 +4,7 @@ import { ApiClient } from '@/api/api';
 import type { CloudConnectTarget, CloudConnectTargetStatus } from '@/cloud/connectTypes';
 import { AGENTS } from '@/backends/catalog';
 import { promptInput } from '@/terminal/prompts/promptInput';
-import { buildConnectedServiceCredentialRecord, supportsConnectedServiceOperation, type ConnectedServiceId } from '@happier-dev/protocol';
+import { buildConnectedServiceCredentialRecord, supportsConnectedServiceOperation, ConnectedServiceIdSchema, ConnectedServiceProfileIdSchema, ConnectedServiceAuthGroupIdSchema, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { CommandContext } from '@/cli/commandRegistry';
 import { buildConnectedAccountOauthCredentialRecord } from '@/daemon/connectedServices/descriptors/buildConnectedAccountCredentialRecord';
@@ -15,6 +15,7 @@ import { resolveConnectAuthIntent } from './connect/resolveConnectAuthIntent';
 import { resolveConnectTargetServiceIds } from './connect/resolveConnectTargetServiceIds';
 import { runConnectHoldCommand } from './connect/connectHold';
 import { runConnectAttemptAccountsCommand } from './connect/connectAttemptAccounts';
+import { readDaemonGroupBindings } from '@/daemon/controlClient';
 import {
   CONNECT_QUOTA_SUBCOMMANDS,
   connectQuotaExitCode,
@@ -39,6 +40,21 @@ import { fail, info, neutral, ok, sectionTitle, warn } from '@happier-dev/cli-co
  */
 export async function handleConnectCommand(args: string[]): Promise<void> {
     const operatorCommand = args[0]?.toLowerCase();
+    if (operatorCommand === 'group-bindings') {
+      const rest = args.slice(1);
+      if (rest.length !== 4 || new Set([rest[0], rest[2]]).size !== 2 || ![rest[0], rest[2]].includes('--service') || ![rest[0], rest[2]].includes('--group')) {
+        throw new Error('Usage: happier connect group-bindings --service <id> --group <id>');
+      }
+      const flags = new Map([[rest[0], rest[1]], [rest[2], rest[3]]]);
+      const serviceId = ConnectedServiceIdSchema.parse(flags.get('--service'));
+      const groupId = ConnectedServiceAuthGroupIdSchema.parse(flags.get('--group'));
+      console.log(JSON.stringify(await readDaemonGroupBindings({ serviceId, groupId })));
+      return;
+    }
+    if (operatorCommand === 'group-member') {
+      await handleGroupMemberDisable(args.slice(1));
+      return;
+    }
     if (operatorCommand === 'hold' || operatorCommand === 'attempt-accounts') {
       try {
         const write = (line: string) => console.log(line);
@@ -100,6 +116,31 @@ export async function handleConnectCommand(args: string[]): Promise<void> {
     await handleConnectVendor(visibleTarget, options);
 }
 
+async function handleGroupMemberDisable(args: string[]): Promise<void> {
+  const usage = 'Usage: happier connect group-member disable --service <id> --group <id> --profile <id> --expected-generation <number>';
+  if (args[0] !== 'disable') throw new Error(usage);
+  const values = new Map<string, string>();
+  const allowed = new Set(['--service', '--group', '--profile', '--expected-generation']);
+  for (let i = 1; i < args.length; i += 2) {
+    const key = args[i];
+    const value = args[i + 1];
+    if (!allowed.has(key) || values.has(key) || !value || value.startsWith('--')) throw new Error(usage);
+    values.set(key, value);
+  }
+  if (values.size !== allowed.size) throw new Error(usage);
+  const serviceId = ConnectedServiceIdSchema.parse(values.get('--service'));
+  const groupId = ConnectedServiceAuthGroupIdSchema.parse(values.get('--group'));
+  const profileId = ConnectedServiceProfileIdSchema.parse(values.get('--profile'));
+  const rawGeneration = values.get('--expected-generation')!;
+  const expectedGeneration = Number(rawGeneration);
+  if (!/^\d+$/.test(rawGeneration) || !Number.isSafeInteger(expectedGeneration)) throw new Error(`Invalid expected generation. ${usage}`);
+  const credentials = await readCredentials();
+  if (!credentials) throw new Error('Not authenticated with Happier');
+  const api = await ApiClient.create(credentials);
+  const group = await api.updateConnectedServiceAuthGroupMember({ serviceId, groupId, profileId, enabled: false, expectedGeneration });
+  console.log(JSON.stringify({ group }));
+}
+
 async function loadConnectTargets(params: Readonly<{ includeExperimental: boolean }>): Promise<CloudConnectTarget[]> {
   const targets: CloudConnectTarget[] = [githubConnectedAccountTarget];
   for (const entry of Object.values(AGENTS)) {
@@ -122,6 +163,10 @@ ${targetLines}
   happier connect status       Show every stored profile and its health, per vendor
   happier connect status --profile <id>        Show only profiles with this id
   happier connect hold set|release|list        Keep group selection off a known-held profile
+  happier connect group-bindings --service <id> --group <id>
+                               List tracked runners; null profile means unknown, not absent
+  happier connect group-member disable --service <id> --group <id> --profile <id> --expected-generation <number>
+                               Disable one member using generation CAS; may affect live sessions
   happier connect attempt-accounts [--session <id>] [--attempt <id>]  Runtime-auth attempts joined to provider-observed accounts (JSON)
   happier connect quota-refresh --service <id> --profile <id> [--json]
                                Ask the refresher to fetch this profile's quota now

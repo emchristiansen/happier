@@ -58,6 +58,7 @@ import {
   buildConnectedServiceBridgeRefreshFailureResponse,
 } from './connectedServices/refresh/bridgeRefreshFailureContract';
 import { TrackedSession } from './types';
+import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import {
   StopSessionResultSchema,
   type StopSessionResult,
@@ -1882,6 +1883,26 @@ export function createDaemonControlApp({
       observed: await resolveOpenCodeBrokerLoadHandshakeStatus(expectation),
     };
   });
+
+  // Every tracked runner is included: null means unknown, not evidence of non-membership.
+  typed.post('/connected-service-auth/group-bindings', {
+    schema: {
+      body: z.object({ serviceId: ConnectedServiceIdSchema, groupId: z.string().min(1) }),
+      response: { 200: z.object({ children: z.array(z.object({ sessionId: z.string().nullable(), pid: z.number(), currentProfileId: z.string().nullable(), pendingProfileId: z.string().nullable() })) }), 401: authSchema401 },
+    },
+    preHandler: requireAuth,
+  }, async (request) => ({
+    children: getChildren().map((child) => {
+      const binding = readPerSessionSessionBinding(child, request.body.serviceId, request.body.groupId);
+      return {
+        sessionId: child.happySessionId ?? null,
+        pid: child.pid,
+        // A launch selection is not proof of adoption. Unknown remains null.
+        currentProfileId: binding?.member?.profileId ?? null,
+        pendingProfileId: binding?.materializedAssignment?.profileId ?? null,
+      };
+    }),
+  }));
 
   // List all tracked sessions
   typed.post('/list', {
