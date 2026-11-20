@@ -58,7 +58,7 @@ import {
   buildConnectedServiceBridgeRefreshFailureResponse,
 } from './connectedServices/refresh/bridgeRefreshFailureContract';
 import { TrackedSession } from './types';
-import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
+import { GroupBindingSnapshotSchema, type GroupBindingQuery, type GroupBindingSnapshot } from './diagnostics/groupBindingObserver';
 import {
   StopSessionResultSchema,
   type StopSessionResult,
@@ -794,6 +794,7 @@ export function createRuntimeAuthFailureReportIntake({
 
 export function createDaemonControlApp({
   getChildren,
+  observeGroupBindings,
   machineId,
   runtimeId = '',
   stopSession,
@@ -830,6 +831,7 @@ export function createDaemonControlApp({
   runtimeAuthFailureReportIntake,
 }: {
   getChildren: () => TrackedSession[];
+  observeGroupBindings?: (query: GroupBindingQuery) => Promise<GroupBindingSnapshot>;
   machineId: string;
   runtimeId?: string;
   stopSession: (sessionId: string) => Promise<StopSessionResult>;
@@ -1884,28 +1886,19 @@ export function createDaemonControlApp({
     };
   });
 
-  // Every tracked runner is included: null means unknown, not evidence of non-membership.
+  // Metadata and launch selections are not provider proof. Missing producer is explicit unknown.
   typed.post('/connected-service-auth/group-bindings', {
     schema: {
       body: z.object({ serviceId: ConnectedServiceIdSchema, groupId: z.string().min(1) }),
-      response: { 200: z.object({ children: z.array(z.object({ sessionId: z.string().nullable(), pid: z.number(), currentProfileId: z.string().nullable(), pendingProfileId: z.string().nullable() })) }), 401: authSchema401 },
+      response: { 200: GroupBindingSnapshotSchema, 401: authSchema401,
+        503: z.object({ error: z.literal('group_binding_observation_unknown') }) },
     },
     preHandler: requireAuth,
-  }, async (request) => ({
-    children: getChildren().map((child) => {
-      const binding = readPerSessionSessionBinding(child, request.body.serviceId, request.body.groupId);
-      // Spawn options can contain an earlier member selection; only local webhook metadata
-      // can establish the daemon's reported applied member for this tracked child.
-      const observedBinding = readPerSessionSessionBinding({ ...child, spawnOptions: undefined }, request.body.serviceId, request.body.groupId);
-      return {
-        sessionId: child.happySessionId ?? null,
-        pid: child.pid,
-        // A launch selection is not proof of adoption. Unknown remains null.
-        currentProfileId: observedBinding?.member?.profileId ?? null,
-        pendingProfileId: binding?.materializedAssignment?.profileId ?? null,
-      };
-    }),
-  }));
+  }, async (request, reply) => {
+    if (!observeGroupBindings) return reply.code(503).send({ error: 'group_binding_observation_unknown' });
+    try { return await observeGroupBindings(request.body); }
+    catch { return reply.code(503).send({ error: 'group_binding_observation_unknown' }); }
+  });
 
   // List all tracked sessions
   typed.post('/list', {
@@ -2444,6 +2437,7 @@ export function createDaemonControlApp({
 
 export function startDaemonControlServer({
   getChildren,
+  observeGroupBindings,
   machineId,
   runtimeId = '',
   stopSession,
@@ -2478,6 +2472,7 @@ export function startDaemonControlServer({
   requestSelfRestart,
 }: {
   getChildren: () => TrackedSession[];
+  observeGroupBindings?: (query: GroupBindingQuery) => Promise<GroupBindingSnapshot>;
   machineId: string;
   runtimeId?: string;
   stopSession: (sessionId: string) => Promise<StopSessionResult>;
@@ -2586,6 +2581,7 @@ export function startDaemonControlServer({
   return new Promise((resolve) => {
     const app = createDaemonControlApp({
       getChildren,
+      observeGroupBindings,
       machineId,
       runtimeId,
       stopSession,

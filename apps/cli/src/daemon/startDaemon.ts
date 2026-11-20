@@ -124,6 +124,8 @@ import { resolveDaemonOwnershipConflictExitCode } from '@/daemon/ownership/resol
 import { resolveDaemonServiceCliRuntimeFromEnv } from '@/daemon/service/cli';
 
 import { forceStopKnownDaemonPid, isDaemonRunningCurrentlyInstalledHappyVersion, resolveDaemonSpawnSessionByNonce, stopDaemon } from './controlClient';
+import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { createGroupBindingObserver } from './diagnostics/groupBindingObserver';
 import { createRuntimeAuthFailureReportIntake, startDaemonControlServer } from './controlServer';
 import { readBuiltInCatalogAgentIdFromBackendTarget, resolveTrackedSessionCatalogAgentId } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { extractResumeIdFromCommand } from './sessions/extractResumeIdFromCommand';
@@ -7693,6 +7695,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
     // Start control server
     const { port: controlPort, stop: stopControlServer } = await startDaemonControlServer({
       getChildren: getCurrentChildren,
+      observeGroupBindings: createGroupBindingObserver({
+        getChildren: getCurrentChildren,
+        registry: connectedServiceRuntimeRegistry,
+        resolveProofs: resolveRuntimeGenerationApplicationProofs,
+        readAccountId: async () => (await fetchAccountProfile({ token: credentials.token })).id,
+        identity: { machineId, daemonId: runtimeId || null, daemonVersion: configuration.currentCliVersion,
+          daemonPid: process.pid, serverUrl: resolveServerHttpBaseUrl() },
+      }),
       machineId,
       runtimeId,
       stopSession,

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createDaemonControlApp } from './controlServer';
 
 describe('daemon control server: /list', () => {
-    it('reports applied binding separately from pending and unknown for every tracked runner', async () => {
+    it('refuses metadata-only baselines when no live provider observer is available', async () => {
         const binding = (extra: object) => ({ v: 1 as const, bindingsByServiceId: { 'claude-subscription': { source: 'connected' as const, selection: 'group' as const, groupId: 'pool', ...extra } } });
         const metadata = { path: '/', host: 'host', homeDir: '/', happyHomeDir: '/', happyLibDir: '/', happyToolsDir: '/' };
         const app = createDaemonControlApp({
@@ -18,12 +18,8 @@ describe('daemon control server: /list', () => {
             const unauthenticated = await app.inject({ method: 'POST', url: '/connected-service-auth/group-bindings', payload: { serviceId: 'claude-subscription', groupId: 'pool' } });
             expect(unauthenticated.statusCode).toBe(401);
             const response = await app.inject({ method: 'POST', url: '/connected-service-auth/group-bindings', headers: { 'x-happier-daemon-token': 'test-token' }, payload: { serviceId: 'claude-subscription', groupId: 'pool' } });
-            expect(response.statusCode).toBe(200);
-            expect(response.json()).toEqual({ children: [
-                { sessionId: 'a', pid: 1, currentProfileId: 'old', pendingProfileId: 'next' },
-                { sessionId: 'b', pid: 2, currentProfileId: null, pendingProfileId: 'next' },
-                { sessionId: 'c', pid: 3, currentProfileId: null, pendingProfileId: null },
-            ] });
+            expect(response.statusCode).toBe(503);
+            expect(response.json()).toEqual({ error: 'group_binding_observation_unknown' });
         } finally { await app.close(); }
     });
     it('returns only the stable tracked session fields', async () => {

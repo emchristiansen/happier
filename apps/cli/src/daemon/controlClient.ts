@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { GroupBindingSnapshotSchema, type GroupBindingSnapshot } from './diagnostics/groupBindingObserver';
 import { lazySchema } from '@happier-dev/protocol';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 import { logger } from '@/ui/logger';
@@ -943,11 +944,16 @@ export async function queryDaemonOpenCodeBrokerLoadHandshake(
   return (result as { observed?: unknown }).observed === true;
 }
 
-export async function readDaemonGroupBindings(input: { serviceId: ConnectedServiceId; groupId: string }): Promise<{ children: Array<{ sessionId: string | null; pid: number; currentProfileId: string | null; pendingProfileId: string | null }> }> {
+export async function readDaemonGroupBindings(input: { serviceId: ConnectedServiceId; groupId: string }): Promise<GroupBindingSnapshot> {
   const result = await daemonPost('/connected-service-auth/group-bindings', input);
   if (result?.error) throw new Error(String(result.error));
-  return z.object({ children: z.array(z.object({ sessionId: z.string().nullable(), pid: z.number(), currentProfileId: z.string().nullable(), pendingProfileId: z.string().nullable() })) }).parse(result);
+  const parsed = GroupBindingSnapshotSchema.safeParse(result);
+  if (!parsed.success || parsed.data.serviceId !== input.serviceId || parsed.data.groupId !== input.groupId) {
+    throw new Error('Daemon group binding observation unsupported or invalid; baseline unknown');
+  }
+  return parsed.data;
 }
+
 
 export async function listDaemonSessions(): Promise<any[]> {
   const result = await daemonPost('/list');

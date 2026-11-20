@@ -1,5 +1,6 @@
 import type { Fastify } from "../../types";
 
+import { registerConnectedServiceRecipientRoutesV3 } from './connectedServicesV3/registerConnectedServiceRecipientRoutesV3';
 import { parseIntEnv } from "@/config/env";
 import { createServerFeatureGatedRouteApp } from "@/app/features/catalog/serverFeatureGate";
 import { registerConnectedServiceCredentialRoutesV3 } from "./connectedServicesV3/registerConnectedServiceCredentialRoutesV3";
@@ -14,6 +15,7 @@ function resolveRefreshLeaseMaxMs(env: NodeJS.ProcessEnv): number {
 export function connectConnectedServicesV3Routes(app: Fastify): void {
     const refreshLeaseMaxMs = resolveRefreshLeaseMaxMs(process.env);
 
+    registerConnectedServiceRecipientRoutesV3(app);
     registerConnectedServiceCredentialRoutesV3(app);
     registerConnectedServiceRefreshLeaseRoutesV3(app, { refreshLeaseMaxMs });
     const accountGroupsApp = createServerFeatureGatedRouteApp(app, "connectedServices.accountGroups", process.env);

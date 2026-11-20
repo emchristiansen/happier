@@ -73,6 +73,34 @@ class EventRouter {
         return this.userConnections.get(userId);
     }
 
+    /** Point-in-time adapter snapshot; it is neither an adoption proof nor a migration fence. */
+    async getConnectedServiceRecipients(userId: string): Promise<Array<{
+        socketId: string;
+        clientType: 'user-scoped' | 'machine-scoped';
+        machineId: string | null;
+    }>> {
+        if (!this.io) throw new Error('Socket adapter is unavailable');
+        const sockets = await this.io.in([`user-scoped:${userId}`, `user-machines:${userId}`]).fetchSockets();
+        return sockets.map((socket) => {
+            const data = socket.data as HappierSocketData;
+            // Older socket producers leave the accepted default user type undefined.
+            const clientType = data.clientType === undefined ? 'user-scoped' : data.clientType;
+            if (data.userId !== userId || (clientType !== 'user-scoped' && clientType !== 'machine-scoped')) {
+                throw new Error('Socket recipient identity is inconsistent');
+            }
+            if (typeof socket.id !== 'string' || socket.id.length === 0) {
+                throw new Error('Socket recipient identity is unavailable');
+            }
+            if (clientType === 'machine-scoped' && (typeof data.machineId !== 'string' || data.machineId.length === 0)) {
+                throw new Error('Machine recipient identity is unavailable');
+            }
+            if (clientType === 'user-scoped' && data.machineId != null && typeof data.machineId !== 'string') {
+                throw new Error('Socket recipient machine identity is invalid');
+            }
+            return { socketId: socket.id, clientType, machineId: data.machineId ?? null };
+        });
+    }
+
     /** Query the account's live socket owner, including other Redis-adapter workers. */
     async hasFocusedComputerUi(userId: string): Promise<boolean> {
         const isFocused = (data: HappierSocketData) => data.clientType === 'user-scoped'

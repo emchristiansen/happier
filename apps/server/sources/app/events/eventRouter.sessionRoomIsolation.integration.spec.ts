@@ -9,6 +9,11 @@ import { eventRouter } from "./eventRouter";
 import { getSocketRooms } from "@/app/api/socketRooms";
 import { ConnectedServiceIdSchema } from "@happier-dev/protocol";
 
+vi.mock("@/app/monitoring/metrics2", () => ({
+    socketEmissionPayloadBytesHistogram: { observe: vi.fn() },
+    socketEmissionsCounter: { inc: vi.fn() },
+}));
+
 const require = createRequire(import.meta.url);
 const { io: ioClient } = require("socket.io-client") as typeof import("socket.io-client");
 
@@ -38,6 +43,9 @@ async function startTestIoServer() {
         const sessionId = socket.handshake.auth.sessionId as string | undefined;
         const machineId = socket.handshake.auth.machineId as string | undefined;
 
+        socket.data.userId = userId;
+        socket.data.clientType = clientType;
+        socket.data.machineId = machineId;
         socket.join(getSocketRooms({ userId, clientType, sessionId, machineId, connectedServiceIds: socket.handshake.auth.connectedServiceIds }));
     });
 
@@ -121,6 +129,27 @@ async function waitForConnect(socket: any) {
 describe("eventRouter session room isolation (integration)", () => {
     afterEach(() => {
         eventRouter.clearIo();
+    });
+
+    it("snapshots only the requested account's user and machine notification recipients", async () => {
+        const server = await startTestIoServer();
+        eventRouter.setIo(server.io);
+        const user = connectClient({ url: server.url, userId: "u1", clientType: "user-scoped" });
+        const machine = connectClient({ url: server.url, userId: "u1", clientType: "machine-scoped", machineId: "m1" });
+        const session = connectClient({ url: server.url, userId: "u1", clientType: "session-scoped", sessionId: "s1" });
+        const other = connectClient({ url: server.url, userId: "u2", clientType: "machine-scoped", machineId: "m2" });
+        try {
+            await Promise.all([user, machine, session, other].map(waitForConnect));
+            const recipients = await eventRouter.getConnectedServiceRecipients("u1");
+            expect(recipients).toEqual(expect.arrayContaining([
+                { socketId: user.id, clientType: "user-scoped", machineId: null },
+                { socketId: machine.id, clientType: "machine-scoped", machineId: "m1" },
+            ]));
+            expect(recipients).toHaveLength(2);
+        } finally {
+            for (const client of [user, machine, session, other]) client.disconnect();
+            await server.close();
+        }
     });
 
     it("projects account and runtime issue updates for released readers without losing failure facts or account isolation", async () => {

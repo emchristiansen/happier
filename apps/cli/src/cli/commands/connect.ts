@@ -15,6 +15,7 @@ import { resolveConnectAuthIntent } from './connect/resolveConnectAuthIntent';
 import { resolveConnectTargetServiceIds } from './connect/resolveConnectTargetServiceIds';
 import { runConnectHoldCommand } from './connect/connectHold';
 import { runConnectAttemptAccountsCommand } from './connect/connectAttemptAccounts';
+import { readConnectedServiceRecipientBindings } from './connect/readConnectedServiceRecipientBindings';
 import { readDaemonGroupBindings } from '@/daemon/controlClient';
 import {
   CONNECT_QUOTA_SUBCOMMANDS,
@@ -44,15 +45,19 @@ export async function handleConnectCommand(args: string[]): Promise<void> {
       await handleGroupCreate(args.slice(1));
       return;
     }
-    if (operatorCommand === 'group-bindings') {
+    if (operatorCommand === 'group-bindings' || operatorCommand === 'group-recipients') {
       const rest = args.slice(1);
       if (rest.length !== 4 || new Set([rest[0], rest[2]]).size !== 2 || ![rest[0], rest[2]].includes('--service') || ![rest[0], rest[2]].includes('--group')) {
-        throw new Error('Usage: happier connect group-bindings --service <id> --group <id>');
+        throw new Error(`Usage: happier connect ${operatorCommand} --service <id> --group <id>`);
       }
       const flags = new Map([[rest[0], rest[1]], [rest[2], rest[3]]]);
       const serviceId = ConnectedServiceIdSchema.parse(flags.get('--service'));
       const groupId = ConnectedServiceAuthGroupIdSchema.parse(flags.get('--group'));
-      console.log(JSON.stringify(await readDaemonGroupBindings({ serviceId, groupId })));
+      if (operatorCommand === 'group-recipients') {
+        const credentials = await readCredentials();
+        if (!credentials) throw new Error('Not authenticated with Happier');
+        console.log(JSON.stringify(await readConnectedServiceRecipientBindings({ token: credentials.token, serviceId, groupId })));
+      } else console.log(JSON.stringify(await readDaemonGroupBindings({ serviceId, groupId })));
       return;
     }
     if (operatorCommand === 'group-member') {
@@ -198,7 +203,10 @@ ${targetLines}
   happier connect group-create --service <id> --group <id> --member-json <json> [--member-json <json> ...] --policy-json <json>
                                Create a group with explicitly enabled members; may notify live sessions
   happier connect group-bindings --service <id> --group <id>
-                               List tracked runners; null profile means unknown, not absent
+                               Read local daemon provider proofs; restored/launch metadata is not proof
+  happier connect group-recipients --service <id> --group <id>
+                               Read authenticated account recipients and matching local daemon observations
+                               Remote/UI/offline coverage and prior baseline remain unknown; not a migration fence
   happier connect group-member disable --service <id> --group <id> --profile <id> --expected-generation <number>
                                Disable one member using generation CAS; may affect live sessions
   happier connect attempt-accounts [--session <id>] [--attempt <id>]  Runtime-auth attempts joined to provider-observed accounts (JSON)

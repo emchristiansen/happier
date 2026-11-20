@@ -232,7 +232,7 @@ export function startSocket(app: Fastify) {
         }
 
         socketData.userId = verified.userId;
-        socketData.clientType = clientType;
+        socketData.clientType = clientType ?? 'user-scoped';
         socketData.clientPurpose = clientPurpose;
         socketData.sessionId = sessionId;
         socketData.machineId = machineId;

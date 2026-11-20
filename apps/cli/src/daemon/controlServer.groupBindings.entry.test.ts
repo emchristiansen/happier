@@ -7,7 +7,7 @@ import { createTempDirSync, removeTempDirSync } from '@/testkit/fs/tempDir';
 import { createDaemonControlApp } from './controlServer';
 
 describe('group-bindings CLI to daemon', () => {
-  it('returns the daemon-owned applied member, not a pending target', async () => {
+  it('refuses restored and launch metadata as a provider baseline without a live observer', async () => {
     const home = createTempDirSync('happier-bindings-composed-');
     const metadata = { path: '/', host: 'host', homeDir: '/', happyHomeDir: '/', happyLibDir: '/', happyToolsDir: '/', connectedServices: { v: 1 as const, bindingsByServiceId: { 'claude-subscription': { source: 'connected' as const, selection: 'group' as const, groupId: 'pool', member: { assignment: 'per_session' as const, profileId: 'old', decisionId: 'd1', reason: 'initial_sampled' as const, appliedAtMs: 1 }, materializedAssignment: { profileId: 'next', decisionId: 'd2', reason: 'failover' as const, materializedAtMs: 2 } } } } };
     const launchOnly = { v: 1 as const, bindingsByServiceId: { 'claude-subscription': { source: 'connected' as const, selection: 'group' as const, groupId: 'pool' } } };
@@ -26,12 +26,9 @@ describe('group-bindings CLI to daemon', () => {
         child.stdout.on('data', chunk => { stdout += String(chunk); }); child.stderr.on('data', chunk => { stderr += String(chunk); });
         child.on('error', reject); child.on('exit', code => resolve({ code, stdout, stderr }));
       });
-      expect(result.code, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({ children: [
-        { sessionId: 's1', pid: 123, currentProfileId: 'old', pendingProfileId: 'next' },
-        { sessionId: 'launch', pid: 124, currentProfileId: null, pendingProfileId: null },
-        { sessionId: 'launch-member', pid: 125, currentProfileId: null, pendingProfileId: 'next' },
-      ] });
+      expect(result.code).not.toBe(0);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('group_binding_observation_unknown');
     } finally { await app.close(); removeTempDirSync(home); }
   }, 70_000);
 });

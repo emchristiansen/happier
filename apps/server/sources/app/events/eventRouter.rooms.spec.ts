@@ -21,6 +21,41 @@ describe("eventRouter (rooms)", () => {
         socketEmissionsInc.mockReset();
     });
 
+    it("reports an account-scoped recipient snapshot without inventing applied state", async () => {
+        const fetchSockets = vi.fn().mockResolvedValue([
+            { id: "machine-socket", data: { userId: "account", clientType: "machine-scoped", machineId: "machine" } },
+            { id: "user-socket", data: { userId: "account", clientType: "user-scoped" } },
+            { id: "legacy-user-socket", data: { userId: "account" } },
+        ]);
+        const inRoom = vi.fn().mockReturnValue({ fetchSockets });
+        eventRouter.setIo({ in: inRoom } as any);
+        expect(await eventRouter.getConnectedServiceRecipients("account")).toEqual([
+            { socketId: "machine-socket", clientType: "machine-scoped", machineId: "machine" },
+            { socketId: "user-socket", clientType: "user-scoped", machineId: null },
+            { socketId: "legacy-user-socket", clientType: "user-scoped", machineId: null },
+        ]);
+        expect(inRoom).toHaveBeenCalledWith(["user-scoped:account", "user-machines:account"]);
+    });
+
+    it("fails closed when the adapter fails or returns another account", async () => {
+        await expect(eventRouter.getConnectedServiceRecipients("account")).rejects.toThrow();
+        const fetchSockets = vi.fn().mockRejectedValueOnce(new Error("adapter unavailable")).mockResolvedValueOnce([
+            { id: "other", data: { userId: "other", clientType: "machine-scoped", machineId: "machine" } },
+        ]);
+        eventRouter.setIo({ in: () => ({ fetchSockets }) } as any);
+        await expect(eventRouter.getConnectedServiceRecipients("account")).rejects.toThrow();
+        await expect(eventRouter.getConnectedServiceRecipients("account")).rejects.toThrow();
+    });
+
+    it("rejects malformed recipient identifiers rather than emitting a misleading snapshot", async () => {
+        const fetchSockets = vi.fn()
+            .mockResolvedValueOnce([{ id: "", data: { userId: "account", clientType: "user-scoped" } }])
+            .mockResolvedValueOnce([{ id: "s", data: { userId: "account", clientType: "machine-scoped", machineId: 123 } }]);
+        eventRouter.setIo({ in: () => ({ fetchSockets }) } as any);
+        await expect(eventRouter.getConnectedServiceRecipients("account")).rejects.toThrow();
+        await expect(eventRouter.getConnectedServiceRecipients("account")).rejects.toThrow();
+    });
+
     it("throws when HAPPY_SOCKET_ROOMS_ONLY=1 and io is not initialized", () => {
         const envSnapshot = snapshotEnv();
         applyEnvValues({

@@ -1,4 +1,5 @@
 export const HAPPY_PROTOCOL_PACKAGE = '@happier-dev/protocol';
+export { ConnectedServiceRecipientV1Schema, ConnectedServiceRecipientSnapshotV1Schema, type ConnectedServiceRecipientSnapshotV1 } from './connect/connectedServiceRecipients.js';
 export { lazySchema } from './lazySchema.js';
 export {
   SessionPermissionResponseSchema,
