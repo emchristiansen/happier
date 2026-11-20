@@ -35,6 +35,7 @@ import {
   createConnectedServiceCredentialApi,
   getConfirmedAccountEncryptionMode,
   type ConnectedServiceAuthGroupApi,
+  type ConnectedServiceAuthGroupCreateApi,
   type ConnectedServiceCredentialHealthApi,
   type ConnectedServiceCredentialApi,
   type ConnectedServiceCredentialHealthRead,
@@ -404,7 +405,7 @@ export class ApiClient {
   private readonly pushClient: PushNotificationClient;
   private readonly connectedServiceCredentialApi: ConnectedServiceCredentialApi
     & ConnectedServiceCredentialHealthApi
-    & ConnectedServiceAuthGroupApi;
+    & ConnectedServiceAuthGroupApi & ConnectedServiceAuthGroupCreateApi;
   /** Per-group assignment reservations for per_session_softmax groups (spec A.3). */
   readonly connectedServiceAssignmentReservations: ConnectedServiceAssignmentReservationApi;
   private readonly connectedServiceProfileListCache = new Map<ConnectedServiceId, ConnectedServiceProfileListCacheEntry>();
@@ -1065,6 +1066,13 @@ export class ApiClient {
     serviceId: ConnectedServiceId;
   }): Promise<readonly ConnectedServiceAuthGroupV1[]> {
     return await this.connectedServiceCredentialApi.listConnectedServiceAuthGroups(params);
+  }
+
+  async createConnectedServiceAuthGroup(params: {
+    serviceId: ConnectedServiceId;
+    body: import('@happier-dev/protocol').ConnectedServiceAuthGroupCreateRequestV1;
+  }): Promise<ConnectedServiceAuthGroupV1> {
+    return this.connectedServiceCredentialApi.createConnectedServiceAuthGroup({ serviceId: params.serviceId, request: params.body });
   }
 
   async updateConnectedServiceAuthGroupActiveProfile(params: {

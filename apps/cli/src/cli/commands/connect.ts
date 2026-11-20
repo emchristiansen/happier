@@ -4,7 +4,7 @@ import { ApiClient } from '@/api/api';
 import type { CloudConnectTarget, CloudConnectTargetStatus } from '@/cloud/connectTypes';
 import { AGENTS } from '@/backends/catalog';
 import { promptInput } from '@/terminal/prompts/promptInput';
-import { buildConnectedServiceCredentialRecord, supportsConnectedServiceOperation, ConnectedServiceIdSchema, ConnectedServiceProfileIdSchema, ConnectedServiceAuthGroupIdSchema, type ConnectedServiceId } from '@happier-dev/protocol';
+import { buildConnectedServiceCredentialRecord, supportsConnectedServiceOperation, ConnectedServiceIdSchema, ConnectedServiceProfileIdSchema, ConnectedServiceAuthGroupIdSchema, ConnectedServiceAuthGroupCreateRequestV1Schema, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { CommandContext } from '@/cli/commandRegistry';
 import { buildConnectedAccountOauthCredentialRecord } from '@/daemon/connectedServices/descriptors/buildConnectedAccountCredentialRecord';
@@ -40,6 +40,10 @@ import { fail, info, neutral, ok, sectionTitle, warn } from '@happier-dev/cli-co
  */
 export async function handleConnectCommand(args: string[]): Promise<void> {
     const operatorCommand = args[0]?.toLowerCase();
+    if (operatorCommand === 'group-create') {
+      await handleGroupCreate(args.slice(1));
+      return;
+    }
     if (operatorCommand === 'group-bindings') {
       const rest = args.slice(1);
       if (rest.length !== 4 || new Set([rest[0], rest[2]]).size !== 2 || ![rest[0], rest[2]].includes('--service') || ![rest[0], rest[2]].includes('--group')) {
@@ -116,6 +120,34 @@ export async function handleConnectCommand(args: string[]): Promise<void> {
     await handleConnectVendor(visibleTarget, options);
 }
 
+async function handleGroupCreate(args: string[]): Promise<void> {
+  const usage = 'Usage: happier connect group-create --service <id> --group <id> --member-json <json> [--member-json <json> ...] --policy-json <json>';
+  const values = new Map<string, string>();
+  const members: Array<{ profileId: string; priority: number; enabled: true }> = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const key = args[i]; const value = args[i + 1];
+    if (!['--service', '--group', '--member-json', '--policy-json'].includes(key) || !value || value.startsWith('--')) throw new Error(usage);
+    if (key === '--member-json') {
+      const member: unknown = JSON.parse(value);
+      if (!member || typeof member !== 'object' || Array.isArray(member)) throw new Error(usage);
+      const entry = member as Record<string, unknown>;
+      if (Object.keys(entry).some(k => !['profileId', 'priority'].includes(k)) || !Number.isSafeInteger(entry.priority)) throw new Error(usage);
+      members.push({ profileId: ConnectedServiceProfileIdSchema.parse(entry.profileId), priority: entry.priority as number, enabled: true });
+    }
+    else { if (values.has(key)) throw new Error(usage); values.set(key, value); }
+  }
+  if (values.size !== 3 || members.length === 0 || new Set(members.map(m => m.profileId)).size !== members.length) throw new Error(usage);
+  const serviceId = ConnectedServiceIdSchema.parse(values.get('--service'));
+  const groupId = ConnectedServiceAuthGroupIdSchema.parse(values.get('--group'));
+  const body = ConnectedServiceAuthGroupCreateRequestV1Schema.parse({
+    groupId, members, policy: JSON.parse(values.get('--policy-json')!),
+  });
+  const credentials = await readCredentials();
+  if (!credentials) throw new Error('Not authenticated with Happier');
+  const api = await ApiClient.create(credentials);
+  console.log(JSON.stringify({ group: await api.createConnectedServiceAuthGroup({ serviceId, body }) }));
+}
+
 async function handleGroupMemberDisable(args: string[]): Promise<void> {
   const usage = 'Usage: happier connect group-member disable --service <id> --group <id> --profile <id> --expected-generation <number>';
   if (args[0] !== 'disable') throw new Error(usage);
@@ -163,6 +195,8 @@ ${targetLines}
   happier connect status       Show every stored profile and its health, per vendor
   happier connect status --profile <id>        Show only profiles with this id
   happier connect hold set|release|list        Keep group selection off a known-held profile
+  happier connect group-create --service <id> --group <id> --member-json <json> [--member-json <json> ...] --policy-json <json>
+                               Create a group with explicitly enabled members; may notify live sessions
   happier connect group-bindings --service <id> --group <id>
                                List tracked runners; null profile means unknown, not absent
   happier connect group-member disable --service <id> --group <id> --profile <id> --expected-generation <number>

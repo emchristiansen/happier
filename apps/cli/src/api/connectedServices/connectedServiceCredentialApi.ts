@@ -6,6 +6,7 @@ import {
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER,
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
   appendConnectedServiceAuthGroupReaderCapabilities,
+  ConnectedServiceAuthGroupCreateRequestV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,
   ConnectedServiceAuthGroupListResponseV1Schema,
   ConnectedServiceAuthGroupResponseV1Schema,
@@ -150,6 +151,13 @@ export type ConnectedServiceCredentialHealthApi = Readonly<{
   }) => Promise<ConnectedServiceCredentialHealthRead>;
 }>;
 
+export type ConnectedServiceAuthGroupCreateApi = Readonly<{
+  createConnectedServiceAuthGroup: (params: {
+    serviceId: ConnectedServiceId;
+    request: z.input<typeof ConnectedServiceAuthGroupCreateRequestV1Schema>;
+  }) => Promise<ConnectedServiceAuthGroupV1>;
+}>;
+
 export type ConnectedServiceAuthGroupApi = Readonly<{
   listConnectedServiceAuthGroups: (params: {
     serviceId: ConnectedServiceId;
@@ -200,7 +208,7 @@ function createCausePreservingError(message: string, cause: unknown): Error {
 
 export function createConnectedServiceCredentialApi(
   credentials: Credentials,
-): ConnectedServiceCredentialApi & ConnectedServiceCredentialHealthApi & ConnectedServiceAuthGroupApi {
+): ConnectedServiceCredentialApi & ConnectedServiceCredentialHealthApi & ConnectedServiceAuthGroupApi & ConnectedServiceAuthGroupCreateApi {
   const token = credentials.token;
 
   return {
@@ -211,6 +219,7 @@ export function createConnectedServiceCredentialApi(
     getConnectedServiceCredentialSealed: async (params) => getConnectedServiceCredentialSealed({ token, ...params }),
     getConnectedServiceCredentialPlain: async (params) => getConnectedServiceCredentialPlain({ token, ...params }),
     readConnectedServiceCredentialHealth: async (params) => readConnectedServiceCredentialHealth({ token, ...params }),
+    createConnectedServiceAuthGroup: async (params) => createConnectedServiceAuthGroup({ token, ...params }),
     listConnectedServiceAuthGroups: async (params) => listConnectedServiceAuthGroups({ token, ...params }),
     getConnectedServiceAuthGroup: async (params) => getConnectedServiceAuthGroup({ token, ...params }),
   };
@@ -480,6 +489,68 @@ export async function getConnectedServiceCredentialPlain(params: Readonly<{
     });
     throw new Error(`Failed to get connected service credential: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
+}
+
+/** A failed create may have committed. Never retry until the group has been reconciled. */
+export class ConnectedServiceAuthGroupCreateUnconfirmedError extends Error {
+  constructor() {
+    super('Group creation is unconfirmed; reconcile the group before retrying');
+    this.name = 'ConnectedServiceAuthGroupCreateUnconfirmedError';
+  }
+}
+
+function containsRequestedFields(actual: unknown, requested: unknown): boolean {
+  if (Array.isArray(requested)) {
+    return Array.isArray(actual) && actual.length === requested.length &&
+      requested.every((value, index) => containsRequestedFields(actual[index], value));
+  }
+  if (requested !== null && typeof requested === 'object') {
+    if (actual === null || typeof actual !== 'object' || Array.isArray(actual)) return false;
+    return Object.entries(requested).every(([key, value]) =>
+      containsRequestedFields((actual as Record<string, unknown>)[key], value));
+  }
+  return Object.is(actual, requested);
+}
+
+export async function createConnectedServiceAuthGroup(params: Readonly<{
+  token: string;
+  serviceId: ConnectedServiceId;
+  request: z.input<typeof ConnectedServiceAuthGroupCreateRequestV1Schema>;
+}>): Promise<ConnectedServiceAuthGroupV1> {
+  const body = ConnectedServiceAuthGroupCreateRequestV1Schema.parse(params.request);
+  if (new Set(body.members.map(member => member.profileId)).size !== body.members.length) {
+    throw new Error('Duplicate group member profile ID');
+  }
+  let response;
+  try {
+    response = await axios.post(
+      appendConnectedServiceAuthGroupReaderCapabilities(`${resolveServerHttpBaseUrl()}/v3/connect/${encodeURIComponent(params.serviceId)}/groups`),
+      body,
+      {
+        headers: { ...authHeaders(params.token), [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE },
+        timeout: resolveConnectedServicesServerApiTimeoutMs(),
+        maxRedirects: 0,
+        validateStatus: () => true,
+      },
+    );
+  } catch {
+    throw new ConnectedServiceAuthGroupCreateUnconfirmedError();
+  }
+  if (response.status !== 200) throw new ConnectedServiceAuthGroupCreateUnconfirmedError();
+  // The shared schema defaults a missing members array; require actual response evidence.
+  const rawGroup = response.data?.group;
+  const parsed = ConnectedServiceAuthGroupResponseV1Schema.safeParse(response.data);
+  if (!parsed.success || !Array.isArray(rawGroup?.members)) throw new ConnectedServiceAuthGroupCreateUnconfirmedError();
+  const group = parsed.data.group;
+  const membersMatch = rawGroup.members.length === body.members.length && body.members.every(expected =>
+    rawGroup.members.filter((actual: unknown) => containsRequestedFields(actual, {
+      serviceId: params.serviceId, groupId: body.groupId, ...expected,
+    })).length === 1);
+  if (group.serviceId !== params.serviceId || group.groupId !== body.groupId || !membersMatch ||
+      (body.activeProfileId != null && rawGroup.activeProfileId !== body.activeProfileId) ||
+      (body.displayName !== undefined && rawGroup.displayName !== body.displayName) ||
+      !containsRequestedFields(rawGroup.policy, body.policy ?? {})) throw new ConnectedServiceAuthGroupCreateUnconfirmedError();
+  return group;
 }
 
 export async function listConnectedServiceAuthGroups(params: Readonly<{
