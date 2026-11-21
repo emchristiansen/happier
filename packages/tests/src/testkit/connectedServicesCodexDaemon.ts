@@ -17,6 +17,7 @@ import { repoRootDir } from './paths';
 import { ensureCliSharedDepsBuilt } from './process/cliDist';
 import { startServerLight, type StartedServer } from './process/serverLight';
 import { waitFor } from './timing';
+import { startInstalledConnectedServicesRelay, startInstalledConnectedServicesDaemon, type ConnectedServicesInstalledRuntime } from './connectedServicesInstalledRuntime';
 
 export type FakeTokenServerRequest = Readonly<{
   path: string;
@@ -91,16 +92,24 @@ export async function startConnectedServicesCodexDaemon(params: Readonly<{
   idToken: string | null;
   expiresAt: number;
   authMode?: 'legacy' | 'dataKey';
+  installedRuntime?: ConnectedServicesInstalledRuntime;
+  prepareAccount?: (account: Readonly<{ serverBaseUrl: string; auth: TestAuth; accountSecret: Uint8Array }>) => Promise<void>;
   serverExtraEnv?: Record<string, string>;
   daemonExtraEnv?: Record<string, string>;
   resolveDaemonServerBaseUrl?: (serverBaseUrl: string) => Promise<string>;
 }>): Promise<StartedConnectedServicesCodexDaemonFixture> {
   const startedAt = new Date().toISOString();
-  const server = await startServerLight({
+  const server = params.installedRuntime ? await startInstalledConnectedServicesRelay({
+    testDir: params.testDir,
+    runtime: params.installedRuntime,
+    extraEnv: params.serverExtraEnv,
+  }) : await startServerLight({
     testDir: params.testDir,
     dbProvider: 'sqlite',
     ...(params.serverExtraEnv ? { extraEnv: params.serverExtraEnv } : {}),
   });
+  let ownedDaemon: StartedDaemon | undefined;
+  try {
   const serverBaseUrl = server.baseUrl;
   const auth = await createTestAuth(serverBaseUrl);
   const daemonServerBaseUrl = params.resolveDaemonServerBaseUrl
@@ -201,6 +210,7 @@ export async function startConnectedServicesCodexDaemon(params: Readonly<{
   }, { timeoutMs: 30_000 });
   const put = putHolder.current;
   if (!put) throw new Error('failed to seed connected service credential');
+  await params.prepareAccount?.({ serverBaseUrl, auth, accountSecret: secret });
 
   const acpStubProvider = resolve(
     join(repoRootDir(), 'packages', 'tests', 'fixtures', 'acp-stub-provider', 'acp-stub-provider.mjs'),
@@ -219,17 +229,23 @@ export async function startConnectedServicesCodexDaemon(params: Readonly<{
     HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: '1',
     HAPPIER_CONNECTED_SERVICES_REFRESH_TICK_MS: '300000',
     HAPPIER_CONNECTED_SERVICES_OPENAI_CODEX_OAUTH_TOKEN_URL: params.tokenUrl,
-    HAPPIER_E2E_PROVIDER_USE_CLI_SOURCE_ENTRYPOINT: '1',
+    HAPPIER_E2E_PROVIDER_USE_CLI_SOURCE_ENTRYPOINT: params.installedRuntime ? '0' : '1',
     ...(params.daemonExtraEnv ?? {}),
   };
 
-  await ensureCliSharedDepsBuilt({ testDir: params.testDir, env: daemonEnv });
-  const daemon = await startTestDaemon({
+  if (!params.installedRuntime) await ensureCliSharedDepsBuilt({ testDir: params.testDir, env: daemonEnv });
+  const daemon = params.installedRuntime ? await startInstalledConnectedServicesDaemon({
+    testDir: params.testDir,
+    happyHomeDir: daemonHomeDir,
+    env: daemonEnv,
+    runtime: params.installedRuntime,
+  }) : await startTestDaemon({
     testDir: params.testDir,
     happyHomeDir: daemonHomeDir,
     env: daemonEnv,
     startupTimeoutMs: 120_000,
   });
+  ownedDaemon = daemon;
   const daemonPort = daemon.state.httpPort;
   const controlToken = daemon.state.controlToken;
   await waitFor(async () => {
@@ -254,6 +270,11 @@ export async function startConnectedServicesCodexDaemon(params: Readonly<{
     controlToken,
     acpStubProvider,
   };
+  } catch (error) {
+    try { await ownedDaemon?.stop(); }
+    finally { await server.stop(); }
+    throw error;
+  }
 }
 
 export async function spawnConnectedCodexSession(

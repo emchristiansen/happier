@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { withTimeoutMs } from './timing/withTimeout';
 import { startHttpRequestRecordingProxy } from './httpRequestRecordingProxy';
+import { waitFor } from './timing';
 
 function listen(server: ReturnType<typeof createServer>, host = '127.0.0.1'): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -68,6 +69,44 @@ async function requestThroughProxy(params: Readonly<{
 }
 
 describe('startHttpRequestRecordingProxy', () => {
+  it('records cancellation while a request is held and never forwards the canceled request', async () => {
+    const upstreamPaths: string[] = [];
+    const target = createServer((req, res) => { upstreamPaths.push(req.url ?? '/'); res.end('ok'); });
+    await listen(target);
+    const address = target.address();
+    if (!address || typeof address !== 'object') throw new Error('target server did not bind');
+    let release!: () => void;
+    let observed!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { observed = resolve; });
+    const proxy = await startHttpRequestRecordingProxy({
+      targetBaseUrl: `http://127.0.0.1:${address.port}`,
+      delayRequestMs: async (request) => {
+        if (request.path === '/held') { observed(); await held; }
+        return 0;
+      },
+    });
+    const request = httpRequest(new URL('/held', proxy.baseUrl));
+    request.on('error', () => {});
+    try {
+      request.end();
+      await entered;
+      const closed = new Promise<void>((resolve) => request.once('close', () => resolve()));
+      request.destroy();
+      await closed;
+      await waitFor(async () => proxy.entries()[0]?.endedAtMs !== null, { timeoutMs: 1_000 });
+      expect(proxy.entries()[0]).toMatchObject({ statusCode: null, responseDisposition: null });
+      release();
+      await requestThroughProxy({ baseUrl: proxy.baseUrl, path: '/neighbor' });
+      expect(upstreamPaths).toEqual(['/neighbor']);
+    } finally {
+      release();
+      request.destroy();
+      await proxy.stop();
+      await closeServer(target);
+    }
+  });
+
   it('drops exactly one exact-path response only after the upstream 2xx completes', async () => {
     const exactPath = '/v2/sessions/session-1/pending/local-1/delivery/accepted';
     const querySecret = 'test-secret-query-token';

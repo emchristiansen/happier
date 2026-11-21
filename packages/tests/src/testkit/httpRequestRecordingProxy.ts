@@ -189,6 +189,8 @@ export async function startHttpRequestRecordingProxy(params: Readonly<{
       return;
     }
     const entry = begin(req, false);
+    // A held request can time out before forwarding begins; retain that cancellation immediately.
+    res.once('close', () => finish(entry, { statusCode: res.headersSent ? res.statusCode : null }));
     try {
       const delayMs = normalizeDelayMs(await params.delayRequestMs?.(entry));
       if (delayMs > 0) await sleep(delayMs);
@@ -200,6 +202,7 @@ export async function startHttpRequestRecordingProxy(params: Readonly<{
       return;
     }
 
+    if (res.destroyed) return;
     const headers = { ...req.headers, host: target.host };
     const dropArm = consumeMatchingResponseDropArm(entry);
     const upstream = httpRequest({
@@ -290,7 +293,6 @@ export async function startHttpRequestRecordingProxy(params: Readonly<{
       res.end('proxy upstream failed');
       finish(entry, { statusCode: res.statusCode, error: error.message, responseDisposition: 'forwarded' });
     });
-    res.once('close', () => finish(entry, { statusCode: res.statusCode || null }));
     req.pipe(upstream);
   });
 
