@@ -166,6 +166,51 @@ export async function captureClaudeRuntimeAuthRequestIdentity(session: RuntimeIs
     await identity;
 }
 
+/**
+ * The group an observed provider organization is reported against, and the home this runner's own
+ * launch materialized (its provenance; the daemon decides what the evidence may prove). A shared group
+ * runner, or a converting session's runner, is launched with the group selection on the group's
+ * shared home. A per_session_softmax runner is launched with a profile selection on its member's own
+ * home; its session binding still names the group and the member it was materialized onto (or
+ * adopted), and only that member's observation is reported, so the daemon can adopt the pending
+ * target this runner was launched for (spec T1/T19).
+ */
+function resolveClaudeProviderIdentityReport(
+    session: RuntimeIssueSession,
+): Readonly<{ groupId: string; launchHome: 'group' | 'member' }> | null {
+    const selection = resolveClaudeRuntimeIssueSelection(session);
+    if (!selection || selection.serviceId !== 'claude-subscription') return null;
+    if (selection.kind === 'group') return { groupId: selection.groupId, launchHome: 'group' };
+    if (selection.kind !== 'profile') return null;
+    const binding = findConnectedServiceBindingSelectionFromSessionMetadata(session.client, 'claude-subscription');
+    if (binding?.source !== 'connected' || binding.selection !== 'group') return null;
+    // The launched member is either the still-applied member (it keeps serving, and its failures stay
+    // attributable, while another target is pending: R19-PENDING-SOURCE-01) or the pending member-home
+    // target this runner was launched for. A group-home pending target is never a member home.
+    const pending = binding.materializedAssignment;
+    const launchedOnMemberHome = binding.member?.profileId === selection.profileId
+        || (pending !== undefined && pending.home !== 'group' && pending.profileId === selection.profileId);
+    return launchedOnMemberHome ? { groupId: binding.groupId, launchHome: 'member' } : null;
+}
+
+/**
+ * A per_session_softmax runner reports a failure in its member home's exact form: the session
+ * binding's group, its own profile and credential revision, and no group generation (no shared
+ * generation applies to a member's own home). The daemon verifies that form against the runner's
+ * registered member-home binding. Any other session is reported as before.
+ */
+function withPerSessionMemberHomeGroup<T extends Readonly<{ profileId?: string | null; groupId?: string | null }>>(
+    session: RuntimeIssueSession,
+    classification: T,
+): T {
+    if (classification.groupId) return classification;
+    const report = resolveClaudeProviderIdentityReport(session);
+    const selection = resolveClaudeRuntimeIssueSelection(session);
+    if (report?.launchHome !== 'member' || selection?.kind !== 'profile') return classification;
+    if (!classification.profileId || classification.profileId !== selection.profileId) return classification;
+    return { ...classification, groupId: report.groupId, perSessionMemberHome: true };
+}
+
 /** Every launcher feeds its existing trusted raw channel here; history never reconciles live identity. */
 export function observeClaudeRuntimeAuthTranscript(
     session: RuntimeIssueSession,
@@ -182,8 +227,9 @@ export function observeClaudeRuntimeAuthTranscript(
             void captureClaudeRuntimeAuthRequestIdentity(session);
         }
     }
-    const selection = resolveClaudeRuntimeIssueSelection(session);
-    if (selection?.kind !== 'group' || selection.serviceId !== 'claude-subscription') return;
+    const report = resolveClaudeProviderIdentityReport(session);
+    if (!report) return;
+    const { groupId } = report;
     routeClaudeAttachment(value, {
         onCredentialOrganization(event) {
             if (!session.sessionId || event.sourceSessionId !== session.sessionId) return;
@@ -191,11 +237,13 @@ export function observeClaudeRuntimeAuthTranscript(
                 sessionId: session.client.sessionId,
                 event: 'provider_identity_observed',
                 providerIdentity: {
-                    serviceId: selection.serviceId,
-                    groupId: selection.groupId,
+                    serviceId: 'claude-subscription',
+                    groupId,
                     providerOrganizationId: event.organizationId,
                     observedAtMs: event.timestampMs,
                     sourceSessionId: event.sourceSessionId,
+                    runnerPid: process.pid,
+                    launchHome: report.launchHome,
                 },
             }).then((result) => {
                 if ('error' in result && result.error) {
@@ -723,10 +771,10 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
         selection,
     });
     const classification = classifiedFailure
-        ? { ...classifiedFailure,
+        ? withPerSessionMemberHomeGroup(session, { ...classifiedFailure,
             ...(requestIdentity ? await requestIdentity.identity : {}),
             ...await providerOrganization,
-            ...(runtimeIssueFingerprint ? { runtimeIssueFingerprint } : {}) }
+            ...(runtimeIssueFingerprint ? { runtimeIssueFingerprint } : {}) })
         : null;
     if (!classification) return;
     const observedLimitedWindow = options?.observedWindows?.find((window) => (
@@ -857,14 +905,14 @@ export async function surfaceClaudeRuntimeAuthFailure(
     const runtimeIssueFingerprint = !subagentScoped
         ? beginConnectedClaudeTurnFailure(session, issue, logPrefix)
         : undefined;
-    const classification = {
+    const classification = withPerSessionMemberHomeGroup(session, {
         ...initialClassification,
         ...(requestIdentity ? await requestIdentity.identity : 'transcriptPath' in session
             ? { sourceProviderAccountId: null, sourceProviderOrganizationId: null }
             : await enrichClaudeRuntimeEvidenceWithAccountIdentity(session, initialClassification)),
         ...await providerOrganization,
         ...(runtimeIssueFingerprint ? { runtimeIssueFingerprint } : {}),
-    };
+    });
     const recoveryReport = await reportConnectedServiceRuntimeAuthFailureToDaemon({
         sessionId: session.client.sessionId,
         switchesThisTurn: 0,

@@ -124,7 +124,16 @@ type RuntimeAuthFailureSourceBindingResolver = (input: Readonly<{
 }>) => Promise<RuntimeAuthFailureSourceBinding | null>;
 
 export type RegisteredRuntimeAuthFailureSourceResolution =
-  | Readonly<{ status: 'bound'; binding: RuntimeAuthFailureSourceBinding }>
+  | Readonly<{
+      status: 'bound';
+      binding: RuntimeAuthFailureSourceBinding;
+      /**
+       * The registered binding is a per_session_softmax member home: the runner was launched with its
+       * own profile inside the bound group, so no shared group generation applies. Its exact form is
+       * (group, profile, credential revision) with a null generation, on both sides.
+       */
+      perSessionMemberHome?: boolean;
+    }>
   | Readonly<{
       status: 'absent';
       reason: 'session_unregistered' | 'service_unbound';
@@ -427,12 +436,23 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     && classification.groupGeneration >= 0
     ? classification.groupGeneration
     : null;
-  const modernExactReport = classification !== null
+  const reportedIdentityComplete = classification !== null
     && reportedProfileId.length > 0
-    && reportedCredentialRevision.length > 0
+    && reportedCredentialRevision.length > 0;
+  // A per-session member-home report: the runner marks it, with complete identity, a group and no
+  // group generation. It is always an exact report (R19-SRC-LEGACY-01): against a registration marked
+  // as that member home it compares exactly; against any other registration it is compared like every
+  // exact report (a stale runner after conversion, rollback, pinning or credential replacement is
+  // superseded); with no registration it is refused. It never takes the legacy non-exact path. An
+  // unmarked report of the same shape is an older provider report and keeps the legacy path.
+  const memberHomeFormReport = reportedIdentityComplete
+    && classification?.perSessionMemberHome === true
+    && reportedGroupId !== null && reportedGroupId.length > 0 && reportedGeneration === null;
+  const modernExactReport = reportedIdentityComplete
     && (
       (reportedGroupId !== null && reportedGroupId.length > 0 && reportedGeneration !== null)
       || ((reportedGroupId === null || reportedGroupId.length === 0) && reportedGeneration === null)
+      || memberHomeFormReport
     );
   const exactLiveSourceResolverApplicable = typeof directLiveHotAuth === 'object'
     && directLiveHotAuth.requiresExactRuntimeIdentity === true;
@@ -469,11 +489,13 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && registeredBinding.generation >= 0
       ? registeredBinding.generation
       : null;
+    const registeredMemberHome = registeredResolution.perSessionMemberHome === true;
     const registeredBindingIsExact = registeredProfileId.length > 0
       && registeredCredentialRevision.length > 0
       && (
         (registeredGroupId !== null && registeredGeneration !== null)
         || (registeredGroupId === null && registeredGeneration === null)
+        || (registeredMemberHome && registeredGroupId !== null && registeredGeneration === null)
       );
     if (!registeredBindingIsExact) {
       const deficiencies: RegisteredRuntimeAuthFailureSourceBindingDeficiency[] = [];
@@ -618,6 +640,9 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         && confirmedBinding.groupId === (reportedGroupId || null)
         && confirmedBinding.profileId === reportedProfileId
         && confirmedBinding.credentialRevision === reportedCredentialRevision
+        // A member-home report names no group generation; only a live member home (no generation)
+        // confirms it, never the group home that a converted runner now uses.
+        && (!memberHomeFormReport || confirmedBinding.generation === null)
       ) {
         return { status: 'authorized', tracked, sourceBinding: confirmedBinding };
       }

@@ -976,6 +976,92 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       });
     });
 
+    // FAILOVER-SRC-01: a per_session_softmax runner is launched on its member's own home inside the
+    // group; no shared group generation applies to it.
+    describe('per-session member home', () => {
+      const memberHomeReport = { ...exactReport, groupGeneration: null, perSessionMemberHome: true as const };
+      const memberHomeBinding = { ...exactBinding, generation: null };
+      const authorize = (
+        classification: ConnectedServiceRuntimeFailureClassification,
+        resolution: RegisteredRuntimeAuthFailureSourceResolution,
+      ) => authorizeConnectedServiceRuntimeAuthFailureSource({
+        getChildren: () => [tracked],
+        sessionId: tracked.happySessionId,
+        classification,
+        resolveRegisteredRuntimeAuthFailureSource: () => resolution,
+        runtimeAuthApply: registryOnlyRuntimeAuthCapability,
+      }).then((value) => value, (error: unknown) => error);
+
+      it('authorizes the member-home report against the registered member-home binding', async () => {
+        await expect(authorize(memberHomeReport, { status: 'bound', binding: memberHomeBinding, perSessionMemberHome: true }))
+          .resolves.toEqual({ status: 'authorized', tracked, sourceBinding: memberHomeBinding });
+      });
+
+      const superseded = {
+        status: 'recovery_superseded', reason: 'source_tuple_mismatch',
+        serviceId: memberHomeReport.serviceId, groupId: memberHomeReport.groupId, profileId: memberHomeReport.profileId,
+      };
+
+      it('refuses the member-home form against an unmarked group binding without a generation (R19-SRC-LEGACY-01)', async () => {
+        // Never the legacy non-exact path: an unmarked registration is not a member home.
+        const outcome = await authorize(memberHomeReport, { status: 'bound', binding: memberHomeBinding });
+        expect(outcome).toBeInstanceOf(ConnectedServiceExactRuntimeSourceBindingUnavailableError);
+        expect((outcome as ConnectedServiceExactRuntimeSourceBindingUnavailableError).detail)
+          .toMatchObject({ kind: 'registered_binding_not_exact', deficiencies: ['group_generation_absent'] });
+      });
+
+      it('keeps an unmarked older report of the same shape on the legacy path', async () => {
+        const { perSessionMemberHome: _marker, ...olderReport } = memberHomeReport;
+        const outcome = await authorize(olderReport, { status: 'bound', binding: memberHomeBinding });
+        expect(outcome).toMatchObject({ status: 'authorized' });
+        expect(outcome).not.toHaveProperty('sourceBinding');
+      });
+
+      it('refuses the member-home form when the session is not registered', async () => {
+        const outcome = await authorize(memberHomeReport, {
+          status: 'absent', reason: 'session_unregistered', registeredServiceIds: [],
+        });
+        expect(outcome).toBeInstanceOf(ConnectedServiceExactRuntimeSourceBindingUnavailableError);
+        expect((outcome as ConnectedServiceExactRuntimeSourceBindingUnavailableError).detail)
+          .toMatchObject({ kind: 'registered_binding_absent' });
+      });
+
+      it.each([
+        ['converted to the group home', exactBinding],
+        ['converted to the group home on another member', { ...exactBinding, profileId: 'other' }],
+        ['rolled back to a plain profile', { ...exactBinding, groupId: null, generation: null }],
+        ['credential replaced on the member home', { ...memberHomeBinding, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' }],
+      ] as const)('supersedes a stale member-home report after the session was %s', async (_label, binding) => {
+        const marked = binding.groupId !== null && binding.generation === null;
+        await expect(authorize(memberHomeReport, {
+          status: 'bound', binding, ...(marked ? { perSessionMemberHome: true } : {}),
+        })).resolves.toEqual(superseded);
+      });
+
+      it('does not let a live group home confirm a member-home report, but a live member home does', async () => {
+        const authorizeLive = (live: typeof exactBinding | typeof memberHomeBinding) => authorizeConnectedServiceRuntimeAuthFailureSource({
+          getChildren: () => [tracked],
+          sessionId: tracked.happySessionId,
+          classification: memberHomeReport,
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding: exactBinding }),
+          resolveCurrentRuntimeAuthFailureSource: async () => live,
+          runtimeAuthApply: exactLiveRuntimeIdentityCapability,
+        });
+        await expect(authorizeLive(exactBinding)).resolves.toEqual(superseded);
+        await expect(authorizeLive(memberHomeBinding)).resolves.toEqual({ status: 'authorized', tracked, sourceBinding: memberHomeBinding });
+      });
+
+      it.each([
+        ['another group', { ...memberHomeReport, groupId: 'other' }],
+        ['another profile', { ...memberHomeReport, profileId: 'other' }],
+        ['another credential revision', { ...memberHomeReport, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' }],
+        ['a shared-home generation', exactReport],
+      ] as const)('does not authorize a member-home binding from a report naming %s', async (_label, classification) => {
+        const outcome = await authorize(classification, { status: 'bound', binding: memberHomeBinding, perSessionMemberHome: true });
+        expect(outcome).not.toMatchObject({ status: 'authorized' });
+      });
+    });
+
     it('authorizes an exact registered binding that matches the report without throwing', async () => {
       await expect(authorizeConnectedServiceRuntimeAuthFailureSource({
         getChildren: () => [tracked],

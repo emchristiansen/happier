@@ -88,7 +88,11 @@ import {
   notifyTerminalAttachmentRetiredThroughCatalog,
 } from '@/backends/catalog';
 import { CATALOG_AGENT_IDS } from '@/backends/types';
-import { processInstanceFingerprintMatches, readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
+import {
+  processInstanceFingerprintMatches,
+  readLinuxProcProcessInstanceFingerprintSync,
+  readProcessInstanceFingerprintSync,
+} from '@happier-dev/cli-common/processInstance';
 import {
   writeDaemonStateIfLockOwned,
   writeConnectedServiceBrokerState,
@@ -565,7 +569,14 @@ import {
   projectProviderObservedAccountMetadata,
   resolveAdoptedPerSessionDecisionId,
   resolveProvedSharedConversion,
+  type ProviderObservedAccountProvenance,
 } from './connectedServices/sessionAuthSwitch/providerObservedAccountMetadata';
+import { isPerSessionMemberHomeRegistration } from './connectedServices/runtimeAuth/isPerSessionMemberHomeRegistration';
+import { readTrackedLauncherIdentity } from './connectedServices/accountGroups/perSession/readTrackedLauncherIdentity';
+import { resolveProviderObservationProvenance } from './connectedServices/sessionAuthSwitch/resolveProviderObservationProvenance';
+import { readLiveParentProcessSync } from './connectedServices/accountGroups/perSession/readLiveParentProcessSync';
+import { bindWrapperReporterLineage } from './connectedServices/accountGroups/perSession/bindWrapperReporterLineage';
+import { DEFAULT_CONNECTED_SERVICE_RUNTIME_AUTH_APPLY_CAPABILITY } from './connectedServices/credentials/lifecycleTypes';
 import {
   PerSessionAssignmentLedger,
   resolvePerSessionAssignmentLedgerPath,
@@ -1007,7 +1018,12 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
   | Readonly<{ normalizedBindings: ReturnType<typeof readConnectedServiceBindingsOrEmpty>; providerObservedAccount?: never; isCurrent?: never }>
   | Readonly<{
     normalizedBindings?: never;
-    providerObservedAccount: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileId: string }>;
+    providerObservedAccount: Readonly<{
+      serviceId: ConnectedServiceId;
+      groupId: string;
+      profileId: string;
+      provenance: ProviderObservedAccountProvenance | null;
+    }>;
     isCurrent: () => boolean;
   }>
 )): Promise<Readonly<{
@@ -2053,6 +2069,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       const connectedServiceRuntimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
       const providerAccountUsageStore = createProviderAccountUsageStore();
       // per_session_softmax groups (spec A.3–A.5): this daemon's decision ledger and reservation leases.
+      // Per-session events are debug diagnostics, except each decision's trace (spec A.2 step 7, T22),
+      // which is the decision's record and is always written.
+      const logPerSessionEvent = (event: string, detail: Record<string, unknown>) => {
+        if (event === 'per_session_decision_trace') logger.infoFile(`[ConnectedServices] ${event}`, detail);
+        else logger.debug(`[ConnectedServices] ${event}`, detail);
+      };
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
@@ -2074,7 +2096,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             return processInstanceFingerprint ? { processInstanceFingerprint } : {};
           })() },
         }) === 'absent' ? 'absent' : 'present',
-        log: (event, detail) => logger.debug(`[ConnectedServices] ${event}`, detail),
+        log: logPerSessionEvent,
       });
       // Revocation of a per-session member (spec A.4, T10): the affected session is moved through its
       // own classified-failure recovery (durable intent, FIFO lock, turn boundary). One request per
@@ -3251,6 +3273,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           },
           onTrackedSessionReported: async (tracked) => {
             persistPiResumeEnvironment({ tracked, happyHomeDir: configuration.happyHomeDir, logger });
+            // A wrapper launch's reporter child: bind it to the wrapper's per-session decisions while the
+            // wrapper is still its live parent (R16-WRAPPER-02). The reporter's own process instance is
+            // read from /proc here: the tracked fingerprint may still be absent or the wrapper's when the
+            // report arrives (R19-WRAPPER-PRODUCER-01). Every report retries the binding.
+            const reporterPid = tracked.sessionRunnerPid;
+            if (typeof reporterPid === 'number' && reporterPid !== tracked.pid) {
+              await bindWrapperReporterLineage({
+                reporterPid,
+                readProcessInstance: (pid) => readLinuxProcProcessInstanceFingerprintSync(pid),
+                readParentProcess: (pid) => readLiveParentProcessSync(pid),
+                record: (input) => perSessionAssignmentRuntime.recordWrapperReporter(input),
+              }).catch((error) => logger.warn('[ConnectedServices] Per-session wrapper reporter binding failed', error));
+            }
             if (tracked.startedBy !== 'daemon') {
               // Session reports are the first durable identity boundary for terminal-started
               // runtimes. Index them through the same registry owner used by daemon spawns and
@@ -4560,7 +4595,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               createWebhookCompletion: () => ReturnType<typeof waitForSessionWebhook>,
             ): Promise<Readonly<{ acceptedResult: SpawnSessionResult; webhookCompletion: Promise<SpawnSessionResult> }>> => {
               const pid = trackedSession.pid;
-              await recordPerSessionSpawnRunner(pid);
+              // Begin the per-session runner record without yielding: tracking and the webhook
+              // finalizer below must be registered synchronously, because each launch site arms
+              // finalization right after this call returns (a yield here made every spawn fail
+              // with 'Accepted runner tracking is unavailable').
+              const perSessionRunnerRecorded = recordPerSessionSpawnRunner(pid);
               trackedSession.spawnOptionsCustody = 'accepted_live_launch';
               pidToTrackedSession.set(pid, trackedSession);
               if (spawnResourceCleanupOnExit) {
@@ -4575,13 +4614,18 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // report must use the same finalization callback as every later report.
               const webhookCompletion = createWebhookCompletion();
               runnerWebhookCompletion = webhookCompletion;
+              // Take the accepted marker's place in the per-PID marker queue before yielding, so
+              // a fast child's report marker is written after it and is never replaced by it.
+              const acceptedMarkerPersisted = persistAcceptedSpawnMarker({
+                pid,
+                spawnOptions: actualSpawnOptions,
+                directory: resolvedDirectory,
+                existingSessionId: normalizedExistingSessionId,
+              }).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error }));
+              await perSessionRunnerRecorded;
               try {
-                await persistAcceptedSpawnMarker({
-                  pid,
-                  spawnOptions: actualSpawnOptions,
-                  directory: resolvedDirectory,
-                  existingSessionId: normalizedExistingSessionId,
-                });
+                const acceptedMarker = await acceptedMarkerPersisted;
+                if (!acceptedMarker.ok) throw acceptedMarker.error;
               } catch (error) {
                 const currentPid = webhookCompletion.getCurrentPid();
                 const timeout = pidToSpawnWebhookTimeout.get(currentPid);
@@ -5283,7 +5327,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 )
                 : spawnHappyCLI(args, spawnOptions, runnerLaunchOptions);
 
-              if (happyProcess.pid) await recordPerSessionSpawnRunner(happyProcess.pid);
               if (!happyProcess.pid) {
                 logger.debug('[DAEMON RUN] Failed to spawn process - no PID returned');
                 if (spawnResourceCleanupOnFailure && !spawnResourceCleanupArmed) {
@@ -6105,6 +6148,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
             },
             runtimeAuthApplyCapabilityResolver: async ({ agentId }) => {
+              // A per-session assignment moves the session to another home (a member's own home, or
+              // the group home when converting). A provider's direct live auth surface is the home the
+              // runner already uses, so it cannot apply such a move: only a restart onto the new home
+              // can (spec A.5 C3, T7). Declaring the descriptor's capability here would make the switch
+              // policy demand a hot apply and leave the session on its failed member.
+              if (generationInput.perSessionBinding) return DEFAULT_CONNECTED_SERVICE_RUNTIME_AUTH_APPLY_CAPABILITY;
               const lifecycleDescriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(agentId);
               return lifecycleDescriptor.runtimeAuthApply;
             },
@@ -6610,6 +6659,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               registeredServiceIds: runtimeTarget.activeBindings.map((candidate) => candidate.serviceId),
             };
           }
+          const perSessionMemberHome = isPerSessionMemberHomeRegistration({
+            binding,
+            selections: runtimeTarget.connectedServiceSelections,
+            bindingsRaw: runtimeTarget.connectedServicesBindingsRaw,
+          });
           return {
             status: 'bound',
             binding: {
@@ -6619,6 +6673,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               generation: binding.generation,
               credentialRevision: binding.credentialRevision,
             },
+            ...(perSessionMemberHome ? { perSessionMemberHome: true } : {}),
           };
         };
         const resolveRuntimeAuthApplyForFailureSource = async (input: Readonly<{
@@ -7044,7 +7099,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             ),
             nowMs: () => Date.now(),
             deadlineMs: 30_000,
-            log: (event, detail) => logger.debug(`[ConnectedServices] ${event}`, detail),
+            log: logPerSessionEvent,
           });
           const routedSwitchCoordinator = {
             switchAfterClassifiedFailure: async (
@@ -8099,11 +8154,30 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               ? resolveTrackedConnectedServiceVendorResumeId({ agentId: currentAgentId, tracked: current })
               : null;
           };
-          if (tracked && observation && sourceSessionId === observation.sourceSessionId) {
+          // Evidence from a process other than the session's current runner (a delayed report of a
+          // replaced runner shares its native session id) proves nothing about the current launch.
+          const resolvedProvenance = tracked && observation
+            ? resolveProviderObservationProvenance({
+              tracked,
+              runnerPid: observation.runnerPid,
+              launchHome: observation.launchHome,
+              isDecisionLaunchedInRunner: (decisionId, runner, options) => perSessionAssignmentRuntime.isDecisionLaunchedInRunner(decisionId, runner, options),
+              readParentProcess: readLiveParentProcessSync,
+              readProcessInstance: (pid) => readLinuxProcProcessInstanceFingerprintSync(pid),
+            })
+            : null;
+          if (tracked && observation && resolvedProvenance?.kind === 'not_current_runner') {
+            logger.warn('[ConnectedServices] Provider account observation is not from the current runner', {
+              sessionId: input.sessionId, runnerPid: observation.runnerPid, trackedPid: tracked.pid,
+              errorCode: 'provider_session_account_observation_runner_not_current',
+            });
+          } else if (tracked && observation && sourceSessionId === observation.sourceSessionId) {
+            const provenance = resolvedProvenance?.kind === 'evidence' ? resolvedProvenance.provenance : null;
+            const { runnerPid: _runnerPid, launchHome: _launchHome, ...identity } = observation;
             await handleProviderObservedSessionAccount({
               runtimeRegistry: connectedServiceRuntimeRegistry,
               sessionId: input.sessionId,
-              ...observation,
+              ...identity,
               getCurrentProviderSessionId,
               getGroup: async () => await api.getConnectedServiceAuthGroup({
                 serviceId: observation.serviceId, groupId: observation.groupId,
@@ -8138,7 +8212,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 if (!binding) return;
                 const published = await persistSessionConnectedServiceBindings({
                   credentials, sessionId: input.sessionId,
-                  providerObservedAccount: { serviceId: binding.serviceId, groupId: observation.groupId, profileId: binding.profileId },
+                  providerObservedAccount: {
+                    serviceId: binding.serviceId, groupId: observation.groupId, profileId: binding.profileId, provenance,
+                  },
                   isCurrent: () => connectedServiceRuntimeRegistry.getBySessionId(input.sessionId) === target
                     && getCurrentProviderSessionId() === observation.sourceSessionId,
                 });
@@ -8152,8 +8228,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   }).catch((error) => logger.warn('[ConnectedServices] Per-session adoption settlement failed; renewal will retry', error));
                 }
                 const tracked = pidToTrackedSession.get(target.pid) ?? null;
+                const convertedRunner = tracked ? readTrackedLauncherIdentity(tracked) : null;
                 const conversions = published.provedSharedConversion
-                  ? [{ ...published.provedSharedConversion, serviceId: binding.serviceId, groupId: observation.groupId }]
+                  ? [{
+                      ...published.provedSharedConversion, serviceId: binding.serviceId, groupId: observation.groupId,
+                      ...(convertedRunner ? { convertedRunner } : {}),
+                    }]
                   // An identical observation re-checks committed metadata against this runner's launch,
                   // completing a conversion settlement interrupted after the commit.
                   : published.unchangedConnectedServices && tracked
@@ -9326,6 +9406,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               serviceId: providerAdoptedTarget.serviceId,
               groupId: providerAdoptedTarget.groupId,
               profileId: providerAdoptedTarget.profileId,
+              // A shared generation application is not a per-session runner's launch evidence.
+              provenance: null,
             },
             isCurrent: () => connectedServiceRuntimeRegistry.getBySessionId(sessionId) === settledRuntimeTarget,
           });

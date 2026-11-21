@@ -41,7 +41,7 @@ function knownRunnerOf(entry: PerSessionAssignmentLedgerEntry): PerSessionAssign
 /** Every distinct process the ledger ties to a decision (its spawn runner, latest launch and carrier). */
 function knownRunnersOf(entry: PerSessionAssignmentLedgerEntry): PerSessionAssignmentRunner[] {
   const runners: PerSessionAssignmentRunner[] = [];
-  for (const runner of [entry.launchedRunner, entry.runner, entry.carrierRunner]) {
+  for (const runner of [entry.launchedRunner, entry.runner, entry.launchedReporter, entry.carrierRunner]) {
     if (runner && !runners.some((known) => isSamePerSessionRunner(known, runner))) runners.push(runner);
   }
   return runners;
@@ -99,7 +99,42 @@ export type PerSessionProvedSharedConversion = Readonly<{
   serviceId: ConnectedServiceId;
   groupId: string;
   retiresDecisionsDecidedAtOrBeforeMs: number;
+  /**
+   * The runner whose launch on the group home proved the conversion. It runs on the group home, so a
+   * per-session decision it still lists (its launch binding keeps the previous member until adoption,
+   * and its local metadata can lag the committed conversion) is not served by it (T12-CONV-01).
+   */
+  convertedRunner?: PerSessionAssignmentRunner;
 }>;
+
+/**
+ * A live listing retired by a proved conversion (R20-CONVERSION-REBUILD-01): every carrier is exactly
+ * the converted runner of a conversion of the same subject and group, and the binding recorded the
+ * decision at or before the conversion. That runner serves the group home; its lagging listing is not
+ * a live decision and is never rebuilt, marked applied or renewed. Any other carrier keeps it live.
+ */
+function isRetiredByProvedConversion(
+  decision: PerSessionLiveDecision,
+  conversions: ReadonlyArray<PerSessionProvedSharedConversion>,
+): boolean {
+  const carriers = decision.carriers ?? [decision.runner ?? null];
+  if (carriers.length === 0 || decision.recordedAtMs === undefined) return false;
+  return conversions.some((conversion) => {
+    const converted = conversion.convertedRunner;
+    return converted !== undefined
+      && conversion.subjectId === decision.subjectId
+      && conversion.serviceId === decision.serviceId
+      && conversion.groupId === decision.groupId
+      && decision.recordedAtMs! <= conversion.retiresDecisionsDecidedAtOrBeforeMs
+      && carriers.every((carrier) => carrier !== null && isExactRunnerInstance(carrier, converted));
+  });
+}
+
+/** Exactly the same process instance: equal pid and equal, known fingerprints on both sides. */
+function isExactRunnerInstance(left: PerSessionAssignmentRunner, right: PerSessionAssignmentRunner): boolean {
+  return left.pid === right.pid && left.processInstanceFingerprint !== undefined
+    && left.processInstanceFingerprint === right.processInstanceFingerprint;
+}
 
 /** A per-session decision a live runner currently carries in its bindings. */
 export type PerSessionLiveDecision = Readonly<{
@@ -110,6 +145,11 @@ export type PerSessionLiveDecision = Readonly<{
   /** Subject the decision was reserved under (the materialization identity). */
   subjectId: string;
   applied: boolean;
+  /**
+   * When the session binding recorded this decision (the applied member's `appliedAtMs`, the pending
+   * target's `materializedAtMs`); a rebuilt entry takes it as its decision time, never "now".
+   */
+  recordedAtMs?: number;
   reason: ConnectedServiceGroupMemberAssignmentReasonV1;
   fromProfileId?: string | null;
   temperature?: number;
@@ -117,6 +157,12 @@ export type PerSessionLiveDecision = Readonly<{
   probability?: number | null;
   /** The live runner carrying the decision; a rebuilt entry keeps it for later retirement (HPI-33). */
   runner?: PerSessionAssignmentRunner;
+  /**
+   * Every live runner carrying the decision (null for a runner whose identity is unknown). Several
+   * runners of one session may carry it at once, e.g. an old member-home runner and the runner
+   * converting the session (R19-CONV-MULTIPLICITY-01). Absent means `[runner ?? null]`.
+   */
+  carriers?: ReadonlyArray<PerSessionAssignmentRunner | null>;
 }>;
 
 type Log = (event: string, detail: Record<string, unknown>) => void;
@@ -135,6 +181,8 @@ type Log = (event: string, detail: Record<string, unknown>) => void;
  */
 export class PerSessionAssignmentRuntime {
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Conversions this daemon settled, until their subject has no live runner (R20-CONVERSION-REBUILD-01). */
+  private readonly settledConversions = new Map<string, PerSessionProvedSharedConversion>();
   private tickInFlight: Promise<void> | null = null;
 
   constructor(private readonly input: Readonly<{
@@ -268,8 +316,9 @@ export class PerSessionAssignmentRuntime {
       },
       recordRunner: async (runner) => {
         launchAttempted = true;
-        for (const decisionId of decisionIds) await this.recordSpawnedRunner(decisionId, runner);
-        await this.input.ledger.recordLaunchedRunner([...new Set([...decisionIds, ...launchedDecisionIds])], runner, this.input.nowMs());
+        await this.input.ledger.recordSpawnCustody({
+          spawnDecisionIds: decisionIds, launchedDecisionIds, runner, nowMs: this.input.nowMs(),
+        });
       },
       releaseIfNeverLaunched: async () => {
         if (launchAttempted) return;
@@ -285,12 +334,77 @@ export class PerSessionAssignmentRuntime {
    * materialized, and not carried by a live runner) are released. A later decision is kept.
    */
   async settleProvedSharedConversion(conversion: PerSessionProvedSharedConversion): Promise<void> {
-    const live = new Set(this.input.listLiveDecisions().map((decision) => decision.decisionId));
+    this.log('per_session_shared_conversion_proved', { ...conversion });
+    this.settledConversions.set(`${conversion.subjectId}\u0000${conversion.serviceId}\u0000${conversion.groupId}`, conversion);
+    // A decision stays live while any runner other than the converted one (exactly that process
+    // instance) carries it, or a carrier's identity is unknown. The converted runner's own listing
+    // lags (its launch binding keeps the previous member until adoption) and never keeps it alive.
+    const converted = conversion.convertedRunner;
+    const live = new Set(this.input.listLiveDecisions()
+      .filter((decision) => (decision.carriers ?? [decision.runner ?? null]).some((carrier) => (
+        carrier === null || !converted || decision.subjectId !== conversion.subjectId || !isExactRunnerInstance(carrier, converted)
+      )))
+      .map((decision) => decision.decisionId));
     for (const entry of this.input.ledger.list()) {
-      if (live.has(entry.decisionId) || !sameSubject(entry, { ...conversion, sessionId: conversion.subjectId })) continue;
-      if (!(entry.proposal.decidedAtMs <= conversion.retiresDecisionsDecidedAtOrBeforeMs)) continue;
+      if (!sameSubject(entry, { ...conversion, sessionId: conversion.subjectId })) continue;
+      if (live.has(entry.decisionId) || !(entry.proposal.decidedAtMs <= conversion.retiresDecisionsDecidedAtOrBeforeMs)) {
+        this.log('per_session_decision_kept_by_shared_conversion', {
+          decisionId: entry.decisionId, sessionId: entry.sessionId, live: live.has(entry.decisionId),
+          decidedAtMs: entry.proposal.decidedAtMs, retiresAtOrBeforeMs: conversion.retiresDecisionsDecidedAtOrBeforeMs,
+        });
+        continue;
+      }
       this.log('per_session_decision_released_shared_conversion', { decisionId: entry.decisionId, sessionId: entry.sessionId });
       await this.release(entry.decisionId);
+    }
+  }
+
+  /**
+   * Whether `decisionId` was launched in `runner`: the ledger's launch custody of that decision (its
+   * latest launch, else the runner its own spawn recorded, as `currentRunnerOf`) names this process.
+   * Provenance for provider adoption (spec A.5 C4): evidence from any other process (an earlier
+   * runner, a replaced one) never adopts the decision. The spawn record alone suffices because launch
+   * custody is two commits and a surviving child must stay adoptable when the second one is lost
+   * (T5/T19). A runner merely observed carrying the decision (`carrierRunner`, from mutable session
+   * metadata) is never launch evidence. `requireFingerprint` demands an exact process-instance match,
+   * for identities not taken from the daemon's own tracking.
+   */
+  isDecisionLaunchedInRunner(
+    decisionId: string,
+    runner: PerSessionAssignmentRunner,
+    options: Readonly<{ requireFingerprint?: boolean }> = {},
+  ): boolean {
+    const entry = this.input.ledger.get(decisionId);
+    const launched = entry ? currentRunnerOf(entry) : undefined;
+    if (!launched) return false;
+    // The wrapper launch's own reporter child, bound by exact process instance (R16-WRAPPER-02).
+    const reporter = entry?.launchedReporter;
+    if (reporter && reporter.pid === runner.pid && reporter.processInstanceFingerprint !== undefined
+      && reporter.processInstanceFingerprint === runner.processInstanceFingerprint) return true;
+    if (options.requireFingerprint) {
+      return launched.pid === runner.pid
+        && launched.processInstanceFingerprint !== undefined
+        && launched.processInstanceFingerprint === runner.processInstanceFingerprint;
+    }
+    return isSamePerSessionRunner(launched, runner);
+  }
+
+  /**
+   * A wrapper launch reported its session-runner child: bind that child to the decisions the wrapper
+   * was launched with, while the wrapper is its live parent, so the same child stays adoptable after
+   * the wrapper exits and the child is reparented (R16-WRAPPER-02). `parent` is the reporter's live
+   * parent read with its process instance; nothing is bound without both instances.
+   */
+  async recordWrapperReporter(input: Readonly<{
+    reporter: PerSessionAssignmentRunner;
+    parent: PerSessionAssignmentRunner | null;
+  }>): Promise<void> {
+    if (!input.parent) return;
+    const bound = await this.input.ledger.recordLaunchedReporter({
+      launcher: input.parent, reporter: input.reporter, nowMs: this.input.nowMs(),
+    });
+    if (bound.length > 0) {
+      this.log('per_session_wrapper_reporter_bound', { decisionIds: bound, reporter: input.reporter, launcher: input.parent });
     }
   }
 
@@ -380,9 +494,14 @@ export class PerSessionAssignmentRuntime {
     const unsettled = new Set(entries
       .filter((entry) => isUnfinishedRecovery(entry) || isUncertainLaunch(entry))
       .map((entry) => entry.sessionId));
+    // A wrapper launch's bound reporter child outlives the wrapper (R20-REPORTER-RETIRE-01): a subject
+    // naming one whose own pid did not end is left to the renewal tick's exact probe.
+    const reporterMayLive = new Set(entries
+      .filter((entry) => entry.launchedReporter !== undefined && !ended.has(entry.launchedReporter.pid))
+      .map((entry) => entry.sessionId));
     const subjects = new Set<string>();
     for (const entry of entries) {
-      if (unsettled.has(entry.sessionId)) continue;
+      if (unsettled.has(entry.sessionId) || reporterMayLive.has(entry.sessionId)) continue;
       const known = knownRunnerOf(entry);
       if (known && ended.has(known.pid)) subjects.add(entry.sessionId);
     }
@@ -408,8 +527,15 @@ export class PerSessionAssignmentRuntime {
 
   private async runTick(): Promise<void> {
     const nowMs = this.input.nowMs();
-    const live = new Map(this.input.listLiveDecisions().map((decision) => [decision.decisionId, decision]));
     const liveSubjects = this.input.listLiveSubjectIds();
+    for (const [key, conversion] of this.settledConversions) {
+      if (!liveSubjects.has(conversion.subjectId)) this.settledConversions.delete(key);
+    }
+    const listedConversions = this.input.listProvedSharedConversions?.() ?? [];
+    const conversions = [...this.settledConversions.values(), ...listedConversions];
+    const live = new Map(this.input.listLiveDecisions()
+      .filter((decision) => !isRetiredByProvedConversion(decision, conversions))
+      .map((decision) => [decision.decisionId, decision]));
     let entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
 
     for (const decision of live.values()) {
@@ -428,7 +554,10 @@ export class PerSessionAssignmentRuntime {
     for (const entry of entries.values()) {
       if (entry.state === 'applied' && live.get(entry.decisionId)?.applied) await this.settleAdoption(entry, { includePreviouslyApplied: false });
     }
-    for (const conversion of this.input.listProvedSharedConversions?.() ?? []) {
+    // Every proved conversion the tick filters with is (re)settled, remembered callback proofs as well
+    // as readback: one deferred by an independent carrier settles once that carrier retires, even while
+    // the converted runner's metadata still lags and readback is empty (R21-CONVERSION-DEFERRED-01).
+    for (const conversion of conversions) {
       await this.settleProvedSharedConversion(conversion);
     }
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
@@ -474,7 +603,10 @@ export class PerSessionAssignmentRuntime {
         ? isUnfinishedRecovery(entry)
         : subjectsWithPendingDecision.has(entry.sessionId);
       const recordedRunner = currentRunnerOf(entry);
-      if (!successorOwned && !recoveryOwned && recordedRunner && await this.runnerProvedAbsent(recordedRunner)) {
+      // The launch's bound reporter child (exact instance) is a live witness of the same launch: both
+      // must be proved absent (R20-REPORTER-RETIRE-01).
+      if (!successorOwned && !recoveryOwned && recordedRunner && await this.runnerProvedAbsent(recordedRunner)
+        && (!entry.launchedReporter || await this.runnerProvedAbsent(entry.launchedReporter))) {
         this.log('per_session_decision_released_runner_absent', { decisionId: entry.decisionId, sessionId: entry.sessionId, pid: recordedRunner.pid });
         await this.release(entry.decisionId);
         continue;
@@ -582,7 +714,9 @@ export class PerSessionAssignmentRuntime {
       temperature: decision.temperature ?? Number.NaN,
       offsetPercent: decision.offsetPercent ?? Number.NaN,
       probability: decision.probability ?? null,
-      decidedAtMs: this.input.nowMs(),
+      // The binding's own record time, never now: a later rebuild must not look newer than a
+      // conversion that retires it (R20-CONVERSION-REBUILD-01).
+      decidedAtMs: decision.recordedAtMs ?? this.input.nowMs(),
       custody: 'reserved',
       observedReservationRevision: null,
     };

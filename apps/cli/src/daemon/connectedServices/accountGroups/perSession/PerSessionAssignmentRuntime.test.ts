@@ -291,6 +291,72 @@ describe('PerSessionAssignmentRuntime', () => {
     expect(vi.mocked(api.deleteAssignmentReservation).mock.calls.map(([params]) => params.decisionId).sort()).toEqual(['applied-a', 'failed-b', 'pending-c']);
   });
 
+  // T12-CONV-01: the converted runner's own launch binding (and lagging local metadata) still lists
+  // the previous member; that never keeps a retired decision alive. Another runner's carriage does.
+  it.each([
+    ['the converted runner itself', { pid: 7, processInstanceFingerprint: 'fp-7' }, []],
+    ['another runner', { pid: 8, processInstanceFingerprint: 'fp-8' }, ['applied-a']],
+    ['a reused pid of another process instance', { pid: 7, processInstanceFingerprint: 'fp-other' }, ['applied-a']],
+  ] as const)('settles a proved conversion when the retired member is listed by %s', async (_label, runner, kept) => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'applied-a', sessionId: 's', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('applied-a', 'a'), nowMs: 1 });
+    await ledger.markApplied('applied-a', 2);
+    const api = reservationApi();
+    const runtime = runtimeFor({ ledger, api, liveSubjects: () => new Set(['s']), live: () => [{
+      serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'applied-a', profileId: 'a', subjectId: 's',
+      applied: true, reason: 'initial_sampled', runner,
+    }] });
+    await runtime.settleProvedSharedConversion({
+      subjectId: 's', serviceId: 'claude-subscription', groupId: 'pool', retiresDecisionsDecidedAtOrBeforeMs: 10,
+      convertedRunner: { pid: 7, processInstanceFingerprint: 'fp-7' },
+    });
+    expect(ledger.list().map((entry) => entry.decisionId)).toEqual(kept);
+  });
+
+  // R19-CONV-MULTIPLICITY-01: with the real collector, an old member-home runner still carrying d1
+  // keeps it in custody whatever the tracking order; only the converted runner's own lag settles.
+  describe('conversion settlement with several carriers', () => {
+    const identity = createConnectedServiceMaterializationIdentity();
+    const member = { assignment: 'per_session' as const, profileId: 'a', decisionId: 'd1', reason: 'initial_sampled' as const, appliedAtMs: 1 };
+    const carrier = (pid: number) => ({
+      pid, processInstanceFingerprint: `fp-${pid}`, happySessionId: 'sess-1',
+      happySessionMetadataFromLocalWebhook: {
+        connectedServiceMaterializationIdentityV1: identity,
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', member } } },
+      },
+    });
+    const old = carrier(111);
+    const converted = carrier(222);
+    async function settleWith(tracked: ReadonlyArray<ReturnType<typeof carrier>>) {
+      const path = await ledgerAt();
+      const ledger = new PerSessionAssignmentLedger(path);
+      await ledger.recordProposal({ decisionId: 'd1', sessionId: identity.id, serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('d1', 'a'), nowMs: 1 });
+      await ledger.markApplied('d1', 2);
+      const runtime = runtimeFor({ ledger, api: reservationApi(), live: () => collectPerSessionLiveDecisions(tracked) });
+      await runtime.settleProvedSharedConversion({
+        subjectId: identity.id, serviceId: 'claude-subscription', groupId: 'pool', retiresDecisionsDecidedAtOrBeforeMs: 10,
+        convertedRunner: { pid: 222, processInstanceFingerprint: 'fp-222' },
+      });
+      return new PerSessionAssignmentLedger(path).list().map((entry) => entry.decisionId);
+    }
+
+    it.each([
+      ['old then converted', [old, converted]],
+      ['converted then old', [converted, old]],
+    ] as const)('keeps d1 while the old runner still carries it (%s)', async (_label, tracked) => {
+      expect(await settleWith(tracked)).toEqual(['d1']);
+    });
+
+    it('settles d1 when only the converted runner lists it', async () => {
+      expect(await settleWith([converted])).toEqual([]);
+    });
+
+    it('keeps d1 when the converted runner is listed without a process instance', async () => {
+      const { processInstanceFingerprint: _omitted, ...withoutInstance } = converted;
+      expect(await settleWith([withoutInstance as ReturnType<typeof carrier>])).toEqual(['d1']);
+    });
+  });
+
   it('keeps custody once a launch adapter was entered, even when no runner pid was observed (HPI-02)', async () => {
     const ledgerPath = await ledgerAt();
     const ledger = new PerSessionAssignmentLedger(ledgerPath);
@@ -365,3 +431,109 @@ describe('collectPerSessionLiveDecisions', () => {
     ]);
   });
 });
+
+describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', () => {
+  const runner = { pid: 42, processInstanceFingerprint: 'fp-42' };
+  async function pendingLedger() {
+    const path = await ledgerAt();
+    const ledger = new PerSessionAssignmentLedger(path);
+    await ledger.recordProposal({ decisionId: 'd', sessionId: 'csm_1', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('d', 'a'), nowMs: 1 });
+    return { path, ledger };
+  }
+
+  it('commits spawn custody once, and a reloaded ledger names the launched runner', async () => {
+    const { path, ledger } = await pendingLedger();
+    const runtime = runtimeFor({ ledger, api: reservationApi() });
+    const custody = runtime.createSpawnCustody();
+    custody.claim(['d']);
+    custody.claimLaunched(['d']);
+    await custody.recordRunner(runner);
+    const reloaded = new PerSessionAssignmentLedger(path);
+    expect(reloaded.get('d')).toMatchObject({ runner, launchedRunner: runner });
+    const after = runtimeFor({ ledger: reloaded, api: reservationApi() });
+    expect(after.isDecisionLaunchedInRunner('d', runner)).toBe(true);
+    expect(after.isDecisionLaunchedInRunner('d', { pid: 43, processInstanceFingerprint: 'fp-43' })).toBe(false);
+  });
+
+  // R16-WRAPPER-02: a wrapper launch's reporter child stays adoptable after the wrapper exits and the
+  // child is reparented, through the lineage bound while the wrapper was its live parent.
+  describe('wrapper reporter lineage', () => {
+    const wrapper = { pid: 42, processInstanceFingerprint: 'fp-42' };
+    const reporter = { pid: 77, processInstanceFingerprint: 'fp-77' };
+    async function launchedByWrapper() {
+      const { path, ledger } = await pendingLedger();
+      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, nowMs: 2 });
+      return { path, ledger, runtime: runtimeFor({ ledger, api: reservationApi() }) };
+    }
+
+    it('binds the reporter while the wrapper is its live parent, durably', async () => {
+      const { path, runtime } = await launchedByWrapper();
+      expect(runtime.isDecisionLaunchedInRunner('d', reporter)).toBe(false);
+      await runtime.recordWrapperReporter({ reporter, parent: wrapper });
+      const after = runtimeFor({ ledger: new PerSessionAssignmentLedger(path), api: reservationApi() });
+      expect(after.isDecisionLaunchedInRunner('d', reporter)).toBe(true);
+      expect(after.isDecisionLaunchedInRunner('d', reporter, { requireFingerprint: true })).toBe(true);
+    });
+
+    it.each([
+      ['a reused reporter pid of another process instance', { pid: 77, processInstanceFingerprint: 'fp-other' }],
+      ['a reporter pid without a process instance', { pid: 77 }],
+      ['another process', { pid: 78, processInstanceFingerprint: 'fp-78' }],
+    ] as const)('never adopts %s through the bound lineage', async (_label, candidate) => {
+      const { runtime } = await launchedByWrapper();
+      await runtime.recordWrapperReporter({ reporter, parent: wrapper });
+      expect(runtime.isDecisionLaunchedInRunner('d', candidate)).toBe(false);
+    });
+
+    it.each([
+      ['an unrelated parent', { pid: 50, processInstanceFingerprint: 'fp-50' }],
+      ['a reused wrapper pid of another process instance', { pid: 42, processInstanceFingerprint: 'fp-reused' }],
+      ['a parent without a process instance', { pid: 42 }],
+      ['no readable parent', null],
+    ] as const)('binds nothing for %s', async (_label, parent) => {
+      const { ledger, runtime } = await launchedByWrapper();
+      await runtime.recordWrapperReporter({ reporter, parent });
+      expect(ledger.get('d')?.launchedReporter).toBeUndefined();
+      expect(runtime.isDecisionLaunchedInRunner('d', reporter)).toBe(false);
+    });
+
+    it('is superseded by a later launch of the decision', async () => {
+      const { ledger, runtime } = await launchedByWrapper();
+      await runtime.recordWrapperReporter({ reporter, parent: wrapper });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d'], runner: { pid: 90, processInstanceFingerprint: 'fp-90' }, nowMs: 3 });
+      expect(ledger.get('d')?.launchedReporter).toBeUndefined();
+      expect(runtime.isDecisionLaunchedInRunner('d', reporter)).toBe(false);
+    });
+  });
+
+  it('keeps the original child adoptable when only the spawn runner record survived a split custody write', async () => {
+    // A ledger written by the earlier two-commit custody whose second commit (launchedRunner) was lost.
+    const { path, ledger } = await pendingLedger();
+    await ledger.recordRunner('d', runner, 2);
+    const reloaded = new PerSessionAssignmentLedger(path);
+    expect(reloaded.get('d')?.launchedRunner).toBeUndefined();
+    const runtime = runtimeFor({ ledger: reloaded, api: reservationApi() });
+    expect(runtime.isDecisionLaunchedInRunner('d', runner)).toBe(true);
+    expect(runtime.isDecisionLaunchedInRunner('d', { pid: 43, processInstanceFingerprint: 'fp-43' })).toBe(false);
+  });
+
+  it('never treats a runner merely observed carrying the decision as its launch', async () => {
+    const { ledger } = await pendingLedger();
+    await ledger.recordCarrierRunner('d', runner, 2);
+    expect(runtimeFor({ ledger, api: reservationApi() }).isDecisionLaunchedInRunner('d', runner)).toBe(false);
+  });
+
+  it('requires an exact process instance when asked (identities not taken from daemon tracking)', async () => {
+    const { ledger } = await pendingLedger();
+    await ledger.recordRunner('d', runner, 2);
+    const runtime = runtimeFor({ ledger, api: reservationApi() });
+    expect(runtime.isDecisionLaunchedInRunner('d', runner, { requireFingerprint: true })).toBe(true);
+    expect(runtime.isDecisionLaunchedInRunner('d', { pid: 42 }, { requireFingerprint: true })).toBe(false);
+    expect(runtime.isDecisionLaunchedInRunner('d', { pid: 42, processInstanceFingerprint: 'fp-reused' }, { requireFingerprint: true })).toBe(false);
+    const { ledger: noFingerprint } = await pendingLedger();
+    await noFingerprint.recordRunner('d', { pid: 42 }, 2);
+    expect(runtimeFor({ ledger: noFingerprint, api: reservationApi() })
+      .isDecisionLaunchedInRunner('d', runner, { requireFingerprint: true })).toBe(false);
+  });
+});
+

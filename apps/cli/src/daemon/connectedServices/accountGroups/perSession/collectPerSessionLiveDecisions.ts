@@ -61,6 +61,8 @@ export function collectPerSessionLiveDecisions(tracked: Iterable<TrackedSessionL
         ...(pending && pending.home !== 'group' ? [{ assignment: pending, isApplied: false }] : []),
       ];
       for (const { assignment, isApplied } of carried) {
+        // Every runner carrying the decision is kept, whatever the tracking order (R19-CONV-MULTIPLICITY-01).
+        const carriers = [...(decisions.get(assignment.decisionId)?.carriers ?? []), runner];
         decisions.set(assignment.decisionId, {
           serviceId: serviceId as ConnectedServiceId,
           groupId: binding.groupId,
@@ -68,12 +70,14 @@ export function collectPerSessionLiveDecisions(tracked: Iterable<TrackedSessionL
           profileId: assignment.profileId,
           subjectId,
           applied: isApplied,
+          recordedAtMs: 'appliedAtMs' in assignment ? assignment.appliedAtMs : assignment.materializedAtMs,
           reason: assignment.reason,
           ...(assignment.fromProfileId ? { fromProfileId: assignment.fromProfileId } : {}),
           ...(assignment.temperature === undefined ? {} : { temperature: assignment.temperature }),
           ...(assignment.offsetPercent === undefined ? {} : { offsetPercent: assignment.offsetPercent }),
           ...(assignment.probability === undefined ? {} : { probability: assignment.probability }),
           ...(runner ? { runner } : {}),
+          carriers,
         });
       }
     }
@@ -112,6 +116,7 @@ export function resolveLaunchedSharedConversions(
   const launched = readGroupBindings(session.spawnOptions?.connectedServices);
   if (!subjectId || !committed || !launched) return [];
   const conversions: PerSessionProvedSharedConversion[] = [];
+  const convertedRunner = readTrackedLauncherIdentity(session);
   for (const [serviceId, binding] of committed) {
     if (binding.member || binding.materializedAssignment || !binding.appliedProfileId) continue;
     const conversion = launched.get(serviceId)?.materializedAssignment;
@@ -122,6 +127,7 @@ export function resolveLaunchedSharedConversions(
       serviceId: serviceId as ConnectedServiceId,
       groupId: binding.groupId,
       retiresDecisionsDecidedAtOrBeforeMs: conversion.materializedAtMs,
+      ...(convertedRunner ? { convertedRunner } : {}),
     });
   }
   return conversions;
