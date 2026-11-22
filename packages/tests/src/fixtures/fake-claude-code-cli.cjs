@@ -869,7 +869,10 @@ async function runSdkStreamUntilEof() {
         hasUserText: false,
       });
       if (requestId) {
-        emitSdk(createControlResponse(requestId));
+        const appliedModel = process.env.HAPPIER_E2E_FAKE_CLAUDE_APPLIED_MODEL;
+        emitSdk(createControlResponse(requestId, msg?.request?.subtype === 'get_settings' && appliedModel
+          ? { applied: { model: appliedModel } }
+          : undefined));
       }
       continue;
     }
@@ -911,6 +914,14 @@ async function runSdkStreamUntilEof() {
     const now = Date.now();
     turn += 1;
     scheduleCredentialOrgAttachments(turn);
+
+    const gatePrompt = process.env.HAPPIER_E2E_FAKE_CLAUDE_SDK_GATE_PROMPT;
+    const gateRelease = process.env.HAPPIER_E2E_FAKE_CLAUDE_SDK_GATE_RELEASE;
+    if (gatePrompt && gateRelease && promptText.endsWith(gatePrompt)) {
+      safeAppendJsonl(logPath, { type: 'sdk_gate_held', invocationId, sessionId, turn, ts: Date.now() });
+      while (!fs.existsSync(gateRelease)) await new Promise((resolve) => setTimeout(resolve, 20));
+      safeAppendJsonl(logPath, { type: 'sdk_gate_released', invocationId, sessionId, turn, ts: Date.now() });
+    }
 
     // On demand: when `HAPPIER_E2E_FAKE_CLAUDE_USAGE_LIMIT_SIGNAL` names an existing file, this
     // session's next turn fails with a usage limit, once per signal file and session (recorded in the
