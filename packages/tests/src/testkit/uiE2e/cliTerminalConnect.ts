@@ -152,10 +152,7 @@ export type PreparedCliTerminalConnectLaunchSpec = Readonly<{
 }>;
 
 function resolveCliTerminalConnectLaunchSpecFresh(testDir: string, sanitizedEnv: NodeJS.ProcessEnv): Promise<CliTestLaunchSpec> {
-  return resolveCliTestLaunchSpec(
-    { testDir, env: sanitizedEnv },
-    { snapshotDir: resolvePath(testDir, 'cli-dist') },
-  );
+  return resolveCliTestLaunchSpec({ testDir, env: sanitizedEnv });
 }
 
 /**

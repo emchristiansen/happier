@@ -227,7 +227,7 @@ describe('createStopSession', () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(123456789);
 
     const pidToTrackedSession = new Map<number, any>([
-      [111, { startedBy: 'daemon', pid: 111, happySessionId: 'sess-1', childProcess: { kill: killDaemonChild }, processCommandHash: 'h1' }],
+      [111, { startedBy: 'daemon', pid: 111, happySessionId: 'sess-1', childProcess: { pid: 111, kill: killDaemonChild }, processCommandHash: 'h1' }],
       [222, { startedBy: 'terminal', pid: 222, happySessionId: 'sess-1', processCommandHash: 'h2' }],
     ]);
 
@@ -235,7 +235,7 @@ describe('createStopSession', () => {
       pidToTrackedSession,
       waitForTrackedRunnersExit: vi.fn(async () => true),
     });
-    const ok = await stop('sess-1');
+    const ok = await stop('sess-1').finally(() => nowSpy.mockRestore());
 
     expect(ok).toEqual({ status: 'stopped' });
     expect(killDaemonChild).not.toHaveBeenCalled();
@@ -246,7 +246,6 @@ describe('createStopSession', () => {
     expect(pidToTrackedSession.has(222)).toBe(true);
     expect(pidToTrackedSession.get(111)?.stopRequestedAtMs).toBe(123456789);
     expect(pidToTrackedSession.get(222)?.stopRequestedAtMs).toBe(123456789);
-    nowSpy.mockRestore();
   });
 
   it('keeps tracked daemon sessions when falling back to child-process SIGTERM', async () => {
@@ -265,7 +264,7 @@ describe('createStopSession', () => {
     });
 
     const pidToTrackedSession = new Map<number, any>([
-      [111, { startedBy: 'daemon', pid: 111, happySessionId: 'sess-1', childProcess: { kill: killDaemonChild }, processCommandHash: 'h1' }],
+      [111, { startedBy: 'daemon', pid: 111, happySessionId: 'sess-1', childProcess: { pid: 111, kill: killDaemonChild }, processCommandHash: 'h1' }],
       [222, { startedBy: 'terminal', pid: 222, happySessionId: 'sess-1', processCommandHash: 'h2' }],
     ]);
 
@@ -305,7 +304,7 @@ describe('createStopSession', () => {
       startedBy: 'daemon',
       pid: 111,
       happySessionId: 'sess-1',
-      childProcess: { kill: killDaemonChild },
+      childProcess: { pid: 111, kill: killDaemonChild },
       processCommandHash: 'h1',
     };
     const pidToTrackedSession = new Map<number, any>([
@@ -1375,7 +1374,13 @@ describe('createStopSession', () => {
     expect(removeAttachmentInfo).not.toHaveBeenCalled();
   });
 
-  it('retires a legacy Windows attachment after the exact persisted runner is proven exited', async () => {
+  it.each([
+    { recordedPid: 444, separateRunner: false, retired: true },
+    { recordedPid: 445, separateRunner: true, retired: true },
+    { recordedPid: 444, separateRunner: true, retired: false },
+  ])('only retires a legacy Windows attachment for the process that exited ($recordedPid, separate runner $separateRunner)', async ({
+    recordedPid, separateRunner, retired,
+  }) => {
     const { createStopSession } = await import('./stopSession');
     const attachmentInfo: TerminalAttachmentInfo = {
       version: 1,
@@ -1385,7 +1390,7 @@ describe('createStopSession', () => {
         requested: 'windows_terminal',
         windows: {
           host: 'windows_terminal',
-          pid: 444,
+          pid: recordedPid,
           windowId: 'happier-window-1',
         },
       },
@@ -1397,6 +1402,10 @@ describe('createStopSession', () => {
         [444, {
           startedBy: 'daemon',
           pid: 444,
+          ...(separateRunner ? {
+            sessionRunnerPid: 445,
+            processInstanceFingerprint: 'reported-runner-generation',
+          } : {}),
           happySessionId: attachmentInfo.sessionId,
           processCommandHash: 'windows-command',
         } as any],
@@ -1407,10 +1416,16 @@ describe('createStopSession', () => {
       waitForTrackedRunnersExit: vi.fn(async () => true),
     });
 
-    await expect(stop(attachmentInfo.sessionId)).resolves.toEqual({ status: 'stopped' });
-    expect(removeAttachmentInfo).toHaveBeenCalledWith(expect.objectContaining({
-      expectedLegacyAttachment: attachmentInfo,
-    }));
+    await expect(stop(attachmentInfo.sessionId)).resolves.toEqual(retired
+      ? { status: 'stopped' }
+      : { status: 'incomplete', reason: 'legacy_attachment' });
+    if (retired) {
+      expect(removeAttachmentInfo).toHaveBeenCalledWith(expect.objectContaining({
+        expectedLegacyAttachment: attachmentInfo,
+      }));
+    } else {
+      expect(removeAttachmentInfo).not.toHaveBeenCalled();
+    }
   });
 
   it('retires a stranded legacy attachment when its exact terminal host is already dead', async () => {
@@ -1554,7 +1569,9 @@ describe('createStopSession', () => {
       spawnSyncMock.mockReset();
       isPidSafeHappySessionProcess.mockReset();
       isPidSafeHappySessionProcess.mockResolvedValueOnce(false);
-      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+        // Logger retention probes process liveness during module loading; signal 0 cannot stop a runner.
+        if (signal === 0) return true;
         throw new Error('process.kill should not run for Windows daemon children');
       });
 
@@ -1588,7 +1605,7 @@ describe('createStopSession', () => {
       });
       expect(spawnSyncMock).not.toHaveBeenCalled();
       expect(childKill).not.toHaveBeenCalled();
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
       killSpy.mockRestore();
     });
   });
@@ -1600,7 +1617,9 @@ describe('createStopSession', () => {
       isPidSafeHappySessionProcess.mockReset();
       spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: '', stderr: '' });
       isPidSafeHappySessionProcess.mockResolvedValueOnce(true);
-      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+        // Logger retention probes process liveness during module loading; signal 0 cannot stop a runner.
+        if (signal === 0) return true;
         throw new Error('process.kill should not run for Windows daemon children');
       });
 
@@ -1640,7 +1659,7 @@ describe('createStopSession', () => {
         windowsHide: true,
       }));
       expect(childKill).not.toHaveBeenCalled();
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
       killSpy.mockRestore();
     });
   });

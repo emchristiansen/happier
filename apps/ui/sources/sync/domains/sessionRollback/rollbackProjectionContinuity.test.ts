@@ -342,6 +342,7 @@ describe('transcript rollback actions across session-list refreshes', () => {
             invalidateTodos: vi.fn(),
             onTaskLifecycleEvent: vi.fn(),
             hydrateSessionById,
+            retireSession: vi.fn(),
             log: { log: vi.fn() },
             updateData: {
                 id: 'turn-3-completed',
