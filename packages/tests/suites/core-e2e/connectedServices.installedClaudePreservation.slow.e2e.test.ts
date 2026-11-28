@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { createServer, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -23,6 +26,46 @@ const image = process.env.HAPPIER_TEST_INSTALLED_RELAY_IMAGE;
 const cli = process.env.HAPPIER_TEST_INSTALLED_CLI;
 const run = createRunDirs({ runLabel: 'installed-claude-preservation', logsDir: join(tmpdir(), 'membership-claude-preservation-logs') });
 
+// Hold only after the complete response has arrived from the isolated upstream.
+async function startCapturedProfileGate(targetBaseUrl: string) {
+  const target = new URL(targetBaseUrl);
+  let armed = false;
+  let captured: { status: number; body: Buffer } | undefined;
+  let release: (() => void) | undefined;
+  const sockets = new Set<Duplex>();
+  const server = createServer((req, res) => {
+    const hold = armed && req.method === 'GET' && req.url?.split('?')[0] === '/v1/account/profile';
+    if (hold) armed = false;
+    const upstream = httpRequest({ hostname: target.hostname, port: target.port, path: req.url, method: req.method, headers: { ...req.headers, host: target.host } }, (response) => {
+      if (!hold) { res.writeHead(response.statusCode ?? 502, response.headers); response.pipe(res); return; }
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      response.on('end', () => {
+        const body = Buffer.concat(chunks);
+        captured = { status: response.statusCode ?? 502, body };
+        release = () => { if (!res.destroyed) { res.writeHead(response.statusCode ?? 502, response.headers); res.end(body); } };
+      });
+      response.on('error', () => res.destroy());
+    });
+    upstream.on('error', () => res.destroy());
+    req.pipe(upstream);
+  });
+  server.on('connection', (socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  server.on('upgrade', (req, client, head) => {
+    const upstream = connect(Number(target.port), target.hostname, () => {
+      upstream.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${req.rawHeaders.reduce((s, v, i) => s + (i % 2 ? `${v}\r\n` : `${v}: `), '')}\r\n`);
+      if (head.length) upstream.write(head);
+      client.pipe(upstream).pipe(client);
+    });
+    sockets.add(upstream); upstream.on('close', () => sockets.delete(upstream));
+    upstream.on('error', () => client.destroy()); client.on('error', () => upstream.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing test gate address');
+  return { baseUrl: `http://127.0.0.1:${address.port}`, arm: () => { armed = true; }, captured: () => captured, release: () => release?.(), stop: async () => { release?.(); for (const socket of sockets) socket.destroy(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); } };
+}
+
 describe.runIf(image && cli)('installed Claude recipient during group creation', () => {
   let fixture: StartedConnectedServicesCodexDaemonFixture | undefined;
   let tokenServer: Awaited<ReturnType<typeof startFakeTokenServer>> | undefined;
@@ -31,16 +74,17 @@ describe.runIf(image && cli)('installed Claude recipient during group creation',
   let secondDaemon: StartedDaemon | undefined;
   let proxy: HttpRequestRecordingProxy | undefined;
   let releaseProfile: (() => void) | undefined;
+  let captureGate: Awaited<ReturnType<typeof startCapturedProfileGate>> | undefined;
   afterEach(async () => {
     releaseProfile?.();
     if (releasePath) await writeFile(releasePath, 'release');
     try { await secondDaemon?.stop(); }
     finally { try { if (!daemonStopped) await fixture?.daemon.stop(); }
-      finally { try { await proxy?.stop(); } finally { try { await fixture?.server.stop(); } finally { await tokenServer?.stop(); } } } }
+      finally { try { await proxy?.stop(); } finally { try { await captureGate?.stop(); } finally { try { await fixture?.server.stop(); } finally { await tokenServer?.stop(); } } } } }
     daemonStopped = false; secondDaemon = undefined; fixture = undefined; proxy = undefined; tokenServer = undefined; releaseProfile = undefined;
   });
 
-  for (const baseline of ['null', 'stale', 'concurrent'] as const) {
+  for (const baseline of ['null', 'stale', 'concurrent', 'captured'] as const) {
   it(`keeps an active SDK turn across disjoint create with ${baseline} baseline`, async () => {
     const dir = run.testDir(baseline);
     let holdNextProfile = baseline === 'null';
@@ -76,7 +120,8 @@ describe.runIf(image && cli)('installed Claude recipient during group creation',
         await groupWrite(serverBaseUrl, auth.token, 'auxiliary');
       },
       resolveDaemonServerBaseUrl: async (targetBaseUrl) => {
-        proxy = await startHttpRequestRecordingProxy({ targetBaseUrl, delayRequestMs: async (request) => {
+        if (baseline === 'captured') captureGate = await startCapturedProfileGate(targetBaseUrl);
+        proxy = await startHttpRequestRecordingProxy({ targetBaseUrl: captureGate?.baseUrl ?? targetBaseUrl, delayRequestMs: async (request) => {
           if (request.path === '/v1/account/profile' && holdNextProfile) {
             holdNextProfile = false; heldRequestId = request.id;
             await new Promise<void>((resolve) => { releaseProfile = resolve; });
@@ -158,18 +203,41 @@ describe.runIf(image && cli)('installed Claude recipient during group creation',
     expect(await readFile(`/proc/${secondRunner.pid}/cmdline`, 'utf8')).toContain(dirname(dirname(cli!)));
     if (baseline !== 'null') {
       await waitForProjection(await projectionCursor());
-      holdNextProfile = true;
-      if (baseline === 'stale') await changeAuxiliary(active.serverBaseUrl, active.auth.token);
+      if (baseline === 'captured') captureGate!.arm();
+      else holdNextProfile = true;
+      if (baseline === 'stale' || baseline === 'captured') await changeAuxiliary(active.serverBaseUrl, active.auth.token);
       else await groupWrite(active.serverBaseUrl, active.auth.token, 'concurrent-first');
-      await waitFor(() => heldRequestId !== undefined, { timeoutMs: 30000, context: 'next profile request held' });
+      if (baseline === 'captured') {
+        try {
+          await waitFor(() => captureGate!.captured() !== undefined, { timeoutMs: 30000, context: 'complete upstream profile response captured' });
+        } catch (error) {
+          throw new Error(`Profile capture was not reached; observed proxy paths: ${JSON.stringify(proxy!.entries().map(({ method, path, statusCode, endedAtMs }) => ({ method, path, statusCode, endedAtMs })))}`, { cause: error });
+        }
+        expect(captureGate!.captured()!.status).toBe(200);
+        expect(captureGate!.captured()!.body.length).toBeGreaterThan(0);
+      } else await waitFor(() => heldRequestId !== undefined, { timeoutMs: 30000, context: 'next profile request held' });
     }
-    expect(proxy!.entries().find((entry) => entry.id === heldRequestId)?.endedAtMs).toBeNull();
+    if (baseline !== 'captured') expect(proxy!.entries().find((entry) => entry.id === heldRequestId)?.endedAtMs).toBeNull();
     const priorCursor = await projectionCursor();
     if (baseline === 'concurrent') await Promise.all([groupWrite(active.serverBaseUrl, active.auth.token, 'disjoint-new'), changeAuxiliary(active.serverBaseUrl, active.auth.token)]);
     else await groupWrite(active.serverBaseUrl, active.auth.token, 'disjoint-new');
     const creationCursor = await projectionCursor();
     expect(creationCursor).toBeGreaterThan(priorCursor);
+    if (baseline === 'captured') {
+      let consumedBeforeRelease = false;
+      try {
+        await waitFor(async () => {
+          const settings = JSON.parse(await readFile(join(active.daemonHomeDir, 'settings.json'), 'utf8'));
+          return Object.values(settings.lastChangesCursorByServerIdByAccountId?.[active.serverId] ?? {}).some((value) => typeof value === 'number' && value >= creationCursor);
+        }, { timeoutMs: 10000, context: 'newer creation cursor consumed before captured older response release' });
+        consumedBeforeRelease = true;
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes('Timed out waiting for condition')) throw error;
+      }
+      expect(consumedBeforeRelease).toBe(false);
+    }
     releaseProfile?.();
+    captureGate?.release();
     await waitForProjection(creationCursor);
     await waitFor(async () => {
       const settings = JSON.parse(await readFile(join(secondHome, 'settings.json'), 'utf8'));

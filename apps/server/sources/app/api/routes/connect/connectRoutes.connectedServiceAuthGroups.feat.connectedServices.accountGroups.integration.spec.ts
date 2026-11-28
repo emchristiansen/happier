@@ -19,6 +19,7 @@ import { db } from "@/storage/db";
 import { ConnectedServiceAuthGroupResponseV1Schema } from "@happier-dev/protocol";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { connectRoutes } from "./connectRoutes";
+import { changesRoutes } from "../changes/changesRoutes";
 import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from "./connectedServicesV3/authGroupPolicy";
 import { createAppCloseTracker } from "../../testkit/appLifecycle";
 import {
@@ -290,6 +291,40 @@ describe("connectRoutes connected service auth groups (integration)", () => {
         } });
         expect(response.statusCode).toBe(400);
         expect(await db.connectedServiceAuthGroup.count({ where: { accountId: user.id } })).toBe(0);
+    });
+
+    it("keeps concurrent group projections consistent with their committed cursor order", async () => {
+        const user = await createAccount("pk-groups-concurrent-projection");
+        await createConnectedProfile(user.id, "openai-codex", "work");
+        const app = createTestApp();
+        connectRoutes(app);
+        changesRoutes(app);
+        await app.ready();
+        const create = (groupId: string) => app.inject({
+            method: "POST",
+            url: "/v3/connect/openai-codex/groups",
+            headers: authHeaders(user.id),
+            payload: { groupId, members: [{ profileId: "work", priority: 10 }] },
+        });
+        const responses = await Promise.all([create("race-a"), create("race-b")]);
+        expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+        const events = emitUpdate.mock.calls
+            .map(([event]) => event)
+            .filter((event) => event.recipientFilter.type === "user-scoped-only")
+            .sort((a, b) => a.payload.seq - b.payload.seq);
+        expect(events).toHaveLength(2);
+        const groups = (event: typeof events[number]) => event.payload.body.connectedServicesV2
+            .find((service: { serviceId: string }) => service.serviceId === "openai-codex")
+            .groups.map((group: { groupId: string }) => group.groupId).sort();
+        expect(groups(events[0])).toHaveLength(1);
+        expect(groups(events[1])).toEqual(["race-a", "race-b"]);
+        expect(events[1].payload.seq).toBeGreaterThan(events[0].payload.seq);
+        const changes = await app.inject({ method: "GET", url: "/v2/changes?after=0&limit=50", headers: authHeaders(user.id) });
+        expect(changes.statusCode).toBe(200);
+        expect(changes.json().nextCursor).toBe(events[1].payload.seq);
+        expect(changes.json().changes).toEqual([
+            expect.objectContaining({ kind: "account", entityId: "self", cursor: events[1].payload.seq }),
+        ]);
     });
 
     it("creates and lists an account-owned group with existing connected profiles", async () => {
