@@ -5819,6 +5819,7 @@ describe('createCodexAppServerRuntime', () => {
         const session = {
             sessionId: 'sess-inline-review-invalid',
             updateMetadata: vi.fn(),
+            waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
             sendAgentMessageCommitted: vi.fn(async () => {}),
             sendCodexMessage: vi.fn(),
         };
@@ -5874,6 +5875,7 @@ describe('createCodexAppServerRuntime', () => {
             session: {
                 sessionId: 'sess-inline-overlap',
                 updateMetadata: vi.fn(),
+                waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
                 sendAgentMessageCommitted: vi.fn(async () => {}),
                 sendCodexMessage: vi.fn(),
             } as unknown as ApiSessionClient,
