@@ -1800,6 +1800,7 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
   it('routes a live wrap-up without a 429 to usage recovery attributed to the issued request', async () => {
     mockNotifyDaemonConnectedServiceRuntimeAuthFailure.mockClear();
     await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });
+    await writeGroupHomeProvenance({ generation: 4, credentialRevision: 'csr_7123456789ABCDEFGHJKMNPQRS' });
     const transcriptPath = join(tmpDir, 'wrap-up-session.jsonl');
     await writeFile(transcriptPath, JSON.stringify({
       type: 'attachment', sessionId: 'wrap-up-session', timestamp: '2026-10-28T20:35:00.000Z',
@@ -1837,6 +1838,7 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     const log = vi.spyOn(logger, 'infoFile').mockImplementation(() => {});
     try {
       await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });
+      await writeGroupHomeProvenance({ generation: 4, credentialRevision: 'csr_7123456789ABCDEFGHJKMNPQRS' });
       const transcriptPath = join(tmpDir, 'near-note.jsonl');
       const failTurn = createClaudeFailTurnSpy();
       const session = { sessionId: 'near-note', transcriptPath,
