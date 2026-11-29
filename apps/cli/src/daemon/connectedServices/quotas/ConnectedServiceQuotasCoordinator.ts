@@ -3188,12 +3188,12 @@ export class ConnectedServiceQuotasCoordinator {
             return;
           }
 
-          const credential = await this.readCredentialForQuota({
+          const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId }, await this.readCredentialForQuota({
             accountMode,
             serviceId,
             profileId,
             signal: deadlineAtMs === null ? undefined : deadlineController.signal,
-          });
+          }));
           expectedCredentialRevision = credential.credentialRevision;
           if (deadlineExceeded()) return;
           if (!credential.record) {
@@ -3456,6 +3456,41 @@ export class ConnectedServiceQuotasCoordinator {
         signal: input.signal,
       }),
     });
+  }
+
+  /**
+   * The quota poll is the only regular reader of an idle profile's credential: the refresh loop
+   * targets only bindings of running sessions, and the auth-failure probe needs consecutive 401s that
+   * provider 429s keep resetting. An OAuth access token that has already expired is renewed here through
+   * the refresh owner (`force: false`, so its own window decides). A token that is still valid is never
+   * rotated by polling.
+   */
+  private async renewExpiredCredentialForQuota(
+    input: Readonly<{ serviceId: ConnectedServiceId; profileId: string }>,
+    credential: ResolvedQuotaCredential,
+  ): Promise<ResolvedQuotaCredential> {
+    const record = credential.record;
+    if (!record || record.kind !== 'oauth' || !this.refreshConnectedServiceCredentialForQuota) return credential;
+    const expiresAt = record.expiresAt;
+    if (typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+      && expiresAt > this.now()) {
+      return credential;
+    }
+    try {
+      const refreshed = await this.refreshConnectedServiceCredentialForQuota({
+        serviceId: input.serviceId, profileId: input.profileId, force: false, reason: 'near_expiry',
+      });
+      if (refreshed?.record || refreshed?.reauthRequired) {
+        return { ...credential, record: refreshed.reauthRequired ? null : refreshed.record,
+          credentialRevision: refreshed.credentialRevision ?? null };
+      }
+    } catch (error) {
+      logger.infoFile('[ConnectedServices] Credential renewal before quota fetch unavailable', {
+        serviceId: input.serviceId, profileId: input.profileId,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+    return credential;
   }
 
   private async readCredentialForQuota(input: Readonly<{
@@ -4572,11 +4607,12 @@ export class ConnectedServiceQuotasCoordinator {
             continue;
           }
 
-          const credential = existing.credential ?? await this.readCredentialForQuota({
-            accountMode,
-            serviceId,
-            profileId,
-          });
+          const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId },
+            existing.credential ?? await this.readCredentialForQuota({
+              accountMode,
+              serviceId,
+              profileId,
+            }));
           expectedCredentialRevision = credential.credentialRevision;
           const record = credential.record;
           if (!record) continue;
