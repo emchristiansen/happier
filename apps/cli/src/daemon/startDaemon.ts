@@ -500,7 +500,8 @@ import {
   type SessionUsageLimitRecoveryV1,
 } from '@happier-dev/protocol';
 import { resolveConnectedServiceQuotasDaemonOptions } from './connectedServices/quotas/resolveConnectedServiceQuotasDaemonOptions';
-import { resolveConnectedServicesQuotasDaemonEnabled } from './connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled';
+import { resolveConnectedServicesQuotasDaemonFeatureState } from './connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled';
+import { forgetServerFeaturesErrorSnapshot } from '@/features/serverFeaturesClient';
 import { startConnectedServiceQuotasLoop, type ConnectedServiceQuotasLoopHandle } from './connectedServices/quotas/startConnectedServiceQuotasLoop';
 import { readConnectedServiceRuntimeIdentityForQuotaFanout } from './connectedServices/quotas/identity/readConnectedServiceRuntimeIdentityForQuotaFanout';
 import type { RuntimeAccountIdentitySelectionInput } from './connectedServices/quotas/identity/runtimeAccountIdentityTypes';
@@ -526,6 +527,7 @@ import { resetAccountSettingsRefreshBackoff } from '@/settings/accountSettings/b
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { createProviderAccountSettingsController } from './lifecycle/providerAccountSettings';
+import { createServerConnectedStartupSteps } from './lifecycle/serverConnectedStartupSteps';
 import { resolveBackendDisabledSpawnError } from '@/settings/backendEnabled';
 import { resolveConfiguredAcpBackendFromAccountSettings } from '@/agent/acp/catalog/configured/resolveConfiguredAcpBackendFromAccountSettings';
 import { fetchSessionByIdCompat, type RawSessionRecord } from '@/session/transport/http/sessionsHttp';
@@ -2011,7 +2013,22 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
     // (switch continuity, resume prompts, materializers) ran against NULL settings until the
     // first spawn/settings-changed hint arrived — a common steady state under frequent daemon
     // restarts. Fail-open: a failure here only delays freshness; hint paths still refresh.
-    void warmActiveAccountSettingsSnapshotBestEffort({ credentials });
+    // Startup steps that need the server run again on the machine connection's connected event
+    // until they settle (a daemon can start before its server answers; see serverConnectedStartupSteps).
+    const serverConnectedStartupSteps = createServerConnectedStartupSteps({
+      logDebug: (message, data) => logger.debug(message, data),
+    });
+    void serverConnectedStartupSteps.runAtStartup({
+      name: 'accountSettings',
+      run: async (trigger) => {
+        // On a connection, read the server even if the startup read fell back to the cache.
+        await warmActiveAccountSettingsSnapshotBestEffort({
+          credentials,
+          ...(trigger === 'server_connected' ? { forceRefresh: true } : {}),
+        });
+        return getActiveAccountSettingsSnapshot()?.source === 'network' ? 'settled' : 'awaiting_server';
+      },
+    });
 
         // Setup state - key by PID
         const pidToTrackedSession = new Map<number, TrackedSession>();
@@ -3197,10 +3214,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         });
         pruneHappyCliRunnerSnapshots(resolveLiveRunnerSnapshotFingerprints(getCurrentChildren()));
         registerCurrentConnectedServiceTrackedSessionTargets();
-        void connectedServiceGroupHomeCleanupScheduler.reconcileDeletedGroupHomes({
-          resolveGroupDeletionAuthority: resolveConnectedServiceGroupDeletionAuthority,
-        }).catch((error) => {
-          logger.debug('[DAEMON RUN] Connected-service group home startup reconciliation failed (non-fatal)', error);
+        void serverConnectedStartupSteps.runAtStartup({
+          name: 'connectedServiceGroupHomeReconciliation',
+          run: async () => {
+            try {
+              await connectedServiceGroupHomeCleanupScheduler.reconcileDeletedGroupHomes({
+                resolveGroupDeletionAuthority: resolveConnectedServiceGroupDeletionAuthority,
+              });
+              return 'settled';
+            } catch (error) {
+              logger.debug('[DAEMON RUN] Connected-service group home startup reconciliation failed (non-fatal)', error);
+              return 'awaiting_server';
+            }
+          },
         });
         connectedServiceMaterializedHomeCleanupLoopHandle?.trigger();
         // Only the running daemon prunes the logs dir (utils/logs/logRetention.ts): once now, then hourly.
@@ -8723,15 +8749,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       connectedServiceRefreshLoopHandle = refreshStartup.loopHandle;
       perSessionAssignmentRuntime.start();
 
-      const connectedServicesQuotasEnabled = await resolveConnectedServicesQuotasDaemonEnabled({
-        env: process.env,
-        serverUrl: configuration.serverUrl,
-      });
-      connectedServicesSubscriptionEnabled = await resolveConnectedServicesQuotasDaemonEnabled({
-        env: process.env,
-        serverUrl: configuration.serverUrl,
-        featureId: 'connectedServices.subscription',
-      });
       const quotaGroupFreshnessMs = resolvePositiveIntEnv(
         process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
         5 * 60_000,
@@ -8804,6 +8821,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           surfaceConnectedServiceAccountSwitchOutcomeForSession({ sessionId: input.sessionId, event });
         },
       });
+      const activateConnectedServiceQuotaAutomation = (connectedServicesQuotasEnabled: boolean): void => {
       if (connectedServicesQuotasEnabled || connectedServicesSubscriptionEnabled) {
             const quotasTickMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTAS_TICK_MS,
@@ -9197,6 +9215,36 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               logger.warn('[DAEMON RUN] Connected-service quota activation failed', { error: serializeAxiosErrorForLog(error) });
             });
           }
+      };
+      // Quota automation (hydration, then the quota poll that renews expired OAuth access tokens
+      // and links provider-account usage sources) starts once both features are decided. A
+      // feature read before the server answered is `unknown`, not disabled: it is read again
+      // on the next server connection.
+      await serverConnectedStartupSteps.runAtStartup({
+        name: 'connectedServiceQuotaAutomation',
+        run: async (trigger) => {
+          if (trigger === 'server_connected') forgetServerFeaturesErrorSnapshot(configuration.serverUrl);
+          const quotasState = await resolveConnectedServicesQuotasDaemonFeatureState({
+            env: process.env,
+            serverUrl: configuration.serverUrl,
+          });
+          const subscriptionState = await resolveConnectedServicesQuotasDaemonFeatureState({
+            env: process.env,
+            serverUrl: configuration.serverUrl,
+            featureId: 'connectedServices.subscription',
+          });
+          if (quotasState === 'unknown' || subscriptionState === 'unknown') {
+            logger.debug('[DAEMON RUN] Connected-service quota features not yet readable from the server', {
+              quotasState,
+              subscriptionState,
+            });
+            return 'awaiting_server';
+          }
+          connectedServicesSubscriptionEnabled = subscriptionState === 'enabled';
+          activateConnectedServiceQuotaAutomation(quotasState === 'enabled');
+          return 'settled';
+        },
+      });
 
       const continueAfterExactConnectedServiceGenerationApplication = async (input: Readonly<{
         sessionId: string;
@@ -9951,6 +9999,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   await providerAccountSettings.refresh().catch((error) => {
                     logger.warn('[DAEMON RUN] Failed to apply provider account settings on reconnect', error);
                   });
+                  // Startup steps the server could not complete before it answered.
+                  await serverConnectedStartupSteps.onServerConnected();
 
                   if (automationWorker) {
                     await automationWorker.refreshAssignments().catch((error) => {

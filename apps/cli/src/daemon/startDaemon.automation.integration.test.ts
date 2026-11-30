@@ -844,7 +844,7 @@ vi.mock('./connectedServices/quotas/resolveConnectedServiceQuotasDaemonOptions',
 }));
 
 vi.mock('./connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled', () => ({
-  resolveConnectedServicesQuotasDaemonEnabled: vi.fn(async () => true),
+  resolveConnectedServicesQuotasDaemonFeatureState: vi.fn(async () => 'enabled'),
 }));
 
 vi.mock('./connectedServices/quotas/startConnectedServiceQuotasLoop', () => ({
@@ -2056,8 +2056,8 @@ describe('startDaemon automation wiring (integration)', () => {
       const quotasEnabledModule = await import(
         './connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled'
       );
-      vi.mocked(quotasEnabledModule.resolveConnectedServicesQuotasDaemonEnabled)
-        .mockImplementationOnce(async () => await quotaReadiness.promise);
+      vi.mocked(quotasEnabledModule.resolveConnectedServicesQuotasDaemonFeatureState)
+        .mockImplementationOnce(async () => (await quotaReadiness.promise) ? 'enabled' : 'disabled');
       const webhook = await installActualDaemonClaudeReadinessWebhook(pid);
 
       const { startDaemon } = await import('./startDaemon');
