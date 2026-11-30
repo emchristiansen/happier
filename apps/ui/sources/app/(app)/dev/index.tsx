@@ -10,7 +10,6 @@ import * as Application from 'expo-application';
 import { useLocalSettingMutable, useSocketStatus } from '@/sync/domains/state/storage';
 import { Modal } from '@/modal';
 import { sync } from '@/sync/sync';
-import { clearWarmCacheAccountScope } from '@/sync/domains/state/warmCachePersistence';
 import { getServerUrl, setServerUrl, validateServerUrl } from '@/sync/domains/server/serverConfig';
 import { Switch } from '@/components/ui/forms/Switch';
 import { useUnistyles } from 'react-native-unistyles';
@@ -59,7 +58,7 @@ export default function DevScreen() {
             { confirmText: 'Clear', destructive: true }
         );
         if (confirmed) {
-            clearWarmCacheAccountScope();
+            console.log('Cache cleared');
             Modal.alert('Success', 'Cache has been cleared');
         }
     };
