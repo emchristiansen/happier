@@ -63,3 +63,16 @@ describe("mergeConnectedServiceAuthGroupPolicyPatch", () => {
         expect(switchedAway).not.toHaveProperty("softmaxOffsetPercent");
     });
 });
+
+describe("per_session_uniform merge", () => {
+    it("is accepted and never carries softmax parameters", () => {
+        const softmax = mergeConnectedServiceAuthGroupPolicyPatch(DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, {
+            strategy: "per_session_softmax",
+            softmaxTemperature: 2,
+        });
+        const uniform = mergeConnectedServiceAuthGroupPolicyPatch(softmax, { strategy: "per_session_uniform" });
+        expect(uniform.strategy).toBe("per_session_uniform");
+        expect(uniform).not.toHaveProperty("softmaxTemperature");
+        expect(uniform).not.toHaveProperty("softmaxOffsetPercent");
+    });
+});

@@ -1,6 +1,7 @@
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
+  isPerSessionConnectedServiceAuthGroupStrategy,
   isConnectedServiceQuotaObservationFresh,
   isConnectedServiceCredentialHealthStatusUsable,
   type ConnectedServiceCredentialHealthStatusV1,
@@ -113,7 +114,7 @@ export type ConnectedServiceAuthGroupCandidateSelection = Readonly<{
   reason: 'selected' | 'manual_strategy' | 'no_eligible_members';
   excluded: ReadonlyArray<ConnectedServiceAuthGroupCandidateExclusion>;
   decisionTrace: ConnectedServiceAuthGroupCandidateDecisionTrace;
-  /** Present only for per_session_softmax decisions. */
+  /** Present only for per-session (softmax or uniform) decisions. */
   perSessionDecision?: ConnectedServiceAuthGroupPerSessionDecision;
 }>;
 
@@ -131,7 +132,7 @@ export type ConnectedServiceAuthGroupPerSessionDecision = Readonly<{
   temperature: number;
   offsetPercent: number;
   degraded: boolean;
-  tier: 'above_soft_threshold' | 'all_scored' | 'unknown_score_uniform';
+  tier: 'above_soft_threshold' | 'all_scored' | 'unknown_score_uniform' | 'uniform';
   unknownScoreFallback: boolean;
   probabilityByProfileId: ReadonlyMap<string, number>;
   selectedProbability: number | null;
@@ -684,15 +685,17 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   requiredModelIds?: ReadonlyArray<string>;
   quotaProbeDeferredUntilMsByProfileId?: ReadonlyMap<string, number>;
   switchReason?: string;
-  /** Required when policy.strategy is per_session_softmax. */
+  /** Required when policy.strategy is per_session_softmax or per_session_uniform. */
   perSession?: ConnectedServiceAuthGroupPerSessionSelectionInput;
   /** Adoption of the pool's explicit user selection still enforces all known blockers. */
   acceptLastKnownQuota?: boolean;
+  /** Treat a member with any spent allowance as exhausted even when provider credits remain (subscription-only pools). */
+  creditsDoNotCountAsQuota?: boolean;
 }>): ConnectedServiceAuthGroupCandidateSelection {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
-    || (params.policy.strategy === 'per_session_softmax' && !params.perSession);
+    || (isPerSessionConnectedServiceAuthGroupStrategy(params.policy.strategy) && !params.perSession);
   if (behavesAsManual && !params.acceptLastKnownQuota) {
     return {
       selected: null,
@@ -840,7 +843,12 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       });
       continue;
     }
-    if (quotaSnapshot && isQuotaExhausted(quotaSnapshot)) {
+    // per_session_uniform is subscription-only: a spent allowance on any window excludes the member even
+    // when provider credits remain, so credits are never spent. Other strategies keep credits_only usable.
+    const creditsDoNotCountAsQuota = params.creditsDoNotCountAsQuota === true || params.policy.strategy === 'per_session_uniform';
+    if (quotaSnapshot && (creditsDoNotCountAsQuota
+      ? resolveConnectedServiceAuthGroupQuotaUsability(quotaSnapshot) !== 'included'
+      : isQuotaExhausted(quotaSnapshot))) {
       const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(quotaSnapshot, effectiveState, params.nowMs);
       excluded.push({
         profileId: member.profileId,
@@ -937,6 +945,14 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     candidates.push(candidate);
   }
 
+  if (params.policy.strategy === 'per_session_uniform' && params.perSession) {
+    return selectPerSessionUniformCandidate({
+      params,
+      candidates,
+      excluded,
+      decisionTraceCandidates,
+    });
+  }
   if (params.policy.strategy === 'per_session_softmax' && params.perSession) {
     return selectPerSessionSoftmaxCandidate({
       params,
@@ -1072,6 +1088,77 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
     };
   }
 
+  const reason = selected ? 'selected' as const : 'no_eligible_members' as const;
+  if (selected) {
+    const traceEntry = input.decisionTraceCandidates.find((candidate) => candidate.profileId === selected!.profileId);
+    if (traceEntry) traceEntry.decision = 'selected';
+  }
+  return {
+    selected,
+    reason,
+    excluded: input.excluded,
+    decisionTrace: {
+      activeProfileId: params.activeProfileId,
+      reason,
+      candidates: input.decisionTraceCandidates,
+    },
+    ...(decision ? { perSessionDecision: decision } : {}),
+  };
+}
+
+/** Exclusions a per_session_uniform failover may override once every member has failed in a row. */
+const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown', 'quota_exhausted', 'capacity_limited', 'quota_probe_deferred']);
+
+/**
+ * per_session_uniform: every eligible member (the gate above already dropped disabled, held,
+ * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members) is equally likely.
+ * Unknown or stale quota is eligible; no score, reservation count or threshold weights the draw.
+ */
+function selectPerSessionUniformCandidate(input: Readonly<{
+  params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
+  candidates: ReadonlyArray<ConnectedServiceAuthGroupCandidate>;
+  excluded: ReadonlyArray<ConnectedServiceAuthGroupCandidateExclusion>;
+  decisionTraceCandidates: Array<{
+    profileId: string;
+    decision: 'selected' | 'eligible' | 'excluded';
+    exclusionReason?: ConnectedServiceAuthGroupCandidateExclusion['reason'];
+    retryAtMs?: number | null;
+    quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
+  }>;
+}>): ConnectedServiceAuthGroupCandidateSelection {
+  const { params } = input;
+  const perSession = params.perSession!;
+  let selected: ConnectedServiceAuthGroupCandidate | null = null;
+  let decision: ConnectedServiceAuthGroupPerSessionDecision | undefined;
+  let candidates = input.candidates;
+  // Subscription-only: a member whose last known quota is spent but credit-backed is never drawn, not even in the restart set.
+  const spendsCredits = (profileId: string) => {
+    const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+    return Boolean(snapshot) && resolveConnectedServiceAuthGroupQuotaUsability(snapshot!) === 'credits_only';
+  };
+  // Failover hops indefinitely: quota readings lag, so eligibility is only a hint. When every other
+  // member is excluded for a transient reason only (cooldown, spent quota, capacity), the hop starts
+  // over from that full set (never the member that just failed, never disabled, held or credential-dead).
+  if (candidates.length === 0 && params.switchReason) {
+    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId)).map((entry) => entry.profileId));
+    candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
+  }
+  if (candidates.length > 0) {
+    if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {
+      throw new RangeError(`uniform sample must be in [0, 1); received ${String(perSession.uniformSample)}`);
+    }
+    selected = candidates[Math.min(candidates.length - 1, Math.floor(perSession.uniformSample * candidates.length))]!;
+    const probability = 1 / candidates.length;
+    decision = {
+      ...resolveConnectedServiceAuthGroupSoftmaxParameters(params.policy, perSession.degraded),
+      degraded: perSession.degraded,
+      tier: 'uniform',
+      unknownScoreFallback: false,
+      probabilityByProfileId: new Map(candidates.map((candidate) => [candidate.profileId, probability])),
+      selectedProbability: probability,
+      trace: [],
+    };
+  }
   const reason = selected ? 'selected' as const : 'no_eligible_members' as const;
   if (selected) {
     const traceEntry = input.decisionTraceCandidates.find((candidate) => candidate.profileId === selected!.profileId);

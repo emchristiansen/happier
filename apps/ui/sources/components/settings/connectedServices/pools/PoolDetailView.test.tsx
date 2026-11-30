@@ -1270,6 +1270,22 @@ describe('PoolDetailView', () => {
         expect(strategyIds(await renderPoolDetail())).not.toContain('per_session_softmax');
     });
 
+    it('offers per-session random (uniform) selection next to weighted selection and patches it', async () => {
+        useClaudeSubscriptionPool();
+        const screen = await renderPoolDetail();
+        expect(strategyIds(screen)).toContain('per_session_uniform');
+        await act(async () => {
+            findDropdown(screen, 'connected-services-pool-detail:strategy')?.props.onSelect('per_session_uniform');
+            await flushAsyncHandlers();
+        });
+        expect(authGroupApiSpies.patchConnectedServiceAuthGroupV3).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ patch: expect.objectContaining({ policy: { strategy: 'per_session_uniform' } }) }),
+        );
+        featureEnabledById.set('connectedServices.poolPerSessionSoftmax', false);
+        expect(strategyIds(await renderPoolDetail())).not.toContain('per_session_uniform');
+    });
+
     it('keeps a stored per-session strategy visible but unselectable when the server stops advertising it', async () => {
         featureEnabledById.set('connectedServices.poolPerSessionSoftmax', false);
         useClaudeSubscriptionPool({ strategy: 'per_session_softmax' });

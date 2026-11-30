@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+
+import { ConnectedServiceAuthGroupPolicyV1Schema } from '@happier-dev/protocol';
+
+import {
+  NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+  type ConnectedServiceMemberHold,
+} from '../holds/connectedServiceMemberHolds';
+import {
+  selectConnectedServiceAuthGroupCandidate,
+  type ConnectedServiceAuthGroupMemberRuntimeState,
+  type ConnectedServiceAuthGroupQuotaMeterSnapshot,
+} from './selectConnectedServiceAuthGroupCandidate';
+
+const NOW = 1_000_000;
+const policy = ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' });
+
+function meter(meterId: string, remainingPct: number, providerLimitId: string | null = null): ConnectedServiceAuthGroupQuotaMeterSnapshot {
+  return { meterId, limitCategory: 'usage_limit', remainingPct, resetAtMs: NOW + 3_600_000, providerLimitId };
+}
+
+function withMeters(...meters: ConnectedServiceAuthGroupQuotaMeterSnapshot[]): ConnectedServiceAuthGroupMemberRuntimeState {
+  return { quotaSnapshot: { capturedAtMs: NOW - 1_000, meters } };
+}
+
+function select(input: Readonly<{
+  members: string[];
+  states?: Record<string, ConnectedServiceAuthGroupMemberRuntimeState>;
+  disabled?: string[];
+  held?: string[];
+  currentProfileId?: string | null;
+  uniformSample?: number;
+  switchReason?: string;
+}>) {
+  const holds = new Map<string, ConnectedServiceMemberHold>((input.held ?? []).map((profileId) => [profileId, {
+    serviceId: 'claude-subscription', profileId, reason: 'test', source: 'test', heldAtMs: 0, lifetime: { kind: 'until_released' },
+  }]));
+  return selectConnectedServiceAuthGroupCandidate({
+    nowMs: NOW,
+    quotaFreshnessMs: 300_000,
+    activeProfileId: input.currentProfileId ?? null,
+    policy,
+    members: input.members.map((profileId, index) => ({
+      profileId, priority: index + 1, createdAtMs: index + 1, enabled: !(input.disabled ?? []).includes(profileId),
+    })),
+    memberStatesByProfileId: new Map(Object.entries(input.states ?? {})),
+    memberHolds: holds.size > 0 ? { status: 'readable', holdsByProfileId: holds } : NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    ...(input.switchReason ? { switchReason: input.switchReason } : {}),
+    perSession: { reservationCountsByProfileId: new Map(), uniformSample: input.uniformSample ?? 0, degraded: false },
+  });
+}
+
+describe('per_session_uniform selection', () => {
+  it('draws uniformly: each of N members owns an equal slice of the sample, with no weighting', () => {
+    const states = { a: withMeters(meter('five_hour', 100)), b: withMeters(meter('five_hour', 5)), c: withMeters(meter('five_hour', 60)) };
+    const pick = (uniformSample: number) => select({ members: ['a', 'b', 'c'], states, uniformSample }).selected?.profileId;
+    expect([0, 0.33, 0.34, 0.66, 0.67, 0.999].map(pick)).toEqual(['a', 'a', 'b', 'b', 'c', 'c']);
+    const decision = select({ members: ['a', 'b', 'c'], states }).perSessionDecision;
+    expect(decision?.tier).toBe('uniform');
+    expect(decision?.selectedProbability).toBeCloseTo(1 / 3, 12);
+    expect([...decision!.probabilityByProfileId.values()].every((p) => Math.abs(p - 1 / 3) < 1e-12)).toBe(true);
+  });
+
+  it('treats members with all-unknown quota as eligible', () => {
+    const selection = select({ members: ['a', 'b'], uniformSample: 0.9 });
+    expect(selection.selected?.profileId).toBe('b');
+    expect(selection.reason).toBe('selected');
+    const stale = select({
+      members: ['a', 'b'], uniformSample: 0.9,
+      states: { a: { quotaSnapshot: { capturedAtMs: NOW - 10_000_000, effectiveRemainingPercent: 0 } } },
+    });
+    expect(stale.selected?.profileId).toBe('b');
+    expect(stale.excluded).toEqual([]);
+  });
+
+  it('keeps a known-quota member and an unknown-quota member in the same draw', () => {
+    const states = { a: withMeters(meter('five_hour', 50)) };
+    expect(select({ members: ['a', 'b'], states, uniformSample: 0.99 }).selected?.profileId).toBe('b');
+    expect(select({ members: ['a', 'b'], states, uniformSample: 0 }).selected?.profileId).toBe('a');
+  });
+
+  it('excludes a member whose five-hour window alone is spent', () => {
+    const selection = select({
+      members: ['spent', 'ok'], uniformSample: 0,
+      states: { spent: withMeters(meter('five_hour', 0), meter('seven_day', 80)) },
+    });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'spent', reason: 'quota_exhausted' })]);
+  });
+
+  it('excludes a member whose seven-day window alone is spent', () => {
+    const selection = select({
+      members: ['spent', 'ok'], uniformSample: 0,
+      states: { spent: withMeters(meter('five_hour', 80), meter('seven_day', 0)) },
+    });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'spent', reason: 'quota_exhausted' })]);
+  });
+
+  it('excludes a member whose per-model limits[] entry alone is spent', () => {
+    const selection = select({
+      members: ['spent', 'ok'], uniformSample: 0,
+      states: { spent: withMeters(meter('five_hour', 80), meter('seven_day', 80), meter('model_limit', 0, 'model-x')) },
+    });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'spent', reason: 'quota_exhausted' })]);
+  });
+
+  it('leaves no eligible member only when every member is excluded', () => {
+    const selection = select({
+      members: ['a', 'b'],
+      states: { a: withMeters(meter('five_hour', 0)), b: withMeters(meter('seven_day', 0)) },
+    });
+    expect(selection.selected).toBeNull();
+    expect(selection.reason).toBe('no_eligible_members');
+  });
+
+  it('excludes disabled and held members', () => {
+    const selection = select({ members: ['off', 'held', 'ok'], disabled: ['off'], held: ['held'], uniformSample: 0 });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded.map((entry) => [entry.profileId, entry.reason])).toEqual([['off', 'disabled'], ['held', 'held']]);
+  });
+
+  it('failover draws among the eligible members other than the session\'s current one', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({
+        members: ['mine', 'b', 'c'], currentProfileId: 'mine', switchReason: 'usage_limit', uniformSample,
+      });
+      expect(['b', 'c']).toContain(selection.selected?.profileId);
+    }
+    const picks = [0, 0.99].map((uniformSample) => select({ members: ['mine', 'b', 'c'], currentProfileId: 'mine', uniformSample }).selected?.profileId);
+    expect(picks).toEqual(['b', 'c']);
+  });
+
+  it('behaves like manual for shared-group callers that supply no per-session input', () => {
+    const selection = selectConnectedServiceAuthGroupCandidate({
+      nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: 'a', policy,
+      members: [{ profileId: 'a', priority: 1, createdAtMs: 1, enabled: true }],
+      memberStatesByProfileId: new Map(), memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    });
+    expect(selection.reason).toBe('manual_strategy');
+  });
+});
+
+describe('per_session_uniform with provider credits', () => {
+  const spentWithCredits: ConnectedServiceAuthGroupMemberRuntimeState = {
+    quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('five_hour', 0), meter('seven_day', 80)] },
+  };
+
+  it('excludes a member spent on any window even when provider credits remain', () => {
+    const selection = select({ members: ['credits', 'ok'], states: { credits: spentWithCredits }, uniformSample: 0 });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'credits', reason: 'quota_exhausted' })]);
+  });
+
+  it('keeps the credits_only behaviour for other strategies', () => {
+    const selection = selectConnectedServiceAuthGroupCandidate({
+      nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: null,
+      policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'priority' }),
+      members: [{ profileId: 'credits', priority: 1, createdAtMs: 1, enabled: true }],
+      memberStatesByProfileId: new Map([['credits', spentWithCredits]]),
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    });
+    expect(selection.selected?.profileId).toBe('credits');
+  });
+});
+
+describe('per_session_uniform never draws a credit-backed member', () => {
+  const credits: ConnectedServiceAuthGroupMemberRuntimeState = {
+    quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('seven_day', 0)] },
+  };
+  const spent = withMeters(meter('five_hour', 0));
+
+  it('redraw (failover): skips the credit-backed member while another is eligible', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({ members: ['mine', 'credits', 'ok'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits }, uniformSample });
+      expect(selection.selected?.profileId).toBe('ok');
+    }
+  });
+
+  it('fallback set: restarts from spent members but never from the credit-backed one', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({ members: ['mine', 'credits', 'spent'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits, spent }, uniformSample });
+      expect(selection.selected?.profileId).toBe('spent');
+    }
+    const onlyCredits = select({ members: ['mine', 'credits'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits } });
+    expect(onlyCredits.selected).toBeNull();
+    expect(onlyCredits.reason).toBe('no_eligible_members');
+  });
+});

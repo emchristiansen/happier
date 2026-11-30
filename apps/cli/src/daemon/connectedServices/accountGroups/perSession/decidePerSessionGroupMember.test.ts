@@ -650,3 +650,54 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
     expect(persisted).toEqual([{ ...resumeProposal, custody: 'reservation_uncertain' }]);
   });
 });
+
+describe('decidePerSessionGroupMember under per_session_uniform', () => {
+  const uniformPolicy = ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' });
+
+  it('draws among unknown-quota members instead of refusing the spawn, and records an equal probability', async () => {
+    const server = createFakeReservationServer();
+    const { input, persisted } = baseInput({ scores: { a: null, b: null, c: null }, policy: uniformPolicy, reservationApi: server.api, uniformSample: () => 0.5 });
+    const decision = await decidePerSessionGroupMember(input);
+    expect(decision.kind).toBe('assigned');
+    if (decision.kind === 'assigned') {
+      expect(decision.proposal).toMatchObject({ profileId: 'b', reason: 'initial_sampled' });
+      expect(decision.proposal.probability).toBeCloseTo(1 / 3, 12);
+    }
+    expect(persisted.map((proposal) => proposal.custody)).toEqual(['proposed', 'reserved']);
+  });
+
+  it('keeps the resumed member on replay without redrawing', async () => {
+    const server = createFakeReservationServer();
+    const resumeProposal: PerSessionAssignmentProposal = {
+      decisionId: 'decision-1', proposalRevision: 1, profileId: 'b', reason: 'initial_sampled', fromProfileId: null,
+      temperature: 1.5, offsetPercent: 10, probability: 0.5, decidedAtMs: NOW, custody: 'proposed',
+      observedReservationRevision: 0, reservationLeaseUntilMs: NOW + 300_000,
+    };
+    const { input } = baseInput({ scores: { a: null, b: null }, policy: uniformPolicy, resumeProposal, uniformSample: () => 0, reservationApi: server.api });
+    const decision = await decidePerSessionGroupMember(input);
+    expect(decision).toMatchObject({ kind: 'assigned', proposal: { profileId: 'b', custody: 'reserved' } });
+    expect(server.entries.get('decision-1')).toMatchObject({ profileId: 'b' });
+  });
+
+  it('fails over to a different eligible member and never back to the current one', async () => {
+    for (const sample of [0, 0.5, 0.99]) {
+      const { input } = baseInput({
+        scores: { a: null, b: null, c: null }, policy: uniformPolicy, currentProfileId: 'a', switchReason: 'usage_limit',
+        uniformSample: () => sample, reservationApi: createFakeReservationServer().api,
+      });
+      const decision = await decidePerSessionGroupMember(input);
+      expect(decision.kind).toBe('assigned');
+      if (decision.kind === 'assigned') {
+        expect(['b', 'c']).toContain(decision.proposal.profileId);
+        expect(decision.proposal).toMatchObject({ reason: 'failover', fromProfileId: 'a' });
+      }
+    }
+  });
+
+  it('starts an eligible named member without a draw', async () => {
+    const { input } = baseInput({
+      scores: { a: null, b: null }, policy: uniformPolicy, initialProfileId: 'b', uniformSample: () => 0, reservationApi: createFakeReservationServer().api,
+    });
+    expect(await decidePerSessionGroupMember(input)).toMatchObject({ kind: 'assigned', proposal: { profileId: 'b', reason: 'initial_requested' } });
+  });
+});

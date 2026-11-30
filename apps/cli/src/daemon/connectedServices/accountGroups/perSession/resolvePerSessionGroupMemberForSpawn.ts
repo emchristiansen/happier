@@ -10,6 +10,7 @@ import type { ConnectedServiceBindingSelection } from '../../parseConnectedServi
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
 import { selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
@@ -88,10 +89,12 @@ export function isPerSessionMemberEligible(
   nowMs: number,
   quotaFreshnessMs: number,
   requiredModelIds: ReadonlyArray<string>,
+  /** per_session_uniform failover: a transient exclusion (cooldown, spent or lagging quota, capacity) is a hint, not a refusal. */
+  transientExclusionsAllowed = false,
 ): boolean {
   const member = state.members.find((candidate) => candidate.profileId === profileId);
   if (!member) return false;
-  return selectConnectedServiceAuthGroupCandidate({
+  const selection = selectConnectedServiceAuthGroupCandidate({
     nowMs,
     quotaFreshnessMs,
     activeProfileId: profileId,
@@ -100,8 +103,14 @@ export function isPerSessionMemberEligible(
     members: [member],
     memberStatesByProfileId: state.memberStatesByProfileId,
     memberHolds: state.memberHolds,
+    ...(state.policy.strategy === 'per_session_uniform' ? { creditsDoNotCountAsQuota: true } : {}),
     ...(requiredModelIds.length > 0 ? { requiredModelIds } : {}),
-  }).selected?.profileId === profileId;
+  });
+  if (selection.selected?.profileId === profileId) return true;
+  const reason = selection.excluded.find((entry) => entry.profileId === profileId)?.reason;
+  const snapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
+  return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
 }
 
 /** Whether the session's own persisted member/pending target is still usable for this launch. */
@@ -140,7 +149,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 }>): Promise<PerSessionSpawnAssignment> {
   if (!(CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(input.serviceId)) {
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
-      `per_session_softmax is supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
+      `per-session strategies are supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
   }
   if (!input.deps) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',

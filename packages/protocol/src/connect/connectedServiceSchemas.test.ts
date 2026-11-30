@@ -1156,3 +1156,18 @@ describe('per_session_softmax service ids', () => {
     expect([...CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS]).toEqual(['claude-subscription', 'openai-codex']);
   });
 });
+
+describe('per_session_uniform strategy', () => {
+  it('is a valid strategy for claude-subscription and openai-codex pools and counts as per-session', async () => {
+    const schemas = await import('./connectedServiceSchemas.js');
+    expect(schemas.ConnectedServiceAuthGroupStrategyV1Schema.parse('per_session_uniform')).toBe('per_session_uniform');
+    expect(schemas.ConnectedServiceAuthGroupPolicyPatchV1Schema.safeParse({ strategy: 'per_session_uniform' }).success).toBe(true);
+    expect(schemas.ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' }).strategy).toBe('per_session_uniform');
+    for (const serviceId of ['claude-subscription', 'openai-codex']) {
+      expect(schemas.CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).toContain(serviceId);
+    }
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('per_session_uniform')).toBe(true);
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('per_session_softmax')).toBe(true);
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('manual')).toBe(false);
+  });
+});

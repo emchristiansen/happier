@@ -3285,6 +3285,28 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(claude.json().group.policy).toMatchObject(softmaxPolicy);
         });
 
+        it("accepts per_session_uniform for claude-subscription and openai-codex pools, and rejects softmax fields on it", async () => {
+            process.env[SOFTMAX_ENV_KEY] = "1";
+            const user = await createAccount("pk-uniform");
+            await createConnectedProfile(user.id, "claude-subscription", "a");
+            await createConnectedProfile(user.id, "openai-codex", "work");
+            const app = await createReadyApp();
+            const post = (serviceId: string, groupId: string, profileId: string, policy: Record<string, unknown>) =>
+                app.inject({ method: "POST", url: `/v3/connect/${serviceId}/groups?${capabilityQuery}`, headers: authHeaders(user.id),
+                    payload: { groupId, members: [{ profileId }], policy } });
+            const claude = await post("claude-subscription", "uniform", "a", { strategy: "per_session_uniform" });
+            expect(claude.statusCode).toBe(200);
+            expect(claude.json().group.policy.strategy).toBe("per_session_uniform");
+            const codex = await post("openai-codex", "uniform-codex", "work", { strategy: "per_session_uniform" });
+            expect(codex.statusCode).toBe(200);
+            expect(codex.json().group.policy.strategy).toBe("per_session_uniform");
+            const withSoftmax = await post("claude-subscription", "uniform-bad", "a", { strategy: "per_session_uniform", softmaxTemperature: 2 });
+            expect(withSoftmax.statusCode).toBe(400);
+            expect(withSoftmax.json()).toEqual({ error: "connect_group_policy_field_invalid_for_strategy" });
+            const oldRead = await app.inject({ method: "GET", url: "/v3/connect/claude-subscription/groups/uniform", headers: authHeaders(user.id) });
+            expect(oldRead.json().group.policy).toMatchObject({ strategy: "manual", autoSwitch: false });
+        });
+
         it("rejects softmax fields on other strategies and out-of-range values", async () => {
             process.env[SOFTMAX_ENV_KEY] = "1";
             const user = await createAccount("pk-softmax-validation");
