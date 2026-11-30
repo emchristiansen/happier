@@ -234,7 +234,7 @@ export function resolveClaudeTerminalCliOptions(params: Readonly<{
     const appendSystemPrompt = [
         modeAppendSystemPrompt,
         params.mode.claudeRemoteDisableTodos === true
-            ? getClaudeRemoteSystemPrompt({ disableTodos: true })
+            ? getClaudeRemoteSystemPrompt({ disableTodos: true, alreadyPresentIn: modeAppendSystemPrompt })
             : '',
     ].filter(Boolean).join('\n\n');
 

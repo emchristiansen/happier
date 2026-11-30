@@ -509,3 +509,52 @@ describe('resolveEffectiveCodingPromptText', () => {
     expect(out).toContain('<options>');
   });
 });
+
+describe('resolveEffectiveCodingPromptText per-session switches', () => {
+  const base = () => ({
+    credentials: createCredentials(),
+    settings: {},
+    profileId: null,
+    executionRunsFeatureEnabled: false,
+    memoryRecallGuidanceEnabled: false,
+    fetchPromptArtifactRecord: async () => null,
+  });
+
+  it('keeps the response-options block by default and when the switch is on', async () => {
+    for (const env of [{}, { HAPPIER_PROMPT_RESPONSE_OPTIONS__ENABLED: '1' }]) {
+      const out = await resolveEffectiveCodingPromptText({ ...base(), env });
+      expect(out).toContain('# Options');
+      expect(out).toContain('<options>');
+    }
+  });
+
+  it('omits the response-options block when the switch is off, even if the account enables it', async () => {
+    const out = await resolveEffectiveCodingPromptText({
+      ...base(),
+      settings: { codingPromptBehaviorV1: { v: 1, responseOptions: 'agent' } },
+      env: { HAPPIER_PROMPT_RESPONSE_OPTIONS__ENABLED: '0' },
+    });
+    expect(out).not.toContain('# Options');
+    expect(out).not.toContain('# Plan mode with options');
+    expect(out).toContain('# Session title');
+    expect(out).toContain('# Attachments');
+  });
+
+  it('keeps the attachments and @path notes by default and when the switch is on', async () => {
+    for (const env of [{}, { HAPPIER_PROMPT_ATTACHMENT_NOTES__ENABLED: 'true' }]) {
+      const out = await resolveEffectiveCodingPromptText({ ...base(), env });
+      expect(out).toContain('# Attachments');
+      expect(out).toContain('# Linked workspace files');
+    }
+  });
+
+  it('omits the attachments and @path notes when the switch is off', async () => {
+    const out = await resolveEffectiveCodingPromptText({
+      ...base(),
+      env: { HAPPIER_PROMPT_ATTACHMENT_NOTES__ENABLED: '0' },
+    });
+    expect(out).not.toContain('# Attachments');
+    expect(out).not.toContain('# Linked workspace files');
+    expect(out).toContain('# Options');
+  });
+});
