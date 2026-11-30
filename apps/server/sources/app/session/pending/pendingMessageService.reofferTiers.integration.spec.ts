@@ -202,6 +202,59 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         await expect(f.row("original")).resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
     });
 
+    describe("one pending message is delivered once", () => {
+        const handoff = async (f: Awaited<ReturnType<typeof fixture>>) => {
+            await expect(enqueuePendingMessage({ ...f.common, localId: "original", ciphertext: "external-cipher", messageRole: "user",
+                requestedAction: { v: 1, kind: "enqueue" }, deliveryMode: "external_handoff" })).resolves.toMatchObject({ ok: true });
+            await f.age("original");
+        };
+
+        it("does not re-offer an expired external handoff three times while the session is busy", async () => {
+            const f = await fixture();
+            await handoff(f);
+            await db.session.update({ where: { id: f.session.id }, data: { runtimeActivityState: "active" } });
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: false });
+            }
+            expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id } })).toBe(1);
+            await expect(f.row("original")).resolves.toMatchObject({ status: "queued", deliveryState: "external_handoff" });
+        });
+
+        it("consumes a row whose own id is already in the transcript instead of re-offering it", async () => {
+            const f = await fixture();
+            await handoff(f);
+            await db.session.update({ where: { id: f.session.id }, data: { seq: 1 } });
+            await db.sessionMessage.create({ data: {
+                sessionId: f.session.id, seq: 1, localId: "original", messageRole: "user", content: { t: "encrypted", c: "external-cipher" },
+            } });
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: false });
+            }
+            expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id, status: "queued" } })).toBe(0);
+            await expect(f.row("original")).resolves.toMatchObject({ status: "discarded", discardedReason: "already_delivered" });
+            expect(await db.sessionMessage.count({ where: { sessionId: f.session.id } })).toBe(1);
+        });
+
+        it("recognizes delivery through the lineage of a previous re-offer", async () => {
+            const f = await fixture();
+            const replacementLocalId = derivePendingSendAsNewLocalId(f.session.id, "original");
+            await enqueuePendingMessage({ ...f.common, localId: "original", ciphertext: "cipher-original", messageRole: "user", requestedAction: { v: 1, kind: "enqueue" } });
+            await db.sessionPendingMessage.update({
+                where: { sessionId_localId: { sessionId: f.session.id, localId: "original" } },
+                data: { status: "discarded", discardedReason: "resent_as_new", discardedAt: new Date() },
+            });
+            await expect(enqueuePendingMessage({ ...f.common, localId: replacementLocalId, ciphertext: "cipher-original", messageRole: "user",
+                requestedAction: { v: 1, kind: "enqueue" }, deliveryMode: "external_handoff" })).resolves.toMatchObject({ ok: true });
+            await db.session.update({ where: { id: f.session.id }, data: { seq: 1 } });
+            await db.sessionMessage.create({ data: {
+                sessionId: f.session.id, seq: 1, localId: "original", messageRole: "user", content: { t: "encrypted", c: "cipher-original" },
+            } });
+            await f.age(replacementLocalId);
+            await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: false });
+            await expect(f.row(replacementLocalId)).resolves.toMatchObject({ status: "discarded", discardedReason: "already_delivered" });
+        });
+    });
+
     it("never repeats send_now's interrupt when its replacement meets an active foreground turn", async () => {
         const f = await fixture();
         await f.enqueue("original", { v: 1, kind: "send_now" });
