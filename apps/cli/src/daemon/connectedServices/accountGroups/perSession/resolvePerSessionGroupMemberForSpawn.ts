@@ -140,7 +140,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 }>): Promise<PerSessionSpawnAssignment> {
   if (!(CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(input.serviceId)) {
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
-      `per_session_softmax is supported only for claude-subscription groups (${input.serviceId}/${input.groupId})`);
+      `per_session_softmax is supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
   }
   if (!input.deps) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
