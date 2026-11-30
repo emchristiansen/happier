@@ -3332,6 +3332,14 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (options?.flushReason === 'turn-end' && activeTurn) {
             await recordCompletedBestEffort(activeTurn.turnId ?? latestPendingTurnId);
+            // Completion proof for `session send --wait`: the same task_complete the ACP backends emit.
+            // Without it no row ever tells a waiter the app-server turn ended.
+            if (!options.error) {
+                params.session.sendCodexMessage({
+                    type: 'task_complete',
+                    id: completedProviderTurnId ?? randomUUID(),
+                });
+            }
         }
         if (options?.flushReason) {
             historyBoundary.rememberConsumedTurn(completedProviderThreadId, completedProviderTurnId);
