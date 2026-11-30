@@ -341,6 +341,15 @@ function ageElapsedExhaustedAllowances(
   };
 }
 
+/**
+ * per_session_uniform: the last known snapshot (whatever its age) has a usage window at or over its limit
+ * whose reset is still in the future. Once the reset has passed the reading says nothing (unknown).
+ */
+export function hasSpentUsageWindowAwaitingReset(snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null | undefined, nowMs: number): boolean {
+  return (snapshot?.meters ?? []).some((meter) => isQuotaMeter(meter) && meterIsExhausted(meter)
+    && meter.resetAtMs !== null && meter.resetAtMs > nowMs);
+}
+
 /** A reset is a quota remedy, not a fallback for every reason a pool cannot select. */
 /** A selection that can serve work from included quota; a credits-only pick is only the paid fallback. */
 export function hasConnectedServiceAuthGroupIncludedQuotaSelection(selection: ConnectedServiceAuthGroupCandidateSelection): boolean {
@@ -851,7 +860,9 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     const lastKnownSnapshot = creditsDoNotCountAsQuota ? state?.quotaSnapshot ?? null : null;
     const staleCreditBacked = quotaSnapshot === null && lastKnownSnapshot !== null
       && resolveConnectedServiceAuthGroupQuotaUsability(lastKnownSnapshot) === 'credits_only';
-    const blockingSnapshot = staleCreditBacked ? lastKnownSnapshot : quotaSnapshot;
+    const staleSpentAwaitingReset = creditsDoNotCountAsQuota && quotaSnapshot === null
+      && hasSpentUsageWindowAwaitingReset(state?.quotaSnapshot, params.nowMs);
+    const blockingSnapshot = staleCreditBacked || staleSpentAwaitingReset ? lastKnownSnapshot : quotaSnapshot;
     if (blockingSnapshot && (creditsDoNotCountAsQuota
       ? resolveConnectedServiceAuthGroupQuotaUsability(blockingSnapshot) !== 'included'
       : isQuotaExhausted(blockingSnapshot))) {
@@ -1146,7 +1157,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   // member is excluded for a transient reason only (cooldown, spent quota, capacity), the hop starts
   // over from that full set (never the member that just failed, never disabled, held or credential-dead).
   if (candidates.length === 0 && params.switchReason) {
-    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId)).map((entry) => entry.profileId));
+    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs)).map((entry) => entry.profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
