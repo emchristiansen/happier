@@ -599,7 +599,12 @@ export const ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema = lazySchema((
 
 export type ConnectedServiceAuthGroupQuotaLimitSelectionV1 = z.infer<typeof ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema>;
 
-export const ConnectedServiceAuthGroupStrategyV1Schema = lazySchema(() => z.enum(['expiry_first', 'priority', 'least_limited', 'manual', 'per_session_softmax']));
+export const ConnectedServiceAuthGroupStrategyV1Schema = lazySchema(() => z.enum(['expiry_first', 'priority', 'least_limited', 'manual', 'per_session_softmax', 'per_session_uniform']));
+
+/** Strategies under which every session draws its own member (shared per-session machinery). */
+export function isPerSessionConnectedServiceAuthGroupStrategy(strategy: string | undefined): strategy is 'per_session_softmax' | 'per_session_uniform' {
+    return strategy === 'per_session_softmax' || strategy === 'per_session_uniform';
+}
 
 /** τ for the per_session_softmax strategy: dimensionless, finite, 0.25..10. */
 export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() => z.number().finite().min(0.25).max(10));
@@ -607,7 +612,7 @@ export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() =
 export const ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema = lazySchema(() => z.number().finite().min(0.1).max(100));
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE = 1.5;
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
-/** Services that may use per_session_softmax in version 1. */
+/** Services that may use a per-session strategy (per_session_softmax, per_session_uniform) in version 1. */
 export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription', 'openai-codex'] as const);
 
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z

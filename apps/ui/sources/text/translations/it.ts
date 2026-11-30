@@ -1,17 +1,17 @@
 import type { TranslationStructure } from "../_types";
 
 const mcpServersUxTranslationExtension = {
-  mcpServersConfiguredEmptySubtitle: 'Crea un server, importa il JSON dell’host o installa un preset consigliato.',
+  mcpServersConfiguredEmptySubtitle: 'Crea un server, importa il JSON dellâhost o installa un preset consigliato.',
   mcpServersHeroSubtitle: ({ configuredCount }: { configuredCount: number }) => `${configuredCount} configurati in Happier`,
-  mcpServersHeroSubtitleEmpty: 'Crea i server una volta, verifica dove si applicano e importa ciò che già usano altri strumenti.',
+  mcpServersHeroSubtitleEmpty: 'Crea i server una volta, verifica dove si applicano e importa ciÃ² che giÃ  usano altri strumenti.',
   mcpServersSegmentConfigured: 'Configurato',
   mcpServersSegmentConfiguredSubtitle: 'Il tuo catalogo Happier',
   mcpServersSegmentDetected: 'Rilevato',
   mcpServersSegmentDetectedSubtitle: 'Trovato nei file di configurazione del provider',
   mcpServersSegmentPreview: 'Anteprima',
-  mcpServersSegmentPreviewSubtitle: 'Ciò che riceverà questa sessione',
+  mcpServersSegmentPreviewSubtitle: 'CiÃ² che riceverÃ  questa sessione',
   mcpServersAdvancedTitle: 'Avanzate',
-  mcpServersAdvancedSubtitle: 'Modalità rigorosa e comportamento di validazione',
+  mcpServersAdvancedSubtitle: 'ModalitÃ  rigorosa e comportamento di validazione',
   mcpServersDetectedDirectoryTitle: 'Directory del progetto',
   mcpServersDetectedDirectorySubtitle: 'Percorso workspace facoltativo per configurazioni a livello di progetto',
   mcpServersDetectedDirectoryPlaceholder: '/percorso/del/progetto',
@@ -24,8 +24,8 @@ const mcpServersUxTranslationExtension = {
   mcpServersPreviewRefreshTitle: 'Aggiorna anteprima',
   mcpServersPreviewRefreshSubtitle: 'Risolvi i server MCP di Happier e quelli nativi del provider per questo contesto',
   mcpServersPreviewEmptyTitle: 'Nessuna anteprima ancora',
-  mcpServersPreviewEmptySubtitle: 'Scegli un backend, una macchina e una directory, quindi aggiorna per ispezionare l’insieme MCP effettivo.',
-  mcpServersPreviewDirectoryRequired: 'Scegli una directory per l’anteprima di questa sessione.',
+  mcpServersPreviewEmptySubtitle: 'Scegli un backend, una macchina e una directory, quindi aggiorna per ispezionare lâinsieme MCP effettivo.',
+  mcpServersPreviewDirectoryRequired: 'Scegli una directory per lâanteprima di questa sessione.',
   mcpServersBuiltInDescription: 'Sempre disponibile nelle sessioni Happier.',
   mcpServersSourceHappier: 'Happier',
   mcpServersSourceBuiltIn: 'Integrato',
@@ -37,11 +37,11 @@ const mcpServersUxTranslationExtension = {
   mcpServersQuickInstallEmptySubtitle: 'Seleziona uno dei server MCP consigliati per continuare.',
   mcpServersEditAction: 'Modifica',
   mcpServersDeleteAction: 'Rimuovi',
-  mcpServersAddServerFlowSubtitle: 'Configura un server manualmente, importa il JSON dell’host o parti da un preset curato.',
+  mcpServersAddServerFlowSubtitle: 'Configura un server manualmente, importa il JSON dellâhost o parti da un preset curato.',
   mcpServersAddFlowConfigureTitle: 'Configura',
   mcpServersAddFlowConfigureSubtitle: 'Configurazione manuale',
   mcpServersAddFlowImportJsonTitle: 'Importa JSON',
-  mcpServersAddFlowImportJsonSubtitle: 'Incolla la configurazione dell’host',
+  mcpServersAddFlowImportJsonSubtitle: 'Incolla la configurazione dellâhost',
   mcpServersAddFlowQuickInstallTitle: 'Installazione rapida',
   mcpServersAddFlowQuickInstallSubtitle: 'Preset curati',
   mcpServersFieldCommandLine: 'Riga di comando',
@@ -61,19 +61,19 @@ const mcpServersUxTranslationExtension = {
   mcpServersImportJsonErrorTitle: 'Errore di importazione',
   mcpServersImportJsonWarningsTitle: 'Avvisi di importazione',
   mcpServersImportJsonEmptyTitle: 'Nessun server ancora analizzato',
-  mcpServersImportJsonEmptySubtitle: 'Incolla il JSON MCP dell’host per visualizzare l’anteprima dei server prima dell’importazione.',
+  mcpServersImportJsonEmptySubtitle: 'Incolla il JSON MCP dellâhost per visualizzare lâanteprima dei server prima dellâimportazione.',
   mcpServersImportJsonAction: 'Importa server',
   mcpServersImportMappingSavedSecret: 'Usa segreto salvato',
-  mcpServersImportMappingMachineEnv: 'Usa variabili d’ambiente della macchina',
+  mcpServersImportMappingMachineEnv: 'Usa variabili dâambiente della macchina',
   mcpServersImportSecretNamePlaceholder: 'Nome del segreto salvato',
   mcpServersImportSecretValuePlaceholder: 'Valore del segreto salvato',
   mcpServersImportMachineEnvPlaceholder: 'ENV_VAR_NAME',
   mcpServersImportMappingMissingSecretName: ({ input }: { input: string }) => `Inserisci un nome di segreto salvato per ${input}.`,
   mcpServersImportMappingMissingSecretValue: ({ input }: { input: string }) =>
-    `Inserisci un valore di segreto salvato per ${input} o passa alle variabili d’ambiente della macchina.`,
-  mcpServersImportMappingMissingMachineEnvName: ({ input }: { input: string }) => `Inserisci un nome di variabile d’ambiente della macchina per ${input}.`,
+    `Inserisci un valore di segreto salvato per ${input} o passa alle variabili dâambiente della macchina.`,
+  mcpServersImportMappingMissingMachineEnvName: ({ input }: { input: string }) => `Inserisci un nome di variabile dâambiente della macchina per ${input}.`,
   mcpServersAuthSavedSecret: 'Segreto salvato',
-  mcpServersAuthMachineEnv: 'Variabili d’ambiente della macchina',
+  mcpServersAuthMachineEnv: 'Variabili dâambiente della macchina',
   mcpServersAuthPlainText: 'Testo normale',
   mcpServersAuthUnknown: 'Autenticazione sconosciuta',
   mcpServersAuthNone: 'Nessuna autenticazione',
@@ -113,7 +113,7 @@ const newSessionMcpTranslationExtension = {
   mcpOpenSettingsTitle: 'Apri impostazioni MCP',
   mcpOpenSettingsSubtitle: 'Gestisci server configurati, binding e opzioni di importazione.',
   mcpUnavailableNoContextTitle: 'Scegli prima una macchina e una directory',
-  mcpUnavailableNoContextSubtitle: 'L’anteprima MCP richiede sia una macchina di destinazione sia una directory di lavoro.',
+  mcpUnavailableNoContextSubtitle: 'Lâanteprima MCP richiede sia una macchina di destinazione sia una directory di lavoro.',
   mcpSelectedSectionTitle: 'Selezionati',
   mcpAvailableSectionTitle: 'Disponibili',
   mcpUnavailableSectionTitle: 'Non disponibili',
@@ -171,7 +171,7 @@ const settingsAppearanceTranslationExtension = {
       paperLight: 'Paper Light',
       catppuccinMocha: 'Catppuccin Mocha',
       catppuccinMacchiato: 'Catppuccin Macchiato',
-      catppuccinFrappe: 'Catppuccin Frappé',
+      catppuccinFrappe: 'Catppuccin FrappÃ©',
       oneDarkPro: 'One Dark Pro',
       monokaiPro: 'Monokai Pro',
       githubDark: 'GitHub Dark',
@@ -257,12 +257,12 @@ const settingsAppearanceTranslationExtension = {
     },
   },
   sessionListDensity: {
-    title: 'Densità elenco sessioni',
+    title: 'DensitÃ  elenco sessioni',
     subtitle: 'Scegli come visualizzare le sessioni nella barra laterale',
     detailed: 'Dettagliata',
     detailedDescription: 'Righe a dimensione completa con avatar e stato',
     cozy: 'Intermedia',
-    cozyDescription: 'Righe più piccole con avatar',
+    cozyDescription: 'Righe piÃ¹ piccole con avatar',
     narrow: 'Stretta',
     narrowDescription: 'Righe strette con micro-avatar',
   },
@@ -274,10 +274,10 @@ const acpCatalogTranslationExtension = {
     acpCatalogSubtitle: 'Gestisci i backend ACP integrati e personalizzati',
     acpCatalogBuiltIn: 'ACP integrato',
     acpCatalogBuiltInFooter:
-      'Gli agenti ACP generici integrati sono definiti nel catalogo condiviso ed eseguiti tramite l’ambiente di esecuzione ACP condiviso.',
+      'Gli agenti ACP generici integrati sono definiti nel catalogo condiviso ed eseguiti tramite lâambiente di esecuzione ACP condiviso.',
     acpCatalogBackends: 'Backend personalizzati',
     acpCatalogBackendsFooter:
-      'Ogni backend personalizzato è una definizione CLI selezionabile compatibile con ACP, con il proprio avvio, i propri valori predefiniti e le impostazioni di autenticazione.',
+      'Ogni backend personalizzato Ã¨ una definizione CLI selezionabile compatibile con ACP, con il proprio avvio, i propri valori predefiniti e le impostazioni di autenticazione.',
     acpCatalogBackendsEmptyTitle: 'Nessun backend ACP personalizzato',
     acpCatalogBackendsEmptySubtitle: 'Aggiungi un backend per creare una scelta di backend ACP personalizzato selezionabile.',
     acpCatalogAddBackend: 'Aggiungi backend ACP',
@@ -293,10 +293,10 @@ const acpCatalogTranslationExtension = {
     acpCatalogAuth: 'Autenticazione',
     acpCatalogAuthSupport: 'Supporto autenticazione',
     acpCatalogAuthParser: 'Parser dello stato',
-    acpCatalogCapabilities: 'Funzionalità',
+    acpCatalogCapabilities: 'FunzionalitÃ ',
     acpCatalogTransportProfile: 'Profilo di trasporto',
     acpCatalogSupportsLoadSession: 'Supporta la ripresa delle sessioni',
-    acpCatalogSupportsModes: 'Supporta modalità',
+    acpCatalogSupportsModes: 'Supporta modalitÃ ',
     acpCatalogSupportsModels: 'Supporta modelli',
     acpCatalogSupportsConfigOptions: 'Supporta opzioni di configurazione',
     acpCatalogPromptImageSupport: 'Supporto immagini nei prompt',
@@ -311,7 +311,7 @@ const acpCatalogTranslationExtension = {
     acpCatalogLoginCommand: 'Comando di accesso',
     acpCatalogLoginArgs: 'Argomenti di accesso (uno per riga)',
     acpCatalogStatusCommand: 'Token del comando di stato (uno per riga)',
-    acpCatalogDefaultMode: 'Modalità predefinita',
+    acpCatalogDefaultMode: 'ModalitÃ  predefinita',
     acpCatalogDefaultModel: 'Modello predefinito',
     acpCatalogDeleteBackendTitle: 'Eliminare il backend ACP?',
     acpCatalogDeleteBackendConfirm: ({ name }: { name: string }) => `Eliminare "${name}"?`,
@@ -339,16 +339,16 @@ const memoryEmbeddingsTranslationExtension = {
     groupFooter:
       'Opzionale: migliora il ranking della ricerca profonda con un modello locale o con il tuo endpoint compatibile con OpenAI.',
     mode: {
-      title: 'Modalità embeddings',
+      title: 'ModalitÃ  embeddings',
       options: {
         disabledTitle: 'Disattivato',
         disabledSubtitle: 'Usa il ranking solo testuale per la ricerca profonda',
         balancedTitle: 'Bilanciato',
         balancedSubtitle: 'Preset locale rapido e validato',
         longContextTitle: 'Contesto lungo',
-        longContextSubtitle: 'Meglio per blocchi di conversazione più grandi',
-        qualityTitle: 'Qualità',
-        qualitySubtitle: 'Preset locale più costoso per la valutazione',
+        longContextSubtitle: 'Meglio per blocchi di conversazione piÃ¹ grandi',
+        qualityTitle: 'QualitÃ ',
+        qualitySubtitle: 'Preset locale piÃ¹ costoso per la valutazione',
         customTitle: 'Personalizzato',
         customSubtitle: 'Scegli il tuo provider e modello',
       },
@@ -366,16 +366,16 @@ const memoryEmbeddingsTranslationExtension = {
     secretSet: 'Impostato',
     secretNotSet: 'Non impostato',
     queryPrefixTitle: 'Prefisso query',
-    queryPrefixPromptBody: 'Prefisso opzionale aggiunto alle query di ricerca dell’utente prima di generare embeddings.',
+    queryPrefixPromptBody: 'Prefisso opzionale aggiunto alle query di ricerca dellâutente prima di generare embeddings.',
     documentPrefixTitle: 'Prefisso documento',
     documentPrefixPromptBody: 'Prefisso opzionale aggiunto ai chunk di memoria indicizzati prima di generare embeddings.',
     openAi: {
       baseUrlTitle: 'URL base',
-      baseUrlPromptBody: 'Inserisci l’URL base del tuo endpoint embeddings compatibile con OpenAI.',
+      baseUrlPromptBody: 'Inserisci lâURL base del tuo endpoint embeddings compatibile con OpenAI.',
       modelTitle: 'Modello remoto',
-      modelPromptBody: 'Inserisci l’id del modello embeddings da richiedere all’endpoint remoto.',
+      modelPromptBody: 'Inserisci lâid del modello embeddings da richiedere allâendpoint remoto.',
       apiKeyTitle: 'Chiave API',
-      apiKeyPromptBody: 'Inserisci la API key usata per l’endpoint remoto di embeddings.',
+      apiKeyPromptBody: 'Inserisci la API key usata per lâendpoint remoto di embeddings.',
       dimensionsTitle: 'Dimensioni',
       dimensionsPromptBody: 'Sovrascrittura opzionale della dimensione di output per gli endpoint che la supportano.',
     },
@@ -383,7 +383,7 @@ const memoryEmbeddingsTranslationExtension = {
       ftsWeightTitle: 'Peso del ranking testuale',
       ftsWeightPromptBody: 'Peso relativo del ranking full-text di SQLite quando si combinano i risultati.',
       embeddingWeightTitle: 'Peso del ranking embeddings',
-      embeddingWeightPromptBody: 'Peso relativo della similarità embeddings quando si combinano i risultati.',
+      embeddingWeightPromptBody: 'Peso relativo della similaritÃ  embeddings quando si combinano i risultati.',
     },
   },
 } as const;
@@ -391,59 +391,59 @@ const memoryEmbeddingsTranslationExtension = {
 const promptLibraryUxRefinementTranslationExtension = {
   it: {
     promptsSubtitle: 'Documenti prompt riutilizzabili',
-    skillsSubtitle: 'Pacchetti abilità riutilizzabili',
+    skillsSubtitle: 'Pacchetti abilitÃ  riutilizzabili',
     addPrompt: 'Aggiungi nuovo prompt',
     addPromptSubtitle: 'Crea un nuovo documento prompt',
-    addSkill: 'Aggiungi nuova abilità',
-    addSkillSubtitle: 'Crea un nuovo pacchetto abilità',
+    addSkill: 'Aggiungi nuova abilitÃ ',
+    addSkillSubtitle: 'Crea un nuovo pacchetto abilitÃ ',
     newTemplateSubtitle: 'Crea un modello slash riutilizzabile',
     noPrompts: 'Nessun prompt ancora',
     noPromptsSubtitle: 'Crea un prompt per iniziare con modelli e aggiunte al prompt di sistema.',
-    noSkills: 'Nessuna abilità ancora',
-    noSkillsSubtitle: 'Crea un pacchetto abilità per riutilizzare istruzioni SKILL.md.',
+    noSkills: 'Nessuna abilitÃ  ancora',
+    noSkillsSubtitle: 'Crea un pacchetto abilitÃ  per riutilizzare istruzioni SKILL.md.',
     imported: 'Importato',
     builtIn: 'Integrato',
     general: 'Generale',
     promptNameLabel: 'Nome del prompt',
     promptContent: 'Contenuto del prompt',
-    skillNameLabel: 'Nome dell’abilità',
+    skillNameLabel: 'Nome dellâabilitÃ ',
     skillContent: 'Contenuto di SKILL.md',
     supportingFiles: 'File di supporto',
     supportingFilesEmptyTitle: 'Nessun file di supporto ancora',
-    supportingFilesEmptySubtitle: 'Aggiungi file riutilizzabili da esportare insieme a questa abilità.',
-    supportingFilesSaveFirstTitle: 'Salva prima questa abilità',
-    supportingFilesSaveFirstSubtitle: 'Crea l’abilità prima di aggiungere file di supporto.',
+    supportingFilesEmptySubtitle: 'Aggiungi file riutilizzabili da esportare insieme a questa abilitÃ .',
+    supportingFilesSaveFirstTitle: 'Salva prima questa abilitÃ ',
+    supportingFilesSaveFirstSubtitle: 'Crea lâabilitÃ  prima di aggiungere file di supporto.',
     addSupportingFile: 'Aggiungi file di supporto',
-    addSupportingFileSubtitle: 'Crea un altro file in questo pacchetto abilità',
+    addSupportingFileSubtitle: 'Crea un altro file in questo pacchetto abilitÃ ',
     editSupportingFile: 'Modifica file di supporto',
     newSupportingFile: 'Nuovo file di supporto',
     supportingFilePathLabel: 'Percorso del file',
     supportingFilePathPlaceholder: 'templates/review.md',
     supportingFileContent: 'Contenuto del file',
     supportingFileTextSubtitle: 'File di testo',
-    supportingFileBinarySubtitle: 'File binario · solo esportazione',
+    supportingFileBinarySubtitle: 'File binario Â· solo esportazione',
     deleteSupportingFileTitle: 'Eliminare file di supporto?',
-    deleteSupportingFileConfirm: 'Questo rimuove il file dal pacchetto abilità.',
+    deleteSupportingFileConfirm: 'Questo rimuove il file dal pacchetto abilitÃ .',
     linkedAssetsCount: ({ count }: { count: number }) => `${count} esportazione${count === 1 ? '' : 'i'}`,
     manageExternalAssets: 'Gestisci risorse esterne',
     deleteLibraryItemTitle: 'Eliminare elemento della libreria?',
     deleteLibraryItemBody:
-      'Rimuove l’elemento dalla libreria e scollega modelli o aggiunte al prompt di sistema che lo usano.',
+      'Rimuove lâelemento dalla libreria e scollega modelli o aggiunte al prompt di sistema che lo usano.',
     folders: 'Cartelle',
-    foldersSubtitle: 'Organizza prompt e abilità in cartelle con nome',
+    foldersSubtitle: 'Organizza prompt e abilitÃ  in cartelle con nome',
     addFolder: 'Aggiungi cartella',
     addFolderSubtitle: 'Crea una cartella riutilizzabile per gli elementi della libreria',
     foldersEmptyTitle: 'Nessuna cartella ancora',
-    foldersEmptySubtitle: 'Crea una cartella per organizzare prompt e abilità.',
+    foldersEmptySubtitle: 'Crea una cartella per organizzare prompt e abilitÃ .',
     renameFolder: 'Rinomina cartella',
     deleteFolderTitle: 'Eliminare cartella?',
-    deleteFolderBody: 'Questo rimuove l’assegnazione della cartella dai prompt e dalle abilità che la usano.',
+    deleteFolderBody: 'Questo rimuove lâassegnazione della cartella dai prompt e dalle abilitÃ  che la usano.',
     folderUsageCount: ({ count }: { count: number }) => `${count} elemento${count === 1 ? '' : 'i'}`,
     folderLabel: 'Cartella',
     folderPlaceholder: 'Nome cartella',
     tagsLabel: 'Tag',
     tagsPlaceholder: 'tag-uno, tag-due',
-    addToStackSubtitle: 'Scegli un prompt o un’abilità da aggiungere qui',
+    addToStackSubtitle: 'Scegli un prompt o unâabilitÃ  da aggiungere qui',
     externalAssetsImportAction: 'Importa',
     externalAssetsLinkedTo: ({ title }: { title: string }) => `Collegato a ${title}`,
     externalAssetsExportTarget: 'Destinazione',
@@ -451,21 +451,21 @@ const promptLibraryUxRefinementTranslationExtension = {
     externalAssetsInstallMethodCopy: 'Copia file',
     externalAssetsInstallMethodCopySubtitle: 'Scrive una copia autonoma nella destinazione selezionata',
     externalAssetsInstallMethodSymlink: 'Link simbolico (consigliato)',
-    externalAssetsInstallMethodSymlinkSubtitle: 'Collega la destinazione a una copia gestita da Happier per aggiornamenti più semplici',
+    externalAssetsInstallMethodSymlinkSubtitle: 'Collega la destinazione a una copia gestita da Happier per aggiornamenti piÃ¹ semplici',
     registriesAddGitSourceSubtitle: 'Aggiungi un repository Git o una copia locale come sorgente registro',
     registriesSourceTitleLabel: 'Titolo sorgente',
     registriesSourceUrlLabel: 'URL repository o percorso locale',
     registriesSearchLabel: 'Cerca nel registro',
-    registriesSearchPlaceholder: 'Cerca abilità (ad esempio: design)',
+    registriesSearchPlaceholder: 'Cerca abilitÃ  (ad esempio: design)',
     registriesItemSource: 'Repository sorgente',
     registriesItemPath: 'Percorso registro',
     registriesItemFiles: 'File di supporto',
     registriesItemPreview: 'Anteprima SKILL.md',
     registriesItemPreviewUnavailable: 'Nessuna anteprima SKILL.md disponibile per questo elemento del registro.',
-    registriesItemImportSubtitle: 'Importa questo pacchetto abilità nella libreria Happier',
+    registriesItemImportSubtitle: 'Importa questo pacchetto abilitÃ  nella libreria Happier',
     registriesItemInstallAction: 'Installa sulla macchina',
-    registriesItemInstallConfirmTitle: 'Installare l’elemento del registro?',
-    registriesItemInstallConfirmBody: 'Questo importa l’abilità nella tua libreria e la installa nella destinazione macchina selezionata.',
+    registriesItemInstallConfirmTitle: 'Installare lâelemento del registro?',
+    registriesItemInstallConfirmBody: 'Questo importa lâabilitÃ  nella tua libreria e la installa nella destinazione macchina selezionata.',
     templateTargetPromptLabel: 'Prompt di destinazione',
     templateTargetPromptPlaceholder: 'Seleziona un prompt',
     editSelectedPrompt: 'Modifica il prompt selezionato',
@@ -482,16 +482,16 @@ const sessionHandoffTranslationExtensions = {
   it: {
     transferSessionData: {
       title: "Trasferisci i dati della sessione",
-      subtitle: "Copia la cronologia della conversazione di questa sessione sull’altro computer. Disattiva se è già presente.",
-      checking: "Verifica del supporto su entrambi i computer…",
+      subtitle: "Copia la cronologia della conversazione di questa sessione sullâaltro computer. Disattiva se Ã¨ giÃ  presente.",
+      checking: "Verifica del supporto su entrambi i computerâ¦",
       agentRequiresTransfer: "Questo Agente richiede il trasferimento dei dati della sessione tra computer.",
       updateRequired: "Aggiorna Happier su entrambi i computer per disattivare questa opzione.",
-      sessionMissing: "La cronologia di questa sessione non è sul computer di destinazione. Attiva «Trasferisci i dati della sessione» e riprova.",
-      workspaceRequiresTransfer: "Attiva «Trasferisci i dati della sessione» per copiare o sincronizzare i file dell’area di lavoro.",
+      sessionMissing: "La cronologia di questa sessione non Ã¨ sul computer di destinazione. Attiva Â«Trasferisci i dati della sessioneÂ» e riprova.",
+      workspaceRequiresTransfer: "Attiva Â«Trasferisci i dati della sessioneÂ» per copiare o sincronizzare i file dellâarea di lavoro.",
     },
     activeWarning: {
-      title: 'Questa sessione è ancora in esecuzione qui',
-      message: 'Il trasferimento fermerà questa sessione su questa macchina prima di trasferirla alla macchina selezionata.',
+      title: 'Questa sessione Ã¨ ancora in esecuzione qui',
+      message: 'Il trasferimento fermerÃ  questa sessione su questa macchina prima di trasferirla alla macchina selezionata.',
       confirm: 'Trasferisci e ferma qui',
     },
     progress: {
@@ -515,9 +515,9 @@ const sessionHandoffTranslationExtensions = {
       message: 'Non e stato possibile completare il trasferimento. Puoi riprovare.',
     },
     recovery: {
-      title: 'La sessione è stata fermata qui prima di completare il trasferimento',
+      title: 'La sessione Ã¨ stata fermata qui prima di completare il trasferimento',
       messageAfterSourceStop:
-        'Happier ha già fermato questa sessione su questa macchina, ma non è riuscito a completarne l’avvio sulla macchina di destinazione. Riavviala qui oppure lasciala ferma mentre ripristini la macchina di destinazione.',
+        'Happier ha giÃ  fermato questa sessione su questa macchina, ma non Ã¨ riuscito a completarne lâavvio sulla macchina di destinazione. Riavviala qui oppure lasciala ferma mentre ripristini la macchina di destinazione.',
       restartOnSource: 'Riavvia sull origine',
       keepStopped: 'Lasciala arrestata',
     },
@@ -627,10 +627,10 @@ export const it: TranslationStructure = {
             composerFocus: 'Metti a fuoco il compositore',
             composerSendImmediate: 'Invio alternativo (coda / indirizza)',
             composerSendInterrupt: 'Interrompi e invia',
-            composerSendAlternateAfterSend: "Invia e iniziane un’altra / apri",
+            composerSendAlternateAfterSend: "Invia e iniziane unâaltra / apri",
             composerSendPending: 'Invia alla coda in sospeso',
             commandPaletteOpen: 'Apri palette comandi',
-            modeCycle: 'Cambia modalità',
+            modeCycle: 'Cambia modalitÃ ',
             shortcutsHelpOpen: 'Apri guida scorciatoie',
             sessionNew: 'Crea nuova sessione',
             sessionMruNext: 'Sessione recente successiva',
@@ -648,9 +648,9 @@ export const it: TranslationStructure = {
             sessionsSelectionClear: 'Cancella la selezione delle sessioni',
             settingsOpen: 'Apri impostazioni',
             transcriptScrollBottom: 'Vai alla fine della trascrizione',
-            transcriptScrollPageDown: 'Scorri trascrizione giù di una pagina',
+            transcriptScrollPageDown: 'Scorri trascrizione giÃ¹ di una pagina',
             transcriptScrollPageUp: 'Scorri trascrizione su di una pagina',
-            transcriptScrollTop: 'Vai all’inizio della trascrizione',
+            transcriptScrollTop: 'Vai allâinizio della trascrizione',
         },
     },
 
@@ -674,9 +674,9 @@ export const it: TranslationStructure = {
 
     selection: {
 
-      enterA11y: 'Entra in modalità selezione',
+      enterA11y: 'Entra in modalitÃ  selezione',
 
-      exitA11y: 'Esci dalla modalità selezione',
+      exitA11y: 'Esci dalla modalitÃ  selezione',
 
       rowA11y: ({ role, preview }: { role: string; preview: string }) => `${role}: ${preview}`,
 
@@ -704,7 +704,7 @@ export const it: TranslationStructure = {
 
         modalTitle: 'Invia alla sessione',
 
-        modalSubtitle: 'Aggiungi i messaggi selezionati alla bozza di un’altra sessione',
+        modalSubtitle: 'Aggiungi i messaggi selezionati alla bozza di unâaltra sessione',
 
         newSession: 'Nuova sessione',
 
@@ -714,11 +714,11 @@ export const it: TranslationStructure = {
 
         noResults: 'Nessuna sessione corrispondente',
 
-        currentExcluded: 'La sessione corrente non è mostrata',
+        currentExcluded: 'La sessione corrente non Ã¨ mostrata',
 
         preview: 'Anteprima',
 
-        previewNote: 'Questo apparirà nel compositore di destinazione',
+        previewNote: 'Questo apparirÃ  nel compositore di destinazione',
 
         addNote: 'Aggiungi una nota (facoltativo)',
 
@@ -730,7 +730,7 @@ export const it: TranslationStructure = {
 
         sendFailed: 'Invio non riuscito',
 
-        sendSuccessNavigating: 'Inviato — apertura sessione',
+        sendSuccessNavigating: 'Inviato â apertura sessione',
 
       },
 
@@ -738,7 +738,7 @@ export const it: TranslationStructure = {
 
     progress: {
 
-      catchingUp: 'Aggiornamento in corso…',
+      catchingUp: 'Aggiornamento in corsoâ¦',
 
     },
 
@@ -761,13 +761,13 @@ export const it: TranslationStructure = {
     errors: "Errori",
     markAllRead: "Segna tutto come letto",
     openInbox: "Apri posta in arrivo",
-    updates: "Attività",
+    updates: "AttivitÃ ",
     actionOperations: {
       sections: { inProgress: "In corso", needsAttention: "Richiede attenzione", recent: "Recenti" },
       clearRecent: "Cancella recenti",
       status: { accepted: "Accettata", running: "In corso", succeeded: "Completata", failed: "Non riuscita", cancelled: "Annullata", reconnecting: "Riconnessione", unavailable: "Stato non disponibile", setupNeedsAttention: "Sessione creata; la configurazione richiede attenzione" },
       empty: "Le azioni di lunga durata appariranno qui.",
-      openHint: "Apre i dettagli dell’azione",
+      openHint: "Apre i dettagli dellâazione",
       stop: "Interrompi",
       dismiss: "Nascondi",
       stopFailed: "Impossibile interrompere questa operazione. Potrebbe essere ancora in corso.",
@@ -781,15 +781,15 @@ export const it: TranslationStructure = {
     details: "Dettagli",
     fieldStatus: "Stato",
     fieldAction: "Azione",
-    fieldFailureReason: "Motivo dell’errore",
+    fieldFailureReason: "Motivo dellâerrore",
     approve: "Approva",
     reject: "Rifiuta",
     loadError: "Impossibile caricare l'approvazione.",
     decisionError: "Impossibile aggiornare l'approvazione.",
     confirmApproveTitle: "Approvare la richiesta?",
-    confirmApproveBody: "Questo eseguirà l'azione richiesta.",
+    confirmApproveBody: "Questo eseguirÃ  l'azione richiesta.",
     confirmRejectTitle: "Rifiutare la richiesta?",
-    confirmRejectBody: "Questo rifiuterà la richiesta.",
+    confirmRejectBody: "Questo rifiuterÃ  la richiesta.",
     status: {
       open: "In attesa",
       approved: "Approvata",
@@ -803,25 +803,25 @@ export const it: TranslationStructure = {
   promptLibrary: {
     sections: "Sezioni",
     library: "Libreria",
-    librarySubtitle: "Gestisci prompt e abilità",
+    librarySubtitle: "Gestisci prompt e abilitÃ ",
     create: "Crea",
 	    newPrompt: "Nuovo prompt",
 	    templates: "Modelli",
 	    templatesSubtitle: "Crea e gestisci modelli /slash",
 	    newTemplate: "Nuovo modello",
-	    newSkill: "Nuova abilità",
+	    newSkill: "Nuova abilitÃ ",
     prompts: "Prompt",
-    skills: "Abilità",
+    skills: "AbilitÃ ",
     untitledPrompt: "Prompt senza titolo",
-    untitledSkill: "Abilità senza titolo",
+    untitledSkill: "AbilitÃ  senza titolo",
     origin: "Origine",
     schema: "Struttura",
     editPrompt: "Modifica prompt",
-    editSkill: "Modifica abilità",
+    editSkill: "Modifica abilitÃ ",
     titlePlaceholder: "Titolo",
 	    saveError: "Impossibile salvare.",
 	    stacks: "Stack",
-	    stacksSubtitle: "Allega prompt e abilità a sessioni e profili",
+	    stacksSubtitle: "Allega prompt e abilitÃ  a sessioni e profili",
         externalAssets: "Risorse esterne",
         externalAssetsSubtitle: "Importa skill e risorse di prompt dalle macchine connesse",
         externalAssetsContext: "Contesto di rilevamento",
@@ -841,17 +841,17 @@ export const it: TranslationStructure = {
         externalAssetsNoTypesSubtitle: "Questa macchina non espone ancora adattatori per risorse di prompt.",
         externalAssetsNoItems: "Nessuna risorsa esterna trovata",
         externalAssetsNoItemsSubtitle: "Aggiorna dopo aver scelto macchina, ambito o directory.",
-        externalAssetsUnsupportedImport: "Qui è possibile importare solo risorse di prompt basate su bundle.",
+        externalAssetsUnsupportedImport: "Qui Ã¨ possibile importare solo risorse di prompt basate su bundle.",
         externalAssetsExportTitle: "Esporta risorsa esterna",
         externalAssetsExportOptions: "Opzioni di esportazione",
         externalAssetsExportType: "Tipo di risorsa",
         externalAssetsExportAction: "Esporta",
         externalAssetsExportConfirmTitle: "Esportare la risorsa esterna?",
-        externalAssetsExportConfirmBody: "Questa operazione scriverà la risorsa prompt selezionata nella posizione esterna.",
+        externalAssetsExportConfirmBody: "Questa operazione scriverÃ  la risorsa prompt selezionata nella posizione esterna.",
         externalAssetsExportTargetPathPlaceholder: "Percorso di destinazione (ad es. review/code.md)",
         externalAssetsExportTargetNamePlaceholder: "Nome di destinazione (ad es. reviewer)",
         externalAssetsDeleteConfirmTitle: "Eliminare la risorsa esterna?",
-        externalAssetsDeleteConfirmBody: "Questa operazione eliminerà dal disco la risorsa esterna collegata.",
+        externalAssetsDeleteConfirmBody: "Questa operazione eliminerÃ  dal disco la risorsa esterna collegata.",
         externalAssetsLinkedTitle: "Risorsa esterna collegata",
         registries: "Registri",
         registriesSubtitle: "Sfoglia i registri delle skill e importa bundle nella libreria",
@@ -883,23 +883,23 @@ export const it: TranslationStructure = {
     noProfilesTitle: "Nessun profilo",
     noProfilesSubtitle: "Crea un profilo per usare gli stack del profilo.",
     stackEntries: "Voci dello stack",
-    stackPlacementSkill: "Istruzioni abilità",
+    stackPlacementSkill: "Istruzioni abilitÃ ",
     stackPlacementComposer: "Inserimento nel composer",
     stackPlacementSystem: "Aggiunta al sistema",
     stackEmptyTitle: "Niente in questo stack",
-    stackEmptySubtitle: "Aggiungi prompt o abilità per iniziare.",
+    stackEmptySubtitle: "Aggiungi prompt o abilitÃ  per iniziare.",
     actions: "Azioni",
     addToStack: "Aggiungi allo stack",
-    stackAlreadyContainsPrompt: "Questo stack contiene già quell'elemento.",
+    stackAlreadyContainsPrompt: "Questo stack contiene giÃ  quell'elemento.",
     stackPickerNoPrompts: "Nessun prompt ancora.",
-    stackPickerNoSkills: "Nessuna abilità ancora.",
+    stackPickerNoSkills: "Nessuna abilitÃ  ancora.",
     removeFromStack: "Rimuovere dallo stack?",
-    removeFromStackConfirm: "Questo rimuoverà l'elemento dallo stack.",
+    removeFromStackConfirm: "Questo rimuoverÃ  l'elemento dallo stack.",
     deleteTemplate: "Eliminare modello?",
-    deleteTemplateConfirm: "Questo eliminerà il modello.",
-    templateTokenReserved: "Quel token è riservato.",
+    deleteTemplateConfirm: "Questo eliminerÃ  il modello.",
+    templateTokenReserved: "Quel token Ã¨ riservato.",
     templateTokenConflictsWithAction: "Quel token entra in conflitto con un'azione integrata.",
-    templateTokenDuplicate: "Quel token è già in uso.",
+    templateTokenDuplicate: "Quel token Ã¨ giÃ  in uso.",
     templateTarget: "Prompt di destinazione",
     templateBehavior: "Comportamento",
     templateBehaviorInsert: "Inserisci",
@@ -943,21 +943,21 @@ export const it: TranslationStructure = {
     stop: {
       stopRunA11y: "Interrompi esecuzione",
       stopLabel: "Interrompi esecuzione",
-      stoppingLabel: "Interruzione…",
+      stoppingLabel: "Interruzioneâ¦",
       stopRunFailedTitle: "Impossibile interrompere l'esecuzione",
       stopRunFailedBody:
-        "L'interruzione di questa esecuzione tramite RPC della sessione non è riuscita. Vuoi interrompere invece l'intero processo della sessione? È un'azione distruttiva e interromperà tutte le esecuzioni in quella sessione.",
+        "L'interruzione di questa esecuzione tramite RPC della sessione non Ã¨ riuscita. Vuoi interrompere invece l'intero processo della sessione? Ã un'azione distruttiva e interromperÃ  tutte le esecuzioni in quella sessione.",
       stopSession: "Interrompi sessione",
       failedToStopRun: "Impossibile interrompere l'esecuzione",
       failedToStopSession: "Impossibile interrompere la sessione",
     },
     send: {
-      placeholder: "Invia all'esecuzione…",
+      placeholder: "Invia all'esecuzioneâ¦",
       a11y: {
         sendToRun: "Invia all'esecuzione",
       },
       sendLabel: "Invia",
-      sendingLabel: "Invio…",
+      sendingLabel: "Invioâ¦",
       failedToSend: "Invio non riuscito",
     },
     delivery: {
@@ -965,7 +965,7 @@ export const it: TranslationStructure = {
       cardDelivery: ({ label }: { label: string }) => `Consegna: ${label}`,
       steerLabel: "Guida",
       steerHelp:
-        "Invia un messaggio di guida mentre l'esecuzione è occupata (se supportato).",
+        "Invia un messaggio di guida mentre l'esecuzione Ã¨ occupata (se supportato).",
       interruptLabel: "Interrompi",
       interruptHelp:
         "Annulla il turno corrente, poi invia il messaggio come un nuovo turno.",
@@ -975,7 +975,7 @@ export const it: TranslationStructure = {
 
   sessionLog: {
     title: "Log della sessione",
-    devModeRequiredTitle: "È richiesto il modo sviluppatore",
+    devModeRequiredTitle: "Ã richiesto il modo sviluppatore",
     devModeRequiredBody:
       "Abilita il modo sviluppatore nelle impostazioni per vedere i log della sessione.",
     logPathTitle: "Percorso del log",
@@ -1010,7 +1010,7 @@ export const it: TranslationStructure = {
       messageLabel: "MESSAGGIO",
       messagePlaceholder: "Messaggio da inviare",
       messageHelpText:
-        "Questo messaggio verrà accodato nella sessione come messaggio utente in sospeso.",
+        "Questo messaggio verrÃ  accodato nella sessione come messaggio utente in sospeso.",
       updateFailed: "Impossibile aggiornare l'automazione.",
       loadTemplateFailed: "Impossibile caricare il modello di automazione.",
     },
@@ -1031,7 +1031,7 @@ export const it: TranslationStructure = {
         timezoneOptional: "FUSO ORARIO (OPZIONALE)",
       },
       placeholders: {
-        name: "Riassumi l’attività recente",
+        name: "Riassumi lâattivitÃ  recente",
         description: "Note personali",
         everyMinutes: "60",
         cronExpression: "*/5 * * * *",
@@ -1043,7 +1043,7 @@ export const it: TranslationStructure = {
         cronTitle: "Espressione cron",
         cronSubtitle: "Espressione di pianificazione avanzata.",
         manualTitle: "Manuale",
-        manualSubtitle: "Esegui solo quando attivata dall’app, dall’API o dalla CLI.",
+        manualSubtitle: "Esegui solo quando attivata dallâapp, dallâAPI o dalla CLI.",
         cronHelpText:
           "Cron standard a 5 campi: minuto ora giorno-del-mese mese giorno-della-settimana.",
       },
@@ -1066,7 +1066,7 @@ export const it: TranslationStructure = {
           month: "Mese",
           weekday: "Settimana",
         },
-        useCron: "Usa un’espressione cron",
+        useCron: "Usa unâespressione cron",
         useInterval: "Passa a intervallo",
         addNotes: "Aggiungi note",
         notes: "NOTE",
@@ -1087,13 +1087,13 @@ export const it: TranslationStructure = {
         cronPresets: {
           weekdays9am: "Giorni feriali alle 9:00",
           hourly: "Ogni ora",
-          monday9am: "Lunedì alle 9:00",
+          monday9am: "LunedÃ¬ alle 9:00",
           dailyMidnight: "Ogni giorno a mezzanotte",
         },
         cronCadences: {
           weekdays9am: "nei giorni feriali alle 9:00",
           hourly: "ogni ora",
-          monday9am: "il lunedì alle 9:00",
+          monday9am: "il lunedÃ¬ alle 9:00",
           dailyMidnight: "ogni giorno a mezzanotte",
         },
         cronCadenceExpression: ({ expression }: { expression: string }) => `con pianificazione cron ${expression}`,
@@ -1134,7 +1134,7 @@ export const it: TranslationStructure = {
       runNowQueuedBadge: "In coda",
       runNowQueuedLine: "In coda.",
       runNowQueuedSubtitle:
-        "In coda. Il daemon assegnato la eseguirà quando disponibile.",
+        "In coda. Il daemon assegnato la eseguirÃ  quando disponibile.",
       pauseAutomation: "Metti in pausa l'automazione",
       resumeAutomation: "Riprendi automazione",
       editAutomation: "Modifica automazione",
@@ -1145,7 +1145,7 @@ export const it: TranslationStructure = {
       deleteConfirmButton: "Elimina",
       machineAssignmentsTitle: "Assegnazioni macchina",
       machineAssignmentsFooter:
-        "Abilita almeno una macchina perché questa automazione possa essere eseguita.",
+        "Abilita almeno una macchina perchÃ© questa automazione possa essere eseguita.",
       refreshFailed: "Impossibile aggiornare l'automazione.",
       runFailed: "Impossibile eseguire l'automazione.",
       deleteFailed: "Impossibile eliminare l'automazione.",
@@ -1173,15 +1173,15 @@ export const it: TranslationStructure = {
 
   appCrash: {
       saveDiagnostics: "Salva diagnostica",
-      diagnosticsSaveFailed: "Impossibile salvare la diagnostica. I dettagli dell’errore sono ancora disponibili. Riprova o copiali.",
+      diagnosticsSaveFailed: "Impossibile salvare la diagnostica. I dettagli dellâerrore sono ancora disponibili. Riprova o copiali.",
     copyFailed: "Impossibile copiare i dettagli del crash. Riprova.",
     discardFailed: "Impossibile eliminare il crash salvato. Riprova.",
     restartWithoutReport: "Riavvia senza salvare",
     reportSaveFailed: "Impossibile salvare i dettagli del crash. Copiali prima di riavviare oppure riprova la segnalazione.",
-    savedReportNotice: "Il crash salvato è mostrato qui sotto. Controllalo e modificalo prima di inviarlo. Resta su questo dispositivo fino all’invio o all’eliminazione.",
+    savedReportNotice: "Il crash salvato Ã¨ mostrato qui sotto. Controllalo e modificalo prima di inviarlo. Resta su questo dispositivo fino allâinvio o allâeliminazione.",
     discardSavedReport: "Elimina il crash salvato",
     stackTruncated: "Stack abbreviato per questo campo. Il crash completo resta salvato su questo dispositivo.",
-    title: "Qualcosa è andato storto",
+    title: "Qualcosa Ã¨ andato storto",
     subtitle:
       "Happier ha riscontrato un errore imprevisto. Puoi riavviare l'interfaccia dell'app o copiare i dettagli per l'assistenza.",
     detailsTitle: "Dettagli dell'errore",
@@ -1191,14 +1191,14 @@ export const it: TranslationStructure = {
   },
 
   webCryptoGate: {
-    title: "È richiesta una connessione sicura",
+    title: "Ã richiesta una connessione sicura",
     subtitle:
-      "Questa pagina richiede WebCrypto per mantenere i tuoi dati al sicuro. WebCrypto non è disponibile su questa origine perché i browser richiedono un contesto sicuro.",
+      "Questa pagina richiede WebCrypto per mantenere i tuoi dati al sicuro. WebCrypto non Ã¨ disponibile su questa origine perchÃ© i browser richiedono un contesto sicuro.",
     howToFix: "Come risolvere",
     fixHttps: "Apri la UI in HTTPS (consigliato).",
     fixTunnel: "Se ti serve l'accesso in LAN, usa un tunnel HTTPS o un reverse proxy con TLS.",
     fixLocalhost:
-      "Se sei sulla stessa macchina, usa http://localhost (il loopback è considerato sicuro).",
+      "Se sei sulla stessa macchina, usa http://localhost (il loopback Ã¨ considerato sicuro).",
     currentOrigin: "Origine corrente",
     secureContext: "Contesto sicuro",
     copyDetails: "Copia dettagli",
@@ -1224,7 +1224,7 @@ export const it: TranslationStructure = {
       done: "Fatto",
       reorder: "Riordina",
       moveUp: "Sposta su",
-      moveDown: "Sposta giù",
+      moveDown: "Sposta giÃ¹",
       authenticate: "Autentica",
       save: "Salva",
 		    error: "Errore",
@@ -1249,7 +1249,7 @@ export const it: TranslationStructure = {
     use: "Usa",
     reset: "Ripristina",
     logout: "Esci",
-    yes: "Sì",
+    yes: "SÃ¬",
     no: "No",
     on: "Attivo",
     off: "Disattivo",
@@ -1281,7 +1281,7 @@ export const it: TranslationStructure = {
     path: "Percorso",
     fileViewer: "Visualizzatore file",
     loading: "Caricamento...",
-    none: "—",
+    none: "â",
     unavailable: "Non disponibile",
     dialog: "Finestra di dialogo",
     retry: "Riprova",
@@ -1350,8 +1350,8 @@ export const it: TranslationStructure = {
     tmuxTempDir: "Directory temporanea Tmux",
     enterTmuxTempDir: "Inserisci percorso directory temporanea",
     tmuxUpdateEnvironment: "Aggiorna ambiente automaticamente",
-    nameRequired: "Il nome del profilo è obbligatorio",
-    invalidProfile: 'Controlla il nome del profilo, le variabili d’ambiente e i valori predefiniti prima di salvare.',
+    nameRequired: "Il nome del profilo Ã¨ obbligatorio",
+    invalidProfile: 'Controlla il nome del profilo, le variabili dâambiente e i valori predefiniti prima di salvare.',
     deleteConfirm: ({ name }: { name: string }) =>
       `Sei sicuro di voler eliminare il profilo "${name}"?`,
     editProfile: "Modifica profilo",
@@ -1387,7 +1387,7 @@ export const it: TranslationStructure = {
       deleteProfile: "Elimina profilo",
     },
     copySuffix: "(Copia)",
-    duplicateName: "Esiste già un profilo con questo nome",
+    duplicateName: "Esiste giÃ  un profilo con questo nome",
     setupInstructions: {
       title: "Istruzioni di configurazione",
       viewCloudGuide: "Visualizza la guida ufficiale di configurazione",
@@ -1419,41 +1419,41 @@ export const it: TranslationStructure = {
       secretRequired: "Segreto",
       configured: "Configurata sulla macchina",
       notConfigured: "Non configurata",
-      checking: "Verifica…",
+      checking: "Verificaâ¦",
       missingConfigForProfile: ({ env }: { env: string }) =>
         `Questo profilo richiede la configurazione di ${env} sulla macchina.`,
       modalTitle: "Segreto richiesto",
       modalBody:
-        "Questo profilo richiede un segreto.\n\nOpzioni supportate:\n• Usa ambiente della macchina (consigliato)\n• Usa un segreto salvato nelle impostazioni dell’app\n• Inserisci un segreto solo per questa sessione",
+        "Questo profilo richiede un segreto.\n\nOpzioni supportate:\nâ¢ Usa ambiente della macchina (consigliato)\nâ¢ Usa un segreto salvato nelle impostazioni dellâapp\nâ¢ Inserisci un segreto solo per questa sessione",
       sectionTitle: "Requisiti",
       sectionSubtitle:
         "Questi campi servono per verificare lo stato e evitare fallimenti inattesi.",
       secretEnvVarPromptDescription:
-        "Inserisci il nome della variabile d’ambiente segreta richiesta (es. OPENAI_API_KEY).",
+        "Inserisci il nome della variabile dâambiente segreta richiesta (es. OPENAI_API_KEY).",
       modalHelpWithEnv: ({ env }: { env: string }) =>
-        `Questo profilo richiede ${env}. Scegli un’opzione qui sotto.`,
+        `Questo profilo richiede ${env}. Scegli unâopzione qui sotto.`,
       modalHelpGeneric:
-        "Questo profilo richiede un segreto. Scegli un’opzione qui sotto.",
-      chooseOptionTitle: "Scegli un’opzione",
+        "Questo profilo richiede un segreto. Scegli unâopzione qui sotto.",
+      chooseOptionTitle: "Scegli unâopzione",
       machineEnvStatus: {
         theMachine: "la macchina",
         checkFor: ({ env }: { env: string }) => `Controlla ${env}`,
-        checking: ({ env }: { env: string }) => `Verifica ${env}…`,
+        checking: ({ env }: { env: string }) => `Verifica ${env}â¦`,
         found: ({ env, machine }: { env: string; machine: string }) =>
           `${env} trovato su ${machine}`,
         notFound: ({ env, machine }: { env: string; machine: string }) =>
           `${env} non trovato su ${machine}`,
       },
       machineEnvSubtitle: {
-        checking: "Verifica ambiente del daemon…",
-        found: "Trovato nell’ambiente del daemon sulla macchina.",
+        checking: "Verifica ambiente del daemonâ¦",
+        found: "Trovato nellâambiente del daemon sulla macchina.",
         notFound:
-          "Impostalo nell’ambiente del daemon sulla macchina e riavvia il daemon.",
+          "Impostalo nellâambiente del daemon sulla macchina e riavvia il daemon.",
       },
       options: {
         none: {
           title: "Nessuno",
-          subtitle: "Non richiede segreto né login CLI.",
+          subtitle: "Non richiede segreto nÃ© login CLI.",
         },
         machineLogin: {
           subtitle:
@@ -1464,41 +1464,41 @@ export const it: TranslationStructure = {
         useMachineEnvironment: {
           title: "Usa ambiente della macchina",
           subtitleWithEnv: ({ env }: { env: string }) =>
-            `Usa ${env} dall’ambiente del daemon.`,
-          subtitleGeneric: "Usa il segreto dall’ambiente del daemon.",
+            `Usa ${env} dallâambiente del daemon.`,
+          subtitleGeneric: "Usa il segreto dallâambiente del daemon.",
         },
         useSavedSecret: {
           title: "Usa un segreto salvato",
-          subtitle: "Seleziona (o aggiungi) un segreto salvato nell’app.",
+          subtitle: "Seleziona (o aggiungi) un segreto salvato nellâapp.",
         },
         enterOnce: {
           title: "Inserisci un segreto",
           subtitle:
-            "Incolla un segreto solo per questa sessione (non verrà salvato).",
+            "Incolla un segreto solo per questa sessione (non verrÃ  salvato).",
         },
       },
       secretEnvVar: {
-        title: "Variabile d’ambiente del segreto",
+        title: "Variabile dâambiente del segreto",
         subtitle:
-          "Inserisci il nome della variabile d’ambiente che questo provider si aspetta per il segreto (es. OPENAI_API_KEY).",
-        label: "Nome variabile d’ambiente",
+          "Inserisci il nome della variabile dâambiente che questo provider si aspetta per il segreto (es. OPENAI_API_KEY).",
+        label: "Nome variabile dâambiente",
       },
       sections: {
         machineEnvironment: "Ambiente della macchina",
         useOnceTitle: "Usa una volta",
         useOnceLabel: "Inserisci un segreto",
         useOnceFooter:
-          "Incolla un segreto solo per questa sessione. Non verrà salvato.",
+          "Incolla un segreto solo per questa sessione. Non verrÃ  salvato.",
       },
       actions: {
         useMachineEnvironment: {
-          subtitle: "Inizia con la chiave già presente sulla macchina.",
+          subtitle: "Inizia con la chiave giÃ  presente sulla macchina.",
         },
         useOnceButton: "Usa una volta (solo sessione)",
       },
     },
     defaultPermissionMode: {
-      title: "Modalità di permesso predefinita",
+      title: "ModalitÃ  di permesso predefinita",
       descriptions: {
         default: "Chiedi permessi",
         acceptEdits: "Approva automaticamente le modifiche",
@@ -1508,7 +1508,7 @@ export const it: TranslationStructure = {
     },
     defaultBackend: {
         title: 'Backend IA predefinito',
-        footer: 'Avvia le nuove sessioni su questo backend quando il profilo è selezionato e non viene scelto un altro backend.',
+        footer: 'Avvia le nuove sessioni su questo backend quando il profilo Ã¨ selezionato e non viene scelto un altro backend.',
         noneTitle: 'Nessun predefinito',
         noneSubtitle: 'Happier sceglie il backend come di consueto.',
         selectedSubtitle: 'Usato all\'avvio di una sessione con questo profilo.',
@@ -1516,7 +1516,7 @@ export const it: TranslationStructure = {
     defaultPermissions: {
       title: "Permessi predefiniti",
       footer:
-        "Sovrascrive i permessi predefiniti a livello account per le nuove sessioni quando questo profilo è selezionato.",
+        "Sovrascrive i permessi predefiniti a livello account per le nuove sessioni quando questo profilo Ã¨ selezionato.",
       accountDefaultSubtitle: ({ label }: { label: string }) =>
         `Predefinito account: ${label}`,
       useAccountDefault: "Usa predefinito account",
@@ -1525,7 +1525,7 @@ export const it: TranslationStructure = {
     defaultStorage: {
       title: "Tipo di sessione predefinito",
       footer:
-        "Sovrascrive il tipo di sessione predefinito Happier/diretto a livello account per le nuove sessioni quando questo profilo è selezionato.",
+        "Sovrascrive il tipo di sessione predefinito Happier/diretto a livello account per le nuove sessioni quando questo profilo Ã¨ selezionato.",
       accountDefaultSubtitle: ({ label }: { label: string }) =>
         `Predefinito account: ${label}`,
       useAccountDefault: "Usa predefinito account",
@@ -1566,7 +1566,7 @@ export const it: TranslationStructure = {
         "Avvia le sessioni in un server tmux isolato (consigliato).",
       isolatedServerDisabledSubtitle:
         "Avvia le sessioni nel server tmux predefinito.",
-      sessionNamePlaceholder: "Vuoto = sessione corrente/più recente",
+      sessionNamePlaceholder: "Vuoto = sessione corrente/piÃ¹ recente",
       tempDirPlaceholder: "Lascia vuoto per generare automaticamente",
     },
     previewMachine: {
@@ -1574,7 +1574,7 @@ export const it: TranslationStructure = {
       itemTitle: "Macchina di anteprima per variabili d'ambiente",
       selectMachine: "Seleziona macchina",
       resolveSubtitle:
-        "Usata solo per l'anteprima dei valori risolti sotto (non cambia ciò che viene salvato).",
+        "Usata solo per l'anteprima dei valori risolti sotto (non cambia ciÃ² che viene salvato).",
       selectSubtitle:
         "Seleziona una macchina per l'anteprima dei valori risolti sotto.",
     },
@@ -1587,7 +1587,7 @@ export const it: TranslationStructure = {
         nameRequired: "Inserisci un nome variabile.",
         invalidNameFormat:
           "I nomi delle variabili devono usare lettere maiuscole, numeri e underscore e non possono iniziare con un numero.",
-        duplicateName: "Questa variabile esiste già.",
+        duplicateName: "Questa variabile esiste giÃ .",
       },
       card: {
         valueLabel: "Valore:",
@@ -1643,18 +1643,18 @@ export const it: TranslationStructure = {
         }: {
           name: string;
           value: string;
-        }) => `La sessione riceverà: ${name} = ${value}`,
+        }) => `La sessione riceverÃ : ${name} = ${value}`,
       },
       previewModal: {
         titleWithProfile: ({ profileName }: { profileName: string }) =>
-          `Variabili ambiente · ${profileName}`,
+          `Variabili ambiente Â· ${profileName}`,
         descriptionPrefix:
           "Queste variabili ambiente vengono inviate all'avvio della sessione. I valori vengono risolti dal daemon su",
         descriptionFallbackMachine: "la macchina selezionata",
         descriptionSuffix: ".",
         emptyMessage:
-          "Nessuna variabile ambiente è impostata per questo profilo.",
-        checkingSuffix: "(verifica…)",
+          "Nessuna variabile ambiente Ã¨ impostata per questo profilo.",
+        checkingSuffix: "(verificaâ¦)",
         detail: {
           fixed: "Fisso",
           machine: "Macchina",
@@ -1667,7 +1667,7 @@ export const it: TranslationStructure = {
     delete: {
       title: "Elimina profilo",
       message: ({ name }: { name: string }) =>
-        `Sei sicuro di voler eliminare "${name}"? Questa azione non può essere annullata.`,
+        `Sei sicuro di voler eliminare "${name}"? Questa azione non puÃ² essere annullata.`,
       confirm: "Elimina",
       cancel: "Annulla",
     },
@@ -1680,11 +1680,11 @@ export const it: TranslationStructure = {
     error: "errore",
     online: "in linea",
     working: "al lavoro...",
-    workingRetained: "al lavoro, in attesa di aggiornamenti…",
+    workingRetained: "al lavoro, in attesa di aggiornamentiâ¦",
     keptInAttention: "mantenuta in attenzione",
-    archiving: "archiviazione…",
+    archiving: "archiviazioneâ¦",
     backgroundActive: ({ count }: { count: number }) => `${count} in esecuzione in background`,
-    activityUnknown: "stato dell'attività non disponibile",
+    activityUnknown: "stato dell'attivitÃ  non disponibile",
     readyForReview: "pronto per la revisione",
     offline: "non in linea",
     lastSeen: ({ time }: { time: string }) => `visto l'ultima volta ${time}`,
@@ -1697,7 +1697,7 @@ export const it: TranslationStructure = {
 
   connectionStatus: {
     title: "Connessione",
-    thisComputerConnectedTo: ({ relay }: { relay: string }) => `Questo computer è connesso a ${relay}`,
+    thisComputerConnectedTo: ({ relay }: { relay: string }) => `Questo computer Ã¨ connesso a ${relay}`,
     thisComputerRelayConnected: 'Connesso',
     thisComputerRelayOffline: 'Non in linea',
     thisComputerRelayNeedsAttention: 'Richiede attenzione',
@@ -1733,7 +1733,7 @@ export const it: TranslationStructure = {
     emptyMatch: "Nessuna corrispondenza",
     clearInput: "Cancella",
     backTo: ({ label }: { label: string }) => `Torna a ${label}`,
-    dynamicSectionError: "Qualcosa è andato storto",
+    dynamicSectionError: "Qualcosa Ã¨ andato storto",
     pathNotFound: "Percorso non trovato",
     backShortcut: "indietro",
   },
@@ -1745,46 +1745,46 @@ export const it: TranslationStructure = {
     enterUrlManually: "Inserisci URL manualmente",
     scanComputerQrUnavailableTitle: "Scansione QR dal computer non disponibile",
     scanComputerQrUnavailableBody:
-      "Questo metodo di accesso è disattivato su questo server. Usa un’altra opzione qui sotto per ripristinare il tuo account.",
-    scanComputerQrInstructions: "Scansiona il codice QR mostrato in Happier sul tuo computer (Impostazioni → Aggiungi il tuo telefono).",
+      "Questo metodo di accesso Ã¨ disattivato su questo server. Usa unâaltra opzione qui sotto per ripristinare il tuo account.",
+    scanComputerQrInstructions: "Scansiona il codice QR mostrato in Happier sul tuo computer (Impostazioni â Aggiungi il tuo telefono).",
     scanComputerQrButton: "Scansiona QR per accedere",
-    waitingForApproval: "In attesa di approvazione…",
+    waitingForApproval: "In attesa di approvazioneâ¦",
     showQrInstead: "Mostra invece un codice QR",
-    addPhoneQrInstructions: "Scansiona questo codice QR con l’app mobile Happier per accedere sul tuo telefono.",
+    addPhoneQrInstructions: "Scansiona questo codice QR con lâapp mobile Happier per accedere sul tuo telefono.",
     serverUrlNotEmbeddedTitle: "Configura il server sul tuo telefono",
     serverUrlNotEmbeddedBody:
-      "Questo codice QR non può includere l’indirizzo del server perché è impostato su localhost. Sul telefono, vai su Impostazioni → Server e aggiungi un URL raggiungibile dal telefono (IP LAN o Tailscale), poi scansiona di nuovo.",
+      "Questo codice QR non puÃ² includere lâindirizzo del server perchÃ© Ã¨ impostato su localhost. Sul telefono, vai su Impostazioni â Server e aggiungi un URL raggiungibile dal telefono (IP LAN o Tailscale), poi scansiona di nuovo.",
     pairingRequestTitle: "Richiesta di abbinamento",
     pairingRequestBody: "Verifica che questo codice corrisponda a quello visualizzato sul telefono, poi approva.",
-    pairingAlreadyRequestedTitle: "Codice già usato",
+    pairingAlreadyRequestedTitle: "Codice giÃ  usato",
     pairingAlreadyRequestedBody:
-      "Questo codice QR è già stato scansionato su un altro telefono. Chiedi al computer di generarne uno nuovo.",
+      "Questo codice QR Ã¨ giÃ  stato scansionato su un altro telefono. Chiedi al computer di generarne uno nuovo.",
     deviceLabel: "Dispositivo",
     confirmCodeLabel: "Codice di conferma",
     approveButton: "Approva",
     generateNewQrCode: "Genera un nuovo codice QR",
-    pairingQrExpired: "Questo codice QR è scaduto. Generane uno nuovo.",
+    pairingQrExpired: "Questo codice QR Ã¨ scaduto. Generane uno nuovo.",
     openMachine: "Apri macchina",
     terminalUrlPlaceholder: "happier://terminal?...",
     accountUrlPlaceholder: "happier:///account?...",
     restoreQrInstructions:
-      "Su un dispositivo dove hai già effettuato l’accesso, vai su Impostazioni → Account e scansiona questo codice QR.",
+      "Su un dispositivo dove hai giÃ  effettuato lâaccesso, vai su Impostazioni â Account e scansiona questo codice QR.",
     externalAuthVerifiedTitle: ({ provider }: { provider: string }) =>
       `${provider} verificato`,
     externalAuthVerifiedBody: ({ provider }: { provider: string }) =>
       `Abbiamo trovato un account Happier esistente collegato a ${provider}. Per completare l'accesso su questo dispositivo, ripristina la chiave del tuo account con il codice QR o con la tua chiave segreta.`,
     restoreWithSecretKeyInstead: "Ripristina con chiave segreta",
     restoreWithSecretKeyDescription:
-      "Inserisci la chiave segreta per ripristinare l’accesso al tuo account.",
+      "Inserisci la chiave segreta per ripristinare lâaccesso al tuo account.",
     lostAccessLink: "Accesso perso?",
-    lostAccessTitle: "Hai perso l’accesso al tuo account?",
+    lostAccessTitle: "Hai perso lâaccesso al tuo account?",
     lostAccessBody:
-      "Se non hai più alcun dispositivo collegato a questo account e hai perso la chiave segreta, puoi reimpostare l’account usando il provider di identità. Verrà creato un nuovo account Happier. La vecchia cronologia cifrata non può essere recuperata.",
+      "Se non hai piÃ¹ alcun dispositivo collegato a questo account e hai perso la chiave segreta, puoi reimpostare lâaccount usando il provider di identitÃ . VerrÃ  creato un nuovo account Happier. La vecchia cronologia cifrata non puÃ² essere recuperata.",
     lostAccessContinue: ({ provider }: { provider: string }) =>
       `Continua con ${provider}`,
-    lostAccessConfirmTitle: "Reimpostare l’account?",
+    lostAccessConfirmTitle: "Reimpostare lâaccount?",
     lostAccessConfirmBody:
-      "Questo creerà un nuovo account e ricollegherà la tua identità del provider. La vecchia cronologia cifrata non può essere recuperata.",
+      "Questo creerÃ  un nuovo account e ricollegherÃ  la tua identitÃ  del provider. La vecchia cronologia cifrata non puÃ² essere recuperata.",
     lostAccessConfirmButton: "Reimposta e continua",
     secretKeyPlaceholder: "XXXXX-XXXXX-XXXXX...",
     linkNewDeviceTitle: "Collega nuovo dispositivo",
@@ -1810,7 +1810,7 @@ export const it: TranslationStructure = {
     sessionPickerNoResults: "Nessuna sessione corrispondente",
     noRelatedSession: "Nessuna sessione correlata",
     composer: {
-      scopeChanged: "L’account selezionato è cambiato. Scegli di nuovo la sessione prima di allegare i dati diagnostici.",
+      scopeChanged: "Lâaccount selezionato Ã¨ cambiato. Scegli di nuovo la sessione prima di allegare i dati diagnostici.",
       addMoreDetails: "Aggiungi altri dettagli (facoltativo)",
       technicalInformation: "Informazioni tecniche",
       relatedSession: "Sessione correlata (facoltativa)",
@@ -1819,10 +1819,10 @@ export const it: TranslationStructure = {
       removeSession: "Rimuovi sessione",
       selectedSession: "Sessione selezionata",
       logOptions: {
-        daemonTitle: "Log dell’app e del daemon",
-        daemonDetail: "Attività dell’app e log di connessione dal computer e dal server selezionati.",
+        daemonTitle: "Log dellâapp e del daemon",
+        daemonDetail: "AttivitÃ  dellâapp e log di connessione dal computer e dal server selezionati.",
         sessionTitle: "Log della sessione Happier",
-        sessionDetail: "Attività della sessione che ci aiuta a indagare sul problema.",
+        sessionDetail: "AttivitÃ  della sessione che ci aiuta a indagare sul problema.",
         providerTitle: "Trascrizione del provider",
         providerDetail: "Trascrizione della sessione del provider, quando serve.",
         technicalOnly: "Solo informazioni tecniche",
@@ -1838,32 +1838,32 @@ export const it: TranslationStructure = {
       },
       alerts: {
         previewUnavailableTitle: "Anteprima non disponibile",
-        previewUnavailableBody: "Impossibile creare l’anteprima della diagnostica.",
+        previewUnavailableBody: "Impossibile creare lâanteprima della diagnostica.",
         submittedTitle: "Segnalazione bug inviata",
         submittedExistingIssueBody: ({ issueNumber, reportId }: { issueNumber: number; reportId: string }) =>
-          `È stato pubblicato un commento sull’issue #${issueNumber}.\n\nID segnalazione: ${reportId}`,
+          `Ã stato pubblicato un commento sullâissue #${issueNumber}.\n\nID segnalazione: ${reportId}`,
         submittedNewIssueBody: ({ issueNumber, reportId }: { issueNumber: number; reportId: string }) =>
-          `È stata creata l’issue #${issueNumber}.\n\nID segnalazione: ${reportId}`,
+          `Ã stata creata lâissue #${issueNumber}.\n\nID segnalazione: ${reportId}`,
         submitFailedTitle: "Invio non riuscito",
         submitFailedFallbackMessage: "Impossibile inviare questa segnalazione.",
         submitFailedBody: ({ message }: { message: string }) =>
-          `${message}\n\nVuoi invece aprire un’issue GitHub precompilata?`,
+          `${message}\n\nVuoi invece aprire unâissue GitHub precompilata?`,
         openFallbackIssueButton: "Apri issue alternativa",
       },
       diagnostics: {
         title: "Diagnostica",
-        subtitle: "Scegli cosa includere e fai un’anteprima prima di inviare.",
+        subtitle: "Scegli cosa includere e fai unâanteprima prima di inviare.",
         includeTitle: "Includi diagnostica",
         includeSubtitle:
-          "Allega artefatti di debug sanitizzati per una diagnosi più rapida.",
+          "Allega artefatti di debug sanitizzati per una diagnosi piÃ¹ rapida.",
         disabledByServerSuffix: " (disabilitato dal server)",
         pasteDoctorJson: {
           title: "CLI doctor JSON (opzionale)",
           subtitle:
-            "Se la tua macchina non è raggiungibile dalla UI, esegui `happier doctor --json` sul computer e incollalo qui.",
+            "Se la tua macchina non Ã¨ raggiungibile dalla UI, esegui `happier doctor --json` sul computer e incollalo qui.",
           placeholder: '{ "capturedAt": "...", ... }',
           invalid: ({ error }: { error: string }) => `Doctor JSON non valido: ${error}`,
-          valid: "Il doctor JSON sembra valido e verrà allegato alla segnalazione.",
+          valid: "Il doctor JSON sembra valido e verrÃ  allegato alla segnalazione.",
         },
         previewButton: "Anteprima diagnostica",
         preview: {
@@ -1878,7 +1878,7 @@ export const it: TranslationStructure = {
           app: {
             title: "Diagnostica app",
             detail:
-              "Log console dell’app, azioni recenti dell’utente e riepilogo sessione.",
+              "Log console dellâapp, azioni recenti dellâutente e riepilogo sessione.",
           },
           daemon: {
             title: "Diagnostica demone",
@@ -1903,9 +1903,9 @@ export const it: TranslationStructure = {
         titlePlaceholder: "Titolo breve",
         githubUsernameLabel: "Username GitHub (opzionale)",
         githubUsernamePlaceholder:
-          "Usato come contatto nel corpo dell’issue",
-        summaryLabel: "Cos’è successo? (obbligatorio)",
-        summaryPlaceholder: "Raccontaci cosa è andato storto.",
+          "Usato come contatto nel corpo dellâissue",
+        summaryLabel: "CosâÃ¨ successo? (obbligatorio)",
+        summaryPlaceholder: "Raccontaci cosa Ã¨ andato storto.",
         currentBehaviorLabel: "Comportamento attuale (opzionale)",
         currentBehaviorPlaceholder: "Cosa succede davvero?",
         expectedBehaviorLabel: "Comportamento previsto (opzionale)",
@@ -1913,7 +1913,7 @@ export const it: TranslationStructure = {
         reproductionStepsLabel: "Passaggi di riproduzione (opzionale)",
         reproductionStepsPlaceholder:
           "1. Apri Happier\n2. Avvia una sessione\n3. ...",
-        whatChangedLabel: "Cosa è cambiato di recente (opzionale)",
+        whatChangedLabel: "Cosa Ã¨ cambiato di recente (opzionale)",
         whatChangedPlaceholder:
           "Aggiornamenti, modifiche di configurazione, nuovi passaggi di setup...",
       },
@@ -1921,7 +1921,7 @@ export const it: TranslationStructure = {
         title: "Possibili duplicati",
         subtitle:
           "Se uno di questi corrisponde, puoi pubblicare il tuo report come commento invece di aprire una nuova issue.",
-        searching: "Ricerca delle issue…",
+        searching: "Ricerca delle issueâ¦",
         selectedTitle: ({ number }: { number: number }) =>
           `Usando la issue #${number}`,
         selectedSubtitle: "Tocca per tornare a creare una nuova issue.",
@@ -1932,9 +1932,9 @@ export const it: TranslationStructure = {
         },
       },
       frequencySeverity: {
-        title: "Frequenza e gravità",
+        title: "Frequenza e gravitÃ ",
         frequencyLabel: "Frequenza",
-        severityLabel: "Gravità",
+        severityLabel: "GravitÃ ",
         frequency: {
           always: "Sempre",
           often: "Spesso",
@@ -1966,14 +1966,14 @@ export const it: TranslationStructure = {
       consent: {
         title: "Prima di inviare",
         understandTitle: "Condividi questa segnalazione e i dati diagnostici selezionati",
-        understandSubtitle: "Il testo della segnalazione è pubblico. Gli allegati diagnostici vengono inviati privatamente ai manutentori di Happier. I log della sessione possono includere estratti delle conversazioni.",
+        understandSubtitle: "Il testo della segnalazione Ã¨ pubblico. Gli allegati diagnostici vengono inviati privatamente ai manutentori di Happier. I log della sessione possono includere estratti delle conversazioni.",
       },
       submit: {
         requiredFieldsHint:
-          "Completa i campi obbligatori per abilitare l’invio.",
-        submitting: "Invio della segnalazione…",
+          "Completa i campi obbligatori per abilitare lâinvio.",
+        submitting: "Invio della segnalazioneâ¦",
         addToIssue: ({ number }: { number: number }) =>
-          `Aggiungi all’issue #${number}`,
+          `Aggiungi allâissue #${number}`,
         submitNew: "Invia segnalazione bug",
       },
     },
@@ -1982,12 +1982,12 @@ export const it: TranslationStructure = {
     memorySearchSettings: {
     disabled: {
       footer:
-        "Abilita la ricerca memoria nelle Funzionalità per configurare l’indicizzazione locale.",
-      title: "La ricerca memoria è disabilitata",
-      subtitle: "Apri Impostazioni → Funzionalità per abilitare memory.search",
-      openFeatureSettings: "Apri impostazioni delle funzionalità",
+        "Abilita la ricerca memoria nelle FunzionalitÃ  per configurare lâindicizzazione locale.",
+      title: "La ricerca memoria Ã¨ disabilitata",
+      subtitle: "Apri Impostazioni â FunzionalitÃ  per abilitare memory.search",
+      openFeatureSettings: "Apri impostazioni delle funzionalitÃ ",
       alertTitle: "Ricerca memoria disabilitata",
-      alertBody: "Abilita memory.search in Impostazioni → Funzionalità.",
+      alertBody: "Abilita memory.search in Impostazioni â FunzionalitÃ .",
     },
       enabled: {
         title: "Abilitato",
@@ -1998,16 +1998,16 @@ export const it: TranslationStructure = {
       budgets: {
         groupTitle: "Budget disco",
         groupFooter:
-          "Limita lo spazio su disco che può usare l'indice di memoria locale (evizione best-effort).",
+          "Limita lo spazio su disco che puÃ² usare l'indice di memoria locale (evizione best-effort).",
         mbLabel: ({ mb }: { mb: number }) => `${mb} MB`,
         lightTitle: "Budget indice leggero",
         lightPromptTitle: "Budget indice leggero",
         lightPromptBody:
-          "MB massimi per l’indice leggero (frammenti di riepilogo) su questa macchina.",
+          "MB massimi per lâindice leggero (frammenti di riepilogo) su questa macchina.",
         deepTitle: "Budget indice profondo",
         deepPromptTitle: "Budget indice profondo",
         deepPromptBody:
-          "MB massimi per l’indice profondo (chunk) su questa macchina.",
+          "MB massimi per lâindice profondo (chunk) su questa macchina.",
       },
       privacy: {
         groupTitle: "Riservatezza",
@@ -2015,7 +2015,7 @@ export const it: TranslationStructure = {
           "Elimina gli indici derivati locali e le cache dei modelli quando disattivi la ricerca nella memoria.",
         deleteOnDisableTitle: "Elimina alla disattivazione",
         deleteOnDisableSubtitle:
-          "Rimuove indici e cache locali quando la ricerca nella memoria è disattivata",
+          "Rimuove indici e cache locali quando la ricerca nella memoria Ã¨ disattivata",
       },
       screen: {
         machineLabel: ({ machine }: { machine: string }) => `Macchina: ${machine}`,
@@ -2026,17 +2026,17 @@ export const it: TranslationStructure = {
         status: {
             title: "Stato indice locale",
             diskUsageTitle: "Uso del disco",
-            disabled: "La ricerca memoria locale è disabilitata su questa macchina",
-            empty: "La ricerca nella memoria locale è attiva, ma non è ancora stato indicizzato contenuto ricercabile",
+            disabled: "La ricerca memoria locale Ã¨ disabilitata su questa macchina",
+            empty: "La ricerca nella memoria locale Ã¨ attiva, ma non Ã¨ ancora stato indicizzato contenuto ricercabile",
             indexing: "La ricerca nella memoria locale sta indicizzando il contenuto delle trascrizioni",
-            waiting: "La ricerca nella memoria locale è in attesa prima della prossima indicizzazione",
+            waiting: "La ricerca nella memoria locale Ã¨ in attesa prima della prossima indicizzazione",
             error: "La ricerca nella memoria locale richiede attenzione",
             readyLight: "Indice leggero pronto su questa macchina",
             readyDeep: "Indice profondo pronto su questa macchina",
-            unavailableLight: "L’indice leggero non è ancora pronto su questa macchina",
-            unavailableDeep: "L’indice profondo non è ancora pronto su questa macchina",
-            diskUsage: ({ lightMb, deepMb }: { lightMb: number; deepMb: number }) => `Leggero ${lightMb} MB · Profondo ${deepMb} MB`,
-            diskUsageFormatted: ({ light, deep }: { light: string; deep: string }) => `Light ${light} · Deep ${deep}`,
+            unavailableLight: "Lâindice leggero non Ã¨ ancora pronto su questa macchina",
+            unavailableDeep: "Lâindice profondo non Ã¨ ancora pronto su questa macchina",
+            diskUsage: ({ lightMb, deepMb }: { lightMb: number; deepMb: number }) => `Leggero ${lightMb} MB Â· Profondo ${deepMb} MB`,
+            diskUsageFormatted: ({ light, deep }: { light: string; deep: string }) => `Light ${light} Â· Deep ${deep}`,
             diskUsageUnavailable: "Uso del disco non disponibile",
             ...memoryEmbeddingsTranslationExtension.status,
         },
@@ -2046,10 +2046,10 @@ export const it: TranslationStructure = {
       noMachine: "Nessuna macchina",
     },
     indexMode: {
-      title: "Modalità indice",
+      title: "ModalitÃ  indice",
       footer:
-        "La modalità leggera salva piccoli frammenti di riepilogo. La modalità profonda può trovare di più ma usa più disco.",
-      triggerTitle: "Modalità",
+        "La modalitÃ  leggera salva piccoli frammenti di riepilogo. La modalitÃ  profonda puÃ² trovare di piÃ¹ ma usa piÃ¹ disco.",
+      triggerTitle: "ModalitÃ ",
       options: {
         lightTitle: "Leggera (consigliata)",
         lightSubtitle: "Solo frammenti di riepilogo",
@@ -2064,31 +2064,31 @@ export const it: TranslationStructure = {
         triggerTitle: "Criterio",
         options: {
           newOnlyTitle: "Solo nuovo (consigliata)",
-          newOnlySubtitle: "Indicizza solo contenuti creati dopo l’abilitazione",
+          newOnlySubtitle: "Indicizza solo contenuti creati dopo lâabilitazione",
           last30DaysTitle: "Ultimi 30 giorni",
         last30DaysSubtitle: "Backfill delle sessioni recenti",
         allHistoryTitle: "Tutta la cronologia",
-        allHistorySubtitle: "Backfill di tutto (può richiedere tempo)",
+        allHistorySubtitle: "Backfill di tutto (puÃ² richiedere tempo)",
       },
     },
     indexContents: {
       groupTitle: "Contenuti dell'indice",
       title: "Contenuto ricercabile",
       subtitle: ({ sessions, lightShards, deepChunks }: { sessions: number; lightShards: number; deepChunks: number }) =>
-        `${sessions} sessioni · ${lightShards} shard leggeri · ${deepChunks} chunk profondi`,
+        `${sessions} sessioni Â· ${lightShards} shard leggeri Â· ${deepChunks} chunk profondi`,
     },
     queue: {
       groupTitle: "Backfill e coda",
       title: "Coda di indicizzazione",
       subtitle: ({ selected, queued, indexing, indexed, empty, failed, waiting }: { selected: number; queued: number; indexing: number; indexed: number; empty: number; failed: number; waiting: number }) =>
-        `${selected} selezionati · ${queued} in coda · ${indexing} in indicizzazione · ${indexed} indicizzati · ${empty} vuoti · ${failed} non riusciti · ${waiting} in attesa`,
+        `${selected} selezionati Â· ${queued} in coda Â· ${indexing} in indicizzazione Â· ${indexed} indicizzati Â· ${empty} vuoti Â· ${failed} non riusciti Â· ${waiting} in attesa`,
       workerPhase: ({ phase }: { phase: string }) => `Fase attuale: ${phase}`,
     },
     lastRun: {
       groupTitle: "Ultima indicizzazione",
       title: "Ultima esecuzione",
       subtitle: ({ considered, processed, semanticRows, failures }: { considered: number; processed: number; semanticRows: number; failures: number }) =>
-        `${considered} considerati · ${processed} elaborati · ${semanticRows} righe semantiche · ${failures} errori`,
+        `${considered} considerati Â· ${processed} elaborati Â· ${semanticRows} righe semantiche Â· ${failures} errori`,
     },
     coverage: {
       title: "Copertura dei contenuti",
@@ -2097,11 +2097,11 @@ export const it: TranslationStructure = {
       options: {
         fullTitle: "Tutta la cronologia selezionata",
         fullSubtitle: "Indicizza ogni messaggio utente e assistente selezionato",
-        latestMessagesTitle: "Messaggi più recenti",
+        latestMessagesTitle: "Messaggi piÃ¹ recenti",
         latestMessagesSubtitle: "Indicizza un numero limitato di messaggi semantici recenti per sessione",
-        latestDaysTitle: "Giorni più recenti",
+        latestDaysTitle: "Giorni piÃ¹ recenti",
         latestDaysSubtitle: "Indicizza i messaggi semantici da una finestra recente di giorni",
-        sinceEnabledTitle: "Da quando è attiva",
+        sinceEnabledTitle: "Da quando Ã¨ attiva",
         sinceEnabledSubtitle: "Indicizza il contenuto creato dopo l'attivazione della memoria locale",
       },
     },
@@ -2115,7 +2115,7 @@ export const it: TranslationStructure = {
       reasoningTitle: "Ragionamento",
       reasoningSubtitle: "Includi i riepiloghi del ragionamento solo quando il daemon li supporta",
       toolSummariesTitle: "Riepiloghi degli strumenti",
-      toolSummariesSubtitle: "Includi riepiloghi sanificati dell'attività degli strumenti",
+      toolSummariesSubtitle: "Includi riepiloghi sanificati dell'attivitÃ  degli strumenti",
       toolOutputsTitle: "Output grezzi degli strumenti",
       toolOutputsSubtitle: "Lascia disattivato salvo tu voglia includere intenzionalmente negli indici locali il testo grezzo degli output degli strumenti",
     },
@@ -2179,14 +2179,14 @@ export const it: TranslationStructure = {
           placeholder: "es. lavoro UI",
         },
         descriptionField: {
-          label: "Quando l’agente dovrebbe delegare?",
-          placeholder: "Descrivi quando/come delegare…",
+          label: "Quando lâagente dovrebbe delegare?",
+          placeholder: "Descrivi quando/come delegareâ¦",
         },
         backendPicker: {
           title: "Backend di destinazione (opzionale)",
           searchPlaceholder: "Cerca backend",
           noPreference: {
-            subtitle: "Lascia che l’agente scelga un backend.",
+            subtitle: "Lascia che lâagente scelga un backend.",
           },
         },
         modelPicker: {
@@ -2199,7 +2199,7 @@ export const it: TranslationStructure = {
         intent: {
           title: "Intento suggerito (opzionale)",
           noPreference: {
-            subtitle: "Lascia che l’agente decida l’intento.",
+            subtitle: "Lascia che lâagente decida lâintento.",
           },
           options: {
             review: {
@@ -2218,41 +2218,41 @@ export const it: TranslationStructure = {
         },
           exampleToolCalls: {
             label: "Esempi di chiamate agli strumenti (opzionale, una per riga)",
-            placeholder: "es. execution.run.start …",
+            placeholder: "es. execution.run.start â¦",
           },
         },
         settings: {
           groupTitle: "Subagenti",
           disabled: {
             footer:
-              "Execution runs è disabilitato. Abilita Execution Runs in Impostazioni → Funzionalità per usare la guida alla delega.",
+              "Execution runs Ã¨ disabilitato. Abilita Execution Runs in Impostazioni â FunzionalitÃ  per usare la guida alla delega.",
             enableExecutionRuns: {
               title: "Abilita Execution Runs",
-              subtitle: "Apri le impostazioni Funzionalità",
+              subtitle: "Apri le impostazioni FunzionalitÃ ",
             },
           },
           footer:
-            "Le regole vengono aggiunte al prompt di sistema, così l’agente principale sa quando e come preferisci avviare run di sub-agenti.",
+            "Le regole vengono aggiunte al prompt di sistema, cosÃ¬ lâagente principale sa quando e come preferisci avviare run di sub-agenti.",
           overview: {
             groupTitle: "Panoramica",
             footer:
               "Usa questa pagina per configurare la guida dei subagenti e aprire le impostazioni correlate di provider, backend e sessione.",
             explainerTitle: "Cosa controlla questa pagina",
             explainerSubtitle:
-              "Guida alla delega per i subagenti, più collegamenti alle impostazioni dei subagenti specifiche del provider.",
+              "Guida alla delega per i subagenti, piÃ¹ collegamenti alle impostazioni dei subagenti specifiche del provider.",
             happierStatusTitle: "Subagenti",
             happierStatusEnabledSubtitle:
               "Abilitato. Puoi avviare subagenti dalle sessioni supportate.",
             happierStatusDisabledSubtitle:
-              "Disabilitato. Apri Impostazioni → Funzionalità per abilitare i subagenti.",
+              "Disabilitato. Apri Impostazioni â FunzionalitÃ  per abilitare i subagenti.",
           },
           related: {
             groupTitle: "Impostazioni correlate",
             footer:
-              "L’avvio e il controllo dei subagenti dipendono anche dal comportamento della sessione, dai provider e dai backend configurati.",
+              "Lâavvio e il controllo dei subagenti dipendono anche dal comportamento della sessione, dai provider e dai backend configurati.",
             sessionTitle: "Comportamento sessione",
             sessionSubtitle:
-              "Invio messaggi, gestione quando l’agente è occupato e comportamento di replay/ripresa.",
+              "Invio messaggi, gestione quando lâagente Ã¨ occupato e comportamento di replay/ripresa.",
             providersTitle: "Provider",
             providersSubtitle:
               "Autenticazione, runtime e impostazioni agente specifici del provider.",
@@ -2263,7 +2263,7 @@ export const it: TranslationStructure = {
             title: "Istruzioni per le esecuzioni Happier",
             subtitle: "Disattivandole, il routing nativo prioritario e i meccanismi delle esecuzioni Happier vengono rimossi dai prompt di sistema degli agenti di coding.",
           },
-          notifyParentOnCompletion: { title: 'Avvisa il genitore al termine delle esecuzioni', subtitle: 'Invia all’agente genitore un evento di completamento strutturato.' },
+          notifyParentOnCompletion: { title: 'Avvisa il genitore al termine delle esecuzioni', subtitle: 'Invia allâagente genitore un evento di completamento strutturato.' },
           characterBudget: {
             title: "Limite regole personalizzate",
             subtitle: ({ value }: { value: string }) => `${value} caratteri`,
@@ -2274,8 +2274,8 @@ export const it: TranslationStructure = {
           rules: {
             groupTitle: "Regole di guida",
             footerEnabled:
-              "Tocca una regola per modificarla. L’agente le usa come indizi di delega.",
-            footerDisabled: "Abilita l’iniezione per attivare le regole.",
+              "Tocca una regola per modificarla. Lâagente le usa come indizi di delega.",
+            footerDisabled: "Abilita lâiniezione per attivare le regole.",
             emptyTitle: "Nessuna regola",
             emptySubtitle: "Aggiungi una regola per guidare la delega.",
             addRuleTitle: "Aggiungi regola",
@@ -2292,7 +2292,7 @@ export const it: TranslationStructure = {
         preview: {
             title: "Anteprima",
             footer:
-              "Questo è il testo (troncato) aggiunto al prompt di sistema.",
+              "Questo Ã¨ il testo (troncato) aggiunto al prompt di sistema.",
             systemPromptLabel: "Prompt di sistema (aggiunto)",
           },
           providers: {
@@ -2324,7 +2324,7 @@ export const it: TranslationStructure = {
       transcript: 'Trascrizione',
       transcriptSubtitle: 'Ragionamento, rendering degli strumenti e visualizzazione del codice',
       permissions: 'Permessi',
-      permissionsSubtitle: 'Modalità permessi e comportamento delle approvazioni',
+      permissionsSubtitle: 'ModalitÃ  permessi e comportamento delle approvazioni',
       filesSourceControl: 'File e controllo sorgente',
       filesSourceControlSubtitle: 'Editor, diff e integrazione con il controllo sorgente',
       workspaces: 'Workspace',
@@ -2335,7 +2335,7 @@ export const it: TranslationStructure = {
     connectAccount: "Collega account",
     github: "GitHub",
     machines: "Macchine",
-    features: "Funzionalità",
+    features: "FunzionalitÃ ",
     social: "Social (amici)",
     account: "Account utente",
     accountSubtitle: "Gestisci i dettagli del tuo account",
@@ -2351,19 +2351,19 @@ export const it: TranslationStructure = {
     machineSetupSshMachineTitle: "Macchina remota via SSH",
     machineSetupSshMachineSubtitle: "Collega un dev box, una VM o un server tramite SSH",
     machineSetupStagesTitle: "Cosa succede",
-    machineSetupStageConnect: "Connetti e verifica l’accesso",
+    machineSetupStageConnect: "Connetti e verifica lâaccesso",
     machineSetupStageInstall: "Installa Happier e associa la macchina",
     machineSetupStageFinish: "Completa la configurazione nel terminale integrato",
-    machineSetupComingSoon: "L’avvio della macchina arriverà presto.",
+    machineSetupComingSoon: "Lâavvio della macchina arriverÃ  presto.",
     machineSetupTaskWaitingForInput: "In attesa di input",
     machineSetupRemoteSshTargetLabel: "Destinazione SSH",
-    machineSetupRemoteSshAgentAuthLabel: "Usa l’agente SSH",
-    machineSetupRemoteSshKeyFileAuthLabel: "Usa il file di identità",
-    machineSetupRemoteSshIdentityFileLabel: "Percorso del file di identità",
+    machineSetupRemoteSshAgentAuthLabel: "Usa lâagente SSH",
+    machineSetupRemoteSshKeyFileAuthLabel: "Usa il file di identitÃ ",
+    machineSetupRemoteSshIdentityFileLabel: "Percorso del file di identitÃ ",
     machineSetupRemoteRelayRuntimeLabel: "Installa anche il runtime Relay sulla macchina remota",
     machineSetupRemoteRelayRuntimeTitle: "Runtime Relay remoto",
     machineSetupRemoteRelayRuntimeReadyTitle: "Pronto sulla macchina remota",
-    machineSetupRemoteRelayRuntimeReadySubtitle: "Il runtime Relay è stato installato durante la configurazione SSH. Usa l’URL del Relay remoto per i passaggi di rete successivi su quella macchina.",
+    machineSetupRemoteRelayRuntimeReadySubtitle: "Il runtime Relay Ã¨ stato installato durante la configurazione SSH. Usa lâURL del Relay remoto per i passaggi di rete successivi su quella macchina.",
     machineSetupRemoteRelayRuntimeUrlTitle: "URL del Relay remoto",
     machineSetupRemoteRelayKeepCurrentTitle: "Mantieni il Relay attuale",
     machineSetupRemoteRelayKeepCurrentSubtitle: "Salva questo URL del Relay senza cambiare.",
@@ -2380,7 +2380,7 @@ export const it: TranslationStructure = {
       statusTitle: 'Stato',
       statusChecking: 'Verifica del runtime locale del Relay in corso',
       statusNotInstalled: 'Non ancora installato su questo computer',
-      statusStopped: 'Installato, ma al momento non è in esecuzione',
+      statusStopped: 'Installato, ma al momento non Ã¨ in esecuzione',
       statusRunningHealthy: 'In esecuzione e risponde normalmente',
       statusRunningNeedsAttention: 'In esecuzione, ma i controlli di salute richiedono attenzione',
       versionTitle: 'Versione installata',
@@ -2402,38 +2402,38 @@ export const it: TranslationStructure = {
       statusTitle: 'Stato',
       statusUnavailable: 'Prima avvia il runtime locale del Relay',
       statusIdle: 'Non ancora attivato',
-      statusWorking: 'Configurazione dell’accesso privato sicuro in corso',
+      statusWorking: 'Configurazione dellâaccesso privato sicuro in corso',
       statusReady: 'Pronto per essere usato dagli altri dispositivi del tailnet',
       statusInstallRequired: 'Installa Tailscale per continuare',
       statusLoginRequired: 'Accedi a Tailscale per continuare',
-      statusNeedsApproval: 'In attesa dell’approvazione di Tailscale',
+      statusNeedsApproval: 'In attesa dellâapprovazione di Tailscale',
       shareableUrlTitle: 'URL privato condivisibile',
       approvalTitle: 'Approvazione richiesta',
       approvalSubtitle: 'Completa il flusso di approvazione di Tailscale, poi torna qui.',
       installTitle: 'Installazione richiesta',
       installSubtitle: 'Installa Tailscale, poi torna qui.',
       loginTitle: 'Accesso richiesto',
-      loginSubtitle: 'Completa l’accesso a Tailscale, poi torna qui.',
-      enableAction: 'Abilita l’accesso privato con Tailscale',
-      refreshAction: 'Ricontrolla l’accesso privato',
-      openApprovalAction: 'Apri l’approvazione di Tailscale',
+      loginSubtitle: 'Completa lâaccesso a Tailscale, poi torna qui.',
+      enableAction: 'Abilita lâaccesso privato con Tailscale',
+      refreshAction: 'Ricontrolla lâaccesso privato',
+      openApprovalAction: 'Apri lâapprovazione di Tailscale',
       openInstallAction: 'Apri il download di Tailscale',
-      openLoginAction: 'Apri l’accesso a Tailscale',
-      footer: 'Questo mantiene l’accesso privato all’interno del tailnet. Anche il tuo telefono o un altro computer devono unirsi allo stesso tailnet.',
-      progressTitle: 'Configurazione dell’accesso sicuro con Tailscale in corso',
-      progressStepDetect: 'Controlla la disponibilità di Tailscale',
+      openLoginAction: 'Apri lâaccesso a Tailscale',
+      footer: 'Questo mantiene lâaccesso privato allâinterno del tailnet. Anche il tuo telefono o un altro computer devono unirsi allo stesso tailnet.',
+      progressTitle: 'Configurazione dellâaccesso sicuro con Tailscale in corso',
+      progressStepDetect: 'Controlla la disponibilitÃ  di Tailscale',
       progressStepInstall: 'Installa Tailscale',
       progressStepLogin: 'Accedi a Tailscale',
-      progressStepServeEnable: 'Abilita l’accesso privato al Relay',
-      progressStepVerifyUrl: 'Verifica l’URL condivisibile',
+      progressStepServeEnable: 'Abilita lâaccesso privato al Relay',
+      progressStepVerifyUrl: 'Verifica lâURL condivisibile',
     },
-    systemTaskStepPrepare: "Prepara l'attività",
+    systemTaskStepPrepare: "Prepara l'attivitÃ ",
     systemTaskStepInstallRuntime: "Installa il runtime",
     systemTaskStepFinish: "Completa la configurazione",
     systemTaskCurrentStepLabel: "Passaggio corrente",
     systemTaskLatestUpdateLabel: "Ultimo aggiornamento",
-    systemTaskBridgeUnavailable: "Le attività di sistema non sono ancora disponibili in questa build.",
-    systemTaskStartFailed: "Impossibile avviare l’attività di sistema.",
+    systemTaskBridgeUnavailable: "Le attivitÃ  di sistema non sono ancora disponibili in questa build.",
+    systemTaskStartFailed: "Impossibile avviare lâattivitÃ  di sistema.",
     appearance: "Aspetto",
     appearanceSubtitle: "Personalizza l'aspetto dell'app",
       voiceAssistant: "Assistente vocale",
@@ -2448,23 +2448,23 @@ export const it: TranslationStructure = {
       sourceControlSubtitle: "Strategia di commit e comportamento del backend",
       automations: "Automazioni",
       automationsSubtitle: "Gestisci sessioni pianificate e run ricorrenti",
-      executionRunsSubtitle: "Esecuzioni su più macchine",
+      executionRunsSubtitle: "Esecuzioni su piÃ¹ macchine",
       connectedServices: "Servizi connessi",
       connectedServicesSubtitle: "Abbonamenti Claude/Codex e profili OAuth",
       channelBridges: "Ponti di canale",
       channelBridgesSubtitle: "Collega chat esterne (Telegram) alle sessioni",
-      featuresTitle: "Funzionalità",
-      featuresSubtitle: "Abilita o disabilita le funzionalità dell'app",
+      featuresTitle: "FunzionalitÃ ",
+      featuresSubtitle: "Abilita o disabilita le funzionalitÃ  dell'app",
       pets: "Mascotte",
       petsSubtitle: "Scegli Blink e le mascotte compagne del dispositivo",
     developer: "Sviluppatore",
     developerTools: "Strumenti sviluppatore",
     about: "Informazioni",
     actionsSettingsAboutSubtitle:
-      "Abilita o disabilita le azioni globalmente, per superficie (UI/voce/MCP) e per posizionamento (dove compaiono nell’interfaccia). Le azioni disabilitate vengono bloccate in modo sicuro a runtime.",
+      "Abilita o disabilita le azioni globalmente, per superficie (UI/voce/MCP) e per posizionamento (dove compaiono nellâinterfaccia). Le azioni disabilitate vengono bloccate in modo sicuro a runtime.",
     aboutFooter:
-      "Happier Coder è un client mobile per Codex e Claude Code. Usa la crittografia end-to-end per impostazione predefinita, con ripristino dell'account sugli altri tuoi dispositivi. Non affiliato con Anthropic.",
-    whatsNew: "Novità",
+      "Happier Coder Ã¨ un client mobile per Codex e Claude Code. Usa la crittografia end-to-end per impostazione predefinita, con ripristino dell'account sugli altri tuoi dispositivi. Non affiliato con Anthropic.",
+    whatsNew: "NovitÃ ",
     whatsNewSubtitle: "Scopri gli ultimi aggiornamenti e miglioramenti",
     reportIssue: "Segnala un problema",
     privacyPolicy: "Informativa sulla privacy",
@@ -2488,12 +2488,12 @@ export const it: TranslationStructure = {
       "Gestisci i profili delle variabili ambiente per le sessioni",
     secrets: "Segreti",
     secretsSubtitle:
-      "Gestisci i segreti salvati (non verranno più mostrati dopo l’inserimento)",
+      "Gestisci i segreti salvati (non verranno piÃ¹ mostrati dopo lâinserimento)",
     terminal: "Terminale",
     session: "Sessione",
     sessionSubtitleTmuxEnabled: "Tmux abilitato",
     sessionSubtitleMessageSendingAndTmux: "Invio messaggi e tmux",
-        actionsSubtitle: "Scegli dove compare ogni azione nell’app, nella voce e nelle integrazioni.",
+        actionsSubtitle: "Scegli dove compare ogni azione nellâapp, nella voce e nelle integrazioni.",
     prompts: "Prompt e skill",
     promptsSubtitle: "Libreria prompt, template e stack",
     servers: "Relay",
@@ -2503,7 +2503,7 @@ export const it: TranslationStructure = {
 		    mcpServers: "Server MCP",
 		    mcpServersSubtitle: "Gestisci server MCP e associazioni",
 		    mcpServersComingSoon: "Le impostazioni dei server MCP arriveranno presto.",
-		    mcpServersStrictMode: "Modalità rigorosa",
+		    mcpServersStrictMode: "ModalitÃ  rigorosa",
 		    mcpServersStrictModeSubtitle: "Blocca tutto quando le impostazioni del server MCP non sono valide.",
 		    mcpServersCatalogTitle: "Catalogo",
 		    mcpServersUnnamed: "Server senza nome",
@@ -2529,14 +2529,14 @@ export const it: TranslationStructure = {
 		    mcpServersBindingEnabled: "Abilitata",
 		    mcpServersBindingEnabledSubtitle: "Attiva o disattiva questa associazione",
 		    mcpServersBindingTarget: "Destinazione",
-		    mcpServersBindingTargetSubtitle: "Dove questo server è disponibile",
+		    mcpServersBindingTargetSubtitle: "Dove questo server Ã¨ disponibile",
 		    mcpServersBindingMachine: "Macchina",
 		    mcpServersBindingMachineSubtitle: "Seleziona una macchina",
 		    mcpServersBindingDeleteSubtitle: "Rimuovi questa associazione",
 		    mcpServersBindingTargetAllMachines: "Tutte le macchine",
 		    mcpServersBindingTargetMachine: ({ machine }: { machine: string }) => `Macchina: ${machine}`,
 		    mcpServersBindingTargetWorkspace: ({ machine, path }: { machine: string; path: string }) =>
-		      `Workspace collegato: ${machine} • ${path}`,
+		      `Workspace collegato: ${machine} â¢ ${path}`,
 		    mcpServersBindingTargetAllMachinesSubtitle: "Abilita su ogni macchina",
 		    mcpServersBindingTargetMachineTitle: "Macchina",
 		    mcpServersBindingTargetMachineSubtitle: "Abilita su una sola macchina",
@@ -2545,7 +2545,7 @@ export const it: TranslationStructure = {
 		    mcpServersValidationFailed: "Le impostazioni del server MCP non sono valide.",
 		    mcpServersServerNotFound: "Server non trovato.",
 		    mcpServersBindingsEmptyTitle: "Nessuna associazione",
-		    mcpServersBindingsEmptySubtitle: "Aggiungi un’associazione per usare questo server.",
+		    mcpServersBindingsEmptySubtitle: "Aggiungi unâassociazione per usare questo server.",
 		    mcpServersAddBinding: "Aggiungi associazione",
 		    mcpServersAddBindingSubtitle: "Abilita questo server per macchine o workspace",
 		    mcpServersSaveDisabledSubtitle: "Nessuna modifica da salvare.",
@@ -2577,18 +2577,18 @@ export const it: TranslationStructure = {
 			    mcpServersBindingOverridesCount: ({ count }: { count: number }) =>
 			      `${count} ${plural({ count, singular: "sovrascrittura", plural: "sovrascritture" })}`,
 			    mcpServersEditorEnv: "Ambiente",
-			    mcpServersEnvAdd: "Aggiungi variabile d’ambiente",
-			    mcpServersEnvAddSubtitle: "Imposta le variabili d’ambiente per questo server",
-			    mcpServersEnvEmptyTitle: "Nessuna variabile d’ambiente",
-			    mcpServersEnvEmptySubtitle: "Aggiungi variabili d’ambiente o usa i segreti salvati.",
+			    mcpServersEnvAdd: "Aggiungi variabile dâambiente",
+			    mcpServersEnvAddSubtitle: "Imposta le variabili dâambiente per questo server",
+			    mcpServersEnvEmptyTitle: "Nessuna variabile dâambiente",
+			    mcpServersEnvEmptySubtitle: "Aggiungi variabili dâambiente o usa i segreti salvati.",
 			    mcpServersEditorHeaders: "Header",
 			    mcpServersHeadersAdd: "Aggiungi header",
 			    mcpServersHeadersAddSubtitle: "Imposta gli header HTTP/SSE per questo server",
 			    mcpServersHeadersEmptyTitle: "Nessun header",
 			    mcpServersHeadersEmptySubtitle: "Aggiungi header se il server richiede autenticazione.",
-			    mcpServersEnvEditorTitle: "Modifica variabile d’ambiente",
+			    mcpServersEnvEditorTitle: "Modifica variabile dâambiente",
 			    mcpServersHeadersEditorTitle: "Modifica header",
-			    mcpServersEnvKeyLabel: "Nome variabile d’ambiente",
+			    mcpServersEnvKeyLabel: "Nome variabile dâambiente",
 			    mcpServersEnvKeyPlaceholder: "API_KEY",
 			    mcpServersHeaderKeyLabel: "Nome header",
 			    mcpServersHeaderKeyPlaceholder: "Authorization",
@@ -2604,8 +2604,8 @@ export const it: TranslationStructure = {
 			    mcpServersValueSecretLabel: "Segreto salvato",
 			    mcpServersValueSecretSelect: "Seleziona segreto",
 			    mcpServersValueSecretSelectSubtitle: "Scegli un segreto salvato",
-			    mcpServersKeyInvalid: "La chiave non è valida.",
-			    mcpServersKeyAlreadyExists: "La chiave esiste già.",
+			    mcpServersKeyInvalid: "La chiave non Ã¨ valida.",
+			    mcpServersKeyAlreadyExists: "La chiave esiste giÃ .",
 			    mcpServersOverridesStdioTitle: "Sovrascritture Stdio",
 			    mcpServersOverridesCommandTitle: "Sovrascrivi comando",
 			    mcpServersOverridesCommandSubtitle: "Usa un comando diverso per questa associazione",
@@ -2616,31 +2616,31 @@ export const it: TranslationStructure = {
 			    mcpServersOverridesUrlSubtitle: "Usa un URL diverso per questa associazione",
 			    mcpServersOverridesEnvPatchTitle: "Patch env",
 			    mcpServersOverridesEnvPatchEmptyTitle: "Nessuna sovrascrittura env",
-			    mcpServersOverridesEnvPatchEmptySubtitle: "Aggiungi sovrascritture o eliminazioni per le variabili d’ambiente.",
+			    mcpServersOverridesEnvPatchEmptySubtitle: "Aggiungi sovrascritture o eliminazioni per le variabili dâambiente.",
 			    mcpServersOverridesHeadersPatchTitle: "Patch header",
 			    mcpServersOverridesHeadersPatchEmptyTitle: "Nessuna sovrascrittura header",
 			    mcpServersOverridesHeadersPatchEmptySubtitle: "Aggiungi sovrascritture o eliminazioni per gli header.",
 			    mcpServersOverridesDeleteValue: "Elimina questa chiave per questa associazione",
 			    mcpServersOverridesEnvPatchAddTitle: "Aggiungi sovrascrittura env",
-			    mcpServersOverridesEnvPatchAddSubtitle: "Imposta o sovrascrivi una variabile d’ambiente per questa associazione",
+			    mcpServersOverridesEnvPatchAddSubtitle: "Imposta o sovrascrivi una variabile dâambiente per questa associazione",
 			    mcpServersOverridesEnvPatchDeleteTitle: "Elimina chiave env",
-			    mcpServersOverridesEnvPatchDeleteSubtitle: "Rimuovi una variabile d’ambiente per questa associazione",
+			    mcpServersOverridesEnvPatchDeleteSubtitle: "Rimuovi una variabile dâambiente per questa associazione",
 			    mcpServersOverridesHeadersPatchAddTitle: "Aggiungi sovrascrittura header",
 			    mcpServersOverridesHeadersPatchAddSubtitle: "Imposta o sovrascrivi un header per questa associazione",
 			    mcpServersOverridesHeadersPatchDeleteTitle: "Elimina chiave header",
 			    mcpServersOverridesHeadersPatchDeleteSubtitle: "Rimuovi un header per questa associazione",
 			    mcpServersOverridesDeleteEnvTitle: "Elimina chiave env",
-			    mcpServersOverridesDeleteEnvPrompt: "Inserisci il nome della variabile d’ambiente da eliminare per questa associazione.",
+			    mcpServersOverridesDeleteEnvPrompt: "Inserisci il nome della variabile dâambiente da eliminare per questa associazione.",
 			    mcpServersOverridesDeleteHeaderTitle: "Elimina chiave header",
-			    mcpServersOverridesDeleteHeaderPrompt: "Inserisci il nome dell’header da eliminare per questa associazione.",
-			    mcpServersOverridesCommandRequired: "La sovrascrittura del comando è abilitata ma vuota.",
-			    mcpServersOverridesUrlRequired: "La sovrascrittura dell’URL è abilitata ma vuota.",
+			    mcpServersOverridesDeleteHeaderPrompt: "Inserisci il nome dellâheader da eliminare per questa associazione.",
+			    mcpServersOverridesCommandRequired: "La sovrascrittura del comando Ã¨ abilitata ma vuota.",
+			    mcpServersOverridesUrlRequired: "La sovrascrittura dellâURL Ã¨ abilitata ma vuota.",
 			    mcpServersTestTitle: "Verifica",
 			    mcpServersTestFooter: "Viene eseguito sulla macchina selezionata. I segreti non sono mostrati nei risultati.",
 			    mcpServersTestMachineTitle: "Prova su macchina",
 			    mcpServersTestBindingTitle: "Usa associazione",
 			    mcpServersTestNoBinding: "Nessuna associazione",
-			    mcpServersTestNoBindingSubtitle: "Prova senza sovrascritture dell’associazione",
+			    mcpServersTestNoBindingSubtitle: "Prova senza sovrascritture dellâassociazione",
 			    mcpServersTestDirectoryTitle: "Directory di lavoro",
 			    mcpServersTestDirectorySubtitle: "Tocca per impostare una directory",
 			    mcpServersTestDirectoryPrompt: "Inserisci la directory di lavoro per il test.",
@@ -2653,7 +2653,7 @@ export const it: TranslationStructure = {
 			    }: {
 			      toolCount: number;
 			      durationMs: number;
-			    }) => `${toolCount} strumenti · ${durationMs}ms`,
+			    }) => `${toolCount} strumenti Â· ${durationMs}ms`,
 			    mcpServersTestResultErrorTitle: "Test non riuscito",
         ...mcpServersUxTranslationExtension,
         ...acpCatalogTranslationExtension.settings,
@@ -2667,7 +2667,7 @@ export const it: TranslationStructure = {
     }: {
       name: string;
       status: "online" | "offline";
-    }) => `${name} è ${status === "online" ? "online" : "offline"}`,
+    }) => `${name} Ã¨ ${status === "online" ? "online" : "offline"}`,
   featureToggled: ({
       feature,
       enabled,
@@ -2683,7 +2683,7 @@ export const it: TranslationStructure = {
       updates: "Aggiornamenti",
       appHealth: "Salute app e sincronizzazione",
       currentServer: "Relay attuale",
-      identity: "Identità autenticata",
+      identity: "IdentitÃ  autenticata",
       configuredServers: "Relay configurati",
       machinesActiveServer: "Macchine (relay attivo)",
       machinesOtherServer: ({ server }: { server: string }) => `Macchine (${server})`,
@@ -2709,7 +2709,7 @@ export const it: TranslationStructure = {
       openStore: "Apri aggiornamento store",
       available: "Disponibile",
       checkNow: "Controlla ora",
-      checkNowSubtitle: "Controlla manualmente se esiste un OTA più recente sul canale corrente.",
+      checkNowSubtitle: "Controlla manualmente se esiste un OTA piÃ¹ recente sul canale corrente.",
       applyNow: "Applica aggiornamento ora",
       disabled: "Disabilitato",
       applying: "Applicazione aggiornamento",
@@ -2748,14 +2748,14 @@ export const it: TranslationStructure = {
       online: "In linea",
       offline: "Non in linea",
       fetchDoctorSnapshot: {
-        loading: "Recupero relay/account del daemon…",
+        loading: "Recupero relay/account del daemonâ¦",
         invalid: "Impossibile leggere lo snapshot doctor dalla macchina",
       },
       daemonAttributionUnknown: "Relay/account del daemon: sconosciuto",
       daemonAttribution: ({ serverUrl, accountId }: { serverUrl: string; accountId: string }) =>
-        `Demone: ${serverUrl} • ${accountId}`,
+        `Demone: ${serverUrl} â¢ ${accountId}`,
       daemonAttributionAge: ({ age }: { age: string }) => `Ultimo controllo: ${age}`,
-      cliVersionBullet: ({ version }: { version: string }) => ` • v${version}`,
+      cliVersionBullet: ({ version }: { version: string }) => ` â¢ v${version}`,
     },
     mismatch: "Incongruenza",
     time: {
@@ -2801,7 +2801,7 @@ export const it: TranslationStructure = {
       placeholder: '{ "capturedAt": "...", ... }',
       parse: "Valida JSON incollato",
       ok: "Il doctor JSON incollato sembra valido.",
-      helper: "Opzionale: incolla doctor JSON per diagnosticare mismatch quando la macchina non è raggiungibile.",
+      helper: "Opzionale: incolla doctor JSON per diagnosticare mismatch quando la macchina non Ã¨ raggiungibile.",
       error: ({ error }: { error: string }) => `Doctor JSON non valido: ${error}`,
     },
     machine: {
@@ -2810,7 +2810,7 @@ export const it: TranslationStructure = {
     machineRuns: {
       none: "Nessuna macchina online disponibile",
       idle: "Inattivo",
-      loading: "In esecuzione…",
+      loading: "In esecuzioneâ¦",
       ready: "Pronto",
       error: "Errore",
     },
@@ -2832,7 +2832,7 @@ export const it: TranslationStructure = {
       },
       serverMismatch: {
         title: "Mismatch server (UI vs daemon)",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • Demone: ${machine}`,
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} â¢ Demone: ${machine}`,
         steps: {
           chooseAccount: "Decidi quale server/account vuoi usare.",
           switchUiServer: "Allinea UI e daemon allo stesso server.",
@@ -2841,22 +2841,22 @@ export const it: TranslationStructure = {
       },
       serverMismatchPasted: {
         title: "Mismatch server (UI vs doctor incollato)",
-        subtitle: ({ ui, pasted }: { ui: string; pasted: string }) => `UI: ${ui} • Incollato: ${pasted}`,
+        subtitle: ({ ui, pasted }: { ui: string; pasted: string }) => `UI: ${ui} â¢ Incollato: ${pasted}`,
       },
       settingsMismatch: {
         title: "Mismatch tra settings del CLI e server risolto",
-        subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json: ${settings} • risolto: ${resolved}`,
+        subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json: ${settings} â¢ risolto: ${resolved}`,
       },
       accountMismatch: {
         title: "Mismatch account (UI vs daemon)",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • Demone: ${machine}`,
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} â¢ Demone: ${machine}`,
         steps: {
           signInSameAccount: "Assicurati che UI e CLI usino lo stesso account sullo stesso server.",
           cliReauth: "Nel CLI: disconnettiti e autentica di nuovo sul server corretto.",
         },
       },
       machineMissingAccount: {
-        title: "La macchina non ha informazioni sull’account",
+        title: "La macchina non ha informazioni sullâaccount",
       },
       noOnlineMachines: {
         title: "Nessuna macchina online",
@@ -2868,7 +2868,7 @@ export const it: TranslationStructure = {
       serverDiagnosticsDisabled: {
         title: "Diagnostica server disabilitata",
         steps: {
-          ok: "È normale se il tuo server ha la diagnostica disabilitata.",
+          ok: "Ã normale se il tuo server ha la diagnostica disabilitata.",
         },
       },
       serverAuthError: {
@@ -2877,7 +2877,7 @@ export const it: TranslationStructure = {
       serverUnreachable: {
         title: "Server non raggiungibile",
         steps: {
-          checkServerUrl: "Verifica l’URL del server e la connettività di rete.",
+          checkServerUrl: "Verifica lâURL del server e la connettivitÃ  di rete.",
           tryAgain: "Riprova tra un momento.",
         },
       },
@@ -2889,24 +2889,24 @@ export const it: TranslationStructure = {
         title: "Server attivo non presente nei profili salvati",
       },
       multipleServers: {
-        title: "Rilevati più server tra le macchine",
+        title: "Rilevati piÃ¹ server tra le macchine",
       },
     },
   },
 
   connectedServices: {
     importAccounts: {
-        unknownResult: "Il risultato dell’importazione è sconosciuto. Aggiorna l’elenco degli account e verifica questo profilo prima di riprovare.",
+        unknownResult: "Il risultato dellâimportazione Ã¨ sconosciuto. Aggiorna lâelenco degli account e verifica questo profilo prima di riprovare.",
         title: "Importa un accesso esistente",
-        failed: "Impossibile importare l’accesso. Verifica di aver effettuato l’accesso sul computer selezionato, poi riprova.",
+        failed: "Impossibile importare lâaccesso. Verifica di aver effettuato lâaccesso sul computer selezionato, poi riprova.",
         actionDescription: "Copia un accesso da una delle tue macchine",
-        description: "Copia l’accesso nel profilo crittografato. I token di rinnovo condivisi possono cambiare e l’app locale potrebbe richiedere un nuovo accesso.",
-        unsupported: "Importazione non disponibile. Scegli un’altra macchina o aggiorna la sua CLI.",
-        credentialsUnavailable: "Nessun accesso utilizzabile. Accedi nell’app locale e riprova.",
-        profileConflict: "Il profilo appartiene a un altro account o è cambiato durante l’importazione. Scegli un nuovo nome.",
-        reauthorizationRequired: "Accedi di nuovo nell’app locale e riprova.",
+        description: "Copia lâaccesso nel profilo crittografato. I token di rinnovo condivisi possono cambiare e lâapp locale potrebbe richiedere un nuovo accesso.",
+        unsupported: "Importazione non disponibile. Scegli unâaltra macchina o aggiorna la sua CLI.",
+        credentialsUnavailable: "Nessun accesso utilizzabile. Accedi nellâapp locale e riprova.",
+        profileConflict: "Il profilo appartiene a un altro account o Ã¨ cambiato durante lâimportazione. Scegli un nuovo nome.",
+        reauthorizationRequired: "Accedi di nuovo nellâapp locale e riprova.",
         imported: "Accesso importato",
-        refreshFailed: "L’accesso è stato importato, ma l’elenco degli account non si è aggiornato. Riapri i servizi connessi.",
+        refreshFailed: "Lâaccesso Ã¨ stato importato, ma lâelenco degli account non si Ã¨ aggiornato. Riapri i servizi connessi.",
     },
       subscription: {
           title: "Abbonamento",
@@ -2920,14 +2920,14 @@ export const it: TranslationStructure = {
           renewsInDays: ({ days }: { days: number }) => `Si rinnova tra ${days} ${days === 1 ? 'giorno' : 'giorni'}`,
           endsInDays: ({ days }: { days: number }) => `Termina tra ${days} ${days === 1 ? 'giorno' : 'giorni'}`,
           periodEnds: ({ date }: { date: string }) => `Il periodo attuale termina il ${date}`,
-          period: ({ start, end }: { start: string; end: string }) => `${start} – ${end}`,
+          period: ({ start, end }: { start: string; end: string }) => `${start} â ${end}`,
           periodStarted: ({ date }: { date: string }) => `Iniziato il ${date}`,
           accessUntil: ({ date }: { date: string }) => `Accesso disponibile fino al ${date}`,
           checked: ({ time }: { time: string }) => `Verificato alle ${time}`,
           lastKnown: ({ summary }: { summary: string }) => `Ultime informazioni: ${summary}`,
-          unavailable: "Dettagli dell’abbonamento non disponibili",
-          refreshFailed: "Impossibile aggiornare i dettagli dell’abbonamento. Vengono mostrate le ultime informazioni note.",
-          outdated: "I dettagli dell’abbonamento potrebbero non essere aggiornati.",
+          unavailable: "Dettagli dellâabbonamento non disponibili",
+          refreshFailed: "Impossibile aggiornare i dettagli dellâabbonamento. Vengono mostrate le ultime informazioni note.",
+          outdated: "I dettagli dellâabbonamento potrebbero non essere aggiornati.",
           none: "Nessun abbonamento",
       },
     fallbackName: "Servizio connesso",
@@ -2946,7 +2946,7 @@ export const it: TranslationStructure = {
       labelWithCount: ({ count }: { count: number }) => `Autenticazione: ${count}`,
       nativeLabel: "Auth CLI",
       connectedCountLabel: ({ count }: { count: number }) => `${count} connessi`,
-      pendingStartLabel: ({ pool, account }: { pool: string; account: string }) => `${pool} (avvio su ${account}…)`,
+      pendingStartLabel: ({ pool, account }: { pool: string; account: string }) => `${pool} (avvio su ${account}â¦)`,
     },
     authSwitch: {
       activeTurnDisabled:
@@ -2955,23 +2955,23 @@ export const it: TranslationStructure = {
         "Ti serve l'accesso in modifica per cambiare autenticazione.",
       switchFailed: "Impossibile cambiare l'autenticazione per questa sessione.",
             errors: {
-                groupGenerationConflict: 'Il Pool di account è cambiato prima del completamento del cambio. Aggiorna l’elenco degli account e riprova.',
-                providerStateSharingUnavailable: 'Non è stato possibile controllare le impostazioni di condivisione dello stato del provider su questa macchina. Aggiorna la connessione al daemon e riprova.',
-                profileDisconnected: 'L’account connesso selezionato deve essere autenticato di nuovo prima dell’uso.',
-                profileMissing: 'L’account connesso selezionato non è più disponibile. Aggiorna l’elenco degli account e scegline un altro.',
-                groupMissing: 'Il Pool di account selezionato non è più disponibile. Aggiorna l’elenco degli account e scegli un altro Pool.',
+                groupGenerationConflict: 'Il Pool di account Ã¨ cambiato prima del completamento del cambio. Aggiorna lâelenco degli account e riprova.',
+                providerStateSharingUnavailable: 'Non Ã¨ stato possibile controllare le impostazioni di condivisione dello stato del provider su questa macchina. Aggiorna la connessione al daemon e riprova.',
+                profileDisconnected: 'Lâaccount connesso selezionato deve essere autenticato di nuovo prima dellâuso.',
+                profileMissing: 'Lâaccount connesso selezionato non Ã¨ piÃ¹ disponibile. Aggiorna lâelenco degli account e scegline un altro.',
+                groupMissing: 'Il Pool di account selezionato non Ã¨ piÃ¹ disponibile. Aggiorna lâelenco degli account e scegli un altro Pool.',
                 metadataUpdateFailed: 'La sessione non ha potuto salvare la nuova selezione di autenticazione. Riprova dopo il completamento della sincronizzazione.',
-                restartDisallowedByExecutionPolicy: 'Questa modifica dell’autenticazione richiede un riavvio non consentito mentre la sessione è in esecuzione. Arresta la sessione prima di modificarne l’autenticazione.',
-                restartFailed: 'Non è stato possibile riavviare la sessione con la nuova selezione di autenticazione. Arresta la sessione e riprova.',
+                restartDisallowedByExecutionPolicy: 'Questa modifica dellâautenticazione richiede un riavvio non consentito mentre la sessione Ã¨ in esecuzione. Arresta la sessione prima di modificarne lâautenticazione.',
+                restartFailed: 'Non Ã¨ stato possibile riavviare la sessione con la nuova selezione di autenticazione. Arresta la sessione e riprova.',
                 hotApplyFailed: 'La sessione in esecuzione ha rifiutato la nuova selezione di autenticazione. Riavvia la sessione e riprova.',
                 agentMismatch: 'Questa selezione di autenticazione non corrisponde al backend della sessione.',
-                sessionNotFound: 'Questa sessione non è più disponibile sulla macchina selezionata.',
+                sessionNotFound: 'Questa sessione non Ã¨ piÃ¹ disponibile sulla macchina selezionata.',
                 unsupportedService: 'Questo backend non supporta il servizio connesso selezionato.',
-                accountSettingsRefreshFailed: 'Il daemon non ha potuto aggiornare le impostazioni dell’account prima di cambiare autenticazione. Riconnettiti e riprova.',
+                accountSettingsRefreshFailed: 'Il daemon non ha potuto aggiornare le impostazioni dellâaccount prima di cambiare autenticazione. Riconnettiti e riprova.',
             },
       confirmTitle: "Cambiare l'autenticazione della sessione?",
       confirmBody:
-        "La sessione verrà riavviata o aggiornerà le credenziali del servizio collegato prima del prossimo turno.",
+        "La sessione verrÃ  riavviata o aggiornerÃ  le credenziali del servizio collegato prima del prossimo turno.",
       confirmAction: "Cambia autenticazione",
       status: {
         liveApplied: "Autenticazione cambiata nella sessione in esecuzione",
@@ -2983,7 +2983,7 @@ export const it: TranslationStructure = {
       },
       partialApply: {
         title: 'Autenticazione cambiata parzialmente',
-        body: "Il nuovo account è stato salvato, ma l'applicazione a questa sessione attiva non è stata completata del tutto. Riprova o ripristina per mantenere questa sessione sull'account precedente.",
+        body: "Il nuovo account Ã¨ stato salvato, ma l'applicazione a questa sessione attiva non Ã¨ stata completata del tutto. Riprova o ripristina per mantenere questa sessione sull'account precedente.",
         retry: 'Riprova ad applicare a questa sessione',
         revert: "Ripristina l'account precedente",
       },
@@ -2991,87 +2991,87 @@ export const it: TranslationStructure = {
     diagnostics: {
       title: {
         provider_session_state_unavailable_for_resume: "Cambio non disponibile",
-        connected_service_materialization_identity_missing: "Identità del servizio connesso mancante",
+        connected_service_materialization_identity_missing: "IdentitÃ  del servizio connesso mancante",
         resume_reachability_inputs_missing: "Impossibile verificare la ripresa della sessione",
-        metadata_update_failed: "La selezione dell'autenticazione non è stata salvata",
+        metadata_update_failed: "La selezione dell'autenticazione non Ã¨ stata salvata",
         no_eligible_group_member: "Nessun account di fallback disponibile",
         recovery_retry_scheduled: "Recupero del provider pianificato",
         recovery_dead_lettered: "Il recupero del provider richiede attenzione",
-        runtime_auth_recovery_superseded: "Il recupero del provider è stato sostituito",
-        runtime_auth_generation_stale: "Il recupero del provider è obsoleto",
-        hot_apply_unavailable: "Il cambio account a caldo non è disponibile",
-        app_server_unavailable: "Il server app del provider non è disponibile",
+        runtime_auth_recovery_superseded: "Il recupero del provider Ã¨ stato sostituito",
+        runtime_auth_generation_stale: "Il recupero del provider Ã¨ obsoleto",
+        hot_apply_unavailable: "Il cambio account a caldo non Ã¨ disponibile",
+        app_server_unavailable: "Il server app del provider non Ã¨ disponibile",
         provider_account_adoption_mismatch: "Il provider non ha cambiato account",
-        provider_account_identity_unverified: "L’identità dell’account del provider non è verificata",
+        provider_account_identity_unverified: "LâidentitÃ  dellâaccount del provider non Ã¨ verificata",
         post_switch_verification_failed: "Impossibile verificare l'account del provider",
         quota_snapshot_stale: "I dati della quota sono obsoleti",
         quota_fetch_disabled: "I controlli quota sono disattivati",
         quota_fetch_backoff: "I controlli quota sono in backoff",
-        auth_surface_weakly_verified: "Riscrittura dell’autenticazione verificata",
+        auth_surface_weakly_verified: "Riscrittura dellâautenticazione verificata",
         connected_service_restart_requested: "Riavvio della sessione richiesto",
         connected_service_credential_reconnect_required: "L'account collegato deve essere riconnesso",
         claude_subscription_missing_claude_code_scope: "L'accesso a Claude Code richiede una nuova connessione",
-        claude_subscription_native_auth_materialization_failed: "Non è stato possibile preparare le credenziali di Claude Code",
-        claude_subscription_setup_token_not_supported_for_unified: "Il token di configurazione di Claude non può avviare la modalità Unified",
+        claude_subscription_native_auth_materialization_failed: "Non Ã¨ stato possibile preparare le credenziali di Claude Code",
+        claude_subscription_setup_token_not_supported_for_unified: "Il token di configurazione di Claude non puÃ² avviare la modalitÃ  Unified",
       },
       status: {
         providerSessionStateUnavailableForResume: "Impossibile trasferire lo stato della sessione",
-        providerAccountAdoptionMismatch: "Il provider è rimasto su un altro account",
+        providerAccountAdoptionMismatch: "Il provider Ã¨ rimasto su un altro account",
         postSwitchVerificationFailed: "Impossibile verificare l'account del provider",
         recoveryRetryScheduled: "Riprova del ripristino del provider pianificata",
         metadataUpdateFailed: "Impossibile salvare la selezione di autenticazione",
-        noEligibleGroupMember: "Nessun account di riserva è idoneo",
+        noEligibleGroupMember: "Nessun account di riserva Ã¨ idoneo",
         provider_session_state_unavailable_for_resume: "Impossibile trasferire lo stato della sessione",
-        connected_service_materialization_identity_missing: "Identità del servizio connesso mancante",
+        connected_service_materialization_identity_missing: "IdentitÃ  del servizio connesso mancante",
         resume_reachability_inputs_missing: "Impossibile verificare la ripresa della sessione",
         metadata_update_failed: "Impossibile salvare la selezione di autenticazione della sessione",
-        no_eligible_group_member: "Nessun account di fallback è idoneo",
+        no_eligible_group_member: "Nessun account di fallback Ã¨ idoneo",
         recovery_retry_scheduled: "Nuovo tentativo di recupero del provider pianificato",
         recovery_dead_lettered: "Il recupero del provider ha raggiunto il limite di tentativi",
-        runtime_auth_recovery_superseded: "Il recupero del provider è stato sostituito",
-        runtime_auth_generation_stale: "La generazione del recupero del provider è obsoleta",
+        runtime_auth_recovery_superseded: "Il recupero del provider Ã¨ stato sostituito",
+        runtime_auth_generation_stale: "La generazione del recupero del provider Ã¨ obsoleta",
         hot_apply_unavailable: "Cambio account a caldo non disponibile",
         app_server_unavailable: "Server app del provider non disponibile",
-        provider_account_adoption_mismatch: "Il provider è rimasto su un altro account",
-        provider_account_identity_unverified: "Identità dell’account del provider non verificata",
+        provider_account_adoption_mismatch: "Il provider Ã¨ rimasto su un altro account",
+        provider_account_identity_unverified: "IdentitÃ  dellâaccount del provider non verificata",
         post_switch_verification_failed: "Impossibile verificare l'account del provider",
         quota_snapshot_stale: "I dati della quota sono obsoleti",
         quota_fetch_disabled: "Controlli quota disattivati",
         quota_fetch_backoff: "Controlli quota temporaneamente in backoff",
-        auth_surface_weakly_verified: "Riscrittura dell’autenticazione verificata debolmente",
+        auth_surface_weakly_verified: "Riscrittura dellâautenticazione verificata debolmente",
         connected_service_restart_requested: "Riavvio della sessione richiesto",
         connected_service_credential_reconnect_required: "L'account collegato deve essere riconnesso",
         claude_subscription_missing_claude_code_scope: "Riconnetti l'abbonamento Claude per Claude Code",
-        claude_subscription_native_auth_materialization_failed: "Non è stato possibile preparare l'autenticazione nativa di Claude Code",
-        claude_subscription_setup_token_not_supported_for_unified: "Riconnetti Claude con OAuth per la modalità Unified",
+        claude_subscription_native_auth_materialization_failed: "Non Ã¨ stato possibile preparare l'autenticazione nativa di Claude Code",
+        claude_subscription_setup_token_not_supported_for_unified: "Riconnetti Claude con OAuth per la modalitÃ  Unified",
       },
       body: {
         default: "Controlla gli account connessi e riprova.",
         provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
             `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
-        connected_service_materialization_identity_missing: "A questa sessione manca l'identità del servizio connesso necessaria per riutilizzare lo stato materializzato del provider. Avvia una nuova sessione con l'account selezionato o continua con l'account attuale.",
+        connected_service_materialization_identity_missing: "A questa sessione manca l'identitÃ  del servizio connesso necessaria per riutilizzare lo stato materializzato del provider. Avvia una nuova sessione con l'account selezionato o continua con l'account attuale.",
         resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
             `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,
         metadata_update_failed: "La sessione non ha potuto salvare la nuova selezione di autenticazione. Riprova dopo il termine della sincronizzazione della sessione.",
-        no_eligible_group_member: "Nessun account in questo Pool è attualmente idoneo per il fallback. Controlla gli account connessi e riconnetti un profilo se necessario.",
+        no_eligible_group_member: "Nessun account in questo Pool Ã¨ attualmente idoneo per il fallback. Controlla gli account connessi e riconnetti un profilo se necessario.",
         recovery_retry_scheduled: "Happier ha pianificato un nuovo tentativo di recupero del provider. Puoi riprovare ora o controllare gli account connessi.",
         recovery_dead_lettered: "Happier ha esaurito i tentativi automatici di recupero del provider. Controlla gli account connessi o riconnetti il profilo selezionato.",
-        runtime_auth_recovery_superseded: "Questo tentativo di recupero del provider è stato sostituito da uno stato più recente del servizio connesso. Happier non continuerà a riprovare con l’account obsoleto.",
-        runtime_auth_generation_stale: "Questo tentativo di recupero del provider appartiene a una generazione precedente del servizio connesso. Attendi l’ultimo cambio o controlla gli account collegati.",
-        hot_apply_unavailable: "Questo provider non può cambiare autenticazione in modo sicuro nella sessione in corso. Happier attenderà un riavvio sicuro o il prossimo percorso di recupero idoneo.",
-        app_server_unavailable: "Il server app del provider non era disponibile per verificare o applicare il cambio di autenticazione. Riprova quando la sessione è pronta.",
-        provider_account_adoption_mismatch: "Il provider è rimasto su un altro account dopo il cambio. Controlla gli account connessi o riprova il cambio.",
-        provider_account_identity_unverified: "Happier non ha potuto dimostrare l’identità dell’account provider attivo. Eviterà la distribuzione sullo stesso account finché non sarà disponibile una prova più forte.",
+        runtime_auth_recovery_superseded: "Questo tentativo di recupero del provider Ã¨ stato sostituito da uno stato piÃ¹ recente del servizio connesso. Happier non continuerÃ  a riprovare con lâaccount obsoleto.",
+        runtime_auth_generation_stale: "Questo tentativo di recupero del provider appartiene a una generazione precedente del servizio connesso. Attendi lâultimo cambio o controlla gli account collegati.",
+        hot_apply_unavailable: "Questo provider non puÃ² cambiare autenticazione in modo sicuro nella sessione in corso. Happier attenderÃ  un riavvio sicuro o il prossimo percorso di recupero idoneo.",
+        app_server_unavailable: "Il server app del provider non era disponibile per verificare o applicare il cambio di autenticazione. Riprova quando la sessione Ã¨ pronta.",
+        provider_account_adoption_mismatch: "Il provider Ã¨ rimasto su un altro account dopo il cambio. Controlla gli account connessi o riprova il cambio.",
+        provider_account_identity_unverified: "Happier non ha potuto dimostrare lâidentitÃ  dellâaccount provider attivo. EviterÃ  la distribuzione sullo stesso account finchÃ© non sarÃ  disponibile una prova piÃ¹ forte.",
         post_switch_verification_failed: "Happier non ha potuto verificare che il provider abbia adottato l'account selezionato. Controlla gli account connessi o riprova il cambio.",
-        quota_snapshot_stale: "L’ultimo snapshot della quota è troppo vecchio per guidare un cambio proattivo. Happier continuerà a usare il recupero reattivo finché non saranno disponibili dati quota aggiornati.",
-        quota_fetch_disabled: "I controlli quota sono attualmente disattivati per questo provider. Happier continuerà a usare il recupero reattivo.",
-        quota_fetch_backoff: "I controlli quota sono temporaneamente in backoff dopo una risposta del provider o della rete. Happier riproverà ad aggiornare la quota più tardi.",
-        auth_surface_weakly_verified: "Happier ha verificato che i file di autenticazione selezionati sono stati riscritti, ma questo provider non espone l’identità esatta dell’account attivo.",
-        connected_service_restart_requested: "Happier ha richiesto un riavvio sicuro della sessione per applicare l’account collegato selezionato.",
+        quota_snapshot_stale: "Lâultimo snapshot della quota Ã¨ troppo vecchio per guidare un cambio proattivo. Happier continuerÃ  a usare il recupero reattivo finchÃ© non saranno disponibili dati quota aggiornati.",
+        quota_fetch_disabled: "I controlli quota sono attualmente disattivati per questo provider. Happier continuerÃ  a usare il recupero reattivo.",
+        quota_fetch_backoff: "I controlli quota sono temporaneamente in backoff dopo una risposta del provider o della rete. Happier riproverÃ  ad aggiornare la quota piÃ¹ tardi.",
+        auth_surface_weakly_verified: "Happier ha verificato che i file di autenticazione selezionati sono stati riscritti, ma questo provider non espone lâidentitÃ  esatta dellâaccount attivo.",
+        connected_service_restart_requested: "Happier ha richiesto un riavvio sicuro della sessione per applicare lâaccount collegato selezionato.",
         connected_service_credential_reconnect_required: "L'account collegato selezionato deve essere riconnesso prima che questa sessione possa riprendere. Riconnetti il profilo, poi riprova.",
-        claude_subscription_missing_claude_code_scope: "Questo profilo Claude è stato collegato prima che fossero concessi gli ambiti di Claude Code. Ricollegalo, poi riprova la sessione o il cambio di Pool.",
+        claude_subscription_missing_claude_code_scope: "Questo profilo Claude Ã¨ stato collegato prima che fossero concessi gli ambiti di Claude Code. Ricollegalo, poi riprova la sessione o il cambio di Pool.",
         claude_subscription_native_auth_materialization_failed: "Happier non ha potuto creare il file delle credenziali native di Claude Code per questo profilo. Ricollega il profilo o scegli un altro membro del Pool.",
-        claude_subscription_setup_token_not_supported_for_unified: "La modalità Claude Unified deve avviare la CLI di Claude con credenziali OAuth native. Ricollega questo profilo con OAuth invece di un token di configurazione.",
+        claude_subscription_setup_token_not_supported_for_unified: "La modalitÃ  Claude Unified deve avviare la CLI di Claude con credenziali OAuth native. Ricollega questo profilo con OAuth invece di un token di configurazione.",
       },
       actions: {
         viewLatestFork: "Visualizza l'ultimo fork",
@@ -3094,16 +3094,16 @@ export const it: TranslationStructure = {
       rowDetail: "Predefinito",
       warning: {
         connected_profile_unavailable:
-          "L'account connesso predefinito non è disponibile; viene usata l'autenticazione nativa.",
+          "L'account connesso predefinito non Ã¨ disponibile; viene usata l'autenticazione nativa.",
         connected_group_unavailable:
-          "Il Pool connesso predefinito non è disponibile; viene usata l'autenticazione nativa.",
+          "Il Pool connesso predefinito non Ã¨ disponibile; viene usata l'autenticazione nativa.",
         connected_group_disabled:
           "I Pool connessi sono disattivati qui; viene usata l'autenticazione nativa.",
         connected_service_unsupported:
           "Questo backend non supporta quel servizio connesso; viene usata l'autenticazione nativa.",
       },
       poolSuggestion: {
-        body: ({ pool }: { pool: string }) => `Usa il pool ${pool} così le sessioni ruotano oltre i limiti di frequenza.`,
+        body: ({ pool }: { pool: string }) => `Usa il pool ${pool} cosÃ¬ le sessioni ruotano oltre i limiti di frequenza.`,
         accept: "Usa pool",
         dismiss: "Ignora",
       },
@@ -3119,11 +3119,11 @@ export const it: TranslationStructure = {
     },
     providerStateSharing: {
       title: "Condivisione stato provider",
-      footer: "L'autenticazione dei servizi connessi resta sempre isolata. Lo stato delle sessioni è condiviso tra i tuoi account connessi per impostazione predefinita, così i provider supportati possono riprendere le stesse sessioni; disattivalo per tenere le sessioni separate.",
+      footer: "L'autenticazione dei servizi connessi resta sempre isolata. Lo stato delle sessioni Ã¨ condiviso tra i tuoi account connessi per impostazione predefinita, cosÃ¬ i provider supportati possono riprendere le stesse sessioni; disattivalo per tenere le sessioni separate.",
       configTitle: "Condividi configurazione provider",
       agentConfigTitle: ({ agent }: { agent: string }) => `Condivisione configurazione ${agent}`,
       configLinkedTitle: "Collega configurazione attiva",
-      configLinkedSubtitle: "Usa collegamenti dove supportati così le sessioni connesse leggono la configurazione provider attuale.",
+      configLinkedSubtitle: "Usa collegamenti dove supportati cosÃ¬ le sessioni connesse leggono la configurazione provider attuale.",
       configCopiedTitle: "Copia snapshot configurazione",
       configCopiedSubtitle: "Copia la configurazione provider ogni volta che l'autenticazione viene materializzata.",
       configIsolatedTitle: "Mantieni configurazione isolata",
@@ -3134,34 +3134,34 @@ export const it: TranslationStructure = {
       stateDisabledSubtitle: "Mantieni separati sessioni e stato locale del provider salvo flussi specifici.",
       sharedStatePrivacyTitle: "Condividi stato provider",
       sharedStatePrivacyBody: ({ agent }: { agent: string }) =>
-        `${agent} può leggere file di sessione locali del provider dalle home dei servizi connessi. Abilitalo solo per account che vuoi collegare.`,
+        `${agent} puÃ² leggere file di sessione locali del provider dalle home dei servizi connessi. Abilitalo solo per account che vuoi collegare.`,
       sharedStateActiveNoteTitle: "Le sessioni sono condivise tra gli account connessi",
       sharedStateActiveNoteBody: "I provider supportati possono leggere i tuoi file di sessione locali del provider su tutti gli account che connetti. Disattiva \"Condividi sessioni e stato provider\" per tenere separate le sessioni di ogni account.",
       unavailable: {
-        notImplemented: "La condivisione non è ancora disponibile per questo provider.",
-        dynamicDiagnosticsRequired: "La condivisione richiede una verifica di disponibilità a runtime prima di essere abilitata.",
+        notImplemented: "La condivisione non Ã¨ ancora disponibile per questo provider.",
+        dynamicDiagnosticsRequired: "La condivisione richiede una verifica di disponibilitÃ  a runtime prima di essere abilitata.",
       },
     },
     quota: {
-      refreshing: "Aggiornamento dell’utilizzo…",
-      loading: "Caricamento…",
+      refreshing: "Aggiornamento dellâutilizzoâ¦",
+      loading: "Caricamentoâ¦",
       error: ({ message }: { message: string }) => `Errore: ${message}`,
       lastUpdated: ({ time }: { time: string }) =>
         `Ultimo aggiornamento: ${time}`,
       lastUpdatedStale: ({ time }: { time: string }) =>
-        `Ultimo aggiornamento: ${time} • obsoleto`,
+        `Ultimo aggiornamento: ${time} â¢ obsoleto`,
       noData: "Nessun dato quota ancora",
       planLabel: ({ plan }: { plan: string }) => `Piano: ${plan}`,
       recoveryCreditTitle: ({ count }: { count: number }) => count === 1 ? "1 reset available" : `${count} resets available`,
-      recoveryCreditSubtitle: "Applica un reset dell’utilizzo per recuperare quota ora.",
+      recoveryCreditSubtitle: "Applica un reset dellâutilizzo per recuperare quota ora.",
       recoveryCreditExpires: ({ time }: { time: string }) => `Expires: ${time}`,
-      recoveryCreditApplying: "Applicazione del reset…",
-      recoveryCreditMachineUnavailable: "Nessuna macchina attiva è disponibile per applicare questo reset.",
+      recoveryCreditApplying: "Applicazione del resetâ¦",
+      recoveryCreditMachineUnavailable: "Nessuna macchina attiva Ã¨ disponibile per applicare questo reset.",
       recoveryCreditNothingToReset: "Al momento nessuna finestra di utilizzo esaurita richiede un ripristino.",
       recoveryCreditBadge: ({ count }: { count: number }) => count === 1 ? "1 reset" : `${count} resets`,
       remaining: ({ percent }: { percent: string }) => `${percent} rimanente`,
       remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) =>
-        `${percent} rimanente · si reimposta tra ${reset}`,
+        `${percent} rimanente Â· si reimposta tra ${reset}`,
       usageCount: ({ used, limit }: { used: number; limit: number }) =>
         `${used}/${limit} usato`,
       duration: {
@@ -3184,13 +3184,13 @@ export const it: TranslationStructure = {
         title: "Crediti",
         balance: ({ balance }: { balance: string }) => `${balance} crediti`,
         spent: "Esauriti",
-        includedUsed: "Limiti inclusi esauriti · crediti disponibili",
+        includedUsed: "Limiti inclusi esauriti Â· crediti disponibili",
       },
       usedDetail: ({ used, limit }: { used: string; limit: string }) => `${used}/${limit} usati`,
-      capacity: ({ percent }: { percent: number }) => `${percent}% di capacità`,
+      capacity: ({ percent }: { percent: number }) => `${percent}% di capacitÃ `,
       memberEnabledLabel: "Abilitato nel Pool",
       poolsLabel: "Pool",
-      planEmailSubtitle: ({ plan, email }: { plan: string; email: string }) => `${plan} · ${email}`,
+      planEmailSubtitle: ({ plan, email }: { plan: string; email: string }) => `${plan} Â· ${email}`,
       poolsCount: ({ count }: { count: number }) => count === 1 ? "1 Pool" : `${count} Pool`,
       defaultStarA11y: "Account predefinito",
       setActiveA11y: "Imposta come account attivo",
@@ -3210,14 +3210,14 @@ export const it: TranslationStructure = {
           provider_unavailable: "Provider non disponibile",
           not_started: "Non ancora iniziato",
           expired: "Scaduto",
-          consumed: "Già usato",
+          consumed: "GiÃ  usato",
           unknown: "Al momento non disponibile",
         },
-        rowLabel: ({ date, countdown }: { date: string; countdown: string }) => `Scade ${date} · ${countdown}`,
+        rowLabel: ({ date, countdown }: { date: string; countdown: string }) => `Scade ${date} Â· ${countdown}`,
         now: "ora",
         inDays: ({ days }: { days: number }) => `tra ${days}g`,
         confirmTitle: "Usare questo ripristino?",
-        confirmMessage: "Applica un ripristino dell'utilizzo per recuperare subito la quota. Non può essere annullato.",
+        confirmMessage: "Applica un ripristino dell'utilizzo per recuperare subito la quota. Non puÃ² essere annullato.",
         confirmCta: "Usa ripristino",
       },
     },
@@ -3230,14 +3230,14 @@ export const it: TranslationStructure = {
       invalidConfig: "Configurazione del servizio connesso non valida.",
       connectWebGroupTitle: "Connetti (web)",
       connectWebDescription:
-        "Apri l’URL di autorizzazione, completa OAuth nel browser e poi copia/incolla l’URL finale reindirizzato di nuovo in Happier.",
+        "Apri lâURL di autorizzazione, completa OAuth nel browser e poi copia/incolla lâURL finale reindirizzato di nuovo in Happier.",
       openAuthorizationUrl: "Apri URL di autorizzazione",
       opensInNewTab: "Si apre in una nuova scheda",
-      preparing: "Preparazione…",
+      preparing: "Preparazioneâ¦",
       pasteRedirectUrl: "Incolla URL di reindirizzamento",
       pasteRedirectUrlPlaceholder: "Incolla URL di reindirizzamento",
       pasteRedirectUrlPromptBody:
-        "Dopo aver completato OAuth, copia l’URL finale reindirizzato dalla barra degli indirizzi del browser e incollalo qui.",
+        "Dopo aver completato OAuth, copia lâURL finale reindirizzato dalla barra degli indirizzi del browser e incollalo qui.",
       providerOverrides: {
         antigravity: {
           connectWebDescription: "Passaggio successivo: accedi con Google. Antigravity mostra un codice di autorizzazione da copiare.",
@@ -3257,51 +3257,51 @@ export const it: TranslationStructure = {
           },
         },
       },
-      tryDeviceInstead: "Prova l’autenticazione del dispositivo",
+      tryDeviceInstead: "Prova lâautenticazione del dispositivo",
       tryEmbeddedInstead: "Prova il browser integrato",
-      working: "Elaborazione…",
+      working: "Elaborazioneâ¦",
       alerts: {
         connectedTitle: "Connesso",
         connectedBody: ({ serviceId, profileId }: { serviceId: string; profileId: string }) =>
-          `${serviceId} (${profileId}) è connesso.`,
-        failedToOpenUrl: "Impossibile aprire l’URL",
+          `${serviceId} (${profileId}) Ã¨ connesso.`,
+        failedToOpenUrl: "Impossibile aprire lâURL",
         failedToConnect: "Connessione non riuscita",
       },
       errors: {
-        missingState: "Stato OAuth mancante nell’URL di reindirizzamento.",
+        missingState: "Stato OAuth mancante nellâURL di reindirizzamento.",
         stateMismatch: "Questa risposta di autorizzazione non corrisponde al tentativo corrente. Avvia una nuova autorizzazione.",
         rejected: ({ reason }: { reason: string }) => `Il provider ha rifiutato l'autorizzazione: ${reason}`,
         rejectedGeneric: "Il provider ha rifiutato l'autorizzazione.",
-        exchangeOutcomeUnknown: "Non è stato possibile confermare il completamento dell’accesso. Controlla gli account connessi e, se necessario, accedi di nuovo con un nuovo codice.",
-        responseKept: "La richiesta non è stata inviata. Controlla la connessione, quindi premi Continua per usare la risposta che hai già incollato.",
+        exchangeOutcomeUnknown: "Non Ã¨ stato possibile confermare il completamento dellâaccesso. Controlla gli account connessi e, se necessario, accedi di nuovo con un nuovo codice.",
+        responseKept: "La richiesta non Ã¨ stata inviata. Controlla la connessione, quindi premi Continua per usare la risposta che hai giÃ  incollato.",
       },
     },
     oauthEmbedded: {
-      title: "Connetti (browser nell’app)",
+      title: "Connetti (browser nellâapp)",
       description:
-        "Avvia l’accesso in un browser incorporato. Se non funziona, usa il metodo di incollare la redirezione.",
+        "Avvia lâaccesso in un browser incorporato. Se non funziona, usa il metodo di incollare la redirezione.",
       startButton: "Avvia accesso",
     },
     deviceAuth: {
       invalidConfig: "Configurazione del servizio connesso non valida.",
       title: "Connetti (dispositivo)",
       description:
-        "Apri la pagina di verifica, inserisci il codice e mantieni questa schermata aperta finché la connessione non è completata.",
+        "Apri la pagina di verifica, inserisci il codice e mantieni questa schermata aperta finchÃ© la connessione non Ã¨ completata.",
       openVerificationUrl: "Apri pagina di verifica",
       userCode: "Codice utente",
       securityHint:
         "Suggerimento: tocca Copia per copiare il codice. Inseriscilo solo su auth.openai.com. Non condividerlo con nessuno.",
       deviceAuthDisabledHint:
-        "Se la pagina di verifica indica che l'autorizzazione tramite codice dispositivo è disabilitata, abilita “Enable device code authorization for Codex” nelle impostazioni di ChatGPT e riprova.",
-      preparing: "Preparazione…",
-      waiting: "In attesa di approvazione…",
-      polling: "Verifica dell'approvazione…",
+        "Se la pagina di verifica indica che l'autorizzazione tramite codice dispositivo Ã¨ disabilitata, abilita âEnable device code authorization for Codexâ nelle impostazioni di ChatGPT e riprova.",
+      preparing: "Preparazioneâ¦",
+      waiting: "In attesa di approvazioneâ¦",
+      polling: "Verifica dell'approvazioneâ¦",
       usePasteInstead: "Usa invece l'URL di reindirizzamento incollato",
       useBrowserInstead: "Usa invece il browser in-app",
       alerts: {
         connectedTitle: "Connesso",
         connectedBody: ({ serviceId, profileId }: { serviceId: string; profileId: string }) =>
-          `${serviceId} (${profileId}) è connesso.`,
+          `${serviceId} (${profileId}) Ã¨ connesso.`,
         failedToConnect: "Connessione non riuscita",
         failedToStart: "Impossibile avviare l'autenticazione del dispositivo",
       },
@@ -3325,7 +3325,7 @@ export const it: TranslationStructure = {
       setDefaultProfileSubtitleDefault: ({ profileId }: { profileId: string }) =>
         `Predefinito: ${profileId}`,
       setDefaultProfileSubtitleChoose:
-        "Scegli quale profilo è selezionato per impostazione predefinita",
+        "Scegli quale profilo Ã¨ selezionato per impostazione predefinita",
       setProfileLabelTitle: "Imposta etichetta profilo",
       setProfileLabelSubtitle:
         "Etichetta facoltativa mostrata nei selettori di autenticazione",
@@ -3345,24 +3345,24 @@ export const it: TranslationStructure = {
       connectAccessTokenTitle: "Connetti con token di accesso",
       connectAccessTokenSubtitle: "Incolla un token di accesso personale di GitHub",
       openGithubTokenTemplateTitle: "Crea token GitHub",
-      openGithubTokenTemplateSubtitle: "Apri GitHub con i permessi necessari a Happier già compilati",
+      openGithubTokenTemplateSubtitle: "Apri GitHub con i permessi necessari a Happier giÃ  compilati",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
         `Disconnettere ${service} (${profileId})?`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
         `Disconnettere ${service} (${profileId}) e rimuoverlo da ${groups}?`,
       prompts: {
         profileIdTitle: "ID profilo",
-        profileIdBody: "Usa un’etichetta breve come work, personal, alt.",
+        profileIdBody: "Usa unâetichetta breve come work, personal, alt.",
         profileIdPlaceholder: "lavoro",
         apiKeyTitle: "Chiave API",
         apiKeyBody: "Incolla la tua chiave API di Anthropic.",
-        apiKeyPlaceholder: "es. sk-ant-…",
+        apiKeyPlaceholder: "es. sk-ant-â¦",
         setupTokenTitle: "Token di configurazione",
         setupTokenBody: "Incolla il tuo setup-token di Claude (da claude setup-token).",
-        setupTokenPlaceholder: "es. sk-ant-oat01-…",
+        setupTokenPlaceholder: "es. sk-ant-oat01-â¦",
         accessTokenTitle: "Token di accesso",
-        accessTokenBody: "Incolla il tuo token di accesso personale di GitHub. Usa un token fine-grained con Contenuti, Pull request e Amministrazione in lettura e scrittura, così i flussi di PR e pubblicazione repository possono funzionare.",
-        accessTokenPlaceholder: "github_pat_…",
+        accessTokenBody: "Incolla il tuo token di accesso personale di GitHub. Usa un token fine-grained con Contenuti, Pull request e Amministrazione in lettura e scrittura, cosÃ¬ i flussi di PR e pubblicazione repository possono funzionare.",
+        accessTokenPlaceholder: "github_pat_â¦",
         profileLabelTitle: "Etichetta profilo",
         profileLabelBody: "Facoltativo. Mostrato nei selettori di autenticazione.",
         profileLabelPlaceholder: "Account lavoro",
@@ -3377,28 +3377,28 @@ export const it: TranslationStructure = {
         failedToOpenTokenSetupUrl: "Impossibile aprire le impostazioni del token GitHub.",
       },
       errors: {
-        credentialReferencedByGroup: "Questo account è ancora usato da un Pool di account. Rimuovilo dal Pool e riprova.",
-        credentialNotFound: "Questo account connesso è già stato rimosso.",
+        credentialReferencedByGroup: "Questo account Ã¨ ancora usato da un Pool di account. Rimuovilo dal Pool e riprova.",
+        credentialNotFound: "Questo account connesso Ã¨ giÃ  stato rimosso.",
         serviceUnsupportedServer: 'Questo relay non supporta questo servizio connesso. Aggiorna il relay per collegarlo.',
-        credentialRequestFailed: "La richiesta dell'account connesso non è riuscita. Aggiorna i servizi connessi e riprova.",
-        groupRequestFailed: "La richiesta del Pool di account non è riuscita. Aggiorna i servizi connessi e riprova.",
-        generationConflict: "Questo Pool di account è cambiato prima del completamento dell'azione. Aggiorna i servizi connessi e riprova.",
-        groupNotFound: "Questo Pool di account non esiste più. Aggiorna i servizi connessi e riprova.",
-        memberNotFound: "Questo account non fa più parte del Pool. Aggiorna i servizi connessi e riprova.",
-        profileNotFound: "Questo account connesso non esiste più. Aggiorna i servizi connessi e riprova.",
-        fallbackDisabled: "Il cambio manuale di Pool è disattivato da questo server.",
-        requestFailed: "La richiesta del servizio connesso non è riuscita. Aggiorna i servizi connessi e riprova.",
+        credentialRequestFailed: "La richiesta dell'account connesso non Ã¨ riuscita. Aggiorna i servizi connessi e riprova.",
+        groupRequestFailed: "La richiesta del Pool di account non Ã¨ riuscita. Aggiorna i servizi connessi e riprova.",
+        generationConflict: "Questo Pool di account Ã¨ cambiato prima del completamento dell'azione. Aggiorna i servizi connessi e riprova.",
+        groupNotFound: "Questo Pool di account non esiste piÃ¹. Aggiorna i servizi connessi e riprova.",
+        memberNotFound: "Questo account non fa piÃ¹ parte del Pool. Aggiorna i servizi connessi e riprova.",
+        profileNotFound: "Questo account connesso non esiste piÃ¹. Aggiorna i servizi connessi e riprova.",
+        fallbackDisabled: "Il cambio manuale di Pool Ã¨ disattivato da questo server.",
+        requestFailed: "La richiesta del servizio connesso non Ã¨ riuscita. Aggiorna i servizi connessi e riprova.",
         runtimeCooldown: ({ reset }: { reset: string }) =>
-          `Questo account è in cooldown fino a ${reset}.`,
-        runtimeCooldownWithoutReset: "Questo account è temporaneamente in cooldown.",
+          `Questo account Ã¨ in cooldown fino a ${reset}.`,
+        runtimeCooldownWithoutReset: "Questo account Ã¨ temporaneamente in cooldown.",
         runtimeCooldownOverrideTitle: "Passare a un account in cooldown?",
         runtimeCooldownOverrideBody: ({ reset }: { reset: string }) =>
-          `Questo account è in cooldown fino a ${reset}. Passare comunque a questo account?`,
-        runtimeCooldownOverrideBodyWithoutReset: "Questo account è temporaneamente in cooldown. Passare comunque a questo account?",
+          `Questo account Ã¨ in cooldown fino a ${reset}. Passare comunque a questo account?`,
+        runtimeCooldownOverrideBodyWithoutReset: "Questo account Ã¨ temporaneamente in cooldown. Passare comunque a questo account?",
         runtimeCooldownOverrideConfirm: "Passa comunque",
         disconnectGroupCleanupRetryTitle: "Rimuovere dai Pool?",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service} (${profileId}) è ancora usato da un Pool di account. Rimuoverlo dai Pool e disconnetterlo?`,
+          `${service} (${profileId}) Ã¨ ancora usato da un Pool di account. Rimuoverlo dai Pool e disconnetterlo?`,
         disconnectGroupCleanupRetryConfirm: "Rimuovi e disconnetti",
       },
       profiles: {
@@ -3407,7 +3407,7 @@ export const it: TranslationStructure = {
         defaultBadge: "Predefinito",
         needsReauth: "Richiede ri-autenticazione",
         refreshing: "Aggiornamento",
-        refreshFailedRetryable: "Aggiornamento non riuscito; verrà riprovato",
+        refreshFailedRetryable: "Aggiornamento non riuscito; verrÃ  riprovato",
       },
       groups: {
         title: "Pool",
@@ -3417,12 +3417,13 @@ export const it: TranslationStructure = {
         enabledMembers: ({ enabled, total }: { enabled: number; total: number }) => `${enabled}/${total} abilitati`,
         autoFallbackEnabled: "Fallback automatico attivo",
         autoFallbackDisabled: "Fallback automatico disattivato",
-        strategyPriority: "Ordine di priorità",
+        strategyPriority: "Ordine di prioritÃ ",
         strategyLeastLimited: "Meno limitato per primo",
         strategyExpiryFirst: "Prima la quota in scadenza",
         strategyPerSessionSoftmax: "Per sessione (casuale ponderato)",
+        strategyPerSessionUniform: "Per sessione (casuale)",
         strategyManual: "Cambio manuale",
-        priority: ({ priority }: { priority: string }) => `Priorità ${priority}`,
+        priority: ({ priority }: { priority: string }) => `PrioritÃ  ${priority}`,
         statusReady: "Pronto",
         statusExhausted: "Esaurito",
         statusNeedsMembers: "Servono membri abilitati",
@@ -3430,17 +3431,17 @@ export const it: TranslationStructure = {
         memberActive: "Membro attivo",
         memberEnabled: "Abilitato",
         memberDisabled: "Disabilitato",
-        memberPriority: ({ priority }: { priority: number }) => `Priorità ${priority}`,
+        memberPriority: ({ priority }: { priority: number }) => `PrioritÃ  ${priority}`,
         memberExhaustedUntil: ({ time }: { time: string }) => `Esaurito fino a ${time}`,
         memberQuotaExhaustedUntil: ({ time }: { time: string }) => `Uso limitato fino a ${time}`,
         memberRateLimitedUntil: ({ time }: { time: string }) => `Frequenza limitata fino a ${time}`,
-        memberCapacityLimitedUntil: ({ time }: { time: string }) => `Capacità limitata fino a ${time}`,
+        memberCapacityLimitedUntil: ({ time }: { time: string }) => `CapacitÃ  limitata fino a ${time}`,
         memberAuthInvalidUntil: ({ time }: { time: string }) => `Autenticazione non valida fino a ${time}`,
         memberPlanUnavailableUntil: ({ time }: { time: string }) => `Piano non disponibile fino a ${time}`,
         memberValidationBlockedUntil: ({ time }: { time: string }) => `Convalida bloccata fino a ${time}`,
         memberLastFailure: ({ reason }: { reason: string }) => `Ultimo problema: ${reason}`,
         memberAutoDisabledModelNotEntitled: "Disattivato automaticamente: modello selezionato non disponibile",
-        warningNoEnabledMembers: "Nessun membro abilitato è disponibile per il fallback.",
+        warningNoEnabledMembers: "Nessun membro abilitato Ã¨ disponibile per il fallback.",
         warningNoFallbackMember: "Aggiungi o abilita un altro membro prima che il fallback automatico possa cambiare account.",
       },
       groupActions: {
@@ -3461,23 +3462,23 @@ export const it: TranslationStructure = {
         deleteConfirmBody: ({ group }: { group: string }) => `Eliminare "${group}"? Le sessioni che usano questo Pool richiederanno un'altra selezione account.`,
         enableFallback: "Abilita fallback automatico",
         disableFallback: "Disabilita fallback automatico",
-        accountFallbackDisabled: "Il fallback automatico è disabilitato da questo server.",
-        runtimeFallbackUnsupported: "Questo servizio non può essere usato come account di fallback in runtime.",
+        accountFallbackDisabled: "Il fallback automatico Ã¨ disabilitato da questo server.",
+        runtimeFallbackUnsupported: "Questo servizio non puÃ² essere usato come account di fallback in runtime.",
         useManualStrategy: "Usa cambio manuale",
-        usePriorityStrategy: "Usa ordine di priorità",
+        usePriorityStrategy: "Usa ordine di prioritÃ ",
         addMember: "Aggiungi membro",
         addMemberSubtitle: "Aggiungi un profilo connesso esistente a questo Pool.",
-        noProfilesAvailable: "Tutti i profili connessi sono già membri.",
+        noProfilesAvailable: "Tutti i profili connessi sono giÃ  membri.",
         memberProfileTitle: "Profilo membro",
         memberProfileBody: "Inserisci l'ID profilo da aggiungere a questo Pool.",
         makeActive: "Rendi attivo",
         activeMember: "Membro attivo",
         enableMember: "Abilita membro",
         disableMember: "Disabilita membro",
-        editPriority: "Modifica priorità",
-        priorityTitle: "Priorità membro",
-        priorityBody: "I numeri più bassi vengono provati per primi.",
-        invalidPriorityTitle: "Priorità non valida",
+        editPriority: "Modifica prioritÃ ",
+        priorityTitle: "PrioritÃ  membro",
+        priorityBody: "I numeri piÃ¹ bassi vengono provati per primi.",
+        invalidPriorityTitle: "PrioritÃ  non valida",
         invalidPriorityBody: "Inserisci un numero intero.",
         removeMember: "Rimuovi membro",
         removeMemberConfirmTitle: "Rimuovi membro",
@@ -3501,47 +3502,49 @@ export const it: TranslationStructure = {
         claudeCodeAutoContinueAtUsageLimitTitle: "Lascia che Claude attenda ai limiti di utilizzo",
         claudeCodeAutoContinueAtUsageLimitSubtitle: "Nelle nuove sessioni, Claude attende e riprende automaticamente quando il limite si reimposta. Disattiva per affidare il recupero a Happier.",
         autoQuotaResetTitle: "Usa automaticamente i reset della quota",
-        autoQuotaResetSubtitle: "Consuma un reset disponibile solo quando nessun account del pool è pronto e la quota esaurita può essere ripristinata. Disattivato per impostazione predefinita.",
+        autoQuotaResetSubtitle: "Consuma un reset disponibile solo quando nessun account del pool Ã¨ pronto e la quota esaurita puÃ² essere ripristinata. Disattivato per impostazione predefinita.",
         autoDisablePlanInvalidTitle: "Disattiva gli account che non possono usare il modello selezionato",
-        autoDisablePlanInvalidSubtitle: "Disattiva automaticamente un account del pool quando il suo piano non può usare il modello selezionato. Puoi riattivarlo manualmente. Disattivato per impostazione predefinita.",
+        autoDisablePlanInvalidSubtitle: "Disattiva automaticamente un account del pool quando il suo piano non puÃ² usare il modello selezionato. Puoi riattivarlo manualmente. Disattivato per impostazione predefinita.",
         autoSwitchEnabledSubtitle: "Passa a un altro membro quando l'account attivo richiede recupero.",
-        autoSwitchDisabledSubtitle: "Continua a usare il membro attivo finché non lo cambi manualmente.",
+        autoSwitchDisabledSubtitle: "Continua a usare il membro attivo finchÃ© non lo cambi manualmente.",
         strategyTitle: "Strategia di selezione",
-        strategyPriorityTitle: "Ordine di priorità",
-        strategyPrioritySubtitle: "Prova prima i numeri di priorità più bassi.",
+        strategyPriorityTitle: "Ordine di prioritÃ ",
+        strategyPrioritySubtitle: "Prova prima i numeri di prioritÃ  piÃ¹ bassi.",
         strategyLeastLimitedTitle: "Meno limitato prima",
-        strategyLeastLimitedSubtitle: "Preferisci il membro con più quota utilizzabile.",
+        strategyLeastLimitedSubtitle: "Preferisci il membro con piÃ¹ quota utilizzabile.",
         strategyExpiryFirstSubtitle: "Preferisci la quota utilizzabile che si ripristina o scade prima, mantenendo un margine sufficiente.",
         strategyPerSessionSoftmaxTitle: "Per sessione (casuale ponderato)",
-        strategyPerSessionSoftmaxSubtitle: "Ogni nuova sessione estrae a caso il proprio account, favorendo gli account con più quota rimanente.",
-        softmaxTemperatureTitle: "Temperatura (τ)",
-        softmaxTemperatureSubtitle: ({ value }: { value: string }) => `τ = ${value}. Più alta distribuisce le sessioni in modo più uniforme; più bassa favorisce l'account con più quota rimanente.`,
-        softmaxTemperaturePromptBody: "Inserisci una temperatura da 0,25 a 10. Il valore predefinito è 1,5; da 1 a 3 funziona bene.",
-        softmaxOffsetTitle: "Scostamento (δ)",
-        softmaxOffsetSubtitle: ({ value }: { value: string }) => `δ = ${value} punti percentuali. Impedisce a un account nuovo di prendere ogni sessione.`,
-        softmaxOffsetPromptBody: "Inserisci uno scostamento in punti percentuali da 0,1 a 100. Il valore predefinito è 10; da 5 a 20 funziona bene.",
+        strategyPerSessionSoftmaxSubtitle: "Ogni nuova sessione estrae a caso il proprio account, favorendo gli account con piÃ¹ quota rimanente.",
+        strategyPerSessionUniformTitle: "Per sessione (casuale)",
+        strategyPerSessionUniformSubtitle: "Ogni nuova sessione estrae a caso il proprio account, in modo uniforme tra gli account disponibili, indipendentemente dalla quota.",
+        softmaxTemperatureTitle: "Temperatura (Ï)",
+        softmaxTemperatureSubtitle: ({ value }: { value: string }) => `Ï = ${value}. PiÃ¹ alta distribuisce le sessioni in modo piÃ¹ uniforme; piÃ¹ bassa favorisce l'account con piÃ¹ quota rimanente.`,
+        softmaxTemperaturePromptBody: "Inserisci una temperatura da 0,25 a 10. Il valore predefinito Ã¨ 1,5; da 1 a 3 funziona bene.",
+        softmaxOffsetTitle: "Scostamento (Î´)",
+        softmaxOffsetSubtitle: ({ value }: { value: string }) => `Î´ = ${value} punti percentuali. Impedisce a un account nuovo di prendere ogni sessione.`,
+        softmaxOffsetPromptBody: "Inserisci uno scostamento in punti percentuali da 0,1 a 100. Il valore predefinito Ã¨ 10; da 5 a 20 funziona bene.",
         invalidSoftmaxValueTitle: "Valore non valido",
         invalidSoftmaxTemperatureBody: "Inserisci un numero da 0,25 a 10.",
         invalidSoftmaxOffsetBody: "Inserisci un numero da 0,1 a 100.",
         softmaxFormulaTitle: "Come vengono ponderati gli account",
-        softmaxFormulaBody: "w = (s′ / (100 − s′ + δ))^(1/τ), dove s′ = % rimanente / (1 + prenotazioni).",
+        softmaxFormulaBody: "w = (sâ² / (100 â sâ² + Î´))^(1/Ï), dove sâ² = % rimanente / (1 + prenotazioni).",
         strategyManualTitle: "Cambio manuale",
-        strategyManualSubtitle: "Usa solo il membro attivo finché non viene cambiato manualmente.",
+        strategyManualSubtitle: "Usa solo il membro attivo finchÃ© non viene cambiato manualmente.",
         softSwitchThresholdTitle: "Soglia di cambio leggero",
-        softSwitchThresholdSubtitle: ({ percent }: { percent: string }) => `Cambia sotto il ${percent}% rimanente quando questo Pool ha un altro membro con quota utilizzabile più recente.`,
+        softSwitchThresholdSubtitle: ({ percent }: { percent: string }) => `Cambia sotto il ${percent}% rimanente quando questo Pool ha un altro membro con quota utilizzabile piÃ¹ recente.`,
         softSwitchThresholdPromptTitle: "Soglia di cambio leggero",
-        softSwitchThresholdPromptBody: "Inserisci la percentuale rimanente alla quale Happier dovrebbe preferire un membro più sicuro in questo Pool multi-account. Usa 0 per disattivare il cambio preventivo.",
+        softSwitchThresholdPromptBody: "Inserisci la percentuale rimanente alla quale Happier dovrebbe preferire un membro piÃ¹ sicuro in questo Pool multi-account. Usa 0 per disattivare il cambio preventivo.",
         invalidSoftSwitchThresholdTitle: "Soglia non valida",
         invalidSoftSwitchThresholdBody: "Inserisci un numero da 0 a 100.",
         staleProbeTitle: "Controlla quota obsoleta dopo",
-        staleProbeSubtitle: ({ minutes }: { minutes: string }) => `Ricontrolla quando i dati quota hanno più di ${minutes} min.`,
+        staleProbeSubtitle: ({ minutes }: { minutes: string }) => `Ricontrolla quando i dati quota hanno piÃ¹ di ${minutes} min.`,
         staleProbePromptTitle: "Controlla quota obsoleta dopo",
         staleProbePromptBody: "Inserisci per quanti minuti i dati quota possono essere riutilizzati prima che Happier ricontrolli.",
         invalidStaleProbeTitle: "Intervallo di controllo non valido",
         invalidStaleProbeBody: "Inserisci almeno 1 minuto.",
         switchBudgetTitle: "Limiti di cambio automatico",
         switchBudgetSubtitle: ({ perTurn, perHour }: { perTurn: string; perHour: string }) => `Fino a ${perTurn} cambi automatici per turno e ${perHour} per ora di sessione.`,
-        recoveryModeTitle: "Modalità di recupero",
+        recoveryModeTitle: "ModalitÃ  di recupero",
         recoveryModeOffSubtitle: "Non recuperare automaticamente questo Pool.",
         recoveryModeWaitUntilResetSubtitle: "Attendi il ripristino del limite, poi riprendi.",
         recoveryModeSwitchThenResumeSubtitle: "Passa a un altro membro, poi riprendi.",
@@ -3557,7 +3560,7 @@ export const it: TranslationStructure = {
       title: "Pool",
       autoBadge: "Automatico",
       manualBadge: "Manuale",
-      capacity: ({ percent }: { percent: number }) => `${percent}% di capacità`,
+      capacity: ({ percent }: { percent: number }) => `${percent}% di capacitÃ `,
       avatarOverflowA11y: ({ count }: { count: number }) => `${count} altri membri`,
       memberWarningsA11y: ({ count }: { count: number }) => `${count} membri richiedono attenzione`,
       create: {
@@ -3572,17 +3575,17 @@ export const it: TranslationStructure = {
         title: "Impossibile caricare i Pool",
         subtitle: "Impossibile caricare i Pool di account. Controlla la connessione e riprova.",
         staleTitle: "Mostrati gli ultimi Pool noti",
-        staleSubtitle: "Impossibile aggiornare l'elenco dei Pool più recente. Riprova per aggiornarlo.",
+        staleSubtitle: "Impossibile aggiornare l'elenco dei Pool piÃ¹ recente. Riprova per aggiornarlo.",
         retry: "Riprova",
       },
       detail: {
         summaryTitle: "Panoramica",
         serverActiveStatusTitle: "Salvato sul server",
-        serverActiveStatusSubtitle: "Questo è l’account attivo permanente. Le macchine offline lo applicheranno quando si riconnetteranno; questa schermata non indica che tutte le macchine abbiano completato la convergenza.",
-        summary: ({ count, strategy }: { count: number; strategy: string }) => `${count} account · ${strategy}`,
+        serverActiveStatusSubtitle: "Questo Ã¨ lâaccount attivo permanente. Le macchine offline lo applicheranno quando si riconnetteranno; questa schermata non indica che tutte le macchine abbiano completato la convergenza.",
+        summary: ({ count, strategy }: { count: number; strategy: string }) => `${count} account Â· ${strategy}`,
         membersTitle: "Membri",
         moveUp: "Sposta su",
-        moveDown: "Sposta giù",
+        moveDown: "Sposta giÃ¹",
         activeBadge: "Attivo",
         noMembersTitle: "Nessun membro ancora",
         noMembersSubtitle: "Aggiungi un account connesso a questo Pool.",
@@ -3590,25 +3593,25 @@ export const it: TranslationStructure = {
         quotaLimitsTitle: "Limiti di utilizzo",
         quotaLimitsAll: "Tutti i limiti segnalati",
         quotaLimitsAllDescription: "Usa tutti i limiti segnalati dagli account abilitati del pool; i nuovi limiti vengono inclusi automaticamente.",
-        quotaLimitsRefreshing: ({ count }: { count: number }) => `Aggiornamento di ${count} account abilitati; l’elenco potrebbe essere incompleto.`,
+        quotaLimitsRefreshing: ({ count }: { count: number }) => `Aggiornamento di ${count} account abilitati; lâelenco potrebbe essere incompleto.`,
         quotaLimitsSelected: ({ count }: { count: number }) => `${count} ${count === 1 ? 'limite selezionato' : 'limiti selezionati'}`,
-        quotaLimitsUnavailable: "I limiti appaiono dopo l’aggiornamento degli account.",
+        quotaLimitsUnavailable: "I limiti appaiono dopo lâaggiornamento degli account.",
         quotaLimitsSearch: "Cerca limiti di utilizzo",
-        quotaLimitNotReportedWithId: ({ id }: { id: string }) => `Non segnalato attualmente da un account abilitato · ID provider: ${id}`,
+        quotaLimitNotReportedWithId: ({ id }: { id: string }) => `Non segnalato attualmente da un account abilitato Â· ID provider: ${id}`,
         quotaLimitProviderTitle: "Limite del provider",
-        quotaLimitDetails: ({ windowCount, windowSummary, accountCount, totalAccountCount }: { windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} finestre · ` : ''}${accountCount} di ${totalAccountCount} account abilitati`,
-        quotaLimitModelDetails: ({ model, windowCount, windowSummary, accountCount, totalAccountCount }: { model: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${model} · ${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} finestre · ` : ''}${accountCount} di ${totalAccountCount} account abilitati`,
-        quotaLimitProviderDetails: ({ id, windowCount, windowSummary, accountCount, totalAccountCount }: { id: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} finestre · ` : ''}${accountCount} di ${totalAccountCount} account abilitati · ID: ${id}`,
+        quotaLimitDetails: ({ windowCount, windowSummary, accountCount, totalAccountCount }: { windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} finestre Â· ` : ''}${accountCount} di ${totalAccountCount} account abilitati`,
+        quotaLimitModelDetails: ({ model, windowCount, windowSummary, accountCount, totalAccountCount }: { model: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${model} Â· ${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} finestre Â· ` : ''}${accountCount} di ${totalAccountCount} account abilitati`,
+        quotaLimitProviderDetails: ({ id, windowCount, windowSummary, accountCount, totalAccountCount }: { id: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} finestre Â· ` : ''}${accountCount} di ${totalAccountCount} account abilitati Â· ID: ${id}`,
         advancedTitle: "Avanzate",
         advancedSubtitle: "Regola quando e come questo Pool cambia account.",
                 manualApplyDivergenceTitle: "Cambiato sul server, non nelle sessioni attive",
-                manualApplyDivergenceSubtitle: ({ detail }: { detail: string }) => `L'account attivo è cambiato sul server, ma non è stato possibile applicarlo alle sessioni attive (${detail}). Riprova o ripristina per mantenere tutto sull'account precedente.`,
+                manualApplyDivergenceSubtitle: ({ detail }: { detail: string }) => `L'account attivo Ã¨ cambiato sul server, ma non Ã¨ stato possibile applicarlo alle sessioni attive (${detail}). Riprova o ripristina per mantenere tutto sull'account precedente.`,
                 manualApplyRetry: "Riprova ad applicare alle sessioni attive",
                 manualApplyRevert: "Ripristina l'account precedente",
                 machineTarget: {
                   title: "Impossibile applicare a una sessione attiva",
-                  noBoundSession: "Al momento nessuna sessione attiva usa questo Pool, quindi il cambio non può essere applicato in tempo reale. Avvia una sessione su questo Pool e riprova.",
-                  offline: "La macchina che esegue la sessione di questo Pool è offline, quindi il cambio non può raggiungerla. Riporta la macchina online e riprova.",
+                  noBoundSession: "Al momento nessuna sessione attiva usa questo Pool, quindi il cambio non puÃ² essere applicato in tempo reale. Avvia una sessione su questo Pool e riprova.",
+                  offline: "La macchina che esegue la sessione di questo Pool Ã¨ offline, quindi il cambio non puÃ² raggiungerla. Riporta la macchina online e riprova.",
                 },
       },
       behavior: {
@@ -3635,7 +3638,7 @@ export const it: TranslationStructure = {
       email: "E-mail",
       accountId: "ID account",
       quotaTitle: "Quote",
-      defaultSubtitle: "Questo profilo è selezionato come predefinito",
+      defaultSubtitle: "Questo profilo Ã¨ selezionato come predefinito",
       setDefaultSubtitle: "Usa questo profilo come predefinito",
       disconnectSubtitle: "Rimuovi le credenziali per questo profilo",
       reconnectSubtitle: "Ri-autentica questo profilo",
@@ -3646,7 +3649,7 @@ export const it: TranslationStructure = {
       connectedViaOauth: "OAuth",
       lastRefreshed: "Ultimo aggiornamento",
       refreshQuotaNow: "Aggiorna quota ora",
-      refreshQuotaNowSubtitle: "Recupera l'utilizzo più recente per questo account.",
+      refreshQuotaNowSubtitle: "Recupera l'utilizzo piÃ¹ recente per questo account.",
       poolsGroupTitle: "Pool",
       pools: {
         emptyTitle: "In nessun Pool",
@@ -3667,8 +3670,8 @@ export const it: TranslationStructure = {
       groupSwitchingSubtitle: "Cambio membro del Pool",
       startOnMember: "Avvia su",
       groupErrorSubtitle: "Questo Pool richiede attenzione",
-      groupUnknownSubtitle: "La disponibilità è ancora in sincronizzazione",
-      groupUnsupportedSubtitle: "Questo runtime non può cambiare Pool di account",
+      groupUnknownSubtitle: "La disponibilitÃ  Ã¨ ancora in sincronizzazione",
+      groupUnsupportedSubtitle: "Questo runtime non puÃ² cambiare Pool di account",
       connectedServicesTitle: "Usa servizi connessi",
       connectedServicesSubtitle: "Recupera e materializza dal cloud di Happier",
       notConnectedTitle: "Nessun servizio connesso",
@@ -3681,7 +3684,7 @@ export const it: TranslationStructure = {
     alerts: {
       fileTooLargeTitle: "File troppo grande",
       fileTooLargeBody: ({ count }: { count: number }) =>
-        `Saltati ${count} ${plural({ count, singular: "file", plural: "file" })} che superano la dimensione massima dell’allegato.`,
+        `Saltati ${count} ${plural({ count, singular: "file", plural: "file" })} che superano la dimensione massima dellâallegato.`,
       noClipboardImageTitle: "Nessuna immagine negli appunti",
       noClipboardImageBody: "Copia un'immagine e incollala come allegato.",
       cameraPermissionDeniedTitle: "Accesso alla fotocamera necessario",
@@ -3693,7 +3696,7 @@ export const it: TranslationStructure = {
     disabled: {
       title: "Allegati",
       footer:
-        "Questa funzionalità è disabilitata dal server o dalla policy di build.",
+        "Questa funzionalitÃ  Ã¨ disabilitata dal server o dalla policy di build.",
     },
     fileUploads: {
       title: "Caricamenti file",
@@ -3701,24 +3704,24 @@ export const it: TranslationStructure = {
     uploadLocation: {
       title: "Posizione di caricamento",
       footer:
-        "I caricamenti nel workspace sono l’opzione più compatibile. I caricamenti nella directory temporanea del sistema possono essere utili per evitare artefatti nel repository, ma potrebbero non essere leggibili in sandboxes più rigide.",
+        "I caricamenti nel workspace sono lâopzione piÃ¹ compatibile. I caricamenti nella directory temporanea del sistema possono essere utili per evitare artefatti nel repository, ma potrebbero non essere leggibili in sandboxes piÃ¹ rigide.",
       options: {
         workspace: {
           title: "Directory del workspace (consigliata)",
           subtitle:
-            "I caricamenti vengono scritti in una directory relativa al workspace così il sandbox dell’agente può leggerli in modo affidabile.",
+            "I caricamenti vengono scritti in una directory relativa al workspace cosÃ¬ il sandbox dellâagente puÃ² leggerli in modo affidabile.",
         },
         osTemp: {
           title: "Directory temporanea del sistema",
           subtitle:
-            "I caricamenti vengono scritti nella directory temporanea del sistema operativo. Questo può rompersi in sandboxes più rigide.",
+            "I caricamenti vengono scritti nella directory temporanea del sistema operativo. Questo puÃ² rompersi in sandboxes piÃ¹ rigide.",
         },
       },
     },
     workspaceDirectory: {
       title: "Directory del workspace",
       footer:
-        "Usata solo quando la posizione di caricamento è impostata su Directory del workspace.",
+        "Usata solo quando la posizione di caricamento Ã¨ impostata su Directory del workspace.",
       uploadsDirectory: {
         title: "Directory degli upload",
         promptTitle: "Directory degli upload",
@@ -3731,7 +3734,7 @@ export const it: TranslationStructure = {
     sourceControlIgnore: {
       title: "Ignore nel controllo di versione",
       footer:
-        "Gli ignore solo locali evitano commit accidentali. Se scegli .gitignore, questo può modificare un file tracciato.",
+        "Gli ignore solo locali evitano commit accidentali. Se scegli .gitignore, questo puÃ² modificare un file tracciato.",
       options: {
         gitInfoExclude: {
           title: "Ignora localmente (.git/info/exclude) (consigliato)",
@@ -3741,7 +3744,7 @@ export const it: TranslationStructure = {
         gitignore: {
           title: "Ignora tramite .gitignore",
           subtitle:
-            "Scrive una voce nel file .gitignore del workspace (può essere committata).",
+            "Scrive una voce nel file .gitignore del workspace (puÃ² essere committata).",
         },
         none: {
           title: "Non scrivere regole di ignore",
@@ -3770,7 +3773,7 @@ export const it: TranslationStructure = {
   settingsSourceControl: {
     title: 'File e controllo sorgente',
     editor: 'Editor file',
-    editorFooter: 'Configura il comportamento dell’editor di file.',
+    editorFooter: 'Configura il comportamento dellâeditor di file.',
     editorAutoSave: 'Salvataggio automatico',
     editorAutoSaveDescription: 'Salva automaticamente i file dopo la modifica.',
     markdownEditMode: {
@@ -3797,12 +3800,12 @@ export const it: TranslationStructure = {
     commitStrategy: {
       title: "Strategia di commit",
       footer:
-        "Il commit atomico evita interferenze tra agenti nell’indice. Lo staging Git abilita flussi interattivi di include/exclude.",
+        "Il commit atomico evita interferenze tra agenti nellâindice. Lo staging Git abilita flussi interattivi di include/exclude.",
       options: {
         atomic: {
           title: "Commit atomico (consigliato)",
           subtitle:
-            "Nessuno staging live nell’indice del repository. Effettua il commit di tutte le modifiche in sospeso in una sola operazione RPC.",
+            "Nessuno staging live nellâindice del repository. Effettua il commit di tutte le modifiche in sospeso in una sola operazione RPC.",
         },
         gitStaging: {
           title: "Workflow di staging Git",
@@ -3814,11 +3817,11 @@ export const it: TranslationStructure = {
     gitRoutingPreference: {
       title: "Preferenza di instradamento per .git",
       footer:
-        "Seleziona quale backend preferire quando la modalità del repository è .git.",
+        "Seleziona quale backend preferire quando la modalitÃ  del repository Ã¨ .git.",
       options: {
         git: {
           title: "I repository .git usano Git",
-          subtitle: "Predefinito e consigliato per compatibilità.",
+          subtitle: "Predefinito e consigliato per compatibilitÃ .",
         },
         sapling: {
           title: "I repository .git preferiscono Sapling",
@@ -3842,7 +3845,7 @@ export const it: TranslationStructure = {
     pushRejectionRecovery: {
       title: "Recupero dopo rifiuto push",
       footer:
-        "Comportamento quando il push viene rifiutato perché il branch è indietro rispetto all’upstream.",
+        "Comportamento quando il push viene rifiutato perchÃ© il branch Ã¨ indietro rispetto allâupstream.",
       options: {
         promptFetch: {
           title: "Chiedi prima di fare fetch",
@@ -3864,19 +3867,19 @@ export const it: TranslationStructure = {
     commitMessageGenerator: {
       title: "Generatore di messaggi di commit",
       footer:
-        "Opzionale: genera suggerimenti per i messaggi di commit con un’attività LLM one-shot. Richiede supporto per execution runs sul daemon.",
+        "Opzionale: genera suggerimenti per i messaggi di commit con unâattivitÃ  LLM one-shot. Richiede supporto per execution runs sul daemon.",
       backendItemTitle: ({ backendId }: { backendId: string }) =>
         `Backend generatore: ${backendId}`,
       backendItemSubtitle:
         "ID backend usato per la generazione one-shot dei messaggi di commit.",
       backendPromptTitle: "Backend messaggio di commit",
-      backendPromptMessage: "Inserisci l’ID del backend",
+      backendPromptMessage: "Inserisci lâID del backend",
       instructionsPlaceholder: "Istruzioni per il messaggio di commit",
     },
     commitAttribution: {
       title: "Attribuzione commit",
       footer:
-        "Quando abilitato, i messaggi di commit generati dall’IA includeranno i crediti Co-Authored-By.",
+        "Quando abilitato, i messaggi di commit generati dallâIA includeranno i crediti Co-Authored-By.",
       includeCoAuthoredBy: {
         title: "Includi Co-Authored-By",
       },
@@ -3884,7 +3887,7 @@ export const it: TranslationStructure = {
     filesDisplay: {
       title: "Visualizzazione file",
       footer:
-        "L’evidenziazione della sintassi è sperimentale e può essere disabilitata per diff molto grandi.",
+        "Lâevidenziazione della sintassi Ã¨ sperimentale e puÃ² essere disabilitata per diff molto grandi.",
       diffRenderer: {
         options: {
           pierre: {
@@ -3895,7 +3898,7 @@ export const it: TranslationStructure = {
           happier: {
             title: "Renderer diff: Happier",
             subtitle:
-              "Renderer di fallback per compatibilità e risoluzione problemi.",
+              "Renderer di fallback per compatibilitÃ  e risoluzione problemi.",
           },
         },
       },
@@ -3928,21 +3931,21 @@ export const it: TranslationStructure = {
           advanced: {
             title: "Evidenziazione sintassi: Avanzata",
             subtitle:
-              "Evidenziazione più fedele su web/desktop; fallback a semplice su native.",
+              "Evidenziazione piÃ¹ fedele su web/desktop; fallback a semplice su native.",
           },
         },
       },
       changedFilesDensity: {
         options: {
           comfortable: {
-            title: "Densità file modificati: Confortevole",
+            title: "DensitÃ  file modificati: Confortevole",
             subtitle:
-              "Righe più grandi con sottotitoli file e stato più chiari.",
+              "Righe piÃ¹ grandi con sottotitoli file e stato piÃ¹ chiari.",
           },
           compact: {
-            title: "Densità file modificati: Compatta",
+            title: "DensitÃ  file modificati: Compatta",
             subtitle:
-              "Righe più piccole per una scansione più facile quando cambiano molti file.",
+              "Righe piÃ¹ piccole per una scansione piÃ¹ facile quando cambiano molti file.",
           },
         },
       },
@@ -3958,7 +3961,7 @@ export const it: TranslationStructure = {
         diffModeTitle: string;
       }) => `Diff predefinito di ${backendTitle}: ${diffModeTitle}`,
       defaultDiffItemSubtitle:
-        "Modalità predefinita quando si visualizzano file con delta inclusi e in sospeso.",
+        "ModalitÃ  predefinita quando si visualizzano file con delta inclusi e in sospeso.",
     },
     diffMode: {
       pending: "In attesa",
@@ -3975,35 +3978,35 @@ export const it: TranslationStructure = {
     title: 'Scrivania',
     footer: 'Controlla come si comporta Happier su questo computer.',
     backgroundServiceTitle: 'Restare raggiungibile in background',
-    backgroundServiceSubtitle: 'Questo computer continua a rispondere dopo che esci da Happier, su ogni relay a cui è connesso: Happier si avvia all\u2019accesso e resta nella barra dei menu o nell\u2019area di notifica. Se lo disattivi, uscire da Happier arresta il servizio in background, e telefono e browser non potranno raggiungerlo finché non riapri l\u2019app.',
-    backgroundServiceUnknown: 'La riga di comando di Happier su questo computer non indica se il servizio in background si avvia all’accesso.',
+    backgroundServiceSubtitle: 'Questo computer continua a rispondere dopo che esci da Happier, su ogni relay a cui Ã¨ connesso: Happier si avvia all\u2019accesso e resta nella barra dei menu o nell\u2019area di notifica. Se lo disattivi, uscire da Happier arresta il servizio in background, e telefono e browser non potranno raggiungerlo finchÃ© non riapri l\u2019app.',
+    backgroundServiceUnknown: 'La riga di comando di Happier su questo computer non indica se il servizio in background si avvia allâaccesso.',
     backgroundServiceNotSetUp: 'Disponibile dopo aver configurato questo computer.',
-    backgroundServiceChangeFailed: 'La modifica non è andata a buon fine. Riprova.',
+    backgroundServiceChangeFailed: 'La modifica non Ã¨ andata a buon fine. Riprova.',
     trayOpen: 'Apri Happier',
     trayQuit: 'Esci da Happier',
     trayQuitKeepServices: 'Esci da Happier (i servizi in background restano attivi)',
     trayQuitStopServices: 'Esci da Happier e ferma i servizi in background',
     trayOpenInHappier: 'Apri in Happier',
-    traySettings: 'Impostazioni…',
-    trayStartAtLogin: 'Avvia all’accesso',
+    traySettings: 'Impostazioniâ¦',
+    trayStartAtLogin: 'Avvia allâaccesso',
     trayStopAndQuit: 'Esci da Happier (arresta i servizi in background)',
     trayStart: 'Avvia',
     trayRestart: 'Riavvia',
     trayStop: 'Arresta',
     trayUserOwned: 'Configurato fuori da Happier',
-    trayChecking: 'Controllo dei servizi in background…',
+    trayChecking: 'Controllo dei servizi in backgroundâ¦',
     trayReadFailed: 'Impossibile leggere i servizi in background',
     trayIncomplete: 'Alcuni servizi in background non sono stati letti',
-    trayNoServices: 'Questo computer non è ancora configurato',
-    trayWorking: 'In corso…',
+    trayNoServices: 'Questo computer non Ã¨ ancora configurato',
+    trayWorking: 'In corsoâ¦',
     trayStopConfirmTitle: ({ relay }: { relay: string }) => `Arrestare il servizio in background di Happier per ${relay}?`,
-    trayStopConfirmBody: ({ relay }: { relay: string }) => `Le sessioni degli agenti in esecuzione su questo computer per ${relay} termineranno, e telefono e browser non potranno raggiungerlo lì finché non si riavvia.`,
+    trayStopConfirmBody: ({ relay }: { relay: string }) => `Le sessioni degli agenti in esecuzione su questo computer per ${relay} termineranno, e telefono e browser non potranno raggiungerlo lÃ¬ finchÃ© non si riavvia.`,
     trayStopAllConfirmTitle: 'Arrestare i servizi in background di Happier e uscire?',
-    trayStopAllConfirmBody: 'Le sessioni degli agenti in esecuzione su questo computer termineranno, e telefono e browser non potranno raggiungerlo finché non riapri Happier.',
+    trayStopAllConfirmBody: 'Le sessioni degli agenti in esecuzione su questo computer termineranno, e telefono e browser non potranno raggiungerlo finchÃ© non riapri Happier.',
     trayStopConfirmAction: 'Arresta',
-    trayActionFailedTitle: 'Non è andato a buon fine',
+    trayActionFailedTitle: 'Non Ã¨ andato a buon fine',
     trayQuitWaitForSystemTasks: "Happier sta ancora configurando o rimuovendo componenti. Attendi il completamento, poi prova di nuovo a uscire.",
-    trayLoginItemFailed: 'Impossibile aggiornare l’elemento di login di Happier',
+    trayLoginItemFailed: 'Impossibile aggiornare lâelemento di login di Happier',
     traySessions: ({ count }: { count: string }) => `Sessioni: ${count}`,
     closeStopTitle: 'Ci sono ancora sessioni agente in corso',
     closeStopBody: 'Chiudere Happier arresta il servizio in background su questo computer e termina le sessioni in esecuzione qui.',
@@ -4011,7 +4014,7 @@ export const it: TranslationStructure = {
     closeStopUnknownBody: 'Happier non vede quali sessioni sono in esecuzione su questo computer. Chiuderlo arresta il servizio in background e termina quelle attive.',
     closeStopConfirm: 'Arresta comunque',
     closeStopKeep: 'Lascialo in esecuzione',
-    closeStopFailedBody: 'Happier non è riuscito a fermare i servizi in background, quindi resta nella barra dei menu o nell’area di notifica, da dove puoi riprovare.',
+    closeStopFailedBody: 'Happier non Ã¨ riuscito a fermare i servizi in background, quindi resta nella barra dei menu o nellâarea di notifica, da dove puoi riprovare.',
   },
 
   settingsPets: {
@@ -4021,7 +4024,7 @@ export const it: TranslationStructure = {
     disabledTitle: 'Le mascotte sono disattivate',
     disabledSubtitle: 'Attiva Mascotte in Funzioni per usare i compagni su questo dispositivo.',
     disabledByServerTitle: 'Questo server ha disattivato le mascotte',
-    disabledByServerSubtitle: 'L’amministratore ha disattivato i compagni mascotte per questo server.',
+    disabledByServerSubtitle: 'Lâamministratore ha disattivato i compagni mascotte per questo server.',
     accountTitle: 'Impostazione predefinita account',
     enabledTitle: 'Attiva mascotte',
     enabledSubtitle: 'Mostra le superfici di compagnia per questo account.',
@@ -4029,7 +4032,7 @@ export const it: TranslationStructure = {
     companionSizeSubtitle: 'Regola la dimensione del compagno su questo dispositivo.',
     companionSizeValue: ({ percent }: { percent: number }) => `${percent}%`,
     deviceOverrideTitle: 'Usa su questo dispositivo',
-    deviceOverrideSubtitle: 'Sovrascrivi localmente l’impostazione mascotte dell’account.',
+    deviceOverrideSubtitle: 'Sovrascrivi localmente lâimpostazione mascotte dellâaccount.',
     sourceTitle: 'Origine mascotte',
     builtInSubtitle: 'Incluso in Happier.',
     builtInBlinkSubtitle: 'Trasforma i segnali di sessione in piccole luci di stato tranquille.',
@@ -4038,7 +4041,7 @@ export const it: TranslationStructure = {
     builtInOliSubtitle: 'Spedisce fix furtivi prima che la build se ne accorga.',
     builtInTitiSubtitle: 'Smista le note di release con attenzione da staff senior.',
     localLibraryTitle: 'Questo dispositivo',
-    localLibraryFooter: 'Le mascotte locali restano su questo dispositivo salvo importazione nell’account.',
+    localLibraryFooter: 'Le mascotte locali restano su questo dispositivo salvo importazione nellâaccount.',
     helpDocsTitle: 'Aiuto mascotte',
     helpDocsSubtitle: 'Apri la documentazione Happier per configurazione e risoluzione problemi.',
     detectCodexPetsTitle: 'Rileva mascotte Codex',
@@ -4053,7 +4056,7 @@ export const it: TranslationStructure = {
     detectedCodexPetsDaemonMismatchTitle: 'Aggiorna il daemon per rilevare mascotte',
     detectedCodexPetsDaemonMismatchSubtitle: 'Questo daemon non espone ancora il rilevamento mascotte. Aggiorna lo stack e riprova.',
     useOnThisDeviceTitle: 'Usa su questo dispositivo',
-    useOnThisDeviceSubtitle: 'Seleziona una mascotte locale senza modificare il valore predefinito dell’account.',
+    useOnThisDeviceSubtitle: 'Seleziona una mascotte locale senza modificare il valore predefinito dellâaccount.',
     importedLocalSubtitle: 'Importata da Codex su questo dispositivo.',
     removeFromDeviceTitle: 'Rimuovi dal dispositivo',
     removeFromDeviceSubtitle: 'Rimuovi questa mascotte locale da questo dispositivo.',
@@ -4061,13 +4064,13 @@ export const it: TranslationStructure = {
     accountLibraryFooter: 'Le mascotte sincronizzate sono disponibili sui dispositivi con accesso.',
     accountPetTileSubtitle: 'Sincronizzata dal tuo account.',
     removeFromDeviceDaemonErrorTitle: 'Rimossa localmente; pulizia del daemon non riuscita',
-    removeFromDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `La mascotte è stata rimossa dall’elenco di questo dispositivo, ma la pulizia del daemon ha restituito ${code}.`,
+    removeFromDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `La mascotte Ã¨ stata rimossa dallâelenco di questo dispositivo, ma la pulizia del daemon ha restituito ${code}.`,
     importToDeviceDaemonErrorTitle: 'Impossibile importare la mascotte',
     importToDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `Il daemon non ha potuto importare questa mascotte. Rileva di nuovo le mascotte Codex e riprova. (${code})`,
-    importToAccountTitle: 'Importa nell’account',
+    importToAccountTitle: 'Importa nellâaccount',
     importToAccountSubtitle: 'Carica una mascotte locale compatibile per usarla tra dispositivi.',
     desktopOverlayTitle: 'Sovrapposizione desktop',
-    overlayTrayTitle: 'Attività della mascotte',
+    overlayTrayTitle: 'AttivitÃ  della mascotte',
     overlayStatusWaiting: 'In attesa',
     overlayStatusFailed: 'Non riuscito',
     overlayStatusReview: 'Revisione',
@@ -4075,36 +4078,36 @@ export const it: TranslationStructure = {
     overlayQuickReplyPlaceholder: 'Risposta rapida',
     overlayReplyAction: 'Rispondi',
     overlayQuickReplyAction: 'Invia risposta rapida',
-    overlayDismissAction: 'Ignora attività',
+    overlayDismissAction: 'Ignora attivitÃ ',
     overlayTuckAction: 'Nascondi',
     overlayClosePetAction: 'Chiudi mascotte',
     desktopOverlayEnabledTitle: 'Attiva sovrapposizione desktop',
     desktopOverlayEnabledSubtitle: 'Mostra la mascotte in una finestra desktop trasparente.',
     desktopOverlayDeviceOverrideTitle: 'Sovrapposizione desktop su questo dispositivo',
-    desktopOverlayVisibilityModeTitle: 'Visibilità della sovrapposizione su questo dispositivo',
+    desktopOverlayVisibilityModeTitle: 'VisibilitÃ  della sovrapposizione su questo dispositivo',
     desktopOverlayVisibilityModeSubtitle: 'Scegli quando la mascotte desktop appare localmente.',
     desktopOverlayResetPositionTitle: 'Ripristina posizione',
-    desktopOverlayResetPositionSubtitle: 'Riporta la sovrapposizione nell’angolo in basso a destra.',
+    desktopOverlayResetPositionSubtitle: 'Riporta la sovrapposizione nellâangolo in basso a destra.',
     overrideInherit: 'Valore account',
     overrideEnabled: 'Attivato',
     overrideDisabled: 'Disattivato',
     visibilityModeInherit: 'Valore account',
     visibilityModeAlwaysWhenEnabled: 'Sempre quando attiva',
-    visibilityModeAttentionOrActive: 'Attenzione o attività',
+    visibilityModeAttentionOrActive: 'Attenzione o attivitÃ ',
     visibilityModeAttentionOnly: 'Solo attenzione',
   },
 
   settingsNotifications: {
-        mutePhoneWhenComputerFocusedTitle: "Silenzia il telefono quando il computer è attivo",
+        mutePhoneWhenComputerFocusedTitle: "Silenzia il telefono quando il computer Ã¨ attivo",
         mutePhoneWhenComputerFocusedSubtitle: "Silenzia le notifiche Pronto e le richieste mentre una finestra di Happier su un computer ha il focus. Riprendono quando nessuna finestra su computer ha il focus.",
     badges: {
       title: "Badge su questo dispositivo",
       footer:
-        "Scegli quale attività contribuisce al badge dell’icona dell’app su questo dispositivo.",
+        "Scegli quale attivitÃ  contribuisce al badge dellâicona dellâapp su questo dispositivo.",
       enabledTitle: "Abilita badge",
-      enabledSubtitle: "Mostra un badge sull’icona dell’app quando un’attività richiede attenzione",
+      enabledSubtitle: "Mostra un badge sullâicona dellâapp quando unâattivitÃ  richiede attenzione",
       unreadTitle: "Sessioni non lette",
-      unreadSubtitle: "Conta le sessioni con attività non letta nella trascrizione",
+      unreadSubtitle: "Conta le sessioni con attivitÃ  non letta nella trascrizione",
       permissionRequestsTitle: "Richieste di autorizzazione",
       permissionRequestsSubtitle: "Conta le sessioni in attesa di approvazione",
       userActionsTitle: "Richieste di azione",
@@ -4114,7 +4117,7 @@ export const it: TranslationStructure = {
       friendRequestsTitle: "Richieste di amicizia",
       friendRequestsSubtitle: "Aggiungi le richieste di amicizia in arrivo al badge numerico",
       desktopDotTitle: "Puntino nel dock desktop",
-      desktopDotSubtitle: "Su desktop, mostra un puntino quando esiste solo attività inbox non numerica",
+      desktopDotSubtitle: "Su desktop, mostra un puntino quando esiste solo attivitÃ  inbox non numerica",
     },
     local: {
       title: "Notifiche locali su questo dispositivo",
@@ -4123,7 +4126,7 @@ export const it: TranslationStructure = {
       readyTitle: "Pronto",
       readySubtitle: "Mostra una notifica locale quando un turno termina",
       readyPreviewTitle: "Anteprime dei messaggi pronti",
-      readyPreviewSubtitle: "Includi l’ultimo messaggio dell’assistente nelle notifiche di pronto su questo dispositivo",
+      readyPreviewSubtitle: "Includi lâultimo messaggio dellâassistente nelle notifiche di pronto su questo dispositivo",
       requestPreviewTitle: "Anteprime delle richieste",
       requestPreviewSubtitle: "Includi comandi da autorizzare, domande e opzioni di risposta. Potrebbero apparire sulla schermata di blocco.",
       permissionRequestsTitle: "Richieste di autorizzazione",
@@ -4159,16 +4162,16 @@ export const it: TranslationStructure = {
       },
       quotaBlocked: {
         title: "Quota bloccata",
-        subtitle: "Notifica quando un provider non può continuare perché la quota è esaurita",
+        subtitle: "Notifica quando un provider non puÃ² continuare perchÃ© la quota Ã¨ esaurita",
       },
       quotaRecovered: {
         title: "Quota recuperata",
-        subtitle: "Notifica quando un provider bloccato può continuare di nuovo",
+        subtitle: "Notifica quando un provider bloccato puÃ² continuare di nuovo",
       },
     },
     pushPriming: {
         title: 'Attivare le notifiche?',
-        body: 'Happier può avvisarti quando un agente termina, richiede una decisione sui permessi o è in attesa. Puoi modificarlo in qualsiasi momento nelle Impostazioni.',
+        body: 'Happier puÃ² avvisarti quando un agente termina, richiede una decisione sui permessi o Ã¨ in attesa. Puoi modificarlo in qualsiasi momento nelle Impostazioni.',
         accept: 'Attiva',
         decline: 'Non ora',
         blockedTitle: 'Le notifiche sono bloccate',
@@ -4182,25 +4185,25 @@ export const it: TranslationStructure = {
                 subtitle: "Invia una vera notifica push a questo telefono tramite una macchina connessa a questa Home.",
                 notRegistered: "Registra il token di questo telefono, poi riprova.",
                 noMachine: "Connetti una macchina a questa Home per inviare un test remoto.",
-                accepted: "Il servizio push ha accettato il test. Questo non conferma che il telefono l’abbia ricevuto o mostrato. Controlla le notifiche.",
-                rejected: "Il servizio push non ha confermato l’accettazione. Controlla le notifiche e la registrazione prima di riprovare.",
+                accepted: "Il servizio push ha accettato il test. Questo non conferma che il telefono lâabbia ricevuto o mostrato. Controlla le notifiche.",
+                rejected: "Il servizio push non ha confermato lâaccettazione. Controlla le notifiche e la registrazione prima di riprovare.",
                 invalidCredentials: "Il provider push ha rifiutato le credenziali di questa app. Controlla la configurazione APNs o FCM.",
                 unsupported: "Aggiorna la CLI Happier della macchina connessa per inviare test remoti.",
-                unconfirmed: "Non è stato possibile confermare il risultato. La richiesta potrebbe ancora completarsi; controlla le notifiche prima di riprovare.",
+                unconfirmed: "Non Ã¨ stato possibile confermare il risultato. La richiesta potrebbe ancora completarsi; controlla le notifiche prima di riprovare.",
             },
       status: {
         title: "Stato",
-        footer: "Controlla l’impostazione dell’account, il permesso del sistema e la registrazione sul server.",
+        footer: "Controlla lâimpostazione dellâaccount, il permesso del sistema e la registrazione sul server.",
         accountSettingTitle: "Impostazione account",
         accountSettingEnabledSubtitle: "Le notifiche push sono abilitate per questo account",
         accountSettingDisabledSubtitle: "Le notifiche push sono disabilitate per questo account",
       },
       permission: {
         title: "Permesso",
-        loading: "Caricamento…",
+        loading: "Caricamentoâ¦",
         loadingSubtitle: "Verifica dei permessi di notifica",
         runtimeUnavailable: 'Non disponibile',
-        runtimeUnavailableSubtitle: 'Non è stato possibile raggiungere il servizio di notifiche su questo dispositivo.',
+        runtimeUnavailableSubtitle: 'Non Ã¨ stato possibile raggiungere il servizio di notifiche su questo dispositivo.',
         runtimeTimeoutSubtitle: 'Il servizio di notifiche non ha risposto. Verifica la connessione al server di sviluppo e riprova.',
         unsupported: "Non supportato",
         unsupportedSubtitle: "I permessi push non sono disponibili sul web.",
@@ -4216,10 +4219,10 @@ export const it: TranslationStructure = {
         subtitle: ({ fingerprint }: { fingerprint: string }) =>
           `Token attuale: ${fingerprint}`,
         unavailableSubtitle: "Impossibile leggere un token push di Expo.",
-        checkingSubtitle: 'Lettura del token di questo dispositivo…',
-        runtimeUnavailableSubtitle: 'Non è stato possibile raggiungere il servizio di notifiche su questo dispositivo.',
+        checkingSubtitle: 'Lettura del token di questo dispositivoâ¦',
+        runtimeUnavailableSubtitle: 'Non Ã¨ stato possibile raggiungere il servizio di notifiche su questo dispositivo.',
         runtimeTimeoutSubtitle: 'Il servizio di notifiche non ha risposto in tempo.',
-        deviceUnavailableSubtitle: 'Questa build non può fornire un token push. Verifica che le notifiche push siano abilitate per questa build.',
+        deviceUnavailableSubtitle: 'Questa build non puÃ² fornire un token push. Verifica che le notifiche push siano abilitate per questa build.',
         registered: "Registrato",
       },
       actions: {
@@ -4237,10 +4240,10 @@ export const it: TranslationStructure = {
         footer: ({ count, serverUrl }: { count: string; serverUrl: string }) =>
           `${count} token${Number(count) === 1 ? "" : "s"} su ${serverUrl}`,
         emptyTitle: "Nessun dispositivo",
-        emptySubtitle: "Nessun token push è registrato sul server per questo account.",
+        emptySubtitle: "Nessun token push Ã¨ registrato sul server per questo account.",
         clientServerUrl: ({ url }: { url: string }) => `Server: ${url}`,
         registeredAt: ({ at }: { at: string }) => `Registrato: ${at}`,
-        lastSeenAt: ({ at }: { at: string }) => `Ultima attività: ${at}`,
+        lastSeenAt: ({ at }: { at: string }) => `Ultima attivitÃ : ${at}`,
         thisDevice: "Questo dispositivo",
       },
       loadError: "Impossibile caricare lo stato delle notifiche push.",
@@ -4254,39 +4257,39 @@ export const it: TranslationStructure = {
     },
     webhooks: {
       title: "Notifiche webhook",
-      footer: "Invia notifiche di attività remota a endpoint webhook aggiuntivi su questo account.",
+      footer: "Invia notifiche di attivitÃ  remota a endpoint webhook aggiuntivi su questo account.",
       addTitle: "Aggiungi webhook",
       addSubtitle: "Consegna le notifiche a un altro endpoint",
       emptyTitle: "Nessun canale webhook",
-      emptySubtitle: "Aggiungi un webhook per inviare eventi di attività remota fuori da Expo push.",
+      emptySubtitle: "Aggiungi un webhook per inviare eventi di attivitÃ  remota fuori da Expo push.",
       enabledTitle: "Abilita webhook",
       enabledSubtitle: "Le notifiche webhook sono abilitate",
       disabledSubtitle: "Le notifiche webhook sono disabilitate",
-      channelEnabledSubtitle: "Consenti a questo endpoint di ricevere notifiche di attività",
+      channelEnabledSubtitle: "Consenti a questo endpoint di ricevere notifiche di attivitÃ ",
       urlPromptTitle: "URL webhook",
-      urlPromptSubtitle: "Inserisci l’URL di destinazione per questo webhook di notifica.",
+      urlPromptSubtitle: "Inserisci lâURL di destinazione per questo webhook di notifica.",
       urlPromptPlaceholder: "https://hooks.example.test/notify",
       invalidUrlTitle: "URL webhook non valido",
       invalidUrlSubtitle: "Inserisci un URL HTTP o HTTPS valido.",
       deleteTitle: "Rimuovi webhook",
       deleteConfirm: ({ url }: { url: string }) =>
-        `Interrompere l’invio delle notifiche a ${url}?`,
+        `Interrompere lâinvio delle notifiche a ${url}?`,
       signingSecretTitle: "Segreto di firma",
       signingSecretEmptySubtitle: "Aggiungi un segreto condiviso per firmare i payload webhook",
       signingSecretConfiguredSubtitle: "I payload webhook sono firmati con un segreto condiviso",
       signingSecretPromptTitle: "Segreto di firma webhook",
       signingSecretPromptSubtitleAdd: "Inserisci un segreto condiviso per firmare il payload di questo webhook.",
-      signingSecretPromptSubtitleReplace: "Inserisci un nuovo segreto condiviso per sostituire l’attuale segreto di firma.",
+      signingSecretPromptSubtitleReplace: "Inserisci un nuovo segreto condiviso per sostituire lâattuale segreto di firma.",
       signingSecretPromptPlaceholder: "shared-secret",
       signingSecretClearAction: "Cancella segreto",
       readyTitle: "Pronto",
-      readySubtitle: "Invia quando un turno termina e l’agente è in attesa del tuo comando",
+      readySubtitle: "Invia quando un turno termina e lâagente Ã¨ in attesa del tuo comando",
       readyPreviewTitle: "Anteprime dei messaggi pronti",
-      readyPreviewSubtitle: "Includi il testo dell’ultimo messaggio dell’assistente nelle notifiche di pronto per questo webhook",
+      readyPreviewSubtitle: "Includi il testo dellâultimo messaggio dellâassistente nelle notifiche di pronto per questo webhook",
       requestPreviewTitle: "Anteprime delle richieste",
       requestPreviewSubtitle: "Includi comandi da autorizzare, domande e opzioni di risposta nei dati di questo webhook.",
       permissionRequestsTitle: "Richieste di autorizzazione",
-      permissionRequestsSubtitle: "Invia quando una sessione è bloccata in attesa di approvazione",
+      permissionRequestsSubtitle: "Invia quando una sessione Ã¨ bloccata in attesa di approvazione",
       userActionsTitle: "Richieste di azione",
       userActionsSubtitle: "Invia quando una sessione richiede una risposta o conferma",
     },
@@ -4308,11 +4311,11 @@ export const it: TranslationStructure = {
       ready: {
         title: "Pronto",
         subtitle:
-          "Notifica quando un turno termina e l’agente è in attesa del tuo comando",
+          "Notifica quando un turno termina e lâagente Ã¨ in attesa del tuo comando",
       },
       readyPreview: {
         title: "Anteprime dei messaggi pronti",
-        subtitle: "Includi il testo dell’ultimo messaggio dell’assistente nelle notifiche push per i turni pronti",
+        subtitle: "Includi il testo dellâultimo messaggio dellâassistente nelle notifiche push per i turni pronti",
       },
       requestPreview: {
           title: "Anteprime delle richieste",
@@ -4321,7 +4324,7 @@ export const it: TranslationStructure = {
       permissionRequests: {
         title: "Richieste di autorizzazione",
         subtitle:
-          "Notifica quando una sessione è bloccata in attesa di un’approvazione",
+          "Notifica quando una sessione Ã¨ bloccata in attesa di unâapprovazione",
       },
       userActions: {
         title: "Richieste di azione",
@@ -4331,8 +4334,8 @@ export const it: TranslationStructure = {
   },
 
     notifications: {
-        permissionActionNeedsReview: "Non è stato possibile confermare la risposta inviata dalla notifica. Controlla le richieste in sospeso prima di rispondere di nuovo.",
-        permissionActionReviewUnavailable: "Impossibile aprire l’Home e l’account di questa risposta. Controlla la connessione e l’accesso nelle impostazioni, poi le richieste in sospeso.",
+        permissionActionNeedsReview: "Non Ã¨ stato possibile confermare la risposta inviata dalla notifica. Controlla le richieste in sospeso prima di rispondere di nuovo.",
+        permissionActionReviewUnavailable: "Impossibile aprire lâHome e lâaccount di questa risposta. Controlla la connessione e lâaccesso nelle impostazioni, poi le richieste in sospeso.",
       actions: {
             reviewPendingRequests: "Controlla le richieste in sospeso",
             questionReply: "Rispondi",
@@ -4350,7 +4353,7 @@ export const it: TranslationStructure = {
             command: "Comando",
             file: "File",
             selectOne: "Seleziona una risposta",
-            selectMultiple: "Seleziona più risposte",
+            selectMultiple: "Seleziona piÃ¹ risposte",
             customAnswer: "Risposta personalizzata consentita",
             localMessages: "Messaggi locali",
             remoteMessages: "Messaggi remoti",
@@ -4366,12 +4369,12 @@ export const it: TranslationStructure = {
   settingsProviders: {
         sessionRetention: {
             invalidSettings: "Correggi il JSON delle impostazioni Claude e riconnetti il computer per riprovare.",
-            permissionDenied: "Consenti l’accesso al file delle impostazioni Claude e riconnetti il computer.",
-            writeFailed: "Impossibile salvare le impostazioni Claude. Controlla l’accesso al file e riconnetti il computer.",
-            managedUnreadable: "Impossibile leggere le impostazioni dell’organizzazione. Controlla i permessi in Claude prima di modificare la conservazione.",
+            permissionDenied: "Consenti lâaccesso al file delle impostazioni Claude e riconnetti il computer.",
+            writeFailed: "Impossibile salvare le impostazioni Claude. Controlla lâaccesso al file e riconnetti il computer.",
+            managedUnreadable: "Impossibile leggere le impostazioni dellâorganizzazione. Controlla i permessi in Claude prima di modificare la conservazione.",
             group: "Gruppo",
             title: "Conservazione sessioni",
-            footer: "Configura la conservazione di Claude a livello utente su tutte le tue macchine. Le impostazioni del progetto, dell’organizzazione o di avvio esplicito possono sostituirla.",
+            footer: "Configura la conservazione di Claude a livello utente su tutte le tue macchine. Le impostazioni del progetto, dellâorganizzazione o di avvio esplicito possono sostituirla.",
             policy: "Conserva cronologia locale",
             unmanaged: "Mantieni impostazioni esistenti",
             unmanagedHint: "Interrompi la gestione; le modifiche precedenti restano.",
@@ -4391,10 +4394,10 @@ export const it: TranslationStructure = {
             pending: "In attesa del computer",
             unknown: "Aggiorna il daemon per vedere lo stato",
             error: "Impossibile applicare la conservazione",
-            managed: "Le regole dell’organizzazione possono prevalere sulla conservazione",
-            offline: "Offline · ultimo stato confermato",
+            managed: "Le regole dellâorganizzazione possono prevalere sulla conservazione",
+            offline: "Offline Â· ultimo stato confermato",
             confirmTitle: "Ridurre la conservazione Claude?",
-            confirmBody: "Un periodo più breve può consentire a Claude di eliminare la vecchia cronologia locale. La cronologia eliminata non è recuperabile. Le impostazioni del progetto o dell’organizzazione possono prevalere.",
+            confirmBody: "Un periodo piÃ¹ breve puÃ² consentire a Claude di eliminare la vecchia cronologia locale. La cronologia eliminata non Ã¨ recuperabile. Le impostazioni del progetto o dellâorganizzazione possono prevalere.",
             confirmAction: "Applica conservazione",
         },
         title: "Impostazioni del provider IA",
@@ -4403,7 +4406,7 @@ export const it: TranslationStructure = {
         "Configura opzioni specifiche del provider. Queste impostazioni possono influire sul comportamento della sessione.",
       configuration: 'Configurazione',
       cliConnection: 'Connessione CLI',
-      capabilities: 'Capacità',
+      capabilities: 'CapacitÃ ',
       models: 'Modelli',
       providerSubtitle: "Impostazioni specifiche del provider",
       stateEnabled: "Abilitato",
@@ -4418,24 +4421,24 @@ export const it: TranslationStructure = {
       enabledTitle: "Abilitato",
       enabledSubtitle: "Usa questo backend in selettori, profili e sessioni",
       releaseChannelTitle: "Canale di rilascio",
-      capabilitiesTitle: "Funzionalità",
+      capabilitiesTitle: "FunzionalitÃ ",
       resumeSupportTitle: "Supporto ripresa",
-      sessionModeSupportTitle: "Supporto modalità sessione",
-      runtimeModeSwitchingTitle: "Cambio modalità in runtime",
+      sessionModeSupportTitle: "Supporto modalitÃ  sessione",
+      runtimeModeSwitchingTitle: "Cambio modalitÃ  in runtime",
       localControlTitle: "Controllo locale",
       resumeSupportSupported: "Supportato",
       resumeSupportSupportedExperimental: "Supportato (sperimentale)",
       resumeSupportNotSupported: "Non supportato",
-      sessionModeNone: "Nessuna modalità ACP",
+      sessionModeNone: "Nessuna modalitÃ  ACP",
       sessionModeAcpPolicyPresets: "Preset policy ACP",
-      sessionModeAcpAgentModes: "Modalità agente ACP",
-      sessionModeDynamicPolicyModes: "Modalità dinamiche di policy",
-      sessionModeDynamicAgentModes: "Modalità dinamiche dell'agente",
-      sessionModeStaticAgentModes: "Modalità agente statiche",
+      sessionModeAcpAgentModes: "ModalitÃ  agente ACP",
+      sessionModeDynamicPolicyModes: "ModalitÃ  dinamiche di policy",
+      sessionModeDynamicAgentModes: "ModalitÃ  dinamiche dell'agente",
+      sessionModeStaticAgentModes: "ModalitÃ  agente statiche",
       runtimeSwitchNone: "Nessun cambio in runtime",
       runtimeSwitchMetadataGating: "Limitato dai metadati",
       runtimeSwitchAcpSetSessionMode: "ACP: setSessionMode",
-      runtimeSwitchSessionModeApi: "API modalità sessione",
+      runtimeSwitchSessionModeApi: "API modalitÃ  sessione",
       runtimeSwitchProviderNative: "Nativo del provider",
       modelsTitle: "Modelli",
       modelSelectionTitle: "Selezione modello",
@@ -4460,7 +4463,7 @@ export const it: TranslationStructure = {
       installInfoSeeSetupGuide: "Vedi guida configurazione",
       installInfoUseProviderCliInstaller: "Usa l'installer CLI del provider",
       setup: {
-          selectionFooter: "Scegli uno o più provider, poi completali uno alla volta sulla macchina selezionata.",
+          selectionFooter: "Scegli uno o piÃ¹ provider, poi completali uno alla volta sulla macchina selezionata.",
           startTitle: "Configura i provider",
           startDescription: "Metti in coda i provider selezionati e completa installazione e accesso in un unico flusso canonico.",
           queueTitle: "Coda configurazione provider",
@@ -4480,7 +4483,7 @@ export const it: TranslationStructure = {
         options: {
           systemFirst: {
             title: "Preferisci installazione di sistema",
-            subtitle: "Preferisci la CLI già installata su questa macchina.",
+            subtitle: "Preferisci la CLI giÃ  installata su questa macchina.",
           },
           managedFirst: {
             title: "Preferisci installazione gestita",
@@ -4492,15 +4495,15 @@ export const it: TranslationStructure = {
         installTitle: ({ provider }: { provider: string }) => `Installa CLI ${provider}`,
         reinstallTitle: ({ provider }: { provider: string }) => `Reinstalla CLI ${provider}`,
         autoInstallUnavailable:
-          "L’installazione automatica non è disponibile per questa macchina.",
+          "Lâinstallazione automatica non Ã¨ disponibile per questa macchina.",
         installSubtitle:
           "Installa la CLI del provider sulla macchina selezionata (best-effort).",
         reinstallSubtitle:
-          "Esegue di nuovo l’installer del provider anche se la CLI è già presente.",
+          "Esegue di nuovo lâinstaller del provider anche se la CLI Ã¨ giÃ  presente.",
         confirmInstallTitle: ({ provider }: { provider: string }) => `Installare la CLI ${provider}?`,
         confirmReinstallTitle: ({ provider }: { provider: string }) => `Reinstallare la CLI ${provider}?`,
         confirmBody: ({ provider }: { provider: string }) =>
-          `Questo eseguirà i comandi dell’installer di ${provider} sulla macchina selezionata. Continua solo se ti fidi del provider.`,
+          `Questo eseguirÃ  i comandi dellâinstaller di ${provider} sulla macchina selezionata. Continua solo se ti fidi del provider.`,
         confirmInstallConfirm: "Installa",
         confirmReinstallConfirm: "Reinstalla",
         noMachineSelected: "Nessuna macchina selezionata.",
@@ -4567,8 +4570,8 @@ export const it: TranslationStructure = {
             claude: {
                 title: "Claude Code",
                 responseLocationOptions: {
-                    app_and_terminal: { title: "App e terminale", subtitle: "Rispondi nell’app Happier o nel terminale Claude Code." },
-                    app_only: { title: "Richieste nell’app", subtitle: "Usa il flusso di richieste esistente nell’app. Claude potrebbe continuare ad accettare risposte nel suo terminale." },
+                    app_and_terminal: { title: "App e terminale", subtitle: "Rispondi nellâapp Happier o nel terminale Claude Code." },
+                    app_only: { title: "Richieste nellâapp", subtitle: "Usa il flusso di richieste esistente nellâapp. Claude potrebbe continuare ad accettare risposte nel suo terminale." },
                     terminal_only: { title: "Solo terminale", subtitle: "Rispondi nel terminale Claude Code." },
                 },
                 sections: {
@@ -4578,7 +4581,7 @@ export const it: TranslationStructure = {
                     },
                     claudeUnifiedTerminal: {
                         title: "Runtime terminale unificato",
-                        footer: "Quando è attivo, Happier invia i prompt alla stessa sessione terminale di Claude Code invece di avviare un runner Agent SDK separato."
+                        footer: "Quando Ã¨ attivo, Happier invia i prompt alla stessa sessione terminale di Claude Code invece di avviare un runner Agent SDK separato."
                     },
                     claudeCodeExperiments: {
                         title: "Esperimenti di Claude Code",
@@ -4586,11 +4589,11 @@ export const it: TranslationStructure = {
                     },
                     claudeIdleReclaim: {
                         title: "Sessioni inattive",
-                        footer: "Il prossimo prompt riprende la stessa sessione Claude e potrebbe richiedere un po’ più di tempo. Lo stato in memoria viene liberato. Attività in background, lavoro pianificato e checkpoint dei file la mantengono attiva. Le sessioni del terminale unificato restano attive."
+                        footer: "Il prossimo prompt riprende la stessa sessione Claude e potrebbe richiedere un poâ piÃ¹ di tempo. Lo stato in memoria viene liberato. AttivitÃ  in background, lavoro pianificato e checkpoint dei file la mantengono attiva. Le sessioni del terminale unificato restano attive."
                     },
                     claudeRemoteSdk: {
                         title: "Runtime classico (fallback Agent SDK)",
-                        footer: "Usa il percorso Agent SDK quando il runtime terminale unificato è disattivato o non disponibile."
+                        footer: "Usa il percorso Agent SDK quando il runtime terminale unificato Ã¨ disattivato o non disponibile."
                     }
                 },
                 fields: {
@@ -4647,12 +4650,12 @@ export const it: TranslationStructure = {
                         }
                     },
                     claudeUnifiedTerminalWorkspaceTrust: {
-                        title: "Attendibilità del workspace",
+                        title: "AttendibilitÃ  del workspace",
                         subtitle: "Scegli come risponde Happier quando Claude chiede se considerare attendibile un workspace.",
                         options: {
                             ask_every_time: {
                                 title: "Chiedi ogni volta",
-                                subtitle: "Mostra nella sessione la domanda esatta sull’attendibilità del workspace."
+                                subtitle: "Mostra nella sessione la domanda esatta sullâattendibilitÃ  del workspace."
                             },
                             always_trust_happier_workspaces: {
                                 title: "Considera sempre attendibili i workspace di Happier",
@@ -4666,23 +4669,23 @@ export const it: TranslationStructure = {
                     },
                     claudeCodeIncludeInNativeHistory: {
                         title: "Mostra le sessioni in Claude Code",
-                        subtitle: "Usa l’attribuzione Happier per le nuove sessioni Claude, incluse quelle Agent SDK. Disattivato mantiene le impostazioni predefinite."
+                        subtitle: "Usa lâattribuzione Happier per le nuove sessioni Claude, incluse quelle Agent SDK. Disattivato mantiene le impostazioni predefinite."
                     },
                     claudeCodeExperimentalAgentTeamsEnabled: {
-                        title: "Forza l’attivazione di Agent Teams",
+                        title: "Forza lâattivazione di Agent Teams",
                         subtitle: "Abilita Agent Teams sperimentale di Claude Code (sciame di agenti) in tutte le sessioni Claude avviate da Happier."
                     },
                     claudeRemoteIdleReclaimEnabled: {
                         title: "Libera i processi Claude inattivi",
-                        subtitle: "Libera memoria dopo un periodo di inattività. Disattivato per impostazione predefinita."
+                        subtitle: "Libera memoria dopo un periodo di inattivitÃ . Disattivato per impostazione predefinita."
                     },
                     claudeRemoteIdleReclaimTimeoutMinutes: {
-                        title: "Durata dell’inattività (minuti)",
+                        title: "Durata dellâinattivitÃ  (minuti)",
                         subtitle: "Scegli per quanto tempo una sessione Claude remota con questa opzione attiva resta pronta."
                     },
                     claudeRemoteAgentSdkEnabled: {
                         title: "Usa fallback Agent SDK",
-                        subtitle: "Quando il runtime terminale unificato è disattivato, instrada le sessioni Claude controllate da Happier tramite l'Agent SDK."
+                        subtitle: "Quando il runtime terminale unificato Ã¨ disattivato, instrada le sessioni Claude controllate da Happier tramite l'Agent SDK."
                     },
                     claudeRemoteDebugEnabled: {
                         title: "Modalita debug",
@@ -4742,11 +4745,11 @@ export const it: TranslationStructure = {
                     },
                     claudeLocalPermissionBridgeWaitIndefinitely: {
                         title: "Mantieni aperte le richieste finche non rispondi",
-                        subtitle: "Quando abilitato, Happier mantiene in sospeso le richieste di permesso locali di Claude finche non le approvi o rifiuti dall’interfaccia."
+                        subtitle: "Quando abilitato, Happier mantiene in sospeso le richieste di permesso locali di Claude finche non le approvi o rifiuti dallâinterfaccia."
                     },
                     claudeLocalPermissionBridgeTimeoutSeconds: {
                         title: "Timeout permessi opzionale (secondi)",
-                        subtitle: "Usato solo quando l’attesa indefinita e disattivata. Dopo questo ritardo, Happier torna al prompt del terminale di Claude."
+                        subtitle: "Usato solo quando lâattesa indefinita e disattivata. Dopo questo ritardo, Happier torna al prompt del terminale di Claude."
                     },
                     claudeRemoteEnableFileCheckpointing: {
                         title: "Checkpoint file + /rewind",
@@ -4766,7 +4769,7 @@ export const it: TranslationStructure = {
                     },
                     claudeRemoteAdvancedOptionsJson: {
                         title: "Opzioni avanzate (JSON)",
-                        subtitle: "Override avanzate dell’Agent SDK per utenti esperti (validate lato client)."
+                        subtitle: "Override avanzate dellâAgent SDK per utenti esperti (validate lato client)."
                     }
                 }
             },
@@ -4775,7 +4778,7 @@ export const it: TranslationStructure = {
                 sections: {
                     cliGeneration: {
                         title: "Versione di OpenCode",
-                        footer: "Automatico preferisce opencode, ripiega su opencode2 e rileva l’API server dopo l’avvio. Stabile seleziona sempre opencode, ma rileva comunque V1 o V2. V2 preferisce opencode2 e altrimenti usa opencode con V2 selezionato. Gli strumenti MCP di Happier funzionano con V2 in modalità ACP; la sua API server non supporta ancora la registrazione MCP dinamica."
+                        footer: "Automatico preferisce opencode, ripiega su opencode2 e rileva lâAPI server dopo lâavvio. Stabile seleziona sempre opencode, ma rileva comunque V1 o V2. V2 preferisce opencode2 e altrimenti usa opencode con V2 selezionato. Gli strumenti MCP di Happier funzionano con V2 in modalitÃ  ACP; la sua API server non supporta ancora la registrazione MCP dinamica."
                     },
                     backendMode: {
                         title: "Modalita backend",
@@ -4792,7 +4795,7 @@ export const it: TranslationStructure = {
                         subtitle: "Scegli quale comando OpenCode installato avvia Happier.",
                         options: {
                             auto: { title: "Automatico (consigliato)", subtitle: "Preferisce opencode e ripiega su opencode2." },
-                            stable: { title: "Stabile", subtitle: "Avvia sempre opencode e rileva l’API dopo l’avvio." },
+                            stable: { title: "Stabile", subtitle: "Avvia sempre opencode e rileva lâAPI dopo lâavvio." },
                             v2: { title: "V2", subtitle: "Preferisce opencode2; altrimenti avvia opencode con V2 selezionato." }
                         }
                     },
@@ -4812,7 +4815,7 @@ export const it: TranslationStructure = {
                     },
                     opencodeServerBaseUrl: {
                         title: "URL server OpenCode esistente",
-                        subtitle: "Override opzionale per un server OpenCode gestito dall’utente."
+                        subtitle: "Override opzionale per un server OpenCode gestito dallâutente."
                     }
                 }
             },
@@ -4827,7 +4830,7 @@ export const it: TranslationStructure = {
                 sections: {
                     cli: {
                         title: "CLI di Cursor",
-                        footer: "Usa un binario Cursor specifico quando il rilevamento automatico non basta. Happier preferisce cursor-agent e può usare agent come fallback quando è abilitato."
+                        footer: "Usa un binario Cursor specifico quando il rilevamento automatico non basta. Happier preferisce cursor-agent e puÃ² usare agent come fallback quando Ã¨ abilitato."
                     }
                 },
                 fields: {
@@ -4837,11 +4840,11 @@ export const it: TranslationStructure = {
                     },
                     cursorApiEndpoint: {
                         title: "Endpoint API di Cursor",
-                        subtitle: "Override opzionale dell’endpoint API di Cursor Agent."
+                        subtitle: "Override opzionale dellâendpoint API di Cursor Agent."
                     },
                     cursorAgentFallbackEnabled: {
                         title: "Consenti fallback agent",
-                        subtitle: "Usa il comando agent quando cursor-agent non è disponibile."
+                        subtitle: "Usa il comando agent quando cursor-agent non Ã¨ disponibile."
                     }
                 }
             },
@@ -4878,9 +4881,9 @@ export const it: TranslationStructure = {
           title: "Codex",
           sections: {
             backendMode: {
-              title: "Modalità di instradamento",
+              title: "ModalitÃ  di instradamento",
               footer:
-                "Scegli come instradare Codex. App Server è l'impostazione predefinita consigliata. Il cambio locale/remoto e la ripresa funzionano con App Server; ACP resta disponibile come fallback legacy.",
+                "Scegli come instradare Codex. App Server Ã¨ l'impostazione predefinita consigliata. Il cambio locale/remoto e la ripresa funzionano con App Server; ACP resta disponibile come fallback legacy.",
             },
             installOverrides: {
               title: "Override origine installazione",
@@ -4891,7 +4894,7 @@ export const it: TranslationStructure = {
           fields: {
             codexReasoningSummaries: {
                 title: "Riepiloghi del ragionamento",
-                footer: "Controlla se Codex genera riepiloghi, indipendentemente dalla visualizzazione nella conversazione. Si applica all’avvio o alla ripresa di una sessione. La disponibilità dipende dal modello.",
+                footer: "Controlla se Codex genera riepiloghi, indipendentemente dalla visualizzazione nella conversazione. Si applica allâavvio o alla ripresa di una sessione. La disponibilitÃ  dipende dal modello.",
                 generation: "Generazione",
                 options: {
                     default: "Usa la configurazione di Codex o il valore predefinito del modello.",
@@ -4900,12 +4903,12 @@ export const it: TranslationStructure = {
                 },
             },
             codexBackendMode: {
-              title: "Modalità di instradamento di Codex",
+              title: "ModalitÃ  di instradamento di Codex",
               subtitle: "Seleziona App Server, ACP o MCP.",
               options: {
                 appServer: {
                   title: "Server dell'app",
-                  subtitle: "Modalità ufficiale consigliata di Codex app-server",
+                  subtitle: "ModalitÃ  ufficiale consigliata di Codex app-server",
                 },
                 acp: {
                   title: "ACP",
@@ -4913,7 +4916,7 @@ export const it: TranslationStructure = {
                 },
                 mcp: {
                   title: "MCP",
-                  subtitle: "Modalità MCP predefinita di Codex",
+                  subtitle: "ModalitÃ  MCP predefinita di Codex",
                 },
               },
             },
@@ -4948,12 +4951,12 @@ export const it: TranslationStructure = {
       title: 'Superfici in vetro',
       footer: 'Usa un materiale sfocato traslucido per le superfici in vetro fluttuanti: la barra delle schede, il pulsante per andare in fondo e altro ancora.',
       enable: 'Sfocatura vetro',
-      intensity: 'Intensità sfocatura',
+      intensity: 'IntensitÃ  sfocatura',
       intensityLight: 'Leggera',
       intensityRegular: 'Normale',
       intensityStrong: 'Forte',
       composer: 'Compositore in vetro',
-      composerHint: 'Abbina la barra delle schede — usa il suo colore di superficie e proietta un\'ombra per il compositore di messaggi.',
+      composerHint: 'Abbina la barra delle schede â usa il suo colore di superficie e proietta un\'ombra per il compositore di messaggi.',
     },
     tabBarBadges: {
       title: 'Badge della barra schede',
@@ -4981,7 +4984,7 @@ export const it: TranslationStructure = {
     displayDescription: "Controlla layout e spaziatura",
     contentWidth: "Larghezza contenuto",
     contentWidthDescription:
-      "Scegli quanto può allargarsi il contenuto principale",
+      "Scegli quanto puÃ² allargarsi il contenuto principale",
     contentWidthOptions: {
       compact: "Compatta",
       compactDescription: "Mantieni il contenuto principale limitato a 850 px",
@@ -5013,9 +5016,9 @@ export const it: TranslationStructure = {
     inlineToolCalls: "Chiamate strumenti inline",
     inlineToolCallsDescription:
       "Mostra le chiamate agli strumenti direttamente nei messaggi di chat",
-    expandTodoLists: "Espandi liste di attività",
+    expandTodoLists: "Espandi liste di attivitÃ ",
     expandTodoListsDescription:
-      "Mostra tutte le attività invece dei soli cambiamenti",
+      "Mostra tutte le attivitÃ  invece dei soli cambiamenti",
     showLineNumbersInDiffs: "Mostra numeri di riga nelle differenze",
     showLineNumbersInDiffsDescription:
       "Mostra i numeri di riga nei diff del codice",
@@ -5034,7 +5037,7 @@ export const it: TranslationStructure = {
       "Manda a capo le righe lunghe nelle anteprime del codice e negli editor invece di scorrere orizzontalmente",
     alwaysShowContextSize: "Mostra sempre dimensione contesto",
     alwaysShowContextSizeDescription:
-      "Mostra l'uso del contesto anche quando non è vicino al limite",
+      "Mostra l'uso del contesto anche quando non Ã¨ vicino al limite",
     agentInputActionBarLayout: "Barra azioni di input",
     agentInputActionBarLayoutDescription:
       "Scegli come vengono mostrati i chip azione sopra il campo di input",
@@ -5044,7 +5047,7 @@ export const it: TranslationStructure = {
       scroll: "Scorrevole",
       collapsed: "Compresso",
     },
-    agentInputChipDensity: "Densità dei chip azione",
+    agentInputChipDensity: "DensitÃ  dei chip azione",
     agentInputChipDensityDescription:
       "Scegli se i chip azione mostrano etichette o icone",
     agentInputChipDensityOptions: {
@@ -5054,7 +5057,7 @@ export const it: TranslationStructure = {
     },
     loadingIndicator: "Indicatore di caricamento",
     loadingIndicatorStyle: "Stile",
-    loadingIndicatorDescription: "Come appaiono gli indicatori mentre il lavoro è in corso",
+    loadingIndicatorDescription: "Come appaiono gli indicatori mentre il lavoro Ã¨ in corso",
     loadingIndicatorFooter: "Con Riduci movimento attivo, gli stili a punti restano fermi e sfumano dolcemente, e l'Anello classico smette di girare.",
     loadingIndicatorOptions: {
       wave: "Onda",
@@ -5068,20 +5071,20 @@ export const it: TranslationStructure = {
       radar: "Radar",
       ripple: "Increspatura",
       aurora: "Aurora",
-      hWave: "H · Onda",
-      hHandwritten: "H · Scritto a mano",
-      hBuildAndRelease: "H · Costruisci e rilascia",
-      hRelay: "H · Staffetta",
-      hTwinStems: "H · Steli gemelli",
-      hSlowBreath: "H · Respiro lento",
-      hStarfield: "H · Campo stellare",
-      hSweep: "H · Scansione",
-      hRadar: "H · Radar",
-      hRipple: "H · Increspatura",
-      hAurora: "H · Aurora",
+      hWave: "H Â· Onda",
+      hHandwritten: "H Â· Scritto a mano",
+      hBuildAndRelease: "H Â· Costruisci e rilascia",
+      hRelay: "H Â· Staffetta",
+      hTwinStems: "H Â· Steli gemelli",
+      hSlowBreath: "H Â· Respiro lento",
+      hStarfield: "H Â· Campo stellare",
+      hSweep: "H Â· Scansione",
+      hRadar: "H Â· Radar",
+      hRipple: "H Â· Increspatura",
+      hAurora: "H Â· Aurora",
       classicRing: "Anello classico",
     },
-    loadingIndicatorSpeed: "Velocità",
+    loadingIndicatorSpeed: "VelocitÃ ",
     loadingIndicatorSpeedDescription: "Quanto velocemente la luce attraversa i punti",
     loadingIndicatorSpeedOptions: {
       slow: "Lenta",
@@ -5126,14 +5129,14 @@ export const it: TranslationStructure = {
       "Mostra le icone del provider IA sugli avatar di sessione",
     compactSessionView: "Vista sessioni compatta",
     compactSessionViewDescription:
-      "Mostra le sessioni attive in un layout più compatto",
+      "Mostra le sessioni attive in un layout piÃ¹ compatto",
     compactSessionViewMinimal: "Vista compatta minima",
     compactSessionViewMinimalDescription:
-      "Usa il layout di riga sessione più stretto",
+      "Usa il layout di riga sessione piÃ¹ stretto",
     text: "Testo",
     textDescription: "Regola la dimensione del testo nell'app",
     textSize: "Dimensione testo",
-    textSizeDescription: "Rendi il testo più grande o più piccolo",
+    textSizeDescription: "Rendi il testo piÃ¹ grande o piÃ¹ piccolo",
     textSizeOptions: {
       xxsmall: "Molto molto piccolo",
       xsmall: "Molto piccolo",
@@ -5143,15 +5146,15 @@ export const it: TranslationStructure = {
       xlarge: "Molto grande",
       xxlarge: "Molto molto grande",
     },
-    itemDensity: "Densità elementi",
+    itemDensity: "DensitÃ  elementi",
     itemDensityDescription: "Scegli quanto grandi devono apparire righe e impostazioni in tutta l'app",
     itemDensityOptions: {
       comfortable: "Predefinita",
       comfortableDescription: "Usa dimensioni e spaziatura standard per le righe",
       cozy: "Intermedia",
-      cozyDescription: "Usa righe leggermente più compatte senza arrivare al layout compatto",
+      cozyDescription: "Usa righe leggermente piÃ¹ compatte senza arrivare al layout compatto",
       compact: "Compatta",
-      compactDescription: "Mostra più righe sullo schermo con spaziatura ridotta",
+      compactDescription: "Mostra piÃ¹ righe sullo schermo con spaziatura ridotta",
     },
   },
 
@@ -5168,20 +5171,20 @@ export const it: TranslationStructure = {
     // Features settings screen
     experiments: "Esperimenti",
     experimentsDescription:
-      "Abilita funzionalità sperimentali ancora in sviluppo. Queste funzionalità possono essere instabili o cambiare senza preavviso.",
-    experimentalFeatures: "Funzionalità sperimentali",
-    experimentalFeaturesEnabled: "Funzionalità sperimentali abilitate",
-    experimentalFeaturesDisabled: "Usando solo funzionalità stabili",
+      "Abilita funzionalitÃ  sperimentali ancora in sviluppo. Queste funzionalitÃ  possono essere instabili o cambiare senza preavviso.",
+    experimentalFeatures: "FunzionalitÃ  sperimentali",
+    experimentalFeaturesEnabled: "FunzionalitÃ  sperimentali abilitate",
+    experimentalFeaturesDisabled: "Usando solo funzionalitÃ  stabili",
     experimentalOptions: "Opzioni sperimentali",
     experimentalOptionsDescription:
-      "Scegli quali funzionalità sperimentali sono abilitate.",
-    localTogglesTitle: "Funzionalità",
+      "Scegli quali funzionalitÃ  sperimentali sono abilitate.",
+    localTogglesTitle: "FunzionalitÃ ",
     localTogglesFooter:
-      "Interruttori locali per funzionalità (indipendenti dal supporto del server).",
+      "Interruttori locali per funzionalitÃ  (indipendenti dal supporto del server).",
     featureDiagnostics: {
-      title: "Diagnostica funzionalità",
+      title: "Diagnostica funzionalitÃ ",
       footer:
-        "Decisioni sulle funzionalità risolte (policy di build, policy locale, probe daemon/server e ambito).",
+        "Decisioni sulle funzionalitÃ  risolte (policy di build, policy locale, probe daemon/server e ambito).",
       decisionUnknown: "sconosciuto",
       decisionEnabled: "abilitato",
       decisionBlocked: ({
@@ -5199,10 +5202,10 @@ export const it: TranslationStructure = {
           "Abilita superfici UI e pianificazione delle automazioni",
         expExecutionRuns: "Esecuzioni",
       expExecutionRunsSubtitle:
-        "Abilita superfici di controllo per le esecuzioni (sub‑agenti / revisioni)",
+        "Abilita superfici di controllo per le esecuzioni (subâagenti / revisioni)",
       expAttachmentsUploads: "Caricamento allegati",
       expAttachmentsUploadsSubtitle:
-        "Abilita caricamento di file/immagini così l'agente può leggerli dal disco",
+        "Abilita caricamento di file/immagini cosÃ¬ l'agente puÃ² leggerli dal disco",
       expUsageReporting: "Report di utilizzo",
       expUsageReportingSubtitle: "Abilita schermate di utilizzo e report dei token",
     expScmOperations: "Operazioni di controllo versione",
@@ -5216,7 +5219,7 @@ export const it: TranslationStructure = {
         "Abilita evidenziazione sintassi nelle viste diff e codice (con limiti prestazionali)",
       expFilesAdvancedSyntaxHighlighting: "Evidenziazione sintassi avanzata",
       expFilesAdvancedSyntaxHighlightingSubtitle:
-        "Usa evidenziazione più pesante e ad alta fedeltà (solo web, può essere più lenta)",
+        "Usa evidenziazione piÃ¹ pesante e ad alta fedeltÃ  (solo web, puÃ² essere piÃ¹ lenta)",
       expFilesEditor: "Editor file incorporato",
       expFilesEditorSubtitle:
         "Abilita modifica dei file direttamente dal browser file (Monaco su web/desktop, CodeMirror su native)",
@@ -5229,7 +5232,7 @@ export const it: TranslationStructure = {
       expSessionType: "Selettore tipo sessione",
       expSessionTypeSubtitle:
         "Mostra il selettore del tipo di sessione (semplice vs worktree)",
-      expZen: "Modalità Zen",
+      expZen: "ModalitÃ  Zen",
       expZenSubtitle: "Abilita la voce di navigazione Zen",
       expVoiceAuthFlow: "Flusso di autenticazione voce",
       expVoiceAuthFlowSubtitle:
@@ -5258,9 +5261,9 @@ export const it: TranslationStructure = {
     expPetsCompanionSubtitle: "Attiva le superfici compagno di Blink e la selezione locale delle mascotte",
     expFriends: "Amici",
     expFriendsSubtitle: "Abilita le funzioni Amici (scheda Posta in arrivo e condivisione sessioni)",
-    webFeatures: "Funzionalità web",
+    webFeatures: "FunzionalitÃ  web",
     webFeaturesDescription:
-      "Funzionalità disponibili solo nella versione web dell'app.",
+      "FunzionalitÃ  disponibili solo nella versione web dell'app.",
     enterToSend: "Invio con Enter",
     enterToSendEnabled:
       "Premi Invio per inviare (Maiusc+Invio per una nuova riga)",
@@ -5270,7 +5273,7 @@ export const it: TranslationStructure = {
       historyScopeGlobal: "Scorri cronologia su tutte le sessioni",
       historyScopeModalTitle: "Cronologia messaggi",
       historyScopeModalMessage:
-        "Scegli se Freccia su/Freccia giù scorre solo i messaggi inviati in questa sessione o su tutte le sessioni.",
+        "Scegli se Freccia su/Freccia giÃ¹ scorre solo i messaggi inviati in questa sessione o su tutte le sessioni.",
       historyScopePerSessionOption: "Per sessione",
       historyScopeGlobalOption: "Globale",
       commandPalette: "Palette comandi",
@@ -5281,7 +5284,7 @@ export const it: TranslationStructure = {
       hiddenInactiveSessionsEmptyStateTitle: "Nessuna sessione attiva in questo momento",
       hiddenInactiveSessionsEmptyStateSubtitle: "Le sessioni inattive sono nascoste in questo elenco",
       hiddenInactiveSessionsSectionTitle: "Sessioni inattive",
-      hiddenInactiveSessionsSectionSubtitle: "Nascoste nell'elenco principale perché lì vengono mostrate solo le chat attive",
+      hiddenInactiveSessionsSectionSubtitle: "Nascoste nell'elenco principale perchÃ© lÃ¬ vengono mostrate solo le chat attive",
     sessionListGroupGitWorktrees: "Raggruppa i worktree Git per repository",
     sessionListGroupGitWorktreesSubtitle: "Mantieni insieme le sessioni dello stesso repository. Disattiva per raggruppare per directory.",
     sessionListActiveGrouping: "Raggruppamento sessioni attive",
@@ -5294,7 +5297,7 @@ export const it: TranslationStructure = {
       projectTitle: "Progetto",
       projectSubtitle: "Raggruppa le sessioni per macchina + percorso",
       dateTitle: "Data",
-      dateSubtitle: "Raggruppa le sessioni per data dell'ultima attività",
+      dateSubtitle: "Raggruppa le sessioni per data dell'ultima attivitÃ ",
     },
     groupInactiveSessionsByProject: "Raggruppa sessioni inattive per progetto",
     groupInactiveSessionsByProjectSubtitle:
@@ -5320,19 +5323,19 @@ export const it: TranslationStructure = {
   },
 
   errors: {
-    quotaRefreshFailed: "Impossibile aggiornare l’utilizzo. Riprova.",
-    quotaRefreshRetryAt: ({ time }: { time: string }) => `Impossibile aggiornare l’utilizzo. Riprova dopo ${time}.`,
-    machineRpcDecryptionFailed: "Impossibile decifrare i dati di questa macchina. Accedi con la chiave dell’account corrispondente e riprova.",
-    machineRpcContextUnavailable: "La connessione a questa macchina non è disponibile. Aggiorna le macchine e riprova.",
-    networkError: "Si è verificato un errore di rete",
-    serverError: "Si è verificato un errore del server",
-    unknownError: "Si è verificato un errore sconosciuto",
+    quotaRefreshFailed: "Impossibile aggiornare lâutilizzo. Riprova.",
+    quotaRefreshRetryAt: ({ time }: { time: string }) => `Impossibile aggiornare lâutilizzo. Riprova dopo ${time}.`,
+    machineRpcDecryptionFailed: "Impossibile decifrare i dati di questa macchina. Accedi con la chiave dellâaccount corrispondente e riprova.",
+    machineRpcContextUnavailable: "La connessione a questa macchina non Ã¨ disponibile. Aggiorna le macchine e riprova.",
+    networkError: "Si Ã¨ verificato un errore di rete",
+    serverError: "Si Ã¨ verificato un errore del server",
+    unknownError: "Si Ã¨ verificato un errore sconosciuto",
     connectionTimeout: "Connessione scaduta",
     authenticationFailed: "Autenticazione non riuscita",
     permissionDenied: "Permesso negato",
-    permissionDeniedReadOnlyMode: "Negato dalla modalità Sola lettura (le azioni di scrittura sono negate).",
+    permissionDeniedReadOnlyMode: "Negato dalla modalitÃ  Sola lettura (le azioni di scrittura sono negate).",
     permissionCanceled: "Permesso annullato",
-    permissionCanceledSessionInactive: "La sessione è inattiva — questa richiesta di permesso non può essere approvata.",
+    permissionCanceledSessionInactive: "La sessione Ã¨ inattiva â questa richiesta di permesso non puÃ² essere approvata.",
       fileNotFound: "File non trovato",
       invalidFormat: "Formato non valido",
       operationFailed: "Operazione non riuscita",
@@ -5346,27 +5349,27 @@ export const it: TranslationStructure = {
       sessionNotFound: "Sessione non trovata",
       voiceSessionFailed: "Avvio della sessione vocale non riuscito",
       voiceServiceUnavailable:
-      "Il servizio vocale non è temporaneamente disponibile",
+      "Il servizio vocale non Ã¨ temporaneamente disponibile",
       voiceSessionLimitStarted: ({ duration }: { duration: string }) =>
       `Limite sessione vocale: circa ${duration}.`,
       voiceSessionLimitExpiring: ({ duration }: { duration: string }) =>
-      `La sessione vocale terminerà tra circa ${duration}.`,
+      `La sessione vocale terminerÃ  tra circa ${duration}.`,
       voiceSessionLimitExpired:
-      "La sessione vocale ha raggiunto il limite di tempo corrente ed è terminata.",
-    voiceAlreadyStarting: "La voce si sta già avviando in un’altra sessione",
+      "La sessione vocale ha raggiunto il limite di tempo corrente ed Ã¨ terminata.",
+    voiceAlreadyStarting: "La voce si sta giÃ  avviando in unâaltra sessione",
     oauthInitializationFailed: "Impossibile inizializzare il flusso OAuth",
     tokenStorageFailed: "Impossibile salvare i token di autenticazione",
     oauthStateMismatch: "Convalida di sicurezza non riuscita. Riprova",
     providerAlreadyLinked: ({ provider }: { provider: string }) =>
-      `${provider} è già collegato a un account Happier esistente. Per accedere su questo dispositivo, collegalo da un dispositivo che ha già effettuato l’accesso.`,
+      `${provider} Ã¨ giÃ  collegato a un account Happier esistente. Per accedere su questo dispositivo, collegalo da un dispositivo che ha giÃ  effettuato lâaccesso.`,
     tokenExchangeFailed: "Impossibile scambiare il codice di autorizzazione",
     oauthAuthorizationDenied: "Autorizzazione negata",
     webViewLoadFailed: "Impossibile caricare la pagina di autenticazione",
     failedToLoadProfile: "Impossibile caricare il profilo utente",
     userNotFound: "Utente non trovato",
-    sessionDeleted: "La sessione non è disponibile",
+    sessionDeleted: "La sessione non Ã¨ disponibile",
     sessionDeletedDescription:
-      "Potrebbe essere stata eliminata o potresti non avere più accesso.",
+      "Potrebbe essere stata eliminata o potresti non avere piÃ¹ accesso.",
 
     // Error functions with context
     fieldError: ({ field, reason }: { field: string; reason: string }) =>
@@ -5401,7 +5404,7 @@ export const it: TranslationStructure = {
     failedToSendRequest: "Impossibile inviare la richiesta di amicizia",
     failedToResumeSession: "Impossibile riprendere la sessione",
     failedToSendMessage: "Impossibile inviare il messaggio",
-    failedToSwitchControl: "Impossibile cambiare la modalità di controllo",
+    failedToSwitchControl: "Impossibile cambiare la modalitÃ  di controllo",
     cannotShareWithSelf: "Non puoi condividere con te stesso",
     canOnlyShareWithFriends: "Puoi condividere solo con amici",
     shareNotFound: "Condivisione non trovata",
@@ -5411,12 +5414,12 @@ export const it: TranslationStructure = {
     invalidShareLink: "Link di condivisione non valido o scaduto",
     missingPermissionId: "Manca l'ID del permesso",
     codexResumeNotInstalledTitle:
-      "Il server di ripresa di Codex non è installato su questa macchina",
+      "Il server di ripresa di Codex non Ã¨ installato su questa macchina",
     codexResumeNotInstalledMessage:
-      "Per riprendere una conversazione di Codex, installa il server di ripresa di Codex sulla macchina di destinazione (Dettagli macchina → Installables).",
-    codexAcpNotInstalledTitle: "Codex ACP non è installato su questa macchina",
+      "Per riprendere una conversazione di Codex, installa il server di ripresa di Codex sulla macchina di destinazione (Dettagli macchina â Installables).",
+    codexAcpNotInstalledTitle: "Codex ACP non Ã¨ installato su questa macchina",
     codexAcpNotInstalledMessage:
-      "Per usare l'esperimento Codex ACP, installa codex-acp sulla macchina di destinazione (Dettagli macchina → Installables) o disattiva l'esperimento.",
+      "Per usare l'esperimento Codex ACP, installa codex-acp sulla macchina di destinazione (Dettagli macchina â Installables) o disattiva l'esperimento.",
   },
 
   deps: {
@@ -5426,7 +5429,7 @@ export const it: TranslationStructure = {
     installed: "Installato",
     installLog: ({ path }: { path: string }) => `Log di installazione: ${path}`,
     installable: {
-        downloading: "Download in corso… Tocca per aggiornare.",
+        downloading: "Download in corsoâ¦ Tocca per aggiornare.",
         install: "Installa",
         update: "Aggiorna",
         reinstall: "Reinstalla",
@@ -5465,7 +5468,7 @@ export const it: TranslationStructure = {
         installedVersion: string;
         latestVersion: string;
       }) =>
-        `Installato (v${installedVersion}) — aggiornamento disponibile (v${latestVersion})`,
+        `Installato (v${installedVersion}) â aggiornamento disponibile (v${latestVersion})`,
       notInstalled: "Non installato",
       latest: "Ultimo",
       latestSubtitle: ({ version, tag }: { version: string; tag: string }) =>
@@ -5489,10 +5492,10 @@ export const it: TranslationStructure = {
     title: "Avvia nuova sessione",
     selectAiProfileTitle: "Seleziona profilo IA",
     selectAiProfileDescription:
-      "Seleziona un profilo IA per applicare variabili d’ambiente e valori predefiniti alla sessione.",
+      "Seleziona un profilo IA per applicare variabili dâambiente e valori predefiniti alla sessione.",
     changeProfile: "Cambia profilo",
     aiBackendSelectedByProfile:
-      "Il backend IA è determinato dal profilo. Per cambiarlo, seleziona un profilo diverso.",
+      "Il backend IA Ã¨ determinato dal profilo. Per cambiarlo, seleziona un profilo diverso.",
     selectAiBackendTitle: "Seleziona backend IA",
     aiBackendLimitedByProfileAndMachineClis:
       "Limitato dal profilo selezionato e dalle CLI disponibili su questa macchina.",
@@ -5507,7 +5510,7 @@ export const it: TranslationStructure = {
     selectWorkingDirectoryTitle: "Seleziona directory di lavoro",
     selectWorkingDirectoryDescription:
       "Scegli la cartella usata per comandi e contesto.",
-    selectPermissionModeTitle: "Seleziona modalità di permessi",
+    selectPermissionModeTitle: "Seleziona modalitÃ  di permessi",
     selectPermissionModeDescription:
       "Controlla quanto rigidamente le azioni richiedono approvazione.",
     selectModelTitle: "Seleziona modello IA",
@@ -5516,13 +5519,13 @@ export const it: TranslationStructure = {
       selectTitle: "Seleziona checkout",
       noWorktree: "Cartella corrente",
       noWorktreeSubtitle:
-        "Usa la cartella già selezionata senza collegare un checkout del workspace.",
+        "Usa la cartella giÃ  selezionata senza collegare un checkout del workspace.",
       noWorktreeSectionTitle: "Cartella corrente",
       existingWorktreesSectionTitle: "Checkout collegati",
       actionsSectionTitle: "Azioni",
       newWorktree: "Nuovo worktree",
       newWorktreeSubtitle: "Crea e usa un nuovo worktree Git per questa sessione.",
-      pendingWorktreeSubtitle: ({ branch, path }: { branch: string; path: string }) => `Da ${branch} · ${path}`,
+      pendingWorktreeSubtitle: ({ branch, path }: { branch: string; path: string }) => `Da ${branch} Â· ${path}`,
       existingWorktree: "Worktree esistente",
       existingWorktreeSubtitle:
         "Scegli un worktree Git esistente per questa sessione.",
@@ -5538,18 +5541,18 @@ export const it: TranslationStructure = {
       branchPickerCurrentHeadDescription:
         "Parti dal ramo attualmente selezionato in questo repository.",
       branchPickerEmpty: "Nessun ramo disponibile per questo repository.",
-      branchPickerSearchPlaceholder: "Cerca rami…",
+      branchPickerSearchPlaceholder: "Cerca ramiâ¦",
       branchPickerRefreshA11y: "Aggiorna rami",
       branchPickerLoadingA11y: "Caricamento rami",
       branchPickerRefreshingA11y: "Aggiornamento rami",
       primaryDetailDescription:
         "Usa il checkout principale collegato di questo workspace sulla macchina selezionata.",
       gitWorktreeDetailDescription:
-        "Usa un checkout Git worktree già collegato per questa sessione.",
+        "Usa un checkout Git worktree giÃ  collegato per questa sessione.",
       existingBranchWorktreeDescription:
-        "Questo ramo ha già un worktree. Puoi riutilizzarlo direttamente oppure creare da lì un nuovo ramo.",
+        "Questo ramo ha giÃ  un worktree. Puoi riutilizzarlo direttamente oppure creare da lÃ¬ un nuovo ramo.",
       existingBranchDescription:
-        "Questo ramo può essere usato direttamente in un nuovo worktree, oppure puoi creare da lì un nuovo ramo.",
+        "Questo ramo puÃ² essere usato direttamente in un nuovo worktree, oppure puoi creare da lÃ¬ un nuovo ramo.",
       createNewBranchFromBranchHint:
         "Usa Applica per creare un nuovo ramo e worktree da questo ramo.",
       useExistingBranchAction: "Usa ramo esistente",
@@ -5565,21 +5568,21 @@ export const it: TranslationStructure = {
     noMachinesFound:
       "Nessuna macchina trovata. Avvia prima una sessione Happier sul tuo computer.",
     allMachinesOffline: "Tutte le macchine sembrano offline",
-    machineOfflineInlineTitle: "La macchina è offline",
+    machineOfflineInlineTitle: "La macchina Ã¨ offline",
     machineOfflineInlineBody:
-      "Avvia il daemon su questa macchina o scegli un’altra macchina prima di creare una sessione.",
+      "Avvia il daemon su questa macchina o scegli unâaltra macchina prima di creare una sessione.",
     machineOfflineCannotStartStatus: "offline (impossibile avviare la sessione)",
     automationChip: {
       default: "Automatizza",
       interval: ({ minutes }: { minutes: number }) => `Ogni ${minutes} min`,
       cron: "Programmazione cron",
     },
-    machineDetails: "Visualizza dettagli macchina →",
+    machineDetails: "Visualizza dettagli macchina â",
     directoryDoesNotExist: "Directory non trovata",
     createDirectoryConfirm: ({ directory }: { directory: string }) =>
       `La directory ${directory} non esiste. Vuoi crearla?`,
     sessionStarted: "Sessione avviata",
-    sessionStartedMessage: "La sessione è stata avviata con successo.",
+    sessionStartedMessage: "La sessione Ã¨ stata avviata con successo.",
     sessionSpawningFailed:
       "Avvio sessione non riuscito - nessun ID sessione restituito.",
     startingSession: "Avvio sessione...",
@@ -5593,15 +5596,15 @@ export const it: TranslationStructure = {
     daemonRpcUnavailableTitle: "Daemon non disponibile",
     daemonRpcUnavailableBody:
       "Happier non riesce a raggiungere il daemon su questa macchina. Potrebbe essere offline, in avvio o disconnesso dal server.",
-    launchStillPendingTitle: "L’avvio è ancora in corso",
+    launchStillPendingTitle: "Lâavvio Ã¨ ancora in corso",
     createdWithSetupIssueTitle: "Sessione creata",
-    createdWithSetupIssueBody: "La sessione è stata creata, ma la configurazione iniziale non è stata completata. Puoi riprovare da questa schermata senza creare un’altra sessione.",
+    createdWithSetupIssueBody: "La sessione Ã¨ stata creata, ma la configurazione iniziale non Ã¨ stata completata. Puoi riprovare da questa schermata senza creare unâaltra sessione.",
     launchStillPendingBody:
-      "Happier non ha ancora confermato la nuova sessione. La richiesta di avvio è ancora salvata. Riprova per continuare lo stesso avvio senza creare una sessione duplicata.",
+      "Happier non ha ancora confermato la nuova sessione. La richiesta di avvio Ã¨ ancora salvata. Riprova per continuare lo stesso avvio senza creare una sessione duplicata.",
     connectedServiceSwitchUnavailable: {
       title: "Cambio non disponibile",
       body: ({ reason, agentId }: { reason: string; agentId: string }) =>
-        `Questa sessione non può continuare con il nuovo account perché non è stato possibile trasferire la conversazione ${agentId} precedente (${reason}).\n\nPuoi invece ricominciare da capo con il nuovo account: questo avvia una nuova conversazione senza la cronologia precedente.`,
+        `Questa sessione non puÃ² continuare con il nuovo account perchÃ© non Ã¨ stato possibile trasferire la conversazione ${agentId} precedente (${reason}).\n\nPuoi invece ricominciare da capo con il nuovo account: questo avvia una nuova conversazione senza la cronologia precedente.`,
       startFreshAction: "Ricomincia da capo con il nuovo account",
     },
     noMachineSelected: "Seleziona una macchina per avviare la sessione",
@@ -5660,11 +5663,11 @@ export const it: TranslationStructure = {
       thisMachine: "questa macchina",
       anyMachine: "qualsiasi macchina",
       installCommand: ({ command }: { command: string }) =>
-        `Installa: ${command} •`,
+        `Installa: ${command} â¢`,
       installCliIfAvailable: ({ cli }: { cli: string }) =>
-        `Installa la CLI di ${cli} se disponibile •`,
-      viewInstallationGuide: "Vedi guida di installazione →",
-      viewGeminiDocs: "Vedi documentazione Gemini →",
+        `Installa la CLI di ${cli} se disponibile â¢`,
+      viewInstallationGuide: "Vedi guida di installazione â",
+      viewGeminiDocs: "Vedi documentazione Gemini â",
     },
     worktree: {
       creating: ({ name }: { name: string }) =>
@@ -5696,7 +5699,7 @@ export const it: TranslationStructure = {
         title: "Assegna un nome al worktree",
         backLabel: "Branch",
         placeholder: "Assegna un nome a questo worktree",
-        emptyHint: "Diventerà il nome del nuovo branch e del worktree.",
+        emptyHint: "DiventerÃ  il nome del nuovo branch e del worktree.",
         suggestedSectionTitle: "Suggerito",
         suggestedSubtitle: "Usa il nome generato",
         useSuggested: ({ name }: { name: string }) => `Usa il nome suggerito: ${name}`,
@@ -5708,7 +5711,7 @@ export const it: TranslationStructure = {
         },
       },
       reuseOrCreate: {
-        title: "Il branch ha già un worktree",
+        title: "Il branch ha giÃ  un worktree",
         useExisting: "Usa worktree esistente",
         createNew: "Crea nuovo worktree da questo branch",
         createNewSubtitle: "Dirama in un nuovo worktree con nome",
@@ -5727,14 +5730,14 @@ export const it: TranslationStructure = {
       subtitle: ({ agent }: { agent: string }) =>
         `Incolla un ID sessione ${agent} per riprendere`,
       placeholder: ({ agent }: { agent: string }) =>
-        `Incolla ID sessione ${agent}…`,
+        `Incolla ID sessione ${agent}â¦`,
       browse: "Sfoglia sessioni",
       paste: "Incolla",
       save: "Salva",
       clearAndRemove: "Cancella",
       helpText: "Puoi trovare gli ID sessione nella schermata Info sessione.",
       cannotApplyBody:
-        "Questo ID di ripresa non può essere applicato ora. Happier avvierà invece una nuova sessione.",
+        "Questo ID di ripresa non puÃ² essere applicato ora. Happier avvierÃ  invece una nuova sessione.",
     },
     codexResumeBanner: {
       title: "Server di ripresa di Codex",
@@ -5745,7 +5748,7 @@ export const it: TranslationStructure = {
         `Server Codex resume: ${version}`,
       notInstalled: "non installato",
       latestVersion: ({ version }: { version: string }) =>
-        `(più recente ${version})`,
+        `(piÃ¹ recente ${version})`,
       registryCheckFailed: ({ error }: { error: string }) =>
         `Controllo del registro non riuscito: ${error}`,
       install: "Installa",
@@ -5795,7 +5798,7 @@ export const it: TranslationStructure = {
       updateTitle: "Aggiornare GitHub CLI?",
       reinstallTitle: "Reinstallare GitHub CLI?",
       description:
-        "Questo installa GitHub CLI così Happier può usare la tua autenticazione GitHub locale per i flussi di pull request.",
+        "Questo installa GitHub CLI cosÃ¬ Happier puÃ² usare la tua autenticazione GitHub locale per i flussi di pull request.",
     },
   },
 
@@ -5839,7 +5842,7 @@ export const it: TranslationStructure = {
       awaitingReply: "In attesa della risposta",
       replyNotLoaded: "Risposta non ancora caricata",
       loadingBody: "Creazione della cronologia di questa sessione",
-      railScrollUpA11y: "Scorri la navigazione verso l’alto",
+      railScrollUpA11y: "Scorri la navigazione verso lâalto",
       railScrollDownA11y: "Scorri la navigazione verso il basso",
     },
     usageLimitRecovery: {
@@ -5851,14 +5854,14 @@ export const it: TranslationStructure = {
         overloadExhausted: "Tentativi automatici esauriti. Puoi riprovare.",
         overloadOffline: "Riconnettiti alla macchina della sessione per verificare i tentativi.",
         stopRetrying: "Interrompi tentativi",
-        overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `Modello sovraccarico — nuovo tentativo tra ${seconds} secondi · tentativo ${attempt}`,
+        overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `Modello sovraccarico â nuovo tentativo tra ${seconds} secondi Â· tentativo ${attempt}`,
         overloadAttempt: ({ attempt }: { attempt: number }) => `Tentativo ${attempt}`,
       title: "Limite di utilizzo raggiunto",
       readyTitle: "Limite di utilizzo reimpostato",
       resetBody: ({ time, duration }: { time: string; duration?: string }) =>
         `Questo provider chiede alla sessione di attendere fino a ${time}${duration ? ` (${duration})` : ''} prima di continuare.`,
       genericBody: "Questo provider chiede alla sessione di attendere prima di continuare.",
-      stoppedBody: "Il recupero automatico si è interrotto e non riproverà da solo. Riprova qui sotto.",
+      stoppedBody: "Il recupero automatico si Ã¨ interrotto e non riproverÃ  da solo. Riprova qui sotto.",
       resetCreditBody: ({ count }: { count: number }) =>
         `${count} ${count === 1 ? "reset di utilizzo disponibile" : "reset di utilizzo disponibili"}.`,
       resetCreditExpiresBody: ({ count, time }: { count: number; time: string }) =>
@@ -5888,18 +5891,18 @@ export const it: TranslationStructure = {
       statusExhausted: "Gruppo esaurito",
     },
     workState: {
-      commandDescription: "Imposta o consulta l’obiettivo della sessione",
+      commandDescription: "Imposta o consulta lâobiettivo della sessione",
       unsupportedTitle: "Obiettivo non disponibile",
       unsupportedMessage:
         "Questo backend non supporta ancora obiettivi di sessione modificabili.",
       notReadyTitle: "Controlli dell'obiettivo non ancora pronti",
       notReadyMessage:
-        "Questa sessione è ancora in fase di avvio. Riprova a impostare l'obiettivo tra un momento.",
+        "Questa sessione Ã¨ ancora in fase di avvio. Riprova a impostare l'obiettivo tra un momento.",
       noCurrentGoalTitle: "Nessun obiettivo da aggiornare",
       noCurrentGoalMessage:
         "Imposta un obiettivo prima di metterlo in pausa o riprenderlo.",
-      dirtyCloseTitle: "Scartare le modifiche all’obiettivo?",
-      dirtyCloseBody: "Le modifiche non salvate all’obiettivo andranno perse.",
+      dirtyCloseTitle: "Scartare le modifiche allâobiettivo?",
+      dirtyCloseBody: "Le modifiche non salvate allâobiettivo andranno perse.",
       emptyPlaceholder: "Ancora niente qui",
       badge: {
         goal: ({ title }: { title: string }) => `Obiettivo: ${title}`,
@@ -5920,14 +5923,14 @@ export const it: TranslationStructure = {
         openFullRoster: "Apri tutti gli agenti",
     },
     workflow: {
-        join: ({ left, right }: { left: string; right: string }) => `${left} · ${right}`,
+        join: ({ left, right }: { left: string; right: string }) => `${left} Â· ${right}`,
     },
       goal: {
         title: "Obiettivo",
         placeholder: "Su cosa dovrebbe concentrarsi questa sessione?",
         set: "Imposta obiettivo",
         setTitle: "Imposta un obiettivo",
-        setSubtitle: "Dai un focus a questa sessione così l’agente resta in carreggiata.",
+        setSubtitle: "Dai un focus a questa sessione cosÃ¬ lâagente resta in carreggiata.",
         addBudget: "+ Aggiungi un limite di budget (opzionale)",
         removeBudget: "Rimuovi budget",
         noUsageYet: "Ancora nessun utilizzo",
@@ -5935,8 +5938,8 @@ export const it: TranslationStructure = {
         pause: "Pausa",
         resume: "Riprendi",
         clear: "Cancella",
-        clearTitle: "Cancellare l’obiettivo?",
-        clearBody: "Rimuove l’obiettivo modificabile da questa sessione.",
+        clearTitle: "Cancellare lâobiettivo?",
+        clearBody: "Rimuove lâobiettivo modificabile da questa sessione.",
         statusActive: "Attivo",
         statusPaused: "In pausa",
         statusComplete: "Completato",
@@ -5949,12 +5952,12 @@ export const it: TranslationStructure = {
         budgetCaption: ({ budget }: { budget: string }) => `su ${budget} di budget`,
         budgetPlaceholder: "Limite token",
         invalidBudget: "Inserisci un budget token positivo.",
-        pending: "Impostazione obiettivo…",
-        stillWaiting: "In attesa di conferma…",
+        pending: "Impostazione obiettivoâ¦",
+        stillWaiting: "In attesa di confermaâ¦",
         accessibilityCurrent: ({ objective }: { objective: string }) => `Obiettivo attuale: ${objective}`,
         errorUnsupportedResponse: "Risposta RPC della sessione non supportata",
         errorUnknown: "Errore sconosciuto",
-        errorCannotResume: "Impossibile riprendere la sessione per aggiornare l’obiettivo nativo",
+        errorCannotResume: "Impossibile riprendere la sessione per aggiornare lâobiettivo nativo",
       },
     },
     rightPanel: {
@@ -5963,7 +5966,7 @@ export const it: TranslationStructure = {
       },
     },
     toolCalls: "Chiamate strumento",
-    toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} in più…`,
+    toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} in piÃ¹â¦`,
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Esegue questa sessione.`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Ultimo usato da questa sessione.`,
@@ -5972,57 +5975,57 @@ export const it: TranslationStructure = {
       detailTitle: ({ agent }: { agent: string }) => `Continua con ${agent}`,
       sendLabel: ({ agent }: { agent: string }) => `Continua con ${agent}`,
       detailDescription: 'La conversazione recente resta come testo; immagini e file no. Non viene inviato nulla fino al prossimo messaggio.',
-      detailDescriptionEmpty: 'Non c’è ancora una conversazione da conservare. Non viene inviato nulla fino al prossimo messaggio.',
-      announcement: ({ agent }: { agent: string }) => `${agent} selezionato per il prossimo messaggio. Non è stato inviato nulla.`,
-      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Questa sessione è continuata da ${from_} a ${to}`,
+      detailDescriptionEmpty: 'Non câÃ¨ ancora una conversazione da conservare. Non viene inviato nulla fino al prossimo messaggio.',
+      announcement: ({ agent }: { agent: string }) => `${agent} selezionato per il prossimo messaggio. Non Ã¨ stato inviato nulla.`,
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Questa sessione Ã¨ continuata da ${from_} a ${to}`,
       handedOver: {
           open: "Mostra il contesto trasferito qui",
           title: "Contesto trasferito",
-          reconstructed: "Ricostruito ora dalla trascrizione di questa sessione, non salvato all’epoca: può quindi differire da ciò che è stato inviato. Ciò che l’Agent precedente stava seguendo, e il suo registro, non possono essere ricostruiti e vengono quindi omessi.",
-          loading: "Ricostruzione…",
-          empty: "Non è stato trasferito nulla. Non c’era alcuna conversazione precedente da riprodurre.",
+          reconstructed: "Ricostruito ora dalla trascrizione di questa sessione, non salvato allâepoca: puÃ² quindi differire da ciÃ² che Ã¨ stato inviato. CiÃ² che lâAgent precedente stava seguendo, e il suo registro, non possono essere ricostruiti e vengono quindi omessi.",
+          loading: "Ricostruzioneâ¦",
+          empty: "Non Ã¨ stato trasferito nulla. Non câera alcuna conversazione precedente da riprodurre.",
           unavailableOperation: "Aggiorna o riconnetti la CLI su questa macchina per ricostruirlo.",
-          notRebuildable: "Qui è stato trasferito del contesto, ma la trascrizione di questa sessione non lo contiene più, quindi non può essere ricostruito.",
-          unavailableSource: "Happier non è riuscito a leggere la trascrizione di questa sessione, quindi non può ricostruirlo.",
-          unreachable: "Happier non è riuscito a raggiungere la macchina che ospita questa sessione.",
+          notRebuildable: "Qui Ã¨ stato trasferito del contesto, ma la trascrizione di questa sessione non lo contiene piÃ¹, quindi non puÃ² essere ricostruito.",
+          unavailableSource: "Happier non Ã¨ riuscito a leggere la trascrizione di questa sessione, quindi non puÃ² ricostruirlo.",
+          unreachable: "Happier non Ã¨ riuscito a raggiungere la macchina che ospita questa sessione.",
           retryAction: "Riprova",
-          jumpAction: "Vai all’ultimo messaggio incluso",
+          jumpAction: "Vai allâultimo messaggio incluso",
       },
-      checking: "Verifica della disponibilità…",
+      checking: "Verifica della disponibilitÃ â¦",
       unavailable: {
-        unsupportedSession: ({ agent }: { agent: string }) => `Questa sessione non può continuare con ${agent}.`,
+        unsupportedSession: ({ agent }: { agent: string }) => `Questa sessione non puÃ² continuare con ${agent}.`,
         updateCli: "Aggiorna la CLI su questa macchina per cambiare agente.",
         updateOrReconnect: "Aggiorna o riconnetti la CLI per cambiare agente.",
-        targetNotProven: ({ agent }: { agent: string }) => `Il passaggio a ${agent} non è ancora supportato.`,
-        targetUnavailable: ({ agent }: { agent: string }) => `${agent} non è disponibile su questa macchina.`,
+        targetNotProven: ({ agent }: { agent: string }) => `Il passaggio a ${agent} non Ã¨ ancora supportato.`,
+        targetUnavailable: ({ agent }: { agent: string }) => `${agent} non Ã¨ disponibile su questa macchina.`,
       },
       transition: {
         rejected: {
-          unsupportedOperation: 'Questa sessione non supporta il cambio di agente. Non è stato inviato nulla.',
-          forbidden: 'Non hai i permessi per cambiare l’agente di questa sessione. Non è stato inviato nulla.',
-          sameTarget: ({ agent }: { agent: string }) => `Questa sessione usa già ${agent}. Non è stato inviato nulla.`,
-          staleSelection: 'La sessione è cambiata mentre sceglievi. Non è stato inviato nulla: riprova.',
-          targetUnavailable: ({ agent }: { agent: string }) => `${agent} non è disponibile su questa macchina. Non è stato inviato nulla.`,
-          sourceNotIdle: ({ agent }: { agent: string }) => `${agent} sta ancora lavorando. Non è stato inviato nulla: riprova quando ha finito.`,
-          sourceStopFailed: ({ agent }: { agent: string }) => `Non è stato possibile arrestare ${agent}, quindi non è cambiato nulla. Non è stato inviato nulla.`,
+          unsupportedOperation: 'Questa sessione non supporta il cambio di agente. Non Ã¨ stato inviato nulla.',
+          forbidden: 'Non hai i permessi per cambiare lâagente di questa sessione. Non Ã¨ stato inviato nulla.',
+          sameTarget: ({ agent }: { agent: string }) => `Questa sessione usa giÃ  ${agent}. Non Ã¨ stato inviato nulla.`,
+          staleSelection: 'La sessione Ã¨ cambiata mentre sceglievi. Non Ã¨ stato inviato nulla: riprova.',
+          targetUnavailable: ({ agent }: { agent: string }) => `${agent} non Ã¨ disponibile su questa macchina. Non Ã¨ stato inviato nulla.`,
+          sourceNotIdle: ({ agent }: { agent: string }) => `${agent} sta ancora lavorando. Non Ã¨ stato inviato nulla: riprova quando ha finito.`,
+          sourceStopFailed: ({ agent }: { agent: string }) => `Non Ã¨ stato possibile arrestare ${agent}, quindi non Ã¨ cambiato nulla. Non Ã¨ stato inviato nulla.`,
         },
-        conflictingDestination: ({ agent }: { agent: string }) => `Non è stato inviato nulla. Questo messaggio ha già un’altra destinazione, quindi non può anche passare questa sessione a ${agent}. Rimuovine uno dei due e invia di nuovo.`,
-        sourceStopped: ({ source, agent }: { source: string; agent: string }) => `${source} si è arrestato, ma il passaggio a ${agent} non è stato completato. Il messaggio non è stato inviato.`,
-        switched: ({ agent }: { agent: string }) => `Questa sessione ora usa ${agent}, ma il messaggio non è stato inviato. Invialo di nuovo.`,
+        conflictingDestination: ({ agent }: { agent: string }) => `Non Ã¨ stato inviato nulla. Questo messaggio ha giÃ  unâaltra destinazione, quindi non puÃ² anche passare questa sessione a ${agent}. Rimuovine uno dei due e invia di nuovo.`,
+        sourceStopped: ({ source, agent }: { source: string; agent: string }) => `${source} si Ã¨ arrestato, ma il passaggio a ${agent} non Ã¨ stato completato. Il messaggio non Ã¨ stato inviato.`,
+        switched: ({ agent }: { agent: string }) => `Questa sessione ora usa ${agent}, ma il messaggio non Ã¨ stato inviato. Invialo di nuovo.`,
         /** Compact status for the collapsed composer banner badge. */
         badgeLabel: 'Cambio di Agente',
-        /** Delegates to the Session’s existing resume owner; never a second start path. */
+        /** Delegates to the Sessionâs existing resume owner; never a second start path. */
         resumeAction: 'Riprendi sessione',
-        unknown: 'Happier non è riuscito a confermare cosa è successo. Controlla questa sessione prima di inviare di nuovo.',
+        unknown: 'Happier non Ã¨ riuscito a confermare cosa Ã¨ successo. Controlla questa sessione prima di inviare di nuovo.',
       },
     },
     sourceContext: {
         chipLabel: ({ session }: { session: string }) => `Da ${session}`,
-        unknownSession: "un’altra sessione",
-        detailTitle: "Continuazione da un’altra sessione",
-        detailBodyLatest: ({ session }: { session: string }) => `La conversazione di ${session} verrà portata come contesto di questa nuova sessione.`,
-        detailBodyAtMessage: ({ session }: { session: string }) => `La conversazione di ${session}, fino al messaggio scelto, verrà portata come contesto di questa nuova sessione.`,
-        carriedOver: "La conversazione verrà portata con te",
+        unknownSession: "unâaltra sessione",
+        detailTitle: "Continuazione da unâaltra sessione",
+        detailBodyLatest: ({ session }: { session: string }) => `La conversazione di ${session} verrÃ  portata come contesto di questa nuova sessione.`,
+        detailBodyAtMessage: ({ session }: { session: string }) => `La conversazione di ${session}, fino al messaggio scelto, verrÃ  portata come contesto di questa nuova sessione.`,
+        carriedOver: "La conversazione verrÃ  portata con te",
         removeAction: "Rimuovi",
         removeA11y: "Rimuovi la conversazione di origine",
         keepAction: "Mantienila",
@@ -6042,7 +6045,7 @@ export const it: TranslationStructure = {
           recommended: "Consigliato",
           native: {
               title: "Derivazione nativa",
-              subtitle: "L’agente deriva la propria conversazione. Il più fedele all’originale.",
+              subtitle: "Lâagente deriva la propria conversazione. Il piÃ¹ fedele allâoriginale.",
           },
           replay: {
               title: "Derivazione con Replay",
@@ -6053,30 +6056,30 @@ export const it: TranslationStructure = {
               subtitle: "Scegli un altro agente, modello, macchina o cartella e porta con te questa conversazione.",
           },
           unavailable: {
-              nativeAgent: "Questo agente non può derivare la propria conversazione.",
-              nativeFromMessage: "Questo agente può derivare l’intera conversazione, ma non da un messaggio precedente.",
-              replayOff: "Replay è disattivato nelle Impostazioni.",
+              nativeAgent: "Questo agente non puÃ² derivare la propria conversazione.",
+              nativeFromMessage: "Questo agente puÃ² derivare lâintera conversazione, ma non da un messaggio precedente.",
+              replayOff: "Replay Ã¨ disattivato nelle Impostazioni.",
               replaySettingsAction: "Impostazioni Replay",
           },
           progress: {
-              creatingNative: "Creazione della derivazione nativa…",
-              creatingReplay: "Creazione della derivazione con Replay…",
-              opening: "Apertura della derivazione…",
-              stalledTitle: "La derivazione è stata creata",
-              stalledBody: "Non è ancora comparsa qui. Prova ad aprirla di nuovo.",
+              creatingNative: "Creazione della derivazione nativaâ¦",
+              creatingReplay: "Creazione della derivazione con Replayâ¦",
+              opening: "Apertura della derivazioneâ¦",
+              stalledTitle: "La derivazione Ã¨ stata creata",
+              stalledBody: "Non Ã¨ ancora comparsa qui. Prova ad aprirla di nuovo.",
               openAction: "Apri la derivazione",
           },
           unknown: {
               title: "Happier non ha potuto confermare la derivazione",
-              body: "La richiesta è partita, quindi una derivazione potrebbe già esistere. Controlla invece di riprovare, perché un secondo tentativo potrebbe crearne una duplicata.",
+              body: "La richiesta Ã¨ partita, quindi una derivazione potrebbe giÃ  esistere. Controlla invece di riprovare, perchÃ© un secondo tentativo potrebbe crearne una duplicata.",
               checkAction: "Cerca la derivazione",
-              checking: "Ricerca della derivazione…",
+              checking: "Ricerca della derivazioneâ¦",
               noneFound: "Ancora nessuna derivazione corrispondente. Potrebbe essere in avvio, puoi controllare di nuovo.",
-              ambiguous: "È comparsa più di una derivazione corrispondente. Apri l’elenco delle sessioni per scegliere quella giusta.",
+              ambiguous: "Ã comparsa piÃ¹ di una derivazione corrispondente. Apri lâelenco delle sessioni per scegliere quella giusta.",
           },
           failure: {
               updateRequired: "Aggiorna o riconnetti la CLI su questa macchina per derivare questa sessione.",
-              generic: "Happier non è riuscito a creare la derivazione.",
+              generic: "Happier non Ã¨ riuscito a creare la derivazione.",
           },
       },
 	    },
@@ -6091,11 +6094,11 @@ export const it: TranslationStructure = {
 	    resuming: "Ripresa in corso...",
 	    resumeFailed: "Impossibile riprendere la sessione",
         pendingActivation: {
-            waiting_offline: { title: 'Messaggio in coda per questa macchina', body: 'Verrà elaborato quando questa macchina e il relativo daemon torneranno online.' },
-            waiting: { title: 'In attesa di ripresa', body: 'Il messaggio è al sicuro nella coda mentre il daemon riprende questa sessione.' },
-            failed: { title: 'Impossibile riprendere la sessione', body: 'Il messaggio è ancora al sicuro nella coda. Riprova quando vuoi.' },
+            waiting_offline: { title: 'Messaggio in coda per questa macchina', body: 'VerrÃ  elaborato quando questa macchina e il relativo daemon torneranno online.' },
+            waiting: { title: 'In attesa di ripresa', body: 'Il messaggio Ã¨ al sicuro nella coda mentre il daemon riprende questa sessione.' },
+            failed: { title: 'Impossibile riprendere la sessione', body: 'Il messaggio Ã¨ ancora al sicuro nella coda. Riprova quando vuoi.' },
             queued: { title: 'Messaggio in coda', body: 'Questa sessione inattiva ha un messaggio in coda. Riprendila quando vuoi.' },
-            queued_offline: { title: 'Messaggio in attesa di ripresa manuale', body: 'Resterà in coda finché non riprenderai questa sessione.' },
+            queued_offline: { title: 'Messaggio in attesa di ripresa manuale', body: 'ResterÃ  in coda finchÃ© non riprenderai questa sessione.' },
             actions: { retry: 'Riprova', resume: 'Riprendi', process_when_online: 'Elabora quando online', keepQueued: 'Mantieni in coda', autoResumeOptions: 'Opzioni di ripresa automatica' },
         },
         composerBanners: {
@@ -6104,61 +6107,61 @@ export const it: TranslationStructure = {
 	    },
 	    runnerRestartBackgroundWork: {
 	        title: 'Lavoro in background in corso',
-	        body: ({ count }: { count: number }) => `È in corso del lavoro in background (${count}). Il riavvio lo interromperà.`,
+	        body: ({ count }: { count: number }) => `Ã in corso del lavoro in background (${count}). Il riavvio lo interromperÃ .`,
 	        confirmAction: 'Interrompi e riavvia',
 	    },
 	    staleRunner: {
-	      title: "La sessione è ancora in esecuzione su una CLI precedente",
+	      title: "La sessione Ã¨ ancora in esecuzione su una CLI precedente",
 	      body: "Riavvia il runner di questa sessione per continuare con la CLI del daemon aggiornata. La sessione Happier resta la stessa.",
-	      busyBody: "Il runner della sessione è occupato. Riprova al termine dell’attività corrente.",
-	      failureBody: "Happier non è riuscito a riavviare questo runner di sessione. Riprova dopo l’aggiornamento della sessione.",
-	      identityChangedBody: "Il runner della sessione è cambiato durante la richiesta di riavvio. Aggiorna la sessione e riprova.",
-	      ineligibleBody: "Questo runner di sessione non è più idoneo per un riavvio pianificato.",
-	      unsupportedBody: "Questo daemon non espone ancora l’operazione di riavvio del runner di sessione.",
-	      versionUnknownBody: "Happier non può ancora confermare quale versione della CLI stia usando questo runner.",
+	      busyBody: "Il runner della sessione Ã¨ occupato. Riprova al termine dellâattivitÃ  corrente.",
+	      failureBody: "Happier non Ã¨ riuscito a riavviare questo runner di sessione. Riprova dopo lâaggiornamento della sessione.",
+	      identityChangedBody: "Il runner della sessione Ã¨ cambiato durante la richiesta di riavvio. Aggiorna la sessione e riprova.",
+	      ineligibleBody: "Questo runner di sessione non Ã¨ piÃ¹ idoneo per un riavvio pianificato.",
+	      unsupportedBody: "Questo daemon non espone ancora lâoperazione di riavvio del runner di sessione.",
+	      versionUnknownBody: "Happier non puÃ² ancora confermare quale versione della CLI stia usando questo runner.",
 	      restartAction: "Riavvia runner",
 	      restartPendingAction: "Riavvio...",
 	      statusBadge: "CLI precedente",
 	      showBannerAction: "Mostra avviso CLI precedente",
 	      hideBannerAction: "Nascondi avviso CLI precedente",
 	      errorTitle: "Riavvio runner non disponibile",
-	      errorBody: "Il daemon non è riuscito a riavviare questo runner di sessione. La sessione è ancora disponibile.",
+	      errorBody: "Il daemon non Ã¨ riuscito a riavviare questo runner di sessione. La sessione Ã¨ ancora disponibile.",
 	    },
 	    mcpRestartRequired: {
 	        title: "Riavvia per applicare le modifiche MCP",
-	        body: "I server MCP vengono applicati all’avvio di una sessione. Riavvia questo runner per usare la selezione aggiornata.",
-	        failureBody: "Happier non ha potuto riavviare questo runner. La selezione MCP è salvata e verrà applicata al prossimo avvio.",
+	        body: "I server MCP vengono applicati allâavvio di una sessione. Riavvia questo runner per usare la selezione aggiornata.",
+	        failureBody: "Happier non ha potuto riavviare questo runner. La selezione MCP Ã¨ salvata e verrÃ  applicata al prossimo avvio.",
 	        restartAction: "Riavvia sessione",
-	        restartPendingAction: "Riavvio…",
+	        restartPendingAction: "Riavvioâ¦",
 	        badgeLabel: "Modifiche MCP",
 	        showBannerAction: "Mostra avviso di riavvio MCP",
 	        hideBannerAction: "Nascondi avviso di riavvio MCP",
 	        errorTitle: "Riavvio sessione non disponibile",
-	        errorBody: "Il runner non è stato riavviato. La selezione MCP è salvata e verrà applicata al prossimo avvio della sessione.",
+	        errorBody: "Il runner non Ã¨ stato riavviato. La selezione MCP Ã¨ salvata e verrÃ  applicata al prossimo avvio della sessione.",
 	    },
 	    invalidLinkTitle: "Link di sessione non valido",
-	    invalidLinkDescription: "Il link della sessione è mancante o non valido. Controlla l’URL e riprova.",
+	    invalidLinkDescription: "Il link della sessione Ã¨ mancante o non valido. Controlla lâURL e riprova.",
 	    resumeSupportNoteChecking:
-	      "Nota: Happier sta ancora verificando se questa macchina può riprendere la sessione del provider.",
+	      "Nota: Happier sta ancora verificando se questa macchina puÃ² riprendere la sessione del provider.",
 	    resumeSupportNoteUnverified:
-	      "Nota: Happier non è riuscito a verificare il supporto alla ripresa su questa macchina.",
+	      "Nota: Happier non Ã¨ riuscito a verificare il supporto alla ripresa su questa macchina.",
     resumeSupportDetails: {
       cliNotDetected: "CLI non rilevata sulla macchina.",
-      capabilityProbeFailed: "Verifica delle capacità non riuscita.",
+      capabilityProbeFailed: "Verifica delle capacitÃ  non riuscita.",
       acpProbeFailed: "Verifica ACP non riuscita.",
-      loadSessionFalse: "L’agente non supporta il caricamento delle sessioni.",
+      loadSessionFalse: "Lâagente non supporta il caricamento delle sessioni.",
     },
     inactiveResumable: "Inattiva (riprendibile)",
     inactiveMachineOffline: "Inattiva (macchina offline)",
     inactiveNotResumable: "Inattiva",
-    inactiveNotResumableNoticeTitle: "Questa sessione non può essere ripresa",
+    inactiveNotResumableNoticeTitle: "Questa sessione non puÃ² essere ripresa",
     inactiveNotResumableNoticeBody: ({ provider }: { provider: string }) =>
-      `Questa sessione è terminata e non può essere ripresa perché ${provider} non supporta il ripristino del contesto qui. Avvia una nuova sessione per continuare.`,
-    machineOfflineNoticeTitle: "La macchina è offline",
+      `Questa sessione Ã¨ terminata e non puÃ² essere ripresa perchÃ© ${provider} non supporta il ripristino del contesto qui. Avvia una nuova sessione per continuare.`,
+    machineOfflineNoticeTitle: "La macchina Ã¨ offline",
     machineOfflineNoticeBody: ({ machine }: { machine: string }) =>
-      `“${machine}” è offline. Puoi mettere in coda un messaggio ora; Happier continuerà quando la macchina tornerà online.`,
+      `â${machine}â Ã¨ offline. Puoi mettere in coda un messaggio ora; Happier continuerÃ  quando la macchina tornerÃ  online.`,
       machineOfflineCannotResume:
-        "La macchina è offline. Riportala online per riprendere questa sessione.",
+        "La macchina Ã¨ offline. Riportala online per riprendere questa sessione.",
           openRuns: "Apri esecuzioni della sessione",
           openAutomations: "Apri automazioni della sessione",
           openSubagents: ({ count }: { count: number }) => (count > 0 ? `Apri agenti (${count})` : 'Apri agenti'),
@@ -6170,7 +6173,7 @@ export const it: TranslationStructure = {
             broadcast: ({ teamId }: { teamId: string }) => `Trasmissione: ${teamId}`,
             executionRun: ({ runId }: { runId: string }) => `Esecuzione ${runId}`,
             cardTo: ({ label }: { label: string }) => `A: ${label}`,
-            unsupportedAttachmentsOrReviewComments: 'L’invio a un destinatario non supporta ancora allegati o commenti di revisione.',
+            unsupportedAttachmentsOrReviewComments: 'Lâinvio a un destinatario non supporta ancora allegati o commenti di revisione.',
           },
           // Agent-activity row vocabulary. Status is rendered as a translated word, never as a raw
           // enum, so colour is never the only carrier of an abnormal state.
@@ -6185,24 +6188,24 @@ export const it: TranslationStructure = {
             untitled: "Agente senza nome",
             screenTitle: "Agenti",
             transcriptScreenTitle: "Trascrizione dell'agente",
-            menuTitle: "Azioni dell’agente",
+            menuTitle: "Azioni dellâagente",
             row: {
               a11yLabel: ({ title, status }: { title: string; status: string }) => `${title}, ${status}`,
-                expand: ({ title }: { title: string }) => `Mostra l’attività recente di ${title}`,
-                collapse: ({ title }: { title: string }) => `Nascondi l’attività recente di ${title}`,
+                expand: ({ title }: { title: string }) => `Mostra lâattivitÃ  recente di ${title}`,
+                collapse: ({ title }: { title: string }) => `Nascondi lâattivitÃ  recente di ${title}`,
             },
             staleness: {
               quiet: "Nessun aggiornamento recente",
               stale: ({ minutes }: { minutes: number }) => `Nessun aggiornamento da oltre ${minutes} min`,
             },
             sessionNotice: {
-              stopped: "Questa sessione si è interrotta: ciò che è mostrato potrebbe non essere più in esecuzione.",
-              stoppedAuth: "Questa sessione si è interrotta perché l'accesso è scaduto: ciò che è mostrato potrebbe non essere più in esecuzione.",
-              unobserved: "Questa sessione non è più osservata: ciò che è mostrato potrebbe non essere più in esecuzione.",
+              stopped: "Questa sessione si Ã¨ interrotta: ciÃ² che Ã¨ mostrato potrebbe non essere piÃ¹ in esecuzione.",
+              stoppedAuth: "Questa sessione si Ã¨ interrotta perchÃ© l'accesso Ã¨ scaduto: ciÃ² che Ã¨ mostrato potrebbe non essere piÃ¹ in esecuzione.",
+              unobserved: "Questa sessione non Ã¨ piÃ¹ osservata: ciÃ² che Ã¨ mostrato potrebbe non essere piÃ¹ in esecuzione.",
             },
             backgroundTask: {
                 title: "Comando in background",
-                statusWithDuration: ({ status, duration }: { status: string; duration: string }) => `${status} · ${duration}`,
+                statusWithDuration: ({ status, duration }: { status: string; duration: string }) => `${status} Â· ${duration}`,
                 openCommand: "Apri il comando nella trascrizione",
             },
             preview: {
@@ -6234,11 +6237,11 @@ export const it: TranslationStructure = {
               stop: "Interrompi",
               delete: "Elimina",
               deleteConfirmTitle: "Eliminare questo agente?",
-              deleteConfirmMessage: ({ title }: { title: string }) => `${title} verrà rimosso da questa sessione.`,
+              deleteConfirmMessage: ({ title }: { title: string }) => `${title} verrÃ  rimosso da questa sessione.`,
               deleteConfirmAction: "Elimina",
               deleteTeam: "Elimina team",
               deleteTeamConfirmTitle: "Eliminare questo team?",
-              deleteTeamConfirmMessage: "Tutti i compagni di questo team verranno arrestati. L'operazione non è reversibile.",
+              deleteTeamConfirmMessage: "Tutti i compagni di questo team verranno arrestati. L'operazione non Ã¨ reversibile.",
               deleteTeamConfirmAction: "Elimina team",
             },
             section: {
@@ -6257,7 +6260,7 @@ export const it: TranslationStructure = {
             messages: {
               teamLabel: ({ teamId }: { teamId: string }) => `Squadra: ${teamId}`,
               memberLabel: ({ memberLabel, teamId }: { memberLabel: string; teamId: string }) =>
-                `${memberLabel} · ${teamId}`,
+                `${memberLabel} Â· ${teamId}`,
               launch: {
                 createTeamTitle: "Crea team",
                 createMemberTitle: "Avvia compagno di squadra",
@@ -6284,7 +6287,7 @@ export const it: TranslationStructure = {
               groupCount: ({ count }: { count: number }) => `${count} agenti`,
               launchExecutionRunsTitle: "Avvia esecuzioni",
               launchExecutionRunsSubtitle: "Apri il launcher delle esecuzioni con preset di revisione, piano o delega.",
-              launchExecutionRunsAdvanced: "Avanzate…",
+              launchExecutionRunsAdvanced: "Avanzateâ¦",
               launchClaudeTeamsTitle: "Avvia team Claude",
               launchClaudeTeamsSubtitle: "Crea un team o avvia un compagno con comandi strutturati dei team Claude.",
               teamIdLabel: "ID team",
@@ -6313,7 +6316,7 @@ export const it: TranslationStructure = {
               },
             },
             details: {
-              unavailable: "Questa trascrizione dell'agente non è più disponibile.",
+              unavailable: "Questa trascrizione dell'agente non Ã¨ piÃ¹ disponibile.",
             },
             kind: {
               execution_run: "Esecuzione",
@@ -6341,15 +6344,15 @@ export const it: TranslationStructure = {
               unpinTabA11y: "Rimuovi fissaggio scheda",
               pinnedTabA11y: "Scheda fissata",
               closeTabA11y: "Chiudi scheda",
-              enterFocusModeA11y: "Entra in modalità focus pannello",
-              exitFocusModeA11y: "Esci dalla modalità focus pannello",
+              enterFocusModeA11y: "Entra in modalitÃ  focus pannello",
+              exitFocusModeA11y: "Esci dalla modalitÃ  focus pannello",
         },
   
       actionsDraft: {
         noInputHints: "Questa azione non ha suggerimenti di input.",
         validation: {
           requiredField: ({ field }: { field: string }) =>
-            `${field} è obbligatorio.`,
+            `${field} Ã¨ obbligatorio.`,
         },
       },
 
@@ -6359,7 +6362,7 @@ export const it: TranslationStructure = {
       risks: "Rischi",
       milestones: "Traguardi",
       adoptPlan: "Adotta piano",
-      sending: "Invio…",
+      sending: "Invioâ¦",
       failedToAdopt: "Impossibile adottare il piano",
       a11y: {
         adoptPlan: "Adotta piano",
@@ -6385,18 +6388,18 @@ export const it: TranslationStructure = {
         untriaged: "In sospeso",
         accept: "Implementa correzione",
         reject: "Ignora",
-        defer: "Decidi più tardi",
+        defer: "Decidi piÃ¹ tardi",
         needsRefinement: "Chiedi chiarimenti",
       },
       refinementPlaceholder: "Cosa richiede chiarimenti?",
       actions: {
         applyTriage: "Applica azioni di revisione",
-        applying: "Applicazione…",
+        applying: "Applicazioneâ¦",
         askReviewer: "Chiedi al revisore",
         answerQuestion: "Rispondi al revisore",
         applyAcceptedFindings: "Implementa correzioni selezionate",
         sendFollowUp: "Invia follow-up",
-        sending: "Invio…",
+        sending: "Invioâ¦",
       },
       errors: {
         applyTriageFailed: "Impossibile applicare le azioni di revisione.",
@@ -6416,7 +6419,7 @@ export const it: TranslationStructure = {
             delivering: "In consegna",
             queuedInClaude: "In coda in Claude",
             queued: 'In coda',
-            sending: 'Invio in corso…',
+            sending: 'Invio in corsoâ¦',
             sendFailed: 'Non inviato',
             waitingForTurn: 'In attesa',
           },
@@ -6424,16 +6427,16 @@ export const it: TranslationStructure = {
             terminalComposerDraft: "Una bozza nel terminale blocca la consegna",
             runtimeConfigBlocked: "La configurazione di runtime blocca la consegna",
             unsupportedAction: "Questo messaggio usa un'azione di consegna non supportata",
-            providerUnavailableBeforeAcceptance: "Il provider è temporaneamente non disponibile",
-            ambiguousTerminalDelivery: "Lo stato della consegna è ambiguo",
-            terminalHostUnreachable: "L'host del terminale non è raggiungibile",
-            runtimeDisposedBeforeDelivery: "Il runtime si è chiuso prima della consegna",
-            invalidPromptText: "Il testo del messaggio non può essere consegnato",
+            providerUnavailableBeforeAcceptance: "Il provider Ã¨ temporaneamente non disponibile",
+            ambiguousTerminalDelivery: "Lo stato della consegna Ã¨ ambiguo",
+            terminalHostUnreachable: "L'host del terminale non Ã¨ raggiungibile",
+            runtimeDisposedBeforeDelivery: "Il runtime si Ã¨ chiuso prima della consegna",
+            invalidPromptText: "Il testo del messaggio non puÃ² essere consegnato",
             manualUserHandled: "Segnato come gestito",
-            attemptExpiredBeforeWrite: "Il tentativo di consegna è scaduto prima della scrittura",
+            attemptExpiredBeforeWrite: "Il tentativo di consegna Ã¨ scaduto prima della scrittura",
             providerRejectedBeforeAcceptance: "Il provider ha rifiutato il messaggio",
-            steeringUnavailable: "Non è possibile dirigere il turno attivo",
-            payloadTooLarge: "Il messaggio è troppo grande",
+            steeringUnavailable: "Non Ã¨ possibile dirigere il turno attivo",
+            payloadTooLarge: "Il messaggio Ã¨ troppo grande",
             unknown: "Lo stato della consegna richiede verifica",
           },
 	          empty: "Nessun messaggio in sospeso.",
@@ -6441,14 +6444,14 @@ export const it: TranslationStructure = {
 	          sendFailedNotice: 'Messaggio non inviato. Controlla la connessione e riprova.',
 	          waitingForTurnNotice: ({ minutes }: { minutes: number }) =>
 	              minutes > 0
-	                  ? `In attesa del completamento dell’attività corrente · in esecuzione da ${minutes} min`
-	                  : 'In attesa del completamento dell’attività corrente',
+	                  ? `In attesa del completamento dellâattivitÃ  corrente Â· in esecuzione da ${minutes} min`
+	                  : 'In attesa del completamento dellâattivitÃ  corrente',
 	          waitingForPredecessorNotice: 'In attesa di un messaggio precedente',
-	          waitingForRuntimeActivityNotice: 'In attesa che termini l’attività del runtime',
-	          runtimeActivityUnknownNotice: 'In attesa dello stato di attività del runtime',
+	          waitingForRuntimeActivityNotice: 'In attesa che termini lâattivitÃ  del runtime',
+	          runtimeActivityUnknownNotice: 'In attesa dello stato di attivitÃ  del runtime',
 	          waitingForRuntimeNotice: 'In attesa che il runtime si riconnetta',
-	          steerUnavailableWaitingForTurnNotice: 'Non può essere inserito in questo turno ora · verrà inviato alla fine',
-	          nonSteerableNotice: "Il turno corrente non può accettare inserimenti dopo questo cambio di modalità. Verrà eseguito dopo, oppure usa Invia ora per interrompere.",
+	          steerUnavailableWaitingForTurnNotice: 'Non puÃ² essere inserito in questo turno ora Â· verrÃ  inviato alla fine',
+	          nonSteerableNotice: "Il turno corrente non puÃ² accettare inserimenti dopo questo cambio di modalitÃ . VerrÃ  eseguito dopo, oppure usa Invia ora per interrompere.",
 	          steerBlockedTerminalDraftNotice: 'In attesa: una bozza nel compositore del terminale blocca la consegna. Cancellala nel terminale o interrompi il turno.',
 	          clearTerminalComposer: {
 	            action: "Cancella compositore",
@@ -6458,13 +6461,13 @@ export const it: TranslationStructure = {
 	          },
 	          actions: {
             up: "Su",
-            down: "Giù",
+            down: "GiÃ¹",
           edit: "Modifica",
-            viewMore: "Mostra di più",
+            viewMore: "Mostra di piÃ¹",
             viewLess: "Mostra meno",
           steerNow: "Inserisci ora",
           sendNow: "Invia ora",
-          sendToAgentNow: "Invia ora all’agente",
+          sendToAgentNow: "Invia ora allâagente",
           sendNowInterrupt: "Invia ora (interrompi)",
           interruptAndRunNow: "Interrompi ed esegui ora",
           continueWaiting: "Continua ad aspettare",
@@ -6480,7 +6483,7 @@ export const it: TranslationStructure = {
         },
         removeConfirm: {
           title: "Rimuovere il messaggio in sospeso?",
-          body: "Questo eliminerà il messaggio in sospeso.",
+          body: "Questo eliminerÃ  il messaggio in sospeso.",
         },
         discardConfirm: {
           title: "Scartare il messaggio in sospeso?",
@@ -6488,32 +6491,32 @@ export const it: TranslationStructure = {
         },
         markHandledConfirm: {
           title: "Segnare il messaggio in sospeso come gestito?",
-          body: "Usalo solo se il provider ha già gestito il messaggio o non vuoi più che Happier lo consegni.",
+          body: "Usalo solo se il provider ha giÃ  gestito il messaggio o non vuoi piÃ¹ che Happier lo consegni.",
         },
         dismissDeliveryConfirm: {
           title: "Archiviare la consegna incerta?",
-          body: "Questo archivia il messaggio originale senza inviarlo di nuovo. Se il provider conferma la consegna in seguito, Happier può ancora aggiungere il messaggio originale alla trascrizione.",
+          body: "Questo archivia il messaggio originale senza inviarlo di nuovo. Se il provider conferma la consegna in seguito, Happier puÃ² ancora aggiungere il messaggio originale alla trascrizione.",
         },
         sendAsNewConfirm: {
           title: "Inviare questo messaggio come nuovo?",
-          body: "Questo archivia la consegna incerta e mette in coda una nuova copia. Il provider potrebbe aver già ricevuto l’originale, quindi il messaggio potrebbe essere gestito due volte.",
+          body: "Questo archivia la consegna incerta e mette in coda una nuova copia. Il provider potrebbe aver giÃ  ricevuto lâoriginale, quindi il messaggio potrebbe essere gestito due volte.",
         },
         sendConfirm: {
           title: "Inviare ora?",
           interruptTitle: "Inviare ora (interrompere)?",
-          backgroundTitle: "Inviare ora all’agente?",
-          body: "Questo fermerà il turno corrente e invierà questo messaggio immediatamente.",
-          backgroundBody: "L’agente riceverà questo messaggio ora. Il lavoro in background continuerà.",
-          resumeBody: "Questo riprenderà la sessione e invierà immediatamente il messaggio.",
+          backgroundTitle: "Inviare ora allâagente?",
+          body: "Questo fermerÃ  il turno corrente e invierÃ  questo messaggio immediatamente.",
+          backgroundBody: "Lâagente riceverÃ  questo messaggio ora. Il lavoro in background continuerÃ .",
+          resumeBody: "Questo riprenderÃ  la sessione e invierÃ  immediatamente il messaggio.",
         },
         discarded: {
           title: "Messaggi scartati",
           subtitle:
-            "Questi messaggi non sono più in coda. La consegna potrebbe essere incerta; controlla la trascrizione prima di inviarli di nuovo.",
+            "Questi messaggi non sono piÃ¹ in coda. La consegna potrebbe essere incerta; controlla la trascrizione prima di inviarli di nuovo.",
           label: "Scartato",
           removeConfirm: {
             title: "Rimuovere il messaggio scartato?",
-            body: "Questo eliminerà il messaggio scartato.",
+            body: "Questo eliminerÃ  il messaggio scartato.",
           },
         },
         errors: {
@@ -6526,12 +6529,12 @@ export const it: TranslationStructure = {
           sendDiscardedFailed: "Impossibile inviare il messaggio scartato",
           reorderFailed: "Impossibile riordinare i messaggi in sospeso",
           retryDeliveryFailed: "Impossibile riprovare la consegna in sospeso",
-          actionConflict: "Questo messaggio in sospeso è cambiato durante l’applicazione dell’azione. Controlla lo stato attuale e riprova.",
+          actionConflict: "Questo messaggio in sospeso Ã¨ cambiato durante lâapplicazione dellâazione. Controlla lo stato attuale e riprova.",
           retrySendFailed: 'Impossibile inviare di nuovo il messaggio',
           markHandledFailed: "Impossibile segnare la consegna in sospeso come gestita",
           clearTerminalComposerFailed: "Impossibile cancellare il compositore del terminale",
           clearTerminalComposerUnsupported: "Questa sessione non supporta la cancellazione del compositore del terminale da Happier.",
-          clearTerminalComposerUnsafe: "Il compositore del terminale non può essere cancellato in sicurezza in questo momento.",
+          clearTerminalComposerUnsafe: "Il compositore del terminale non puÃ² essere cancellato in sicurezza in questo momento.",
         },
       },
 
@@ -6544,41 +6547,41 @@ export const it: TranslationStructure = {
       sharedWith: "Condiviso con",
       noShares: "Non condiviso",
       viewOnly: "Solo visualizzazione",
-      viewOnlyDescription: "Può vedere la sessione ma non inviare messaggi.",
+      viewOnlyDescription: "PuÃ² vedere la sessione ma non inviare messaggi.",
       viewOnlyMode: "Solo visualizzazione (sessione condivisa)",
       noEditPermission: "Hai accesso in sola lettura a questa sessione.",
-      canEdit: "Può modificare",
-      canEditDescription: "Può inviare messaggi.",
-      canManage: "Può gestire",
-      canManageDescription: "Può gestire la condivisione.",
+      canEdit: "PuÃ² modificare",
+      canEditDescription: "PuÃ² inviare messaggi.",
+      canManage: "PuÃ² gestire",
+      canManageDescription: "PuÃ² gestire la condivisione.",
       manageSharingDenied:
         "Non hai il permesso di gestire le impostazioni di condivisione per questa sessione.",
       stopSharing: "Interrompi condivisione",
-      stopSharingDescription: "Revoca l’accesso diretto di questa persona.",
+      stopSharingDescription: "Revoca lâaccesso diretto di questa persona.",
       recipientMissingKeys:
         "Questo utente non ha ancora registrato le chiavi di crittografia.",
-      permissionApprovals: "Può approvare i permessi",
+      permissionApprovals: "PuÃ² approvare i permessi",
       allowPermissionApprovals: "Consenti approvazione permessi",
       allowPermissionApprovalsDescription:
         "Consente a questo utente di approvare le richieste di permesso ed eseguire strumenti sulla tua macchina.",
       permissionApprovalsDisabledTitle:
-        "L’approvazione dei permessi è disattivata",
+        "Lâapprovazione dei permessi Ã¨ disattivata",
       permissionApprovalsDisabledPublic:
-        "I link pubblici sono di sola lettura. Non è possibile approvare i permessi.",
+        "I link pubblici sono di sola lettura. Non Ã¨ possibile approvare i permessi.",
       permissionApprovalsDisabledReadOnly:
         "Hai accesso di sola lettura a questa sessione.",
       permissionApprovalsDisabledInactive:
-        "Questa sessione è inattiva. Non è possibile approvare i permessi.",
+        "Questa sessione Ã¨ inattiva. Non Ã¨ possibile approvare i permessi.",
       permissionApprovalsDisabledNotGranted:
         "Il proprietario non ti ha consentito di approvare i permessi per questa sessione.",
       publicReadOnlyTitle: "Link pubblico (sola lettura)",
       publicReadOnlyBody:
-        "Questa sessione è condivisa tramite un link pubblico. Puoi vedere messaggi e output degli strumenti, ma non puoi interagire né approvare permessi.",
+        "Questa sessione Ã¨ condivisa tramite un link pubblico. Puoi vedere messaggi e output degli strumenti, ma non puoi interagire nÃ© approvare permessi.",
 
       publicLink: "Link pubblico",
       publicLinkActive: "Link pubblico attivo",
       publicLinkDescription:
-        "Chiunque abbia questo link può visualizzare la sessione in modo anonimo. Eliminalo o rigeneralo per revocare l’accesso a tutti.",
+        "Chiunque abbia questo link puÃ² visualizzare la sessione in modo anonimo. Eliminalo o rigeneralo per revocare lâaccesso a tutti.",
       createPublicLink: "Crea link pubblico",
       regeneratePublicLink: "Rigenera link pubblico",
       deletePublicLink: "Elimina link pubblico",
@@ -6693,10 +6696,10 @@ export const it: TranslationStructure = {
 
   modelPickerOverlay: {
     refreshModelsA11y: "Aggiorna i modelli",
-    loadingModelsA11y: "Caricamento modelli…",
-    refreshingModelsA11y: "Aggiornamento modelli…",
-    searchPlaceholder: "Cerca modelli…",
-    customTitle: "Personalizzato…",
+    loadingModelsA11y: "Caricamento modelliâ¦",
+    refreshingModelsA11y: "Aggiornamento modelliâ¦",
+    searchPlaceholder: "Cerca modelliâ¦",
+    customTitle: "Personalizzatoâ¦",
     effectiveLabel: ({ label }: { label: string }) => `Effettivo: ${label}`,
   },
 
@@ -6718,43 +6721,43 @@ export const it: TranslationStructure = {
     errors: {
         sendFailed: "Impossibile inviare il tuo messaggio alla sessione.",
         sttFailed: "Impossibile trascrivere quello che hai detto. Riprova.",
-        sttTimeout: "Il riconoscimento vocale è scaduto. Controlla la connessione e riprova.",
-        sttAuthFailed: "Il riconoscimento vocale ha rifiutato la chiave API. Controlla la chiave e le sue restrizioni in Impostazioni → Voce.",
+        sttTimeout: "Il riconoscimento vocale Ã¨ scaduto. Controlla la connessione e riprova.",
+        sttAuthFailed: "Il riconoscimento vocale ha rifiutato la chiave API. Controlla la chiave e le sue restrizioni in Impostazioni â Voce.",
         sttRateLimited: "Il riconoscimento vocale ha raggiunto il limite di richieste. Attendi un momento e riprova.",
-        missingSttBaseUrl: "Imposta l'URL del server di riconoscimento vocale in Impostazioni → Voce.",
-        missingSttApiKey: "Aggiungi una chiave API per il riconoscimento vocale in Impostazioni → Voce.",
+        missingSttBaseUrl: "Imposta l'URL del server di riconoscimento vocale in Impostazioni â Voce.",
+        missingSttApiKey: "Aggiungi una chiave API per il riconoscimento vocale in Impostazioni â Voce.",
         recordingStartFailed: "Impossibile avviare il microfono. Verifica che nessun'altra app lo stia usando.",
         recordingStopFailed: "Impossibile completare la registrazione. Riprova.",
-        deviceSttUnavailable: "Il riconoscimento vocale non è disponibile su questo dispositivo. Scegli un altro provider di riconoscimento vocale in Impostazioni → Voce.",
-        speechPermissionDenied: "L'accesso al microfono o al riconoscimento vocale è stato negato. Consentilo nelle impostazioni del dispositivo.",
+        deviceSttUnavailable: "Il riconoscimento vocale non Ã¨ disponibile su questo dispositivo. Scegli un altro provider di riconoscimento vocale in Impostazioni â Voce.",
+        speechPermissionDenied: "L'accesso al microfono o al riconoscimento vocale Ã¨ stato negato. Consentilo nelle impostazioni del dispositivo.",
         deviceSttStartFailed: "Impossibile avviare il riconoscimento vocale. Riprova.",
-        localNeuralSttUnavailable: "Il riconoscimento vocale sul dispositivo non è disponibile in questa build. Scegli un altro provider di riconoscimento vocale in Impostazioni → Voce.",
-        localNeuralPackNotInstalled: "Scarica il modello vocale in Impostazioni → Voce.",
+        localNeuralSttUnavailable: "Il riconoscimento vocale sul dispositivo non Ã¨ disponibile in questa build. Scegli un altro provider di riconoscimento vocale in Impostazioni â Voce.",
+        localNeuralPackNotInstalled: "Scarica il modello vocale in Impostazioni â Voce.",
         localNeuralSttStartFailed: "Impossibile avviare il riconoscimento vocale sul dispositivo. Riprova.",
-        localNeuralAudioCaptureFailed: "Il microfono si è interrotto inaspettatamente. Riprova.",
-        ttsFailed: "Impossibile riprodurre la risposta vocale. Controlla la sintesi vocale in Impostazioni → Voce.",
-        voiceAgentRequiresFeature: ({ feature }: { feature: string }) => `La modalità agente richiede di attivare «${feature}» in Impostazioni → Funzionalità.`,
-        voiceAgentUnavailable: "L'agente vocale non è disponibile su questo server.",
+        localNeuralAudioCaptureFailed: "Il microfono si Ã¨ interrotto inaspettatamente. Riprova.",
+        ttsFailed: "Impossibile riprodurre la risposta vocale. Controlla la sintesi vocale in Impostazioni â Voce.",
+        voiceAgentRequiresFeature: ({ feature }: { feature: string }) => `La modalitÃ  agente richiede di attivare Â«${feature}Â» in Impostazioni â FunzionalitÃ .`,
+        voiceAgentUnavailable: "L'agente vocale non Ã¨ disponibile su questo server.",
         generic: "La voce ha riscontrato un problema.",
     },
     a11y: {
-      teleport: "Teletrasporta l’agente vocale",
-      toggleActivity: "Mostra/nascondi attività vocale",
-      clearActivity: "Cancella attività vocale",
+      teleport: "Teletrasporta lâagente vocale",
+      toggleActivity: "Mostra/nascondi attivitÃ  vocale",
+      clearActivity: "Cancella attivitÃ  vocale",
       bargeIn: "Interrompi",
       cancelTurn: "Annulla risposta",
     },
   },
 
   voiceActivity: {
-    title: "Attività vocale",
-    empty: "Nessuna attività vocale.",
+    title: "AttivitÃ  vocale",
+    empty: "Nessuna attivitÃ  vocale.",
     clear: "Cancella",
     format: {
       voiceAgent: "Agente vocale",
       you: "Tu",
       assistant: "Assistente",
-      assistantStreaming: "Assistente…",
+      assistantStreaming: "Assistenteâ¦",
       action: "Azione",
       error: "Errore",
       status: "Stato",
@@ -6789,19 +6792,19 @@ export const it: TranslationStructure = {
     actionsTitle: "Azioni",
     sendContext: "Invia contesto",
     usesCurrentProvider: "Questo banco di prova usa sempre le impostazioni vocali correnti e le integrazioni runtime reali.",
-    localModeHint: "Il QA locale richiede Local voice con la modalità conversazione impostata su Agent.",
+    localModeHint: "Il QA locale richiede Local voice con la modalitÃ  conversazione impostata su Agent.",
     elevenLabsHint: "Il QA ElevenLabs richiede che il provider ElevenLabs sia configurato e che la sessione realtime si connetta correttamente.",
     transcriptTitle: "Trascrizione QA",
     transcriptEmpty: "Nessuna trascrizione QA.",
-    activityTitle: "Attività vocale",
-    activityEmpty: "Nessuna attività vocale acquisita per la sessione QA attiva.",
+    activityTitle: "AttivitÃ  vocale",
+    activityEmpty: "Nessuna attivitÃ  vocale acquisita per la sessione QA attiva.",
   },
 
   server: {
     // Used by Server Configuration screen (app/(app)/server.tsx)
     serverConfiguration: "Impostazioni Relay",
     enterServerUrl: "Inserisci un URL del Relay",
-    notValidHappyServer: "Non è un Happier Relay valido",
+    notValidHappyServer: "Non Ã¨ un Happier Relay valido",
     changeServer: "Cambia Relay",
     continueWithServer: "Continuare con questo Relay?",
     resetToDefault: "Ripristina predefinito",
@@ -6813,7 +6816,7 @@ export const it: TranslationStructure = {
     currentlyUsingCustomServer: "Attualmente si usa un Relay personalizzato",
     customServerUrlLabel: "URL Relay personalizzato",
     advancedFeatureFooter:
-      "Questa è una funzionalità avanzata. Cambia il Relay solo se sai cosa stai facendo. Dovrai disconnetterti e accedere di nuovo dopo aver cambiato Relay.",
+      "Questa Ã¨ una funzionalitÃ  avanzata. Cambia il Relay solo se sai cosa stai facendo. Dovrai disconnetterti e accedere di nuovo dopo aver cambiato Relay.",
     useThisServer: "Usa questo Relay",
     autoConfigHint:
       "Se fai self-hosting: configura prima il Relay, poi accedi (o crea un account) e infine collega il tuo terminale.",
@@ -6826,13 +6829,13 @@ export const it: TranslationStructure = {
     removeServer: "Rimuovi Relay",
     removeServerConfirm: ({ name }: { name: string }) =>
       `Rimuovere "${name}" dai Relay salvati?`,
-    removeServerDisconnectsThisComputer: ({ name }: { name: string }) => `Questo computer si disconnetterà anche da "${name}" e le sessioni agente in esecuzione qui per quel relay si fermeranno.`,
-    removeServerMayDisconnectThisComputer: ({ name }: { name: string }) => `Se questo computer è connesso a "${name}", si disconnetterà anche lui e le sessioni agente in esecuzione qui per quel relay si fermeranno.`,
-    removeServerEndsSessions: ({ count }: { count: number }) => count === 1 ? 'Ora qui è in esecuzione 1 sessione agente.' : `Ora qui sono in esecuzione ${count} sessioni agente.`,
-    removeServerKeepsUserService: ({ name }: { name: string }) => `Il servizio in background di questo computer per "${name}" è stato configurato fuori da Happier, quindi resta com\u2019è.`,
-    removeServerDisconnectFailed: 'Questo computer non è riuscito a disconnettersi da questo relay, quindi il relay è stato mantenuto. Riprova.',
+    removeServerDisconnectsThisComputer: ({ name }: { name: string }) => `Questo computer si disconnetterÃ  anche da "${name}" e le sessioni agente in esecuzione qui per quel relay si fermeranno.`,
+    removeServerMayDisconnectThisComputer: ({ name }: { name: string }) => `Se questo computer Ã¨ connesso a "${name}", si disconnetterÃ  anche lui e le sessioni agente in esecuzione qui per quel relay si fermeranno.`,
+    removeServerEndsSessions: ({ count }: { count: number }) => count === 1 ? 'Ora qui Ã¨ in esecuzione 1 sessione agente.' : `Ora qui sono in esecuzione ${count} sessioni agente.`,
+    removeServerKeepsUserService: ({ name }: { name: string }) => `Il servizio in background di questo computer per "${name}" Ã¨ stato configurato fuori da Happier, quindi resta com\u2019Ã¨.`,
+    removeServerDisconnectFailed: 'Questo computer non Ã¨ riuscito a disconnettersi da questo relay, quindi il relay Ã¨ stato mantenuto. Riprova.',
     removeServerAnywayTitle: 'Rimuovere comunque?',
-    removeServerAnywayBody: ({ name }: { name: string }) => `Non è stato possibile controllare i servizi in background di questo computer, quindi un servizio per "${name}" potrebbe continuare a funzionare qui dopo la rimozione. Puoi rimuoverlo più tardi con la CLI di Happier.`,
+    removeServerAnywayBody: ({ name }: { name: string }) => `Non Ã¨ stato possibile controllare i servizi in background di questo computer, quindi un servizio per "${name}" potrebbe continuare a funzionare qui dopo la rimozione. Puoi rimuoverlo piÃ¹ tardi con la CLI di Happier.`,
     removeServerAnywayConfirm: 'Rimuovi comunque',
     removeServerGroup: "Rimuovi gruppo di Relay",
     removeServerGroupConfirm: ({ name }: { name: string }) =>
@@ -6855,7 +6858,7 @@ export const it: TranslationStructure = {
     addAndUse: "Aggiungi e usa",
       addTargetsTitle: "Aggiungi",
       addServerSubtitle: "Aggiungi un nuovo Relay e passa ad esso",
-      notificationAddServerHint: "Questo Relay non è ancora salvato su questo dispositivo. Aggiungilo qui sotto per continuare.",
+      notificationAddServerHint: "Questo Relay non Ã¨ ancora salvato su questo dispositivo. Aggiungilo qui sotto per continuare.",
       serverCount: ({ count }: { count: number }) =>
         `${count} ${plural({ count, singular: "Relay", plural: "Relay" })}`,
       useCanonicalServerUrlTitle: "Usare l'URL canonico del Relay?",
@@ -6876,26 +6879,26 @@ export const it: TranslationStructure = {
     serverGroupMustHaveServer:
       "Un gruppo di Relay deve includere almeno un Relay.",
     relayDrift: {
-        bannerDifferentRelayTitle: 'Il tuo servizio in background è connesso a un altro Relay',
+        bannerDifferentRelayTitle: 'Il tuo servizio in background Ã¨ connesso a un altro Relay',
         bannerNeedsAuthTitle: 'Il tuo servizio in background deve accedere a questo Relay',
         bannerNeedsAuthDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
-            `L’app sta usando ${activeRelayUrl}, ma il servizio in background ha ancora bisogno di approvazione o accesso.`,
-        bannerAccountMismatchTitle: 'Il tuo servizio in background ha eseguito l’accesso con un altro account',
-        bannerAccountMismatchDescription: ({ relay, account, appAccount }: { relay: string; account: string; appAccount: string }) => `Questo computer è connesso a ${relay} come ${account}, non come ${appAccount}.`,
-        bannerNotConfiguredTitle: 'Il tuo servizio in background non è ancora connesso a questo Relay',
+            `Lâapp sta usando ${activeRelayUrl}, ma il servizio in background ha ancora bisogno di approvazione o accesso.`,
+        bannerAccountMismatchTitle: 'Il tuo servizio in background ha eseguito lâaccesso con un altro account',
+        bannerAccountMismatchDescription: ({ relay, account, appAccount }: { relay: string; account: string; appAccount: string }) => `Questo computer Ã¨ connesso a ${relay} come ${account}, non come ${appAccount}.`,
+        bannerNotConfiguredTitle: 'Il tuo servizio in background non Ã¨ ancora connesso a questo Relay',
         bannerNotConfiguredDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
-            `L’app sta usando ${activeRelayUrl}, ma questo computer non ha ancora terminato la connessione del servizio in background.`,
-        bannerNotInstalledTitle: 'Il tuo servizio in background non è installato per questo Relay',
+            `Lâapp sta usando ${activeRelayUrl}, ma questo computer non ha ancora terminato la connessione del servizio in background.`,
+        bannerNotInstalledTitle: 'Il tuo servizio in background non Ã¨ installato per questo Relay',
         bannerNotInstalledDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
-            `L’app sta usando ${activeRelayUrl}, ma questo computer deve ancora installare il servizio in background per usarlo.`,
-        bannerNotRunningTitle: 'Il tuo servizio in background è installato ma non è in esecuzione',
+            `Lâapp sta usando ${activeRelayUrl}, ma questo computer deve ancora installare il servizio in background per usarlo.`,
+        bannerNotRunningTitle: 'Il tuo servizio in background Ã¨ installato ma non Ã¨ in esecuzione',
         bannerNotRunningDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
-            `L’app sta usando ${activeRelayUrl}, ma il servizio in background è fermo e deve essere riavviato.`,
+            `Lâapp sta usando ${activeRelayUrl}, ma il servizio in background Ã¨ fermo e deve essere riavviato.`,
         repairAction: 'Connetti il servizio in background a questo Relay',
         connectHereAction: 'Connetti qui questo computer',
-        connectedElsewhere: ({ relay }: { relay: string }) => `Questo computer è connesso a ${relay}.`,
-        connectedElsewhereAs: ({ relay, account }: { relay: string; account: string }) => `Questo computer è connesso a ${relay} come ${account}.`,
-        serviceConnectedElsewhere: ({ relay }: { relay: string }) => `Il servizio in background è connesso a ${relay}.`,
+        connectedElsewhere: ({ relay }: { relay: string }) => `Questo computer Ã¨ connesso a ${relay}.`,
+        connectedElsewhereAs: ({ relay, account }: { relay: string; account: string }) => `Questo computer Ã¨ connesso a ${relay} come ${account}.`,
+        serviceConnectedElsewhere: ({ relay }: { relay: string }) => `Il servizio in background Ã¨ connesso a ${relay}.`,
         progressTitle: 'Connessione del servizio in background a questo Relay in corso',
         progressStepPrepare: 'Prepara il servizio in background',
         progressStepAuthenticate: 'Completa accesso e approvazione',
@@ -6905,15 +6908,15 @@ export const it: TranslationStructure = {
       title: "Criterio di conservazione",
       summary: "Riepilogo",
       keepForever: "Nessuna eliminazione automatica",
-      automaticDeletionEnabled: "L'eliminazione automatica è attiva",
-      detailsUnavailable: "L'eliminazione automatica è attiva, ma questo client non può mostrare tutte le politiche attive",
+      automaticDeletionEnabled: "L'eliminazione automatica Ã¨ attiva",
+      detailsUnavailable: "L'eliminazione automatica Ã¨ attiva, ma questo client non puÃ² mostrare tutte le politiche attive",
       singlePolicySummary: ({ domain, policy }: { domain: string; policy: string }) => `${domain}: ${policy}`,
       relayCleanupSummary: ({ policies }: { policies: string }) => `Questo relay elimina ${policies}.`,
       relayCleanupAfterDays: ({ domain, count }: { domain: string; count: number }) => `${domain} dopo ${count} ${plural({ count, singular: 'giorno', plural: 'giorni' })}`,
       relayCleanupInactiveSessionsAfterDays: ({ count }: { count: number }) => `le sessioni inattive dopo ${count} ${plural({ count, singular: 'giorno', plural: 'giorni' })}`,
       deleteInactiveSessionsDays: ({ count }: { count: number }) => `Elimina le sessioni inattive dopo ${count} ${plural({ count, singular: "giorno", plural: "giorni" })}.`,
       deleteOlderThanDays: ({ count }: { count: number }) => `Elimina i dati dopo ${count} ${plural({ count, singular: "giorno", plural: "giorni" })}.`,
-      sessionNotice: ({ count }: { count: number }) => `Questo Relay elimina le sessioni inattive dopo ${count} ${plural({ count, singular: "giorno", plural: "giorni" })} di inattività.`,
+      sessionNotice: ({ count }: { count: number }) => `Questo Relay elimina le sessioni inattive dopo ${count} ${plural({ count, singular: "giorno", plural: "giorni" })} di inattivitÃ .`,
       sessions: "Sessioni",
       sessionMessages: "Trascrizioni delle sessioni",
       sidechainMessages: "Trascrizioni dei sottoagenti",
@@ -6932,10 +6935,10 @@ export const it: TranslationStructure = {
     },
     multiServerView: {
       title: "Vista concorrente multi-Relay",
-      footer: "Scegli se combinare più Relay in un’unica lista di sessioni.",
+      footer: "Scegli se combinare piÃ¹ Relay in unâunica lista di sessioni.",
       enableTitle: "Abilita vista concorrente",
       enableSubtitle: "Mostra insieme le sessioni dei Relay selezionati",
-      presentationTitle: "Modalità di presentazione",
+      presentationTitle: "ModalitÃ  di presentazione",
       presentation: {
         flatWithBadges: "Elenco piatto con badge del Relay",
         groupedByServer: "Raggruppato per Relay",
@@ -6947,18 +6950,18 @@ export const it: TranslationStructure = {
     searchOrAddPlaceholder: "Cerca o aggiungi tag",
     editTagsLabel: "Modifica tag",
     noTagsFound: "Nessun tag trovato",
-    newTagItem: "Nuovo tag…",
+    newTagItem: "Nuovo tagâ¦",
     newTagTitle: "Nuovo tag",
     newTagMessage: "Inserisci un nome per il nuovo tag.",
     newTagConfirm: "Aggiungi",
   },
 
   sessionDrafts: {
-    sectionTitle: 'Bozze', badge: 'Bozza', untitled: 'Bozza senza titolo', continueEditing: 'Continua a modificare', startAnother: 'Iniziane un’altra', startedOpen: "Sessione avviata · Apri",
+    sectionTitle: 'Bozze', badge: 'Bozza', untitled: 'Bozza senza titolo', continueEditing: 'Continua a modificare', startAnother: 'Iniziane unâaltra', startedOpen: "Sessione avviata Â· Apri",
     status: { offline: 'Non in linea', syncing: 'Sincronizzazione', conflict: 'Conflitto', machineUnavailable: 'Computer non disponibile', attachmentNeedsAttention: 'Allegato da controllare', starting: 'Avvio in corso', startFailed: 'Avvio non riuscito' },
-    error: { title: 'Errore della bozza', storageDescription: 'Non è stato possibile salvare questa bozza su questo dispositivo. Copia il testo in un posto sicuro prima di uscire; il salvataggio verrà ritentato alla prossima modifica.', encryptionDescription: "Questo dispositivo non è riuscito a sincronizzare la bozza.", showDetailsHint: 'Mostra perché questa bozza ha un errore' },
-    new: { action: 'Nuova bozza' }, delete: { action: 'Elimina bozza', confirmTitle: 'Eliminare la bozza?', confirmDescription: 'Questa bozza verrà rimossa dai tuoi dispositivi.' },
-    conflict: { title: 'Conflitto della bozza', description: 'Questo campo è cambiato su un altro dispositivo.', mine: 'Su questo dispositivo', synced: 'Sincronizzato', useSynced: 'Usa sincronizzato', keepDevice: 'Mantieni dispositivo', copyMine: 'Copia il mio', copied: 'Copiato', copyFailed: 'Impossibile copiare', field: { text: 'Testo', mentions: 'Menzioni', attachments: 'Allegati', recipient: 'Destinatario', agentContinuation: 'Continuazione agente', executionRunDelivery: 'Consegna esecuzione' } },
+    error: { title: 'Errore della bozza', storageDescription: 'Non Ã¨ stato possibile salvare questa bozza su questo dispositivo. Copia il testo in un posto sicuro prima di uscire; il salvataggio verrÃ  ritentato alla prossima modifica.', encryptionDescription: "Questo dispositivo non Ã¨ riuscito a sincronizzare la bozza.", showDetailsHint: 'Mostra perchÃ© questa bozza ha un errore' },
+    new: { action: 'Nuova bozza' }, delete: { action: 'Elimina bozza', confirmTitle: 'Eliminare la bozza?', confirmDescription: 'Questa bozza verrÃ  rimossa dai tuoi dispositivi.' },
+    conflict: { title: 'Conflitto della bozza', description: 'Questo campo Ã¨ cambiato su un altro dispositivo.', mine: 'Su questo dispositivo', synced: 'Sincronizzato', useSynced: 'Usa sincronizzato', keepDevice: 'Mantieni dispositivo', copyMine: 'Copia il mio', copied: 'Copiato', copyFailed: 'Impossibile copiare', field: { text: 'Testo', mentions: 'Menzioni', attachments: 'Allegati', recipient: 'Destinatario', agentContinuation: 'Continuazione agente', executionRunDelivery: 'Consegna esecuzione' } },
   },
   sessionsList: {
     serverHeader: ({ server }: { server: string }) => `Server: ${server}`,
@@ -6986,7 +6989,7 @@ export const it: TranslationStructure = {
     deleteFolderPromptDescription: 'Le sessioni in questa cartella resteranno nello spazio di lavoro.',
     newSessionInFolder: 'Nuova sessione nella cartella',
     clearFolderFocus: 'Cancella focus cartella',
-    folderVisibility: 'Visibilità cartelle',
+    folderVisibility: 'VisibilitÃ  cartelle',
     folderViewTree: 'Vista cartelle',
     folderViewOff: 'Nascondi cartelle',
     folderSortMode: 'Ordine cartelle',
@@ -6994,7 +6997,7 @@ export const it: TranslationStructure = {
     folderSortFoldersFirstDescription: 'Mostra le cartelle prima delle sessioni in ogni gruppo.',
     folderSortMixed: 'Mescolate con sessioni',
     folderSortMixedDescription: 'Mantieni cartelle e sessioni in ordine personalizzato.',
-    folderSortMixedDisabledInDateMode: 'L’ordine misto delle cartelle è disponibile con l’ordine personalizzato.',
+    folderSortMixedDisabledInDateMode: 'Lâordine misto delle cartelle Ã¨ disponibile con lâordine personalizzato.',
     filters: 'Filtri',
     moveToFolder: 'Sposta nella cartella',
     moveToWorkspaceRoot: "Radice dell'area di lavoro",
@@ -7025,7 +7028,7 @@ export const it: TranslationStructure = {
         dragA11yBlockedDirectSession: 'direct sessions cannot be moved to folders',
         dragA11yBlockedFeatureDisabled: 'session folders are not enabled',
         dragA11yBlockedUnsupportedItem: 'this item cannot be moved to folders',
-        dragA11yBlockedDateOrderingMode: 'L’ordine delle sessioni è controllato dall’ordinamento per data attuale.',
+        dragA11yBlockedDateOrderingMode: 'Lâordine delle sessioni Ã¨ controllato dallâordinamento per data attuale.',
         selectionSelectedCount: ({ count }: { count: number }) => count === 1 ? '1 session selected' : `${count} sessions selected`,
         selectionA11ySelectedCount: ({ count }: { count: number }) => count === 1 ? '1 session selected' : `${count} sessions selected`,
         selectionCheckboxA11yLabel: 'Seleziona sessione',
@@ -7052,7 +7055,7 @@ export const it: TranslationStructure = {
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
         orderingMode: {
             title: 'Ordine delle sessioni',
-            description: 'Scegli l’ordine manuale o un ordinamento stabile basato sulla data.',
+            description: 'Scegli lâordine manuale o un ordinamento stabile basato sulla data.',
             custom: 'Custom order',
             created: 'Sort by created date',
             updated: 'Sort by last activity',
@@ -7061,23 +7064,23 @@ export const it: TranslationStructure = {
     reminders: {
       due: 'Promemoria attivo',
       title: 'Ricordamelo', inOneHour: 'Tra 1 ora', inThreeHours: 'Tra 3 ore',
-      tomorrowMorning: 'Domani mattina', nextWeek: 'La prossima settimana', custom: 'Scegli data e ora…',
-      customTitle: 'Scegli data e ora', customMessage: 'Inserisci una data e un’ora locali',
+      tomorrowMorning: 'Domani mattina', nextWeek: 'La prossima settimana', custom: 'Scegli data e oraâ¦',
+      customTitle: 'Scegli data e ora', customMessage: 'Inserisci una data e unâora locali',
       customPlaceholder: '2026-09-08 09:00', futureTimeRequired: 'Scegli un orario futuro.',
       dateLabel: 'Data', timeLabel: 'Ora', addToPresets: 'Aggiungi ai preset',
       datePlaceholder: 'AAAA-MM-GG', hourLabel: 'h', minuteLabel: 'min',
       setReminder: 'Imposta promemoria',
       remove: 'Rimuovi promemoria',
-      presetPreviewUnavailable: 'Scegli un orario futuro valido per vedere l’anteprima.',
+      presetPreviewUnavailable: 'Scegli un orario futuro valido per vedere lâanteprima.',
       managePresets: 'Gestisci preset', managePresetsMessage: 'Rinomina, riordina o rimuovi i promemoria salvati.',
       presetName: 'Nome del preset', movePresetUp: 'Sposta in alto', movePresetDown: 'Sposta in basso',
       noPresets: 'Nessun preset salvato', noPresetsMessage: 'Salvane uno quando scegli un promemoria personalizzato.',
     },
     appearance: {
       setColor: 'Imposta colore',
-      customColor: 'Colore personalizzato…',
+      customColor: 'Colore personalizzatoâ¦',
       customColorTitle: 'Colore personalizzato',
-      customColorMessage: 'Scegli una tonalità o inserisci un valore esadecimale.',
+      customColorMessage: 'Scegli una tonalitÃ  o inserisci un valore esadecimale.',
       invalidColor: 'Usa un valore esadecimale come #3A7BD5.',
       removeColor: 'Rimuovi colore',
       inheritedFromProject: 'Dal progetto',
@@ -7111,14 +7114,14 @@ export const it: TranslationStructure = {
     browseActivityRecent: "Recente",
     browseActivityIdle: "Inattiva",
     browseActivityUnknown: "Sconosciuta",
-        browseSearchPlaceholder: "Cerca sessioni…",
+        browseSearchPlaceholder: "Cerca sessioniâ¦",
         browseNoSearchResults: "Nessuna sessione corrisponde ancora a questa ricerca.",
     browseLoadMore: "Carica altre sessioni",
     browseFailedToLoad: "Impossibile caricare le sessioni del provider.",
     browseLinkFailed: "Impossibile collegare la sessione del provider selezionata.",
     deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `Altre azioni per ${title}`,
     deleteCandidateConfirmTitle: "Eliminare la sessione del provider?",
-    deleteCandidateConfirmMessage: ({ title, provider }: { title: string; provider: string }) => `Eliminare “${title}” da ${provider}? Questa azione non può essere annullata.`,
+    deleteCandidateConfirmMessage: ({ title, provider }: { title: string; provider: string }) => `Eliminare â${title}â da ${provider}? Questa azione non puÃ² essere annullata.`,
     deleteCandidateFailed: "Impossibile eliminare la sessione del provider.",
   },
 
@@ -7144,7 +7147,7 @@ export const it: TranslationStructure = {
     killSessionConfirm: "Sei sicuro di voler terminare questa sessione?",
     stopSession: "Ferma sessione",
     stopSessionConfirm: "Sei sicuro di voler fermare questa sessione?",
-    stopSessionControlUnavailable: "Happier non è riuscito a raggiungere i controlli della sessione. Assicurati che il computer della sessione e il daemon siano online, quindi riprova.",
+    stopSessionControlUnavailable: "Happier non Ã¨ riuscito a raggiungere i controlli della sessione. Assicurati che il computer della sessione e il daemon siano online, quindi riprova.",
     archiveSession: "Archivia sessione",
     archiveSessionConfirm: "Sei sicuro di voler archiviare questa sessione?",
     workspaceTitle: "Area di lavoro",
@@ -7154,7 +7157,7 @@ export const it: TranslationStructure = {
     openWorkspaceTitle: "Apri workspace",
     openWorkspaceSubtitle: "Apri i dettagli e le impostazioni del workspace collegato.",
     createWorktreeTitle: "Crea worktree",
-    createWorktreeSubtitle: "Avvia una nuova sessione che creerà un Git worktree in questo workspace collegato.",
+    createWorktreeSubtitle: "Avvia una nuova sessione che creerÃ  un Git worktree in questo workspace collegato.",
     locationLabel: "Posizione",
     checkoutLabel: "Check-out",
     happySessionIdCopied: "ID sessione Happier copiato negli appunti",
@@ -7218,9 +7221,9 @@ export const it: TranslationStructure = {
     markSessionUnread: "Segna come non letta",
     markSessionUnreadSubtitle: "Mantieni questa sessione nell'elenco dei non letti",
     keepInAttention: "Mantieni in Richiede attenzione",
-    keepInAttentionSubtitle: "La tiene qui anche dopo che l’hai letta",
+    keepInAttentionSubtitle: "La tiene qui anche dopo che lâhai letta",
     removeFromAttention: "Rimuovi da Richiede attenzione",
-    removeFromAttentionSubtitle: "Falla tornare più in basso nell’elenco una volta letta",
+    removeFromAttentionSubtitle: "Falla tornare piÃ¹ in basso nellâelenco una volta letta",
     executionRunsSubtitle: "Vedi le esecuzioni di questa sessione",
     automationsTitle: "Automazioni",
     automationsSubtitle: "Gestisci i messaggi programmati per questa sessione",
@@ -7228,7 +7231,7 @@ export const it: TranslationStructure = {
     viewSessionLogSubtitle: "Apri la coda del log in tempo reale per questa sessione",
     pinSession: "Fissa sessione",
         unpinSession: "Rimuovi fissaggio",
-        pinLimitExceeded: ({ count }: { count: number }) => `Puoi fissare fino a ${count.toLocaleString()} sessioni. Rimuovi il fissaggio da un’altra sessione e riprova.`,
+        pinLimitExceeded: ({ count }: { count: number }) => `Puoi fissare fino a ${count.toLocaleString()} sessioni. Rimuovi il fissaggio da unâaltra sessione e riprova.`,
     copyResumeCommand: "Copia comando di ripresa",
     resumeCommand: ({ sessionId }: { sessionId: string }) => `happier resume ${sessionId}`,
     viewMachine: "Visualizza macchina",
@@ -7259,12 +7262,12 @@ export const it: TranslationStructure = {
     debugInformationCopyLabel: "Informazioni",
     providerSessionLogs: ({ provider }: { provider: string }) => `Log sessione ${provider}`,
     agentState: "Stato agente",
-    rawJsonDevMode: "JSON grezzo (modalità sviluppatore)",
+    rawJsonDevMode: "JSON grezzo (modalitÃ  sviluppatore)",
     sessionStatus: "Stato sessione",
     fullSessionObject: "Oggetto sessione completo",
     controlledByUser: "Controllato dall'utente",
     pendingRequests: "Richieste in sospeso",
-    activity: "Attività",
+    activity: "AttivitÃ ",
     thinking: "Pensando",
     thinkingSince: "Pensando da",
     thinkingLevel: "Livello di pensiero",
@@ -7286,9 +7289,9 @@ export const it: TranslationStructure = {
     deleteSessionSubtitle: "Rimuovi definitivamente questa sessione",
     deleteSessionConfirm: "Eliminare definitivamente la sessione?",
     deleteSessionWarning:
-      "Questa azione non può essere annullata. Tutti i messaggi e i dati associati a questa sessione verranno eliminati definitivamente.",
+      "Questa azione non puÃ² essere annullata. Tutti i messaggi e i dati associati a questa sessione verranno eliminati definitivamente.",
     stopAndDeleteSession: "Interrompi ed elimina",
-    stopAndDeleteSessionWarning: "Questa azione interromperà la sessione ed eliminerà definitivamente tutti i suoi messaggi e dati. Questa azione non può essere annullata.",
+    stopAndDeleteSessionWarning: "Questa azione interromperÃ  la sessione ed eliminerÃ  definitivamente tutti i suoi messaggi e dati. Questa azione non puÃ² essere annullata.",
     failedToDeleteSession: "Impossibile eliminare la sessione",
     sessionDeleted: "Sessione eliminata con successo",
     manageSharing: "Gestisci condivisione",
@@ -7298,7 +7301,7 @@ export const it: TranslationStructure = {
     renameSessionSubtitle: "Cambia il nome visualizzato di questa sessione",
     renameSessionPlaceholder: "Inserisci nome sessione...",
     forkSession: "Deriva sessione",
-    forkSessionSubtitle: "Crea una nuova sessione dal contesto più recente",
+    forkSessionSubtitle: "Crea una nuova sessione dal contesto piÃ¹ recente",
     newSessionSameSetup: "Nuova sessione con la stessa configurazione",
     newSessionSameSetupSubtitle: "Riutilizza macchina, cartella, motore, modello e opzioni di questa sessione.",
     failedToRenameSession: "Impossibile rinominare la sessione",
@@ -7337,7 +7340,7 @@ export const it: TranslationStructure = {
       placeholder: "Cosa bisogna fare?",
     },
     home: {
-      noTasksYet: "Ancora nessuna attività. Tocca + per aggiungerne una.",
+      noTasksYet: "Ancora nessuna attivitÃ . Tocca + per aggiungerne una.",
     },
     view: {
       workOnTask: "Lavora sul compito",
@@ -7349,11 +7352,11 @@ export const it: TranslationStructure = {
   },
 
   agentInput: {
-      keepKeyboard: { label: "Tieni aperta la tastiera dopo l’invio" },
+      keepKeyboard: { label: "Tieni aperta la tastiera dopo lâinvio" },
       historyPosition: ({ index, total }: { index: number; total: number }) => `${index} di ${total}`,
       sendOptions: {
           title: "Opzioni di invio",
-          sendAndStartAnother: "Invia e iniziane un’altra",
+          sendAndStartAnother: "Invia e iniziane unâaltra",
           sendAndOpen: "Invia e apri la sessione",
           queue: "Accoda",
           hint: "Tieni premuto per scegliere come inviare",
@@ -7369,14 +7372,14 @@ export const it: TranslationStructure = {
       commands: 'Comandi',
     },
     nonSteerableSend: {
-      title: 'L\'agente è occupato',
-      modeChangeMessage: 'La modifica della modalità permessi non può essere applicata al turno in corso.',
-      providerConfigMessage: 'La modifica di questa impostazione del provider non può essere applicata al turno in corso.',
-      specialCommandMessage: 'Questo comando non può essere eseguito durante il turno attivo.',
+      title: 'L\'agente Ã¨ occupato',
+      modeChangeMessage: 'La modifica della modalitÃ  permessi non puÃ² essere applicata al turno in corso.',
+      providerConfigMessage: 'La modifica di questa impostazione del provider non puÃ² essere applicata al turno in corso.',
+      specialCommandMessage: 'Questo comando non puÃ² essere eseguito durante il turno attivo.',
       interruptAndSend: 'Interrompi e invia ora',
       applySettingAndSteer: "Applica l'impostazione e indirizza ora",
-      applyNamedSettingAndSteer: ({ setting, value }: { setting: string; value: string }) => `Applica ${setting} → ${value} e indirizza ora`,
-      steerWithoutApplying: 'Indirizza ora senza applicare (si applicherà al prossimo messaggio)',
+      applyNamedSettingAndSteer: ({ setting, value }: { setting: string; value: string }) => `Applica ${setting} â ${value} e indirizza ora`,
+      steerWithoutApplying: 'Indirizza ora senza applicare (si applicherÃ  al prossimo messaggio)',
       queueForAfterTurn: 'Metti in coda per dopo il turno',
     },
     dropToAttach: "Rilascia per allegare file",
@@ -7388,7 +7391,7 @@ export const it: TranslationStructure = {
         `Utilizzo provider: ${value}`,
       remaining: ({ percent }: { percent: string }) => `${percent} rimanente`,
       remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) =>
-        `${percent} rimanente · si reimposta tra ${reset}`,
+        `${percent} rimanente Â· si reimposta tra ${reset}`,
       usedCount: ({ used, limit }: { used: string; limit: string }) =>
         `${used}/${limit} usato`,
       duration: {
@@ -7420,20 +7423,20 @@ export const it: TranslationStructure = {
         title: string;
         prefix: string;
         suffix: string;
-      }) => `${title}: ${prefix}…${suffix}`,
+      }) => `${title}: ${prefix}â¦${suffix}`,
     },
     permissionMode: {
-      title: "MODALITÀ PERMESSI",
+      title: "MODALITÃ PERMESSI",
       effectiveLabel: ({ label }: { label: string }) => `Effettivo: ${label}`,
-      nativeModeOverrides: ({ mode }: { mode: string }) => `La modalità agente ${mode} ha priorità su questa impostazione dei permessi. Cancella la selezione di Modalità per usare i permessi.`,
-            usePermissionSetting: 'Usa l’impostazione dei permessi',
+      nativeModeOverrides: ({ mode }: { mode: string }) => `La modalitÃ  agente ${mode} ha prioritÃ  su questa impostazione dei permessi. Cancella la selezione di ModalitÃ  per usare i permessi.`,
+            usePermissionSetting: 'Usa lâimpostazione dei permessi',
       default: "Predefinito",
       readOnly: "Sola lettura",
       acceptEdits: "Accetta modifiche",
       safeYolo: "Auto",
       yolo: "YOLO",
-      plan: "Modalità piano",
-      bypassPermissions: "Modalità YOLO",
+      plan: "ModalitÃ  piano",
+      bypassPermissions: "ModalitÃ  YOLO",
       badgeAccept: "Accetta",
       badgePlan: "Piano",
       badgeReadOnly: "Sola lettura",
@@ -7441,7 +7444,7 @@ export const it: TranslationStructure = {
       badgeYolo: "YOLO",
       badgeAcceptAllEdits: "Accetta tutte le modifiche",
       badgeBypassAllPermissions: "Bypassa tutti i permessi",
-      badgePlanMode: "Modalità piano",
+      badgePlanMode: "ModalitÃ  piano",
     },
     agent: {
       claude: "Claude",
@@ -7477,23 +7480,23 @@ export const it: TranslationStructure = {
         lastReported: ({ model }: { model: string }) => `Ultimo segnalato: ${model}`,
         applyTimingNextMessage: "Si applica dal prossimo messaggio",
         applyTimingNewSession: "Si applica quando avvii una nuova sessione",
-        selectedForResume: "Il modello selezionato verrà usato alla ripresa di questa sessione.",
+        selectedForResume: "Il modello selezionato verrÃ  usato alla ripresa di questa sessione.",
         extendedContextToggleLabel: 'Contesto da 1M',
         extendedContextToggleDescription: 'Usa la finestra di contesto estesa da 1M di token per questo modello.',
         extendedContextLabel: ({ model }: { model: string }) => `${model} (1M)`,
-        customDescription: "Usa un id modello che non è in elenco.",
+        customDescription: "Usa un id modello che non Ã¨ in elenco.",
         customPromptBody: "Inserisci un id modello",
         customPlaceholder: "es. claude-3.5-sonnet",
       },
     codexPermissionMode: {
-      title: "MODALITÀ PERMESSI",
+      title: "MODALITÃ PERMESSI",
       default: "Impostazioni CLI",
-      plan: "Modalità piano",
-      readOnly: "Modalità sola lettura",
+      plan: "ModalitÃ  piano",
+      readOnly: "ModalitÃ  sola lettura",
       safeYolo: "Auto",
       yolo: "YOLO",
       badgePlan: "Piano",
-      badgeReadOnly: "Modalità sola lettura",
+      badgeReadOnly: "ModalitÃ  sola lettura",
       badgeSafeYolo: "Auto",
       badgeYolo: "YOLO",
     },
@@ -7508,12 +7511,12 @@ export const it: TranslationStructure = {
       gpt5High: "GPT-5 Alto",
     },
     geminiPermissionMode: {
-      title: "MODALITÀ PERMESSI GEMINI",
+      title: "MODALITÃ PERMESSI GEMINI",
       default: "Predefinito",
-      readOnly: "Modalità sola lettura",
+      readOnly: "ModalitÃ  sola lettura",
       safeYolo: "YOLO sicuro",
       yolo: "YOLO",
-      badgeReadOnly: "Modalità sola lettura",
+      badgeReadOnly: "ModalitÃ  sola lettura",
       badgeSafeYolo: "YOLO sicuro",
       badgeYolo: "YOLO",
     },
@@ -7521,7 +7524,7 @@ export const it: TranslationStructure = {
       title: "MODELLO GEMINI",
       gemini25Pro: {
         label: "Gemini 2.5 Pro",
-        description: "Il più potente",
+        description: "Il piÃ¹ potente",
       },
       gemini25Flash: {
         label: "Gemini 2.5 Flash",
@@ -7529,7 +7532,7 @@ export const it: TranslationStructure = {
       },
       gemini25FlashLite: {
         label: "Gemini 2.5 Flash Lite",
-        description: "Il più veloce",
+        description: "Il piÃ¹ veloce",
       },
     },
     context: {
@@ -7544,7 +7547,7 @@ export const it: TranslationStructure = {
         percent: string;
         used: string;
         total: string;
-      }) => `${percent} • ${used}/${total} di contesto usato`,
+      }) => `${percent} â¢ ${used}/${total} di contesto usato`,
       description: "Compatta automaticamente il contesto quando necessario.",
     },
     suggestion: {
@@ -7552,16 +7555,16 @@ export const it: TranslationStructure = {
       folderLabel: "CARTELLA",
     },
     mode: {
-      sectionTitle: "Modalità",
-      badge: ({ name }: { name: string }) => `Modalità: ${name}`,
-      badgePending: ({ name }: { name: string }) => `Modalità: ${name} (in sospeso)`,
-      refreshModesA11y: "Aggiorna modalità",
+      sectionTitle: "ModalitÃ ",
+      badge: ({ name }: { name: string }) => `ModalitÃ : ${name}`,
+      badgePending: ({ name }: { name: string }) => `ModalitÃ : ${name} (in sospeso)`,
+      refreshModesA11y: "Aggiorna modalitÃ ",
       pendingSwitching: ({ from, to }: { from: string; to: string }) =>
         `In sospeso: passaggio da ${from} a ${to}`,
       currentMode: ({ name }: { name: string }) => `Attuale: ${name}`,
-      loadingModes: "Caricamento modalità…",
-      refreshingModes: "Aggiornamento modalità…",
-      useDefaultModeHint: "Usa la modalità predefinita per questo agente.",
+      loadingModes: "Caricamento modalitÃ â¦",
+      refreshingModes: "Aggiornamento modalitÃ â¦",
+      useDefaultModeHint: "Usa la modalitÃ  predefinita per questo agente.",
       startIn: ({ name }: { name: string }) => `Avvia in: ${name}`,
       build: "Costruisci",
       buildDescription: "Comportamento predefinito",
@@ -7569,14 +7572,14 @@ export const it: TranslationStructure = {
       planDescription: "Pensa prima",
     },
     acp: {
-      modeSectionTitle: "Modalità",
-      refreshModesA11y: "Aggiorna modalità",
+      modeSectionTitle: "ModalitÃ ",
+      refreshModesA11y: "Aggiorna modalitÃ ",
       pendingSwitching: ({ from, to }: { from: string; to: string }) =>
         `In sospeso: passaggio da ${from} a ${to}`,
       currentMode: ({ name }: { name: string }) => `Attuale: ${name}`,
-      loadingModes: "Caricamento modalità…",
-      refreshingModes: "Aggiornamento modalità…",
-      useDefaultModeHint: "Usa la modalità predefinita per questo agente.",
+      loadingModes: "Caricamento modalitÃ â¦",
+      refreshingModes: "Aggiornamento modalitÃ â¦",
+      useDefaultModeHint: "Usa la modalitÃ  predefinita per questo agente.",
       startIn: ({ name }: { name: string }) => `Avvia in: ${name}`,
       optionsSectionTitle: "Opzioni",
       currentValue: ({ value }: { value: string }) => `Attuale: ${value}`,
@@ -7587,7 +7590,7 @@ export const it: TranslationStructure = {
       }: {
         current: string;
         requested: string;
-      }) => `In sospeso: ${current} → ${requested}`,
+      }) => `In sospeso: ${current} â ${requested}`,
     },
     actionMenu: {
       title: "AZIONI",
@@ -7626,7 +7629,7 @@ export const it: TranslationStructure = {
         unknownToolTitle: "Strumento",
       },
       taskOutputView: {
-        waitingForTask: "In attesa che l’attività in background termini.",
+        waitingForTask: "In attesa che lâattivitÃ  in background termini.",
       },
       taskStopView: {
         stoppedCommandLabel: "Comando interrotto",
@@ -7635,7 +7638,7 @@ export const it: TranslationStructure = {
         backgroundNotice: "Inviato in background: questo passaggio non attende il completamento.",
         commandDiffTitle: "Comando grezzo",
         commandDiffHint:
-          "L’anteprima del comando nasconde un breve prefisso di pulizia dell’ambiente per mantenerlo leggibile. Il comando grezzo completo è mostrato qui sotto.",
+          "Lâanteprima del comando nasconde un breve prefisso di pulizia dellâambiente per mantenerlo leggibile. Il comando grezzo completo Ã¨ mostrato qui sotto.",
       },
       webFetch: {
         httpStatus: ({ status }: { status: number }) => `HTTP ${status}`,
@@ -7658,7 +7661,7 @@ export const it: TranslationStructure = {
       debug: "Diagnostica",
       show: "Mostra",
       hide: "Nascondi",
-      rawJsonDevMode: "JSON grezzo (Modalità sviluppatore)",
+      rawJsonDevMode: "JSON grezzo (ModalitÃ  sviluppatore)",
     },
     agentTeamView: {
       team: "Squadra",
@@ -7675,7 +7678,7 @@ export const it: TranslationStructure = {
     },
   workflowActivityView: {
       untitled: "Flusso di lavoro",
-      loading: "Caricamento…",
+      loading: "Caricamentoâ¦",
       unavailable: "Dettagli non disponibili",
       noDetail: "Nessun altro dettaglio",
       statusActive: "In esecuzione",
@@ -7687,13 +7690,13 @@ export const it: TranslationStructure = {
       statusCancelled: "Annullato",
       statusUnknown: "Sconosciuto",
       phaseUntitled: "Fase",
-      phaseActivity: "Attività",
+      phaseActivity: "AttivitÃ ",
       phaseComplete: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} completati`,
       phaseActive: ({ count }: { count: number }) => `${count} attivi`,
       phaseFailed: ({ count }: { count: number }) => `${count} falliti`,
       phaseBlocked: ({ count }: { count: number }) => `${count} bloccati`,
       phasePending: ({ count }: { count: number }) => `${count} in attesa`,
-      phaseSummary: ({ index, total, complete, agents }: { index: number; total: number; complete: number; agents: number }) => `Fase ${index} di ${total} · ${complete}/${agents} agenti`,
+      phaseSummary: ({ index, total, complete, agents }: { index: number; total: number; complete: number; agents: number }) => `Fase ${index} di ${total} Â· ${complete}/${agents} agenti`,
       agentFraction: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} agenti`,
       agentsCount: ({ count }: { count: number }) => `${count} agenti`,
       tokens: ({ tokens }: { tokens: string }) => `${tokens} token`,
@@ -7706,9 +7709,9 @@ export const it: TranslationStructure = {
       titleLabel: "Titolo",
     },
     enterPlanMode: {
-      title: "Modalità piano attivata",
+      title: "ModalitÃ  piano attivata",
       body:
-        "Ora l’agente fornirà un piano strutturato prima di agire. Puoi uscire dalla modalità piano o richiedere modifiche quando sei pronto.",
+        "Ora lâagente fornirÃ  un piano strutturato prima di agire. Puoi uscire dalla modalitÃ  piano o richiedere modifiche quando sei pronto.",
     },
     structuredResult: {
       exit: "Codice di uscita",
@@ -7717,13 +7720,13 @@ export const it: TranslationStructure = {
       diff: "Differenze",
       result: "Risultato",
       items: "Elementi",
-      more: ({ count }: { count: number }) => `+${count} in più`,
+      more: ({ count }: { count: number }) => `+${count} in piÃ¹`,
     },
     taskLikeSummary: {
       createTaskWithSubject: ({ subject }: { subject: string }) => `Crea subagente: ${subject}`,
       createTask: "Crea subagente",
       listTasks: "Elenca subagenti",
-      updateTaskWithIdStatus: ({ id, status }: { id: string; status: string }) => `Aggiorna subagente ${id} → ${status}`,
+      updateTaskWithIdStatus: ({ id, status }: { id: string; status: string }) => `Aggiorna subagente ${id} â ${status}`,
       updateTaskWithId: ({ id }: { id: string }) => `Aggiorna subagente ${id}`,
       updateTask: "Aggiorna subagente",
     },
@@ -7733,14 +7736,14 @@ export const it: TranslationStructure = {
     workspaceIndexingPermission: {
       defaultTitle: "Indicizzazione workspace",
       description:
-        "L’indicizzazione aiuta l’agente a cercare nel tuo codice più velocemente e a fornire risposte più accurate. Potrebbe analizzare i file del tuo workspace.",
+        "Lâindicizzazione aiuta lâagente a cercare nel tuo codice piÃ¹ velocemente e a fornire risposte piÃ¹ accurate. Potrebbe analizzare i file del tuo workspace.",
       optionFallback: "Opzione",
-      chooseOptionHint: "Scegli un’opzione qui sotto per continuare.",
+      chooseOptionHint: "Scegli unâopzione qui sotto per continuare.",
     },
     acpHistoryImport: {
       title: "Importare la cronologia della sessione?",
       defaultNote:
-        "Questa cronologia della sessione è diversa da quella già presente in Happier. L’importazione potrebbe creare duplicati.",
+        "Questa cronologia della sessione Ã¨ diversa da quella giÃ  presente in Happier. Lâimportazione potrebbe creare duplicati.",
       counts: {
         local: ({ count }: { count: number }) => `Locale: ${count}`,
         remote: ({ count }: { count: number }) => `Remoto: ${count}`,
@@ -7763,7 +7766,7 @@ export const it: TranslationStructure = {
             unconfirmed: "Happier non ha potuto confermare la tua risposta. Riprova oppure apri il terminale Claude per verificarla.",
             update: "Aggiorna Happier CLI e riprova.",
             reconnect: "Riconnetti questa sessione e riprova.",
-            retry: "La risposta non è stata accettata. Controllala e riprova.",
+            retry: "La risposta non Ã¨ stata accettata. Controllala e riprova.",
         },
       claudeDialogNotice: {
         header: "Finestra di dialogo di Claude",
@@ -7783,15 +7786,15 @@ export const it: TranslationStructure = {
       reject: "Rifiuta",
       requestChanges: "Richiedi modifiche",
       planMissing:
-        "Il testo del piano non è stato fornito. Consulta il piano nel messaggio precedente oppure chiedi all’agente di includerlo nella richiesta di approvazione.",
+        "Il testo del piano non Ã¨ stato fornito. Consulta il piano nel messaggio precedente oppure chiedi allâagente di includerlo nella richiesta di approvazione.",
       requestChangesPlaceholder:
-        "Spiega a Claude cosa vuoi cambiare in questo piano…",
+        "Spiega a Claude cosa vuoi cambiare in questo pianoâ¦",
       requestChangesSend: "Invia feedback",
       requestChangesEmpty: "Scrivi cosa vuoi cambiare.",
       requestChangesFailed:
         "Impossibile inviare la richiesta di modifiche. Riprova.",
       responded: "Risposta inviata",
-      approvalMessage: "Approvo questo piano. Procedi con l’implementazione.",
+      approvalMessage: "Approvo questo piano. Procedi con lâimplementazione.",
       rejectionMessage:
         "Non approvo questo piano. Rivedilo o chiedimi quali modifiche desidero.",
     },
@@ -7804,7 +7807,7 @@ export const it: TranslationStructure = {
     },
     subAgentTitle: ({ label }: { label: string }) => `${label} Agente`,
     names: {
-      task: "Attività",
+      task: "AttivitÃ ",
       subAgent: "Sub-agente",
       terminal: "Terminale",
       searchFiles: "Cerca file",
@@ -7818,7 +7821,7 @@ export const it: TranslationStructure = {
       fetchUrl: "Recupera URL",
       readNotebook: "Leggi notebook",
       editNotebook: "Modifica notebook",
-      todoList: "Elenco attività",
+      todoList: "Elenco attivitÃ ",
       webSearch: "Ricerca web",
       reasoning: "Ragionamento",
       applyChanges: "Aggiorna file",
@@ -7826,12 +7829,12 @@ export const it: TranslationStructure = {
       turnDiff: "Differenze turno",
       question: "Domanda",
       changeTitle: "Cambia titolo",
-      switchMode: "Cambia modalità",
-      taskOutput: "Output dell’attività",
-      taskStop: "Interrompi attività",
+      switchMode: "Cambia modalitÃ ",
+      taskOutput: "Output dellâattivitÃ ",
+      taskStop: "Interrompi attivitÃ ",
     },
     geminiExecute: {
-      cwd: ({ cwd }: { cwd: string }) => `📁 ${cwd}`,
+      cwd: ({ cwd }: { cwd: string }) => `ð ${cwd}`,
     },
     desc: {
       terminalCmd: ({ cmd }: { cmd: string }) => `Terminale(cmd: ${cmd})`,
@@ -7844,7 +7847,7 @@ export const it: TranslationStructure = {
       editNotebookMode: ({ path, mode }: { path: string; mode: string }) =>
         `Modifica notebook(file: ${path}, mode: ${mode})`,
       todoListCount: ({ count }: { count: number }) =>
-        `Elenco attività(count: ${count})`,
+        `Elenco attivitÃ (count: ${count})`,
       webSearchQuery: ({ query }: { query: string }) =>
         `Ricerca web(query: ${query})`,
       grepPattern: ({ pattern }: { pattern: string }) =>
@@ -7902,8 +7905,8 @@ export const it: TranslationStructure = {
 	          "Percorso non valido. Usa un percorso relativo al workspace come src/new-file.ts.",
 	        failed: "Impossibile rinominare.",
 	        conflicts: {
-	          title: "La destinazione esiste già",
-	          body: ({ path }: { path: string }) => `"${path}" esiste già. Cosa vuoi fare?`,
+	          title: "La destinazione esiste giÃ ",
+	          body: ({ path }: { path: string }) => `"${path}" esiste giÃ . Cosa vuoi fare?`,
 	        },
 	      },
 	      deleteFolder: {
@@ -7920,7 +7923,7 @@ export const it: TranslationStructure = {
 	        failed: "Impossibile eliminare.",
 	      },
 	      download: {
-	        notReady: "Il download non è ancora disponibile.",
+	        notReady: "Il download non Ã¨ ancora disponibile.",
 	      },
 	    },
 	    changeRow: {
@@ -7987,7 +7990,7 @@ export const it: TranslationStructure = {
       worktrees: {
         createFromCurrentBranchTitle: "Nuovo worktree dal ramo corrente",
         createFromCurrentBranchSubtitle: ({ branch }: { branch: string }) =>
-          `Crea un nuovo worktree da ${branch} e avvia lì una sessione.`,
+          `Crea un nuovo worktree da ${branch} e avvia lÃ¬ una sessione.`,
         createFromCurrentBranchDetachedSubtitle:
           "Passa a un ramo prima di creare un worktree dal ramo corrente.",
         createFromAnotherBranchTitle: "Nuovo worktree da un altro ramo",
@@ -7998,7 +8001,7 @@ export const it: TranslationStructure = {
           `Rimuovi ${target} da questo repository.`,
         removeConfirmTitle: "Rimuovere il worktree?",
         removeConfirmBody: ({ path }: { path: string }) =>
-          `Rimuovere il worktree in ${path}? Questa operazione non può essere annullata.`,
+          `Rimuovere il worktree in ${path}? Questa operazione non puÃ² essere annullata.`,
         removeConfirmButton: "Rimuovi worktree",
         pruneTitle: "Pulisci worktree obsoleti",
         pruneSubtitle: "Pulisci i metadati dei worktree obsoleti per questo repository.",
@@ -8010,7 +8013,7 @@ export const it: TranslationStructure = {
         checkoutLocalTitle: "Checkout della pull request",
         checkoutLocalSubtitle: "Incolla l'URL di una PR o merge request, un numero o un comando di checkout.",
         openWorktreeTitle: "Apri pull request in un worktree",
-        openWorktreeSubtitle: "Prepara la pull request in un worktree separato e avvia una sessione lì.",
+        openWorktreeSubtitle: "Prepara la pull request in un worktree separato e avvia una sessione lÃ¬.",
         promptTitle: "Riferimento pull request",
         promptBody: "Incolla l'URL di una pull request o merge request, un numero o un comando di checkout.",
         promptPlaceholder: "https://github.com/owner/repo/pull/123",
@@ -8020,14 +8023,14 @@ export const it: TranslationStructure = {
       },
       indexLock: {
         title: "Rimuovere il lock Git obsoleto?",
-        body: "Git ha segnalato un lock dell'indice. Se non è in esecuzione un altro comando Git, Happier può rimuovere il lock obsoleto e riprovare.",
+        body: "Git ha segnalato un lock dell'indice. Se non Ã¨ in esecuzione un altro comando Git, Happier puÃ² rimuovere il lock obsoleto e riprovare.",
         confirm: "Rimuovi lock e riprova",
         recoveryFailed: "Impossibile rimuovere il lock dell'indice Git.",
       },
       stashOverwrite: {
         title: "Sovrascrivere lo stash del ramo?",
         body: ({ branch }: { branch: string }) =>
-          `Esiste già uno stash per ${branch}. Sovrascriverlo?`,
+          `Esiste giÃ  uno stash per ${branch}. Sovrascriverlo?`,
         confirm: "Sovrascrivi stash",
       },
     },
@@ -8048,17 +8051,17 @@ export const it: TranslationStructure = {
       discardFailed: "Impossibile scartare lo stash.",
       restoreConfirm: {
         title: "Ripristinare le modifiche nello stash?",
-        body: "Applicherà le modifiche salvate al tuo working tree. I conflitti potrebbero richiedere una risoluzione manuale.",
+        body: "ApplicherÃ  le modifiche salvate al tuo working tree. I conflitti potrebbero richiedere una risoluzione manuale.",
         confirm: "Ripristina",
       },
       discardConfirm: {
         title: "Scartare le modifiche nello stash?",
-        body: "Questo eliminerà definitivamente questo stash.",
+        body: "Questo eliminerÃ  definitivamente questo stash.",
         confirm: "Scarta",
       },
     },
     summary: ({ staged, unstaged }: { staged: number; unstaged: number }) =>
-      `${staged} in stage • ${unstaged} non in stage`,
+      `${staged} in stage â¢ ${unstaged} non in stage`,
     branchSummary: {
       ahead: "Avanti",
       behind: "Indietro",
@@ -8071,11 +8074,11 @@ export const it: TranslationStructure = {
     },
     stageActions: {
       selectPendingDiffMode:
-        "Seleziona la modalità diff In sospeso per scegliere le righe per il commit.",
+        "Seleziona la modalitÃ  diff In sospeso per scegliere le righe per il commit.",
       unableToBuildPatchFromSelection:
         "Impossibile creare la patch dalle righe selezionate.",
       diffChangedRefreshAndReselect:
-        "Il diff è cambiato; aggiorna e seleziona di nuovo le righe.",
+        "Il diff Ã¨ cambiato; aggiorna e seleziona di nuovo le righe.",
     },
     discardChangesFor: ({ path }: { path: string }) => `Scarta le modifiche per ${path}`,
     commitSelection: {
@@ -8094,13 +8097,13 @@ export const it: TranslationStructure = {
     selectedForCommitChanges: ({ count }: { count: number }) =>
       `Selezionati per il commit (${count})`,
     latestTurnDescription:
-      'Modifiche supportate dal provider per il turno completato più recente.',
+      'Modifiche supportate dal provider per il turno completato piÃ¹ recente.',
     otherRepositoryChanges: ({ count }: { count: number }) =>
       `Altre modifiche del repository (${count})`,
     attributionReliabilityHigh:
-      "Attribuzione best-effort. La vista del repository resta la fonte di verità.",
+      "Attribuzione best-effort. La vista del repository resta la fonte di veritÃ .",
     attributionReliabilityLimited:
-      "Affidabilità limitata: più sessioni sono attive per questo repository. Mostro solo attribuzione diretta.",
+      "AffidabilitÃ  limitata: piÃ¹ sessioni sono attive per questo repository. Mostro solo attribuzione diretta.",
     attributionLegendFull:
       "direct = dalle operazioni di questa sessione, inferred = attribuzione basata su snapshot",
     attributionLegendDirectOnly: "direct = dalle operazioni di questa sessione",
@@ -8110,13 +8113,13 @@ export const it: TranslationStructure = {
       "Nessuna modifica attribuita alla sessione rilevata.",
     noLatestTurnChanges:
       "Nessuna modifica dell'ultimo turno rilevata.",
-    notRepo: "Non è un repository di controllo versione",
-    notUnderSourceControl: "Questa directory non è sotto controllo versione",
+    notRepo: "Non Ã¨ un repository di controllo versione",
+    notUnderSourceControl: "Questa directory non Ã¨ sotto controllo versione",
     repositoryInit: {
       initialize: "Inizializza repository",
-      initializing: "Inizializzazione…",
+      initializing: "Inizializzazioneâ¦",
       confirmTitle: "Inizializzare il repository?",
-      confirmBody: "Crea un repository Git in questa cartella. I file esistenti non verranno aggiunti allo stage né committati.",
+      confirmBody: "Crea un repository Git in questa cartella. I file esistenti non verranno aggiunti allo stage nÃ© committati.",
       errors: {
         failed: "Impossibile inizializzare il repository.",
       },
@@ -8127,8 +8130,8 @@ export const it: TranslationStructure = {
       repositoryFolderLoadFailed: "Impossibile caricare la cartella",
       repositoryCollapseAll: "Comprimi tutto",
     commitCreated: "Commit creato",
-    commitRefreshFailed: ({ sha }: { sha: string }) => `Il commit ${sha} è stato creato, ma l’aggiornamento del repository non è riuscito. Riprova ad aggiornare lo stato del controllo versione.`,
-    refreshingRepository: "Aggiornamento del repository…",
+    commitRefreshFailed: ({ sha }: { sha: string }) => `Il commit ${sha} Ã¨ stato creato, ma lâaggiornamento del repository non Ã¨ riuscito. Riprova ad aggiornare lo stato del controllo versione.`,
+    refreshingRepository: "Aggiornamento del repositoryâ¦",
     retryRefresh: "Riprova aggiornamento",
     sourceControlOperationsLog: {
       title: "Operazioni recenti di controllo versione",
@@ -8159,20 +8162,20 @@ export const it: TranslationStructure = {
         `Modifiche non in stage (${count})`,
       // File viewer strings
       fileReadFailed: "Impossibile leggere il file",
-      androidFileActionsUnavailable: "Le azioni sui file Android non sono disponibili in questa versione dell’app. Aggiorna Happier e riprova.",
-      fileSharingUnavailable: "La condivisione dei file non è disponibile su questo dispositivo.",
+      androidFileActionsUnavailable: "Le azioni sui file Android non sono disponibili in questa versione dellâapp. Aggiorna Happier e riprova.",
+      fileSharingUnavailable: "La condivisione dei file non Ã¨ disponibile su questo dispositivo.",
       fileCleanupFailed: "Impossibile rimuovere il file temporaneo",
-      fileTooLargeToPreview: "Il file è troppo grande per l'anteprima",
+      fileTooLargeToPreview: "Il file Ã¨ troppo grande per l'anteprima",
       fileWriteFailed: "Impossibile scrivere il file",
     fileEditor: {
       experimentalHint:
-        "La modifica è sperimentale. Salva per scrivere le modifiche nel worktree della sessione.",
+        "La modifica Ã¨ sperimentale. Salva per scrivere le modifiche nel worktree della sessione.",
       frontmatterReadOnly: "Frontmatter (sola lettura)",
     },
       fileEditingUnsupported:
-        "La modifica dei file non è supportata dal daemon connesso. Aggiorna Happier sulla macchina per abilitare le operazioni di scrittura.",
+        "La modifica dei file non Ã¨ supportata dal daemon connesso. Aggiorna Happier sulla macchina per abilitare le operazioni di scrittura.",
       fileChangedExternally:
-        "Questo file è cambiato su disco mentre lo modificavi. La bozza è rimasta invariata; controlla il file più recente prima di salvare.",
+        "Questo file Ã¨ cambiato su disco mentre lo modificavi. La bozza Ã¨ rimasta invariata; controlla il file piÃ¹ recente prima di salvare.",
       selectionFailed: "Impossibile aggiornare la selezione",
       openReviewCommentsFailed: "Impossibile aprire i commenti di revisione",
           reviewPreviousFile: "File precedente",
@@ -8180,7 +8183,7 @@ export const it: TranslationStructure = {
                   reviewComments: {
           title: ({ count }: { count: number }) =>
             `Commenti di revisione (${count})`,
-            placeholder: "Aggiungi un commento di revisione…",
+            placeholder: "Aggiungi un commento di revisioneâ¦",
           jump: "Vai",
           addCommentA11y: "Aggiungi commento",
           closeCommentA11y: "Chiudi commento",
@@ -8194,7 +8197,7 @@ export const it: TranslationStructure = {
             "Scollega li mantiene salvati ma li esclude dal prossimo prompt. Scarta li elimina.",
           detachFromPrompt: "Scollega dal prompt",
             errors: {
-              empty: "Il commento non può essere vuoto",
+              empty: "Il commento non puÃ² essere vuoto",
               couldNotMapSelection: "Impossibile associare la selezione a una riga del diff",
             },
           },
@@ -8215,16 +8218,16 @@ export const it: TranslationStructure = {
             failed: "Impossibile annullare il commit",
           },
         },
-        commitRevertUnavailable: "Il revert non è disponibile per questo commit.",
+        commitRevertUnavailable: "Il revert non Ã¨ disponibile per questo commit.",
 	        commitMessageEditor: {
 	          placeholder: "Messaggio di commit",
 	          generate: "Genera",
-	          generating: "Generazione…",
+	          generating: "Generazioneâ¦",
 	          applySuggestion: "Applica suggerimento",
-	          suggestionReady: "È pronto un suggerimento. Applicarlo?",
+	          suggestionReady: "Ã pronto un suggerimento. Applicarlo?",
 	          commit: "Esegui commit",
 	          generateFailed: "Impossibile generare il messaggio di commit",
-	          generatorDisabled: "Il generatore di messaggi di commit è disabilitato",
+	          generatorDisabled: "Il generatore di messaggi di commit Ã¨ disabilitato",
 	        },
       commitAdjacentPush: {
         accessibilityLabel: ({ target }: { target: string }) => `Push verso ${target}`,
@@ -8232,16 +8235,16 @@ export const it: TranslationStructure = {
           title: "Inviare i commit locali?",
           body: ({ target }: { target: string }) =>
             `Invia i tuoi commit locali a ${target}.`,
-          push: "Sì",
+          push: "SÃ¬",
           notNow: "Non ora",
-          pushAndDontAskAgain: "Push e non chiedere più",
+          pushAndDontAskAgain: "Push e non chiedere piÃ¹",
         },
       },
       loadingFile: ({ fileName }: { fileName: string }) =>
         `Caricamento ${fileName}...`,
         binaryFile: "File binario",
         videoPreview: 'Anteprima video',
-        imagePreviewTooLarge: "L'anteprima dell'immagine è troppo grande per essere visualizzata",
+        imagePreviewTooLarge: "L'anteprima dell'immagine Ã¨ troppo grande per essere visualizzata",
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `Apri immagine generata ${name}`,
           attachmentImageA11y: ({ name }: { name: string }) => `Apri immagine allegata ${name}`,
@@ -8279,7 +8282,7 @@ export const it: TranslationStructure = {
       changedFiles: "File modificati",
       projectFiles: "Progetto",
       allFiles: "Tutti i file",
-      projectFilesUnavailable: "Il filtro del progetto non è disponibile qui. Sono mostrati tutti i file.",
+      projectFilesUnavailable: "Il filtro del progetto non Ã¨ disponibile qui. Sono mostrati tutti i file.",
       hiddenFiles: "Mostra file nascosti",
       details: "Dettagli",
       upload: "Carica",
@@ -8297,7 +8300,7 @@ export const it: TranslationStructure = {
     },
     transfers: {
       preparingUpload: ({ count }: { count: number }) =>
-        `Preparazione caricamento (${count} file)…`,
+        `Preparazione caricamento (${count} file)â¦`,
       uploading: ({
         completed,
         total,
@@ -8308,7 +8311,7 @@ export const it: TranslationStructure = {
         total: number;
         uploaded: string;
         totalBytes: string;
-      }) => `Caricamento ${completed}/${total} · ${uploaded} / ${totalBytes}`,
+      }) => `Caricamento ${completed}/${total} Â· ${uploaded} / ${totalBytes}`,
       downloading: ({
         name,
         downloaded,
@@ -8317,7 +8320,7 @@ export const it: TranslationStructure = {
         name: string;
         downloaded: string;
         totalBytes: string;
-      }) => `Download ${name} · ${downloaded} / ${totalBytes}`,
+      }) => `Download ${name} Â· ${downloaded} / ${totalBytes}`,
     },
     upload: {
       conflicts: {
@@ -8329,11 +8332,11 @@ export const it: TranslationStructure = {
           conflictCount: number;
           totalCount: number;
         }) =>
-          `${conflictCount} di ${totalCount} file esistono già. Cosa vuoi fare?`,
+          `${conflictCount} di ${totalCount} file esistono giÃ . Cosa vuoi fare?`,
         keepBoth: {
           title: "Mantieni entrambi",
           subtitle:
-            "Aggiungi “ (1)”, “ (2)”, … ai nomi in conflitto.",
+            "Aggiungi â (1)â, â (2)â, â¦ ai nomi in conflitto.",
         },
         replace: {
           title: "Sostituisci",
@@ -8341,7 +8344,7 @@ export const it: TranslationStructure = {
         },
         skip: {
           title: "Salta",
-          subtitle: "Carica solo i file che non esistono già.",
+          subtitle: "Carica solo i file che non esistono giÃ .",
         },
       },
     },
@@ -8353,18 +8356,18 @@ export const it: TranslationStructure = {
       actorSession: ({ sessionIdPrefix }: { sessionIdPrefix: string }) =>
         `sessione ${sessionIdPrefix}`,
       running: ({ operation, actor }: { operation: string; actor: string }) =>
-        `In esecuzione: ${operation} · ${actor}`,
+        `In esecuzione: ${operation} Â· ${actor}`,
       lockedBy: ({ actor }: { actor: string }) =>
         `Le operazioni di controllo versione sono bloccate da ${actor}.`,
       globalLock:
-        "Le operazioni sono temporaneamente bloccate perché un'altra sessione sta eseguendo un comando di controllo versione.",
+        "Le operazioni sono temporaneamente bloccate perchÃ© un'altra sessione sta eseguendo un comando di controllo versione.",
       selection: ({ count }: { count: number }) =>
         count === 1
           ? "1 file selezionato per il prossimo commit."
           : `${count} file selezionati per il prossimo commit.`,
       clear: "Cancella",
       conflictsDetected:
-        "Conflitti rilevati. Commit, pull e push sono bloccati finché i conflitti non vengono risolti.",
+        "Conflitti rilevati. Commit, pull e push sono bloccati finchÃ© i conflitti non vengono risolti.",
       actions: {
         fetch: "Recupera",
         pull: "Scarica",
@@ -8408,7 +8411,7 @@ export const it: TranslationStructure = {
           ownerLabel: "Proprietario",
           repositoryNameLabel: "Nome repository",
           repositoryNamePlaceholder: "nome-repository",
-          visibilityLabel: "Visibilità",
+          visibilityLabel: "VisibilitÃ ",
           private: "Privato",
           public: "Pubblico",
           internal: "Interno",
@@ -8420,7 +8423,7 @@ export const it: TranslationStructure = {
           setOriginUrl: "Imposta URL di origin",
           pushCurrentBranch: "Esegui push del branch attuale",
           publish: "Pubblica repository",
-          publishing: "Pubblicazione…",
+          publishing: "Pubblicazioneâ¦",
           noTargets: "Connetti GitHub o accedi con gh CLI per pubblicare questo repository.",
           errors: {
             targetRequired: "Scegli un account o un'organizzazione GitHub.",
@@ -8443,8 +8446,8 @@ export const it: TranslationStructure = {
             sourceRequired: "Inserisci un branch o riferimento sorgente.",
             mergeFailed: "Impossibile eseguire il merge del branch.",
             rebaseFailed: "Impossibile eseguire il rebase del branch.",
-            continueFailed: "Impossibile continuare l’operazione.",
-            abortFailed: "Impossibile interrompere l’operazione.",
+            continueFailed: "Impossibile continuare lâoperazione.",
+            abortFailed: "Impossibile interrompere lâoperazione.",
           },
         },
         pullRequests: {
@@ -8453,12 +8456,12 @@ export const it: TranslationStructure = {
           view: "Apri PR",
           openOrReuse: "Apri o riusa PR",
           pushAndOpen: "Pubblica e apri PR",
-          createFeatureBranch: "Crea branch di funzionalità",
+          createFeatureBranch: "Crea branch di funzionalitÃ ",
           createFeatureBranchAndOpen: "Crea branch e apri PR",
-          featureBranchPromptTitle: "Nome branch di funzionalità",
-          featureBranchPromptBody: "Happier passerà a questo branch prima di continuare.",
-          defaultBranchRequiresFeature: "Crea un branch di funzionalità prima di aprire una pull request dal branch predefinito.",
-          defaultBranchDenied: "Non è possibile aprire pull request direttamente dal branch predefinito.",
+          featureBranchPromptTitle: "Nome branch di funzionalitÃ ",
+          featureBranchPromptBody: "Happier passerÃ  a questo branch prima di continuare.",
+          defaultBranchRequiresFeature: "Crea un branch di funzionalitÃ  prima di aprire una pull request dal branch predefinito.",
+          defaultBranchDenied: "Non Ã¨ possibile aprire pull request direttamente dal branch predefinito.",
           states: {
             ready: "Pronto",
             open: "Aperta",
@@ -8466,14 +8469,14 @@ export const it: TranslationStructure = {
             merged: "Unita",
           },
           status: {
-            creating: "Apertura pull request…",
-            creatingFeatureBranch: "Creazione branch di funzionalità…",
-            creatingFeatureBranchPullRequest: "Creazione branch di funzionalità e apertura pull request…",
-            pushingAndCreating: "Pubblicazione branch e apertura pull request…",
+            creating: "Apertura pull requestâ¦",
+            creatingFeatureBranch: "Creazione branch di funzionalitÃ â¦",
+            creatingFeatureBranchPullRequest: "Creazione branch di funzionalitÃ  e apertura pull requestâ¦",
+            pushingAndCreating: "Pubblicazione branch e apertura pull requestâ¦",
           },
           unavailable: {
             notRepositoryTitle: "Nessun repository rilevato",
-            notRepositoryBody: "Le azioni pull request appaiono quando questa sessione è collegata a un repository di controllo versione.",
+            notRepositoryBody: "Le azioni pull request appaiono quando questa sessione Ã¨ collegata a un repository di controllo versione.",
             unknownProviderTitle: "Nessun provider di hosting rilevato",
             unknownProviderBody: "Aggiungi un remoto GitHub, GitLab o Bitbucket per abilitare le azioni pull request.",
             noBranchTitle: "Nessun branch selezionato",
@@ -8482,10 +8485,10 @@ export const it: TranslationStructure = {
             detachedHeadBody: "Passa a un branch prima di aprire una pull request.",
           },
           errors: {
-            featureBranchRequired: "Crea un branch di funzionalità prima di aprire una pull request.",
+            featureBranchRequired: "Crea un branch di funzionalitÃ  prima di aprire una pull request.",
             openFailed: "Impossibile aprire la pull request.",
-            branchNameRequired: "Inserisci un nome di branch di funzionalità.",
-            createBranchFailed: "Impossibile creare il branch di funzionalità.",
+            branchNameRequired: "Inserisci un nome di branch di funzionalitÃ .",
+            createBranchFailed: "Impossibile creare il branch di funzionalitÃ .",
             stackedFailed: "Impossibile completare il flusso pull request.",
           },
         },
@@ -8511,7 +8514,7 @@ export const it: TranslationStructure = {
         readOnly: "Sola lettura",
         default: "Predefinito",
       },
-      instructionsPlaceholder: "Cosa deve fare il sub‑agente?",
+      instructionsPlaceholder: "Cosa deve fare il subâagente?",
       actions: {
         start: "Avvia",
       },
@@ -8530,7 +8533,7 @@ export const it: TranslationStructure = {
             details: {
       titles: {
         executionRun: "Esecuzione",
-        executionRunWithIntent: ({ intent }: { intent: string }) => `${intent} · esecuzione`,
+        executionRunWithIntent: ({ intent }: { intent: string }) => `${intent} Â· esecuzione`,
       },
       labels: {
         status: "Stato",
@@ -8538,13 +8541,13 @@ export const it: TranslationStructure = {
         runId: ({ value }: { value: string }) => `ID esecuzione: ${value}`,
         backend: ({ value }: { value: string }) => `Backend: ${value}`,
         permissions: ({ value }: { value: string }) => `Permessi: ${value}`,
-        mode: ({ value }: { value: string }) => `Modalità: ${value}`,
+        mode: ({ value }: { value: string }) => `ModalitÃ : ${value}`,
         intent: "Intento",
         backendId: "ID backend",
-        permissionMode: "Modalità permessi",
+        permissionMode: "ModalitÃ  permessi",
         retentionPolicy: "Criterio di conservazione",
         runClass: "Classe esecuzione",
-        ioMode: "Modalità I/O",
+        ioMode: "ModalitÃ  I/O",
       },
       launchOrigin: {
         crossSession: ({ sessionId }: { sessionId: string }) => `Avviato dalla sessione ${sessionId}`,
@@ -8562,8 +8565,8 @@ export const it: TranslationStructure = {
   },
 
         settingsActions: {
-        aboutSubtitle: "Scegli dove viene mostrata ogni azione nell’app, nella voce e nelle integrazioni. I riquadri non disponibili restano visibili così puoi capire cosa è bloccato da funzionalità, privacy o supporto runtime.",
-        aboutFooter: "Queste impostazioni si applicano globalmente ai valori predefiniti del tuo account. I riquadri non disponibili spiegano perché una destinazione è attualmente bloccata.",
+        aboutSubtitle: "Scegli dove viene mostrata ogni azione nellâapp, nella voce e nelle integrazioni. I riquadri non disponibili restano visibili cosÃ¬ puoi capire cosa Ã¨ bloccato da funzionalitÃ , privacy o supporto runtime.",
+        aboutFooter: "Queste impostazioni si applicano globalmente ai valori predefiniti del tuo account. I riquadri non disponibili spiegano perchÃ© una destinazione Ã¨ attualmente bloccata.",
         searchPlaceholder: "Cerca azioni",
         detailSearchPlaceholder: "Cerca superfici",
         noResults: "Nessuna azione corrisponde alla ricerca attuale.",
@@ -8571,18 +8574,18 @@ export const it: TranslationStructure = {
         noDescription: "Nessuna descrizione ancora disponibile.",
         requireApproval: "Richiedi approvazione",
         invalidActionTitle: "Azione non trovata",
-        invalidActionSubtitle: "Questa azione non è più disponibile in questa build.",
+        invalidActionSubtitle: "Questa azione non Ã¨ piÃ¹ disponibile in questa build.",
         configureActionAccessibilityLabel: "Configura azione",
-        approvalHelpTitle: "Modalità di approvazione",
-        approvalHelpBody: "“Chiedi prima” richiede l’approvazione prima di eseguire questa azione da quella superficie. I controlli dell’app possono mostrare una finestra di conferma. Per le sessioni AI, la richiesta resta nella superficie di approvazioni esistente e non attende in un modale. “Consentito” permette l’esecuzione senza una richiesta di approvazione.",
+        approvalHelpTitle: "ModalitÃ  di approvazione",
+        approvalHelpBody: "âChiedi primaâ richiede lâapprovazione prima di eseguire questa azione da quella superficie. I controlli dellâapp possono mostrare una finestra di conferma. Per le sessioni AI, la richiesta resta nella superficie di approvazioni esistente e non attende in un modale. âConsentitoâ permette lâesecuzione senza una richiesta di approvazione.",
         toolExposure: {
             title: "Esposizione strumento",
             footer: "Controlla se le azioni idonee compaiono come strumenti diretti o restano disponibili solo tramite individuazione delle azioni.",
             subtitle: "Controlla la registrazione dello strumento diretto per questa superficie.",
-            disabledSubtitle: "Attiva questa superficie prima di modificare l’esposizione dello strumento.",
+            disabledSubtitle: "Attiva questa superficie prima di modificare lâesposizione dello strumento.",
             options: {
                 default: {
-                    subtitle: "Usa l’impostazione predefinita del prodotto per questa superficie.",
+                    subtitle: "Usa lâimpostazione predefinita del prodotto per questa superficie.",
                 },
                 defaultDiscoverableOnly: {
                     title: "Usa predefinito (solo individuabile)",
@@ -8602,20 +8605,20 @@ export const it: TranslationStructure = {
         },
         spawnPolicy: {
             title: "Criteri di creazione sessioni IA",
-            footer: "Questi controlli si applicano solo quando un assistente dentro una sessione Happier crea un’altra sessione. Le impostazioni ereditate dalla sessione padre restano consentite; gli elementi negati rifiutano sostituzioni esplicite con un errore chiaro.",
+            footer: "Questi controlli si applicano solo quando un assistente dentro una sessione Happier crea unâaltra sessione. Le impostazioni ereditate dalla sessione padre restano consentite; gli elementi negati rifiutano sostituzioni esplicite con un errore chiaro.",
             toggles: {
-                allowCustomDirectory: { title: "Directory personalizzata", subtitle: "Consenti all’assistente di scegliere una directory di lavoro diversa." },
-                allowCrossMachine: { title: "Destinazioni tra macchine", subtitle: "Consenti la creazione su un’altra macchina disponibile." },
+                allowCustomDirectory: { title: "Directory personalizzata", subtitle: "Consenti allâassistente di scegliere una directory di lavoro diversa." },
+                allowCrossMachine: { title: "Destinazioni tra macchine", subtitle: "Consenti la creazione su unâaltra macchina disponibile." },
                 allowBackendTargetOverride: { title: "Destinazione backend", subtitle: "Consenti di scegliere un agente o una destinazione backend diversi." },
                 allowModelOverride: { title: "Modello", subtitle: "Consenti di scegliere un modello invece di ereditare quello padre." },
-                allowPermissionModeOverride: { title: "Modalità permessi", subtitle: "Consenti sostituzioni uguali o inferiori. Le escalation vengono comunque rifiutate." },
-                allowAgentModeOverride: { title: "Modalità agente", subtitle: "Consenti di scegliere una modalità agente o sessione." },
+                allowPermissionModeOverride: { title: "ModalitÃ  permessi", subtitle: "Consenti sostituzioni uguali o inferiori. Le escalation vengono comunque rifiutate." },
+                allowAgentModeOverride: { title: "ModalitÃ  agente", subtitle: "Consenti di scegliere una modalitÃ  agente o sessione." },
                 allowConfigOptionOverrides: { title: "Opzioni di configurazione", subtitle: "Consenti opzioni provider come sforzo di ragionamento e workflow." },
                 allowProfileOverride: { title: "Profilo", subtitle: "Consenti di selezionare un profilo per id senza esporre segreti." },
-                allowEnvironmentVariables: { title: "Variabili d’ambiente", subtitle: "Consenti variabili d’ambiente esplicite nelle nuove sessioni." },
+                allowEnvironmentVariables: { title: "Variabili dâambiente", subtitle: "Consenti variabili dâambiente esplicite nelle nuove sessioni." },
                 allowConnectedServicesOverride: { title: "Servizi connessi", subtitle: "Consenti di selezionare associazioni di servizi connessi per riferimento." },
                 allowMcpSelectionOverride: { title: "Selezione MCP", subtitle: "Consenti di sostituire la selezione MCP ereditata." },
-                allowTranscriptStorageOverride: { title: "Archiviazione trascrizione", subtitle: "Consenti di scegliere una modalità di archiviazione compatibile." },
+                allowTranscriptStorageOverride: { title: "Archiviazione trascrizione", subtitle: "Consenti di scegliere una modalitÃ  di archiviazione compatibile." },
             },
             permissionCeiling: {
                 title: "Limite permessi",
@@ -8628,7 +8631,7 @@ export const it: TranslationStructure = {
                     plan: { title: "Piano", subtitle: "Limita le sessioni create a pianificazione o sola lettura." },
                     "read-only": { title: "Sola lettura", subtitle: "Limita le sessioni create al comportamento di sola lettura." },
                     "safe-yolo": { title: "Yolo sicuro", subtitle: "Consente scritture automatiche sicure nello spazio di lavoro." },
-                    yolo: { title: "Modalità yolo", subtitle: "Consente fino a yolo solo se anche il chiamante lo possiede." },
+                    yolo: { title: "ModalitÃ  yolo", subtitle: "Consente fino a yolo solo se anche il chiamante lo possiede." },
                 },
             },
         },
@@ -8644,7 +8647,7 @@ export const it: TranslationStructure = {
             allowed: "Consentito",
         },
         sections: {
-            app: "Nell’app",
+            app: "Nellâapp",
             voice: "Voce",
             integrations: "Integrazioni",
         },
@@ -8652,18 +8655,18 @@ export const it: TranslationStructure = {
             unavailable: "Non disponibile",
         },
         reasons: {
-            voiceFeature: "Abilita le impostazioni dell’assistente vocale per usare questa destinazione.",
-            voiceInventoryPrivacy: "Attiva Condividi inventario dispositivo nelle impostazioni privacy dell’assistente vocale per usare questa destinazione.",
+            voiceFeature: "Abilita le impostazioni dellâassistente vocale per usare questa destinazione.",
+            voiceInventoryPrivacy: "Attiva Condividi inventario dispositivo nelle impostazioni privacy dellâassistente vocale per usare questa destinazione.",
             mcpFeature: "Abilita i server MCP per esporre questa azione tramite MCP.",
             executionRunsFeature: "Abilita le execution run per usare questa azione o destinazione.",
             memorySearchFeature: "Abilita la ricerca memoria locale per usare questa azione.",
             sessionHandoffFeature: "Abilita il supporto handoff sessione per usare questa azione.",
-            notAvailableInThisApp: "Questa destinazione non è ancora disponibile in questo client.",
+            notAvailableInThisApp: "Questa destinazione non Ã¨ ancora disponibile in questo client.",
         },
         targets: {
             session_header: {
                 title: "Intestazione sessione",
-                subtitle: "Visibile nella barra strumenti dell’intestazione sessione.",
+                subtitle: "Visibile nella barra strumenti dellâintestazione sessione.",
             },
             session_action_menu: {
                 title: "Menu sessione",
@@ -8683,11 +8686,11 @@ export const it: TranslationStructure = {
             },
             agent_input_chips: {
                 title: "Chip del composer",
-                subtitle: "Mostrato come chip rapidi vicino all’input dell’agente.",
+                subtitle: "Mostrato come chip rapidi vicino allâinput dellâagente.",
             },
             voice_panel: {
                 title: "Pannello vocale",
-                subtitle: "Mostrato nel pannello dell’assistente vocale.",
+                subtitle: "Mostrato nel pannello dellâassistente vocale.",
             },
             run_list: {
                 title: "Elenco esecuzioni",
@@ -8699,7 +8702,7 @@ export const it: TranslationStructure = {
             },
             voice_tool: {
                 title: "Strumento vocale",
-                subtitle: "Disponibile all’agente vocale come strumento invocabile.",
+                subtitle: "Disponibile allâagente vocale come strumento invocabile.",
             },
             voice_action_block: {
                 title: "Blocco azione vocale",
@@ -8727,7 +8730,7 @@ export const it: TranslationStructure = {
 settingsSession: {
     terminalHostTitle: 'Host terminale per le nuove sessioni',
     terminalHostNone: 'Nessun host terminale',
-    newSessionAfterSend: { title: "Dopo l’invio", footer: "Scegli cosa succede quando invii dall’editor di nuova sessione. Tieni premuto Invia per scegliere l’altra opzione per un solo messaggio.", openTitle: "Apri la sessione", openSubtitle: "Vai alla sessione appena si avvia.", startAnotherTitle: "Resta e iniziane un’altra", startAnotherSubtitle: "Continua l’avvio in background e apri una nuova bozza." },
+    newSessionAfterSend: { title: "Dopo lâinvio", footer: "Scegli cosa succede quando invii dallâeditor di nuova sessione. Tieni premuto Invia per scegliere lâaltra opzione per un solo messaggio.", openTitle: "Apri la sessione", openSubtitle: "Vai alla sessione appena si avvia.", startAnotherTitle: "Resta e iniziane unâaltra", startAnotherSubtitle: "Continua lâavvio in background e apri una nuova bozza." },
     newSessionDraftEntry: {
         title: 'Bozze di nuova sessione',
         footer: 'Scegli se Nuova sessione continua la bozza di questo dispositivo o ne apre una nuova.',
@@ -8746,28 +8749,28 @@ settingsSession: {
            agentActivityCountEnabledSubtitle: 'Mostra quanti agenti lavorano su ogni sessione',
            agentActivityCountDisabledSubtitle: 'Mantieni le righe senza conteggi di agenti',
 	          workingStatusAnimatedTextTitle: 'Testo di lavoro animato',
-	          workingStatusAnimatedTextEnabledSubtitle: 'Alterna verbi di lavoro mentre una sessione è in esecuzione',
-	          workingStatusAnimatedTextDisabledSubtitle: 'Mostra un’etichetta fissa al lavoro... mentre una sessione è in esecuzione',
+	          workingStatusAnimatedTextEnabledSubtitle: 'Alterna verbi di lavoro mentre una sessione Ã¨ in esecuzione',
+	          workingStatusAnimatedTextDisabledSubtitle: 'Mostra unâetichetta fissa al lavoro... mentre una sessione Ã¨ in esecuzione',
 	          backgroundWorkAttentionModeTitle: "Risposte non lette durante il lavoro in background",
 	          backgroundWorkAttentionModeSubtitle: "Scegli dove mostrare le risposte non lette mentre il lavoro in background continua. Le richieste rivolte a te richiedono comunque attenzione.",
 	          backgroundWorkAttentionKeepWorkingTitle: "Mantieni lo stato di lavorazione",
 	          backgroundWorkAttentionKeepWorkingSubtitle: "Mantieni lo stato di lavorazione e mostra un punto centrale blu per le risposte non lette",
 	          backgroundWorkAttentionKeepWorkingUnreadTitle: "Mostra lo stato non letto in In lavorazione",
-	          backgroundWorkAttentionKeepWorkingUnreadSubtitle: "Mantieni le sessioni in “In lavorazione” e mostra lo stato non letto finché non leggi la risposta",
+	          backgroundWorkAttentionKeepWorkingUnreadSubtitle: "Mantieni le sessioni in âIn lavorazioneâ e mostra lo stato non letto finchÃ© non leggi la risposta",
 	          backgroundWorkAttentionShowUnreadTitle: "Sposta le sessioni non lette in Richiede attenzione",
 	          backgroundWorkAttentionShowUnreadSubtitle: "Sposta le sessioni con risposte non lette in Richiede attenzione mentre il lavoro in background continua",
 	          attentionPromotionModeTitle: 'Sessioni che richiedono attenzione',
 	          attentionPromotionModeSubtitle: 'Scegli dove appaiono le sessioni in attesa di te o pronte per la revisione',
 	          attentionPromotionModeOffTitle: 'Lascia nella posizione normale',
-	          attentionPromotionModeOffSubtitle: 'Mantieni l\'elenco esattamente com\'è raggruppato e ordinato',
+	          attentionPromotionModeOffSubtitle: 'Mantieni l\'elenco esattamente com\'Ã¨ raggruppato e ordinato',
 	          attentionPromotionModeGlobalTitle: 'Raggruppa in alto',
 	          attentionPromotionModeGlobalSubtitle: 'Mostra una sezione di attenzione sopra il resto',
 	          attentionPromotionModeWithinGroupsTitle: 'Sposta in cima al gruppo attuale',
 	          attentionPromotionModeWithinGroupsSubtitle: 'Mantieni le sessioni nella loro cartella o area di lavoro',
-	          reminderAutoClearOnOpenTitle: "Cancella i promemoria all’apertura",
+	          reminderAutoClearOnOpenTitle: "Cancella i promemoria allâapertura",
 	          reminderAutoClearOnOpenSubtitle: "Disattiva per rimuovere manualmente i promemoria scaduti. Quelli futuri restano programmati.",
 	          attentionStandingDefaultTitle: 'Mantieni le sessioni in Richiede attenzione',
-	          attentionStandingDefaultEnabledSubtitle: 'Ogni sessione resta finché non la rimuovi',
+	          attentionStandingDefaultEnabledSubtitle: 'Ogni sessione resta finchÃ© non la rimuovi',
 	          attentionStandingDefaultDisabledSubtitle: 'Mantieni le sessioni una alla volta',
 	          attentionStandingDefaultUnavailableSubtitle: 'Scegli prima una posizione in Sessioni che richiedono attenzione',
 	          workingPlacementModeTitle: 'Sessioni in lavorazione',
@@ -8792,15 +8795,15 @@ settingsSession: {
 	          workingIndicatorSpinnerSubtitle: 'Uno spinner compatto e neutro mentre la sessione lavora.',
 	          workingIndicatorPulseTitle: 'Punto pulsante',
 	          workingIndicatorPulseSubtitle: 'Un punto animato compatto mentre la sessione lavora.',
-	          identityDisplayTitle: 'Identità della sessione',
-	          identityDisplaySubtitle: 'Scegli cosa appare prima dei nomi delle sessioni nell’elenco.',
+	          identityDisplayTitle: 'IdentitÃ  della sessione',
+	          identityDisplaySubtitle: 'Scegli cosa appare prima dei nomi delle sessioni nellâelenco.',
 	          identityDisplayAvatarTitle: 'Avatar',
-	          identityDisplayAvatarSubtitle: 'Mostra l’avatar generato di ogni sessione.',
+	          identityDisplayAvatarSubtitle: 'Mostra lâavatar generato di ogni sessione.',
 	          identityDisplayAgentLogoTitle: 'Logo agente',
-	          identityDisplayAgentLogoSubtitle: 'Mostra il logo dell’agente per ogni sessione.',
+	          identityDisplayAgentLogoSubtitle: 'Mostra il logo dellâagente per ogni sessione.',
 	          identityDisplayNoneTitle: 'Nessuno',
-	          identityDisplayNoneSubtitle: 'Nascondi il marcatore di identità nelle righe delle sessioni.',
-	          headerIdentityDisplayTitle: "Identità dell'intestazione",
+	          identityDisplayNoneSubtitle: 'Nascondi il marcatore di identitÃ  nelle righe delle sessioni.',
+	          headerIdentityDisplayTitle: "IdentitÃ  dell'intestazione",
 	          headerIdentityDisplaySubtitle: 'Scegli cosa appare prima del titolo dentro una sessione.',
 	          headerIdentityDisplayAvatarTitle: 'Avatar',
 	          headerIdentityDisplayAvatarSubtitle: "Mostra l'avatar generato della sessione.",
@@ -8810,14 +8813,14 @@ settingsSession: {
 	          headerIdentityDisplayNoneSubtitle: "Inizia l'intestazione con il titolo della sessione.",
 	          activeColorTitle: 'Colore attivo del titolo',
 	          activeColorSubtitle: 'Scegli quali sessioni usano il colore attivo del titolo.',
-	          activeColorActivityAndAttentionTitle: 'Attività e attenzione',
+	          activeColorActivityAndAttentionTitle: 'AttivitÃ  e attenzione',
 	          activeColorActivityAndAttentionSubtitle: 'Usa il colore attivo per sessioni in corso e sessioni che richiedono attenzione.',
 	          activeColorAttentionOnlyTitle: 'Solo attenzione',
 	          activeColorAttentionOnlySubtitle: 'Usa il colore attivo solo per le sessioni che richiedono la tua attenzione.',
 	          activeColorAllActiveTitle: 'Tutte le sessioni attive',
 	          activeColorAllActiveSubtitle: 'Usa il colore attivo per ogni sessione attiva e connessa.',
 	          folderSortModeTitle: 'Ordine cartelle',
-	          folderSortModeSubtitle: 'Scegli come cartelle e sessioni condividono l’elenco.',
+	          folderSortModeSubtitle: 'Scegli come cartelle e sessioni condividono lâelenco.',
 	          folderSortModeFoldersFirstTitle: 'Prima le cartelle',
 	          folderSortModeFoldersFirstSubtitle: 'Raggruppa le cartelle sopra le sessioni in ogni spazio di lavoro o cartella.',
 	          folderSortModeMixedTitle: 'Miste con le sessioni',
@@ -8830,10 +8833,10 @@ settingsSession: {
 	          sectionModeSingleTitle: 'Tutte le sessioni insieme',
 	          sectionModeSingleSubtitle: 'Usa una sola sezione sessioni e mantieni il raggruppamento per workspace per ogni sessione.',
 	          workspacePathDisplayTitle: 'Nomi degli spazi di lavoro',
-	          workspacePathDisplayNameSelectedSubtitle: 'Mostra il nome dell’ultima cartella per impostazione predefinita',
+	          workspacePathDisplayNameSelectedSubtitle: 'Mostra il nome dellâultima cartella per impostazione predefinita',
 	          workspacePathDisplayPathSelectedSubtitle: 'Mostra il percorso completo dello spazio di lavoro',
 	          workspacePathDisplayName: 'Nome cartella',
-	          workspacePathDisplayNameDescription: 'Usa l’ultimo segmento del percorso, salvo se hai rinominato lo spazio di lavoro.',
+	          workspacePathDisplayNameDescription: 'Usa lâultimo segmento del percorso, salvo se hai rinominato lo spazio di lavoro.',
 	          workspacePathDisplayPath: 'Percorso completo',
 	          workspacePathDisplayPathDescription: 'Usa il percorso formattato dello spazio di lavoro, salvo se lo hai rinominato.',
 	          workspaceFaviconsTitle: 'Favicon degli spazi di lavoro',
@@ -8846,7 +8849,7 @@ settingsSession: {
 	      mobileWorkspaceExperience: {
 	          groupTitle: 'Area di lavoro mobile',
 	          groupFooter: 'Controlla come sono organizzate le schermate di sessione sui telefoni.',
-	          title: 'Modalità cockpit',
+	          title: 'ModalitÃ  cockpit',
 	          subtitle: 'Scegli il layout per telefono usato nelle sessioni.',
 	          options: {
 	              cockpitTitle: 'Cruscotto',
@@ -8872,17 +8875,17 @@ settingsSession: {
               launchDefaults: { title: 'Impostazioni predefinite nuova sessione', footer: 'Scegli come iniziano le nuove sessioni e quali scelte vengono ricordate.' },
               listOrganization: { title: 'Organizzazione elenco sessioni', footer: 'Controlla ordine, raggruppamento, sezioni, sessioni inattive e pannello desktop predefinito.' },
               rowDetails: { title: 'Dettagli righe sessione', footer: 'Scegli quali etichette e dettagli visivi compaiono in ogni riga della sessione.' },
-              activitySignals: { title: 'Segnali di attività e stato', footer: 'Controlla come vengono evidenziate le sessioni attive, in esecuzione e che richiedono attenzione.' },
-              mobileLayout: { title: 'Layout sessione mobile', footer: 'Scegli il layout per telefono usato dentro le sessioni. In modalità cockpit, scorrendo a sinistra o a destra sulla barra in basso passi alla sessione successiva o precedente, nell’ordine della lista visto per ultimo.' },
-              agentPersonalization: { title: 'Istruzioni prompt per l’agente', footer: 'Controlla le istruzioni che chiedono agli agenti di nominare le sessioni e suggerire risposte.' },
+              activitySignals: { title: 'Segnali di attivitÃ  e stato', footer: 'Controlla come vengono evidenziate le sessioni attive, in esecuzione e che richiedono attenzione.' },
+              mobileLayout: { title: 'Layout sessione mobile', footer: 'Scegli il layout per telefono usato dentro le sessioni. In modalitÃ  cockpit, scorrendo a sinistra o a destra sulla barra in basso passi alla sessione successiva o precedente, nellâordine della lista visto per ultimo.' },
+              agentPersonalization: { title: 'Istruzioni prompt per lâagente', footer: 'Controlla le istruzioni che chiedono agli agenti di nominare le sessioni e suggerire risposte.' },
           },
           composer: {
               title: 'Compositore e invio',
-              entrySubtitle: 'Invio con Enter, cronologia, aspetto del compositore e invio mentre l’agente è occupato.',
+              entrySubtitle: 'Invio con Enter, cronologia, aspetto del compositore e invio mentre lâagente Ã¨ occupato.',
           },
           providerLimits: {
               title: 'Limiti e uso provider',
-              entrySubtitle: 'Recupero dai limiti d’uso e indicatore di utilizzo accanto al compositore.',
+              entrySubtitle: 'Recupero dai limiti dâuso e indicatore di utilizzo accanto al compositore.',
           },
           resume: {
               title: 'Ripresa e handoff',
@@ -8890,18 +8893,18 @@ settingsSession: {
           },
           runtime: {
               title: 'Runtime e terminale',
-              entrySubtitle: 'Tmux, finestre Windows Terminal e compatibilità Terminal Connect.',
+              entrySubtitle: 'Tmux, finestre Windows Terminal e compatibilitÃ  Terminal Connect.',
           },
       banners: {
           title: 'Banner',
           footer: 'I banner sopra il campo di scrittura possono essere ridotti a un badge di stato. Scegli se ricordarlo.',
-          rememberVisibilityTitle: 'Ricorda la visibilità dei banner',
+          rememberVisibilityTitle: 'Ricorda la visibilitÃ  dei banner',
           rememberVisibilitySubtitle: 'I banner che chiudi restano nascosti in tutte le sessioni su questo dispositivo.',
           resetHiddenTitle: 'Mostra tutti i banner nascosti',
           resetHiddenSubtitle: 'Cancella i banner nascosti su questo dispositivo.',
       },
       inputBehavior: {
-          keepFocusTitle: "Mantieni l’editor attivo dopo l’invio",
+          keepFocusTitle: "Mantieni lâeditor attivo dopo lâinvio",
           keepFocusSubtitle: "Resta nel campo del messaggio per scrivere subito il successivo.",
           typeToFocusTitle: "Scrivi da qualsiasi punto",
           typeToFocusSubtitle: "Inizia a digitare fuori da un campo di testo per passare al campo del messaggio.",
@@ -8911,10 +8914,10 @@ settingsSession: {
       },
       windows: {
           title: 'Windows',
-          defaultModeTitle: 'Modalità remota predefinita di Windows',
+          defaultModeTitle: 'ModalitÃ  remota predefinita di Windows',
           windowNameTitle: 'Nome finestra di Windows Terminal',
           windowNamePlaceholder: 'happier',
-          windowNameHint: 'Le sessioni aperte in Windows Terminal usano questa finestra con nome, così le nuove sessioni possono apparire come schede.',
+          windowNameHint: 'Le sessioni aperte in Windows Terminal usano questa finestra con nome, cosÃ¬ le nuove sessioni possono apparire come schede.',
       },
       advanced: {
           title: 'Avanzate',
@@ -8925,54 +8928,54 @@ settingsSession: {
         inactiveResumePolicy: {
           whenAvailableTitle: "Ora o quando la macchina torna disponibile",
           whenAvailableSubtitle: "Riprendi subito se raggiungibile; altrimenti elabora alla riconnessione del daemon.",
-          onlineOnlyTitle: "Solo se la macchina è online",
+          onlineOnlyTitle: "Solo se la macchina Ã¨ online",
           onlineOnlySubtitle: "Prova una volta all'invio. Se non disponibile, mantieni il messaggio in coda.",
           manualTitle: "Mai automaticamente",
-          manualSubtitle: "Mantieni sempre i messaggi in coda finché non riprendi la sessione.",
+          manualSubtitle: "Mantieni sempre i messaggi in coda finchÃ© non riprendi la sessione.",
         },
         title: "Invio messaggi",
-        footer: 'Scegli cosa succede quando invii un messaggio mentre l’agente lavora.',
+        footer: 'Scegli cosa succede quando invii un messaggio mentre lâagente lavora.',
         busySend: {
           addToTurnTitle: 'Inserisci nel turno corrente',
-          addToTurnSubtitle: 'L’agente lo legge subito e continua a lavorare, come scrivere nel suo terminale. Se non può accettarlo a metà turno, il messaggio attende in In sospeso fino alla fine del turno.',
+          addToTurnSubtitle: 'Lâagente lo legge subito e continua a lavorare, come scrivere nel suo terminale. Se non puÃ² accettarlo a metÃ  turno, il messaggio attende in In sospeso fino alla fine del turno.',
           waitForTurnTitle: 'Accoda fino alla fine del turno',
           waitForTurnSubtitle: 'Tiene il messaggio in In sospeso, dove puoi modificarlo o riordinarlo, e lo invia a fine turno.',
           interruptTitle: 'Interrompi e invia',
-          interruptSubtitle: 'Ferma ciò che l’agente sta facendo e invia subito il messaggio.',
+          interruptSubtitle: 'Ferma ciÃ² che lâagente sta facendo e invia subito il messaggio.',
         },
         inactiveSessionsTitle: 'Sessioni inattive',
-        inactiveSessionsFooter: 'Si applica quando invii a una sessione il cui agente si è fermato o la cui macchina è offline.',
+        inactiveSessionsFooter: 'Si applica quando invii a una sessione il cui agente si Ã¨ fermato o la cui macchina Ã¨ offline.',
         pendingDrainModeTitle: "Elaborazione della coda in attesa",
         pendingDrainModeFooter:
-          "Scegli se l'agente prende un messaggio per ogni punto di disponibilità o raggruppa tutta la coda in attesa.",
+          "Scegli se l'agente prende un messaggio per ogni punto di disponibilitÃ  o raggruppa tutta la coda in attesa.",
         pendingDrainMode: {
           oneAtATimeTitle: "Un messaggio alla volta",
           oneAtATimeSubtitle:
-            "Elabora solo il messaggio in attesa successivo ogni volta che l'agente è pronto.",
+            "Elabora solo il messaggio in attesa successivo ogni volta che l'agente Ã¨ pronto.",
           drainAllTitle: "Svuota tutti i messaggi in attesa",
           drainAllSubtitle:
-            "Elabora insieme tutti i messaggi in coda al prossimo punto di disponibilità (comportamento legacy).",
+            "Elabora insieme tutti i messaggi in coda al prossimo punto di disponibilitÃ  (comportamento legacy).",
         },
         pendingDeliveryTimingTitle: "Tempistica della coda in attesa",
         pendingDeliveryTimingFooter:
-          "Scegli se i messaggi in attesa partono quando la risposta principale è pronta o aspettano che tutta l'attività runtime tracciata sia inattiva.",
+          "Scegli se i messaggi in attesa partono quando la risposta principale Ã¨ pronta o aspettano che tutta l'attivitÃ  runtime tracciata sia inattiva.",
         pendingDeliveryTiming: {
           afterForegroundReadyTitle: "Dopo la risposta principale",
           afterForegroundReadySubtitle:
-            "Invia i messaggi in attesa appena l'agente può accettare il turno successivo.",
-          afterRuntimeIdleTitle: "Quando il runtime è inattivo",
+            "Invia i messaggi in attesa appena l'agente puÃ² accettare il turno successivo.",
+          afterRuntimeIdleTitle: "Quando il runtime Ã¨ inattivo",
           afterRuntimeIdleSubtitle:
-            "Mantieni i messaggi in attesa finché l'attività runtime tracciata è ancora attiva.",
+            "Mantieni i messaggi in attesa finchÃ© l'attivitÃ  runtime tracciata Ã¨ ancora attiva.",
         },
-        nonSteerablePromptTitle: 'Quando un messaggio non può guidare il turno attivo',
-        nonSteerablePromptFooter: 'Le modifiche alla modalità permessi e /clear o /compact non possono essere applicate a metà turno. Scegli cosa fa Happier con questi messaggi mentre l\'agente è occupato.',
+        nonSteerablePromptTitle: 'Quando un messaggio non puÃ² guidare il turno attivo',
+        nonSteerablePromptFooter: 'Le modifiche alla modalitÃ  permessi e /clear o /compact non possono essere applicate a metÃ  turno. Scegli cosa fa Happier con questi messaggi mentre l\'agente Ã¨ occupato.',
         nonSteerablePrompt: {
           askTitle: 'Chiedi ogni volta',
-          askSubtitle: 'Offri “Interrompi e invia ora” o “Metti in coda per dopo il turno”.',
+          askSubtitle: 'Offri âInterrompi e invia oraâ o âMetti in coda per dopo il turnoâ.',
           queueSilentlyTitle: 'Metti in coda in silenzio',
           queueSilentlySubtitle: 'Metti il messaggio in In attesa senza chiedere.',
           offTitle: 'Disattivato (legacy)',
-          offSubtitle: 'Invia come prima anche se la modifica non può essere applicata a metà turno.',
+          offSubtitle: 'Invia come prima anche se la modifica non puÃ² essere applicata a metÃ  turno.',
         },
       },
       usageLimitRecovery: {
@@ -8985,7 +8988,7 @@ settingsSession: {
         askSelectedSubtitle: "Chiedi prima di attendere o riprovare.",
         autoWaitTitle: "Continua automaticamente",
         autoWaitSubtitle:
-          "Attendi e riprendi quando il provider segnala che l'utilizzo è di nuovo disponibile.",
+          "Attendi e riprendi quando il provider segnala che l'utilizzo Ã¨ di nuovo disponibile.",
         autoWaitSelectedSubtitle: "Attendi e riprendi automaticamente.",
         resumePromptTitle: "Prompt di continuazione",
         resumePromptStandardTitle: "Invia prompt di continuazione",
@@ -9008,10 +9011,10 @@ settingsSession: {
       },
       providerUsageGauge: {
           numberTitle: "Numero al centro degli anelli",
-          numberSubtitle: "Scegli il limite per il numero negli anelli. Se non è disponibile, viene usato quello più restrittivo.",
+          numberSubtitle: "Scegli il limite per il numero negli anelli. Se non Ã¨ disponibile, viene usato quello piÃ¹ restrittivo.",
         title: "Uso del provider",
         footer:
-          "Scegli gli indicatori del compositore per tutti gli account. Rispettano i limiti selezionati in ogni pool. I preferiti aggiungono indicatori per l’account attivo.",
+          "Scegli gli indicatori del compositore per tutti gli account. Rispettano i limiti selezionati in ogni pool. I preferiti aggiungono indicatori per lâaccount attivo.",
         visibilityTitle: "Mostra l'indicatore di uso del provider",
         visibilityEnabledSubtitle:
           "Mostra la quota restante del provider accanto al compositore quando disponibile.",
@@ -9019,7 +9022,7 @@ settingsSession: {
         windowTitle: "Finestre degli indicatori",
         labelsTitle: 'Mostra le etichette di utilizzo',
         labelsSubtitle: 'Etichetta gli indicatori di contesto e del provider.',
-        windowMostConstrainedTitle: "Più vincolata",
+        windowMostConstrainedTitle: "PiÃ¹ vincolata",
         windowMostConstrainedSubtitle:
           "Mostra la finestra di quota affidabile con meno quota restante.",
         windowDailyTitle: "Giornaliera",
@@ -9055,7 +9058,7 @@ settingsSession: {
       toolRendering: {
         title: "Rendering strumenti",
         footer:
-          "Controlla quanto dettaglio degli strumenti viene mostrato nella timeline della sessione. È una preferenza UI; non cambia il comportamento dell'agente.",
+          "Controlla quanto dettaglio degli strumenti viene mostrato nella timeline della sessione. Ã una preferenza UI; non cambia il comportamento dell'agente.",
           defaultToolDetailLevelTitle:
             "Livello di dettaglio predefinito degli strumenti",
           expandedToolDetailLevelTitle: "Livello di dettaglio espanso",
@@ -9067,14 +9070,14 @@ settingsSession: {
             "Schede strumento con contenuto inline (in base al livello di dettaglio).",
           activityFeedTitle: "Feed strumenti",
           activityFeedSubtitle:
-            "Righe compatte ottimizzate per alta densità di strumenti.",
+            "Righe compatte ottimizzate per alta densitÃ  di strumenti.",
         },
         cardDensity: {
-          title: "Densità schede",
+          title: "DensitÃ  schede",
           comfortableTitle: "Confortevole",
-          comfortableSubtitle: "Più spazio e separazione più chiara.",
+          comfortableSubtitle: "PiÃ¹ spazio e separazione piÃ¹ chiara.",
           compactTitle: "Compatta",
-          compactSubtitle: "Intestazioni più strette e padding ridotto.",
+          compactSubtitle: "Intestazioni piÃ¹ strette e padding ridotto.",
         },
         activityFeed: {
           defaultDetailTitle: "Dettaglio predefinito (feed strumenti)",
@@ -9126,11 +9129,11 @@ settingsSession: {
           groupFooter: 'Configura la selezione dei messaggi e le azioni di inoltro nella trascrizione.',
           selectionEnabled: {
             title: 'Abilita selezione messaggi',
-            subtitle: 'Mostra un’icona di selezione sotto i messaggi per copiarli o inoltrarli in blocco',
+            subtitle: 'Mostra unâicona di selezione sotto i messaggi per copiarli o inoltrarli in blocco',
           },
           sendToSessionEnabled: {
             title: 'Abilita Invio alla sessione',
-            subtitle: 'Mostra un’azione di invio in blocco che aggiunge i messaggi selezionati alla bozza di un’altra sessione',
+            subtitle: 'Mostra unâazione di invio in blocco che aggiunge i messaggi selezionati alla bozza di unâaltra sessione',
           },
           template: {
             title: 'Template di invio alla sessione',
@@ -9156,7 +9159,7 @@ settingsSession: {
           "Compatta le chiamate strumento in una sezione chiamate strumento dentro ogni turno.",
         toolCallsGroupBackgroundTitle: "Sfondo gruppo chiamate",
         toolCallsGroupBackgroundSubtitle:
-          "Mostra uno sfondo dietro i gruppi di chiamate in modalità feed strumenti.",
+          "Mostra uno sfondo dietro i gruppi di chiamate in modalitÃ  feed strumenti.",
         toolAppearanceTitle: "Aspetto strumenti",
         toolAppearanceSubtitle:
           "Personalizza come appaiono gli strumenti nella trascrizione.",
@@ -9167,11 +9170,11 @@ settingsSession: {
           offTitle: "Disattivato",
           offSubtitle: "Disattiva le animazioni della trascrizione.",
           subtleTitle: "Sottile (predefinito)",
-          subtleSubtitle: "Movimento minimo e veloce per nuova attività.",
+          subtleSubtitle: "Movimento minimo e veloce per nuova attivitÃ .",
           fullTitle: "Completo",
-          fullSubtitle: "Movimento e transizioni più espressive.",
+          fullSubtitle: "Movimento e transizioni piÃ¹ espressive.",
         },
-        advancedMotionTitle: "Movimento avanzato…",
+        advancedMotionTitle: "Movimento avanzatoâ¦",
         advancedMotionSubtitle:
           "Regola finestra di freschezza e toggle animazioni.",
         scrollTitle: "Scorrimento",
@@ -9181,12 +9184,12 @@ settingsSession: {
             "Segui i nuovi messaggi quando sei in fondo.",
             jumpToBottomTitle: "Vai in fondo",
             jumpToBottomButtonLabel: "Vai in fondo",
-            jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "nuova attività" : "nuove attività"}, vai in fondo`,
+            jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "nuova attivitÃ " : "nuove attivitÃ "}, vai in fondo`,
             jumpToBottomSubtitle:
-              "Mostra un pulsante quando scorri su e arriva nuova attività.",
-            advancedScrollTitle: "Scorrimento avanzato…",
+              "Mostra un pulsante quando scorri su e arriva nuova attivitÃ .",
+            advancedScrollTitle: "Scorrimento avanzatoâ¦",
           advancedScrollSubtitle: "Regola soglie e contatori.",
-          advancedTitle: "Avanzato…",
+          advancedTitle: "Avanzatoâ¦",
           advancedSubtitle: "Controlli di prestazioni e debug.",
           advanced: {
             turnGroupingTitle: "Raggruppamento per turni",
@@ -9225,19 +9228,19 @@ settingsSession: {
               "Raggruppa tutte le chiamate strumento del turno in una sola sezione chiamate strumento.",
           },
             toolCallsCollapsedPreviewCountTitle: "Anteprima (compresso)",
-            toolCallsCollapsedPreviewCountSubtitle: ({ value }: { value: string }) => `Mostra gli ultimi ${value} strumenti quando Chiamate strumento è compresso.`,
+            toolCallsCollapsedPreviewCountSubtitle: ({ value }: { value: string }) => `Mostra gli ultimi ${value} strumenti quando Chiamate strumento Ã¨ compresso.`,
             toolCallsCollapsedPreviewCount: {
               offTitle: "Disattivato",
               offSubtitle: "Mostra solo l'intestazione di chiamate strumento.",
               oneTitle: "1 strumento",
-              oneSubtitle: "Mostra lo strumento più recente come riga di anteprima.",
+              oneSubtitle: "Mostra lo strumento piÃ¹ recente come riga di anteprima.",
               twoTitle: "2 strumenti",
-              twoSubtitle: "Mostra i 2 strumenti più recenti come righe di anteprima.",
+              twoSubtitle: "Mostra i 2 strumenti piÃ¹ recenti come righe di anteprima.",
               threeTitle: "3 strumenti",
-              threeSubtitle: "Mostra i 3 strumenti più recenti come righe di anteprima.",
+              threeSubtitle: "Mostra i 3 strumenti piÃ¹ recenti come righe di anteprima.",
               countTitle: ({ value }: { value: string }) => `${value} strumenti`,
               countSubtitle: ({ value }: { value: string }) =>
-                `Mostra i ${value} strumenti più recenti come righe di anteprima.`,
+                `Mostra i ${value} strumenti piÃ¹ recenti come righe di anteprima.`,
             },
           motionTitle: "Movimento (avanzato)",
           motionFooter:
@@ -9246,7 +9249,7 @@ settingsSession: {
           freshnessSubtitle: ({ value }: { value: string }) => `Attuale: ${value}ms`,
           freshnessPromptTitle: "Finestra di freschezza (ms)",
           freshnessPromptBody:
-            "Imposta per quanto tempo i nuovi elementi restano “freschi” per le animazioni.",
+            "Imposta per quanto tempo i nuovi elementi restano âfreschiâ per le animazioni.",
           animateNewItemsTitle: "Anima nuovi elementi",
           animateNewItemsSubtitle:
             "Anima messaggi e strumenti in arrivo in streaming.",
@@ -9268,7 +9271,7 @@ settingsSession: {
             "Imposta quanto lontano dal fondo conta come ancorato.",
           autoFollowTitle: "Auto-segui quando ancorato",
           autoFollowSubtitle:
-            "Quando ancorato, segui automaticamente la nuova attività.",
+            "Quando ancorato, segui automaticamente la nuova attivitÃ .",
           jumpMinNewCountTitle: "Minimo nuovi per il pulsante",
           jumpMinNewCountSubtitle: ({ value }: { value: string }) => `Attuale: ${value}`,
           jumpMinNewCountPromptTitle: "Minimo nuovi (pulsante)",
@@ -9298,11 +9301,11 @@ settingsSession: {
         applyChangesFooter:
           "Scegli quando i cambiamenti dei permessi hanno effetto per le sessioni in esecuzione.",
         backendFooter:
-          "Imposta la modalità permessi predefinita usata all'avvio delle sessioni con questo backend.",
-        defaultPermissionModeTitle: "Modalità permessi predefinita",
+          "Imposta la modalitÃ  permessi predefinita usata all'avvio delle sessioni con questo backend.",
+        defaultPermissionModeTitle: "ModalitÃ  permessi predefinita",
         promptSurface: {
           composerTitle: "Vicino al compositore (consigliato)",
-          composerSubtitle: "Mostra schede permessi ricche vicino all’input.",
+          composerSubtitle: "Mostra schede permessi ricche vicino allâinput.",
           transcriptTitle: "Nella trascrizione",
           transcriptSubtitle: "Mostra richieste permessi dentro i messaggi strumento.",
           bothTitle: "Entrambi",
@@ -9330,7 +9333,7 @@ settingsSession: {
         wizardModeDisabledSubtitle: "Usa il modale compatto centrato sul compositore.",
         rememberLastProjectSelectionsTitle: "Ricorda le ultime selezioni di sessione del progetto",
         rememberLastProjectSelectionsEnabledSubtitle:
-          "Le scorciatoie di progetto riutilizzano macchina, cartella, motore, modello e opzioni della sessione più recente.",
+          "Le scorciatoie di progetto riutilizzano macchina, cartella, motore, modello e opzioni della sessione piÃ¹ recente.",
         rememberLastProjectSelectionsDisabledSubtitle:
           "Le scorciatoie di progetto preselezionano solo macchina e cartella del progetto.",
         rememberLastEngineSelectionsTitle: "Ricorda l'ultimo modello e le opzioni per ogni motore",
@@ -9355,7 +9358,7 @@ settingsSession: {
           "Auto mantiene le sezioni brevi come liste e passa quelle lunghe a menu a discesa ricercabili.",
         wizardPresentationAutoTitle: "Auto",
         wizardPresentationAutoSubtitle:
-          "Lascia che Happier scelga il layout migliore in base alla quantità di contenuto.",
+          "Lascia che Happier scelga il layout migliore in base alla quantitÃ  di contenuto.",
         wizardPresentationListTitle: "Lista",
         wizardPresentationListSubtitle: "Mostra tutte le righe direttamente nella procedura.",
         wizardPresentationDropdownTitle: "Menu a discesa",
@@ -9400,15 +9403,15 @@ settingsSession: {
       replayResume: {
         title: "Ripresa tramite replay",
         footer:
-          "Quando la ripresa del fornitore non è disponibile, riproduci facoltativamente messaggi recenti della trascrizione in una nuova sessione come contesto.",
+          "Quando la ripresa del fornitore non Ã¨ disponibile, riproduci facoltativamente messaggi recenti della trascrizione in una nuova sessione come contesto.",
         enabledTitle: "Abilita ripresa tramite replay",
         enabledSubtitleOn:
-          "Offri la ripresa tramite replay quando la ripresa del fornitore non è disponibile.",
+          "Offri la ripresa tramite replay quando la ripresa del fornitore non Ã¨ disponibile.",
         enabledSubtitleOff: "Non offrire la ripresa tramite replay.",
         strategyTitle: "Strategia replay",
         strategy: {
           recentTitle: "Messaggi recenti",
-          recentSubtitle: "Usa solo i messaggi più recenti della trascrizione.",
+          recentSubtitle: "Usa solo i messaggi piÃ¹ recenti della trascrizione.",
           summaryRecentTitle: "Riepilogo + recenti (sperimentale)",
           summaryRecentSubtitle:
             "Includi un breve riepilogo e messaggi recenti (best-effort).",
@@ -9417,22 +9420,22 @@ settingsSession: {
           title: "Generatore di riepiloghi (su richiesta)",
           backendTitle: "Motore",
           backendPlaceholder: "claude (es.)",
-          searchBackendsPlaceholder: "Cerca backend…",
+          searchBackendsPlaceholder: "Cerca backendâ¦",
           modelTitle: "Modello (LLM)",
           modelPlaceholder: "default (es.)",
-          searchModelsPlaceholder: "Cerca modelli…",
+          searchModelsPlaceholder: "Cerca modelliâ¦",
           notSet: "Non impostato",
           customTitle: "Personalizzato",
           customBackendIdSubtitle: "Inserisci un id backend (es. claude).",
           customModelIdSubtitle: "Inserisci un id modello (es. default).",
           requiresModelNotice: "Scegli sotto un modello per il riassunto. Senza, il replay ricade solo sui messaggi recenti.",
-          requiresExecutionRunsNotice: "I riassunti richiedono le esecuzioni, disattivate su questo account. Il replay userà solo i messaggi recenti.",
+          requiresExecutionRunsNotice: "I riassunti richiedono le esecuzioni, disattivate su questo account. Il replay userÃ  solo i messaggi recenti.",
         },
         recentMessagesTitle: "Messaggi recenti da includere",
         recentMessagesPlaceholder: "16",
         maxSeedCharsTitle: "Limite seed (caratteri)",
         maxSeedCharsPlaceholder: "50000",
-        maxSeedCharsRange: ({ min, max }: { min: number; max: number }) => `Tra ${min} e ${max} caratteri. Un numero fuori da questo intervallo viene salvato al limite più vicino.`,
+        maxSeedCharsRange: ({ min, max }: { min: number; max: number }) => `Tra ${min} e ${max} caratteri. Un numero fuori da questo intervallo viene salvato al limite piÃ¹ vicino.`,
       },
       toolDetailLevel: {
         titleOnlyTitle: "Solo titolo",
@@ -9453,9 +9456,9 @@ settingsSession: {
       },
       terminalConnect: {
         title: "Connessione terminale",
-        legacySecretExportTitle: "Esportazione segreto legacy (compatibilità)",
+        legacySecretExportTitle: "Esportazione segreto legacy (compatibilitÃ )",
         legacySecretExportEnabledSubtitle:
-          "Abilitato: esporta il segreto legacy del tuo account nel terminale così i terminali più vecchi possono connettersi. Non consigliato.",
+          "Abilitato: esporta il segreto legacy del tuo account nel terminale cosÃ¬ i terminali piÃ¹ vecchi possono connettersi. Non consigliato.",
         legacySecretExportDisabledSubtitle:
           "Disabilitato (consigliato): effettua il provisioning dei terminali solo con la chiave contenuto (Terminal Connect V2).",
       },
@@ -9475,10 +9478,10 @@ settingsSession: {
     // Voice settings screen
     modeTitle: "Voce",
     modeDescription:
-      "Configura le funzionalità vocali. Puoi disattivare completamente la voce, usare Happier Voice (richiede abbonamento) o usare il tuo account ElevenLabs.",
+      "Configura le funzionalitÃ  vocali. Puoi disattivare completamente la voce, usare Happier Voice (richiede abbonamento) o usare il tuo account ElevenLabs.",
     mode: {
       off: "Disattivato",
-      offSubtitle: "Disattiva tutte le funzionalità vocali",
+      offSubtitle: "Disattiva tutte le funzionalitÃ  vocali",
       happier: "Happier Voice",
       happierSubtitle: "Usa Happier Voice (abbonamento richiesto)",
       local: "Voce OSS locale",
@@ -9489,16 +9492,16 @@ settingsSession: {
     ui: {
       title: "Superficie vocale",
       footer: "Feed opzionale a schermo degli eventi vocali (non scritto nella sessione).",
-      activityFeedEnabled: "Abilita feed attività vocale",
+      activityFeedEnabled: "Abilita feed attivitÃ  vocale",
       activityFeedEnabledSubtitle: "Mostra eventi vocali recenti a schermo",
       activityFeedAutoExpandOnStart: "Espandi automaticamente all'avvio",
       activityFeedAutoExpandOnStartSubtitle: "Espandi il feed automaticamente quando la voce parte",
       scopeTitle: "Ambito voce predefinito",
-      scopeSubtitle: "Scegli se la voce è globale (account) o per sessione di default.",
+      scopeSubtitle: "Scegli se la voce Ã¨ globale (account) o per sessione di default.",
       scopeGlobal: "Globale (account)",
       scopeGlobalSubtitle: "La voce resta visibile mentre navighi",
       scopeSession: "Sessione",
-      scopeSessionSubtitle: "La voce è controllata nella sessione in cui è stata avviata",
+      scopeSessionSubtitle: "La voce Ã¨ controllata nella sessione in cui Ã¨ stata avviata",
       surfaceLocationTitle: "Posizione",
       surfaceLocationSubtitle: "Scegli dove appare la superficie vocale.",
       surfaceLocation: {
@@ -9519,7 +9522,7 @@ settingsSession: {
         level: {
           noneTitle: "Nessuno",
           noneSubtitle: "Non inviare aggiornamenti automatici.",
-          activityTitle: "Solo attività",
+          activityTitle: "Solo attivitÃ ",
           activitySubtitle: "Solo conteggi e timestamp.",
           summariesTitle: "Riassunti",
           summariesSubtitle: "Riassunti brevi (senza testo dei messaggi).",
@@ -9545,54 +9548,54 @@ settingsSession: {
     byo: {
       title: "Usa il mio ElevenLabs",
 	      agentReuseDialog: {
-	        title: "L’agente Happier esiste già",
+	        title: "Lâagente Happier esiste giÃ ",
 	        messageWithId: ({ name, id }: { name: string; id: string }) =>
-	          `Abbiamo trovato un agente ElevenLabs esistente (“${name}”, id: ${id}).\n\nVuoi aggiornarlo o crearne uno nuovo?`,
+	          `Abbiamo trovato un agente ElevenLabs esistente (â${name}â, id: ${id}).\n\nVuoi aggiornarlo o crearne uno nuovo?`,
 	        messageNoId: ({ name }: { name: string }) =>
-	          `Abbiamo trovato un agente ElevenLabs esistente (“${name}”).\n\nVuoi aggiornarlo o crearne uno nuovo?`,
+	          `Abbiamo trovato un agente ElevenLabs esistente (â${name}â).\n\nVuoi aggiornarlo o crearne uno nuovo?`,
 	        actions: {
 	          createNew: "Crea nuovo",
 	          updateExisting: "Aggiorna esistente",
 	        },
 	      },
       configured:
-        "Configurato. L’uso della voce verrà addebitato sul tuo account ElevenLabs.",
+        "Configurato. Lâuso della voce verrÃ  addebitato sul tuo account ElevenLabs.",
       notConfigured:
-        "Inserisci la tua chiave API ElevenLabs e l’ID agente per usare la voce senza un abbonamento.",
+        "Inserisci la tua chiave API ElevenLabs e lâID agente per usare la voce senza un abbonamento.",
       createAccount: "Crea account ElevenLabs",
       createAccountSubtitle:
         "Registrati (o accedi) prima di creare una chiave API",
       openApiKeys: "Apri chiavi API ElevenLabs",
-      openApiKeysSubtitle: "ElevenLabs → Developers → API Keys → Create API key",
+      openApiKeysSubtitle: "ElevenLabs â Developers â API Keys â Create API key",
       apiKeyHelp: "Come creare una chiave API",
       apiKeyHelpSubtitle:
         "Guida passo passo per creare e copiare la tua chiave API ElevenLabs",
       apiKeyHelpDialogTitle: "Crea una chiave API ElevenLabs",
       apiKeyHelpDialogBody:
-        "Apri ElevenLabs → Developers → API Keys → Create API key → copia la chiave.",
+        "Apri ElevenLabs â Developers â API Keys â Create API key â copia la chiave.",
       autoprovCreate: "Crea agente Happier",
       autoprovCreateSubtitle:
         "Crea e configura un agente Happier nel tuo account ElevenLabs usando la chiave API",
       autoprovUpdate: "Aggiorna agente",
       autoprovUpdateSubtitle:
-        "Aggiorna l’agente al template Happier più recente",
+        "Aggiorna lâagente al template Happier piÃ¹ recente",
       autoprovCreated: ({ agentId }: { agentId: string }) =>
         `Agente creato: ${agentId}`,
       autoprovUpdated: "Agente aggiornato",
-      autoprovFailed: "Impossibile creare/aggiornare l’agente. Riprova.",
+      autoprovFailed: "Impossibile creare/aggiornare lâagente. Riprova.",
       agentId: "ID agente",
       agentIdSet: "Impostato",
       agentIdNotSet: "Non impostato",
       agentIdTitle: "ID agente ElevenLabs",
       agentIdDescription:
-        "Inserisci l’ID agente dalla dashboard di ElevenLabs.",
+        "Inserisci lâID agente dalla dashboard di ElevenLabs.",
       agentIdPlaceholder: "agent_...",
       apiKey: "Chiave API",
       apiKeySet: "Impostata",
       apiKeyNotSet: "Non impostata",
       apiKeyTitle: "Chiave API di ElevenLabs",
       apiKeyDescription:
-        "Inserisci la tua chiave API di ElevenLabs. È salvata in modo crittografato sul dispositivo.",
+        "Inserisci la tua chiave API di ElevenLabs. Ã salvata in modo crittografato sul dispositivo.",
       apiKeyPlaceholder: "xi-api-key",
       voiceSearchPlaceholder: "Cerca voci",
       speakerBoostTitle: "Boost speaker",
@@ -9600,12 +9603,12 @@ settingsSession: {
       speakerBoostAuto: "Automatico",
       speakerBoostAutoSubtitle: "Usa il valore predefinito di ElevenLabs.",
       speakerBoostOn: "Attivo",
-      speakerBoostOnSubtitle: "Forza l’attivazione dello speaker boost.",
+      speakerBoostOnSubtitle: "Forza lâattivazione dello speaker boost.",
       speakerBoostOff: "Disattivo",
       speakerBoostOffSubtitle: "Forza la disattivazione dello speaker boost.",
       voiceGroupTitle: "Voce",
       voiceGroupFooter:
-        "Scegli come parla il tuo agente ElevenLabs. Le modifiche si applicano quando aggiorni l’agente.",
+        "Scegli come parla il tuo agente ElevenLabs. Le modifiche si applicano quando aggiorni lâagente.",
       provisioningGroupTitle: "Provisioning agente",
       provisioningGroupFooter:
         "Se cambi voce/impostazioni, tocca Aggiorna agente per applicare in ElevenLabs.",
@@ -9614,7 +9617,7 @@ settingsSession: {
           title: "Chiamata",
           welcome: {
             title: "Messaggio di benvenuto",
-            subtitle: "Saluto opzionale all’inizio della chiamata.",
+            subtitle: "Saluto opzionale allâinizio della chiamata.",
             detail: {
               off: "Disattivato",
               immediate: "Immediato",
@@ -9625,7 +9628,7 @@ settingsSession: {
               immediateSubtitle:
                 "Saluta non appena la chiamata si connette.",
               onFirstTurnSubtitle:
-                "Saluta all’inizio della prima risposta.",
+                "Saluta allâinizio della prima risposta.",
             },
           },
         },
@@ -9633,23 +9636,23 @@ settingsSession: {
           title: "Voce",
           subtitle: "Scegli la voce ElevenLabs usata per le risposte.",
           missingApiKeyTitle: "Aggiungi la chiave API per caricare le voci",
-          loadingTitle: "Caricamento voci…",
+          loadingTitle: "Caricamento vociâ¦",
           errorTitle: "Impossibile caricare le voci",
           errorSubtitle: "Controlla la chiave API e riprova.",
         },
         modelPicker: {
           title: "Modello",
           subtitle:
-            "Opzionale: sovrascrivi l’id del modello TTS di ElevenLabs.",
+            "Opzionale: sovrascrivi lâid del modello TTS di ElevenLabs.",
           detailAuto: "Automatico",
           options: {
             autoTitle: "Automatico",
             autoSubtitle: "Usa il modello predefinito di ElevenLabs.",
             multilingualV2Subtitle: "Predefinito comune (multilingue).",
             turboV2Subtitle:
-              "Latenza più bassa (se disponibile nel tuo piano).",
+              "Latenza piÃ¹ bassa (se disponibile nel tuo piano).",
             turboV25Subtitle: "Turbo 2.5 (se disponibile).",
-            customTitle: "Personalizzato…",
+            customTitle: "Personalizzatoâ¦",
             customSubtitle: "Inserisci un id modello.",
           },
           prompt: {
@@ -9660,33 +9663,33 @@ settingsSession: {
         voiceSettings: {
           default: "Predefinito",
           stability: {
-            title: "Stabilità",
-            subtitle: "0–1. Lascia vuoto per il predefinito.",
-            promptTitle: "Stabilità (0–1)",
+            title: "StabilitÃ ",
+            subtitle: "0â1. Lascia vuoto per il predefinito.",
+            promptTitle: "StabilitÃ  (0â1)",
             promptBody:
               "Inserisci un numero tra 0 e 1. Lascia vuoto per usare il predefinito.",
             invalid: "Inserisci un numero tra 0 e 1.",
           },
           similarityBoost: {
-            title: "Aumento di similarità",
-            subtitle: "0–1. Lascia vuoto per il predefinito.",
-            promptTitle: "Aumento di similarità (0–1)",
+            title: "Aumento di similaritÃ ",
+            subtitle: "0â1. Lascia vuoto per il predefinito.",
+            promptTitle: "Aumento di similaritÃ  (0â1)",
             promptBody:
               "Inserisci un numero tra 0 e 1. Lascia vuoto per usare il predefinito.",
             invalid: "Inserisci un numero tra 0 e 1.",
           },
           style: {
             title: "Stile",
-            subtitle: "0–1. Lascia vuoto per il predefinito.",
-            promptTitle: "Stile (0–1)",
+            subtitle: "0â1. Lascia vuoto per il predefinito.",
+            promptTitle: "Stile (0â1)",
             promptBody:
               "Inserisci un numero tra 0 e 1. Lascia vuoto per usare il predefinito.",
             invalid: "Inserisci un numero tra 0 e 1.",
           },
           speed: {
-            title: "Velocità",
-            subtitle: "0.5–2. Lascia vuoto per il predefinito.",
-            promptTitle: "Velocità (0.5–2)",
+            title: "VelocitÃ ",
+            subtitle: "0.5â2. Lascia vuoto per il predefinito.",
+            promptTitle: "VelocitÃ  (0.5â2)",
             promptBody:
               "Inserisci un numero tra 0.5 e 2. Lascia vuoto per usare il predefinito.",
             invalid: "Inserisci un numero tra 0.5 e 2.",
@@ -9700,7 +9703,7 @@ settingsSession: {
         "Rimuovi le credenziali ElevenLabs salvate da questo dispositivo",
       disconnectTitle: "Disconnetti ElevenLabs",
       disconnectDescription:
-        "Questo rimuoverà la chiave API e l’ID agente ElevenLabs salvati da questo dispositivo.",
+        "Questo rimuoverÃ  la chiave API e lâID agente ElevenLabs salvati da questo dispositivo.",
       disconnectConfirm: "Disconnetti",
     },
     local: {
@@ -9708,7 +9711,7 @@ settingsSession: {
       footer:
         "Configura endpoint compatibili con OpenAI per STT (speech-to-text) e TTS (text-to-speech).",
       localhostWarning:
-        'Nota: "localhost" e "127.0.0.1" di solito non funzionano sul telefono. Usa l’IP LAN del computer o un tunnel.',
+        'Nota: "localhost" e "127.0.0.1" di solito non funzionano sul telefono. Usa lâIP LAN del computer o un tunnel.',
       notSet: "Non impostato",
       apiKeySet: "Impostata",
       apiKeyNotSet: "Non impostata",
@@ -9747,32 +9750,32 @@ settingsSession: {
           allSubtitle: "Mostra voci per tutte le lingue.",
         },
         speakingRate: {
-          title: "Velocità parlato",
-          subtitle: "0.25–4.0 (vuoto = predefinito della voce).",
-          promptTitle: "Velocità parlato",
+          title: "VelocitÃ  parlato",
+          subtitle: "0.25â4.0 (vuoto = predefinito della voce).",
+          promptTitle: "VelocitÃ  parlato",
           promptBody:
-            "Imposta la velocità (0.25–4.0). Lascia vuoto per il predefinito.",
+            "Imposta la velocitÃ  (0.25â4.0). Lascia vuoto per il predefinito.",
         },
         pitch: {
           title: "Tono",
-          subtitle: "-20–20 (vuoto = predefinito della voce).",
+          subtitle: "-20â20 (vuoto = predefinito della voce).",
           promptTitle: "Tono",
           promptBody:
-            "Imposta il tono (-20–20). Lascia vuoto per il predefinito.",
+            "Imposta il tono (-20â20). Lascia vuoto per il predefinito.",
         },
         voice: {
           title: "Voce",
           subtitle: "Seleziona una voce Google Cloud.",
           searchPlaceholder: "Cerca voci",
-          selectPrompt: "Seleziona…",
+          selectPrompt: "Selezionaâ¦",
           setApiKeyPrompt: "Imposta chiave API",
-          loadingTitle: "Caricamento voci…",
+          loadingTitle: "Caricamento vociâ¦",
         },
         format: {
           title: "Formato",
-          subtitle: "MP3 è più piccolo; WAV non è compresso.",
-          mp3Subtitle: "Output più piccolo, ampia compatibilità.",
-          wavSubtitle: "Output più grande, non compresso.",
+          subtitle: "MP3 Ã¨ piÃ¹ piccolo; WAV non Ã¨ compresso.",
+          mp3Subtitle: "Output piÃ¹ piccolo, ampia compatibilitÃ .",
+          wavSubtitle: "Output piÃ¹ grande, non compresso.",
         },
         alerts: {
           missingApiKey: "Manca la chiave API Google Cloud.",
@@ -9795,9 +9798,9 @@ settingsSession: {
           title: "Modello Gemini",
           subtitle: "Scegli quale modello Gemini usare per la trascrizione.",
           searchPlaceholder: "Cerca modelli",
-          customTitle: "ID modello personalizzato…",
+          customTitle: "ID modello personalizzatoâ¦",
           customSubtitle: "Inserisci manualmente un nome modello.",
-          loadingModelsTitle: "Caricamento modelli…",
+          loadingModelsTitle: "Caricamento modelliâ¦",
           promptTitle: "Modello Gemini",
           promptBody: "Esempio: gemini-2.5-flash",
         },
@@ -9817,7 +9820,7 @@ settingsSession: {
         },
         runtime: {
           title: "Runtime di Kokoro",
-          unsupportedSubtitle: "Kokoro non è supportato su questo dispositivo/runtime.",
+          unsupportedSubtitle: "Kokoro non Ã¨ supportato su questo dispositivo/runtime.",
           unavailableDetail: "Non disponibile",
         },
         manifest: {
@@ -9839,7 +9842,7 @@ settingsSession: {
           subtitleWeb: "Scarica su richiesta. Usa WebAssembly (beta).",
         },
         modelStatus: {
-          downloading: "Download in corso…",
+          downloading: "Download in corsoâ¦",
           downloadingPrefix: "Download",
           ready: "Pronto",
           error: "Errore",
@@ -9857,18 +9860,18 @@ settingsSession: {
         updates: {
           title: "Verifica aggiornamenti modello",
           subtitle:
-            "Controlla manualmente se è disponibile un model pack più recente.",
+            "Controlla manualmente se Ã¨ disponibile un model pack piÃ¹ recente.",
           check: "Verifica",
           upToDate: "Aggiornato",
           updateAvailable: "Aggiornamento disponibile",
         },
         alerts: {
           runtimeUnsupported: {
-            body: "Kokoro non è supportato su questo dispositivo/runtime.",
+            body: "Kokoro non Ã¨ supportato su questo dispositivo/runtime.",
           },
           missingManifest: {
             title: "URL del manifest mancante",
-            body: "Impossibile risolvere l’URL del manifest del model pack. Controlla EXPO_PUBLIC_HAPPIER_MODEL_PACK_MANIFESTS (o le vecchie variabili d’ambiente Kokoro).",
+            body: "Impossibile risolvere lâURL del manifest del model pack. Controlla EXPO_PUBLIC_HAPPIER_MODEL_PACK_MANIFESTS (o le vecchie variabili dâambiente Kokoro).",
           },
           notInstalledTitle: "Non installato",
           notInstalledBody:
@@ -9878,7 +9881,7 @@ settingsSession: {
             "Nessun aggiornamento disponibile per questo model pack.",
           updateAvailableTitle: "Aggiornamento disponibile",
           updateAvailableBody: ({ remoteBuild }: { remoteBuild: string | null }) =>
-            `Scaricare ora l’ultima versione di questo model pack?${remoteBuild ? `\n\nBuild remota: ${remoteBuild}` : ""}`,
+            `Scaricare ora lâultima versione di questo model pack?${remoteBuild ? `\n\nBuild remota: ${remoteBuild}` : ""}`,
           updatedTitle: "Aggiornato",
           updatedBody: "Model pack aggiornato correttamente.",
           updateFailedTitle: "Aggiornamento non riuscito",
@@ -9891,14 +9894,14 @@ settingsSession: {
           searchPlaceholder: "Cerca voci",
           titleWeb: "Voce Kokoro",
           subtitleWeb: "Scegli la voce sul dispositivo usata per le risposte.",
-          loadingVoicesTitle: "Caricamento voci…",
+          loadingVoicesTitle: "Caricamento vociâ¦",
         },
         speed: {
-          title: "Velocità",
-          subtitle: "Regola la velocità di lettura (0,5–2,0).",
+          title: "VelocitÃ ",
+          subtitle: "Regola la velocitÃ  di lettura (0,5â2,0).",
         },
         web: {
-          warmingUp: "Riscaldamento…",
+          warmingUp: "Riscaldamentoâ¦",
           clearCache: {
             confirmTitle: "Svuotare la cache di Kokoro?",
             confirmBody:
@@ -9918,15 +9921,15 @@ settingsSession: {
       modelPackDownload: {
         progress: ({ loaded, total }: { loaded: string; total: string }) => `${loaded} di ${total}`,
         progressWithFiles: ({ loaded, total, filesDone, filesTotal }: { loaded: string; total: string; filesDone: number; filesTotal: number }) =>
-          `${loaded} di ${total} · ${filesDone} di ${filesTotal} file`,
+          `${loaded} di ${total} Â· ${filesDone} di ${filesTotal} file`,
         progressAccessibilityLabel: "Avanzamento del download",
         verifyingDetail: "Verifica in corso",
         verifyingProgress: ({ verified, total, filesDone, filesTotal }: { verified: string; total: string; filesDone: number; filesTotal: number }) =>
-          `Verificati ${verified} di ${total} · ${filesDone} di ${filesTotal} file`,
+          `Verificati ${verified} di ${total} Â· ${filesDone} di ${filesTotal} file`,
         verifyingAccessibilityLabel: "Avanzamento della verifica",
         failedDetail: "Non riuscito",
         failedSubtitle: "Impossibile preparare il modello. Tocca per riprovare.",
-        failedResumableSubtitle: ({ size }: { size: string }) => `Il download non è stato completato. ${size} sono stati conservati: tocca per riprendere.`,
+        failedResumableSubtitle: ({ size }: { size: string }) => `Il download non Ã¨ stato completato. ${size} sono stati conservati: tocca per riprendere.`,
         incompleteDetail: "Incompleto",
         incompleteSubtitle: ({ size }: { size: string }) => `${size} scaricati finora. Tocca per continuare.`,
         discardSubtitle: "Elimina il download incompleto per liberare spazio.",
@@ -9950,12 +9953,12 @@ settingsSession: {
           subtitle: "Libera spazio rimuovendo i file del modello scaricati.",
           confirmTitle: "Rimuovere i file del modello?",
           confirmBody:
-            "Questo rimuoverà dal dispositivo il pacchetto STT scaricato.",
+            "Questo rimuoverÃ  dal dispositivo il pacchetto STT scaricato.",
         },
         status: {
           installed: "Installato",
           installedWithBuild: ({ build }: { build: string }) =>
-            `Installato • ${build}`,
+            `Installato â¢ ${build}`,
           notInstalled: "Non installato",
         },
         alerts: {
@@ -9968,7 +9971,7 @@ settingsSession: {
           upToDateBody:
             "Nessun aggiornamento disponibile per questo pacchetto modello.",
           updateAvailableBody: ({ remoteBuild }: { remoteBuild: string | null }) =>
-            `Scaricare ora l’ultima versione di questo pacchetto modello?${remoteBuild ? `\n\nBuild remota: ${remoteBuild}` : ""}`,
+            `Scaricare ora lâultima versione di questo pacchetto modello?${remoteBuild ? `\n\nBuild remota: ${remoteBuild}` : ""}`,
           updatedTitle: "Aggiornato",
           updatedBody: "Pacchetto modello aggiornato con successo.",
           updateFailedTitle: "Aggiornamento non riuscito",
@@ -9976,13 +9979,13 @@ settingsSession: {
             `Impossibile aggiornare questo pacchetto modello.\n\n${message}`,
         },
       },
-      conversationMode: "Modalità conversazione",
+      conversationMode: "ModalitÃ  conversazione",
       conversationModeSubtitle:
         "Diretto alla sessione, o mediatore con commit esplicito",
       conversation: {
         mode: {
           voiceAgentSubtitle:
-            "Usa l’agente vocale (commit esplicito, controllo strumenti).",
+            "Usa lâagente vocale (commit esplicito, controllo strumenti).",
           directTitle: "Sessione diretta",
           directSubtitle: "Parla direttamente nella sessione attiva.",
         },
@@ -9998,7 +10001,7 @@ settingsSession: {
         searchBackendsPlaceholder: "Cerca backend",
         searchModelsPlaceholder: "Cerca modelli",
         machineAutoSubtitle:
-          "Seleziona automaticamente una macchina in base all’uso recente.",
+          "Seleziona automaticamente una macchina in base allâuso recente.",
         rootSessionPolicy: {
           title: "Politica sessione radice",
           fallbackSubtitle: "Scegli una politica.",
@@ -10015,16 +10018,16 @@ settingsSession: {
           title: "Persistenza trascrizione",
           ephemeralTitle: "Effimera",
           ephemeralSubtitle:
-            "Non salvare lo stato dell’agente vocale tra le sessioni.",
+            "Non salvare lo stato dellâagente vocale tra le sessioni.",
           persistentTitle: "Persistente",
           persistentSubtitle:
-            "Salva lo stato dell’agente vocale tra le sessioni (riprendibile).",
+            "Salva lo stato dellâagente vocale tra le sessioni (riprendibile).",
         },
         resetVoiceAgent: {
           title: "Reimposta stato agente vocale",
-          subtitle: "Cancella lo stato persistente dell’agente vocale.",
+          subtitle: "Cancella lo stato persistente dellâagente vocale.",
           confirmBody:
-            "Questo cancellerà lo stato salvato dell’agente vocale. Non puoi annullare.",
+            "Questo cancellerÃ  lo stato salvato dellâagente vocale. Non puoi annullare.",
         },
         agentSettings: {
           title: "Agente vocale",
@@ -10037,21 +10040,21 @@ settingsSession: {
         },
         agentMachine: {
           title: "Macchina agente",
-          fallbackSubtitle: "Scegli dove eseguire l’agente vocale.",
+          fallbackSubtitle: "Scegli dove eseguire lâagente vocale.",
           stayInVoiceHomeTitle: "Resta in voice home",
           stayInVoiceHomeEnabledSubtitle:
-            "Mantieni l’agente sulla macchina voice home.",
+            "Mantieni lâagente sulla macchina voice home.",
           stayInVoiceHomeDisabledSubtitle:
-            "Consenti all’agente di seguire la macchina della sessione.",
+            "Consenti allâagente di seguire la macchina della sessione.",
           allowTeleportTitle: "Consenti teletrasporto",
           teleportEnabledSubtitle:
-            "Consenti di spostare l’agente su un’altra macchina quando serve.",
+            "Consenti di spostare lâagente su unâaltra macchina quando serve.",
           teleportDisabledSubtitle: "Teletrasporto disabilitato.",
         },
         machineRecovery: {
           switchTitle: "Macchina vocale non disponibile",
           switchBody: ({ currentMachine, nextMachine }: { currentMachine: string; nextMachine: string }) =>
-            `La macchina vocale corrente (${currentMachine}) non è disponibile.\n\nSpostare la voce su ${nextMachine}?`,
+            `La macchina vocale corrente (${currentMachine}) non Ã¨ disponibile.\n\nSpostare la voce su ${nextMachine}?`,
           switchAction: "Cambia macchina",
           replayTitle: "Portare la conversazione?",
           replayBody: ({ nextMachine }: { nextMachine: string }) =>
@@ -10069,32 +10072,32 @@ settingsSession: {
         },
         permissionPolicy: {
           readOnlySubtitle:
-            "Può vedere il contesto, ma non può eseguire strumenti.",
+            "PuÃ² vedere il contesto, ma non puÃ² eseguire strumenti.",
           noToolsSubtitle:
             "Dovrebbe evitare richieste di strumenti e non eseguirli mai.",
         },
         chatModelSource: {
           sessionSubtitle:
-            "Usa la configurazione del modello di sessione per la chat dell’agente.",
+            "Usa la configurazione del modello di sessione per la chat dellâagente.",
           customSubtitle:
-            "Sovrascrivi l’id modello chat dell’agente vocale.",
+            "Sovrascrivi lâid modello chat dellâagente vocale.",
         },
         chatModelId: {
           title: "Id modello chat agente vocale",
           subtitle:
-            "Usato quando l’origine del modello chat è impostata su Modello personalizzato.",
+            "Usato quando lâorigine del modello chat Ã¨ impostata su Modello personalizzato.",
         },
         commitModelSource: {
-          chatSubtitle: "Usa il modello chat dell’agente per i commit.",
+          chatSubtitle: "Usa il modello chat dellâagente per i commit.",
           sessionSubtitle:
             "Usa la configurazione del modello di sessione per i commit.",
           customSubtitle:
-            "Sovrascrivi l’id modello commit dell’agente vocale.",
+            "Sovrascrivi lâid modello commit dellâagente vocale.",
         },
         commitModelId: {
           title: "Id modello commit agente vocale",
           subtitle:
-            "Usato quando l’origine del modello commit è impostata su Modello personalizzato.",
+            "Usato quando lâorigine del modello commit Ã¨ impostata su Modello personalizzato.",
         },
         commitIsolation: {
           title: "Isolamento commit",
@@ -10111,7 +10114,7 @@ settingsSession: {
           disabledVoiceAgent: "Richiede Happier Voice Agent.",
           disabledDaemonBackend: "Richiede backend Daemon.",
           disabledAgentNoProviderResume:
-            "L’agente selezionato non supporta la ripresa del provider.",
+            "Lâagente selezionato non supporta la ripresa del provider.",
         },
         providerResumeFallback: {
           title: "Fallback a replay",
@@ -10119,10 +10122,10 @@ settingsSession: {
             "Se la ripresa del provider fallisce, passa al replay.",
         },
         replayRecentMessagesPromptBody:
-          "Quanti messaggi recenti includere (1–100).",
+          "Quanti messaggi recenti includere (1â100).",
         prewarm: {
           title: "Pre-riscalda alla connessione",
-          subtitle: "Avvia subito l’agente vocale quando ti connetti.",
+          subtitle: "Avvia subito lâagente vocale quando ti connetti.",
         },
         welcome: {
           title: "Messaggio di benvenuto",
@@ -10130,33 +10133,33 @@ settingsSession: {
           offSubtitle: "Non inviare un messaggio di benvenuto.",
           immediateTitle: "Immediato",
           immediateSubtitle:
-            "Invia un messaggio di benvenuto appena l’agente parte.",
+            "Invia un messaggio di benvenuto appena lâagente parte.",
           onFirstTurnTitle: "Al primo turno",
           onFirstTurnSubtitle:
             "Invia il benvenuto quando parli la prima volta.",
         },
         verbosity: {
-          shortSubtitle: "Mantieni le risposte dell’agente brevi.",
+          shortSubtitle: "Mantieni le risposte dellâagente brevi.",
           balancedSubtitle:
-            "Consenti un po’ più di dettaglio quando serve.",
+            "Consenti un poâ piÃ¹ di dettaglio quando serve.",
         },
         streaming: {
           title: "Trasmissione",
           enableTitle: "Abilita streaming",
           enableSubtitle:
-            "Trasmetti il testo parziale dell’agente mentre viene generato (usato per l’audio in streaming).",
+            "Trasmetti il testo parziale dellâagente mentre viene generato (usato per lâaudio in streaming).",
           enableTtsTitle: "Abilita streaming TTS",
           enableTtsSubtitle:
-            "Riproduci la risposta mentre è in streaming (richiede lo streaming).",
+            "Riproduci la risposta mentre Ã¨ in streaming (richiede lo streaming).",
           ttsChunkCharsTitle: "Caratteri chunk TTS",
           ttsChunkCharsPromptBody:
-            "Quanti caratteri bufferizzare prima di richiedere il chunk TTS successivo (32–2000).",
+            "Quanti caratteri bufferizzare prima di richiedere il chunk TTS successivo (32â2000).",
         },
         network: {
           title: "Rete",
           timeoutTitle: "Timeout rete (ms)",
           timeoutPromptBody:
-            "Timeout per le richieste ai tuoi endpoint (1000–60000).",
+            "Timeout per le richieste ai tuoi endpoint (1000â60000).",
         },
       },
       mediatorBackend: "Backend mediatore",
@@ -10174,16 +10177,16 @@ settingsSession: {
         "Quale backend agente usare per il mediatore (quando non si usa la sessione)",
       mediatorPermissionPolicy: "Permessi del mediatore",
       mediatorPermissionPolicySubtitle:
-        "Limita l’uso degli strumenti durante la mediazione",
+        "Limita lâuso degli strumenti durante la mediazione",
       mediatorPermissionReadOnly: "Sola lettura",
       mediatorPermissionNoTools: "Nessun tool",
-      mediatorVerbosity: "Verbosità mediatore",
+      mediatorVerbosity: "VerbositÃ  mediatore",
       mediatorVerbositySubtitle: "Quanto dettagliato deve essere il mediatore",
       mediatorVerbosityShort: "Breve",
       mediatorVerbosityBalanced: "Bilanciato",
-      mediatorIdleTtl: "TTL inattività mediatore",
-      mediatorIdleTtlSubtitle: "Arresto automatico dopo inattività (60–3600s)",
-      mediatorIdleTtlTitle: "TTL inattività mediatore (secondi)",
+      mediatorIdleTtl: "TTL inattivitÃ  mediatore",
+      mediatorIdleTtlSubtitle: "Arresto automatico dopo inattivitÃ  (60â3600s)",
+      mediatorIdleTtlTitle: "TTL inattivitÃ  mediatore (secondi)",
       mediatorIdleTtlDescription: "Inserisci un numero tra 60 e 3600.",
       mediatorIdleTtlInvalid: "Inserisci un numero tra 60 e 3600.",
       mediatorChatModelSource: "Origine modello (chat)",
@@ -10200,7 +10203,7 @@ settingsSession: {
       chatBaseUrl: "URL base Chat",
       chatBaseUrlTitle: "URL base Chat",
       chatBaseUrlDescription:
-        "URL base per l’endpoint chat completion compatibile con OpenAI (di solito termina con /v1).",
+        "URL base per lâendpoint chat completion compatibile con OpenAI (di solito termina con /v1).",
       chatApiKey: "Chiave API Chat",
       chatApiKeyTitle: "Chiave API Chat",
       chatApiKeyDescription:
@@ -10210,7 +10213,7 @@ settingsSession: {
       chatModelTitle: "Modello chat",
       chatModelDescription:
         "Nome modello da inviare al server chat (campo compatibile con OpenAI).",
-      modelCustomTitle: "Personalizzato…",
+      modelCustomTitle: "Personalizzatoâ¦",
       modelCustomSubtitle: "Inserisci un ID modello",
       commitModel: "Modello commit",
       commitModelSubtitle:
@@ -10219,7 +10222,7 @@ settingsSession: {
       commitModelDescription:
         "Nome modello da usare per generare il messaggio finale.",
       chatTemperature: "Temperatura chat",
-      chatTemperatureSubtitle: "Controlla la casualità (0–2)",
+      chatTemperatureSubtitle: "Controlla la casualitÃ  (0â2)",
       chatTemperatureTitle: "Temperatura chat",
       chatTemperatureDescription: "Inserisci un numero tra 0 e 2.",
       chatTemperatureInvalid: "Inserisci un numero tra 0 e 2.",
@@ -10234,7 +10237,7 @@ settingsSession: {
       sttBaseUrl: "URL base STT",
       sttBaseUrlTitle: "URL base STT",
       sttBaseUrlDescription:
-        "URL base per l’endpoint di trascrizione compatibile con OpenAI (di solito termina con /v1).",
+        "URL base per lâendpoint di trascrizione compatibile con OpenAI (di solito termina con /v1).",
       sttApiKey: "Chiave API STT",
       sttApiKeyTitle: "Chiave API STT",
       sttApiKeyDescription:
@@ -10250,12 +10253,12 @@ settingsSession: {
       sttProvider: "Provider STT",
       neuralStt: {
         title: "STT sul dispositivo",
-        webFallbackSubtitle: "Funziona solo nell’app mobile. Nel browser, la voce usa il riconoscimento vocale del browser.",
+        webFallbackSubtitle: "Funziona solo nellâapp mobile. Nel browser, la voce usa il riconoscimento vocale del browser.",
       },
       ttsBaseUrl: "URL base TTS",
       ttsBaseUrlTitle: "URL base TTS",
       ttsBaseUrlDescription:
-        "URL base per l’endpoint speech compatibile con OpenAI (di solito termina con /v1).",
+        "URL base per lâendpoint speech compatibile con OpenAI (di solito termina con /v1).",
       ttsApiKey: "Chiave API TTS",
       ttsApiKeyTitle: "Chiave API TTS",
       ttsApiKeyDescription:
@@ -10273,13 +10276,13 @@ settingsSession: {
       ttsFormat: "Formato TTS",
       ttsFormatSubtitle: "Formato audio restituito dal TTS",
       ttsFormatOptions: {
-        mp3Subtitle: "Output più piccolo, ampiamente compatibile.",
-        wavSubtitle: "Output più grande, non compresso.",
+        mp3Subtitle: "Output piÃ¹ piccolo, ampiamente compatibile.",
+        wavSubtitle: "Output piÃ¹ grande, non compresso.",
       },
       testTts: "Prova TTS",
       testTtsSubtitle:
         "Riproduci un breve esempio usando il TTS locale configurato (TTS del dispositivo o endpoint)",
-      testTtsSample: "Ciao da Happier. Questo è un test del tuo TTS locale.",
+      testTtsSample: "Ciao da Happier. Questo Ã¨ un test del tuo TTS locale.",
       testTtsMissingBaseUrl: "Imposta prima un URL base TTS.",
       testTtsFailed:
         "Test TTS non riuscito. Controlla URL base, chiave API, modello e voce.",
@@ -10292,9 +10295,9 @@ settingsSession: {
 
       autoSpeak: "Auto-leggi le risposte",
       autoSpeakSubtitle:
-        "Leggi la prossima risposta dell’assistente dopo aver inviato il messaggio vocale",
+        "Leggi la prossima risposta dellâassistente dopo aver inviato il messaggio vocale",
       bargeIn: "Interruzione",
-      speaking: "Parlando…",
+      speaking: "Parlandoâ¦",
     },
     privacy: {
       title: "Riservatezza",
@@ -10305,7 +10308,7 @@ settingsSession: {
       shareRecentMessagesSubtitle:
         "Includi i messaggi recenti nel contesto vocale",
       recentMessagesCount: "Numero di messaggi recenti",
-      recentMessagesCountSubtitle: "Quanti messaggi recenti includere (0–50)",
+      recentMessagesCountSubtitle: "Quanti messaggi recenti includere (0â50)",
       recentMessagesCountTitle: "Numero di messaggi recenti",
       recentMessagesCountDescription: "Inserisci un numero tra 0 e 50.",
       recentMessagesCountInvalid: "Inserisci un numero tra 0 e 50.",
@@ -10335,7 +10338,7 @@ settingsSession: {
         `${count} ${plural({ count, singular: "lingua", plural: "lingue" })} disponibili`,
       autoDetect: "Rilevamento automatico",
       autoDetectSubtitle: "Lascia decidere al riconoscitore (consigliato).",
-      customTitle: "Personalizzato…",
+      customTitle: "Personalizzatoâ¦",
       customSubtitle: "Inserisci un tag lingua BCP-47.",
       options: {
         english: "Inglese",
@@ -10367,7 +10370,7 @@ settingsSession: {
     server: "Server (connessione)",
     backup: "Copia di backup",
     backupDescription:
-      "La tua chiave segreta è l'unico modo per recuperare l'account. Salvala in un posto sicuro come un gestore di password.",
+      "La tua chiave segreta Ã¨ l'unico modo per recuperare l'account. Salvala in un posto sicuro come un gestore di password.",
     secretKey: "Chiave segreta",
     tapToReveal: "Tocca per mostrare",
     tapToHide: "Tocca per nascondere",
@@ -10389,7 +10392,7 @@ settingsSession: {
     logoutSubtitle: "Disconnetti e cancella i dati locali",
     logoutConfirm:
       "Sei sicuro di voler uscire? Assicurati di aver fatto il backup della tua chiave segreta!",
-    encryptionUpdateFailed: "Impossibile aggiornare l’impostazione di crittografia",
+    encryptionUpdateFailed: "Impossibile aggiornare lâimpostazione di crittografia",
     requireE2ee: "Richiedi la crittografia end-to-end",
     requireE2eeDescription: "Rifiuta impostazioni account e sessioni in chiaro su questo dispositivo e nei daemon sincronizzati.",
     requireE2eeNeedsEncryptionTitle: "Abilita prima la crittografia",
@@ -10397,7 +10400,7 @@ settingsSession: {
     secretKeyMissing: "Chiave segreta non disponibile. Ripristina prima il tuo account.",
     restoreRequiredTitle: "Ripristino richiesto",
     restoreRequiredBody:
-      "Questo account ha una cronologia cifrata. Per riattivare la crittografia su questo dispositivo, ripristina la tua chiave segreta. Se hai perso la chiave, puoi reimpostare l’account per ricominciare da zero (la cronologia cifrata precedente non può essere recuperata).",
+      "Questo account ha una cronologia cifrata. Per riattivare la crittografia su questo dispositivo, ripristina la tua chiave segreta. Se hai perso la chiave, puoi reimpostare lâaccount per ricominciare da zero (la cronologia cifrata precedente non puÃ² essere recuperata).",
   },
 
   settingsLanguage: {
@@ -10432,7 +10435,7 @@ settingsSession: {
     offline: "Offline",
     pill: {
       updates: ({ count }: { count: number }) => plural({ count, singular: "aggiornamento", plural: "aggiornamenti" }),
-      running: "Aggiornamento…",
+      running: "Aggiornamentoâ¦",
       ready: "Riavvia per aggiornare",
       failed: "Aggiornamento non completato",
       required: "Aggiornamento necessario",
@@ -10442,7 +10445,7 @@ settingsSession: {
       pillAvailable: ({ count }: { count: number }) => plural({ count, singular: `Aggiornamenti, ${count} disponibile`, plural: `Aggiornamenti, ${count} disponibili` }),
       pillRunning: "Aggiornamenti, aggiornamento in corso",
       pillReady: "Aggiornamenti, riavvia per completare",
-      pillFailed: "Aggiornamenti, un aggiornamento non è stato completato",
+      pillFailed: "Aggiornamenti, un aggiornamento non Ã¨ stato completato",
       pillRequired: "Aggiornamenti, aggiornamento necessario",
       pillCompleted: "Aggiornamenti, completato",
       rowOn: ({ title, where }: { title: string; where: string }) => `${title} su ${where}`,
@@ -10450,100 +10453,100 @@ settingsSession: {
       progress: ({ percent }: { percent: number }) => `${percent} percento`,
     },
     summary: {
-      checking: "Ricerca aggiornamenti…",
+      checking: "Ricerca aggiornamentiâ¦",
       available: ({ count }: { count: number }) => plural({ count, singular: "1 aggiornamento disponibile", plural: `${count} aggiornamenti disponibili` }),
-      updatingBatch: ({ done, total }: { done: number; total: number }) => `Aggiornamento ${Math.min(done + 1, total)} di ${total}…`,
-      updating: "Aggiornamento…",
+      updatingBatch: ({ done, total }: { done: number; total: number }) => `Aggiornamento ${Math.min(done + 1, total)} di ${total}â¦`,
+      updating: "Aggiornamentoâ¦",
       keepWorking: "Puoi continuare a lavorare.",
-      ready: "Riavvia per completare l’aggiornamento di Happier",
-      failedCount: ({ count }: { count: number }) => plural({ count, singular: "1 aggiornamento non è stato completato", plural: `${count} aggiornamenti non sono stati completati` }),
+      ready: "Riavvia per completare lâaggiornamento di Happier",
+      failedCount: ({ count }: { count: number }) => plural({ count, singular: "1 aggiornamento non Ã¨ stato completato", plural: `${count} aggiornamenti non sono stati completati` }),
       notCheckedYet: "Non ancora controllato",
-      required: "È necessario un aggiornamento",
-      upToDate: "È tutto aggiornato",
-      unknown: "Non è stato possibile controllare alcune versioni",
+      required: "Ã necessario un aggiornamento",
+      upToDate: "Ã tutto aggiornato",
+      unknown: "Non Ã¨ stato possibile controllare alcune versioni",
       unchecked: "Nessun aggiornamento noto",
       uncheckedMeta: "Alcuni strumenti non sono ancora stati controllati.",
       offline: "Alcune macchine sono offline",
       checkedAt: ({ time }: { time: string }) => `Ultimo controllo: ${time}`,
       upToDateDescription: "Happier, la sua riga di comando e i tuoi agenti sono aggiornati.",
       unknownDescription: "Alcune informazioni sugli aggiornamenti non sono disponibili o sono in cache. Consulta le righe interessate.",
-      offlineDescription: "Tutto ciò che è raggiungibile è aggiornato. Le macchine offline verranno controllate quando torneranno disponibili.",
+      offlineDescription: "Tutto ciÃ² che Ã¨ raggiungibile Ã¨ aggiornato. Le macchine offline verranno controllate quando torneranno disponibili.",
     },
     settingsSubtitle: {
       upToDate: "Aggiornato",
       available: ({ count }: { count: number }) => plural({ count, singular: "1 aggiornamento disponibile", plural: `${count} aggiornamenti disponibili` }),
-      running: "Aggiornamento…",
-      ready: "Riavvia per completare l’aggiornamento",
-      required: "È necessario un aggiornamento",
-      failed: "Un aggiornamento non è stato completato",
-      unknown: "Non è stato possibile controllare tutti gli aggiornamenti",
+      running: "Aggiornamentoâ¦",
+      ready: "Riavvia per completare lâaggiornamento",
+      required: "Ã necessario un aggiornamento",
+      failed: "Un aggiornamento non Ã¨ stato completato",
+      unknown: "Non Ã¨ stato possibile controllare tutti gli aggiornamenti",
       unchecked: "Alcuni strumenti non sono stati controllati",
       offline: "Alcune macchine sono offline",
-      checking: "Ricerca aggiornamenti…",
+      checking: "Ricerca aggiornamentiâ¦",
     },
     action: {
       update: "Aggiorna",
       updateAll: "Aggiorna tutto",
       restart: "Riavvia per aggiornare",
       reload: "Ricarica",
-      storeIos: "Aggiorna nell’App Store",
+      storeIos: "Aggiorna nellâApp Store",
       storeAndroid: "Aggiorna su Google Play",
       checkNow: "Cerca aggiornamenti",
       stopAfterThis: "Interrompi dopo questo",
       skipVersion: "Salta questa versione",
       openUpdates: "Apri Aggiornamenti",
-      whatsNew: "Novità",
+      whatsNew: "NovitÃ ",
       viewLog: "Visualizza log",
     },
     row: {
-      versionChange: ({ from, to }: { from: string; to: string }) => `${from} → ${to}`,
-      upToDateVersion: ({ version }: { version: string }) => `Aggiornato · ${version}`,
+      versionChange: ({ from, to }: { from: string; to: string }) => `${from} â ${to}`,
+      upToDateVersion: ({ version }: { version: string }) => `Aggiornato Â· ${version}`,
       available: ({ version }: { version: string }) => `${version} disponibile`,
       downloading: ({ version }: { version: string }) => `Download di ${version}`,
-      downloadingUpdate: "Download dell’aggiornamento",
-      updatingTo: ({ version }: { version: string }) => `Aggiornamento a ${version}…`,
-      updating: "Aggiornamento…",
-      restarting: "Riavvio…",
-      restartingService: "Riavvio del servizio in background…",
-      readyVersion: ({ version }: { version: string }) => `${version} è pronta`,
+      downloadingUpdate: "Download dellâaggiornamento",
+      updatingTo: ({ version }: { version: string }) => `Aggiornamento a ${version}â¦`,
+      updating: "Aggiornamentoâ¦",
+      restarting: "Riavvioâ¦",
+      restartingService: "Riavvio del servizio in backgroundâ¦",
+      readyVersion: ({ version }: { version: string }) => `${version} Ã¨ pronta`,
       ready: "Aggiornamento pronto",
-      webNewBuild: "È pronta una versione più recente di Happier",
-      requiredApp: "Questa versione non è più supportata. Aggiorna per continuare a usare Happier.",
-      appCheckFailed: "Non è stato possibile cercare una versione più recente.",
-      appDownloadFailed: "Il download non è stato completato.",
-      appInstallFailed: "Non è stato possibile installare l’aggiornamento.",
+      webNewBuild: "Ã pronta una versione piÃ¹ recente di Happier",
+      requiredApp: "Questa versione non Ã¨ piÃ¹ supportata. Aggiorna per continuare a usare Happier.",
+      appCheckFailed: "Non Ã¨ stato possibile cercare una versione piÃ¹ recente.",
+      appDownloadFailed: "Il download non Ã¨ stato completato.",
+      appInstallFailed: "Non Ã¨ stato possibile installare lâaggiornamento.",
       cachedRelease: "Informazioni sulla versione in cache; non aggiornate qui",
       cachedReleaseChannel: ({ channel }: { channel: string }) => `Informazioni sulla versione ${channel} in cache; non aggiornate qui`,
       manualUpdateInterruptsSessions: "Aggiorna su questa macchina. I servizi potrebbero arrestarsi e le sessioni attive potrebbero terminare.",
-      latestUnknown: "Non è stato possibile cercare una versione più recente",
-      rolledBack: ({ kept, target }: { kept: string; target: string }) => `${target} non si è avviata su questa macchina, quindi resta alla ${kept}.`,
+      latestUnknown: "Non Ã¨ stato possibile cercare una versione piÃ¹ recente",
+      rolledBack: ({ kept, target }: { kept: string; target: string }) => `${target} non si Ã¨ avviata su questa macchina, quindi resta alla ${kept}.`,
       installedByYou: "Installato da te",
-      updateItYourWay: "Aggiornalo nello stesso modo in cui l’hai installato.",
+      updateItYourWay: "Aggiornalo nello stesso modo in cui lâhai installato.",
       offline: "Impossibile aggiornare offline",
       skipped: ({ version }: { version: string }) => `${version} saltata`,
-      checking: "Controllo…",
-      failedGeneric: "L’aggiornamento non è stato completato. Riprova.",
-      remoteUnsupported: "Questa macchina non può aggiornare la riga di comando da remoto. Aggiornala direttamente sulla macchina.",
-      archiveExpandedByteLimit: "Il runtime scaricato supera il limite di dimensione per l’estrazione. Aggiorna Happier prima di riprovare.",
-      updateNotVerified: "L’aggiornamento è stato eseguito, ma la versione non è cambiata.",
-      rolledBackLocal: "L’aggiornamento non è partito, quindi questo computer è tornato alla versione precedente.",
-      smokeFailed: "La nuova versione non ha funzionato su questo computer, quindi non è cambiato nulla.",
+      checking: "Controlloâ¦",
+      failedGeneric: "Lâaggiornamento non Ã¨ stato completato. Riprova.",
+      remoteUnsupported: "Questa macchina non puÃ² aggiornare la riga di comando da remoto. Aggiornala direttamente sulla macchina.",
+      archiveExpandedByteLimit: "Il runtime scaricato supera il limite di dimensione per lâestrazione. Aggiorna Happier prima di riprovare.",
+      updateNotVerified: "Lâaggiornamento Ã¨ stato eseguito, ma la versione non Ã¨ cambiata.",
+      rolledBackLocal: "Lâaggiornamento non Ã¨ partito, quindi questo computer Ã¨ tornato alla versione precedente.",
+      smokeFailed: "La nuova versione non ha funzionato su questo computer, quindi non Ã¨ cambiato nulla.",
       waitingReconnect: "Installato, in attesa che questa macchina si riconnetta",
-      couldNotStart: ({ message }: { message: string }) => `Non è stato possibile avviare l’aggiornamento: ${message}`,
+      couldNotStart: ({ message }: { message: string }) => `Non Ã¨ stato possibile avviare lâaggiornamento: ${message}`,
       restartsService: 'Riavvia il servizio in background; le sessioni si riconnettono.',
-      alreadyCurrent: 'Già aggiornato',
-      anotherUpdateRunning: 'Su questa macchina è in corso un altro aggiornamento. Riprova quando sarà terminato.',
-      outcomeUnknown: 'Non è stato possibile confermare l’avvio dell’aggiornamento. Riprova per verificare.',
+      alreadyCurrent: 'GiÃ  aggiornato',
+      anotherUpdateRunning: 'Su questa macchina Ã¨ in corso un altro aggiornamento. Riprova quando sarÃ  terminato.',
+      outcomeUnknown: 'Non Ã¨ stato possibile confermare lâavvio dellâaggiornamento. Riprova per verificare.',
       othersUpToDate: ({ count }: { count: number }) => plural({ count, singular: "Altro 1 aggiornato", plural: `Altri ${count} aggiornati` }),
       waitingOffline: ({ count }: { count: number }) => plural({ count, singular: "1 aggiornamento in attesa che torni online", plural: `${count} aggiornamenti in attesa che torni online` }),
     },
     footer: "Gli aggiornamenti si installano su ogni macchina. Dopo un aggiornamento della riga di comando, Happier riavvia il servizio in background di quella macchina.",
     tray: {
-      available: ({ count }: { count: number }) => `Aggiornamenti disponibili (${count})…`,
-      running: "Aggiornamento…",
+      available: ({ count }: { count: number }) => `Aggiornamenti disponibili (${count})â¦`,
+      running: "Aggiornamentoâ¦",
       ready: "Riavvia per aggiornare Happier",
-      required: "Aggiornamento necessario…",
-      failed: "Un aggiornamento non è stato completato…",
+      required: "Aggiornamento necessarioâ¦",
+      failed: "Un aggiornamento non Ã¨ stato completatoâ¦",
     },
   },
 
@@ -10561,7 +10564,7 @@ settingsSession: {
       letsGo: "Andiamo!",
       slideAnnouncement: ({ title, current, total }: { title: string; current: number; total: number }) => `${title} - ${current} / ${total}`,
     },
-    defaultTitle: "Novità",
+    defaultTitle: "NovitÃ ",
     onboardingShowcase: {
                 "title": "Benvenuto in Happier",
                 "subtitle": "I tuoi agenti IA, ovunque lavori.",
@@ -10571,8 +10574,8 @@ settingsSession: {
                         "everywhereTitle": "I tuoi agenti IA, ovunque lavori",
                         "everywhereBody": "Claude Code, Codex, OpenCode, Pi e molto altro: su telefono, tablet, browser o desktop.",
                         "cockpitTitle": "Il tuo cockpit mobile",
-                        "cockpitBody": "Chat, file, Git, editor, terminale. Tutto ciò che ti serve per costruire e pubblicare il tuo prossimo progetto, a portata di mano.",
-                        "existingTitle": "Sessioni esistenti, già disponibili",
+                        "cockpitBody": "Chat, file, Git, editor, terminale. Tutto ciÃ² che ti serve per costruire e pubblicare il tuo prossimo progetto, a portata di mano.",
+                        "existingTitle": "Sessioni esistenti, giÃ  disponibili",
                         "existingBody": "Qualsiasi sessione Claude, Codex o OpenCode in esecuzione sulla tua macchina, aprila in Happier in tempo reale.",
                         "voiceTitle": "Un assistente vocale con cui ragionare",
                         "voiceBody": "Chiedi cosa stanno facendo i tuoi agenti, approva richieste di permesso e invia messaggi. A mani libere.",
@@ -10587,15 +10590,15 @@ settingsSession: {
                         "mcpTitle": "Una configurazione MCP. Ogni provider.",
                         "mcpBody": "Definisci i server MCP una sola volta. Funzionano su tutti i backend, inclusi i provider che non supportano MCP nativamente.",
                         "controlTitle": "Accoda, guida, biforca, ripristina",
-                        "controlBody": "Accoda messaggi mentre l’agente è occupato. Guida un turno in corso. Biforca da qualsiasi messaggio. Annulla se serve.",
+                        "controlBody": "Accoda messaggi mentre lâagente Ã¨ occupato. Guida un turno in corso. Biforca da qualsiasi messaggio. Annulla se serve.",
                         "automationsTitle": "Automazioni",
-                        "automationsBody": "Pianifica sessioni ricorrenti per monitorare PR, controllare issue o eseguire qualsiasi attività a intervalli regolari.",
+                        "automationsBody": "Pianifica sessioni ricorrenti per monitorare PR, controllare issue o eseguire qualsiasi attivitÃ  a intervalli regolari.",
                         "accountsTitle": "Account multipli e monitoraggio quote",
-                        "accountsBody": "Collega più account Claude o OpenAI: personale, lavoro, team. Monitora l’uso di ciascuno direttamente nell’app.",
+                        "accountsBody": "Collega piÃ¹ account Claude o OpenAI: personale, lavoro, team. Monitora lâuso di ciascuno direttamente nellâapp.",
                         "promptsTitle": "Prompt, skill e profili",
                         "promptsBody": "Prompt riutilizzabili, bundle di skill e profili backend, sincronizzati su ogni sessione e dispositivo.",
                         "privacyTitle": "Open-source. Crittografato end-to-end. Self-hostable.",
-                        "privacyBody": "Le tue sessioni restano private. Il codice è aperto. Fai self-hosting con un solo comando.",
+                        "privacyBody": "Le tue sessioni restano private. Il codice Ã¨ aperto. Fai self-hosting con un solo comando.",
                         "petsTitle": "Scopri Pets",
                         "petsBody": "Un piccolo compagno per le sessioni lunghe. Utile? Forse. Affascinante? Sicuro."
                     },
@@ -10612,20 +10615,20 @@ settingsSession: {
                         "alt": "Abstract placeholder image for terminal UI syncing."
                     },
                     "cockpit": {
-                        "title": "Tutto ciò che ti serve. A un tap.",
-                        "wideTitle": "Tutto ciò che ti serve.\nA un tap",
-                        "body": "Chat, file, Git, editor, terminale. Interagisci con l’agente, sfoglia e modifica file, rivedi diff, gestisci branch Git, apri PR e apri un terminale live.",
+                        "title": "Tutto ciÃ² che ti serve. A un tap.",
+                        "wideTitle": "Tutto ciÃ² che ti serve.\nA un tap",
+                        "body": "Chat, file, Git, editor, terminale. Interagisci con lâagente, sfoglia e modifica file, rivedi diff, gestisci branch Git, apri PR e apri un terminale live.",
                         "alt": "Abstract placeholder image for the mobile cockpit."
                     },
                     "existingSessions": {
-                        "title": "Sessioni Claude, Codex, OpenCode? Già presenti.",
+                        "title": "Sessioni Claude, Codex, OpenCode? GiÃ  presenti.",
                         "body": "Sfoglia qualsiasi sessione Claude, Codex o OpenCode, in esecuzione o meno.",
                         "alt": "Abstract placeholder image for existing provider sessions."
                     },
                     "voiceAssistant": {
                         "title": "Un collega con cui parlare",
                         "wideTitle": "Assistente vocale: un collega con cui parlare",
-                        "body": "L’assistente vocale monitora tutte le sessioni in esecuzione. Ragiona sui prossimi cambiamenti, approva permessi e molto altro, a mani libere.",
+                        "body": "Lâassistente vocale monitora tutte le sessioni in esecuzione. Ragiona sui prossimi cambiamenti, approva permessi e molto altro, a mani libere.",
                         "alt": "Abstract placeholder image for the voice assistant."
                     },
                     "reviewComments": {
@@ -10639,8 +10642,8 @@ settingsSession: {
                         "alt": "Abstract placeholder image for cross-provider subagents."
                     },
                     "inbox": {
-                        "title": "Non perdere più il filo",
-                        "body": "Hai 10 sessioni aperte e perdi di vista cosa richiede attenzione? La inbox mostra tutta l’attività, da ogni sessione e macchina.",
+                        "title": "Non perdere piÃ¹ il filo",
+                        "body": "Hai 10 sessioni aperte e perdi di vista cosa richiede attenzione? La inbox mostra tutta lâattivitÃ , da ogni sessione e macchina.",
                         "alt": "Abstract placeholder image for the global inbox."
                     },
                     "mcp": {
@@ -10651,17 +10654,17 @@ settingsSession: {
                     },
                     "queue": {
                         "title": "Accoda, guida, biforca, ripristina",
-                        "body": "Accoda messaggi mentre l’agente è occupato. Guida una sessione in corso. Biforca da qualsiasi messaggio. Ripristina se qualcosa va storto.",
+                        "body": "Accoda messaggi mentre lâagente Ã¨ occupato. Guida una sessione in corso. Biforca da qualsiasi messaggio. Ripristina se qualcosa va storto.",
                         "alt": "Abstract placeholder image for session control tools."
                     },
                     "automations": {
                         "title": "Il tuo agente, programmato",
-                        "body": "Pianifica sessioni ricorrenti per monitorare pull request, controllare issue o eseguire qualsiasi attività a intervalli regolari.",
+                        "body": "Pianifica sessioni ricorrenti per monitorare pull request, controllare issue o eseguire qualsiasi attivitÃ  a intervalli regolari.",
                         "alt": "Abstract placeholder image for scheduled agent automations."
                     },
                     "accounts": {
                         "title": "Account multipli e monitoraggio quote",
-                        "body": "Collega più account OpenAI o Claude. Monitora uso e quote direttamente nell’app.",
+                        "body": "Collega piÃ¹ account OpenAI o Claude. Monitora uso e quote direttamente nellâapp.",
                         "alt": "Abstract placeholder image for connected accounts and quotas."
                     },
                     "privacy": {
@@ -10688,10 +10691,10 @@ settingsSession: {
     processingConnection: "Elaborazione connessione...",
     invalidConnectionLink: "Link di connessione non valido",
     invalidConnectionLinkDescription:
-      "Il link di connessione è mancante o non valido. Controlla l'URL e riprova.",
+      "Il link di connessione Ã¨ mancante o non valido. Controlla l'URL e riprova.",
     connectTerminal: "Connetti terminale",
     terminalRequestDescription:
-      "Un terminale richiede di connettersi al tuo account Happier Coder. Questo consentirà al terminale di inviare e ricevere messaggi in modo sicuro.",
+      "Un terminale richiede di connettersi al tuo account Happier Coder. Questo consentirÃ  al terminale di inviare e ricevere messaggi in modo sicuro.",
     connectionDetails: "Dettagli connessione",
     publicKey: "Chiave pubblica",
     encryption: "Cifratura",
@@ -10701,14 +10704,14 @@ settingsSession: {
     reject: "Rifiuta",
     security: "Sicurezza",
     securityFooter:
-      "Questo link di connessione è stato elaborato in modo sicuro nel tuo browser e non è mai stato inviato a nessun server. I tuoi dati privati rimarranno sicuri e solo tu potrai decifrare i messaggi.",
+      "Questo link di connessione Ã¨ stato elaborato in modo sicuro nel tuo browser e non Ã¨ mai stato inviato a nessun server. I tuoi dati privati rimarranno sicuri e solo tu potrai decifrare i messaggi.",
     securityFooterDevice:
-      "Questa connessione è stata elaborata in modo sicuro sul tuo dispositivo e non è mai stata inviata a nessun server. I tuoi dati privati rimarranno sicuri e solo tu potrai decifrare i messaggi.",
+      "Questa connessione Ã¨ stata elaborata in modo sicuro sul tuo dispositivo e non Ã¨ mai stata inviata a nessun server. I tuoi dati privati rimarranno sicuri e solo tu potrai decifrare i messaggi.",
     clientSideProcessing: "Elaborazione lato client",
     linkProcessedLocally: "Link elaborato localmente nel browser",
     linkProcessedOnDevice: "Link elaborato localmente sul dispositivo",
     switchServerToConnectTerminal: ({ serverUrl }: { serverUrl: string }) =>
-      `Questa connessione è per ${serverUrl}. Vuoi cambiare server e continuare?`,
+      `Questa connessione Ã¨ per ${serverUrl}. Vuoi cambiare server e continuare?`,
   },
 
   terminalEmbedded: {
@@ -10731,13 +10734,13 @@ settingsSession: {
     errors: {
       missingMachineTarget: "Questa sessione non ha una macchina di destinazione.",
       rpcTargetUnavailable: "RPC della macchina non disponibile per questa macchina.",
-      machineUnreachable: "La macchina non è raggiungibile.",
-      disabled: "Il supporto terminale è disabilitato nella configurazione del daemon. Abilitalo e riavvia il daemon.",
+      machineUnreachable: "La macchina non Ã¨ raggiungibile.",
+      disabled: "Il supporto terminale Ã¨ disabilitato nella configurazione del daemon. Abilitalo e riavvia il daemon.",
       notFound: "Sessione terminale non trovata. Prova a riavviare.",
       cwdDenied: "Il daemon non ha il permesso di usare questa directory di lavoro.",
       spawnFailed: "Impossibile avviare il processo del terminale.",
       invalidRequest: "Richiesta terminale non valida.",
-      busy: "Il terminale è occupato. Riprova.",
+      busy: "Il terminale Ã¨ occupato. Riprova.",
     },
   },
 
@@ -10747,26 +10750,26 @@ settingsSession: {
     pasteUrlFromTerminal: "Incolla l'URL di autenticazione dal terminale",
     deviceLinkedSuccessfully: "Dispositivo collegato con successo",
     terminalConnectedSuccessfully: "Terminale collegato con successo",
-    terminalAlreadyConnected: "Connessione già utilizzata",
-    terminalConnectionAlreadyUsedDescription: "Questo collegamento è già stato utilizzato da un altro dispositivo. Per collegare più dispositivi allo stesso terminale, disconnetti e accedi allo stesso account su tutti i dispositivi.",
+    terminalAlreadyConnected: "Connessione giÃ  utilizzata",
+    terminalConnectionAlreadyUsedDescription: "Questo collegamento Ã¨ giÃ  stato utilizzato da un altro dispositivo. Per collegare piÃ¹ dispositivi allo stesso terminale, disconnetti e accedi allo stesso account su tutti i dispositivi.",
     authRequestExpired: "Connessione scaduta",
-    authRequestExpiredDescription: "Questo collegamento è scaduto. Genera un nuovo collegamento dal tuo terminale.",
+    authRequestExpiredDescription: "Questo collegamento Ã¨ scaduto. Genera un nuovo collegamento dal tuo terminale.",
     pleaseSignInFirst: "Please sign in (or create an account) first.",
     invalidAuthUrl: "URL di autenticazione non valido",
     microphoneAccessRequiredTitle: "Accesso al microfono richiesto",
     microphoneAccessRequiredRequestPermission:
-      "Happier ha bisogno dell’accesso al microfono per la chat vocale. Concedi il permesso quando richiesto.",
+      "Happier ha bisogno dellâaccesso al microfono per la chat vocale. Concedi il permesso quando richiesto.",
     microphoneAccessRequiredEnableInSettings:
-      "Happier ha bisogno dell’accesso al microfono per la chat vocale. Abilita l’accesso al microfono nelle impostazioni del dispositivo.",
+      "Happier ha bisogno dellâaccesso al microfono per la chat vocale. Abilita lâaccesso al microfono nelle impostazioni del dispositivo.",
     microphoneAccessRequiredBrowserInstructions:
-      "Consenti l’accesso al microfono nelle impostazioni del browser. Potrebbe essere necessario fare clic sull’icona del lucchetto nella barra degli indirizzi e abilitare il permesso del microfono per questo sito.",
+      "Consenti lâaccesso al microfono nelle impostazioni del browser. Potrebbe essere necessario fare clic sullâicona del lucchetto nella barra degli indirizzi e abilitare il permesso del microfono per questo sito.",
     openSettings: "Apri impostazioni",
-    developerMode: "Modalità sviluppatore",
-    developerModeEnabled: "Modalità sviluppatore attivata",
-    developerModeDisabled: "Modalità sviluppatore disattivata",
+    developerMode: "ModalitÃ  sviluppatore",
+    developerModeEnabled: "ModalitÃ  sviluppatore attivata",
+    developerModeDisabled: "ModalitÃ  sviluppatore disattivata",
     disconnectGithub: "Disconnetti GitHub",
     disconnectGithubConfirm:
-      "La disconnessione disattiva Amici e la condivisione tra amici finché non ti ricolleghi.",
+      "La disconnessione disattiva Amici e la condivisione tra amici finchÃ© non ti ricolleghi.",
     disconnectService: ({ service }: { service: string }) =>
       `Disconnetti ${service}`,
     disconnectServiceConfirm: ({ service }: { service: string }) =>
@@ -10776,11 +10779,11 @@ settingsSession: {
     cameraPermissionsRequiredToConnectTerminal:
       "Sono necessarie le autorizzazioni della fotocamera per connettere il terminale",
     failedToLinkDevice: "Impossibile collegare il dispositivo",
-    deviceLinkRequestNotFound: "Non è stata trovata alcuna richiesta di collegamento in attesa su questo relay. Verifica che entrambi i dispositivi usino lo stesso relay, poi genera un nuovo codice QR.",
+    deviceLinkRequestNotFound: "Non Ã¨ stata trovata alcuna richiesta di collegamento in attesa su questo relay. Verifica che entrambi i dispositivi usino lo stesso relay, poi genera un nuovo codice QR.",
     cameraPermissionsRequiredToScanQr:
       "Sono necessarie le autorizzazioni della fotocamera per scansionare i codici QR",
     qrScannerUnavailable:
-      "Impossibile aprire lo scanner QR. Riprova o inserisci l’URL manualmente.",
+      "Impossibile aprire lo scanner QR. Riprova o inserisci lâURL manualmente.",
   },
 
     navigation: {
@@ -10788,7 +10791,7 @@ settingsSession: {
       connectTerminal: "Connetti terminale",
       linkNewDevice: "Collega nuovo dispositivo",
       restoreWithSecretKey: "Ripristina con chiave segreta",
-      whatsNew: "Novità",
+      whatsNew: "NovitÃ ",
       friends: "Amici",
       automations: "Automazioni",
       automation: "Automazione",
@@ -10815,7 +10818,7 @@ settingsSession: {
     createAccount: "Crea account",
     chooseEncryptionTitle: "Scegli la crittografia",
     chooseEncryptionBody: "Questo server supporta account crittografati e non crittografati. Scegli come vuoi archiviare i dati del tuo account.",
-    chooseEncryptionEncrypted: "Continua con crittografia end‑to‑end",
+    chooseEncryptionEncrypted: "Continua con crittografia endâtoâend",
     chooseEncryptionPlain: "Continua senza crittografia",
     signUpWithProvider: ({ provider }: { provider: string }) =>
       `Continua con ${provider}`,
@@ -10829,34 +10832,34 @@ settingsSession: {
     serverIncompatibleBody: ({ serverUrl }: { serverUrl: string }) =>
       `Il Relay su ${serverUrl} ha restituito una risposta inattesa. Aggiorna quel Relay o scegli un altro Relay per continuare.`,
 
-    // Unified onboarding redesign — BrandPanel (left pane / mobile hero)
+    // Unified onboarding redesign â BrandPanel (left pane / mobile hero)
     brandTaglineLine1: "Inizia ovunque.",
     brandTaglineLine2: "Continua dappertutto.",
-    brandSubTagline: "Un centro di controllo per ogni agente di codifica — su ogni dispositivo che possiedi.",
-    brandTrustStrip: "CRITTOGRAFIA END-TO-END · OPEN SOURCE · SELF-HOSTABLE",
+    brandSubTagline: "Un centro di controllo per ogni agente di codifica â su ogni dispositivo che possiedi.",
+    brandTrustStrip: "CRITTOGRAFIA END-TO-END Â· OPEN SOURCE Â· SELF-HOSTABLE",
     providerMarkRowAccessibilityLabel: "Agenti di codifica IA supportati",
 
-    // Unified onboarding redesign — welcome decision (right pane)
+    // Unified onboarding redesign â welcome decision (right pane)
     welcomeQuestionTitle: "Benvenuto.",
-    welcomeQuestionSubtitle: "È la prima volta qui?",
-    welcomeQuestionBody: "Happier è il centro di controllo dei tuoi agenti di codifica IA. Nessuna email richiesta. Il tuo account è una chiave privata, generata su questo dispositivo.",
+    welcomeQuestionSubtitle: "Ã la prima volta qui?",
+    welcomeQuestionBody: "Happier Ã¨ il centro di controllo dei tuoi agenti di codifica IA. Nessuna email richiesta. Il tuo account Ã¨ una chiave privata, generata su questo dispositivo.",
 
-    welcomePrimaryButton: "Prima volta qui — iniziamo",
+    welcomePrimaryButton: "Prima volta qui â iniziamo",
     welcomePrimarySubtitle: "Un tocco. Niente moduli. La tua chiave vive qui.",
 
-    welcomeSecondaryButton: "Accedi — uso già Happier",
+    welcomeSecondaryButton: "Accedi â uso giÃ  Happier",
     welcomeSecondarySubtitle: "Scansiona un codice QR o inserisci la tua chiave segreta",
 
-    // Unified onboarding redesign — returning-user copy variants.
+    // Unified onboarding redesign â returning-user copy variants.
     // Shown when localSettings.hasCompletedAuthOnce === true, i.e. the
     // user has already created an account or signed in at least once on
     // this device. A returning user gets a warmer, more personal welcome
     // than "First time here?".
     //
     // useReturningGreeting() picks ONE title and ONE subtitle from these
-    // pools at random — per-mount, locked via useRef so it doesn't change
+    // pools at random â per-mount, locked via useRef so it doesn't change
     // mid-render. Titles and subtitles are picked independently, so any
-    // (4 × 3) = 12 combinations are possible. The intent is to make the
+    // (4 Ã 3) = 12 combinations are possible. The intent is to make the
     // returning experience feel alive rather than canned.
     //
     // The title pool is "welcome"-style (greeting). Aim: fits on one
@@ -10875,9 +10878,9 @@ settingsSession: {
     // hierarchy: Login becomes the filled primary action (probability of
     // intent is high), Start fresh becomes the bordered secondary action.
     // "I already use Happier" is dropped from the login button title for
-    // returning users because — they obviously do already use Happier.
-    welcomeReturningLoginButton: "Accedi — riprendiamo da dove eravamo",
-    welcomeReturningStartFreshButton: "Ricomincia da capo — crea un nuovo account",
+    // returning users because â they obviously do already use Happier.
+    welcomeReturningLoginButton: "Accedi â riprendiamo da dove eravamo",
+    welcomeReturningStartFreshButton: "Ricomincia da capo â crea un nuovo account",
     welcomeReturningStartFreshSubtitle: "Genera una nuova chiave su questo dispositivo.",
 
     // Welcome step footer links
@@ -10911,7 +10914,7 @@ settingsSession: {
 
               selectSession: 'Seleziona una sessione',
 
-              loading: 'Caricamento…',
+              loading: 'Caricamentoâ¦',
 
           },
         cliFollowUpTitle: 'Alternativa dal terminale (facoltativa)',
@@ -10928,15 +10931,15 @@ settingsSession: {
 
               startDaemon: ({ targetLabel }: { targetLabel: string }) =>
 
-                  `Usa il flusso di configurazione desktop per riconnettere il servizio in background di ${targetLabel}. Apri i passaggi manuali solo se sei già su quel computer.`,
-              connectMachineElsewhere: ({ targetLabel }: { targetLabel: string }) => `Apri Happier sul computer che vuoi connettere a ${targetLabel}, oppure esegui lì i passaggi da terminale qui sotto.`,
-              startDaemonElsewhere: ({ targetLabel }: { targetLabel: string }) => `Apri Happier su quel computer per ricollegare il suo servizio in background a ${targetLabel}, oppure esegui lì i passaggi da terminale qui sotto.`,
+                  `Usa il flusso di configurazione desktop per riconnettere il servizio in background di ${targetLabel}. Apri i passaggi manuali solo se sei giÃ  su quel computer.`,
+              connectMachineElsewhere: ({ targetLabel }: { targetLabel: string }) => `Apri Happier sul computer che vuoi connettere a ${targetLabel}, oppure esegui lÃ¬ i passaggi da terminale qui sotto.`,
+              startDaemonElsewhere: ({ targetLabel }: { targetLabel: string }) => `Apri Happier su quel computer per ricollegare il suo servizio in background a ${targetLabel}, oppure esegui lÃ¬ i passaggi da terminale qui sotto.`,
 
               createSession: 'Avvia una nuova sessione con il pulsante + o dal tuo terminale.',
 
               selectSession: 'Scegli una sessione dalla barra laterale per vederla qui.',
 
-              loading: 'Recupero di macchine e sessioni in corso…',
+              loading: 'Recupero di macchine e sessioni in corsoâ¦',
 
           },
 
@@ -10946,7 +10949,7 @@ settingsSession: {
 
                   title: 'Usa il flusso di configurazione desktop',
 
-                  description: 'È il percorso consigliato. Configura il Relay, installa il servizio in background e mantiene il resto della configurazione nell’app.',
+                  description: 'Ã il percorso consigliato. Configura il Relay, installa il servizio in background e mantiene il resto della configurazione nellâapp.',
 
               },
 
@@ -10970,7 +10973,7 @@ settingsSession: {
 
                   title: 'Imposta il Relay attivo',
 
-                  description: 'È un’operazione una tantum, così i comandi successivi useranno il Relay corretto.',
+                  description: 'Ã unâoperazione una tantum, cosÃ¬ i comandi successivi useranno il Relay corretto.',
 
                   copyLabel: 'Configurazione Relay',
 
@@ -11016,7 +11019,7 @@ settingsSession: {
 
                   title: 'Crea una sessione',
 
-                  description: 'Usa il pulsante + nell’app oppure esegui una di queste opzioni dal terminale.',
+                  description: 'Usa il pulsante + nellâapp oppure esegui una di queste opzioni dal terminale.',
 
                   copyLabel: 'Crea sessione',
 
@@ -11026,7 +11029,7 @@ settingsSession: {
 
                   title: 'Avvia una sessione dal tuo computer',
 
-                  description: 'Oppure usa il pulsante + nell’app.',
+                  description: 'Oppure usa il pulsante + nellâapp.',
 
                   copyLabel: 'Avvia sessione',
 
@@ -11043,17 +11046,17 @@ settingsSession: {
         acquisitionVerifyingStatus: "Verifica del download.",
         acquisitionUnpackingStatus: "Decompressione della riga di comando di Happier.",
         acquisitionInstallingStatus: "Installazione della riga di comando di Happier.",
-        acquisitionFinalizingStatus: "Completamento dell’installazione della riga di comando.",
+        acquisitionFinalizingStatus: "Completamento dellâinstallazione della riga di comando.",
         acquisitionCheckingCliStatus: "Controllo della riga di comando di Happier.",
         acquisitionCheckingDaemonStatus: "Controllo del servizio in background.",
         acquisitionReleaseFailed: "Happier non ha trovato la versione della riga di comando. Riprova.",
-        acquisitionDownloadFailed: "Il download della riga di comando non è stato completato. Riprova.",
+        acquisitionDownloadFailed: "Il download della riga di comando non Ã¨ stato completato. Riprova.",
         acquisitionVerificationFailed: "Happier non ha potuto verificare il download. Riprova.",
-        acquisitionInstallFailed: "L’installazione della riga di comando non è stata completata. Riprova.",
+        acquisitionInstallFailed: "Lâinstallazione della riga di comando non Ã¨ stata completata. Riprova.",
         acquisitionDownloadBytes: ({ received }: { received: string }) => `${received} scaricati`,
         acquisitionDownloadBytesTotal: ({ received, total }: { received: string; total: string }) => `${received} di ${total} scaricati`,
     checkingTitle: 'Controllo di questo computer',
-    checkingStatus: ({ relay }: { relay: string }) => `Stiamo guardando cosa ha già questo computer per ${relay}.`,
+    checkingStatus: ({ relay }: { relay: string }) => `Stiamo guardando cosa ha giÃ  questo computer per ${relay}.`,
     workingTitle: 'Configurazione di questo computer',
     movingTitle: ({ relay }: { relay: string }) => `Spostamento di questo computer su ${relay}`,
     stagePrepareStatus: 'Preparazione della riga di comando di Happier su questo computer.',
@@ -11064,61 +11067,61 @@ settingsSession: {
     stageServiceRestartStatus: 'Riavvio del servizio in background con le nuove impostazioni.',
     stageVerifyStatus: ({ relay }: { relay: string }) => `Verifica che questo computer risponda su ${relay}.`,
     blockedTitle: 'Configurazione interrotta',
-    blockedStatusFallback: 'La configurazione non è riuscita a completarsi. Il tuo account e le tue sessioni sono intatti.',
-    blockedServiceConflictStatus: 'Prima bisogna risolvere un altro servizio in background su questo computer. È rimasto com’era: apri Dettagli per vedere quale.',
-    blockedServiceManagerUnavailableStatus: 'Happier non può configurare il servizio in background su questo computer. Apri Dettagli per ricevere aiuto o continua con le altre macchine.',
-    blockedConsentDeclinedStatus: 'La configurazione si è fermata. Il servizio in background già presente è rimasto esattamente com’era.',
-    blockedAccountKeptStatus: 'La configurazione si è interrotta. Questo computer resta collegato all’account con cui ha effettuato l’accesso.',
-    blockedAccountChangedStatus: 'Questo computer ha effettuato l’accesso a un altro account durante la configurazione, che si è quindi interrotta prima dell’abbinamento. Riprova.',
-    blockedPairingDeclinedStatus: 'Questo computer non è stato approvato per la connessione. Il tuo account e le tue sessioni sono intatti.',
-    blockedPairingIncompleteStatus: 'La connessione di questo computer non è stata completata.',
-    blockedCliOutdatedStatus: 'La riga di comando di Happier su questo computer è più vecchia di quanto serva alla configurazione. Aggiorna Happier e riprova.',
-    blockedCliChannelOutdatedStatus: ({ channel }: { channel: string }) => `Questo computer usa la CLI ${channel}, più vecchia di quanto serva a questa app.`,
-    blockedCliChannelOutdatedVersionStatus: ({ channel, version }: { channel: string; version: string }) => `Questo computer usa la CLI ${channel}. La sua versione più recente, ${version}, è più vecchia di quanto serva a questa app.`,
+    blockedStatusFallback: 'La configurazione non Ã¨ riuscita a completarsi. Il tuo account e le tue sessioni sono intatti.',
+    blockedServiceConflictStatus: 'Prima bisogna risolvere un altro servizio in background su questo computer. Ã rimasto comâera: apri Dettagli per vedere quale.',
+    blockedServiceManagerUnavailableStatus: 'Happier non puÃ² configurare il servizio in background su questo computer. Apri Dettagli per ricevere aiuto o continua con le altre macchine.',
+    blockedConsentDeclinedStatus: 'La configurazione si Ã¨ fermata. Il servizio in background giÃ  presente Ã¨ rimasto esattamente comâera.',
+    blockedAccountKeptStatus: 'La configurazione si Ã¨ interrotta. Questo computer resta collegato allâaccount con cui ha effettuato lâaccesso.',
+    blockedAccountChangedStatus: 'Questo computer ha effettuato lâaccesso a un altro account durante la configurazione, che si Ã¨ quindi interrotta prima dellâabbinamento. Riprova.',
+    blockedPairingDeclinedStatus: 'Questo computer non Ã¨ stato approvato per la connessione. Il tuo account e le tue sessioni sono intatti.',
+    blockedPairingIncompleteStatus: 'La connessione di questo computer non Ã¨ stata completata.',
+    blockedCliOutdatedStatus: 'La riga di comando di Happier su questo computer Ã¨ piÃ¹ vecchia di quanto serva alla configurazione. Aggiorna Happier e riprova.',
+    blockedCliChannelOutdatedStatus: ({ channel }: { channel: string }) => `Questo computer usa la CLI ${channel}, piÃ¹ vecchia di quanto serva a questa app.`,
+    blockedCliChannelOutdatedVersionStatus: ({ channel, version }: { channel: string; version: string }) => `Questo computer usa la CLI ${channel}. La sua versione piÃ¹ recente, ${version}, Ã¨ piÃ¹ vecchia di quanto serva a questa app.`,
     blockedCliUnresponsiveStatus: 'La riga di comando di Happier ha smesso di rispondere.',
         blockedCliUnavailableStatus: "Happier non ha potuto avviare la sua riga di comando su questo computer.",
-    blockedCliFailedStatus: 'Happier non è riuscito a finire di leggere la configurazione di questo computer.',
+    blockedCliFailedStatus: 'Happier non Ã¨ riuscito a finire di leggere la configurazione di questo computer.',
     blockedStepStatus: ({ step }: { step: string }) => `Impossibile completare: ${step}`,
     unreachableStatus: ({ relay }: { relay: string }) => `Questo computer non risponde ancora su ${relay}.`,
     notConvergedStatus: ({ relay }: { relay: string }) => `Il servizio in background di questo computer non ha ancora finito di avviarsi per ${relay}.`,
     canceledTitle: 'Configurazione annullata',
-    canceledStatus: 'Non è rimasto nulla a metà. Rieseguendo la configurazione si riparte da qui.',
+    canceledStatus: 'Non Ã¨ rimasto nulla a metÃ . Rieseguendo la configurazione si riparte da qui.',
     stepOfTotal: ({ step, total }: { step: number; total: number }) => `Passo ${step} di ${total}`,
     hideDetails: 'Nascondi i dettagli',
     consentTitle: 'Sostituire il servizio in background di questo computer?',
-    consentBodyFallback: 'Su questo computer esiste già un servizio in background di Happier non gestito da questa app.',
+    consentBodyFallback: 'Su questo computer esiste giÃ  un servizio in background di Happier non gestito da questa app.',
     consentServicesList: ({ services }: { services: string }) => `Servizi interessati: ${services}`,
     consentConfirm: 'Sostituiscilo',
     consentKeep: 'Mantieni il servizio esistente',
     relayMoveTitle: 'Spostare il servizio in background su questo Relay?',
     relayMoveBody: ({ relay }: { relay: string }) => `Il servizio in background di questo computer \u00e8 su un altro Relay. Spostarlo su ${relay}?`,
     relayMoveConfirm: 'Spostalo',
-    relayMoveKeep: 'Lascialo com’è',
+    relayMoveKeep: 'Lascialo comâÃ¨',
     relayMoveAlways: 'Sposta sempre',
     relayConnectToo: ({ relay }: { relay: string }) => `Collega anche a ${relay}`,
-    relayMoveBodyFromTo: ({ from, to }: { from: string; to: string }) => `Il servizio in background di questo computer è connesso a ${from}. Spostarlo su ${to}? Smetterà di rispondere su ${from}.`,
+    relayMoveBodyFromTo: ({ from, to }: { from: string; to: string }) => `Il servizio in background di questo computer Ã¨ connesso a ${from}. Spostarlo su ${to}? SmetterÃ  di rispondere su ${from}.`,
     accountMoveTitle: ({ account }: { account: string }) => `Passare questo computer a ${account}?`,
-    accountMoveBody: ({ from, to, relay }: { from: string; to: string; relay: string }) => `Questo computer ha effettuato l’accesso a ${relay} come ${from}. Dopo il passaggio a ${to}, ${from} non raggiungerà più questo computer.`,
-    accountMoveBodyAcrossRelays: ({ from, fromRelay, to, toRelay }: { from: string; fromRelay: string; to: string; toRelay: string }) => `Questo computer ha effettuato l’accesso a ${fromRelay} come ${from}. Dopo il passaggio a ${to} su ${toRelay}, ${from} non raggiungerà più questo computer.`,
+    accountMoveBody: ({ from, to, relay }: { from: string; to: string; relay: string }) => `Questo computer ha effettuato lâaccesso a ${relay} come ${from}. Dopo il passaggio a ${to}, ${from} non raggiungerÃ  piÃ¹ questo computer.`,
+    accountMoveBodyAcrossRelays: ({ from, fromRelay, to, toRelay }: { from: string; fromRelay: string; to: string; toRelay: string }) => `Questo computer ha effettuato lâaccesso a ${fromRelay} come ${from}. Dopo il passaggio a ${to} su ${toRelay}, ${from} non raggiungerÃ  piÃ¹ questo computer.`,
     accountMoveConfirm: 'Passa',
     consentTakeoverTitle: 'Lasciare che Happier gestisca qui il servizio in background?',
     consentTakeoverConfirm: 'Subentra',
     continueWithoutAction: 'Continua senza questo computer',
     updateCliAction: 'Aggiorna',
-    cliChoiceTitle: ({ version }: { version: string }) => `La CLI di Happier ${version} è già installata`,
-    cliChoiceTitleUnknownVersion: 'La CLI di Happier è già installata',
-    cliChoiceBody: ({ path }: { path: string }) => `Si trova in ${path}. Happier può installare una propria copia, tenerla aggiornata e metterla per prima nel PATH, oppure puoi continuare a usare questa.`,
-    cliChoiceBodyOutdated: ({ path }: { path: string }) => `Si trova in ${path} ed è troppo vecchia per la configurazione. Happier può installare una propria copia aggiornata e metterla per prima nel PATH, oppure puoi tenere la tua e aggiornarla tu.`,
-    cliChoiceTitleMissing: 'La tua CLI di Happier non è più installata',
-    cliChoiceBodyMissing: ({ path }: { path: string }) => `Avevi scelto di tenere quella in ${path}, ma non c’è più. Happier può installare una propria copia e tenerla aggiornata, oppure puoi reinstallare la tua e continuare a usarla.`,
+    cliChoiceTitle: ({ version }: { version: string }) => `La CLI di Happier ${version} Ã¨ giÃ  installata`,
+    cliChoiceTitleUnknownVersion: 'La CLI di Happier Ã¨ giÃ  installata',
+    cliChoiceBody: ({ path }: { path: string }) => `Si trova in ${path}. Happier puÃ² installare una propria copia, tenerla aggiornata e metterla per prima nel PATH, oppure puoi continuare a usare questa.`,
+    cliChoiceBodyOutdated: ({ path }: { path: string }) => `Si trova in ${path} ed Ã¨ troppo vecchia per la configurazione. Happier puÃ² installare una propria copia aggiornata e metterla per prima nel PATH, oppure puoi tenere la tua e aggiornarla tu.`,
+    cliChoiceTitleMissing: 'La tua CLI di Happier non Ã¨ piÃ¹ installata',
+    cliChoiceBodyMissing: ({ path }: { path: string }) => `Avevi scelto di tenere quella in ${path}, ma non câÃ¨ piÃ¹. Happier puÃ² installare una propria copia e tenerla aggiornata, oppure puoi reinstallare la tua e continuare a usarla.`,
     cliChoiceBodyKeepBlocked: ({ path, link }: { path: string; link: string }) => `Si trova in ${path}, ma i nuovi terminali eseguono prima la CLI di Happier tramite ${link}, che Happier non ha aggiunto. Lascia che la gestisca Happier, oppure rimuovi ${link} e riavvia la configurazione per tenere la tua.`,
     cliChoiceNotNow: 'Non ora',
     cliChoiceManage: 'Lascia che la gestisca Happier',
     cliChoiceKeep: 'Tieni la mia',
-    blockedCliChoiceStatus: 'La configurazione si è fermata prima di modificare qualcosa. Scegli chi gestisce la riga di comando per continuare.',
-    blockedCliOwnOutdatedStatus: ({ command }: { command: string }) => `La tua riga di comando è troppo vecchia per la configurazione. Aggiornala con ${command}`,
-    blockedCliOwnOutdatedUnknownStatus: 'La tua riga di comando è troppo vecchia per la configurazione. Aggiornala dove l’hai installata.',
-    blockedCliOwnMissingStatus: 'La riga di comando che hai tenuto non è più installata. Reinstallala oppure lascia che sia Happier a gestire la riga di comando.',
+    blockedCliChoiceStatus: 'La configurazione si Ã¨ fermata prima di modificare qualcosa. Scegli chi gestisce la riga di comando per continuare.',
+    blockedCliOwnOutdatedStatus: ({ command }: { command: string }) => `La tua riga di comando Ã¨ troppo vecchia per la configurazione. Aggiornala con ${command}`,
+    blockedCliOwnOutdatedUnknownStatus: 'La tua riga di comando Ã¨ troppo vecchia per la configurazione. Aggiornala dove lâhai installata.',
+    blockedCliOwnMissingStatus: 'La riga di comando che hai tenuto non Ã¨ piÃ¹ installata. Reinstallala oppure lascia che sia Happier a gestire la riga di comando.',
     cliTrustTitle: 'Approvare questa riga di comando?',
     cliTrustBody: ({ command }: { command: string }) => `Happier non ha installato la riga di comando in ${command}. Approvarla le consente di leggere e scrivere le sessioni di questo account. Approva solo quella che hai messo tu.`,
     cliTrustBodyUnknownCommand: 'Happier non ha installato questa riga di comando. Approvarla le consente di leggere e scrivere le sessioni di questo account. Approva solo quella che hai messo tu.',
@@ -11127,11 +11130,11 @@ settingsSession: {
 
   setupOnboarding: {
           screenTitle: 'Configura questo computer',
-          webDesktopOnlyTitle: 'È richiesta l’app desktop',
-          webDesktopOnlyBody: 'Apri l’app desktop per configurare questo computer. L’app web può mostrare lo stato, ma non può installare o configurare il servizio in background.',
+          webDesktopOnlyTitle: 'Ã richiesta lâapp desktop',
+          webDesktopOnlyBody: 'Apri lâapp desktop per configurare questo computer. Lâapp web puÃ² mostrare lo stato, ma non puÃ² installare o configurare il servizio in background.',
           preAuthTitle: 'Scegli il tuo Relay prima di accedere',
           preAuthBody: 'Scegli il Relay che vuoi usare su questo computer prima di creare, ripristinare o accedere a un account.',
-          preAuthContinueHint: 'Quando continui, Happier ti riporterà all’accesso sul Relay selezionato e poi tornerà qui per completare la configurazione.',
+          preAuthContinueHint: 'Quando continui, Happier ti riporterÃ  allâaccesso sul Relay selezionato e poi tornerÃ  qui per completare la configurazione.',
     currentRelayTitle: 'Relay selezionato',
     currentRelayDescription: ({ relayUrl }: { relayUrl: string }) => `Relay selezionato: ${relayUrl}`,
     savedRelaysTitle: 'Relay salvati',
@@ -11142,7 +11145,7 @@ settingsSession: {
           continueToAuth: 'Continua con il Relay selezionato',
           continueWithLocalRelayAction: 'Usa questo Relay locale e continua',
     postAuthTitle: 'Termina la configurazione di questo computer',
-    postAuthBody: 'Hai effettuato l’accesso. Continua con il flusso di configurazione locale per rendere questo computer pronto per il Relay selezionato.',
+    postAuthBody: 'Hai effettuato lâaccesso. Continua con il flusso di configurazione locale per rendere questo computer pronto per il Relay selezionato.',
     controlPanelTitle: 'Riepilogo della prontezza',
     activeRelaySummaryTitle: 'Relay attivo',
     resumeIntentTitle: 'Continua la configurazione su questo computer',
@@ -11154,7 +11157,7 @@ settingsSession: {
     // Used by utils/requestReview.ts
     enjoyingApp: "Ti piace l'app?",
     feedbackPrompt: "Ci piacerebbe ricevere il tuo feedback!",
-    yesILoveIt: "Sì, mi piace!",
+    yesILoveIt: "SÃ¬, mi piace!",
     notReally: "Non proprio",
   },
 
@@ -11167,9 +11170,9 @@ settingsSession: {
 
      machine: {
     launchNewSessionInDirectory: "Avvia nuova sessione nella directory",
-    offlineUnableToSpawn: "Avvio disabilitato quando la macchina è offline",
+    offlineUnableToSpawn: "Avvio disabilitato quando la macchina Ã¨ offline",
     offlineHelp:
-      "• Assicurati che il tuo computer sia online\n• Esegui `happier daemon status` per diagnosticare\n• Stai usando l'ultima versione della CLI? Esegui `happier self update`",
+      "â¢ Assicurati che il tuo computer sia online\nâ¢ Esegui `happier daemon status` per diagnosticare\nâ¢ Stai usando l'ultima versione della CLI? Esegui `happier self update`",
     customPathPlaceholder: "Inserisci un percorso personalizzato",
     tools: {
       title: "Strumenti",
@@ -11181,14 +11184,14 @@ settingsSession: {
       screenTitle: "Installabili",
       aboutGroupTitle: "Info",
       aboutSubtitle:
-        "Gestisci gli strumenti che Happier può installare e mantenere aggiornati su questa macchina.",
+        "Gestisci gli strumenti che Happier puÃ² installare e mantenere aggiornati su questa macchina.",
       experimentalGroupTitle: ({ title }: { title: string }) =>
         `${title} (sperimentale)`,
-      autoInstallTitle: "Auto‑installa quando necessario",
+      autoInstallTitle: "Autoâinstalla quando necessario",
       autoInstallSubtitle:
         "Installa in background quando richiesto per un backend selezionato (best effort).",
-      autoUpdateTitle: "Auto‑aggiornamento",
-      autoUpdatePromptTitle: "Auto‑aggiornamento",
+      autoUpdateTitle: "Autoâaggiornamento",
+      autoUpdatePromptTitle: "Autoâaggiornamento",
       autoUpdatePromptBody:
         "Scegli come Happier deve gestire gli aggiornamenti per questo installabile.",
       autoUpdateModes: {
@@ -11205,13 +11208,13 @@ settingsSession: {
       likelyAlive: "Probabilmente attivo",
     },
     thisComputer: {
-        notSetUp: 'Questo computer non è ancora configurato.',
+        notSetUp: 'Questo computer non Ã¨ ancora configurato.',
         connectedAs: ({ relay, account }: { relay: string; account: string }) => `Connesso a ${relay} come ${account}.`,
         cliTitle: 'Riga di comando',
         cliManaged: ({ version }: { version: string }) => `Happier ${version}, installato da questa app`,
         cliManagedOnChannel: ({ channel, version }: { channel: string; version: string }) => `CLI ${channel} ${version}, installato da questa app`,
         cliChoiceManaged: 'Gestita da Happier',
-        cliChoiceOwn: ({ path }: { path: string }) => `La tua — ${path}`,
+        cliChoiceOwn: ({ path }: { path: string }) => `La tua â ${path}`,
         cliChoiceChange: 'Cambia chi gestisce la riga di comando',
         cliOldCopyTitle: 'Vecchia riga di comando',
         cliOldCopyRemove: ({ path, command }: { path: string; command: string }) => `Ancora installata in ${path}. Rimuovila con ${command}`,
@@ -11222,13 +11225,13 @@ settingsSession: {
         cliManagedUnknownVersion: 'Installata da questa app',
         cliFromPath: ({ version, path }: { version: string; path: string }) => `${version} da ${path}`,
         updateCliTitle: 'Aggiorna la riga di comando',
-        updateCliAvailable: ({ version }: { version: string }) => `Happier ${version} è disponibile.`,
-        updateCliKept: ({ version, command }: { version: string; command: string }) => `Happier ${version} è disponibile. Aggiornala con ${command}`,
+        updateCliAvailable: ({ version }: { version: string }) => `Happier ${version} Ã¨ disponibile.`,
+        updateCliKept: ({ version, command }: { version: string; command: string }) => `Happier ${version} Ã¨ disponibile. Aggiornala con ${command}`,
         relayAccount: ({ account }: { account: string }) => `Accesso effettuato come ${account}`,
         updatingCli: 'Aggiornamento della riga di comando',
-        cliNotManaged: 'Happier non ha installato questa riga di comando, quindi non la sostituirà.',
-        cliUpdateFailed: 'L’aggiornamento non è terminato. Riprova.',
-        cliUpdateRestartNotConverged: 'La riga di comando è stata aggiornata, ma il servizio in background esegue ancora la versione precedente. Riprova.',
+        cliNotManaged: 'Happier non ha installato questa riga di comando, quindi non la sostituirÃ .',
+        cliUpdateFailed: 'Lâaggiornamento non Ã¨ terminato. Riprova.',
+        cliUpdateRestartNotConverged: 'La riga di comando Ã¨ stata aggiornata, ma il servizio in background esegue ancora la versione precedente. Riprova.',
     },
     cliPath: {
       title: "Terminale",
@@ -11236,31 +11239,31 @@ settingsSession: {
       cleanupTitle: "Rimuovi componenti Desktop",
       cleanupSubtitle: "Rimuovi la riga di comando e i servizi di Desktop, poi esci.",
       cleanupConfirmTitle: "Rimuovere i componenti Desktop e uscire?",
-      cleanupConfirmBody: "Questa azione rimuove i file della riga di comando, le voci PATH e i servizi di Desktop quando nessun’altra app Desktop ne ha bisogno. I componenti condivisi o installati da te vengono conservati, così come la cronologia delle sessioni e i dati dell’account. I servizi rimossi vengono arrestati, il che può interrompere le sessioni in corso e l’accesso remoto.\n\nDesktop si chiuderà dopo la pulizia. Rimuovi poi l’app tramite il sistema operativo; su macOS o Linux portatile, rimuovi il pacchetto o il file dell’app. Riaprendo Desktop, i componenti potrebbero essere configurati di nuovo.",
+      cleanupConfirmBody: "Questa azione rimuove i file della riga di comando, le voci PATH e i servizi di Desktop quando nessunâaltra app Desktop ne ha bisogno. I componenti condivisi o installati da te vengono conservati, cosÃ¬ come la cronologia delle sessioni e i dati dellâaccount. I servizi rimossi vengono arrestati, il che puÃ² interrompere le sessioni in corso e lâaccesso remoto.\n\nDesktop si chiuderÃ  dopo la pulizia. Rimuovi poi lâapp tramite il sistema operativo; su macOS o Linux portatile, rimuovi il pacchetto o il file dellâapp. Riaprendo Desktop, i componenti potrebbero essere configurati di nuovo.",
       cleanupConfirmAction: "Rimuovi componenti ed esci",
-      cleanupBusy: "Rimozione dei componenti Desktop…",
-      cleanupFailed: "La pulizia non è terminata. Riprova.",
-      cleanupQuitFailed: "La pulizia è terminata, ma Desktop non è riuscito a chiudersi. Chiudi l’app prima di rimuoverla.",
+      cleanupBusy: "Rimozione dei componenti Desktopâ¦",
+      cleanupFailed: "La pulizia non Ã¨ terminata. Riprova.",
+      cleanupQuitFailed: "La pulizia Ã¨ terminata, ma Desktop non Ã¨ riuscito a chiudersi. Chiudi lâapp prima di rimuoverla.",
       addTitle: "Aggiungi happier al PATH",
       addSubtitle: "Rendi disponibile il comando happier nei nuovi terminali.",
       removeTitle: "Rimuovi happier dal PATH",
       removeSubtitle: "Rimuovi solo le voci PATH aggiunte da Happier Desktop.",
       added: "Aggiunto. Apri un nuovo terminale per usare happier.",
-      alreadyPresent: "happier è già nel tuo PATH.",
-      existingCommand: ({ path }: { path: string }) => `Un altro happier in ${path} risponde già nel tuo terminale, quindi non è stato aggiunto nulla.`,
+      alreadyPresent: "happier Ã¨ giÃ  nel tuo PATH.",
+      existingCommand: ({ path }: { path: string }) => `Un altro happier in ${path} risponde giÃ  nel tuo terminale, quindi non Ã¨ stato aggiunto nulla.`,
       removed: "Le voci PATH aggiunte da Happier Desktop sono state rimosse.",
       nothingToRemove: "Happier Desktop non ha aggiunto alcuna voce PATH.",
     },
     stopDaemon: "Arresta daemon",
     stopDaemonConfirmTitle: "Arrestare il daemon?",
     stopDaemonConfirmBody:
-      "Non potrai avviare nuove sessioni su questa macchina finché non riavvii il daemon sul computer. Le sessioni correnti resteranno attive.",
+      "Non potrai avviare nuove sessioni su questa macchina finchÃ© non riavvii il daemon sul computer. Le sessioni correnti resteranno attive.",
     daemonStoppedTitle: "Daemon arrestato",
     stopDaemonFailed:
       "Impossibile arrestare il daemon. Potrebbe non essere in esecuzione.",
     renameTitle: "Rinomina macchina",
     renameDescription:
-      "Assegna a questa macchina un nome personalizzato. Lascia vuoto per usare l’hostname predefinito.",
+      "Assegna a questa macchina un nome personalizzato. Lascia vuoto per usare lâhostname predefinito.",
       renamePlaceholder: "Inserisci nome macchina",
       renamedSuccess: "Macchina rinominata correttamente",
       renameFailed: "Impossibile rinominare la macchina",
@@ -11269,9 +11272,9 @@ settingsSession: {
         removeMachineSubtitle:
           "Revoca questa macchina e la rimuove dal tuo account.",
         removeMachineConfirmBody:
-          "Questo revocherà l’accesso da questa macchina (incluse chiavi di accesso e assegnazioni automazioni). Puoi riconnetterla più tardi accedendo di nuovo dalla CLI.",
+          "Questo revocherÃ  lâaccesso da questa macchina (incluse chiavi di accesso e assegnazioni automazioni). Puoi riconnetterla piÃ¹ tardi accedendo di nuovo dalla CLI.",
         removeMachineAlreadyRemoved:
-          "Questa macchina è già stata rimossa dal tuo account.",
+          "Questa macchina Ã¨ giÃ  stata rimossa dal tuo account.",
       },
       replacementRepair: {
         replaceWithMachine: "Segna come sostituita",
@@ -11286,10 +11289,10 @@ settingsSession: {
         confirmAction: "Sostituisci",
         undo: "Annulla sostituzione",
         undoSubtitle: ({ machine }: { machine: string }) =>
-          `Questa macchina è attualmente sostituita da ${machine}.`,
+          `Questa macchina Ã¨ attualmente sostituita da ${machine}.`,
         undoConfirmTitle: "Annullare la sostituzione della macchina?",
         undoConfirmBody:
-          "Questa macchina riapparirà come destinazione di lancio se è disponibile.",
+          "Questa macchina riapparirÃ  come destinazione di lancio se Ã¨ disponibile.",
         undoAction: "Annulla",
         error: "Impossibile aggiornare la sostituzione della macchina.",
       },
@@ -11320,14 +11323,14 @@ settingsSession: {
     notFound: "Macchina non trovata",
     unknownMachine: "macchina sconosciuta",
     unknownPath: "percorso sconosciuto",
-    previousSessionsTitle: "Sessioni precedenti (fino alle 5 più recenti)",
+    previousSessionsTitle: "Sessioni precedenti (fino alle 5 piÃ¹ recenti)",
     tmux: {
-      overrideTitle: "Sovrascrivi il valore dell’account",
+      overrideTitle: "Sovrascrivi il valore dellâaccount",
       overrideEnabledSubtitle: "Questa macchina usa un proprio host del terminale per le nuove sessioni.",
-      overrideDisabledSubtitle: "Le nuove sessioni ereditano l’host del terminale dell’account.",
-      notDetectedSubtitle: "tmux non è rilevato su questa macchina.",
+      overrideDisabledSubtitle: "Le nuove sessioni ereditano lâhost del terminale dellâaccount.",
+      notDetectedSubtitle: "tmux non Ã¨ rilevato su questa macchina.",
       notDetectedMessage:
-        "tmux non è rilevato su questa macchina. Installa tmux e aggiorna il rilevamento.",
+        "tmux non Ã¨ rilevato su questa macchina. Installa tmux e aggiorna il rilevamento.",
     },
     windows: {
       title: "Windows",
@@ -11337,14 +11340,14 @@ settingsSession: {
       remoteSessionConsoleHiddenSubtitle:
         "Le sessioni remote si avviano nascoste per evitare finestre che si aprono/chiudono.",
       remoteSessionConsoleUpdateFailed:
-        "Impossibile aggiornare l’impostazione della console per le sessioni Windows.",
-      remoteSessionModeTitle: "Modalità sessione remota",
-      remoteSessionModeOverrideTitle: "Sostituisci la modalità globale delle sessioni Windows",
+        "Impossibile aggiornare lâimpostazione della console per le sessioni Windows.",
+      remoteSessionModeTitle: "ModalitÃ  sessione remota",
+      remoteSessionModeOverrideTitle: "Sostituisci la modalitÃ  globale delle sessioni Windows",
       remoteSessionModeOverrideEnabledSubtitle:
-        "Questa macchina usa la propria modalità di sessione remota Windows.",
+        "Questa macchina usa la propria modalitÃ  di sessione remota Windows.",
       remoteSessionModeOverrideDisabledSubtitle:
-        "Questa macchina segue la tua modalità globale di sessione remota Windows.",
-      windowsTerminalUnavailableSuffix: "Windows Terminal non è rilevato su questa macchina.",
+        "Questa macchina segue la tua modalitÃ  globale di sessione remota Windows.",
+      windowsTerminalUnavailableSuffix: "Windows Terminal non Ã¨ rilevato su questa macchina.",
     },
   },
 
@@ -11354,7 +11357,7 @@ settingsSession: {
     sessionReferenceUnavailable: "Sessione non disponibile",
     sessionReferenceOpen: ({ name }: { name: string }) => `Apri la sessione ${name}`,
     switchedToMode: ({ mode }: { mode: string }) =>
-      `Passato alla modalità ${mode}`,
+      `Passato alla modalitÃ  ${mode}`,
     discarded: "Scartato",
     readAloudA11y: "Leggi ad alta voce",
     stopReadAloudA11y: "Interrompi la lettura ad alta voce",
@@ -11376,21 +11379,21 @@ settingsSession: {
       `In attesa del ripristino quota provider alle ${time}`,
     providerQuotaRecovered: "Quota provider recuperata",
     connectedServiceSwitchDeferred: "Cambio account rinviato fino al limite del turno",
-    connectedServiceSwitchDeferredIdle: "Cambio account rinviato fino a quando la sessione è inattiva",
+    connectedServiceSwitchDeferredIdle: "Cambio account rinviato fino a quando la sessione Ã¨ inattiva",
     connectedServiceSwitchDeferralCompleted: "Cambio account pronto",
     connectedServiceSwitchDeferralCancelled: "Cambio account annullato",
-    connectedServiceSwitchDeferralSuperseded: "Cambio account sostituito da uno più recente",
+    connectedServiceSwitchDeferralSuperseded: "Cambio account sostituito da uno piÃ¹ recente",
     providerStateSharingDegraded: "Condivisione stato provider applicata parzialmente",
     connectedServiceRuntimeAuthRecoveryRecovered: "Autenticazione provider recuperata",
     connectedServiceRuntimeAuthRecoveryCancelled: "Recupero autenticazione provider annullato",
         connectedServiceRuntimeAuthRecoveryStopped: "Ripristino del provider interrotto; nessun nuovo tentativo automatico",
-    runtimeConfigOutcomeAppliesBeforeNextMessage: "Verrà applicato prima del tuo prossimo messaggio",
-    runtimeConfigOutcomeQueuedUntilReady: "In coda finché non è pronto",
-    runtimeConfigOutcomeAlreadySet: "Già impostato",
-    runtimeConfigOutcomeSessionMode: "Modalità sessione",
+    runtimeConfigOutcomeAppliesBeforeNextMessage: "VerrÃ  applicato prima del tuo prossimo messaggio",
+    runtimeConfigOutcomeQueuedUntilReady: "In coda finchÃ© non Ã¨ pronto",
+    runtimeConfigOutcomeAlreadySet: "GiÃ  impostato",
+    runtimeConfigOutcomeSessionMode: "ModalitÃ  sessione",
     runtimeConfigOutcomeKeyModel: "Modello",
     runtimeConfigOutcomeKeyFallbackModel: "Modello di riserva",
-    runtimeConfigOutcomeKeyPermissionMode: "Modalità permessi",
+    runtimeConfigOutcomeKeyPermissionMode: "ModalitÃ  permessi",
     runtimeConfigOutcomeKeyReasoningEffort: "Sforzo di ragionamento",
     runtimeConfigOutcomeKeyMaxThinkingTokens: "Budget di ragionamento",
     runtimeConfigOutcomeKeyLaunchOption: "Opzione di avvio",
@@ -11403,30 +11406,30 @@ settingsSession: {
 
   chatFooter: {
     permissionsTerminalOnly:
-      "I permessi vengono mostrati solo nel terminale. Reimposta o invia un messaggio per controllare dall’app.",
+      "I permessi vengono mostrati solo nel terminale. Reimposta o invia un messaggio per controllare dallâapp.",
     sessionRunningLocally:
-      "Questa sessione è in esecuzione localmente su questo computer. Puoi passare a remoto per controllarla dall’app.",
+      "Questa sessione Ã¨ in esecuzione localmente su questo computer. Puoi passare a remoto per controllarla dallâapp.",
     sessionRunningLocallyAndRemotely:
-      "Questa sessione è collegata localmente ed è ancora controllabile dall’app.",
-    switchingToRemote: "Passaggio alla modalità remota…",
+      "Questa sessione Ã¨ collegata localmente ed Ã¨ ancora controllabile dallâapp.",
+    switchingToRemote: "Passaggio alla modalitÃ  remotaâ¦",
     switchToRemote: "Passa a remoto",
     detachLocalTerminal: "Scollega terminale",
     directSessionTakeoverAvailable:
-      "Questa sessione diretta è disponibile sulla tua macchina. Prendila in carico in Happier per controllarla qui.",
+      "Questa sessione diretta Ã¨ disponibile sulla tua macchina. Prendila in carico in Happier per controllarla qui.",
     directSessionMachineOffline:
-      "Questa sessione diretta non è attualmente disponibile perché la macchina è offline.",
-    switchingToDirectTakeover: "Presa in carico di questa sessione diretta…",
-    switchingToPersistedTakeover: "Presa in carico e importazione di questa sessione…",
+      "Questa sessione diretta non Ã¨ attualmente disponibile perchÃ© la macchina Ã¨ offline.",
+    switchingToDirectTakeover: "Presa in carico di questa sessione direttaâ¦",
+    switchingToPersistedTakeover: "Presa in carico e importazione di questa sessioneâ¦",
     takeOverDirect: "Prendi in carico",
     takeOverPersist: "Prendi in carico + importa",
-    directImportPreparing: "Preparazione dell’importazione…",
-    directImportReading: "Lettura della cronologia…",
-    directImportImporting: "Importazione della cronologia…",
-    directImportStarting: "Avvio della sessione…",
-    directImportConverting: "Completamento della presa in carico…",
-    directImportCancelling: "Arresto dell’importazione…",
-    directImportCancelled: "Importazione fermata. La cronologia è conservata; puoi riprovare.",
-    directImportFailed: "Importazione non riuscita. La cronologia è conservata; puoi riprovare.",
+    directImportPreparing: "Preparazione dellâimportazioneâ¦",
+    directImportReading: "Lettura della cronologiaâ¦",
+    directImportImporting: "Importazione della cronologiaâ¦",
+    directImportStarting: "Avvio della sessioneâ¦",
+    directImportConverting: "Completamento della presa in caricoâ¦",
+    directImportCancelling: "Arresto dellâimportazioneâ¦",
+    directImportCancelled: "Importazione fermata. La cronologia Ã¨ conservata; puoi riprovare.",
+    directImportFailed: "Importazione non riuscita. La cronologia Ã¨ conservata; puoi riprovare.",
     directImportStatusUnavailable: "Avanzamento non disponibile. Riconnettiti o controlla di nuovo.",
     directImportRequiresDaemonUpgrade: "Aggiorna Happier su questa macchina per importare sessioni con avanzamento e arresto.",
     directImportStop: "Ferma importazione",
@@ -11448,8 +11451,8 @@ settingsSession: {
     codex: {
       // Codex permission dialog buttons
       permissions: {
-        yesAlwaysAllowCommand: "Sì, consenti sempre globalmente",
-        yesForSession: "Sì, e non chiedere per una sessione",
+        yesAlwaysAllowCommand: "SÃ¬, consenti sempre globalmente",
+        yesForSession: "SÃ¬, e non chiedere per una sessione",
         stop: "Ferma",
         stopAndExplain: "Fermati e spiega cosa devo fare",
       },
@@ -11459,12 +11462,12 @@ settingsSession: {
       // Claude permission dialog buttons
       permissions: {
         yesAllowAllEdits:
-          "Sì, consenti tutte le modifiche durante questa sessione",
-        yesForTool: "Sì, non chiedere più per questo strumento",
+          "SÃ¬, consenti tutte le modifiche durante questa sessione",
+        yesForTool: "SÃ¬, non chiedere piÃ¹ per questo strumento",
         yesForCommandPrefix:
-          "Sì, non chiedere più per questo prefisso di comando",
-        yesForSubcommand: "Sì, non chiedere più per questo sottocomando",
-        yesForCommandName: "Sì, consenti qualsiasi comando corrispondente in questa sessione",
+          "SÃ¬, non chiedere piÃ¹ per questo prefisso di comando",
+        yesForSubcommand: "SÃ¬, non chiedere piÃ¹ per questo sottocomando",
+        yesForCommandName: "SÃ¬, consenti qualsiasi comando corrispondente in questa sessione",
         stop: "Ferma",
         noTellClaude: "No, fornisci feedback",
       },
@@ -11504,7 +11507,7 @@ settingsSession: {
           heading3: { label: 'Intestazione 3', description: 'Intestazione piccola' },
           bulletList: { label: 'Elenco puntato', description: 'Elenco non ordinato' },
           orderedList: { label: 'Elenco numerato', description: 'Elenco ordinato' },
-          taskList: { label: 'Elenco attività', description: 'Elenco con caselle' },
+          taskList: { label: 'Elenco attivitÃ ', description: 'Elenco con caselle' },
           blockquote: { label: 'Citazione', description: 'Blocco citazione' },
           codeBlock: { label: 'Blocco codice', description: 'Blocco codice delimitato' },
           horizontalRule: { label: 'Divisore', description: 'Linea orizzontale' },
@@ -11518,7 +11521,7 @@ settingsSession: {
           unlink: 'Rimuovi link',
           cancel: 'Annulla',
           save: 'Salva',
-          inputPlaceholder: 'Incolla o digita un link…',
+          inputPlaceholder: 'Incolla o digita un linkâ¦',
       },
     },
 
@@ -11552,13 +11555,13 @@ settingsSession: {
     edit: "Modifica artefatto",
     delete: "Elimina",
     updateError: "Impossibile aggiornare l'artefatto. Riprova.",
-    deleteError: "Impossibile eliminare l’artefatto. Riprova.",
+    deleteError: "Impossibile eliminare lâartefatto. Riprova.",
     notFound: "Artefatto non trovato",
     discardChanges: "Scartare le modifiche?",
     discardChangesDescription:
       "Hai modifiche non salvate. Sei sicuro di volerle scartare?",
     deleteConfirm: "Eliminare artefatto?",
-    deleteConfirmDescription: "Questa azione non può essere annullata",
+    deleteConfirmDescription: "Questa azione non puÃ² essere annullata",
     noContent: "Nessun contenuto",
     untitled: "Senza titolo",
     titleLabel: "TITOLO",
@@ -11590,7 +11593,7 @@ settingsSession: {
     accept: "Accetta",
     reject: "Rifiuta",
     addFriend: "Aggiungi amico",
-    alreadyFriends: "Già amici",
+    alreadyFriends: "GiÃ  amici",
     requestPending: "Richiesta in sospeso",
     searchInstructions: "Inserisci un nome utente per cercare amici",
     searchPlaceholder: "Inserisci nome utente...",
@@ -11601,9 +11604,9 @@ settingsSession: {
     howToFind: "Come trovare amici",
     findInstructions:
       "Cerca amici tramite il loro nome utente. A seconda del server, potresti dover collegare un provider o scegliere un nome utente per usare Amici.",
-    emptyTitle: "Nessuna attività degli amici",
-    emptyDescription: "Aggiungi amici per condividere sessioni e vedere l’attività qui.",
-    activity: "Attività",
+    emptyTitle: "Nessuna attivitÃ  degli amici",
+    emptyDescription: "Aggiungi amici per condividere sessioni e vedere lâattivitÃ  qui.",
+    activity: "AttivitÃ ",
     requestSent: "Richiesta di amicizia inviata!",
     requestAccepted: "Richiesta di amicizia accettata!",
     requestRejected: "Richiesta di amicizia rifiutata",
@@ -11625,30 +11628,30 @@ settingsSession: {
     removeFriendConfirm: ({ name }: { name: string }) =>
       `Sei sicuro di voler rimuovere ${name} dagli amici?`,
     requestSentDescription: ({ name }: { name: string }) =>
-      `La tua richiesta di amicizia è stata inviata a ${name}`,
+      `La tua richiesta di amicizia Ã¨ stata inviata a ${name}`,
     requestFriendship: "Richiedi amicizia",
     cancelRequest: "Annulla richiesta di amicizia",
     cancelRequestConfirm: ({ name }: { name: string }) =>
       `Annullare la tua richiesta di amicizia a ${name}?`,
     denyRequest: "Rifiuta richiesta",
     nowFriendsWith: ({ name }: { name: string }) => `Ora sei amico di ${name}`,
-    disabled: "Amici è disattivato su questo server.",
+    disabled: "Amici Ã¨ disattivato su questo server.",
     username: {
       required: "Scegli un nome utente per usare Amici.",
-      taken: "Questo nome utente è già in uso.",
-      invalid: "Questo nome utente non è consentito.",
-      disabled: "Amici con nome utente non è abilitato su questo server.",
+      taken: "Questo nome utente Ã¨ giÃ  in uso.",
+      invalid: "Questo nome utente non Ã¨ consentito.",
+      disabled: "Amici con nome utente non Ã¨ abilitato su questo server.",
       preferredNotAvailable:
-        "Il tuo nome utente preferito non è disponibile su questo server. Scegline un altro.",
+        "Il tuo nome utente preferito non Ã¨ disponibile su questo server. Scegline un altro.",
       preferredNotAvailableWithLogin: ({ login }: { login: string }) =>
-        `Il tuo nome utente preferito @${login} non è disponibile su questo server. Scegline un altro.`,
+        `Il tuo nome utente preferito @${login} non Ã¨ disponibile su questo server. Scegline un altro.`,
     },
     githubGate: {
       title: "Collega GitHub per usare Amici",
       body: "Amici usa gli username GitHub per trovare e condividere.",
       connect: "Collega GitHub",
       notAvailable: "Non disponibile?",
-      notConfigured: "GitHub OAuth non è configurato su questo server.",
+      notConfigured: "GitHub OAuth non Ã¨ configurato su questo server.",
     },
     providerGate: {
       title: ({ provider }: { provider: string }) =>
@@ -11658,7 +11661,7 @@ settingsSession: {
       connect: ({ provider }: { provider: string }) => `Collega ${provider}`,
       notAvailable: "Non disponibile?",
       notConfigured: ({ provider }: { provider: string }) =>
-        `OAuth ${provider} non è configurato su questo server.`,
+        `OAuth ${provider} non Ã¨ configurato su questo server.`,
     },
   },
 
@@ -11693,10 +11696,10 @@ settingsSession: {
     addSubtitle: "Aggiungi un segreto salvato",
     noneTitle: "Nessuna",
     noneSubtitle:
-      "Usa l’ambiente della macchina o inserisci un segreto per questa sessione",
+      "Usa lâambiente della macchina o inserisci un segreto per questa sessione",
     emptyTitle: "Nessun segreto salvato",
     emptySubtitle:
-      "Aggiungine uno per usare profili con segreto senza impostare variabili d’ambiente sulla macchina.",
+      "Aggiungine uno per usare profili con segreto senza impostare variabili dâambiente sulla macchina.",
     savedHiddenSubtitle: "Salvata (valore nascosto)",
     defaultLabel: "Predefinita",
     fields: {
@@ -11708,8 +11711,8 @@ settingsSession: {
       valueExample: "sk-...",
     },
     validation: {
-      nameRequired: "Il nome è obbligatorio.",
-      valueRequired: "Il valore è obbligatorio.",
+      nameRequired: "Il nome Ã¨ obbligatorio.",
+      valueRequired: "Il valore Ã¨ obbligatorio.",
     },
     actions: {
       replace: "Sostituisci",
@@ -11722,10 +11725,10 @@ settingsSession: {
       renameDescription: "Aggiorna il nome descrittivo di questo segreto.",
       replaceValueTitle: "Sostituisci valore del segreto",
       replaceValueDescription:
-        "Incolla il nuovo valore del segreto. Questo valore non verrà mostrato di nuovo dopo il salvataggio.",
+        "Incolla il nuovo valore del segreto. Questo valore non verrÃ  mostrato di nuovo dopo il salvataggio.",
       deleteTitle: "Elimina segreto",
       deleteConfirm: ({ name }: { name: string }) =>
-        `Eliminare “${name}”? Questa azione non può essere annullata.`,
+        `Eliminare â${name}â? Questa azione non puÃ² essere annullata.`,
     },
   },
 

@@ -1,5 +1,6 @@
 import {
   ConnectedServiceCredentialRevisionV1Schema,
+  isPerSessionConnectedServiceAuthGroupStrategy,
   type AccountSettings,
   type ConnectedServiceAuthGroupV1,
   type ConnectedServiceCredentialRecordV1,
@@ -859,7 +860,7 @@ async function resolveCredentialBindings(params: Readonly<{
     // persisted assignment, not only the current policy. If that owned target is no longer usable
     // under a rolled-back policy, the session converts to the shared group path below.
     const ownsPerSessionAssignment = Boolean(selection.member || selection.materializedAssignment);
-    const perSessionPolicy = groupPolicy?.strategy === 'per_session_softmax';
+    const perSessionPolicy = isPerSessionConnectedServiceAuthGroupStrategy(groupPolicy?.strategy as string | undefined);
     const ownedState = ownsPerSessionAssignment && !perSessionPolicy && isFullAuthGroup(group)
       ? buildPerSessionGroupSwitchState({
         group,
@@ -948,7 +949,7 @@ async function resolveCredentialBindings(params: Readonly<{
     // request naming a start member needs a per-session group.
     if (selection.initialProfileId && !ownsPerSessionAssignment) {
       throw new ConnectedServicePerSessionSpawnError('initial_profile_requires_per_session_group',
-        `initialProfileId applies only to per_session_softmax groups (${selection.serviceId}/${selection.groupId})`);
+        `initialProfileId applies only to per-session groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
       group,

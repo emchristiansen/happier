@@ -653,6 +653,7 @@ export {
   ConnectedServiceAuthGroupPolicyPatchV1Schema,
   ConnectedServiceAuthGroupPolicyV1Schema,
   ConnectedServiceAuthGroupStrategyV1Schema,
+  isPerSessionConnectedServiceAuthGroupStrategy,
   ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,
   ConnectedServiceAuthGroupResponseV1Schema,
