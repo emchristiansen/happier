@@ -238,7 +238,10 @@ export async function claudeRemote(opts: {
     const argOverrides = parseClaudeSdkFlagOverridesFromArgs(opts.claudeArgs);
     const customSystemPrompt = argOverrides.customSystemPrompt ?? initial.mode.customSystemPrompt;
     const appendSystemPrompt = argOverrides.appendSystemPrompt ?? initial.mode.appendSystemPrompt;
-    const remoteSystemPrompt = getClaudeRemoteSystemPrompt({ disableTodos: initial.mode.claudeRemoteDisableTodos === true });
+    const remoteSystemPrompt = getClaudeRemoteSystemPrompt({
+        disableTodos: initial.mode.claudeRemoteDisableTodos === true,
+        alreadyPresentIn: [customSystemPrompt, appendSystemPrompt].filter(Boolean).join("\n\n"),
+    });
 
     const settingSourcesArgs = resolveSettingSourcesPassthroughArgs(mode);
     const passthroughMcpArgs = extractMcpConfigPassthroughArgs(opts.claudeArgs);

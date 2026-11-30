@@ -608,7 +608,7 @@ export const ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema = lazySchema(()
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE = 1.5;
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
 /** Services that may use per_session_softmax in version 1. */
-export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription'] as const);
+export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription', 'openai-codex'] as const);
 
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
     .object({

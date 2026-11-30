@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1, HAPPIER_BASE_SYSTEM_PROMPT_V1 } from './systemPromptBaseV1.js';
+import { buildHappierBaseSystemPromptV1, HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1, HAPPIER_BASE_SYSTEM_PROMPT_V1 } from './systemPromptBaseV1.js';
 
 describe('HAPPIER_BASE_SYSTEM_PROMPT_V1', () => {
   it('documents inline @path workspace file references', () => {
@@ -22,5 +22,25 @@ describe('HAPPIER_BASE_SYSTEM_PROMPT_V1', () => {
 
   it('states that relative attachment paths resolve against the session working directory', () => {
     expect(HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1).toMatch(/relative to the session working directory/i);
+  });
+});
+
+describe('buildHappierBaseSystemPromptV1 attachmentNotesEnabled', () => {
+  it('keeps the attachments and @path notes by default and when enabled', () => {
+    for (const prompt of [
+      buildHappierBaseSystemPromptV1(),
+      buildHappierBaseSystemPromptV1({ attachmentNotesEnabled: true }),
+    ]) {
+      expect(prompt).toContain('# Attachments');
+      expect(prompt).toContain('# Linked workspace files');
+    }
+  });
+
+  it('omits the attachments and @path notes when disabled, leaving the other blocks', () => {
+    const prompt = buildHappierBaseSystemPromptV1({ attachmentNotesEnabled: false });
+    expect(prompt).not.toContain('# Attachments');
+    expect(prompt).not.toContain('# Linked workspace files');
+    expect(prompt).toContain('# Options');
+    expect(prompt).toContain('# Session title');
   });
 });
