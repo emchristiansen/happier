@@ -218,6 +218,28 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
             }
             expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id } })).toBe(1);
             await expect(f.row("original")).resolves.toMatchObject({ status: "queued", deliveryState: "external_handoff" });
+
+            // Once the session stops being busy the handoff goes out exactly once.
+            await db.session.update({ where: { id: f.session.id }, data: { runtimeActivityState: "idle" } });
+            await expect(f.materialize()).resolves.toMatchObject({ ok: true });
+            const sentAsNew = await db.sessionPendingMessage.findMany({
+                where: { sessionId: f.session.id, localId: { startsWith: "send-as-new-" } },
+            });
+            expect(sentAsNew).toHaveLength(1);
+            await expect(f.row("original")).resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
+
+            // Its message is now in the transcript: no further re-offer.
+            const replacementRow = sentAsNew[0]!;
+            await db.session.update({ where: { id: f.session.id }, data: { seq: 1 } });
+            await db.sessionMessage.create({ data: {
+                sessionId: f.session.id, seq: 1, localId: replacementRow.localId, messageRole: "user", content: replacementRow.content as PrismaJson.SessionMessageContent,
+            } });
+            await db.sessionPendingMessage.update({
+                where: { sessionId_localId: { sessionId: f.session.id, localId: replacementRow.localId } },
+                data: { status: "queued", deliveryState: "external_handoff", updatedAt: new Date(Date.now() - 60_001) },
+            });
+            await f.materialize();
+            expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id, localId: { startsWith: "send-as-new-" } } })).toBe(1);
         });
 
         it("consumes a row whose own id is already in the transcript instead of re-offering it", async () => {

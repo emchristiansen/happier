@@ -176,10 +176,10 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
             continue;
         }
         // A handed-off message may still be queued in a busy provider: re-offering it then delivers it again.
+        // A daemon that died mid-turn does not strand this: losing the publisher (stop proof or disconnect)
+        // writes observer loss (writeSessionRuntimeActivityObserverLossInTx), which turns a non-idle state into "unknown".
         if (row.deliveryState === "external_handoff" && session.runtimeActivityState === "active") continue;
-        {
-            changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
-        }
+        changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
     }
     return changes;
 }
