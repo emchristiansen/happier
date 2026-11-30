@@ -245,8 +245,19 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
         .map((entry) => entry.retryAtMs)
         .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
         .sort((left, right) => left - right)[0] ?? null;
+      const excludedMembers = decision.selection.excluded.map((entry) => ({
+        profileId: entry.profileId, reason: entry.reason, retryAtMs: entry.retryAtMs ?? null,
+      }));
+      deps.log?.('per_session_spawn_no_eligible_member', {
+        serviceId: input.serviceId, groupId: input.groupId, decisionId, excludedMembers,
+      });
+      const reasons = excludedMembers.length === 0
+        ? 'no members'
+        : excludedMembers
+          .map((entry) => `${entry.profileId}: ${entry.reason}${entry.retryAtMs === null ? '' : ` (retry at ${entry.retryAtMs})`}`)
+          .join('; ');
       throw new ConnectedServicePerSessionSpawnError('no_eligible_member',
-        `no eligible member for a per-session assignment in ${input.serviceId}/${input.groupId}`, retryAtMs);
+        `no eligible member for a per-session assignment in ${input.serviceId}/${input.groupId}: ${reasons}`, retryAtMs);
     }
     const assignment: PerSessionSpawnAssignment = {
       profileId: decision.proposal.profileId,

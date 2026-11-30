@@ -107,6 +107,21 @@ describe('warmCachePersistence', () => {
         expect(loadSessionListWarmCacheEntries('server-a', 'account-b')).toEqual({});
     });
 
+    it('drops archived rows when hydrating the session list', () => {
+        const base = {
+            metadataVersion: 1, agentStateVersion: 1, updatedAt: 20, createdAt: 10, active: false, activeAt: 20,
+            pendingCount: 0, pendingVersion: 0, accessLevel: 'edit' as const, canApprovePermissions: true,
+            name: 'Repo', summaryText: 'Summary', path: '/home/u/repo', homeDir: '/home/u', host: 'mbp', machineId: 'm1',
+            hiddenSystemSession: false, hasPendingPermissionRequests: false, hasPendingUserActionRequests: false,
+        };
+        saveSessionListWarmCacheEntries('server-a', 'account-a', {
+            live: { ...base, sessionId: 'live', archivedAt: null },
+            gone: { ...base, sessionId: 'gone', archivedAt: 15 },
+        });
+
+        expect(Object.keys(loadSessionListWarmCacheEntries('server-a', 'account-a'))).toEqual(['live']);
+    });
+
     it('drops invalid payloads safely', () => {
         store().set(
             'session-list-warm-cache-v1:server-a:account-a',
