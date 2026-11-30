@@ -1,5 +1,45 @@
 # Pending delivery architecture
 
+## Delivery is at least once, by intent
+
+Eric, 2026-11-30: "The rule is every message delivered at least once ... ensuring
+exactly once delivery has been extremely difficult and always results in
+deadlocks. And so instead, the semantics are at least once." And: this should be
+written in the code "as something which is absolutely intended. It's not a
+mistake. It is the intent."
+
+- **The rule.** Every message is delivered at least once. A message may be
+  delivered more than once. When the first copy did land (a late acceptance, a
+  busy provider that queued it, a handoff that went through), the re-offered copy
+  lands too, about 60-130 s later. Receivers must tolerate copies; the relay is
+  never the deduper.
+- **What the re-offer is for.** No message whose delivery outcome is unknown is
+  lost: a runner dying mid-claim, a publisher replaced, an account hop, a relay or
+  daemon restart, an unechoed steer, a refused or unavailable provider. Without it
+  such a row holds custody forever and blocks every message queued behind it.
+- **How it works.** Held rows are skipped. A retryable row is re-offered as a
+  fresh `enqueue` row (`send-as-new-<hash>`, placed at the queue tail) and the old
+  row becomes a hidden `resent_as_new` tombstone. Failures after an attempt are
+  re-offered immediately; pre-acceptance refusals and `external_handoff` rows
+  after 60 s. A late acceptance of the tombstone is settled and the replacement is
+  kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
+  releases its holds and re-wakes every 60 s while rows remain.
+- **Why not exactly once.** It was tried twice and deadlocked. Upstream's
+  `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
+  was never switched on and was retired in July 2026. Queue V2 strict custody,
+  which this fork reinforced in October (fork PRs 9, 19, 24 and 25: an uncertain
+  input blocks every later materialization), stranded 24 messages behind one held
+  message (fork PR 32); upstream issues #589, #346, #318, #758 and #1049 are the
+  same shape.
+- **The choice.** At least once was chosen on 2026-10-24 in fork PRs 59 (server,
+  "keep held messages from stalling delivery") and 60 (CLI, "release local custody
+  holds").
+- **Do not "fix" duplicates here.** Do not consume, drop or skip a re-offer (for
+  example by marking due rows `already_delivered`, or by skipping `external_handoff`
+  re-offers while the session looks active) to avoid a duplicate. That trades a
+  visible copy for the deadlock above, and a runner activity state is not reset when
+  a runner dies. Tolerate copies at the receiver instead.
+
 ## Exact Codex steering (development)
 
 An explicit pending-input action can steer the selected `localId` into the
