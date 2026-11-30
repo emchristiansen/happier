@@ -261,6 +261,39 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       }
     });
 
+    it('names every excluded member and its reason in the log and the refusal message', async () => {
+      const f = await fixture();
+      recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
+      const log = vi.fn();
+      const error = await resolveConnectedServiceAuthForSpawn({
+        nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+        agentId: 'claude',
+        connectedServicesBindingsRaw: {
+          v: 1,
+          bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool' } },
+        },
+        materializationKey: 'session-reasons',
+        activeServerDir: f.activeServerDir,
+        baseDir: f.baseDir,
+        credentials,
+        api: f.api,
+        processEnv: f.processEnv,
+        runtimeQuotaSnapshots: f.runtimeQuotaSnapshots,
+        quotaFreshnessMs: 300_000,
+        nowMs: () => NOW,
+        sessionId: 'session-reasons',
+        perSessionAssignment: { ...f.deps(), log },
+        readMemberHolds: async () => heldView('a', 'b'),
+      }).then(() => null, (caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ConnectedServicePerSessionSpawnError);
+      expect((error as ConnectedServicePerSessionSpawnError).code).toBe('no_eligible_member');
+      const excludedMembers = log.mock.calls.find(([event]) => event === 'per_session_spawn_no_eligible_member')?.[1].excludedMembers as Array<{ profileId: string; reason: string }>;
+      expect(excludedMembers.length).toBeGreaterThan(0);
+      for (const member of excludedMembers) {
+        expect((error as Error).message).toContain(`${member.profileId}: ${member.reason}`);
+      }
+    });
+
     it('fails a named start on a held member over to an eligible one', async () => {
       const f = await fixture();
       recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });

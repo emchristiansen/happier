@@ -298,6 +298,16 @@ export type MachineDisplayCacheEntryV1 = z.infer<typeof MachineDisplayCacheEntry
 const SessionListCacheEntriesSchema = z.record(z.string(), SessionListCacheEntryV1Schema);
 const MachineDisplayCacheEntriesSchema = z.record(z.string(), MachineDisplayCacheEntryV1Schema);
 
+function dropArchivedSessionListCacheEntries(
+    entries: Record<string, SessionListCacheEntryV1>,
+): Record<string, SessionListCacheEntryV1> {
+    const kept: Record<string, SessionListCacheEntryV1> = {};
+    for (const [sessionId, entry] of Object.entries(entries)) {
+        if (entry.archivedAt == null) kept[sessionId] = entry;
+    }
+    return kept;
+}
+
 function capSessionListCacheEntries(
     entries: Record<string, SessionListCacheEntryV1>,
 ): Record<string, SessionListCacheEntryV1> {
@@ -413,7 +423,7 @@ export function loadSessionListWarmCacheEntries(serverId: string | null | undefi
     // trimmed here, that difference is exactly what makes the next save rewrite the key
     // at its bounded size instead of leaving the oversized blob to be reparsed forever.
     persistedSessionListBaseline.remember(key, loaded);
-    return capSessionListCacheEntries(loaded);
+    return capSessionListCacheEntries(dropArchivedSessionListCacheEntries(loaded));
 }
 
 /**
