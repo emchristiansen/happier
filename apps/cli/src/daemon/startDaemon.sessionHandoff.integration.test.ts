@@ -389,7 +389,7 @@ vi.mock('./connectedServices/quotas/resolveConnectedServiceQuotasDaemonOptions',
 }));
 
 vi.mock('./connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled', () => ({
-    resolveConnectedServicesQuotasDaemonEnabled: vi.fn(async () => false),
+    resolveConnectedServicesQuotasDaemonFeatureState: vi.fn(async () => 'disabled'),
 }));
 
 vi.mock('./connectedServices/quotas/startConnectedServiceQuotasLoop', () => ({

@@ -25,6 +25,8 @@ type WarmDeps = NonNullable<Parameters<typeof refreshAccountSettingsForMinimumVe
  */
 export async function warmActiveAccountSettingsSnapshotBestEffort(params: Readonly<{
   credentials: Credentials;
+  /** Read the server even when a scope-matching snapshot is active (it may be the cache fallback). */
+  forceRefresh?: boolean;
   logger?: WarmLogger;
   deps?: Partial<WarmDeps>;
 }>): Promise<boolean> {
@@ -34,6 +36,7 @@ export async function warmActiveAccountSettingsSnapshotBestEffort(params: Readon
       credentials: params.credentials,
       minSettingsVersion: null,
       mode: 'blocking',
+      ...(params.forceRefresh ? { forceRefresh: true } : {}),
       ...(params.deps ? { deps: params.deps } : {}),
     });
     return true;

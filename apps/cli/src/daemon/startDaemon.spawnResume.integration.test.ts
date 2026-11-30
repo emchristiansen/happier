@@ -1139,7 +1139,7 @@ vi.mock('./machine/metadata', () => ({
 }));
 
 vi.mock('./connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled', () => ({
-  resolveConnectedServicesQuotasDaemonEnabled: vi.fn(async () => false),
+  resolveConnectedServicesQuotasDaemonFeatureState: vi.fn(async () => 'disabled'),
 }));
 
 // The local wake corridor must resolve these external imports to the retained mocks.
