@@ -169,7 +169,8 @@ describe('per_session_uniform never draws a credit-backed member', () => {
   const credits: ConnectedServiceAuthGroupMemberRuntimeState = {
     quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('seven_day', 0)] },
   };
-  const spent = withMeters(meter('five_hour', 0));
+  // Reset already passed: the reading is unknown, so the member may be drawn when every other is out.
+  const spent: ConnectedServiceAuthGroupMemberRuntimeState = { quotaSnapshot: { capturedAtMs: NOW - 1_000, meters: [{ ...meter('five_hour', 0), resetAtMs: NOW - 1_000 }] } };
 
   it('redraw (failover): skips the credit-backed member while another is eligible', () => {
     for (const uniformSample of [0, 0.5, 0.99]) {
@@ -209,8 +210,36 @@ describe('per_session_uniform first draw with a stale credit-backed reading', ()
 
   it('still treats a stale spent reading without credits as unknown (eligible)', () => {
     const staleSpent: ConnectedServiceAuthGroupMemberRuntimeState = {
-      quotaSnapshot: { capturedAtMs: NOW - 10_000_000, meters: [meter('five_hour', 0)] },
+      quotaSnapshot: { capturedAtMs: NOW - 10_000_000, meters: [{ ...meter('five_hour', 0), resetAtMs: NOW - 1_000 }] },
     };
     expect(select({ members: ['spent'], states: { spent: staleSpent } }).selected?.profileId).toBe('spent');
+  });
+});
+
+describe('per_session_uniform with a stale spent window', () => {
+  const stale = (resetAtMs: number | null): ConnectedServiceAuthGroupMemberRuntimeState => ({
+    quotaSnapshot: { capturedAtMs: NOW - 10_000_000, meters: [{ ...meter('seven_day', 0), resetAtMs }] },
+  });
+
+  it('excludes a member whose stale spent window resets in the future, in the first draw and the redraw', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const first = select({ members: ['spent', 'ok'], states: { spent: stale(NOW + 3_600_000) }, uniformSample });
+      expect(first.selected?.profileId).toBe('ok');
+      const redraw = select({ members: ['mine', 'spent', 'ok'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { spent: stale(NOW + 3_600_000) }, uniformSample });
+      expect(redraw.selected?.profileId).toBe('ok');
+    }
+  });
+
+  it('keeps it out of the fallback set too', () => {
+    const selection = select({ members: ['mine', 'spent'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { spent: stale(NOW + 3_600_000) } });
+    expect(selection.selected).toBeNull();
+  });
+
+  it('treats a stale spent window whose reset has passed as unknown (eligible)', () => {
+    expect(select({ members: ['spent'], states: { spent: stale(NOW - 1_000) } }).selected?.profileId).toBe('spent');
+  });
+
+  it('treats a member with no snapshot as eligible', () => {
+    expect(select({ members: ['none'] }).selected?.profileId).toBe('none');
   });
 });
