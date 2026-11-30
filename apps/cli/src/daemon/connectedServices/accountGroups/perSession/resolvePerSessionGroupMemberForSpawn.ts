@@ -10,6 +10,7 @@ import type { ConnectedServiceBindingSelection } from '../../parseConnectedServi
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
 import { selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
@@ -102,10 +103,13 @@ export function isPerSessionMemberEligible(
     members: [member],
     memberStatesByProfileId: state.memberStatesByProfileId,
     memberHolds: state.memberHolds,
+    ...(state.policy.strategy === 'per_session_uniform' ? { creditsDoNotCountAsQuota: true } : {}),
     ...(requiredModelIds.length > 0 ? { requiredModelIds } : {}),
   });
   if (selection.selected?.profileId === profileId) return true;
   const reason = selection.excluded.find((entry) => entry.profileId === profileId)?.reason;
+  const snapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
 }
 

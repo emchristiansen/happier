@@ -141,3 +141,50 @@ describe('per_session_uniform selection', () => {
     expect(selection.reason).toBe('manual_strategy');
   });
 });
+
+describe('per_session_uniform with provider credits', () => {
+  const spentWithCredits: ConnectedServiceAuthGroupMemberRuntimeState = {
+    quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('five_hour', 0), meter('seven_day', 80)] },
+  };
+
+  it('excludes a member spent on any window even when provider credits remain', () => {
+    const selection = select({ members: ['credits', 'ok'], states: { credits: spentWithCredits }, uniformSample: 0 });
+    expect(selection.selected?.profileId).toBe('ok');
+    expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'credits', reason: 'quota_exhausted' })]);
+  });
+
+  it('keeps the credits_only behaviour for other strategies', () => {
+    const selection = selectConnectedServiceAuthGroupCandidate({
+      nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: null,
+      policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'priority' }),
+      members: [{ profileId: 'credits', priority: 1, createdAtMs: 1, enabled: true }],
+      memberStatesByProfileId: new Map([['credits', spentWithCredits]]),
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    });
+    expect(selection.selected?.profileId).toBe('credits');
+  });
+});
+
+describe('per_session_uniform never draws a credit-backed member', () => {
+  const credits: ConnectedServiceAuthGroupMemberRuntimeState = {
+    quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('seven_day', 0)] },
+  };
+  const spent = withMeters(meter('five_hour', 0));
+
+  it('redraw (failover): skips the credit-backed member while another is eligible', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({ members: ['mine', 'credits', 'ok'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits }, uniformSample });
+      expect(selection.selected?.profileId).toBe('ok');
+    }
+  });
+
+  it('fallback set: restarts from spent members but never from the credit-backed one', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({ members: ['mine', 'credits', 'spent'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits, spent }, uniformSample });
+      expect(selection.selected?.profileId).toBe('spent');
+    }
+    const onlyCredits = select({ members: ['mine', 'credits'], currentProfileId: 'mine', switchReason: 'usage_limit', states: { credits } });
+    expect(onlyCredits.selected).toBeNull();
+    expect(onlyCredits.reason).toBe('no_eligible_members');
+  });
+});

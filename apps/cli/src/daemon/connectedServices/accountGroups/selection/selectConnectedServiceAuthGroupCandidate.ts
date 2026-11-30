@@ -689,6 +689,8 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   perSession?: ConnectedServiceAuthGroupPerSessionSelectionInput;
   /** Adoption of the pool's explicit user selection still enforces all known blockers. */
   acceptLastKnownQuota?: boolean;
+  /** Treat a member with any spent allowance as exhausted even when provider credits remain (subscription-only pools). */
+  creditsDoNotCountAsQuota?: boolean;
 }>): ConnectedServiceAuthGroupCandidateSelection {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
@@ -841,7 +843,12 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       });
       continue;
     }
-    if (quotaSnapshot && isQuotaExhausted(quotaSnapshot)) {
+    // per_session_uniform is subscription-only: a spent allowance on any window excludes the member even
+    // when provider credits remain, so credits are never spent. Other strategies keep credits_only usable.
+    const creditsDoNotCountAsQuota = params.creditsDoNotCountAsQuota === true || params.policy.strategy === 'per_session_uniform';
+    if (quotaSnapshot && (creditsDoNotCountAsQuota
+      ? resolveConnectedServiceAuthGroupQuotaUsability(quotaSnapshot) !== 'included'
+      : isQuotaExhausted(quotaSnapshot))) {
       const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(quotaSnapshot, effectiveState, params.nowMs);
       excluded.push({
         profileId: member.profileId,
@@ -1124,11 +1131,16 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   let selected: ConnectedServiceAuthGroupCandidate | null = null;
   let decision: ConnectedServiceAuthGroupPerSessionDecision | undefined;
   let candidates = input.candidates;
+  // Subscription-only: a member whose last known quota is spent but credit-backed is never drawn, not even in the restart set.
+  const spendsCredits = (profileId: string) => {
+    const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+    return Boolean(snapshot) && resolveConnectedServiceAuthGroupQuotaUsability(snapshot!) === 'credits_only';
+  };
   // Failover hops indefinitely: quota readings lag, so eligibility is only a hint. When every other
   // member is excluded for a transient reason only (cooldown, spent quota, capacity), the hop starts
   // over from that full set (never the member that just failed, never disabled, held or credential-dead).
   if (candidates.length === 0 && params.switchReason) {
-    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason)).map((entry) => entry.profileId));
+    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId)).map((entry) => entry.profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {

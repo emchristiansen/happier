@@ -9,137 +9,137 @@ import type { TranslationStructure } from '../_types';
 import { zhHans } from './zh-Hans';
 
 const mcpServersUxTranslationExtension = {
-  mcpServersConfiguredEmptySubtitle: 'å»ºç«ä¸åä¼ºæå¨ãå¯å¥ä¸»æ© JSONï¼æå®è£æ¨è¦é è¨­ã',
-  mcpServersHeroSubtitle: ({ configuredCount }: { configuredCount: number }) => `Happier ä¸­å·²è¨­å® ${configuredCount} å`,
-  mcpServersHeroSubtitleEmpty: 'ä¼ºæå¨åªéå»ºç«ä¸æ¬¡ï¼å°±è½é è¦½å¶é©ç¨ä½ç½®ï¼ä¸¦å¯å¥å¶ä»å·¥å·å·²å¨ä½¿ç¨çè¨­å®ã',
-  mcpServersSegmentConfigured: 'å·²è¨­å®',
-  mcpServersSegmentConfiguredSubtitle: 'ä½ ç Happier ç®é',
-  mcpServersSegmentDetected: 'å·²åµæ¸¬å°',
-  mcpServersSegmentDetectedSubtitle: 'å¨æä¾èè¨­å®æªä¸­æ¾å°',
-  mcpServersSegmentPreview: 'é è¦½',
-  mcpServersSegmentPreviewSubtitle: 'éåå·¥ä½éæ®µå°åå¾çå§å®¹',
-  mcpServersAdvancedTitle: 'é²é',
-  mcpServersAdvancedSubtitle: 'å´æ ¼æ¨¡å¼èé©è­è¡çº',
-  mcpServersDetectedDirectoryTitle: 'å°æ¡ç®é',
-  mcpServersDetectedDirectorySubtitle: 'ä¾å°æ¡å±¤ç´è¨­å®ä½¿ç¨çå¯é¸å·¥ä½åè·¯å¾',
-  mcpServersDetectedDirectoryPlaceholder: '/å°æ¡/è·¯å¾',
-  mcpServersPreviewAgentTitle: 'å¾ç«¯',
-  mcpServersPreviewMachineTitle: 'æ©å¨',
-  mcpServersPreviewDeliveryTitle: 'å·¥å·å³é',
-  mcpServersPreviewDirectoryTitle: 'å·¥ä½åç®é',
-  mcpServersPreviewDirectorySubtitle: 'é¸æä½ æç®å¨å¶ä¸­ååå·¥ä½éæ®µçè³æå¤¾',
-  mcpServersPreviewDirectoryPlaceholder: '/workspace/è·¯å¾',
-  mcpServersPreviewRefreshTitle: 'éæ°æ´çé è¦½',
-  mcpServersPreviewRefreshSubtitle: 'çºæ­¤æå¢è§£æ Happier èæä¾èåç MCP ä¼ºæå¨',
-  mcpServersPreviewEmptyTitle: 'å°ç¡é è¦½',
-  mcpServersPreviewEmptySubtitle: 'é¸æä¸åå¾ç«¯ãæ©å¨åç®éï¼ç¶å¾éæ°æ´çä»¥æª¢è¦å¯¦éçæç MCP éåã',
-  mcpServersPreviewDirectoryRequired: 'è«åé¸æç®éä»¥é è¦½æ­¤å·¥ä½éæ®µã',
-  mcpServersBuiltInDescription: 'å¨ Happier å·¥ä½éæ®µä¸­ä¸å¾å¯ç¨ã',
+  mcpServersConfiguredEmptySubtitle: '建立一個伺服器、匯入主機 JSON，或安裝推薦預設。',
+  mcpServersHeroSubtitle: ({ configuredCount }: { configuredCount: number }) => `Happier 中已設定 ${configuredCount} 個`,
+  mcpServersHeroSubtitleEmpty: '伺服器只需建立一次，就能預覽其適用位置，並匯入其他工具已在使用的設定。',
+  mcpServersSegmentConfigured: '已設定',
+  mcpServersSegmentConfiguredSubtitle: '你的 Happier 目錄',
+  mcpServersSegmentDetected: '已偵測到',
+  mcpServersSegmentDetectedSubtitle: '在提供者設定檔中找到',
+  mcpServersSegmentPreview: '預覽',
+  mcpServersSegmentPreviewSubtitle: '這個工作階段將取得的內容',
+  mcpServersAdvancedTitle: '進階',
+  mcpServersAdvancedSubtitle: '嚴格模式與驗證行為',
+  mcpServersDetectedDirectoryTitle: '專案目錄',
+  mcpServersDetectedDirectorySubtitle: '供專案層級設定使用的可選工作區路徑',
+  mcpServersDetectedDirectoryPlaceholder: '/專案/路徑',
+  mcpServersPreviewAgentTitle: '後端',
+  mcpServersPreviewMachineTitle: '機器',
+  mcpServersPreviewDeliveryTitle: '工具傳遞',
+  mcpServersPreviewDirectoryTitle: '工作區目錄',
+  mcpServersPreviewDirectorySubtitle: '選擇你打算在其中啟動工作階段的資料夾',
+  mcpServersPreviewDirectoryPlaceholder: '/workspace/路徑',
+  mcpServersPreviewRefreshTitle: '重新整理預覽',
+  mcpServersPreviewRefreshSubtitle: '為此情境解析 Happier 與提供者原生 MCP 伺服器',
+  mcpServersPreviewEmptyTitle: '尚無預覽',
+  mcpServersPreviewEmptySubtitle: '選擇一個後端、機器和目錄，然後重新整理以檢視實際生效的 MCP 集合。',
+  mcpServersPreviewDirectoryRequired: '請先選擇目錄以預覽此工作階段。',
+  mcpServersBuiltInDescription: '在 Happier 工作階段中一律可用。',
   mcpServersSourceHappier: 'Happier',
-  mcpServersSourceBuiltIn: 'å§å»º',
-  mcpServersSourceDetected: 'å·²åµæ¸¬å°',
-  mcpServersQuickInstallTitle: 'å¿«éå®è£',
-  mcpServersQuickInstallSubtitle: 'ä¸æ­¥å®è£å¸¸è¦çéç¼è MCP ä¼ºæå¨ã',
-  mcpServersQuickInstallAction: 'å®è£',
-  mcpServersQuickInstallEmptyTitle: 'é¸æä¸åé è¨­',
-  mcpServersQuickInstallEmptySubtitle: 'é¸æä¸åæ¨è¦ç MCP ä¼ºæå¨ç¹¼çºã',
-  mcpServersEditAction: 'ç·¨è¼¯',
-  mcpServersDeleteAction: 'ç§»é¤',
-  mcpServersAddServerFlowSubtitle: 'æåè¨­å®ä¼ºæå¨ãå¯å¥ä¸»æ© JSONï¼æå¾ç²¾é¸é è¨­éå§ã',
-  mcpServersAddFlowConfigureTitle: 'è¨­å®',
-  mcpServersAddFlowConfigureSubtitle: 'æåè¨­å®',
-  mcpServersAddFlowImportJsonTitle: 'å¯å¥ JSON',
-  mcpServersAddFlowImportJsonSubtitle: 'è²¼ä¸ä¸»æ©è¨­å®',
-  mcpServersAddFlowQuickInstallTitle: 'å¿«éå®è£',
-  mcpServersAddFlowQuickInstallSubtitle: 'ç²¾é¸é è¨­',
-  mcpServersFieldCommandLine: 'å½ä»¤å',
+  mcpServersSourceBuiltIn: '內建',
+  mcpServersSourceDetected: '已偵測到',
+  mcpServersQuickInstallTitle: '快速安裝',
+  mcpServersQuickInstallSubtitle: '一步安裝常見的開發者 MCP 伺服器。',
+  mcpServersQuickInstallAction: '安裝',
+  mcpServersQuickInstallEmptyTitle: '選擇一個預設',
+  mcpServersQuickInstallEmptySubtitle: '選擇一個推薦的 MCP 伺服器繼續。',
+  mcpServersEditAction: '編輯',
+  mcpServersDeleteAction: '移除',
+  mcpServersAddServerFlowSubtitle: '手動設定伺服器、匯入主機 JSON，或從精選預設開始。',
+  mcpServersAddFlowConfigureTitle: '設定',
+  mcpServersAddFlowConfigureSubtitle: '手動設定',
+  mcpServersAddFlowImportJsonTitle: '匯入 JSON',
+  mcpServersAddFlowImportJsonSubtitle: '貼上主機設定',
+  mcpServersAddFlowQuickInstallTitle: '快速安裝',
+  mcpServersAddFlowQuickInstallSubtitle: '精選預設',
+  mcpServersFieldCommandLine: '命令列',
   mcpServersFieldCommandLinePlaceholder: 'npx -y @modelcontextprotocol/server-playwright',
-  mcpServersTransportLocalTitle: 'æ¬æ©å½ä»¤',
-  mcpServersTransportLocalSubtitle: 'å¨æé¸æ©å¨ä¸å·è¡',
-  mcpServersTransportHttpTitle: 'é ç«¯ HTTP',
-  mcpServersTransportHttpSubtitle: 'ä¾èª HTTP ç«¯é»çæ©æ¥',
-  mcpServersTransportSseTitle: 'é ç«¯ SSE',
-  mcpServersTransportSseSubtitle: 'ä¾èªä¼ºæå¨æ¨éäºä»¶çæ©æ¥',
-  mcpServersAdvancedCommandEditorTitle: 'é²éå½ä»¤ç·¨è¼¯å¨',
-  mcpServersAdvancedCommandEditorSubtitle: 'æåæåå½ä»¤èå¼æ¸',
-  mcpServersCancelSubtitle: 'é¢éèä¸å²å­æ­¤èç¨¿',
-  mcpServersImportJsonTitle: 'è²¼ä¸ MCP ä¸»æ© JSON',
-  mcpServersImportJsonSubtitle: 'æåæ¯æ´ README èæ¡é¢ä¸»æ©ä¸­å¸¸è¦çæ ¼å¼ã',
-  mcpServersImportJsonPlaceholder: '{"mcpServers":{"æ¸¬è©¦":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}',
-  mcpServersImportJsonErrorTitle: 'å¯å¥é¯èª¤',
-  mcpServersImportJsonWarningsTitle: 'å¯å¥è­¦å',
-  mcpServersImportJsonEmptyTitle: 'å°æªè§£æåºä¼ºæå¨',
-  mcpServersImportJsonEmptySubtitle: 'è²¼ä¸ä¸»æ© MCP JSONï¼ä»¥ä¾¿å¨å¯å¥åé è¦½ä¼ºæå¨ã',
-  mcpServersImportJsonAction: 'å¯å¥ä¼ºæå¨',
-  mcpServersImportMappingSavedSecret: 'ä½¿ç¨å·²å²å­çå¯é°',
-  mcpServersImportMappingMachineEnv: 'ä½¿ç¨æ©å¨ç°å¢è®æ¸',
-  mcpServersImportSecretNamePlaceholder: 'å·²å²å­çå¯é°åç¨±',
-  mcpServersImportSecretValuePlaceholder: 'å·²å²å­çå¯é°å¼',
+  mcpServersTransportLocalTitle: '本機命令',
+  mcpServersTransportLocalSubtitle: '在所選機器上執行',
+  mcpServersTransportHttpTitle: '遠端 HTTP',
+  mcpServersTransportHttpSubtitle: '來自 HTTP 端點的橋接',
+  mcpServersTransportSseTitle: '遠端 SSE',
+  mcpServersTransportSseSubtitle: '來自伺服器推送事件的橋接',
+  mcpServersAdvancedCommandEditorTitle: '進階命令編輯器',
+  mcpServersAdvancedCommandEditorSubtitle: '手動拆分命令與引數',
+  mcpServersCancelSubtitle: '離開而不儲存此草稿',
+  mcpServersImportJsonTitle: '貼上 MCP 主機 JSON',
+  mcpServersImportJsonSubtitle: '我們支援 README 與桌面主機中常見的格式。',
+  mcpServersImportJsonPlaceholder: '{"mcpServers":{"測試":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}',
+  mcpServersImportJsonErrorTitle: '匯入錯誤',
+  mcpServersImportJsonWarningsTitle: '匯入警告',
+  mcpServersImportJsonEmptyTitle: '尚未解析出伺服器',
+  mcpServersImportJsonEmptySubtitle: '貼上主機 MCP JSON，以便在匯入前預覽伺服器。',
+  mcpServersImportJsonAction: '匯入伺服器',
+  mcpServersImportMappingSavedSecret: '使用已儲存的密鑰',
+  mcpServersImportMappingMachineEnv: '使用機器環境變數',
+  mcpServersImportSecretNamePlaceholder: '已儲存的密鑰名稱',
+  mcpServersImportSecretValuePlaceholder: '已儲存的密鑰值',
   mcpServersImportMachineEnvPlaceholder: 'ENV_VAR_NAME',
-  mcpServersImportMappingMissingSecretName: ({ input }: { input: string }) => `è«è¼¸å¥ ${input} çå·²å²å­å¯é°åç¨±ã`,
-  mcpServersImportMappingMissingSecretValue: ({ input }: { input: string }) => `è«è¼¸å¥ ${input} çå·²å²å­å¯é°å¼ï¼æåæçºæ©å¨ç°å¢è®æ¸ã`,
-  mcpServersImportMappingMissingMachineEnvName: ({ input }: { input: string }) => `è«è¼¸å¥ ${input} çæ©å¨ç°å¢è®æ¸åç¨±ã`,
-  mcpServersAuthSavedSecret: 'å·²å²å­çå¯é°',
-  mcpServersAuthMachineEnv: 'æ©å¨ç°å¢è®æ¸',
-  mcpServersAuthPlainText: 'ç´æå­',
-  mcpServersAuthUnknown: 'æªç¥é©è­',
-  mcpServersAuthNone: 'ç¡é©è­',
-  mcpServersScopeAllMachines: 'æææ©å¨',
-  mcpServersScopeMachine: 'æ©å¨',
-  mcpServersScopeWorkspace: 'å·¥ä½å',
-  mcpServersScopeProviderProject: 'æä¾èå°æ¡è¨­å®',
-  mcpServersScopeProviderUser: 'æä¾èä½¿ç¨èè¨­å®',
-  mcpServersScopeBuiltIn: 'å§å»º',
-  mcpServersStatusActive: 'åç¨ä¸­',
-  mcpServersStatusAvailable: 'å¯ç¨',
-  mcpServersStatusUnavailable: 'ä¸å¯ç¨',
-  mcpServersStatusDetected: ({ provider }: { provider: string }) => `å·²å¨ ${provider} ä¸­åç¨`,
-  mcpServersStatusDisabledInProvider: ({ provider }: { provider: string }) => `å·²å¨ ${provider} ä¸­åç¨`,
-  mcpServersEditorAppliesTo: 'é©ç¨æ¼',
-  mcpServersEditorAppliesToSubtitle: 'é¸æ Happier é è¨­æå°æ­¤ä¼ºæå¨æ°å¢å°åªè£¡ã',
-  mcpServersAddApplyRule: 'æ°å¢é©ç¨è¦å',
-  mcpServersAddApplyRuleSubtitle: 'é¸ææ­¤ä¼ºæå¨é è¨­æé©ç¨çä½ç½®ã',
-  mcpServersAddApplyRuleHelp: 'å²å­æ­¤é©ç¨è¦åï¼ä½¿å¶æçºæ­¤ä¼ºæå¨è¨­å®çä¸é¨åã',
-  mcpServersAddApplyRuleSave: 'å²å­é©ç¨è¦å',
-  mcpServersDeliveryNativeTitle: 'åç MCP',
-  mcpServersDeliveryNativeSubtitle: 'æ­¤å¾ç«¯æå° Happier å·¥å·ä½çºåç MCP ä¼ºæå¨æ¥æ¶ã',
-  mcpServersDeliveryShellBridgeTitle: 'Happier Shell æ©æ¥',
-  mcpServersDeliveryShellBridgeSubtitle: 'æ­¤å¾ç«¯éé `happier tools` æ©æ¥å¼å« Happier å·¥å·ã',
-  mcpServersDeliveryUnsupportedTitle: 'ä¸æ¯æ´',
-  mcpServersDeliveryUnsupportedSubtitle: 'æ­¤å¾ç«¯ç®åä¸ææ¥æ¶ Happier å·¥å·ã',
+  mcpServersImportMappingMissingSecretName: ({ input }: { input: string }) => `請輸入 ${input} 的已儲存密鑰名稱。`,
+  mcpServersImportMappingMissingSecretValue: ({ input }: { input: string }) => `請輸入 ${input} 的已儲存密鑰值，或切換為機器環境變數。`,
+  mcpServersImportMappingMissingMachineEnvName: ({ input }: { input: string }) => `請輸入 ${input} 的機器環境變數名稱。`,
+  mcpServersAuthSavedSecret: '已儲存的密鑰',
+  mcpServersAuthMachineEnv: '機器環境變數',
+  mcpServersAuthPlainText: '純文字',
+  mcpServersAuthUnknown: '未知驗證',
+  mcpServersAuthNone: '無驗證',
+  mcpServersScopeAllMachines: '所有機器',
+  mcpServersScopeMachine: '機器',
+  mcpServersScopeWorkspace: '工作區',
+  mcpServersScopeProviderProject: '提供者專案設定',
+  mcpServersScopeProviderUser: '提供者使用者設定',
+  mcpServersScopeBuiltIn: '內建',
+  mcpServersStatusActive: '啟用中',
+  mcpServersStatusAvailable: '可用',
+  mcpServersStatusUnavailable: '不可用',
+  mcpServersStatusDetected: ({ provider }: { provider: string }) => `已在 ${provider} 中啟用`,
+  mcpServersStatusDisabledInProvider: ({ provider }: { provider: string }) => `已在 ${provider} 中停用`,
+  mcpServersEditorAppliesTo: '適用於',
+  mcpServersEditorAppliesToSubtitle: '選擇 Happier 預設應將此伺服器新增到哪裡。',
+  mcpServersAddApplyRule: '新增適用規則',
+  mcpServersAddApplyRuleSubtitle: '選擇此伺服器預設應適用的位置。',
+  mcpServersAddApplyRuleHelp: '儲存此適用規則，使其成為此伺服器設定的一部分。',
+  mcpServersAddApplyRuleSave: '儲存適用規則',
+  mcpServersDeliveryNativeTitle: '原生 MCP',
+  mcpServersDeliveryNativeSubtitle: '此後端會將 Happier 工具作為原生 MCP 伺服器接收。',
+  mcpServersDeliveryShellBridgeTitle: 'Happier Shell 橋接',
+  mcpServersDeliveryShellBridgeSubtitle: '此後端透過 `happier tools` 橋接呼叫 Happier 工具。',
+  mcpServersDeliveryUnsupportedTitle: '不支援',
+  mcpServersDeliveryUnsupportedSubtitle: '此後端目前不會接收 Happier 工具。',
 } as const;
 
 const newSessionMcpTranslationExtension = {
   mcpChipLabel: 'MCP',
   mcpChipLabelWithCount: ({ count }: { count: number }) => `MCP ${count}`,
-  mcpModalTitle: 'MCP ä¼ºæå¨',
+  mcpModalTitle: 'MCP 伺服器',
   mcpModalSubtitle: ({ machineName, directory }: { machineName: string; directory: string }) =>
-    `é è¦½ ${machineName} ä¸ ${directory} å¯ç¨ç MCP ä¼ºæå¨ã`,
-  mcpManagedToggleTitle: 'åç®¡ MCP ä¼ºæå¨',
-  mcpManagedToggleSubtitle: 'ç¶åç®¡ MCP ä¼ºæå¨å¯ç¨æ¼æ­¤å·¥ä½éæ®µæå°å¶ç´å¥ã',
-  mcpOpenSettingsTitle: 'éå MCP è¨­å®',
-  mcpOpenSettingsSubtitle: 'ç®¡çå·²è¨­å®çä¼ºæå¨ãç¶å®èå¯å¥é¸é ã',
-  mcpUnavailableNoContextTitle: 'è«åé¸ææ©å¨èç®é',
-  mcpUnavailableNoContextSubtitle: 'MCP é è¦½éè¦åææä¾ç®æ¨æ©å¨èå·¥ä½åç®éã',
-  mcpSelectedSectionTitle: 'å·²é¸å',
-  mcpAvailableSectionTitle: 'å¯ç¨',
-  mcpUnavailableSectionTitle: 'ä¸å¯ç¨',
-  mcpDetectedSectionTitle: 'å¨ä¾æåè¨­å®ä¸­åµæ¸¬å°',
-  mcpDetectedSectionTitleForAgent: ({ agentName }: { agentName: string }) => `å¨ ${agentName} è¨­å®ä¸­åµæ¸¬å°`,
-  mcpDetectedEmptyTitle: 'æªåµæ¸¬å° MCP ä¼ºæå¨',
-  mcpDetectedEmptySubtitle: 'æ´æ°ä»¥æææ­¤æ©å¨ä¸çä¾æåè¨­å®æªã',
-  mcpDetectedUnsupportedTitle: 'åµæ¸¬å°ç MCP ä¼ºæå¨ä¸å¯ç¨',
-  mcpDetectedUnsupportedSubtitle: 'æ´æ°æ­¤æ©å¨ä¸ç Happier ä»¥åç¨ä¾æåè¨­å®ææã',
-  mcpHappierSectionTitle: 'Happier MCP ä¼ºæå¨',
-  mcpHappierEmptyTitle: 'Happier ä¸­æªå®ç¾© MCP ä¼ºæå¨',
-  mcpHappierEmptySubtitle: 'å¨è¨­å®ä¸­å®ç¾© MCP ä¼ºæå¨ä»¥å¨å·¥ä½éæ®µä¸­ä½¿ç¨ã',
-  mcpReasonActiveByDefault: 'é è¨­åå«',
-  mcpReasonForcedIncluded: 'ç±è¨­å®è¦æ±',
-  mcpReasonForcedExcluded: 'å·²ç±è¨­å®æé¤',
-  mcpReasonManagedDisabled: 'åç®¡ MCP ä¼ºæå¨å·²åç¨',
-  mcpReasonBindingDisabled: 'å·²ç±ä¼ºæå¨ç¶å®åç¨',
-  mcpReasonAvailablePortable: 'é©ç¨æ¼æ­¤å·¥ä½éæ®µ',
-  mcpReasonNotPortable: 'ä¸é©ç¨æ¼æ­¤å·¥ä½éæ®µ',
+    `預覽 ${machineName} 上 ${directory} 可用的 MCP 伺服器。`,
+  mcpManagedToggleTitle: '受管 MCP 伺服器',
+  mcpManagedToggleSubtitle: '當受管 MCP 伺服器可用於此工作階段時將其納入。',
+  mcpOpenSettingsTitle: '開啟 MCP 設定',
+  mcpOpenSettingsSubtitle: '管理已設定的伺服器、綁定與匯入選項。',
+  mcpUnavailableNoContextTitle: '請先選擇機器與目錄',
+  mcpUnavailableNoContextSubtitle: 'MCP 預覽需要同時提供目標機器與工作區目錄。',
+  mcpSelectedSectionTitle: '已選取',
+  mcpAvailableSectionTitle: '可用',
+  mcpUnavailableSectionTitle: '不可用',
+  mcpDetectedSectionTitle: '在供應商設定中偵測到',
+  mcpDetectedSectionTitleForAgent: ({ agentName }: { agentName: string }) => `在 ${agentName} 設定中偵測到`,
+  mcpDetectedEmptyTitle: '未偵測到 MCP 伺服器',
+  mcpDetectedEmptySubtitle: '更新以掃描此機器上的供應商設定檔。',
+  mcpDetectedUnsupportedTitle: '偵測到的 MCP 伺服器不可用',
+  mcpDetectedUnsupportedSubtitle: '更新此機器上的 Happier 以啟用供應商設定掃描。',
+  mcpHappierSectionTitle: 'Happier MCP 伺服器',
+  mcpHappierEmptyTitle: 'Happier 中未定義 MCP 伺服器',
+  mcpHappierEmptySubtitle: '在設定中定義 MCP 伺服器以在工作階段中使用。',
+  mcpReasonActiveByDefault: '預設包含',
+  mcpReasonForcedIncluded: '由設定要求',
+  mcpReasonForcedExcluded: '已由設定排除',
+  mcpReasonManagedDisabled: '受管 MCP 伺服器已停用',
+  mcpReasonBindingDisabled: '已由伺服器綁定停用',
+  mcpReasonAvailablePortable: '適用於此工作階段',
+  mcpReasonNotPortable: '不適用於此工作階段',
 } as const;
 
 const settingsAppearanceTranslationExtension = {
@@ -178,7 +178,7 @@ const settingsAppearanceTranslationExtension = {
       paperLight: 'Paper Light',
       catppuccinMocha: 'Catppuccin Mocha',
       catppuccinMacchiato: 'Catppuccin Macchiato',
-      catppuccinFrappe: 'Catppuccin FrappÃ©',
+      catppuccinFrappe: 'Catppuccin Frappé',
       oneDarkPro: 'One Dark Pro',
       monokaiPro: 'Monokai Pro',
       githubDark: 'GitHub Dark',
@@ -264,62 +264,62 @@ const settingsAppearanceTranslationExtension = {
     },
   },
   sessionListDensity: {
-    title: 'å·¥ä½éæ®µåè¡¨å¯åº¦',
-    subtitle: 'é¸æå·¥ä½éæ®µå¨å´éæ¬ä¸­çé¡¯ç¤ºæ¹å¼',
-    detailed: 'è©³ç´°',
-    detailedDescription: 'å«é ­åèçæçå®æ´å°ºå¯¸å',
-    cozy: 'ä¸­ç­',
-    cozyDescription: 'æ´å°çå«é ­åå',
-    narrow: 'çªç',
-    narrowDescription: 'å«å¾®åé ­åççªå',
+    title: '工作階段列表密度',
+    subtitle: '選擇工作階段在側邊欄中的顯示方式',
+    detailed: '詳細',
+    detailedDescription: '含頭像與狀態的完整尺寸列',
+    cozy: '中等',
+    cozyDescription: '更小的含頭像列',
+    narrow: '窄版',
+    narrowDescription: '含微型頭像的窄列',
   },
 } as const;
 
 const zhHantAcpCatalogSettingsExtension = {
-    acpCatalog: 'ACP å¾ç«¯',
-    acpCatalogSubtitle: 'ç®¡çå§å»ºèèªè¨ ACP å¾ç«¯',
-    acpCatalogBuiltIn: 'å§å»º ACP',
-    acpCatalogBuiltInFooter: 'å§å»ºçéç¨ ACP ä»£çå®ç¾©å¨å±äº«ç®éä¸­ï¼ä¸¦ééå±äº« ACP å·è¡éæ®µå·è¡ã',
-    acpCatalogBackends: 'èªè¨å¾ç«¯',
-    acpCatalogBackendsFooter: 'æ¯åèªè¨å¾ç«¯é½æ¯ä¸åå¯é¸æçãç¸å®¹ ACP ç CLI å®ç¾©ï¼ææèªå·±çååå¨ãé è¨­å¼èé©è­è¨­å®ã',
-    acpCatalogBackendsEmptyTitle: 'æ²æèªè¨ ACP å¾ç«¯',
-    acpCatalogBackendsEmptySubtitle: 'æ°å¢ä¸åå¾ç«¯ä»¥å»ºç«å¯é¸æçèªè¨ ACP å¾ç«¯ã',
-    acpCatalogAddBackend: 'æ°å¢ ACP å¾ç«¯',
-    acpCatalogAddBackendSubtitle: 'å»ºç«èªè¨ ACP å¾ç«¯',
-    acpCatalogBackendEditorTitle: 'ACP å¾ç«¯',
-    acpCatalogBasics: 'åºç¤',
-    acpCatalogLauncher: 'ååå¨',
-    acpCatalogEnv: 'ç°å¢',
-    acpCatalogAddEnv: 'æ°å¢ç°å¢è®æ¸',
-    acpCatalogAddEnvSubtitle: 'å²å­å­é¢å¼æç¹«çµå·²å²å­çå¯é°',
-    acpCatalogEnvEmptyTitle: 'æ²æç°å¢è®æ¸',
-    acpCatalogEnvEmptySubtitle: 'çºæ­¤å¾ç«¯æ°å¢ååæè®æ¸ã',
-    acpCatalogAuth: 'é©è­',
-    acpCatalogAuthSupport: 'é©è­æ¯æ´',
-    acpCatalogAuthParser: 'çæè§£æå¨',
-    acpCatalogCapabilities: 'è½å',
-    acpCatalogTransportProfile: 'å³è¼¸è¨­å®',
-    acpCatalogSupportsLoadSession: 'æ¯æ´æ¢å¾©å·¥ä½éæ®µ',
-    acpCatalogSupportsModes: 'æ¯æ´æ¨¡å¼',
-    acpCatalogSupportsModels: 'æ¯æ´æ¨¡å',
-    acpCatalogSupportsConfigOptions: 'æ¯æ´è¨­å®é¸é ',
-    acpCatalogPromptImageSupport: 'æç¤ºåçæ¯æ´',
+    acpCatalog: 'ACP 後端',
+    acpCatalogSubtitle: '管理內建與自訂 ACP 後端',
+    acpCatalogBuiltIn: '內建 ACP',
+    acpCatalogBuiltInFooter: '內建的通用 ACP 代理定義在共享目錄中，並透過共享 ACP 執行階段執行。',
+    acpCatalogBackends: '自訂後端',
+    acpCatalogBackendsFooter: '每個自訂後端都是一個可選擇的、相容 ACP 的 CLI 定義，擁有自己的啟動器、預設值與驗證設定。',
+    acpCatalogBackendsEmptyTitle: '沒有自訂 ACP 後端',
+    acpCatalogBackendsEmptySubtitle: '新增一個後端以建立可選擇的自訂 ACP 後端。',
+    acpCatalogAddBackend: '新增 ACP 後端',
+    acpCatalogAddBackendSubtitle: '建立自訂 ACP 後端',
+    acpCatalogBackendEditorTitle: 'ACP 後端',
+    acpCatalogBasics: '基礎',
+    acpCatalogLauncher: '啟動器',
+    acpCatalogEnv: '環境',
+    acpCatalogAddEnv: '新增環境變數',
+    acpCatalogAddEnvSubtitle: '儲存字面值或繫結已儲存的密鑰',
+    acpCatalogEnvEmptyTitle: '沒有環境變數',
+    acpCatalogEnvEmptySubtitle: '為此後端新增啟動時變數。',
+    acpCatalogAuth: '驗證',
+    acpCatalogAuthSupport: '驗證支援',
+    acpCatalogAuthParser: '狀態解析器',
+    acpCatalogCapabilities: '能力',
+    acpCatalogTransportProfile: '傳輸設定',
+    acpCatalogSupportsLoadSession: '支援恢復工作階段',
+    acpCatalogSupportsModes: '支援模式',
+    acpCatalogSupportsModels: '支援模型',
+    acpCatalogSupportsConfigOptions: '支援設定選項',
+    acpCatalogPromptImageSupport: '提示圖片支援',
     acpCatalogFieldId: 'ID',
-    acpCatalogFieldName: 'åç¨±',
-    acpCatalogFieldTitle: 'æ¨é¡',
-    acpCatalogFieldDescription: 'èªªæ',
-    acpCatalogFieldCommand: 'å½ä»¤',
-    acpCatalogFieldArgs: 'å¼æ¸ï¼æ¯è¡ä¸åï¼',
-    acpCatalogMachineLoginKey: 'æ©å¨ç»å¥éé°',
-    acpCatalogDocsUrl: 'æä»¶ URL',
-    acpCatalogLoginCommand: 'ç»å¥å½ä»¤',
-    acpCatalogLoginArgs: 'ç»å¥å¼æ¸ï¼æ¯è¡ä¸åï¼',
-    acpCatalogStatusCommand: 'çæå½ä»¤æ¨è¨ï¼æ¯è¡ä¸åï¼',
-    acpCatalogDefaultMode: 'é è¨­æ¨¡å¼',
-    acpCatalogDefaultModel: 'é è¨­æ¨¡å',
-    acpCatalogDeleteBackendTitle: 'åªé¤ ACP å¾ç«¯ï¼',
-    acpCatalogDeleteBackendConfirm: ({ name }: { name: string }) => `åªé¤ã${name}ãï¼`,
-    acpCatalogValidationFailed: 'ACP ç®éè¨­å®ç¡æã',
+    acpCatalogFieldName: '名稱',
+    acpCatalogFieldTitle: '標題',
+    acpCatalogFieldDescription: '說明',
+    acpCatalogFieldCommand: '命令',
+    acpCatalogFieldArgs: '引數（每行一個）',
+    acpCatalogMachineLoginKey: '機器登入金鑰',
+    acpCatalogDocsUrl: '文件 URL',
+    acpCatalogLoginCommand: '登入命令',
+    acpCatalogLoginArgs: '登入引數（每行一個）',
+    acpCatalogStatusCommand: '狀態命令標記（每行一個）',
+    acpCatalogDefaultMode: '預設模式',
+    acpCatalogDefaultModel: '預設模型',
+    acpCatalogDeleteBackendTitle: '刪除 ACP 後端？',
+    acpCatalogDeleteBackendConfirm: ({ name }: { name: string }) => `刪除「${name}」？`,
+    acpCatalogValidationFailed: 'ACP 目錄設定無效。',
 } as const;
 
 const acpCatalogTranslationExtension = {
@@ -329,255 +329,255 @@ const acpCatalogTranslationExtension = {
 
 const memoryEmbeddingsTranslationExtension = {
   status: {
-    embeddingsTitle: 'åµå¥å·è¡ç°å¢',
-    embeddingsProviderTitle: 'åµå¥æä¾è',
-    embeddingsModelTitle: 'åµå¥æ¨¡å',
-    embeddingsDisabled: 'åµå¥å·²åç¨',
-    embeddingsReady: 'åµå¥å·²å°±ç·',
-    embeddingsDownloading: 'åµå¥æ¨¡åæ­£å¨ä¸è¼',
-    embeddingsFallback: 'åµå¥ä¸å¯ç¨ï¼æ¹ç¨ç´æå­åé',
-    embeddingsUnavailable: 'åµå¥ä¸å¯ç¨',
-    embeddingsError: 'åµå¥åå§åå¤±æ',
-    embeddingsProviderLocal: 'æ¬æ©æ¨¡å',
-    embeddingsProviderOpenAiCompatible: 'ç¸å®¹ OpenAI çç«¯é»',
+    embeddingsTitle: '嵌入執行環境',
+    embeddingsProviderTitle: '嵌入提供者',
+    embeddingsModelTitle: '嵌入模型',
+    embeddingsDisabled: '嵌入已停用',
+    embeddingsReady: '嵌入已就緒',
+    embeddingsDownloading: '嵌入模型正在下載',
+    embeddingsFallback: '嵌入不可用，改用純文字回退',
+    embeddingsUnavailable: '嵌入不可用',
+    embeddingsError: '嵌入初始化失敗',
+    embeddingsProviderLocal: '本機模型',
+    embeddingsProviderOpenAiCompatible: '相容 OpenAI 的端點',
   },
   embeddings: {
-    groupTitle: 'åµå¥',
+    groupTitle: '嵌入',
     groupFooter:
-      'é¸ç¨ï¼å¯ééæ¬æ©æ¨¡åæä½ èªå·±ç OpenAI ç¸å®¹ç«¯é»ä¾æåæ·±åº¦æå°çæåºææã',
+      '選用：可透過本機模型或你自己的 OpenAI 相容端點來提升深度搜尋的排序效果。',
     mode: {
-      title: 'åµå¥æ¨¡å¼',
+      title: '嵌入模式',
       options: {
-        disabledTitle: 'éé',
-        disabledSubtitle: 'æ·±åº¦æå°åä½¿ç¨æå­æåº',
-        balancedTitle: 'å¹³è¡¡',
-        balancedSubtitle: 'å¿«éé©è­éçæ¬æ©é è¨­',
-        longContextTitle: 'é·ä¸ä¸æ',
-        longContextSubtitle: 'æ´é©åæ´å¤§çå°è©±çæ®µ',
-        qualityTitle: 'åè³ª',
-        qualitySubtitle: 'ç¨æ¼è©ä¼°çè¼é«ææ¬æ¬æ©é è¨­',
-        customTitle: 'èªè¨',
-        customSubtitle: 'é¸æä½ èªå·±çæä¾èèæ¨¡å',
+        disabledTitle: '關閉',
+        disabledSubtitle: '深度搜尋僅使用文字排序',
+        balancedTitle: '平衡',
+        balancedSubtitle: '快速驗證過的本機預設',
+        longContextTitle: '長上下文',
+        longContextSubtitle: '更適合更大的對話片段',
+        qualityTitle: '品質',
+        qualitySubtitle: '用於評估的較高成本本機預設',
+        customTitle: '自訂',
+        customSubtitle: '選擇你自己的提供者與模型',
       },
     },
     provider: {
-      title: 'æä¾è',
+      title: '提供者',
       options: {
-        localTitle: 'æ¬æ©æ¨¡å',
-        localSubtitle: 'ç± Happier ç®¡çï¼ä¸¦å¨é¦æ¬¡ä½¿ç¨æä¸è¼',
-        openAiCompatibleTitle: 'ç¸å®¹ OpenAI çç«¯é»',
-        openAiCompatibleSubtitle: 'ä½¿ç¨ä½ èªå·±çåµå¥ä¼ºæå¨è API éé°',
+        localTitle: '本機模型',
+        localSubtitle: '由 Happier 管理，並在首次使用時下載',
+        openAiCompatibleTitle: '相容 OpenAI 的端點',
+        openAiCompatibleSubtitle: '使用你自己的嵌入伺服器與 API 金鑰',
       },
     },
-    notSet: 'æªè¨­å®',
-    secretSet: 'å·²è¨­å®',
-    secretNotSet: 'æªè¨­å®',
-    queryPrefixTitle: 'æ¥è©¢åç¶´',
-    queryPrefixPromptBody: 'å¨åµå¥ä¹åéå å°ä½¿ç¨èæå°æ¥è©¢çé¸ç¨åç¶´ã',
-    documentPrefixTitle: 'æä»¶åç¶´',
-    documentPrefixPromptBody: 'å¨åµå¥ä¹åéå å°å·²ç´¢å¼è¨æ¶åå¡çé¸ç¨åç¶´ã',
+    notSet: '未設定',
+    secretSet: '已設定',
+    secretNotSet: '未設定',
+    queryPrefixTitle: '查詢前綴',
+    queryPrefixPromptBody: '在嵌入之前附加到使用者搜尋查詢的選用前綴。',
+    documentPrefixTitle: '文件前綴',
+    documentPrefixPromptBody: '在嵌入之前附加到已索引記憶區塊的選用前綴。',
     openAi: {
-      baseUrlTitle: 'åºç¤ URL',
-      baseUrlPromptBody: 'è¼¸å¥ç¸å®¹ OpenAI çåµå¥ç«¯é»åºç¤ URLã',
-      modelTitle: 'é ç«¯æ¨¡å',
-      modelPromptBody: 'è¼¸å¥è¦åé ç«¯ç«¯é»è«æ±çåµå¥æ¨¡å IDã',
-      apiKeyTitle: 'API éé°',
-      apiKeyPromptBody: 'è¼¸å¥é ç«¯åµå¥ç«¯é»ä½¿ç¨ç API éé°ã',
-      dimensionsTitle: 'ç¶­åº¦',
-      dimensionsPromptBody: 'æ¯æ´æ­¤è¨­å®çç«¯é»å¯é¸çè¼¸åºç¶­åº¦è¦å¯«ã',
+      baseUrlTitle: '基礎 URL',
+      baseUrlPromptBody: '輸入相容 OpenAI 的嵌入端點基礎 URL。',
+      modelTitle: '遠端模型',
+      modelPromptBody: '輸入要向遠端端點請求的嵌入模型 ID。',
+      apiKeyTitle: 'API 金鑰',
+      apiKeyPromptBody: '輸入遠端嵌入端點使用的 API 金鑰。',
+      dimensionsTitle: '維度',
+      dimensionsPromptBody: '支援此設定的端點可選的輸出維度覆寫。',
     },
     advanced: {
-      ftsWeightTitle: 'æå­æåæ¬é',
-      ftsWeightPromptBody: 'åä½µçµææ SQLite å¨ææåçç¸å°æ¬éã',
-      embeddingWeightTitle: 'åµå¥æåæ¬é',
-      embeddingWeightPromptBody: 'åä½µçµææåµå¥ç¸ä¼¼åº¦çç¸å°æ¬éã',
+      ftsWeightTitle: '文字排名權重',
+      ftsWeightPromptBody: '合併結果時 SQLite 全文排名的相對權重。',
+      embeddingWeightTitle: '嵌入排名權重',
+      embeddingWeightPromptBody: '合併結果時嵌入相似度的相對權重。',
     },
   },
 } as const;
 
 const promptLibraryUxRefinementTranslationExtension = {
   zhHant: {
-    promptsSubtitle: 'å¯éç¨çæç¤ºæä»¶',
-    skillsSubtitle: 'å¯éç¨çæè½å¥ä»¶',
-    addPrompt: 'æ°å¢æç¤º',
-    addPromptSubtitle: 'å»ºç«æ°çæç¤ºæä»¶',
-    addSkill: 'æ°å¢æè½',
-    addSkillSubtitle: 'å»ºç«æ°çæè½å¥ä»¶',
-    newTemplateSubtitle: 'å»ºç«å¯éç¨çæç·æ¨¡æ¿',
-    noPrompts: 'å°ç¡æç¤º',
-    noPromptsSubtitle: 'åå»ºç«ä¸åæç¤ºï¼æè½éå§å»ºç«æ¨¡æ¿èç³»çµ±æç¤ºè£åå§å®¹ã',
-    noSkills: 'å°ç¡æè½',
-    noSkillsSubtitle: 'å»ºç«æè½å¥ä»¶ä»¥éç¨ SKILL.md æä»¤ã',
-    imported: 'å·²å¯å¥',
-    builtIn: 'å§å»º',
-    general: 'ä¸è¬',
-    promptNameLabel: 'æç¤ºåç¨±',
-    promptContent: 'æç¤ºå§å®¹',
-    skillNameLabel: 'æè½åç¨±',
-    skillContent: 'SKILL.md å§å®¹',
-    supportingFiles: 'æ¯æ´æªæ¡',
-    supportingFilesEmptyTitle: 'å°ç¡æ¯æ´æªæ¡',
-    supportingFilesEmptySubtitle: 'æ°å¢å¯éç¨æªæ¡ï¼è®å®åèæ­¤æè½ä¸èµ·å¯åºã',
-    supportingFilesSaveFirstTitle: 'è«åå²å­æ­¤æè½',
-    supportingFilesSaveFirstSubtitle: 'åå»ºç«æè½ï¼åå å¥æ¯æ´æªæ¡ã',
-    addSupportingFile: 'æ°å¢æ¯æ´æªæ¡',
-    addSupportingFileSubtitle: 'å¨æ­¤æè½å¥ä»¶ä¸­å»ºç«å¦ä¸åæªæ¡',
-    editSupportingFile: 'ç·¨è¼¯æ¯æ´æªæ¡',
-    newSupportingFile: 'æ°çæ¯æ´æªæ¡',
-    supportingFilePathLabel: 'æªæ¡è·¯å¾',
+    promptsSubtitle: '可重用的提示文件',
+    skillsSubtitle: '可重用的技能套件',
+    addPrompt: '新增提示',
+    addPromptSubtitle: '建立新的提示文件',
+    addSkill: '新增技能',
+    addSkillSubtitle: '建立新的技能套件',
+    newTemplateSubtitle: '建立可重用的斜線模板',
+    noPrompts: '尚無提示',
+    noPromptsSubtitle: '先建立一個提示，才能開始建立模板與系統提示補充內容。',
+    noSkills: '尚無技能',
+    noSkillsSubtitle: '建立技能套件以重用 SKILL.md 指令。',
+    imported: '已匯入',
+    builtIn: '內建',
+    general: '一般',
+    promptNameLabel: '提示名稱',
+    promptContent: '提示內容',
+    skillNameLabel: '技能名稱',
+    skillContent: 'SKILL.md 內容',
+    supportingFiles: '支援檔案',
+    supportingFilesEmptyTitle: '尚無支援檔案',
+    supportingFilesEmptySubtitle: '新增可重用檔案，讓它們與此技能一起匯出。',
+    supportingFilesSaveFirstTitle: '請先儲存此技能',
+    supportingFilesSaveFirstSubtitle: '先建立技能，再加入支援檔案。',
+    addSupportingFile: '新增支援檔案',
+    addSupportingFileSubtitle: '在此技能套件中建立另一個檔案',
+    editSupportingFile: '編輯支援檔案',
+    newSupportingFile: '新的支援檔案',
+    supportingFilePathLabel: '檔案路徑',
     supportingFilePathPlaceholder: 'templates/review.md',
-    supportingFileContent: 'æªæ¡å§å®¹',
-    supportingFileTextSubtitle: 'æå­æª',
-    supportingFileBinarySubtitle: 'äºé²ä½æªæ¡ Â· åä¾å¯åº',
-    deleteSupportingFileTitle: 'åªé¤æ¯æ´æªæ¡ï¼',
-    deleteSupportingFileConfirm: 'éæå¾æè½å¥ä»¶ç§»é¤æ­¤æªæ¡ã',
-    linkedAssetsCount: ({ count }: { count: number }) => `${count} åå¯åº`,
-    manageExternalAssets: 'ç®¡çå¤é¨è³ç¢',
-    deleteLibraryItemTitle: 'åªé¤è³æåº«é ç®ï¼',
-    deleteLibraryItemBody: 'éæå¾è³æåº«ç§»é¤è©²é ç®ï¼ä¸¦è§£é¤åç§å®çæ¨¡æ¿æç³»çµ±æç¤ºè£åå§å®¹ã',
-    folders: 'è³æå¤¾',
-    foldersSubtitle: 'ç¨å·åè³æå¤¾æ´çæç¤ºèæè½',
-    addFolder: 'æ°å¢è³æå¤¾',
-    addFolderSubtitle: 'çºè³æåº«é ç®å»ºç«å¯éç¨è³æå¤¾',
-    foldersEmptyTitle: 'å°ç¡è³æå¤¾',
-    foldersEmptySubtitle: 'å»ºç«è³æå¤¾ä¾æ´çæç¤ºèæè½ã',
-    renameFolder: 'éæ°å½åè³æå¤¾',
-    deleteFolderTitle: 'åªé¤è³æå¤¾ï¼',
-    deleteFolderBody: 'éæç§»é¤ç®åä½¿ç¨æ­¤è³æå¤¾çæç¤ºèæè½ä¸çè³æå¤¾ææ´¾ã',
-    folderUsageCount: ({ count }: { count: number }) => `${count} åé ç®`,
-    folderLabel: 'è³æå¤¾',
-    folderPlaceholder: 'è³æå¤¾åç¨±',
-    tagsLabel: 'æ¨ç±¤',
-    tagsPlaceholder: 'æ¨ç±¤ä¸, æ¨ç±¤äº',
-    addToStackSubtitle: 'é¸æè¦å å¥æ­¤èçæç¤ºææè½',
-    externalAssetsImportAction: 'å¯å¥',
-    externalAssetsLinkedTo: ({ title }: { title: string }) => `å·²é£çµå° ${title}`,
-    externalAssetsExportTarget: 'ç®æ¨',
-    externalAssetsInstallMethod: 'å®è£æ¹å¼',
-    externalAssetsInstallMethodCopy: 'è¤è£½æªæ¡',
-    externalAssetsInstallMethodCopySubtitle: 'å°ç¨ç«å¯æ¬å¯«å¥æé¸ç®æ¨ä½ç½®',
-    externalAssetsInstallMethodSymlink: 'ç¬¦èé£çµï¼å»ºè­°ï¼',
-    externalAssetsInstallMethodSymlinkSubtitle: 'å°ç®æ¨é£çµå° Happier ç®¡ççå¯æ¬ï¼æ¹ä¾¿å¾çºæ´æ°',
-    registriesAddGitSourceSubtitle: 'æ°å¢ Git å²å­åº«ææ¬æ©æª¢åºä½çºç»éä¾æº',
-    registriesSourceTitleLabel: 'ä¾æºæ¨é¡',
-    registriesSourceUrlLabel: 'å²å­åº« URL ææ¬æ©è·¯å¾',
-    registriesSearchLabel: 'æå°ç»é',
-    registriesSearchPlaceholder: 'æå°æè½ï¼ä¾å¦ï¼designï¼',
-    registriesItemSource: 'ä¾æºå²å­åº«',
-    registriesItemPath: 'ç»éè·¯å¾',
-    registriesItemFiles: 'æ¯æ´æªæ¡',
-    registriesItemPreview: 'SKILL.md é è¦½',
-    registriesItemPreviewUnavailable: 'éåç»éé ç®æ²æå¯ç¨ç SKILL.md é è¦½ã',
-    registriesItemImportSubtitle: 'å°éåæè½å¥ä»¶å¯å¥ Happier è³æåº«',
-    registriesItemInstallAction: 'å®è£å°æ©å¨',
-    registriesItemInstallConfirmTitle: 'è¦å®è£éåç»éé ç®åï¼',
-    registriesItemInstallConfirmBody: 'éæåææè½å¯å¥ä½ çè³æåº«ï¼ç¶å¾å®è£å°æé¸æ©å¨ç®æ¨ã',
-    templateTargetPromptLabel: 'æç¤º',
-    templateTargetPromptPlaceholder: 'é¸ææç¤º',
-    editSelectedPrompt: 'ç·¨è¼¯æé¸æç¤º',
-    editSelectedPromptDisabled: 'è«åé¸ææç¤º',
-    templateNameLabel: 'æ¨¡æ¿åç¨±',
-    templateTokenLabel: 'æç·å½ä»¤',
-    templatesEmptyTitle: 'å°ç¡æ¨¡æ¿',
-    templatesEmptySubtitle: 'å»ºç«æç·æ¨¡æ¿ä»¥å¿«éæå¥æç¤ºã',
-    librarySearchPlaceholder: 'æå°è³æåº«',
+    supportingFileContent: '檔案內容',
+    supportingFileTextSubtitle: '文字檔',
+    supportingFileBinarySubtitle: '二進位檔案 · 僅供匯出',
+    deleteSupportingFileTitle: '刪除支援檔案？',
+    deleteSupportingFileConfirm: '這會從技能套件移除此檔案。',
+    linkedAssetsCount: ({ count }: { count: number }) => `${count} 個匯出`,
+    manageExternalAssets: '管理外部資產',
+    deleteLibraryItemTitle: '刪除資料庫項目？',
+    deleteLibraryItemBody: '這會從資料庫移除該項目，並解除參照它的模板或系統提示補充內容。',
+    folders: '資料夾',
+    foldersSubtitle: '用具名資料夾整理提示與技能',
+    addFolder: '新增資料夾',
+    addFolderSubtitle: '為資料庫項目建立可重用資料夾',
+    foldersEmptyTitle: '尚無資料夾',
+    foldersEmptySubtitle: '建立資料夾來整理提示與技能。',
+    renameFolder: '重新命名資料夾',
+    deleteFolderTitle: '刪除資料夾？',
+    deleteFolderBody: '這會移除目前使用此資料夾的提示與技能上的資料夾指派。',
+    folderUsageCount: ({ count }: { count: number }) => `${count} 個項目`,
+    folderLabel: '資料夾',
+    folderPlaceholder: '資料夾名稱',
+    tagsLabel: '標籤',
+    tagsPlaceholder: '標籤一, 標籤二',
+    addToStackSubtitle: '選擇要加入此處的提示或技能',
+    externalAssetsImportAction: '匯入',
+    externalAssetsLinkedTo: ({ title }: { title: string }) => `已連結到 ${title}`,
+    externalAssetsExportTarget: '目標',
+    externalAssetsInstallMethod: '安裝方式',
+    externalAssetsInstallMethodCopy: '複製檔案',
+    externalAssetsInstallMethodCopySubtitle: '將獨立副本寫入所選目標位置',
+    externalAssetsInstallMethodSymlink: '符號連結（建議）',
+    externalAssetsInstallMethodSymlinkSubtitle: '將目標連結到 Happier 管理的副本，方便後續更新',
+    registriesAddGitSourceSubtitle: '新增 Git 儲存庫或本機檢出作為登錄來源',
+    registriesSourceTitleLabel: '來源標題',
+    registriesSourceUrlLabel: '儲存庫 URL 或本機路徑',
+    registriesSearchLabel: '搜尋登錄',
+    registriesSearchPlaceholder: '搜尋技能（例如：design）',
+    registriesItemSource: '來源儲存庫',
+    registriesItemPath: '登錄路徑',
+    registriesItemFiles: '支援檔案',
+    registriesItemPreview: 'SKILL.md 預覽',
+    registriesItemPreviewUnavailable: '這個登錄項目沒有可用的 SKILL.md 預覽。',
+    registriesItemImportSubtitle: '將這個技能套件匯入 Happier 資料庫',
+    registriesItemInstallAction: '安裝到機器',
+    registriesItemInstallConfirmTitle: '要安裝這個登錄項目嗎？',
+    registriesItemInstallConfirmBody: '這會先把技能匯入你的資料庫，然後安裝到所選機器目標。',
+    templateTargetPromptLabel: '提示',
+    templateTargetPromptPlaceholder: '選擇提示',
+    editSelectedPrompt: '編輯所選提示',
+    editSelectedPromptDisabled: '請先選擇提示',
+    templateNameLabel: '模板名稱',
+    templateTokenLabel: '斜線命令',
+    templatesEmptyTitle: '尚無模板',
+    templatesEmptySubtitle: '建立斜線模板以快速插入提示。',
+    librarySearchPlaceholder: '搜尋資料庫',
   },
 } as const;
 
 const sessionHandoffTranslationExtensions = {
   'zh-Hant': {
     transferSessionData: {
-      title: "å³è¼¸å·¥ä½éæ®µè³æ",
-      subtitle: "å°æ­¤å·¥ä½éæ®µçå°è©±è¨éè¤è£½å°å¦ä¸å°æ©å¨ãå¦æé£è£¡å·²æè¨éï¼è«ééæ­¤é¸é ã",
-      checking: "æ­£å¨æª¢æ¥å©å°æ©å¨æ¯å¦æ¯æ´â¦",
-      agentRequiresTransfer: "æ­¤æºæ§é«éè¦å¨æ©å¨ä¹éå³è¼¸å·¥ä½éæ®µè³æã",
-      updateRequired: "è«æ´æ°å©å°æ©å¨ä¸ç Happier ä»¥ééæ­¤é¸é ã",
-      sessionMissing: "ç®æ¨æ©å¨ä¸æ²ææ­¤å·¥ä½éæ®µçå°è©±è¨éãè«éåãå³è¼¸å·¥ä½éæ®µè³æãå¾éè©¦ã",
-      workspaceRequiresTransfer: "è«éåãå³è¼¸å·¥ä½éæ®µè³æãä»¥è¤è£½æåæ­¥å·¥ä½åæªæ¡ã",
+      title: "傳輸工作階段資料",
+      subtitle: "將此工作階段的對話記錄複製到另一台機器。如果那裡已有記錄，請關閉此選項。",
+      checking: "正在檢查兩台機器是否支援…",
+      agentRequiresTransfer: "此智慧體需要在機器之間傳輸工作階段資料。",
+      updateRequired: "請更新兩台機器上的 Happier 以關閉此選項。",
+      sessionMissing: "目標機器上沒有此工作階段的對話記錄。請開啟「傳輸工作階段資料」後重試。",
+      workspaceRequiresTransfer: "請開啟「傳輸工作階段資料」以複製或同步工作區檔案。",
     },
     activeWarning: {
-      title: 'æ­¤å·¥ä½éæ®µä»å¨éå°è£ç½®ä¸å·è¡',
-      message: 'éå§ç§»äº¤åï¼Happier æåå¨éå°è£ç½®ä¸åæ­¢æ­¤å·¥ä½éæ®µï¼åå°å¶è½ç§»å°æé¸è£ç½®ã',
-      confirm: 'å¨æ­¤åæ­¢ä¸¦ç§»äº¤',
+      title: '此工作階段仍在這台裝置上執行',
+      message: '開始移交前，Happier 會先在這台裝置上停止此工作階段，再將其轉移到所選裝置。',
+      confirm: '在此停止並移交',
     },
     progress: {
-      title: 'æ­£å¨ç§»äº¤å·¥ä½éæ®µ',
-      message: 'æ­£å¨æºåç®æ¨æ©å¨ä¸¦ç§»åå·¥ä½éæ®µçæã',
-      planned: 'å·²è¦å',
-      transferred: 'å·²å³è¼¸',
-      remaining: 'å©é¤',
+      title: '正在移交工作階段',
+      message: '正在準備目標機器並移動工作階段狀態。',
+      planned: '已規劃',
+      transferred: '已傳輸',
+      remaining: '剩餘',
       timeline: {
-        scanSource: 'ææä¾æº',
-        plan: 'è¦åè®æ´',
-        transferBlobs: 'å³è¼¸æªæ¡',
-        stageTarget: 'æºåç®æ¨',
-        apply: 'å¥ç¨è®æ´',
-        importSession: 'å¯å¥å·¥ä½éæ®µ',
-        finalize: 'å®æ',
+        scanSource: '掃描來源',
+        plan: '規劃變更',
+        transferBlobs: '傳輸檔案',
+        stageTarget: '準備目標',
+        apply: '套用變更',
+        importSession: '匯入工作階段',
+        finalize: '完成',
       },
     },
     failure: {
-      title: 'å·¥ä½éæ®µç§»äº¤å¤±æ',
-      message: 'ç¡æ³å®æç§»äº¤ãä½ å¯ä»¥éæ°åè©¦éæ¬¡å³è¼¸ã',
+      title: '工作階段移交失敗',
+      message: '無法完成移交。你可以重新嘗試這次傳輸。',
     },
     recovery: {
-      title: 'éå°è£ç½®ä¸çå·¥ä½éæ®µå¨ç§»äº¤å®æåå·²åæ­¢',
+      title: '這台裝置上的工作階段在移交完成前已停止',
       messageAfterSourceStop:
-        'Happier å·²ç¶å¨éå°è£ç½®ä¸åæ­¢äºæ­¤å·¥ä½éæ®µï¼ä½æªè½å¨ç®æ¨è£ç½®ä¸å®æååãä½ å¯ä»¥å¨æ­¤éæ°ååï¼æå¨æ¢å¾©ç®æ¨è£ç½®æéç¶­æåæ­¢çæã',
-      restartOnSource: 'å¨ä¾æºç«¯éæ°åå',
-      keepStopped: 'ä¿æåæ­¢',
+        'Happier 已經在這台裝置上停止了此工作階段，但未能在目標裝置上完成啟動。你可以在此重新啟動，或在恢復目標裝置期間維持停止狀態。',
+      restartOnSource: '在來源端重新啟動',
+      keepStopped: '保持停止',
     },
   },
 } as const;
 
 const settingsSessionHandoffTranslationExtensions = {
   'zh-Hant': {
-    title: 'å·¥ä½éæ®µç§»äº¤',
-    groupTitle: 'å·¥ä½éæ®µç§»äº¤',
-    groupFooter: 'é¸æå¨æ©å¨ä¹éç§»åå·¥ä½éæ®µæä½¿ç¨çé è¨­é¸é ã',
-    entrySubtitle: 'éåç§»äº¤é è¨­å¼',
+    title: '工作階段移交',
+    groupTitle: '工作階段移交',
+    groupFooter: '選擇在機器之間移動工作階段時使用的預設選項。',
+    entrySubtitle: '開啟移交預設值',
     workspaceTransfer: {
-      groupTitle: 'å·¥ä½åå³è¼¸',
-      groupFooter: 'æ±ºå®ç§»äº¤ææ¯å¦è¦è¤è£½å·¥ä½åï¼ä»¥åé è¨­å¦ä½èçè¡çªã',
-      title: 'å³è¼¸å·¥ä½å',
-      enabledSubtitle: 'é è¨­å°å·¥ä½åè¤è£½å°ç®æ¨æ©å¨ã',
-      disabledSubtitle: 'é è¨­ä¿æç®æ¨å·¥ä½åä¸è®ã',
+      groupTitle: '工作區傳輸',
+      groupFooter: '決定移交時是否要複製工作區，以及預設如何處理衝突。',
+      title: '傳輸工作區',
+      enabledSubtitle: '預設將工作區複製到目標機器。',
+      disabledSubtitle: '預設保持目標工作區不變。',
       strategy: {
-        title: 'å·¥ä½åå³è¼¸ç­ç¥',
-        subtitle: 'é¸æå³è¼¸å®æ´å¿«ç§ï¼æåªåæ­¥è®æ´ã',
-        transferSnapshotTitle: 'å³è¼¸å¿«ç§',
-        transferSnapshotSubtitle: 'å¯åºä¸¦å³è¼¸å®æ´çå·¥ä½åå¿«ç§ã',
-        syncChangesTitle: 'åæ­¥è®æ´',
-        syncChangesSubtitle: 'æ¯è¼ä¾æºèç®æ¨å·¥ä½åï¼åªå¥ç¨æéçå®åè®æ´ã',
+        title: '工作區傳輸策略',
+        subtitle: '選擇傳輸完整快照，或只同步變更。',
+        transferSnapshotTitle: '傳輸快照',
+        transferSnapshotSubtitle: '匯出並傳輸完整的工作區快照。',
+        syncChangesTitle: '同步變更',
+        syncChangesSubtitle: '比較來源與目標工作區，只套用所需的單向變更。',
       },
     },
     conflictPolicy: {
-      title: 'å·¥ä½åè¡çªç­ç¥',
-      subtitle: 'é¸æç¶ç®æ¨è·¯å¾å·²å­å¨æè¦æéº¼èçã',
-      createSiblingCopyTitle: 'å»ºç«åå±¤å¯æ¬',
-      createSiblingCopySubtitle: 'ä¿çç¾æç®æ¨è·¯å¾ï¼ä¸¦çºéæ¬¡ç§»äº¤å»ºç«ä¸ä»½åå±¤å¯æ¬ã',
-      replaceExistingTitle: 'åä»£ç¾æè·¯å¾',
-      replaceExistingSubtitle: 'ç¢ºèªå¾åä»£ç¾æç®æ¨è·¯å¾ã',
+      title: '工作區衝突策略',
+      subtitle: '選擇當目標路徑已存在時要怎麼處理。',
+      createSiblingCopyTitle: '建立同層副本',
+      createSiblingCopySubtitle: '保留現有目標路徑，並為這次移交建立一份同層副本。',
+      replaceExistingTitle: '取代現有路徑',
+      replaceExistingSubtitle: '確認後取代現有目標路徑。',
     },
     includeIgnoredMode: {
-      title: 'å¿½ç¥çæªæ¡',
-      subtitle: 'é¸æå¨å³è¼¸å·¥ä½åæå¦ä½èçè¢« git å¿½ç¥çæªæ¡ã',
-      excludeTitle: 'æé¤å¿½ç¥çæªæ¡',
-      excludeSubtitle: 'é è¨­ç¥éå¿½ç¥çæªæ¡ã',
-      includeSelectedTitle: 'åå«é¸åçå¿½ç¥æªæ¡',
-      includeSelectedSubtitle: 'åªè¤è£½ç¬¦åå·²è¨­å® glob çå¿½ç¥è·¯å¾ã',
-      globsTitle: 'å¿½ç¥æªæ¡åå« glob',
+      title: '忽略的檔案',
+      subtitle: '選擇在傳輸工作區時如何處理被 git 忽略的檔案。',
+      excludeTitle: '排除忽略的檔案',
+      excludeSubtitle: '預設略過忽略的檔案。',
+      includeSelectedTitle: '包含選取的忽略檔案',
+      includeSelectedSubtitle: '只複製符合已設定 glob 的忽略路徑。',
+      globsTitle: '忽略檔案包含 glob',
       globsPlaceholder: 'dist/**, .env.local',
     },
     directTargetMode: {
-      title: 'ç´æ¥å·¥ä½éæ®µç®æ¨æ¨¡å¼',
-      subtitle: 'é¸æå¨ç§»äº¤ç´æ¥å·¥ä½éæ®µææå·è¡çåä½ã',
-      groupTitle: 'ç´æ¥å·¥ä½éæ®µç§»äº¤',
-      groupFooter: 'åå¨ä¾æºå·¥ä½éæ®µç®åçºç´æ¥æ¨¡å¼æé©ç¨ã',
-      keepDirectTitle: 'ä¿æç´æ¥æ¨¡å¼',
-      keepDirectSubtitle: 'ç¶ä¾æåæ¯æ´æï¼å°ç®æ¨æ¢å¾©çºç´æ¥å·¥ä½éæ®µã',
-      convertToPersistedTitle: 'è½æçº Happier',
-      convertToPersistedSubtitle: 'å¯å¥éå­ç¨¿ä¸¦ä»¥ Happier å·¥ä½éæ®µç¹¼çºã',
+      title: '直接工作階段目標模式',
+      subtitle: '選擇在移交直接工作階段時應執行的動作。',
+      groupTitle: '直接工作階段移交',
+      groupFooter: '僅在來源工作階段目前為直接模式時適用。',
+      keepDirectTitle: '保持直接模式',
+      keepDirectSubtitle: '當供應商支援時，將目標恢復為直接工作階段。',
+      convertToPersistedTitle: '轉換為 Happier',
+      convertToPersistedSubtitle: '匯入逐字稿並以 Happier 工作階段繼續。',
     },
   },
 } as const;
@@ -623,8 +623,8 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 const zhHantOverrides: DeepPartial<TranslationStructure> = {
     attachments: {
         alerts: {
-            cameraPermissionDeniedTitle: 'éè¦ç¸æ©æ¬é',
-            cameraPermissionDeniedBody: 'è«å¨è£ç½®è¨­å®ä¸­åè¨±å­åç¸æ©ä»¥æç§ã',
+            cameraPermissionDeniedTitle: '需要相機權限',
+            cameraPermissionDeniedBody: '請在裝置設定中允許存取相機以拍照。',
         },
     },
   settingsKeyboard: {
@@ -651,188 +651,188 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         setShortcutInvalidMessage: 'Enter at least one non-modifier key, optionally with Mod, Ctrl, Shift, or Alt.',
         resetCommandAccessibility: ({ command }: { command: string }) => `Reset ${command} shortcut`,
       commands: {
-          composerAbortConfirm: 'ç¢ºèªä¸­æ­¢',
-          composerFocus: 'èç¦è¼¸å¥æ¡',
-          composerSendImmediate: 'åæå³éæ¹å¼ï¼æé / å¼å°ï¼',
-            composerSendInterrupt: 'ä¸­æ·ä¸¦å³é',
-            composerSendAlternateAfterSend: "å³éä¸¦éå§å¦ä¸å / éå",
-          composerSendPending: 'å³éå°å¾èçä½å',
-          commandPaletteOpen: 'éåå½ä»¤é¢æ¿',
-          modeCycle: 'åææ¨¡å¼',
-          shortcutsHelpOpen: 'éåå¿«æ·éµèªªæ',
-          sessionNew: 'å»ºç«æ°å·¥ä½éæ®µ',
-          sessionMruNext: 'ä¸ä¸åæè¿å·¥ä½éæ®µ',
-          sessionMruPrevious: 'ä¸ä¸åæè¿å·¥ä½éæ®µ',
-          sessionVisibleNext: 'ä¸ä¸åå¯è¦å·¥ä½éæ®µ',
-            sessionVisiblePrevious: 'ä¸ä¸åå¯è¦å·¥ä½éæ®µ',
+          composerAbortConfirm: '確認中止',
+          composerFocus: '聚焦輸入框',
+          composerSendImmediate: '切換傳送方式（排隊 / 引導）',
+            composerSendInterrupt: '中斷並傳送',
+            composerSendAlternateAfterSend: "傳送並開始另一個 / 開啟",
+          composerSendPending: '傳送到待處理佇列',
+          commandPaletteOpen: '開啟命令面板',
+          modeCycle: '切換模式',
+          shortcutsHelpOpen: '開啟快捷鍵說明',
+          sessionNew: '建立新工作階段',
+          sessionMruNext: '下一個最近工作階段',
+          sessionMruPrevious: '上一個最近工作階段',
+          sessionVisibleNext: '下一個可見工作階段',
+            sessionVisiblePrevious: '上一個可見工作階段',
             sessionsRowMoveUp: 'Move selected row up',
             sessionsRowMoveDown: 'Move selected row down',
             sessionsRowMoveToFolder: 'Move selected row to folder',
             sessionsRowMoveToWorkspaceRoot: 'Move selected row to workspace root',
-            sessionsSelectionToggleFocused: 'é¸åç¦é»æå¨çå·¥ä½éæ®µ',
-            sessionsSelectionExtendUp: 'åä¸å»¶ä¼¸å·¥ä½éæ®µé¸åç¯å',
-            sessionsSelectionExtendDown: 'åä¸å»¶ä¼¸å·¥ä½éæ®µé¸åç¯å',
-            sessionsSelectionSelectAll: 'é¸åææå¯è¦å·¥ä½éæ®µ',
-            sessionsSelectionClear: 'æ¸é¤å·¥ä½éæ®µé¸åç¯å',
-          settingsOpen: 'éåè¨­å®',
-          transcriptScrollBottom: 'æ²åå°è½éåºé¨',
-          transcriptScrollPageDown: 'è½éåä¸ç¿»é ',
-          transcriptScrollPageUp: 'è½éåä¸ç¿»é ',
-          transcriptScrollTop: 'æ²åå°è½éé é¨',
+            sessionsSelectionToggleFocused: '選取焦點所在的工作階段',
+            sessionsSelectionExtendUp: '向上延伸工作階段選取範圍',
+            sessionsSelectionExtendDown: '向下延伸工作階段選取範圍',
+            sessionsSelectionSelectAll: '選取所有可見工作階段',
+            sessionsSelectionClear: '清除工作階段選取範圍',
+          settingsOpen: '開啟設定',
+          transcriptScrollBottom: '捲動到轉錄底部',
+          transcriptScrollPageDown: '轉錄向下翻頁',
+          transcriptScrollPageUp: '轉錄向上翻頁',
+          transcriptScrollTop: '捲動到轉錄頂部',
       },
   },
 
     automations: {
         form: {
             placeholders: {
-                name: 'ç¸½çµæè¿æ´»å',
-                description: 'çµ¦èªå·±çåè¨»',
+                name: '總結最近活動',
+                description: '給自己的備註',
             },
             schedule: {
-                cronTitle: 'Cron è¡¨éå¼',
+                cronTitle: 'Cron 表達式',
             },
             sentence: {
-                run: 'å·è¡',
-                every: 'æ¯é',
-                onSchedule: 'ææç¨',
-                runEvery: 'å·è¡éé',
-                minutes: 'åé',
-                presets: 'é è¨­',
+                run: '執行',
+                every: '每隔',
+                onSchedule: '按排程',
+                runEvery: '執行間隔',
+                minutes: '分鐘',
+                presets: '預設',
                 intervalUnits: {
-                    minutes: 'åé',
-                    hours: 'å°æ',
-                    days: 'å¤©',
+                    minutes: '分鐘',
+                    hours: '小時',
+                    days: '天',
                 },
                 cronFieldGuide: {
-                    minute: 'åé',
-                    hour: 'å°æ',
-                    dayOfMonth: 'æ¥æ',
-                    month: 'æä»½',
-                    weekday: 'ææ',
+                    minute: '分鐘',
+                    hour: '小時',
+                    dayOfMonth: '日期',
+                    month: '月份',
+                    weekday: '星期',
                 },
-                useCron: 'æ¹ç¨ cron è¡¨éå¼',
-                useInterval: 'åæå°éé',
-                addNotes: 'æ°å¢åè¨»',
-                notes: 'åè¨»',
-                localTimezone: 'æ¬å°æé',
-                scheduleControlA11y: 'ç·¨è¼¯èªååæç¨',
+                useCron: '改用 cron 表達式',
+                useInterval: '切換到間隔',
+                addNotes: '新增備註',
+                notes: '備註',
+                localTimezone: '本地時間',
+                scheduleControlA11y: '編輯自動化排程',
                 intervalValue: ({ minutes }: { minutes: number }) => {
-                    if (minutes % (24 * 60) === 0) return `${minutes / (24 * 60)} å¤©`;
-                    if (minutes === 60) return '1 å°æ';
-                    if (minutes % 60 === 0) return `${minutes / 60} å°æ`;
-                    return `${minutes} åé`;
+                    if (minutes % (24 * 60) === 0) return `${minutes / (24 * 60)} 天`;
+                    if (minutes === 60) return '1 小時';
+                    if (minutes % 60 === 0) return `${minutes / 60} 小時`;
+                    return `${minutes} 分鐘`;
                 },
                 intervalCadence: ({ minutes }: { minutes: number }) => {
-                    if (minutes % (24 * 60) === 0) return `æ¯ ${minutes / (24 * 60)} å¤©`;
-                    if (minutes === 60) return 'æ¯å°æ';
-                    if (minutes % 60 === 0) return `æ¯ ${minutes / 60} å°æ`;
-                    return `æ¯ ${minutes} åé`;
+                    if (minutes % (24 * 60) === 0) return `每 ${minutes / (24 * 60)} 天`;
+                    if (minutes === 60) return '每小時';
+                    if (minutes % 60 === 0) return `每 ${minutes / 60} 小時`;
+                    return `每 ${minutes} 分鐘`;
                 },
                 cronPresets: {
-                    weekdays9am: 'å·¥ä½æ¥ 9:00',
-                    hourly: 'æ¯å°æ',
-                    monday9am: 'é±ä¸ 9:00',
-                    dailyMidnight: 'æ¯å¤©åå¤',
+                    weekdays9am: '工作日 9:00',
+                    hourly: '每小時',
+                    monday9am: '週一 9:00',
+                    dailyMidnight: '每天午夜',
                 },
                 cronCadences: {
-                    weekdays9am: 'å·¥ä½æ¥ 9:00',
-                    hourly: 'æ¯å°æ',
-                    monday9am: 'æ¯é±ä¸ 9:00',
-                    dailyMidnight: 'æ¯å¤©åå¤',
+                    weekdays9am: '工作日 9:00',
+                    hourly: '每小時',
+                    monday9am: '每週一 9:00',
+                    dailyMidnight: '每天午夜',
                 },
-                cronCadenceExpression: ({ expression }: { expression: string }) => `æ cron æç¨ ${expression}`,
-                timezone: ({ timezone }: { timezone: string }) => `æåï¼${timezone}`,
+                cronCadenceExpression: ({ expression }: { expression: string }) => `按 cron 排程 ${expression}`,
+                timezone: ({ timezone }: { timezone: string }) => `時區：${timezone}`,
             },
         },
         session: {
-            emptyTitle: 'æ«ç¡èªåå',
-            emptyBody: 'æ°å¢èªååä»¥å°æç¨è¨æ¯å å¥æ­¤å·¥ä½éæ®µä½åã',
-            addAutomation: 'æ°å¢èªåå',
-            failedToLoad: 'è¼å¥èªååå¤±æã',
+            emptyTitle: '暫無自動化',
+            emptyBody: '新增自動化以將排程訊息加入此工作階段佇列。',
+            addAutomation: '新增自動化',
+            failedToLoad: '載入自動化失敗。',
         },
         screen: {
-            emptyTitle: 'æ«ç¡èªåå',
-            emptyBody: 'å¯å¾ãæ°å»ºå·¥ä½éæ®µãæµç¨å»ºç«ï¼ä»¥å¨ä½ çè£ç½®ä¸å·è¡æç¨å·¥ä½éæ®µã',
-            createAutomationA11y: 'å»ºç«èªåå',
+            emptyTitle: '暫無自動化',
+            emptyBody: '可從「新建工作階段」流程建立，以在你的裝置上執行排程工作階段。',
+            createAutomationA11y: '建立自動化',
         },
     },
     tabs: {
         // Tab navigation labels
-        inbox: 'æ¶ä»¶å£',
-        friends: 'å¥½å',
-        sessions: 'å·¥ä½éæ®µ',
-        settings: 'è¨­å®',
+        inbox: '收件匣',
+        friends: '好友',
+        sessions: '工作階段',
+        settings: '設定',
     },
 
     transcript: {
 
       quote: {
 
-        action: 'å¼ç¨',
+        action: '引用',
 
-        actionA11y: 'å¨è¨æ¯ä¸­å¼ç¨æé¸æå­',
+        actionA11y: '在訊息中引用所選文字',
 
       },
 
       selection: {
 
-        enterA11y: 'é²å¥é¸åæ¨¡å¼',
+        enterA11y: '進入選取模式',
 
-        exitA11y: 'éåºé¸åæ¨¡å¼',
+        exitA11y: '退出選取模式',
 
         rowA11y: ({ role, preview }: { role: string; preview: string }) => `${role}: ${preview}`,
 
-        selectedCount: ({ count }: { count: number }) => count === 1 ? 'å·²é¸å 1 åè¨æ¯' : `å·²é¸å ${count} åè¨æ¯`,
+        selectedCount: ({ count }: { count: number }) => count === 1 ? '已選取 1 則訊息' : `已選取 ${count} 則訊息`,
 
-        selectAll: 'å¨é¸',
+        selectAll: '全選',
 
-        deselectAll: 'åæ¶å¨é¸',
+        deselectAll: '取消全選',
 
-        cancel: 'åæ¶',
+        cancel: '取消',
 
-        copy: 'è¤è£½',
+        copy: '複製',
 
-        copyA11y: ({ count }: { count: number }) => count === 1 ? 'è¤è£½ 1 åè¨æ¯' : `è¤è£½ ${count} åè¨æ¯`,
+        copyA11y: ({ count }: { count: number }) => count === 1 ? '複製 1 則訊息' : `複製 ${count} 則訊息`,
 
-        send: 'å³é',
+        send: '傳送',
 
-        sendA11y: ({ count }: { count: number }) => count === 1 ? 'å° 1 åè¨æ¯å³éå°å¦ä¸åå·¥ä½éæ®µ' : `å° ${count} åè¨æ¯å³éå°å¦ä¸åå·¥ä½éæ®µ`,
+        sendA11y: ({ count }: { count: number }) => count === 1 ? '將 1 則訊息傳送到另一個工作階段' : `將 ${count} 則訊息傳送到另一個工作階段`,
 
-        copySuccess: 'å·²è¤è£½',
+        copySuccess: '已複製',
 
-        copyFailed: 'è¤è£½å¤±æ',
+        copyFailed: '複製失敗',
 
         sendTo: {
 
-          modalTitle: 'å³éå°å·¥ä½éæ®µ',
+          modalTitle: '傳送到工作階段',
 
-          modalSubtitle: 'å°é¸åçè¨æ¯éå å°å¦ä¸åå·¥ä½éæ®µèç¨¿',
+          modalSubtitle: '將選取的訊息附加到另一個工作階段草稿',
 
-          newSession: 'æ°å·¥ä½éæ®µ',
+          newSession: '新工作階段',
 
-          newSessionSubtitle: 'éå å°æ°å·¥ä½éæ®µèç¨¿',
+          newSessionSubtitle: '附加到新工作階段草稿',
 
-          searchPlaceholder: 'æå°å·¥ä½éæ®µ...',
+          searchPlaceholder: '搜尋工作階段...',
 
-          noResults: 'æ²æç¸ç¬¦çå·¥ä½éæ®µ',
+          noResults: '沒有相符的工作階段',
 
-          currentExcluded: 'ç®åå·¥ä½éæ®µæªé¡¯ç¤º',
+          currentExcluded: '目前工作階段未顯示',
 
-          preview: 'é è¦½',
+          preview: '預覽',
 
-          previewNote: 'éæé¡¯ç¤ºå¨ç®æ¨è¼¸å¥åä¸­',
+          previewNote: '這會顯示在目標輸入區中',
 
-          addNote: 'å å¥åè¨»ï¼é¸å¡«ï¼',
+          addNote: '加入備註（選填）',
 
-          addNotePlaceholder: 'è¼¸å¥è¦å å¨åé¢çåè¨»...',
+          addNotePlaceholder: '輸入要加在前面的備註...',
 
-          send: 'å³é',
+          send: '傳送',
 
-          cancel: 'åæ¶',
+          cancel: '取消',
 
-          sendFailed: 'å³éå¤±æ',
+          sendFailed: '傳送失敗',
 
-          sendSuccessNavigating: 'å·²å³é â æ­£å¨éåå·¥ä½éæ®µ',
+          sendSuccessNavigating: '已傳送 — 正在開啟工作階段',
 
         },
 
@@ -840,15 +840,15 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
       progress: {
 
-        catchingUp: 'æ­£å¨è¿½è¶â¦',
+        catchingUp: '正在追趕…',
 
       },
 
       unsupportedContent: {
-        unparsedUserMessage: 'ç¡æ³è§£æçä½¿ç¨èè¨æ¯',
-        unparsedAgentMessage: 'ç¡æ³è§£æçå©æè¨æ¯',
-        unsupportedAgentOutput: 'ä¸æ¯æ´çè¼¸åº',
-        unsupportedTranscriptRecord: 'ä¸æ¯æ´çè¨é',
+        unparsedUserMessage: '無法解析的使用者訊息',
+        unparsedAgentMessage: '無法解析的助手訊息',
+        unsupportedAgentOutput: '不支援的輸出',
+        unsupportedTranscriptRecord: '不支援的記錄',
       },
 
     },
@@ -856,378 +856,378 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
     inbox: {
         // Inbox screen
-        emptyTitle: 'é½èçå®äº',
-        emptyDescription: 'ç®åæ²æå¾èççè«æ±ææ´æ°ã',
-        errors: 'é¯èª¤',
-        markAllRead: 'å¨é¨æ¨ç¤ºçºå·²è®',
-        openInbox: 'éåæ¶ä»¶å£',
-        updates: 'åæ',
+        emptyTitle: '都處理完了',
+        emptyDescription: '目前沒有待處理的請求或更新。',
+        errors: '錯誤',
+        markAllRead: '全部標示為已讀',
+        openInbox: '開啟收件匣',
+        updates: '動態',
         actionOperations: {
-            sections: { inProgress: 'é²è¡ä¸­', needsAttention: 'éè¦èç', recent: 'æè¿' },
-            clearRecent: 'æ¸é¤æè¿è¨é',
-            status: { accepted: 'å·²æ¥å', running: 'å·è¡ä¸­', succeeded: 'å·²æå', failed: 'å¤±æ', cancelled: 'å·²åæ¶', reconnecting: 'æ­£å¨éæ°é£ç·', unavailable: 'çæç¡æ³ä½¿ç¨', setupNeedsAttention: 'å·¥ä½éæ®µå·²å»ºç«ï¼è¨­å®éè¦èç' },
-            empty: 'é·æéå·è¡çæä½æé¡¯ç¤ºå¨éè£¡ã',
-            openHint: 'éåæä½è©³ç´°è³è¨',
-            stop: 'åæ­¢',
-            dismiss: 'é±è',
-            stopFailed: 'ç¡æ³åæ­¢æ­¤æä½ãå®å¯è½ä»å¨å·è¡ã',
-            detail: { status: 'çæ', progress: 'é²åº¦', error: 'é¯èª¤', warning: 'è­¦å', result: 'çµæ', recoveryReference: 'å¾©ååç§' },
+            sections: { inProgress: '進行中', needsAttention: '需要處理', recent: '最近' },
+            clearRecent: '清除最近記錄',
+            status: { accepted: '已接受', running: '執行中', succeeded: '已成功', failed: '失敗', cancelled: '已取消', reconnecting: '正在重新連線', unavailable: '狀態無法使用', setupNeedsAttention: '工作階段已建立；設定需要處理' },
+            empty: '長時間執行的操作會顯示在這裡。',
+            openHint: '開啟操作詳細資訊',
+            stop: '停止',
+            dismiss: '隱藏',
+            stopFailed: '無法停止此操作。它可能仍在執行。',
+            detail: { status: '狀態', progress: '進度', error: '錯誤', warning: '警告', result: '結果', recoveryReference: '復原參照' },
         },
     },
 
     memorySearchSettings: {
         disabled: {
-            title: 'è¨æ¶æå°å·²åç¨',
-            openFeatureSettings: 'éååè½è¨­å®',
+            title: '記憶搜尋已停用',
+            openFeatureSettings: '開啟功能設定',
         },
         screen: {
-            machineLabel: ({ machine }: { machine: string }) => `è£ç½®ï¼${machine}`,
-            searchPlaceholder: 'æå°è¨æ¶',
-            enableLocalSearch: 'åç¨æ¬æ©è¨æ¶æå°',
-            emptyResults: 'å°ç¡è¨æ¶æå°çµæ',
+            machineLabel: ({ machine }: { machine: string }) => `裝置：${machine}`,
+            searchPlaceholder: '搜尋記憶',
+            enableLocalSearch: '啟用本機記憶搜尋',
+            emptyResults: '尚無記憶搜尋結果',
         },
         status: {
-            title: 'æ¬æ©ç´¢å¼çæ',
-            diskUsageTitle: 'ç£ç¢ç¨é',
-            disabled: 'æ­¤æ©å¨ä¸çæ¬æ©è¨æ¶æå°å·²åç¨',
-            readyLight: 'æ­¤æ©å¨ä¸çè¼éç´¢å¼å·²å°±ç·',
-            readyDeep: 'æ­¤æ©å¨ä¸çæ·±åº¦ç´¢å¼å·²å°±ç·',
-            unavailableLight: 'æ­¤æ©å¨ä¸çè¼éç´¢å¼å°æªå°±ç·',
-            unavailableDeep: 'æ­¤æ©å¨ä¸çæ·±åº¦ç´¢å¼å°æªå°±ç·',
-            diskUsageUnavailable: 'ç¡æ³åå¾ç£ç¢ç¨é',
-            embeddingsTitle: 'åµå¥å·è¡éæ®µ',
-            embeddingsProviderTitle: 'åµå¥æä¾è',
-            embeddingsModelTitle: 'åµå¥æ¨¡å',
-            embeddingsDisabled: 'åµå¥å·²åç¨',
-            embeddingsReady: 'åµå¥å·²å°±ç·',
-            embeddingsDownloading: 'åµå¥æ¨¡åä¸è¼ä¸­',
-            embeddingsFallback: 'åµå¥ä¸å¯ç¨ï¼æ¹ç¨åæå­å¾åæ¨¡å¼',
-            embeddingsUnavailable: 'åµå¥ä¸å¯ç¨',
-            embeddingsError: 'åµå¥åå§åå¤±æ',
-            embeddingsProviderLocal: 'æ¬æ©æ¨¡å',
-            embeddingsProviderOpenAiCompatible: 'OpenAI ç¸å®¹ç«¯é»',
+            title: '本機索引狀態',
+            diskUsageTitle: '磁碟用量',
+            disabled: '此機器上的本機記憶搜尋已停用',
+            readyLight: '此機器上的輕量索引已就緒',
+            readyDeep: '此機器上的深度索引已就緒',
+            unavailableLight: '此機器上的輕量索引尚未就緒',
+            unavailableDeep: '此機器上的深度索引尚未就緒',
+            diskUsageUnavailable: '無法取得磁碟用量',
+            embeddingsTitle: '嵌入執行階段',
+            embeddingsProviderTitle: '嵌入提供者',
+            embeddingsModelTitle: '嵌入模型',
+            embeddingsDisabled: '嵌入已停用',
+            embeddingsReady: '嵌入已就緒',
+            embeddingsDownloading: '嵌入模型下載中',
+            embeddingsFallback: '嵌入不可用，改用僅文字後備模式',
+            embeddingsUnavailable: '嵌入不可用',
+            embeddingsError: '嵌入初始化失敗',
+            embeddingsProviderLocal: '本機模型',
+            embeddingsProviderOpenAiCompatible: 'OpenAI 相容端點',
         },
         embeddings: {
-            modelTitle: 'åµå¥æ¨¡å',
-            promptBody: 'è¼¸å¥æ¬æ© transformers æ¨¡å idã',
+            modelTitle: '嵌入模型',
+            promptBody: '輸入本機 transformers 模型 id。',
             ...memoryEmbeddingsTranslationExtension.embeddings,
-            groupTitle: 'åµå¥',
-            groupFooter: 'é¸ç¨ï¼ééæ¬æ©æ¨¡åæä½ èªå·±ç OpenAI ç¸å®¹ç«¯é»æåæ·±åº¦æå°æåºã',
+            groupTitle: '嵌入',
+            groupFooter: '選用：透過本機模型或你自己的 OpenAI 相容端點提升深度搜尋排序。',
             mode: {
-                title: 'åµå¥æ¨¡å¼',
+                title: '嵌入模式',
                 options: {
-                    disabledTitle: 'éé',
-                    disabledSubtitle: 'æ·±åº¦æå°ä½¿ç¨åæå­æåº',
-                    balancedTitle: 'å¹³è¡¡',
-                    balancedSubtitle: 'å¿«éä¸ç¶é©è­çæ¬æ©é è¨­',
-                    longContextTitle: 'é·ä¸ä¸æ',
-                    longContextSubtitle: 'æ´é©åè¼å¤§çå°è©±çæ®µ',
-                    qualityTitle: 'åè³ª',
-                    qualitySubtitle: 'ç¨æ¼è©ä¼°çè¼é«ææ¬æ¬æ©é è¨­',
-                    customTitle: 'èªè¨',
-                    customSubtitle: 'é¸æä½ èªå·±çæä¾èèæ¨¡å',
+                    disabledTitle: '關閉',
+                    disabledSubtitle: '深度搜尋使用僅文字排序',
+                    balancedTitle: '平衡',
+                    balancedSubtitle: '快速且經驗證的本機預設',
+                    longContextTitle: '長上下文',
+                    longContextSubtitle: '更適合較大的對話片段',
+                    qualityTitle: '品質',
+                    qualitySubtitle: '用於評估的較高成本本機預設',
+                    customTitle: '自訂',
+                    customSubtitle: '選擇你自己的提供者與模型',
                 },
             },
             provider: {
-                title: 'æä¾è',
+                title: '提供者',
                 options: {
-                    localTitle: 'æ¬æ©æ¨¡å',
-                    localSubtitle: 'ç± Happier ç®¡çï¼é¦æ¬¡ä½¿ç¨æä¸è¼',
-                    openAiCompatibleTitle: 'OpenAI ç¸å®¹ç«¯é»',
-                    openAiCompatibleSubtitle: 'ä½¿ç¨ä½ èªå·±çåµå¥ä¼ºæå¨è API éé°',
+                    localTitle: '本機模型',
+                    localSubtitle: '由 Happier 管理，首次使用時下載',
+                    openAiCompatibleTitle: 'OpenAI 相容端點',
+                    openAiCompatibleSubtitle: '使用你自己的嵌入伺服器與 API 金鑰',
                 },
             },
-            notSet: 'æªè¨­å®',
-            secretSet: 'å·²è¨­å®',
-            secretNotSet: 'æªè¨­å®',
-            queryPrefixTitle: 'æ¥è©¢åç¶´',
-            queryPrefixPromptBody: 'é¸ç¨ï¼å¨åµå¥åéå å°ä½¿ç¨èæå°æ¥è©¢åçåç¶´ã',
-            documentPrefixTitle: 'æä»¶åç¶´',
-            documentPrefixPromptBody: 'é¸ç¨ï¼å¨åµå¥åéå å°å·²ç´¢å¼è¨æ¶åå¡åçåç¶´ã',
+            notSet: '未設定',
+            secretSet: '已設定',
+            secretNotSet: '未設定',
+            queryPrefixTitle: '查詢前綴',
+            queryPrefixPromptBody: '選用：在嵌入前附加到使用者搜尋查詢前的前綴。',
+            documentPrefixTitle: '文件前綴',
+            documentPrefixPromptBody: '選用：在嵌入前附加到已索引記憶分塊前的前綴。',
             openAi: {
-                baseUrlTitle: 'åºç¤ URL',
-                baseUrlPromptBody: 'è¼¸å¥ OpenAI ç¸å®¹åµå¥ç«¯é»çåºç¤ URLã',
-                modelTitle: 'é ç«¯æ¨¡å',
-                modelPromptBody: 'è¼¸å¥è¦åé ç«¯ç«¯é»è«æ±ç embeddings æ¨¡å IDã',
-                apiKeyTitle: 'API éé°',
-                apiKeyPromptBody: 'è¼¸å¥é ç«¯åµå¥ç«¯é»ä½¿ç¨ç API éé°ã',
-                dimensionsTitle: 'ç¶­åº¦',
-                dimensionsPromptBody: 'é¸ç¨ï¼çºæ¯æ´çç«¯é»è¦å¯«è¼¸åºç¶­åº¦ã',
+                baseUrlTitle: '基礎 URL',
+                baseUrlPromptBody: '輸入 OpenAI 相容嵌入端點的基礎 URL。',
+                modelTitle: '遠端模型',
+                modelPromptBody: '輸入要向遠端端點請求的 embeddings 模型 ID。',
+                apiKeyTitle: 'API 金鑰',
+                apiKeyPromptBody: '輸入遠端嵌入端點使用的 API 金鑰。',
+                dimensionsTitle: '維度',
+                dimensionsPromptBody: '選用：為支援的端點覆寫輸出維度。',
             },
             advanced: {
-                ftsWeightTitle: 'æå­æåºæ¬é',
-                ftsWeightPromptBody: 'æ··åçµææ SQLite å¨ææåºçç¸å°æ¬éã',
-                embeddingWeightTitle: 'åµå¥æåºæ¬é',
-                embeddingWeightPromptBody: 'æ··åçµææåµå¥ç¸ä¼¼åº¦çç¸å°æ¬éã',
+                ftsWeightTitle: '文字排序權重',
+                ftsWeightPromptBody: '混合結果時 SQLite 全文排序的相對權重。',
+                embeddingWeightTitle: '嵌入排序權重',
+                embeddingWeightPromptBody: '混合結果時嵌入相似度的相對權重。',
             },
         },
         budgets: {
-            groupTitle: 'ç£ç¢éé¡',
-            groupFooter: 'éå¶æ¬å°è¨æ¶ç´¢å¼å¯ä½¿ç¨çç£ç¢ç©ºéï¼ç¡ååæ¶ï¼ã',
-            lightTitle: 'è¼éç´¢å¼éé¡',
-            lightPromptTitle: 'è¼éç´¢å¼éé¡',
-            lightPromptBody: 'æ­¤è£ç½®ä¸è¼éï¼æè¦åçï¼ç´¢å¼çæå¤§ MBã',
-            deepTitle: 'æ·±åº¦ç´¢å¼éé¡',
-            deepPromptTitle: 'æ·±åº¦ç´¢å¼éé¡',
-            deepPromptBody: 'æ­¤è£ç½®ä¸æ·±åº¦ï¼åå¡ï¼ç´¢å¼çæå¤§ MBã',
+            groupTitle: '磁碟配額',
+            groupFooter: '限制本地記憶索引可使用的磁碟空間（盡力回收）。',
+            lightTitle: '輕量索引配額',
+            lightPromptTitle: '輕量索引配額',
+            lightPromptBody: '此裝置上輕量（摘要分片）索引的最大 MB。',
+            deepTitle: '深度索引配額',
+            deepPromptTitle: '深度索引配額',
+            deepPromptBody: '此裝置上深度（分塊）索引的最大 MB。',
         },
         privacy: {
-            groupTitle: 'é±ç§',
-            groupFooter: 'å¨åç¨è¨æ¶æå°æåªé¤æ¬æ©è¡çç´¢å¼èæ¨¡åå¿«åã',
-            deleteOnDisableTitle: 'åç¨æåªé¤',
-            deleteOnDisableSubtitle: 'ééè¨æ¶æå°æç§»é¤æ¬æ©ç´¢å¼èå¿«å',
+            groupTitle: '隱私',
+            groupFooter: '在停用記憶搜尋時刪除本機衍生索引與模型快取。',
+            deleteOnDisableTitle: '停用時刪除',
+            deleteOnDisableSubtitle: '關閉記憶搜尋時移除本機索引與快取',
         },
         indexContents: {
-            groupTitle: 'ç´¢å¼å§å®¹',
-            title: 'å¯æå°å§å®¹',
+            groupTitle: '索引內容',
+            title: '可搜尋內容',
             subtitle: ({ sessions, lightShards, deepChunks }: { sessions: number; lightShards: number; deepChunks: number }) =>
-                `${sessions} åå·¥ä½éæ®µ Â· ${lightShards} åè¼éåç Â· ${deepChunks} åæ·±åº¦åå¡`,
+                `${sessions} 個工作階段 · ${lightShards} 個輕量分片 · ${deepChunks} 個深度區塊`,
         },
         queue: {
-            groupTitle: 'åå¡«èä½å',
-            title: 'ç´¢å¼ä½å',
+            groupTitle: '回填與佇列',
+            title: '索引佇列',
             subtitle: ({ selected, queued, indexing, indexed, empty, failed, waiting }: { selected: number; queued: number; indexing: number; indexed: number; empty: number; failed: number; waiting: number }) =>
-                `${selected} åå·²é¸å Â· ${queued} åä½åä¸­ Â· ${indexing} åç´¢å¼ä¸­ Â· ${indexed} åå·²ç´¢å¼ Â· ${empty} åç©ºç½ Â· ${failed} åå¤±æ Â· ${waiting} åç­å¾ä¸­`,
-            workerPhase: ({ phase }: { phase: string }) => `ç®åéæ®µï¼${phase}`,
+                `${selected} 個已選取 · ${queued} 個佇列中 · ${indexing} 個索引中 · ${indexed} 個已索引 · ${empty} 個空白 · ${failed} 個失敗 · ${waiting} 個等待中`,
+            workerPhase: ({ phase }: { phase: string }) => `目前階段：${phase}`,
         },
         lastRun: {
-            groupTitle: 'ä¸æ¬¡ç´¢å¼å·è¡',
-            title: 'ä¸æ¬¡å·è¡',
+            groupTitle: '上次索引執行',
+            title: '上次執行',
             subtitle: ({ considered, processed, semanticRows, failures }: { considered: number; processed: number; semanticRows: number; failures: number }) =>
-                `${considered} åå·²æª¢æ¥ Â· ${processed} åå·²èç Â· ${semanticRows} åèªæå Â· ${failures} åå¤±æ`,
+                `${considered} 個已檢查 · ${processed} 個已處理 · ${semanticRows} 個語意列 · ${failures} 個失敗`,
         },
     },
 
     voiceSurface: {
         errors: {
-            sendFailed: "ç¡æ³å°ä½ çè¨æ¯å³éå°å·¥ä½éæ®µã",
-            sttFailed: "ç¡æ³è½å¯«ä½ èªªçå§å®¹ãè«åè©¦ä¸æ¬¡ã",
-            sttTimeout: "èªé³è¾¨è­é¾æãè«æª¢æ¥ç¶²è·¯é£ç·å¾åè©¦ä¸æ¬¡ã",
-            sttAuthFailed: "èªé³è¾¨è­æçµäº API éé°ãè«å¨ è¨­å® â èªé³ ä¸­æª¢æ¥éé°åå¶éå¶ã",
-            sttRateLimited: "èªé³è¾¨è­å·²éå°éçéå¶ãè«ç¨ååè©¦ã",
-            missingSttBaseUrl: "è«å¨ è¨­å® â èªé³ ä¸­è¨­å®èªé³è¾¨è­ä¼ºæå¨ URLã",
-            missingSttApiKey: "è«å¨ è¨­å® â èªé³ ä¸­æ°å¢èªé³è¾¨è­ API éé°ã",
-            recordingStartFailed: "ç¡æ³ååéº¥åé¢¨ãè«ç¢ºèªæ²æå¶ä» App æ­£å¨ä½¿ç¨ã",
-            recordingStopFailed: "ç¡æ³å®æéé³ãè«åè©¦ä¸æ¬¡ã",
-            deviceSttUnavailable: "æ­¤è£ç½®ä¸æ¯æ´èªé³è¾¨è­ãè«å¨ è¨­å® â èªé³ ä¸­é¸æå¶ä»èªé³è¾¨è­æä¾èã",
-            speechPermissionDenied: "éº¥åé¢¨æèªé³è¾¨è­æ¬éé­æãè«å¨è£ç½®è¨­å®ä¸­åè¨±ã",
-            deviceSttStartFailed: "ç¡æ³ååèªé³è¾¨è­ãè«åè©¦ä¸æ¬¡ã",
-            localNeuralSttUnavailable: "æ­¤çæ¬ä¸æ¯æ´è£ç½®ç«¯èªé³è¾¨è­ãè«å¨ è¨­å® â èªé³ ä¸­é¸æå¶ä»èªé³è¾¨è­æä¾èã",
-            localNeuralPackNotInstalled: "è«å¨ è¨­å® â èªé³ ä¸­ä¸è¼èªé³æ¨¡åã",
-            localNeuralSttStartFailed: "ç¡æ³ååè£ç½®ç«¯èªé³è¾¨è­ãè«åè©¦ä¸æ¬¡ã",
-            localNeuralAudioCaptureFailed: "éº¥åé¢¨æå¤åæ­¢ãè«åè©¦ä¸æ¬¡ã",
-            ttsFailed: "ç¡æ³æ­æ¾èªé³åè¦ãè«å¨ è¨­å® â èªé³ ä¸­æª¢æ¥èªé³åæã",
-            voiceAgentRequiresFeature: ({ feature }: { feature: string }) => `ä»£çæ¨¡å¼éè¦å¨ è¨­å® â åè½ ä¸­éåã${feature}ãã`,
-            voiceAgentUnavailable: "æ­¤ä¼ºæå¨ä¸æ¯æ´èªé³ä»£çã",
-            generic: "èªé³ç¼çåé¡ã",
+            sendFailed: "無法將你的訊息傳送到工作階段。",
+            sttFailed: "無法轉寫你說的內容。請再試一次。",
+            sttTimeout: "語音辨識逾時。請檢查網路連線後再試一次。",
+            sttAuthFailed: "語音辨識拒絕了 API 金鑰。請在 設定 → 語音 中檢查金鑰及其限制。",
+            sttRateLimited: "語音辨識已達到速率限制。請稍候再試。",
+            missingSttBaseUrl: "請在 設定 → 語音 中設定語音辨識伺服器 URL。",
+            missingSttApiKey: "請在 設定 → 語音 中新增語音辨識 API 金鑰。",
+            recordingStartFailed: "無法啟動麥克風。請確認沒有其他 App 正在使用。",
+            recordingStopFailed: "無法完成錄音。請再試一次。",
+            deviceSttUnavailable: "此裝置不支援語音辨識。請在 設定 → 語音 中選擇其他語音辨識提供者。",
+            speechPermissionDenied: "麥克風或語音辨識權限遭拒。請在裝置設定中允許。",
+            deviceSttStartFailed: "無法啟動語音辨識。請再試一次。",
+            localNeuralSttUnavailable: "此版本不支援裝置端語音辨識。請在 設定 → 語音 中選擇其他語音辨識提供者。",
+            localNeuralPackNotInstalled: "請在 設定 → 語音 中下載語音模型。",
+            localNeuralSttStartFailed: "無法啟動裝置端語音辨識。請再試一次。",
+            localNeuralAudioCaptureFailed: "麥克風意外停止。請再試一次。",
+            ttsFailed: "無法播放語音回覆。請在 設定 → 語音 中檢查語音合成。",
+            voiceAgentRequiresFeature: ({ feature }: { feature: string }) => `代理模式需要在 設定 → 功能 中開啟「${feature}」。`,
+            voiceAgentUnavailable: "此伺服器不支援語音代理。",
+            generic: "語音發生問題。",
         },
 	        a11y: {
-	            teleport: 'å³éèªé³ä»£ç',
-	            toggleActivity: 'åæèªé³æ´»å',
-	            clearActivity: 'æ¸é¤èªé³æ´»å',
-	            bargeIn: 'æè©±',
-	            cancelTurn: 'åæ¶åè¦',
+	            teleport: '傳送語音代理',
+	            toggleActivity: '切換語音活動',
+	            clearActivity: '清除語音活動',
+	            bargeIn: '插話',
+	            cancelTurn: '取消回覆',
 	        },
 	    },
 
     voiceActivity: {
         format: {
-            voiceAgent: 'èªé³ä»£ç',
-            you: 'ä½ ',
-            assistant: 'å©æ',
-            assistantStreaming: 'å©æâ¦',
-            action: 'æä½',
-            error: 'é¯èª¤',
-            status: 'çæ',
-            started: 'å·²éå§',
-            stopped: 'å·²åæ­¢',
-            errorFallback: 'é¯èª¤',
-            eventFallback: 'äºä»¶',
+            voiceAgent: '語音代理',
+            you: '你',
+            assistant: '助手',
+            assistantStreaming: '助手…',
+            action: '操作',
+            error: '錯誤',
+            status: '狀態',
+            started: '已開始',
+            stopped: '已停止',
+            errorFallback: '錯誤',
+            eventFallback: '事件',
         },
     },
 
     devVoiceQa: {
-      menuTitle: "èªé³ QA æ¸¬è©¦å°",
-      menuSubtitle: "ä½¿ç¨æå­æç¤ºé©åçå¯¦èªé³ä»£ç",
-      title: "èªé³ QA æ¸¬è©¦å°",
-      subtitle: "ååå·²è¨­å®çèªé³å·è¡éæ®µï¼ä¸¦å¨ä¸ä½¿ç¨éº¥åé¢¨çææ³ä¸å³éæç¤ºã",
-      instructions: "ä½¿ç¨éåç«é¢ééå¯éç¾çæå­æç¤ºæ¸¬è©¦çå¯¦çæ¬å°èªé³ä»£çæ ElevenLabs å·¥ä½éæ®µãå°å·¥ä½éæ®µ ID çç©ºå³å¯ä½¿ç¨ç®åçèªé³ç®æ¨æå¨åèªé³ä»£çå·¥ä½éæ®µã",
-      configurationTitle: "è¨­å®",
-      configuredProvider: "å·²è¨­å®çæä¾è",
-      qaProvider: "ç®å QA æä¾è",
-      qaStatus: "QA çæ",
-      targetSession: "ç®åç®æ¨å·¥ä½éæ®µ",
-      runtimeSession: "åç¨ä¸­çå·è¡éæ®µå·¥ä½éæ®µ",
-      inputsTitle: "è¼¸å¥",
-      sessionIdLabel: "å·¥ä½éæ®µ ID è¦å¯«",
-      sessionIdPlaceholder: "çç©ºä»¥ä½¿ç¨ç®åçèªé³ç®æ¨",
-      initialContextLabel: "åå§å§å®¹",
-      initialContextPlaceholder: "QA å·¥ä½éæ®µååæå³éçé¸ç¨å§å®¹",
-      promptLabel: "æç¤º",
-      promptPlaceholder: "è¼¸å¥ä½ æ³å³éçµ¦èªé³ä»£ççæå­",
-      contextUpdateLabel: "å§å®¹æ´æ°",
-      contextUpdatePlaceholder: "é¸ç¨çå¾çºå§å®¹æ´æ°",
-      actionsTitle: "åä½",
-      sendContext: "å³éå§å®¹",
-      usesCurrentProvider: "éåæ¸¬è©¦å°ä¸å¾ä½¿ç¨ä½ ç®åçèªé³è¨­å®èçå¯¦å·è¡éæ®µæ´åã",
-      localModeHint: "æ¬å° QA éè¦å° Local voice çå°è©±æ¨¡å¼è¨­çº Agentã",
-      elevenLabsHint: "ElevenLabs QA éè¦åè¨­å® ElevenLabs æä¾èï¼ä¸å³æå·¥ä½éæ®µå¿é æåé£ç·ã",
-      transcriptTitle: "QA è½é",
-      transcriptEmpty: "å°ç¡ QA è½éã",
-      activityTitle: "èªé³æ´»å",
-      activityEmpty: "ç®åç QA å·¥ä½éæ®µå°æªæ·åå°èªé³æ´»åã",
+      menuTitle: "語音 QA 測試台",
+      menuSubtitle: "使用文字提示驅動真實語音代理",
+      title: "語音 QA 測試台",
+      subtitle: "啟動已設定的語音執行階段，並在不使用麥克風的情況下傳送提示。",
+      instructions: "使用這個畫面透過可重現的文字提示測試真實的本地語音代理或 ElevenLabs 工作階段。將工作階段 ID 留空即可使用目前的語音目標或全域語音代理工作階段。",
+      configurationTitle: "設定",
+      configuredProvider: "已設定的提供者",
+      qaProvider: "目前 QA 提供者",
+      qaStatus: "QA 狀態",
+      targetSession: "目前目標工作階段",
+      runtimeSession: "啟用中的執行階段工作階段",
+      inputsTitle: "輸入",
+      sessionIdLabel: "工作階段 ID 覆寫",
+      sessionIdPlaceholder: "留空以使用目前的語音目標",
+      initialContextLabel: "初始內容",
+      initialContextPlaceholder: "QA 工作階段啟動時傳送的選用內容",
+      promptLabel: "提示",
+      promptPlaceholder: "輸入你想傳送給語音代理的文字",
+      contextUpdateLabel: "內容更新",
+      contextUpdatePlaceholder: "選用的後續內容更新",
+      actionsTitle: "動作",
+      sendContext: "傳送內容",
+      usesCurrentProvider: "這個測試台一律使用你目前的語音設定與真實執行階段整合。",
+      localModeHint: "本地 QA 需要將 Local voice 的對話模式設為 Agent。",
+      elevenLabsHint: "ElevenLabs QA 需要先設定 ElevenLabs 提供者，且即時工作階段必須成功連線。",
+      transcriptTitle: "QA 轉錄",
+      transcriptEmpty: "尚無 QA 轉錄。",
+      activityTitle: "語音活動",
+      activityEmpty: "目前的 QA 工作階段尚未擷取到語音活動。",
     },
 
     runs: {
-        title: 'å·è¡',
-        empty: 'æ«ç¡å·è¡è¨éã',
-        showFinished: 'é¡¯ç¤ºå·²å®æ',
-        unknownMachine: 'æªç¥è£ç½®',
-        failedToLoad: 'è¼å¥å·è¡è¨éå¤±æ',
-        noMachinesAvailable: 'æ²æå¯ç¨çè£ç½®ã',
-        serverTitle: ({ serverId }: { serverId: string }) => `ä¼ºæå¨ ${serverId}`,
-        machinesSubtitle: 'è£ç½®',
-        openMachine: 'éåè£ç½®',
+        title: '執行',
+        empty: '暫無執行記錄。',
+        showFinished: '顯示已完成',
+        unknownMachine: '未知裝置',
+        failedToLoad: '載入執行記錄失敗',
+        noMachinesAvailable: '沒有可用的裝置。',
+        serverTitle: ({ serverId }: { serverId: string }) => `伺服器 ${serverId}`,
+        machinesSubtitle: '裝置',
+        openMachine: '開啟裝置',
         a11y: {
-            toggleFinished: 'åæå·²å®æå·è¡',
-            refresh: 'éæ°æ´çå·è¡',
+            toggleFinished: '切換已完成執行',
+            refresh: '重新整理執行',
         },
-        openSession: 'éåå·¥ä½éæ®µ',
-        sessionTitle: ({ sessionId }: { sessionId: string }) => `å·¥ä½éæ®µ ${sessionId}`,
-        runLabel: ({ runId }: { runId: string }) => `å·è¡ ${runId}`,
+        openSession: '開啟工作階段',
+        sessionTitle: ({ sessionId }: { sessionId: string }) => `工作階段 ${sessionId}`,
+        runLabel: ({ runId }: { runId: string }) => `執行 ${runId}`,
         detail: {
             pid: ({ pid }: { pid: number }) => `PID ${pid}`,
             cpu: ({ percent }: { percent: string }) => `${percent}% CPU`,
             memory: ({ megabytes }: { megabytes: number }) => `${megabytes} MB`,
         },
         runDetails: {
-            failedToLoad: 'è¼å¥å·è¡å¤±æ',
-            latestToolResultTitle: 'ææ°å·¥å·çµæ',
+            failedToLoad: '載入執行失敗',
+            latestToolResultTitle: '最新工具結果',
             a11y: {
-                refreshRun: 'éæ°æ´çå·è¡',
+                refreshRun: '重新整理執行',
             },
         },
         stop: {
-            stopRunA11y: 'åæ­¢å·è¡',
-            stopLabel: 'åæ­¢å·è¡',
-            stoppingLabel: 'æ­£å¨åæ­¢â¦',
-            stopRunFailedTitle: 'åæ­¢å·è¡å¤±æ',
+            stopRunA11y: '停止執行',
+            stopLabel: '停止執行',
+            stoppingLabel: '正在停止…',
+            stopRunFailedTitle: '停止執行失敗',
             stopRunFailedBody:
-                'ééå·¥ä½éæ®µ RPC åæ­¢æ­¤å·è¡å¤±æãæ¯å¦æ¹çºåæ­¢æ´åå·¥ä½éæ®µç¨åºï¼æ­¤æä½å·ç ´å£æ§ï¼å°åæ­¢è©²å·¥ä½éæ®µä¸­çææå·è¡ã',
-            stopSession: 'åæ­¢å·¥ä½éæ®µ',
-            failedToStopRun: 'ç¡æ³åæ­¢å·è¡',
-            failedToStopSession: 'ç¡æ³åæ­¢å·¥ä½éæ®µ',
+                '透過工作階段 RPC 停止此執行失敗。是否改為停止整個工作階段程序？此操作具破壞性，將停止該工作階段中的所有執行。',
+            stopSession: '停止工作階段',
+            failedToStopRun: '無法停止執行',
+            failedToStopSession: '無法停止工作階段',
         },
         send: {
-            placeholder: 'å³éå°å·è¡â¦',
+            placeholder: '傳送到執行…',
             a11y: {
-                sendToRun: 'å³éå°å·è¡',
+                sendToRun: '傳送到執行',
             },
-            sendLabel: 'å³é',
-            sendingLabel: 'æ­£å¨å³éâ¦',
-            failedToSend: 'å³éå¤±æ',
+            sendLabel: '傳送',
+            sendingLabel: '正在傳送…',
+            failedToSend: '傳送失敗',
         },
         delivery: {
-            title: 'å³éæ¹å¼',
-            cardDelivery: ({ label }: { label: string }) => `å³éæ¹å¼ï¼${label}`,
-            steerLabel: 'å¼å°',
-            steerHelp: 'å¨å·è¡å¿ç¢æå³éå¼å°è¨æ¯ï¼è¥æ¯æ´ï¼ã',
-            interruptLabel: 'ä¸­æ·',
-            interruptHelp: 'åæ¶ç®åååï¼ç¶å¾ä»¥æ°ååå³éä½ çè¨æ¯ã',
-            promptLabel: 'æç¤º',
+            title: '傳送方式',
+            cardDelivery: ({ label }: { label: string }) => `傳送方式：${label}`,
+            steerLabel: '引導',
+            steerHelp: '在執行忙碌時傳送引導訊息（若支援）。',
+            interruptLabel: '中斷',
+            interruptHelp: '取消目前回合，然後以新回合傳送你的訊息。',
+            promptLabel: '提示',
         },
     },
 
     sessionLog: {
-        title: 'å·¥ä½éæ®µæ¥èª',
-        devModeRequiredTitle: 'éè¦éç¼èæ¨¡å¼',
-        devModeRequiredBody: 'è¥è¦æ¥çå·¥ä½éæ®µæ¥èªï¼è«å¨è¨­å®ä¸­åç¨éç¼èæ¨¡å¼ã',
-        logPathTitle: 'æ¥èªè·¯å¾',
-        unavailable: 'ä¸å¯ç¨',
-        logPathCopyLabel: 'å·¥ä½éæ®µæ¥èªè·¯å¾',
-        refreshTailTitle: 'éæ°æ´çæ¥èªå°¾ç«¯',
-        refreshTailSubtitle: ({ maxBytes }: { maxBytes: string }) => `è®åæå¾ ${maxBytes} ä½åçµ`,
-        copyVisibleTitle: 'è¤è£½å¯è¦æ¥èª',
-        copyVisibleSubtitleLoaded: 'å°ç®åå°¾ç«¯è¤è£½å°åªè²¼ç°¿',
-        copyVisibleSubtitleEmpty: 'æªè¼å¥æ¥èªå§å®¹',
-        copyLogLabel: 'å·¥ä½éæ®µæ¥èª',
-        statusTitle: 'æ¥èªçæ',
-        readErrorTitle: 'è®åé¯èª¤',
-        tailTitle: 'æ¥èªå°¾ç«¯',
-        tailTitleTruncated: 'æ¥èªå°¾ç«¯ï¼å·²æªæ·ï¼',
-        noOutputYet: 'ï¼å°ç¡æ¥èªè¼¸åºï¼',
-        readFailed: 'è®åå·¥ä½éæ®µæ¥èªå¤±æ',
+        title: '工作階段日誌',
+        devModeRequiredTitle: '需要開發者模式',
+        devModeRequiredBody: '若要查看工作階段日誌，請在設定中啟用開發者模式。',
+        logPathTitle: '日誌路徑',
+        unavailable: '不可用',
+        logPathCopyLabel: '工作階段日誌路徑',
+        refreshTailTitle: '重新整理日誌尾端',
+        refreshTailSubtitle: ({ maxBytes }: { maxBytes: string }) => `讀取最後 ${maxBytes} 位元組`,
+        copyVisibleTitle: '複製可見日誌',
+        copyVisibleSubtitleLoaded: '將目前尾端複製到剪貼簿',
+        copyVisibleSubtitleEmpty: '未載入日誌內容',
+        copyLogLabel: '工作階段日誌',
+        statusTitle: '日誌狀態',
+        readErrorTitle: '讀取錯誤',
+        tailTitle: '日誌尾端',
+        tailTitleTruncated: '日誌尾端（已截斷）',
+        noOutputYet: '（尚無日誌輸出）',
+        readFailed: '讀取工作階段日誌失敗',
     },
 
     bugReports: {
-        reportSession: "åå ±æ­¤å·¥ä½éæ®µçåé¡",
-        sessionPickerTitle: "ç¸éå·¥ä½éæ®µ",
-        sessionPickerSubtitle: "é¸ææ­¤åå ±ææ¶åçå·¥ä½éæ®µã",
-        sessionPickerSearchPlaceholder: "æå°å·¥ä½éæ®µ",
-        sessionPickerNoResults: "æ²æç¬¦åçå·¥ä½éæ®µ",
-        noRelatedSession: "ç¡ç¸éå·¥ä½éæ®µ",
+        reportSession: "回報此工作階段的問題",
+        sessionPickerTitle: "相關工作階段",
+        sessionPickerSubtitle: "選擇此回報所涉及的工作階段。",
+        sessionPickerSearchPlaceholder: "搜尋工作階段",
+        sessionPickerNoResults: "沒有符合的工作階段",
+        noRelatedSession: "無相關工作階段",
         composer: {
-            scopeChanged: "é¸åçå¸³èå·²è®æ´ãè«éæ°é¸æå·¥ä½éæ®µï¼åéå è¨ºæ·è³è¨ã",
+            scopeChanged: "選取的帳號已變更。請重新選擇工作階段，再附加診斷資訊。",
             consent: {
-                title: "éåºå",
-                understandTitle: "åäº«æ­¤åå ±èé¸åçè¨ºæ·è³è¨",
-                understandSubtitle: "åå ±æå­æå¬éãè¨ºæ·éä»¶æä»¥éå¬éæ¹å¼å³éçµ¦ Happier ç¶­è­·èãå·¥ä½éæ®µè¨éå¯è½åå«å°è©±çæ®µã",
+                title: "送出前",
+                understandTitle: "分享此回報與選取的診斷資訊",
+                understandSubtitle: "回報文字會公開。診斷附件會以非公開方式傳送給 Happier 維護者。工作階段記錄可能包含對話片段。",
             },
             issueDetails: {
-                subtitle: "åªéæ¨é¡åç°¡ç­æè¿°å³å¯éå§ã",
-                summaryLabel: "ç¼çäºä»éº¼äºï¼ï¼å¿å¡«ï¼",
-                summaryPlaceholder: "è«åè¨´æååºäºä»éº¼åé¡ã",
+                subtitle: "只需標題和簡短描述即可開始。",
+                summaryLabel: "發生了什麼事？（必填）",
+                summaryPlaceholder: "請告訴我們出了什麼問題。",
             },
-            addMoreDetails: "æ°å¢æ´å¤è©³ç´°è³è¨ï¼é¸å¡«ï¼",
-            technicalInformation: "æè¡è³è¨",
-            relatedSession: "ç¸éå·¥ä½éæ®µï¼é¸å¡«ï¼",
-            chooseSession: "é¸æå·¥ä½éæ®µ",
-            changeSession: "è®æ´å·¥ä½éæ®µ",
-            removeSession: "ç§»é¤å·¥ä½éæ®µ",
-            selectedSession: "å·²é¸æå·¥ä½éæ®µ",
+            addMoreDetails: "新增更多詳細資訊（選填）",
+            technicalInformation: "技術資訊",
+            relatedSession: "相關工作階段（選填）",
+            chooseSession: "選擇工作階段",
+            changeSession: "變更工作階段",
+            removeSession: "移除工作階段",
+            selectedSession: "已選擇工作階段",
             logOptions: {
-                daemonTitle: "æç¨ç¨å¼è daemon è¨é",
-                daemonDetail: "æç¨ç¨å¼æ´»åï¼ä»¥åæé¸é»è¦èä¼ºæå¨çé£ç·è¨éã",
-                sessionTitle: "Happier å·¥ä½éæ®µè¨é",
-                sessionDetail: "æå©æ¼æåèª¿æ¥æ­¤åé¡çå·¥ä½éæ®µæ´»åã",
-                providerTitle: "ä¾æåå°è©±è¨é",
-                providerDetail: "éè¦æéä¸ä¾æåçå·¥ä½éæ®µå°è©±è¨éã",
-                technicalOnly: "ååå«æè¡è³è¨",
-                technicalOnlyDetail: "æ­¤åå ±ä¸åå«ä»»ä½åå§è¨éã",
+                daemonTitle: "應用程式與 daemon 記錄",
+                daemonDetail: "應用程式活動，以及所選電腦與伺服器的連線記錄。",
+                sessionTitle: "Happier 工作階段記錄",
+                sessionDetail: "有助於我們調查此問題的工作階段活動。",
+                providerTitle: "供應商對話記錄",
+                providerDetail: "需要時附上供應商的工作階段對話記錄。",
+                technicalOnly: "僅包含技術資訊",
+                technicalOnlyDetail: "此回報不包含任何原始記錄。",
             },
             collection: {
-                collected: "å·²éå ",
-                unavailable: "ç¡æ³ä½¿ç¨",
-                disabled: "æªåå«",
-                unsupported: "æ´æ° CLI ä»¥éå éäºè¨é",
-                skipped: "å·²ç¥é",
-                error: "ç¡æ³æ¶é",
+                collected: "已附加",
+                unavailable: "無法使用",
+                disabled: "未包含",
+                unsupported: "更新 CLI 以附加這些記錄",
+                skipped: "已略過",
+                error: "無法收集",
             },
             diagnostics: {
                 pasteDoctorJson: {
-                    title: 'CLI doctor JSONï¼é¸ç¨ï¼',
-                    subtitle: 'è¥ UI ç¡æ³é£å°ä½ çæ©å¨ï¼è«å¨é»è¦ä¸å·è¡ `happier doctor --json`ï¼ä¸¦è²¼å°éè£¡ã',
+                    title: 'CLI doctor JSON（選用）',
+                    subtitle: '若 UI 無法連到你的機器，請在電腦上執行 `happier doctor --json`，並貼到這裡。',
                     placeholder: '{ "capturedAt": "...", ... }',
-                    invalid: ({ error }: { error: string }) => `doctor JSON ç¡æï¼${error}`,
-                    valid: 'doctor JSON çèµ·ä¾ææï¼æé¨å ±åä¸èµ·æäº¤ã',
+                    invalid: ({ error }: { error: string }) => `doctor JSON 無效：${error}`,
+                    valid: 'doctor JSON 看起來有效，會隨報告一起提交。',
                 },
                 preview: {
-                    title: 'è¨ºæ·é è¦½',
-                    helper: 'éäºå·¥ä»¶å°é¨å ±åä¸èµ·ä¸å³ï¼å·²è«æä¸¦éå¶å¤§å°ï¼ãé»æé ç®ä»¥æ¥çå®æ´å§å®¹ã',
-                    empty: 'ä¸æå³éä»»ä½è¨ºæ·å·¥ä»¶ã',
-                    openArtifactA11y: ({ filename }: { filename: string }) => `éå ${filename}`,
+                    title: '診斷預覽',
+                    helper: '這些工件將隨報告一起上傳（已脫敏並限制大小）。點按項目以查看完整內容。',
+                    empty: '不會傳送任何診斷工件。',
+                    openArtifactA11y: ({ filename }: { filename: string }) => `開啟 ${filename}`,
                 },
             },
             similarIssues: {
-                title: 'å¯è½çéè¤åé¡',
-                subtitle: 'å¦æå¶ä¸­ä¸åç¬¦åä½ çææ³ï¼ä½ å¯ä»¥æåå ±ä»¥çè¨æ¹å¼ç¼ä½ï¼èä¸æ¯éæ°ç issueã',
-                searching: 'æ­£å¨æå° issuesâ¦',
-                selectedTitle: ({ number }: { number: number }) => `ä½¿ç¨ issue #${number}`,
-                selectedSubtitle: 'é»ä¸ä¸ä»¥åæåå»ºç«æ° issueã',
-                useIssueA11y: ({ number }: { number: number }) => `ä½¿ç¨ issue #${number}`,
+                title: '可能的重複問題',
+                subtitle: '如果其中一個符合你的情況，你可以把回報以留言方式發佈，而不是開新的 issue。',
+                searching: '正在搜尋 issues…',
+                selectedTitle: ({ number }: { number: number }) => `使用 issue #${number}`,
+                selectedSubtitle: '點一下以切換回建立新 issue。',
+                useIssueA11y: ({ number }: { number: number }) => `使用 issue #${number}`,
                 issueState: {
-                    open: 'æªéé',
-                    closed: 'å·²éé',
+                    open: '未關閉',
+                    closed: '已關閉',
                 },
             },
         },
@@ -1235,985 +1235,985 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
     connectedServices: {
         importAccounts: {
-            unknownResult: "å¯å¥çµææªç¥ãè«æ´æ°å¸³èæ¸å®ä¸¦æª¢æ¥æ­¤è¨­å®æªå¾åéè©¦ã",
-            title: "å¯å¥ç¾æç»å¥",
-            failed: "ç¡æ³å¯å¥ç»å¥ãè«ç¢ºèªå·²å¨æé¸æ©å¨ç»å¥ï¼ç¶å¾éè©¦ã",
-            actionDescription: "å¾ä½ çæå°æ©å¨è¤è£½ç»å¥",
-            description: "å°ç»å¥è¤è£½å°å å¯è¨­å®æªãå±ç¨çæ´æ°æ¬æå¯è½è¼ªæï¼æ¬æ©æç¨ç¨å¼å¯è½è¦æ±éæ°ç»å¥ã",
-            unsupported: "ç¡æ³å¯å¥ãè«é¸æå¶ä»æ©å¨ææ´æ°å¶CLIã",
-            credentialsUnavailable: "æ²æå¯ç¨çç»å¥ãè«å¨æ¬æ©æç¨ç¨å¼ä¸­ç»å¥å¾éè©¦ã",
-            profileConflict: "è¨­å®æªå±¬æ¼å¶ä»å¸³èï¼æå¨å¯å¥æéç¼çäºè®æ´ãè«é¸ææ°åç¨±ã",
-            reauthorizationRequired: "è«å¨æ¬æ©æç¨ç¨å¼ä¸­éæ°ç»å¥å¾éè©¦ã",
-            imported: "ç»å¥å·²å¯å¥",
-            refreshFailed: "ç»å¥å·²å¯å¥ï¼ä½å¸³èæ¸å®æªæ´æ°ãè«éæ°éåå·²é£çµæåã",
+            unknownResult: "匯入結果未知。請更新帳號清單並檢查此設定檔後再重試。",
+            title: "匯入現有登入",
+            failed: "無法匯入登入。請確認已在所選機器登入，然後重試。",
+            actionDescription: "從你的某台機器複製登入",
+            description: "將登入複製到加密設定檔。共用的更新權杖可能輪換，本機應用程式可能要求重新登入。",
+            unsupported: "無法匯入。請選擇其他機器或更新其CLI。",
+            credentialsUnavailable: "沒有可用的登入。請在本機應用程式中登入後重試。",
+            profileConflict: "設定檔屬於其他帳號，或在匯入期間發生了變更。請選擇新名稱。",
+            reauthorizationRequired: "請在本機應用程式中重新登入後重試。",
+            imported: "登入已匯入",
+            refreshFailed: "登入已匯入，但帳號清單未更新。請重新開啟已連結服務。",
         },
         subscription: {
-            title: "è¨é±",
-            currentPeriod: "ç®åé±æ",
-            renewal: "çºè¨",
-            renewalOn: "éå",
-            renewalOff: "éé",
-            active: "ææ",
-            renews: ({ date }: { date: string }) => `${date}çºè¨`,
-            ends: ({ date }: { date: string }) => `${date}çµæ`,
-            renewsInDays: ({ days }: { days: number }) => `${days}å¤©å¾çºè¨`,
-            endsInDays: ({ days }: { days: number }) => `${days}å¤©å¾çµæ`,
-            periodEnds: ({ date }: { date: string }) => `ç®åé±ææ¼${date}çµæ`,
-            period: ({ start, end }: { start: string; end: string }) => `${start} â ${end}`,
-            periodStarted: ({ date }: { date: string }) => `${date}éå§`,
-            accessUntil: ({ date }: { date: string }) => `å­åæ¬éä¿çè³${date}`,
-            checked: ({ time }: { time: string }) => `æª¢æ¥æéï¼${time}`,
-            lastKnown: ({ summary }: { summary: string }) => `ä¸æ¬¡å·²ç¥è³è¨ï¼${summary}`,
-            unavailable: "è¨é±è©³æç¡æ³ä½¿ç¨",
-            refreshFailed: "ç¡æ³éæ°æ´çè¨é±è©³æãæ­£å¨é¡¯ç¤ºä¸æ¬¡åå¾çè³è¨ã",
-            outdated: "è¨é±è©³æå¯è½å·²éæã",
-            none: "ç¡è¨é±",
+            title: "訂閱",
+            currentPeriod: "目前週期",
+            renewal: "續訂",
+            renewalOn: "開啟",
+            renewalOff: "關閉",
+            active: "有效",
+            renews: ({ date }: { date: string }) => `${date}續訂`,
+            ends: ({ date }: { date: string }) => `${date}結束`,
+            renewsInDays: ({ days }: { days: number }) => `${days}天後續訂`,
+            endsInDays: ({ days }: { days: number }) => `${days}天後結束`,
+            periodEnds: ({ date }: { date: string }) => `目前週期於${date}結束`,
+            period: ({ start, end }: { start: string; end: string }) => `${start} – ${end}`,
+            periodStarted: ({ date }: { date: string }) => `${date}開始`,
+            accessUntil: ({ date }: { date: string }) => `存取權限保留至${date}`,
+            checked: ({ time }: { time: string }) => `檢查時間：${time}`,
+            lastKnown: ({ summary }: { summary: string }) => `上次已知資訊：${summary}`,
+            unavailable: "訂閱詳情無法使用",
+            refreshFailed: "無法重新整理訂閱詳情。正在顯示上次取得的資訊。",
+            outdated: "訂閱詳情可能已過時。",
+            none: "無訂閱",
         },
-        fallbackName: 'å·²é£ç·æå',
+        fallbackName: '已連線服務',
         serviceNames: {
-            claudeSubscription: 'Claude è¨é±',
-            openaiCodex: 'OpenAI Codexï¼OpenAIï¼',
-            openai: 'OpenAI API éé°',
-            anthropic: 'Anthropic API éé°',
-            gemini: 'Google Geminiï¼Googleï¼',
+            claudeSubscription: 'Claude 訂閱',
+            openaiCodex: 'OpenAI Codex（OpenAI）',
+            openai: 'OpenAI API 金鑰',
+            anthropic: 'Anthropic API 金鑰',
+            gemini: 'Google Gemini（Google）',
             antigravity: 'Google Antigravity',
             github: 'GitHub',
         },
-        title: 'å·²é£ç·æå',
+        title: '已連線服務',
         authChip: {
-            label: 'èªè­',
-            labelWithCount: ({ count }: { count: number }) => `èªè­ï¼${count}`,
-            nativeLabel: 'CLI èªè­',
-            connectedCountLabel: ({ count }: { count: number }) => `${count} åå·²é£ç·`,
-            pendingStartLabel: ({ pool, account }: { pool: string; account: string }) => `${pool}ï¼æ­£å¨ä»¥ ${account} ååâ¦ï¼`,
+            label: '認證',
+            labelWithCount: ({ count }: { count: number }) => `認證：${count}`,
+            nativeLabel: 'CLI 認證',
+            connectedCountLabel: ({ count }: { count: number }) => `${count} 個已連線`,
+            pendingStartLabel: ({ pool, account }: { pool: string; account: string }) => `${pool}（正在以 ${account} 啟動…）`,
         },
         authSwitch: {
-            activeTurnDisabled: 'è«åå®ææåæ­¢ç®åååï¼ç¶å¾ååæèªè­ã',
-            readOnlyDisabled: 'ä½ éè¦ç·¨è¼¯æ¬éæè½åæèªè­ã',
-            switchFailed: 'ç¡æ³çºæ­¤å·¥ä½éæ®µåæèªè­ã',
+            activeTurnDisabled: '請先完成或停止目前回合，然後再切換認證。',
+            readOnlyDisabled: '你需要編輯權限才能切換認證。',
+            switchFailed: '無法為此工作階段切換認證。',
             errors: {
-                groupGenerationConflict: 'å¸³èæ± å¨åæå®æåå·²è®æ´ãè«éæ°æ´çå¸³èæ¸å®å¾åè©¦ä¸æ¬¡ã',
-                providerStateSharingUnavailable: 'ç¡æ³å¨æ­¤æ©å¨ä¸æª¢æ¥ä¾æåçæåäº«è¨­å®ãè«éæ°æ´ç daemon é£ç·å¾åè©¦ä¸æ¬¡ã',
-                profileDisconnected: 'é¸åçå·²é£ç·å¸³èéè¦éæ°é©è­å¾æè½ä½¿ç¨ã',
-                profileMissing: 'é¸åçå·²é£ç·å¸³èå·²ç¡æ³ä½¿ç¨ãè«éæ°æ´çå¸³èæ¸å®ä¸¦é¸æå¶ä»å¸³èã',
-                groupMissing: 'é¸åçå¸³èæ± å·²ç¡æ³ä½¿ç¨ãè«éæ°æ´çå¸³èæ¸å®ä¸¦é¸æå¶ä»æ± ã',
-                metadataUpdateFailed: 'å·¥ä½éæ®µç¡æ³å²å­æ°çé©è­é¸æãè«å¨åæ­¥å®æå¾åè©¦ä¸æ¬¡ã',
-                restartDisallowedByExecutionPolicy: 'æ­¤é©è­è®æ´éè¦éæ°ååï¼ä½å·¥ä½éæ®µå·è¡æéä¸åè¨±éæ°ååãè«ååæ­¢å·¥ä½éæ®µï¼åè®æ´å¶é©è­ã',
-                restartFailed: 'ç¡æ³ä½¿ç¨æ°çé©è­é¸æéæ°ååå·¥ä½éæ®µãè«åæ­¢å·¥ä½éæ®µå¾åè©¦ä¸æ¬¡ã',
-                hotApplyFailed: 'å·è¡ä¸­çå·¥ä½éæ®µæçµäºæ°çé©è­é¸æãè«éæ°ååå·¥ä½éæ®µå¾åè©¦ä¸æ¬¡ã',
-                agentMismatch: 'æ­¤é©è­é¸æèå·¥ä½éæ®µå¾ç«¯ä¸ç¸ç¬¦ã',
-                sessionNotFound: 'æ­¤å·¥ä½éæ®µå¨é¸åçæ©å¨ä¸å·²ç¡æ³ä½¿ç¨ã',
-                unsupportedService: 'æ­¤å¾ç«¯ä¸æ¯æ´é¸åçå·²é£ç·æåã',
-                accountSettingsRefreshFailed: 'daemon ç¡æ³å¨åæé©è­åéæ°æ´çå¸³èè¨­å®ãè«éæ°é£ç·å¾åè©¦ä¸æ¬¡ã',
+                groupGenerationConflict: '帳號池在切換完成前已變更。請重新整理帳號清單後再試一次。',
+                providerStateSharingUnavailable: '無法在此機器上檢查供應商狀態分享設定。請重新整理 daemon 連線後再試一次。',
+                profileDisconnected: '選取的已連線帳號需要重新驗證後才能使用。',
+                profileMissing: '選取的已連線帳號已無法使用。請重新整理帳號清單並選擇其他帳號。',
+                groupMissing: '選取的帳號池已無法使用。請重新整理帳號清單並選擇其他池。',
+                metadataUpdateFailed: '工作階段無法儲存新的驗證選擇。請在同步完成後再試一次。',
+                restartDisallowedByExecutionPolicy: '此驗證變更需要重新啟動，但工作階段執行期間不允許重新啟動。請先停止工作階段，再變更其驗證。',
+                restartFailed: '無法使用新的驗證選擇重新啟動工作階段。請停止工作階段後再試一次。',
+                hotApplyFailed: '執行中的工作階段拒絕了新的驗證選擇。請重新啟動工作階段後再試一次。',
+                agentMismatch: '此驗證選擇與工作階段後端不相符。',
+                sessionNotFound: '此工作階段在選取的機器上已無法使用。',
+                unsupportedService: '此後端不支援選取的已連線服務。',
+                accountSettingsRefreshFailed: 'daemon 無法在切換驗證前重新整理帳號設定。請重新連線後再試一次。',
             },
-            confirmTitle: 'åæå·¥ä½éæ®µèªè­ï¼',
-            confirmBody: 'å·¥ä½éæ®µæå¨ä¸ä¸åååéæ°ååææ´æ°å¶é£ç·æåæè­ã',
-            confirmAction: 'åæèªè­',
+            confirmTitle: '切換工作階段認證？',
+            confirmBody: '工作階段會在下一回合前重新啟動或更新其連線服務憑證。',
+            confirmAction: '切換認證',
             status: {
-                liveApplied: 'å·²å¨å·è¡ä¸­çå·¥ä½éæ®µåæé©è­',
-                credentialsRefreshed: 'é©è­å·²éæ°æ´ç',
-                restarting: 'æ­£å¨éæ°ååå·¥ä½éæ®µ',
-                appliesOnNextResume: 'ä¸æ¬¡æ¢å¾©æå¥ç¨',
-                partialApplication: 'èº«åé©è­å·²é¨ååæ',
-                partialApplicationForService: ({ service }: { service: string }) => `${service} èªè­æªå®å¨åæ`,
+                liveApplied: '已在執行中的工作階段切換驗證',
+                credentialsRefreshed: '驗證已重新整理',
+                restarting: '正在重新啟動工作階段',
+                appliesOnNextResume: '下次恢復時套用',
+                partialApplication: '身分驗證已部分切換',
+                partialApplicationForService: ({ service }: { service: string }) => `${service} 認證未完全切換`,
             },
             partialApply: {
-                title: 'èªè­é¨ååæ',
-                body: 'æ°å¸³æ¶å·²å²å­ï¼ä½å¥ç¨å°æ­¤å·è¡ä¸­çå·¥ä½éæ®µæªå®å¨æåãè«éè©¦ï¼æéåä»¥è®æ­¤å·¥ä½éæ®µç¶­æå¨ååçå¸³æ¶ã',
-                retry: 'éè©¦å¥ç¨å°æ­¤å·¥ä½éæ®µ',
-                revert: 'éåå°ååçå¸³æ¶',
+                title: '認證部分切換',
+                body: '新帳戶已儲存，但套用到此執行中的工作階段未完全成功。請重試，或還原以讓此工作階段維持在先前的帳戶。',
+                retry: '重試套用到此工作階段',
+                revert: '還原到先前的帳戶',
             },
         },
         defaultAuth: {
-            title: 'é è¨­å¾ç«¯è¨­å®',
-            footer: 'é¸ææ¯åå¾ç«¯å¨æ°å·¥ä½éæ®µéå§æè¦ä½¿ç¨çå·²é£ç·å¸³æ¶ã',
-            agentDetailTitle: 'é è¨­èªè­',
-            agentDetailFooter: 'éæå¯«å¥èãå·²é£ç·æåãè¨­å®ä¸­ç¸åçé è¨­å¼ã',
-            rowDetail: 'é è¨­',
+            title: '預設後端設定',
+            footer: '選擇每個後端在新工作階段開始時要使用的已連線帳戶。',
+            agentDetailTitle: '預設認證',
+            agentDetailFooter: '這會寫入與「已連線服務」設定中相同的預設值。',
+            rowDetail: '預設',
             warning: {
-                connected_profile_unavailable: 'é è¨­å·²é£ç·å¸³æ¶ç¡æ³ä½¿ç¨ï¼å°ä½¿ç¨åçèªè­ã',
-                connected_group_unavailable: 'é è¨­å·²é£ç·æ± ç¡æ³ä½¿ç¨ï¼å°ä½¿ç¨åçèªè­ã',
-                connected_group_disabled: 'æ­¤èå·²åç¨å·²é£ç·æ± ï¼å°ä½¿ç¨åçèªè­ã',
-                connected_service_unsupported: 'æ­¤å¾ç«¯ä¸æ¯æ´è©²å·²é£ç·æåï¼å°ä½¿ç¨åçèªè­ã',
+                connected_profile_unavailable: '預設已連線帳戶無法使用；將使用原生認證。',
+                connected_group_unavailable: '預設已連線池無法使用；將使用原生認證。',
+                connected_group_disabled: '此處已停用已連線池；將使用原生認證。',
+                connected_service_unsupported: '此後端不支援該已連線服務；將使用原生認證。',
             },
             poolSuggestion: {
-                body: ({ pool }: { pool: string }) => `ä½¿ç¨ ${pool} æ± ï¼è®å·¥ä½éæ®µå¨è§¸åéçéå¶æèªåè¼ªæã`,
-                accept: 'ä½¿ç¨æ± ',
-                dismiss: 'å¿½ç¥',
+                body: ({ pool }: { pool: string }) => `使用 ${pool} 池，讓工作階段在觸及速率限制時自動輪換。`,
+                accept: '使用池',
+                dismiss: '忽略',
             },
         },
         providerStateSharing: {
-            title: 'æä¾èçæå±äº«',
-            footer: 'å·²é£ç·æåçé©è­å§çµä¿æéé¢ãå·¥ä½éæ®µçæé è¨­æå¨ä½ å·²é£ç·çå¸³æ¶ä¹éå±äº«ï¼è®æ¯æ´çæä¾èæ¢å¾©åä¸å·¥ä½éæ®µï¼ééå¾å¯è®åå¸³æ¶çå·¥ä½éæ®µä¿æåé¢ã',
-            configTitle: 'å±äº«æä¾èè¨­å®',
-            agentConfigTitle: ({ agent }: { agent: string }) => `${agent} è¨­å®å±äº«`,
-            configLinkedTitle: 'é£çµå³æè¨­å®',
-            configLinkedSubtitle: 'å¨æ¯æ´æä½¿ç¨é£çµï¼è®å·²é£ç·æåå·¥ä½éæ®µè®åç®åæä¾èè¨­å®ã',
-            configCopiedTitle: 'è¤è£½è¨­å®å¿«ç§',
-            configCopiedSubtitle: 'æ¯æ¬¡å·é«åé©è­æè¤è£½æä¾èè¨­å®ã',
-            configIsolatedTitle: 'ä¿æè¨­å®éé¢',
-            configIsolatedSubtitle: 'ä¸è¦å°åçæä¾èè¨­å®å±äº«å°å·²é£ç·æåä¸»ç®éã',
-            stateTitle: 'å±äº«æä¾èå·¥ä½éæ®µèçæ',
-            agentStateTitle: ({ agent }: { agent: string }) => `${agent} å·¥ä½éæ®µèçæå±äº«`,
-            stateEnabledSubtitle: 'åè¨±æ¯æ´çæä¾èå¨åçé©è­èå·²é£ç·æåé©è­ä¹éæ¢å¾©åä¸å·¥ä½éæ®µã',
-            stateDisabledSubtitle: 'é¤éæä¾èå°ç¨æµç¨åç¨å±äº«ï¼å¦åä¿ææä¾èå·¥ä½éæ®µåæ¬æ©çæåé¢ã',
-            sharedStatePrivacyTitle: 'å±äº«æä¾èçæ',
+            title: '提供者狀態共享',
+            footer: '已連線服務的驗證始終保持隔離。工作階段狀態預設會在你已連線的帳戶之間共享，讓支援的提供者恢復同一工作階段；關閉後可讓各帳戶的工作階段保持分離。',
+            configTitle: '共享提供者設定',
+            agentConfigTitle: ({ agent }: { agent: string }) => `${agent} 設定共享`,
+            configLinkedTitle: '連結即時設定',
+            configLinkedSubtitle: '在支援時使用連結，讓已連線服務工作階段讀取目前提供者設定。',
+            configCopiedTitle: '複製設定快照',
+            configCopiedSubtitle: '每次具體化驗證時複製提供者設定。',
+            configIsolatedTitle: '保持設定隔離',
+            configIsolatedSubtitle: '不要將原生提供者設定共享到已連線服務主目錄。',
+            stateTitle: '共享提供者工作階段與狀態',
+            agentStateTitle: ({ agent }: { agent: string }) => `${agent} 工作階段與狀態共享`,
+            stateEnabledSubtitle: '允許支援的提供者在原生驗證與已連線服務驗證之間恢復同一工作階段。',
+            stateDisabledSubtitle: '除非提供者專用流程啟用共享，否則保持提供者工作階段和本機狀態分離。',
+            sharedStatePrivacyTitle: '共享提供者狀態',
             sharedStatePrivacyBody: ({ agent }: { agent: string }) =>
-                `${agent} å¯è½æå¾å·²é£ç·æåä¸»ç®éè®åæ¬æ©æä¾èå·¥ä½éæ®µæªæ¡ãè«åªå°ä½ é¡æé£çµçå¸³æ¶åç¨ã`,
-            sharedStateActiveNoteTitle: 'å·¥ä½éæ®µæå¨å·²é£ç·å¸³æ¶ä¹éå±äº«',
-            sharedStateActiveNoteBody: 'æ¯æ´çæä¾èå¯ä»¥å¨ä½ é£ç·çææå¸³æ¶ä¸­è®åæ¬æ©æä¾èå·¥ä½éæ®µæªæ¡ãééãå±äº«æä¾èå·¥ä½éæ®µèçæãå¯è®åå¸³æ¶çå·¥ä½éæ®µä¿æåé¢ã',
+                `${agent} 可能會從已連線服務主目錄讀取本機提供者工作階段檔案。請只對你願意連結的帳戶啟用。`,
+            sharedStateActiveNoteTitle: '工作階段會在已連線帳戶之間共享',
+            sharedStateActiveNoteBody: '支援的提供者可以在你連線的所有帳戶中讀取本機提供者工作階段檔案。關閉「共享提供者工作階段與狀態」可讓各帳戶的工作階段保持分離。',
             unavailable: {
-                notImplemented: 'æ­¤æä¾èå°ä¸æ¯æ´å±äº«ã',
-                dynamicDiagnosticsRequired: 'å±äº«éè¦åé²è¡å·è¡éæ®µå¯ç¨æ§æª¢æ¥ï¼ä¹å¾æè½åç¨ã',
+                notImplemented: '此提供者尚不支援共享。',
+                dynamicDiagnosticsRequired: '共享需要先進行執行階段可用性檢查，之後才能啟用。',
             },
         },
         quota: {
-            refreshing: 'æ­£å¨éæ°æ´çç¨éâ¦',
-            loading: 'è¼å¥ä¸­â¦',
-            error: ({ message }: { message: string }) => `é¯èª¤ï¼${message}`,
-            lastUpdated: ({ time }: { time: string }) => `æå¾æ´æ°ï¼${time}`,
-            lastUpdatedStale: ({ time }: { time: string }) => `æå¾æ´æ°ï¼${time} â¢ å·²éæ`,
-            noData: 'å°ç¡éé¡è³æ',
-            planLabel: ({ plan }: { plan: string }) => `æ¹æ¡ï¼${plan}`,
+            refreshing: '正在重新整理用量…',
+            loading: '載入中…',
+            error: ({ message }: { message: string }) => `錯誤：${message}`,
+            lastUpdated: ({ time }: { time: string }) => `最後更新：${time}`,
+            lastUpdatedStale: ({ time }: { time: string }) => `最後更新：${time} • 已過期`,
+            noData: '尚無配額資料',
+            planLabel: ({ plan }: { plan: string }) => `方案：${plan}`,
             recoveryCreditTitle: ({ count }: { count: number }) => count === 1 ? '1 reset available' : `${count} resets available`,
-            recoveryCreditSubtitle: 'ç«å³å¥ç¨ç¨ééç½®ä»¥æ¢å¾©éé¡ã',
+            recoveryCreditSubtitle: '立即套用用量重置以恢復配額。',
             recoveryCreditExpires: ({ time }: { time: string }) => `Expires: ${time}`,
-            recoveryCreditApplying: 'æ­£å¨å¥ç¨éç½®â¦',
-            recoveryCreditMachineUnavailable: 'æ²æå¯ç¨ä¾å¥ç¨æ­¤éç½®çä½ç¨ä¸­æ©å¨ã',
-            recoveryCreditNothingToReset: 'ç®åæ²æéè¦éç½®çå·²ç¨ç¡ç¨éè¦çªã',
+            recoveryCreditApplying: '正在套用重置…',
+            recoveryCreditMachineUnavailable: '沒有可用來套用此重置的作用中機器。',
+            recoveryCreditNothingToReset: '目前沒有需要重置的已用盡用量視窗。',
             recoveryCreditBadge: ({ count }: { count: number }) => count === 1 ? '1 reset' : `${count} resets`,
-            remaining: ({ percent }: { percent: string }) => `å©é¤ ${percent}`,
+            remaining: ({ percent }: { percent: string }) => `剩餘 ${percent}`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) =>
-                `å©é¤ ${percent} Â· ${reset} å¾éç½®`,
-            usageCount: ({ used, limit }: { used: number; limit: number }) => `${used}/${limit} å·²ç¨`,
+                `剩餘 ${percent} · ${reset} 後重置`,
+            usageCount: ({ used, limit }: { used: number; limit: number }) => `${used}/${limit} 已用`,
             duration: {
-                seconds: ({ seconds }: { seconds: number }) => `${seconds}ç§`,
-                now: 'ç¾å¨',
-                outdated: 'å·²éæ',
-                daysHours: ({ days, hours }: { days: number; hours: number }) => `${days}å¤© ${hours}å°æ`,
-                hoursMinutes: ({ hours, minutes }: { hours: number; minutes: number }) => `${hours}å°æ ${minutes}åé`,
-                hours: ({ hours }: { hours: number }) => `${hours}å°æ`,
-                minutes: ({ minutes }: { minutes: number }) => `${minutes}åé`,
+                seconds: ({ seconds }: { seconds: number }) => `${seconds}秒`,
+                now: '現在',
+                outdated: '已過期',
+                daysHours: ({ days, hours }: { days: number; hours: number }) => `${days}天 ${hours}小時`,
+                hoursMinutes: ({ hours, minutes }: { hours: number; minutes: number }) => `${hours}小時 ${minutes}分鐘`,
+                hours: ({ hours }: { hours: number }) => `${hours}小時`,
+                minutes: ({ minutes }: { minutes: number }) => `${minutes}分鐘`,
             },
         },
         list: {
-            addServiceTitle: 'é£æ¥æå',
-            addServiceMessage: 'é¸æè¦é£æ¥å¸³èçæåã',
+            addServiceTitle: '連接服務',
+            addServiceMessage: '選擇要連接帳號的服務。',
         },
         account: {
-            refreshA11y: 'éæ°æ´çç¨éèéé¡',
-            usageCaption: 'ç¨é',
-            resetsCaption: 'éé¡éè¨­',
+            refreshA11y: '重新整理用量與限額',
+            usageCaption: '用量',
+            resetsCaption: '配額重設',
             credits: {
-                title: 'é»æ¸',
-                balance: ({ balance }: { balance: string }) => `${balance} é»æ¸`,
-                spent: 'å·²ç¨å®',
-                includedUsed: 'æ¹æ¡å§é¡åº¦å·²ç¨å® Â· å¯ä½¿ç¨é»æ¸',
+                title: '點數',
+                balance: ({ balance }: { balance: string }) => `${balance} 點數`,
+                spent: '已用完',
+                includedUsed: '方案內額度已用完 · 可使用點數',
             },
-            usedDetail: ({ used, limit }: { used: string; limit: string }) => `å·²ç¨ ${used}/${limit}`,
-            capacity: ({ percent }: { percent: number }) => `å®¹é ${percent}%`,
-            memberEnabledLabel: 'å·²å¨æ± ä¸­åç¨',
-            poolsLabel: 'æ± ',
-            planEmailSubtitle: ({ plan, email }: { plan: string; email: string }) => `${plan} Â· ${email}`,
-            poolsCount: ({ count }: { count: number }) => `${count} åæ± `,
-            defaultStarA11y: 'é è¨­å¸³æ¶',
-            setActiveA11y: 'è¨­çºä½¿ç¨ä¸­å¸³æ¶',
-            activeMemberA11y: 'ä½¿ç¨ä¸­å¸³æ¶',
+            usedDetail: ({ used, limit }: { used: string; limit: string }) => `已用 ${used}/${limit}`,
+            capacity: ({ percent }: { percent: number }) => `容量 ${percent}%`,
+            memberEnabledLabel: '已在池中啟用',
+            poolsLabel: '池',
+            planEmailSubtitle: ({ plan, email }: { plan: string; email: string }) => `${plan} · ${email}`,
+            poolsCount: ({ count }: { count: number }) => `${count} 個池`,
+            defaultStarA11y: '預設帳戶',
+            setActiveA11y: '設為使用中帳戶',
+            activeMemberA11y: '使用中帳戶',
             resets: {
-                use: 'ä½¿ç¨',
-                available: 'å¯ç¨éè¨­',
-                remainingCount: ({ count }: { count: number }) => `å·²å²å­çéè¨­ï¼${count}`,
-                appliesTo: ({ limits }: { limits: string }) => `é©ç¨æ¼ï¼${limits}`,
-                fiveHourLimit: "5 å°æéå¶",
-                weeklyLimit: "æ¯é±éå¶",
+                use: '使用',
+                available: '可用重設',
+                remainingCount: ({ count }: { count: number }) => `已儲存的重設：${count}`,
+                appliesTo: ({ limits }: { limits: string }) => `適用於：${limits}`,
+                fiveHourLimit: "5 小時限制",
+                weeklyLimit: "每週限制",
                 unavailableReasons: {
-                    paused: "å·²æ«å",
-                    cooldown: "ç­å¾å·å»çµæ",
-                    ineligible: "ä¸ç¬¦åæ¢ä»¶",
-                    not_selected: "æªé¸å",
-                    provider_unavailable: "ä¾æåç¡æ³ä½¿ç¨",
-                    not_started: "å°æªéå§",
-                    expired: "å·²éæ",
-                    consumed: "å·²ä½¿ç¨",
-                    unknown: "ç®åç¡æ³ä½¿ç¨",
+                    paused: "已暫停",
+                    cooldown: "等待冷卻結束",
+                    ineligible: "不符合條件",
+                    not_selected: "未選取",
+                    provider_unavailable: "供應商無法使用",
+                    not_started: "尚未開始",
+                    expired: "已過期",
+                    consumed: "已使用",
+                    unknown: "目前無法使用",
                 },
-                rowLabel: ({ date, countdown }: { date: string; countdown: string }) => `${date} å°æ Â· ${countdown}`,
-                now: 'ç¾å¨',
-                inDays: ({ days }: { days: number }) => `${days} å¤©å¾`,
-                confirmTitle: 'ä½¿ç¨æ­¤éè¨­ï¼',
-                confirmMessage: 'éæå¥ç¨ä¸æ¬¡ç¨ééè¨­ä»¥ç«å³æ¢å¾©éé¡ãæ­¤æä½ç¡æ³å¾©åã',
-                confirmCta: 'ä½¿ç¨éè¨­',
+                rowLabel: ({ date, countdown }: { date: string; countdown: string }) => `${date} 到期 · ${countdown}`,
+                now: '現在',
+                inDays: ({ days }: { days: number }) => `${days} 天後`,
+                confirmTitle: '使用此重設？',
+                confirmMessage: '這會套用一次用量重設以立即恢復配額。此操作無法復原。',
+                confirmCta: '使用重設',
             },
         },
         requestErrors: {
-            unreachable: 'ç¡æ³é£ç·å° Happier ä¼ºæå¨ãè«æª¢æ¥ç¶²è·¯æ VPN é£ç·å¾åè©¦ä¸æ¬¡ã',
-            timeout: 'Happier ä¼ºæå¨æªè½åæåæã',
-            serverHttp: ({ status }: { status: string }) => `Happier ä¼ºæå¨åå³äºé¯èª¤ï¼${status}ï¼ãè«ç¨å¾åè©¦ã`,
+            unreachable: '無法連線到 Happier 伺服器。請檢查網路或 VPN 連線後再試一次。',
+            timeout: 'Happier 伺服器未能及時回應。',
+            serverHttp: ({ status }: { status: string }) => `Happier 伺服器回傳了錯誤（${status}）。請稍後再試。`,
         },
         oauthPaste: {
-            invalidConfig: 'å·²é£ç·æåè¨­å®ç¡æã',
-            connectWebGroupTitle: 'é£ç·ï¼ç¶²é ï¼',
+            invalidConfig: '已連線服務設定無效。',
+            connectWebGroupTitle: '連線（網頁）',
             connectWebDescription:
-                'éåææ¬ URLï¼å¨çè¦½å¨ä¸­å®æ OAuthï¼ç¶å¾å°æçµéæ°å°åç URL è¤è£½ä¸¦è²¼å Happierã',
-            openAuthorizationUrl: 'éåææ¬ URL',
-            opensInNewTab: 'å°å¨æ°åé ä¸­éå',
-            preparing: 'æºåä¸­â¦',
-            pasteRedirectUrl: 'è²¼ä¸éæ°å°å URL',
-            pasteRedirectUrlPlaceholder: 'è²¼ä¸éæ°å°å URL',
+                '開啟授權 URL，在瀏覽器中完成 OAuth，然後將最終重新導向的 URL 複製並貼回 Happier。',
+            openAuthorizationUrl: '開啟授權 URL',
+            opensInNewTab: '將在新分頁中開啟',
+            preparing: '準備中…',
+            pasteRedirectUrl: '貼上重新導向 URL',
+            pasteRedirectUrlPlaceholder: '貼上重新導向 URL',
             pasteRedirectUrlPromptBody:
-                'å®æ OAuth å¾ï¼å¾çè¦½å¨ç¶²ååè¤è£½æçµéæ°å°åç URL ä¸¦è²¼ä¸å°éè£¡ã',
+                '完成 OAuth 後，從瀏覽器網址列複製最終重新導向的 URL 並貼上到這裡。',
             providerOverrides: {
                 antigravity: {
-                    connectWebDescription: "ä¸ä¸æ­¥ï¼ä½¿ç¨ Google ç»å¥ãAntigravity æé¡¯ç¤ºå¯è¤è£½çææ¬ç¢¼ã",
-                    pasteRedirectUrlPromptBody: "1) ä½¿ç¨ Google ç»å¥ã2) è¤è£½ antigravity.google é¡¯ç¤ºçææ¬ç¢¼ã3) ä¿ææ­¤ç»å¥é é¢éåï¼ä¸¦è²¼å°ä¸æ¹ã",
-                    pasteRedirectUrlPlaceholder: "è²¼ä¸ Antigravity ææ¬ç¢¼",
-                    pasteRedirectUrlTitle: "è²¼ä¸ææ¬ç¢¼",
+                    connectWebDescription: "下一步：使用 Google 登入。Antigravity 會顯示可複製的授權碼。",
+                    pasteRedirectUrlPromptBody: "1) 使用 Google 登入。2) 複製 antigravity.google 顯示的授權碼。3) 保持此登入頁面開啟，並貼到下方。",
+                    pasteRedirectUrlPlaceholder: "貼上 Antigravity 授權碼",
+                    pasteRedirectUrlTitle: "貼上授權碼",
                 },
                 claudeSubscription: {
                     connectWebDescription:
-                        'ä¸ä¸æ­¥ï¼å¨éåçé é¢ç»å¥ãClaude å¯è½æé¡¯ç¤ºä¸æ®µç¨å¼ç¢¼å­ä¸²ï¼èä¸æ¯èªåéæ°å°åã',
+                        '下一步：在開啟的頁面登入。Claude 可能會顯示一段程式碼字串，而不是自動重新導向。',
                     pasteRedirectUrlPromptBody:
-                        '1) å¨éåçé é¢ç»å¥ã2) è¤è£½æçµ URLï¼æ Claude é¡¯ç¤ºçå®æ´ãcode#stateãå¼ã3) è²¼å°ä¸æ¹è¼¸å¥æ¬ã',
-                    pasteRedirectUrlPlaceholder: 'è²¼ä¸éæ°å°å URL æ code#state',
+                        '1) 在開啟的頁面登入。2) 複製最終 URL，或 Claude 顯示的完整「code#state」值。3) 貼到下方輸入欄。',
+                    pasteRedirectUrlPlaceholder: '貼上重新導向 URL 或 code#state',
                     errors: {
-                        missingState: 'ç¼ºå° OAuth stateãå¦æ Claude é¡¯ç¤ºç¨å¼ç¢¼ï¼è«è¤è£½å®æ´çãcode#stateãï¼ä¸è¦åªè¤è£½ç¨å¼ç¢¼ã',
+                        missingState: '缺少 OAuth state。如果 Claude 顯示程式碼，請複製完整的「code#state」，不要只複製程式碼。',
                     },
                 },
             },
-            tryDeviceInstead: 'æ¹ç¨è£ç½®é©è­',
-            tryEmbeddedInstead: 'æ¹ç¨æç¨ç¨å¼å§çè¦½å¨',
-            working: 'èçä¸­â¦',
+            tryDeviceInstead: '改用裝置驗證',
+            tryEmbeddedInstead: '改用應用程式內瀏覽器',
+            working: '處理中…',
             alerts: {
-                connectedTitle: 'å·²é£ç·',
+                connectedTitle: '已連線',
                 connectedBody: ({ serviceId, profileId }: { serviceId: string; profileId: string }) =>
-                    `${serviceId}ï¼${profileId}ï¼å·²é£ç·ã`,
-                failedToOpenUrl: 'ç¡æ³éåé£çµ',
-                failedToConnect: 'é£ç·å¤±æ',
+                    `${serviceId}（${profileId}）已連線。`,
+                failedToOpenUrl: '無法開啟連結',
+                failedToConnect: '連線失敗',
             },
             errors: {
-                missingState: 'éæ°å°å URL ä¸­ç¼ºå° OAuth stateã',
-                stateMismatch: 'æ­¤ææ¬åæèç®åçåè©¦ä¸ç¸ç¬¦ãè«éæ°éå§ææ¬ã',
-                rejected: ({ reason }: { reason: string }) => `æä¾èæçµäºææ¬ï¼${reason}`,
-                rejectedGeneric: 'æä¾èæçµäºææ¬ã',
-                exchangeOutcomeUnknown: "ç¡æ³ç¢ºèªç»å¥æ¯å¦å·²å®æãè«æª¢æ¥å·²é£çµçå¸³æ¶ï¼å¦ééæ°ç»å¥ï¼è«ä½¿ç¨æ°çé©è­ç¢¼ã",
-                responseKept: "è¦æ±æªå³éãè«æª¢æ¥ç¶²è·¯é£ç·ï¼ç¶å¾æãç¹¼çºãä½¿ç¨å·²è²¼ä¸çåæã",
+                missingState: '重新導向 URL 中缺少 OAuth state。',
+                stateMismatch: '此授權回應與目前的嘗試不相符。請重新開始授權。',
+                rejected: ({ reason }: { reason: string }) => `提供者拒絕了授權：${reason}`,
+                rejectedGeneric: '提供者拒絕了授權。',
+                exchangeOutcomeUnknown: "無法確認登入是否已完成。請檢查已連結的帳戶，如需重新登入，請使用新的驗證碼。",
+                responseKept: "要求未傳送。請檢查網路連線，然後按「繼續」使用已貼上的回應。",
             },
         },
         oauthEmbedded: {
-            title: 'é£ç·ï¼æç¨ç¨å¼å§çè¦½å¨ï¼',
+            title: '連線（應用程式內瀏覽器）',
             description:
-                'å¨å§åµçè¦½å¨ä¸­éå§ç»å¥ãå¦æå¤±æï¼è«ä½¿ç¨è²¼ä¸éæ°å°å URL çæ¹å¼ã',
-            startButton: 'éå§ç»å¥',
+                '在內嵌瀏覽器中開始登入。如果失敗，請使用貼上重新導向 URL 的方式。',
+            startButton: '開始登入',
         },
         deviceAuth: {
-            invalidConfig: 'å·²é£çµæåè¨­å®ç¡æã',
-            title: 'é£çµï¼è£ç½®ï¼',
+            invalidConfig: '已連結服務設定無效。',
+            title: '連結（裝置）',
             description:
-                'éåé©è­é é¢ï¼è¼¸å¥ä»£ç¢¼ï¼ä¸¦ä¿ææ­¤ç«é¢éåç´å°é£çµå®æã',
-            openVerificationUrl: 'éåé©è­é é¢',
-            userCode: 'ä½¿ç¨èä»£ç¢¼',
+                '開啟驗證頁面，輸入代碼，並保持此畫面開啟直到連結完成。',
+            openVerificationUrl: '開啟驗證頁面',
+            userCode: '使用者代碼',
             securityHint:
-                'æç¤ºï¼é»é¸ãè¤è£½ãå³å¯è¤è£½ä»£ç¢¼ãè«åªå¨ auth.openai.com è¼¸å¥æ­¤ä»£ç¢¼ï¼åå¿èä»»ä½äººåäº«ã',
+                '提示：點選「複製」即可複製代碼。請只在 auth.openai.com 輸入此代碼，切勿與任何人分享。',
             deviceAuthDisabledHint:
-                'å¦æé©è­é é¢æç¤ºè£ç½®ä»£ç¢¼ææ¬å·²åç¨ï¼è«å¨ ChatGPT è¨­å®ä¸­åç¨ãEnable device code authorization for Codexãï¼ç¶å¾éè©¦ã',
-            preparing: 'æºåä¸­â¦',
-            waiting: 'ç­å¾æ ¸åâ¦',
-            polling: 'è¼ªè©¢æ ¸åä¸­â¦',
-            usePasteInstead: 'æ¹ç¨è²¼ä¸éå®å URL',
-            useBrowserInstead: 'æ¹ç¨æç¨ç¨å¼å§çè¦½å¨',
+                '如果驗證頁面提示裝置代碼授權已停用，請在 ChatGPT 設定中啟用「Enable device code authorization for Codex」，然後重試。',
+            preparing: '準備中…',
+            waiting: '等待核准…',
+            polling: '輪詢核准中…',
+            usePasteInstead: '改用貼上重定向 URL',
+            useBrowserInstead: '改用應用程式內瀏覽器',
             alerts: {
-                connectedTitle: 'å·²é£ç·',
+                connectedTitle: '已連線',
                 connectedBody: ({ serviceId, profileId }: { serviceId: string; profileId: string }) =>
-                    `${serviceId}ï¼${profileId}ï¼å·²é£ç·ã`,
-                failedToConnect: 'é£ç·å¤±æ',
-                failedToStart: 'ç¡æ³ååè£ç½®é©è­',
+                    `${serviceId}（${profileId}）已連線。`,
+                failedToConnect: '連線失敗',
+                failedToStart: '無法啟動裝置驗證',
             },
         },
         diagnostics: {
             title: {
-                provider_session_state_unavailable_for_resume: 'åæç¡æ³ä½¿ç¨',
-                connected_service_materialization_identity_missing: 'ç¼ºå°å·²é£ç·æåèº«å',
-                resume_reachability_inputs_missing: 'ç¡æ³é©è­å·¥ä½éæ®µæ¢å¾©',
-                metadata_update_failed: 'é©è­é¸ææªå²å­',
-                no_eligible_group_member: 'æ²æå¯ç¨çåæ´å¸³è',
-                recovery_retry_scheduled: 'å·²å®ææä¾èå¾©å',
-                recovery_dead_lettered: 'æä¾èå¾©åéè¦èç',
-                runtime_auth_recovery_superseded: 'ä¾æåå¾©åå·²è¢«åä»£',
-                runtime_auth_generation_stale: 'ä¾æåå¾©åå·²éæ',
-                hot_apply_unavailable: 'å³æå¸³èåæä¸å¯ç¨',
-                app_server_unavailable: 'ä¾æåæç¨ç¨å¼ä¼ºæå¨ä¸å¯ç¨',
-                provider_account_adoption_mismatch: 'æä¾èæªåæå¸³è',
-                provider_account_identity_unverified: 'ä¾æåå¸³èèº«åæªé©è­',
-                post_switch_verification_failed: 'ç¡æ³é©è­æä¾èå¸³è',
-                quota_snapshot_stale: 'éé¡è³æå·²éæ',
-                quota_fetch_disabled: 'éé¡æª¢æ¥å·²åç¨',
-                quota_fetch_backoff: 'éé¡æª¢æ¥å·²éé¿',
-                auth_surface_weakly_verified: 'é©è­éå¯«å·²é©è­',
-                connected_service_restart_requested: 'å·²è¦æ±éæ°ååå·¥ä½éæ®µ',
-                connected_service_credential_reconnect_required: 'å·²é£ç·çå¸³æ¶éè¦éæ°é£ç·',
-                claude_subscription_missing_claude_code_scope: 'Claude Code å­åéè¦éæ°é£ç·',
-                claude_subscription_native_auth_materialization_failed: 'ç¡æ³æºå Claude Code æè­',
-                claude_subscription_setup_token_not_supported_for_unified: 'Claude è¨­å®æ¬æç¡æ³åå Unified æ¨¡å¼',
+                provider_session_state_unavailable_for_resume: '切換無法使用',
+                connected_service_materialization_identity_missing: '缺少已連線服務身分',
+                resume_reachability_inputs_missing: '無法驗證工作階段恢復',
+                metadata_update_failed: '驗證選擇未儲存',
+                no_eligible_group_member: '沒有可用的備援帳號',
+                recovery_retry_scheduled: '已安排提供者復原',
+                recovery_dead_lettered: '提供者復原需要處理',
+                runtime_auth_recovery_superseded: '供應商復原已被取代',
+                runtime_auth_generation_stale: '供應商復原已過期',
+                hot_apply_unavailable: '即時帳號切換不可用',
+                app_server_unavailable: '供應商應用程式伺服器不可用',
+                provider_account_adoption_mismatch: '提供者未切換帳號',
+                provider_account_identity_unverified: '供應商帳號身分未驗證',
+                post_switch_verification_failed: '無法驗證提供者帳號',
+                quota_snapshot_stale: '配額資料已過期',
+                quota_fetch_disabled: '配額檢查已停用',
+                quota_fetch_backoff: '配額檢查已退避',
+                auth_surface_weakly_verified: '驗證重寫已驗證',
+                connected_service_restart_requested: '已要求重新啟動工作階段',
+                connected_service_credential_reconnect_required: '已連線的帳戶需要重新連線',
+                claude_subscription_missing_claude_code_scope: 'Claude Code 存取需要重新連線',
+                claude_subscription_native_auth_materialization_failed: '無法準備 Claude Code 憑證',
+                claude_subscription_setup_token_not_supported_for_unified: 'Claude 設定權杖無法啟動 Unified 模式',
             },
             status: {
-                providerSessionStateUnavailableForResume: 'ç¡æ³ç§»è½å·¥ä½éæ®µçæ',
-                providerAccountAdoptionMismatch: 'æä¾èä»åçå¨å¦ä¸åå¸³è',
-                postSwitchVerificationFailed: 'ç¡æ³é©è­æä¾èå¸³è',
-                recoveryRetryScheduled: 'å·²å®ææä¾èå¾©åéè©¦',
-                metadataUpdateFailed: 'ç¡æ³å²å­é©è­é¸æ',
-                noEligibleGroupMember: 'æ²æå¯ç¨çåæ´å¸³è',
-                provider_session_state_unavailable_for_resume: 'ç¡æ³å¸¶å¥å·¥ä½éæ®µçæ',
-                connected_service_materialization_identity_missing: 'ç¼ºå°å·²é£ç·æåèº«å',
-                resume_reachability_inputs_missing: 'ç¡æ³é©è­å·¥ä½éæ®µæ¢å¾©',
-                metadata_update_failed: 'ç¡æ³å²å­å·¥ä½éæ®µé©è­é¸æ',
-                no_eligible_group_member: 'æ²æç¬¦åæ¢ä»¶çåæ´å¸³è',
-                recovery_retry_scheduled: 'å·²å®ææä¾èå¾©åéè©¦',
-                recovery_dead_lettered: 'æä¾èå¾©åå·²ééè©¦ä¸é',
-                runtime_auth_recovery_superseded: 'ä¾æåå¾©åå·²è¢«åä»£',
-                runtime_auth_generation_stale: 'ä¾æåå¾©åä¸ä»£å·²éæ',
-                hot_apply_unavailable: 'å³æå¸³èåæä¸å¯ç¨',
-                app_server_unavailable: 'ä¾æåæç¨ç¨å¼ä¼ºæå¨ä¸å¯ç¨',
-                provider_account_adoption_mismatch: 'æä¾èåçå¨å¶ä»å¸³è',
-                provider_account_identity_unverified: 'ä¾æåå¸³èèº«åæªé©è­',
-                post_switch_verification_failed: 'ç¡æ³é©è­æä¾èå¸³è',
-                quota_snapshot_stale: 'éé¡è³æå·²éæ',
-                quota_fetch_disabled: 'éé¡æª¢æ¥å·²åç¨',
-                quota_fetch_backoff: 'éé¡æª¢æ¥æ«æéé¿',
-                auth_surface_weakly_verified: 'é©è­éå¯«åå¼±é©è­',
-                connected_service_restart_requested: 'å·²è¦æ±éæ°ååå·¥ä½éæ®µ',
-                connected_service_credential_reconnect_required: 'å·²é£ç·çå¸³æ¶éè¦éæ°é£ç·',
-                claude_subscription_missing_claude_code_scope: 'çº Claude Code éæ°é£ç· Claude è¨é±',
-                claude_subscription_native_auth_materialization_failed: 'ç¡æ³æºå Claude Code åçèªè­',
-                claude_subscription_setup_token_not_supported_for_unified: 'çº Unified æ¨¡å¼ä½¿ç¨ OAuth éæ°é£ç· Claude',
+                providerSessionStateUnavailableForResume: '無法移轉工作階段狀態',
+                providerAccountAdoptionMismatch: '提供者仍停留在另一個帳號',
+                postSwitchVerificationFailed: '無法驗證提供者帳號',
+                recoveryRetryScheduled: '已安排提供者復原重試',
+                metadataUpdateFailed: '無法儲存驗證選擇',
+                noEligibleGroupMember: '沒有可用的備援帳號',
+                provider_session_state_unavailable_for_resume: '無法帶入工作階段狀態',
+                connected_service_materialization_identity_missing: '缺少已連線服務身分',
+                resume_reachability_inputs_missing: '無法驗證工作階段恢復',
+                metadata_update_failed: '無法儲存工作階段驗證選擇',
+                no_eligible_group_member: '沒有符合條件的備援帳號',
+                recovery_retry_scheduled: '已安排提供者復原重試',
+                recovery_dead_lettered: '提供者復原已達重試上限',
+                runtime_auth_recovery_superseded: '供應商復原已被取代',
+                runtime_auth_generation_stale: '供應商復原世代已過期',
+                hot_apply_unavailable: '即時帳號切換不可用',
+                app_server_unavailable: '供應商應用程式伺服器不可用',
+                provider_account_adoption_mismatch: '提供者停留在其他帳號',
+                provider_account_identity_unverified: '供應商帳號身分未驗證',
+                post_switch_verification_failed: '無法驗證提供者帳號',
+                quota_snapshot_stale: '配額資料已過期',
+                quota_fetch_disabled: '配額檢查已停用',
+                quota_fetch_backoff: '配額檢查暫時退避',
+                auth_surface_weakly_verified: '驗證重寫僅弱驗證',
+                connected_service_restart_requested: '已要求重新啟動工作階段',
+                connected_service_credential_reconnect_required: '已連線的帳戶需要重新連線',
+                claude_subscription_missing_claude_code_scope: '為 Claude Code 重新連線 Claude 訂閱',
+                claude_subscription_native_auth_materialization_failed: '無法準備 Claude Code 原生認證',
+                claude_subscription_setup_token_not_supported_for_unified: '為 Unified 模式使用 OAuth 重新連線 Claude',
             },
             body: {
-                default: 'æª¢æ¥å·²é£ç·å¸³èå¾åè©¦ä¸æ¬¡ã',
+                default: '檢查已連線帳號後再試一次。',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
-                connected_service_materialization_identity_missing: 'æ­¤å·¥ä½éæ®µç¼ºå°éç¨å·²çææä¾èçææéçå·²é£ç·æåèº«åãè«ä½¿ç¨æé¸å¸³èéæ°éå§ï¼æç¹¼çºä½¿ç¨ç®åå¸³èã',
+                connected_service_materialization_identity_missing: '此工作階段缺少重用已生成提供者狀態所需的已連線服務身分。請使用所選帳號重新開始，或繼續使用目前帳號。',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,
-                metadata_update_failed: 'å·¥ä½éæ®µç¡æ³å²å­æ°çé©è­é¸æãè«å¨å·¥ä½éæ®µå®æåæ­¥å¾åè©¦ä¸æ¬¡ã',
-                no_eligible_group_member: 'æ­¤æ± ç®åæ²æç¬¦ååæ´æ¢ä»¶çå¸³èãè«æª¢æ¥å·²é£ç·å¸³èï¼å¿è¦æéæ°é£ç·è¨­å®æªã',
-                recovery_retry_scheduled: 'Happier å·²å®ææä¾èå¾©åéè©¦ãä½ å¯ä»¥ç«å³éè©¦ææª¢æ¥å·²é£ç·å¸³èã',
-                recovery_dead_lettered: 'Happier å·²ç¨ç¡èªåæä¾èå¾©åéè©¦ãè«æª¢æ¥å·²é£ç·å¸³èæéæ°é£ç·æé¸è¨­å®æªã',
-                runtime_auth_recovery_superseded: 'éæ¬¡ä¾æåå¾©ååè©¦å·²è¢«è¼æ°çé£ç·æåçæåä»£ãHappier ä¸æç¹¼çºéè©¦éåéæå¸³èã',
-                runtime_auth_generation_stale: 'éæ¬¡ä¾æåå¾©ååè©¦å±¬æ¼è¼èçé£ç·æåä¸ä»£ãè«ç­å¾ææ°åæå®æï¼ææª¢æ¥å·²é£ç·å¸³èã',
-                hot_apply_unavailable: 'æ­¤ä¾æåç¡æ³å¨å·è¡ä¸­çå·¥ä½éæ®µå®å¨åæé©è­ãHappier æç­å¾å®å¨éæ°ååæä¸ä¸åå¯ç¨çå¾©åè·¯å¾ã',
-                app_server_unavailable: 'ä¾æåæç¨ç¨å¼ä¼ºæå¨ç¡æ³ç¨æ¼é©è­æå¥ç¨é©è­åæãè«å¨å·¥ä½éæ®µæºåå¥½å¾éè©¦ã',
-                provider_account_adoption_mismatch: 'åæå¾æä¾èä»åçå¨å¶ä»å¸³èãè«æª¢æ¥å·²é£ç·å¸³èæéè©¦åæã',
-                provider_account_identity_unverified: 'Happier ç¡æ³è­æç®åä¾æåå¸³èèº«åãå¨åå¾æ´å¼·è­æåï¼å®æé¿ååæ´¾å°åä¸å¸³èã',
-                post_switch_verification_failed: 'Happier ç¡æ³é©è­æä¾èæ¯å¦æ¡ç¨äºæé¸å¸³èãè«æª¢æ¥å·²é£ç·å¸³èæéè©¦åæã',
-                quota_snapshot_stale: 'ææ°éé¡å¿«ç§å¤ªèï¼ç¡æ³æ¨åä¸»ååæãHappier æç¹¼çºä½¿ç¨è¢«åå¾©åï¼ç´å°ææ°çéé¡è³æã',
-                quota_fetch_disabled: 'æ­¤ä¾æåç®åå·²åç¨éé¡æª¢æ¥ãHappier æç¹¼çºä½¿ç¨è¢«åå¾©åã',
-                quota_fetch_backoff: 'æ¶å°ä¾æåæç¶²è·¯åæå¾ï¼éé¡æª¢æ¥æ«æéé¿ãHappier ç¨å¾æéè©¦éæ°æ´çéé¡ã',
-                auth_surface_weakly_verified: 'Happier å·²é©è­æé¸é©è­æªæ¡å·²éå¯«ï¼ä½æ­¤ä¾æåä¸å¬éç¢ºåçç®åå¸³èèº«åã',
-                connected_service_restart_requested: 'Happier å·²è¦æ±å®å¨å°éæ°ååå·¥ä½éæ®µï¼ä»¥å¥ç¨æé¸çå·²é£ç·å¸³æ¶ã',
-                connected_service_credential_reconnect_required: 'æ¢å¾©æ­¤å·¥ä½éæ®µåï¼éè¦éæ°é£ç·æé¸çå·²é£ç·å¸³æ¶ãè«éæ°é£ç·è©²è¨­å®æªï¼ç¶å¾éè©¦ã',
-                claude_subscription_missing_claude_code_scope: 'æ­¤ Claude è¨­å®æªæ¯å¨æäº Claude Code ç¯åä¹åé£ç·çãè«éæ°é£ç·ï¼ç¶å¾éè©¦å·¥ä½éæ®µæå¸³èæ± åæã',
-                claude_subscription_native_auth_materialization_failed: 'Happier ç¡æ³çºæ­¤è¨­å®æªå»ºç« Claude Code åçæè­æªæ¡ãè«éæ°é£ç·è©²è¨­å®æªï¼æé¸æå¸³èæ± ä¸­çå¶ä»æå¡ã',
-                claude_subscription_setup_token_not_supported_for_unified: 'Claude Unified æ¨¡å¼å¿é ä½¿ç¨åç OAuth æè­åå Claude CLIãè«ä½¿ç¨ OAuth éæ°é£ç·æ­¤è¨­å®æªï¼èä¸æ¯è¨­å®æ¬æã',
+                metadata_update_failed: '工作階段無法儲存新的驗證選擇。請在工作階段完成同步後再試一次。',
+                no_eligible_group_member: '此池目前沒有符合備援條件的帳號。請檢查已連線帳號，必要時重新連線設定檔。',
+                recovery_retry_scheduled: 'Happier 已安排提供者復原重試。你可以立即重試或檢查已連線帳號。',
+                recovery_dead_lettered: 'Happier 已用盡自動提供者復原重試。請檢查已連線帳號或重新連線所選設定檔。',
+                runtime_auth_recovery_superseded: '這次供應商復原嘗試已被較新的連線服務狀態取代。Happier 不會繼續重試這個過期帳號。',
+                runtime_auth_generation_stale: '這次供應商復原嘗試屬於較舊的連線服務世代。請等待最新切換完成，或檢查已連線帳號。',
+                hot_apply_unavailable: '此供應商無法在執行中的工作階段安全切換驗證。Happier 會等待安全重新啟動或下一個可用的復原路徑。',
+                app_server_unavailable: '供應商應用程式伺服器無法用於驗證或套用驗證切換。請在工作階段準備好後重試。',
+                provider_account_adoption_mismatch: '切換後提供者仍停留在其他帳號。請檢查已連線帳號或重試切換。',
+                provider_account_identity_unverified: 'Happier 無法證明目前供應商帳號身分。在取得更強證明前，它會避免分派到同一帳號。',
+                post_switch_verification_failed: 'Happier 無法驗證提供者是否採用了所選帳號。請檢查已連線帳號或重試切換。',
+                quota_snapshot_stale: '最新配額快照太舊，無法推動主動切換。Happier 會繼續使用被動復原，直到有新的配額資料。',
+                quota_fetch_disabled: '此供應商目前已停用配額檢查。Happier 會繼續使用被動復原。',
+                quota_fetch_backoff: '收到供應商或網路回應後，配額檢查暫時退避。Happier 稍後會重試重新整理配額。',
+                auth_surface_weakly_verified: 'Happier 已驗證所選驗證檔案已重寫，但此供應商不公開確切的目前帳號身分。',
+                connected_service_restart_requested: 'Happier 已要求安全地重新啟動工作階段，以套用所選的已連線帳戶。',
+                connected_service_credential_reconnect_required: '恢復此工作階段前，需要重新連線所選的已連線帳戶。請重新連線該設定檔，然後重試。',
+                claude_subscription_missing_claude_code_scope: '此 Claude 設定檔是在授予 Claude Code 範圍之前連線的。請重新連線，然後重試工作階段或帳號池切換。',
+                claude_subscription_native_auth_materialization_failed: 'Happier 無法為此設定檔建立 Claude Code 原生憑證檔案。請重新連線該設定檔，或選擇帳號池中的其他成員。',
+                claude_subscription_setup_token_not_supported_for_unified: 'Claude Unified 模式必須使用原生 OAuth 憑證啟動 Claude CLI。請使用 OAuth 重新連線此設定檔，而不是設定權杖。',
             },
             actions: {
-                viewLatestFork: 'æ¥çææ°åæ¯',
-                viewNativeFork: 'æ¥çåçåæ¯',
+                viewLatestFork: '查看最新分支',
+                viewNativeFork: '查看原生分支',
             },
         },
         reconnect: {
-            identityMismatchTitle: 'æ¿æå·²é£ç·å¸³èï¼',
+            identityMismatchTitle: '替換已連線帳號？',
             identityMismatchBody:
-                'æ°çæè­å±¬æ¼å¦ä¸åæä¾èå¸³èãç¢ºèªå¾å°ä¿çç¸åçè¨­å®æª IDï¼ä¸¦æ¿æèå¶é£çµçå¸³èã',
-            identityMismatchConfirm: 'æ¿æå¸³è',
-            targetMismatch: 'éæ¬¡éæ°é£ç·å³åäºå¦ä¸åå·²é£ç·è¨­å®æªçæè­ãè«å¾ç®æ¨è¨­å®æªéæ°éå§é£ç·ã',
+                '新的憑證屬於另一個提供者帳號。確認後將保留相同的設定檔 ID，並替換與其連結的帳號。',
+            identityMismatchConfirm: '替換帳號',
+            targetMismatch: '這次重新連線傳回了另一個已連線設定檔的憑證。請從目標設定檔重新開始連線。',
         },
         detail: {
-            actionsGroupTitle: 'æä½',
+            actionsGroupTitle: '操作',
             actions: {
-                setDefault: 'è¨­çºé è¨­',
-                unsetDefault: 'åæ¶é è¨­',
-                editLabel: 'ç·¨è¼¯æ¨ç±¤',
-                reconnect: 'éæ°é£ç·',
-                replaceToken: 'æ¿ææ¬æ',
-                openAccount: 'éåå¸³è',
+                setDefault: '設為預設',
+                unsetDefault: '取消預設',
+                editLabel: '編輯標籤',
+                reconnect: '重新連線',
+                replaceToken: '替換權杖',
+                openAccount: '開啟帳號',
             },
             segments: {
-                accounts: 'å¸³è',
-                pools: 'æ± ',
+                accounts: '帳號',
+                pools: '池',
             },
-            setDefaultProfileTitle: 'è¨­å®é è¨­è¨­å®æª',
-            setDefaultProfileSubtitleDefault: ({ profileId }: { profileId: string }) => `é è¨­ï¼${profileId}`,
-            setDefaultProfileSubtitleChoose: 'é¸æé è¨­è¦ä½¿ç¨çè¨­å®æª',
-            setProfileLabelTitle: 'è¨­å®è¨­å®æªæ¨ç±¤',
-            setProfileLabelSubtitle: 'å¨ææ¬é¸æå¨ä¸­é¡¯ç¤ºçé¸å¡«æ¨ç±¤',
-            addOauthProfileTitle: 'æ°å¢ OAuth è¨­å®æª',
-            addOauthProfileSubtitle: 'é£ç·æ°çå¸³èè¨­å®æª',
-            addOauthProfileDeviceTitle: 'ééè£ç½®é©è­æ°å¢',
-            addOauthProfileDeviceSubtitle: 'å»ºè­°ç¨æ¼ Web/é ç«¯ç°å¢',
-            addOauthProfilePasteTitle: 'ééè²¼ä¸éæ°å°åæ°å¢',
-            signInWithGoogle: 'ä½¿ç¨ Google ç»å¥',
-            addOauthProfilePasteSubtitle: 'æåè¤è£½/è²¼ä¸éæ°å°å URL æµç¨',
-            addOauthProfileBrowserTitle: 'ééæç¨ç¨å¼å§çè¦½å¨æ°å¢',
-            addOauthProfileBrowserSubtitle: 'å¨æ¯æ´çç°å¢ä¸­ä½¿ç¨å§åµçè¦½å¨',
-            connectApiKeyTitle: 'éé API éé°é£ç·',
-            connectApiKeySubtitle: 'è²¼ä¸ Anthropic ç API éé°',
-            connectSetupTokenTitle: 'éé setup-token é£ç·',
-            connectSetupTokenSubtitle: 'è²¼ä¸ Claude ç setup-tokenï¼ä¾èª claude setup-tokenï¼',
-            connectAccessTokenTitle: 'ééå­åæ¬æé£ç·',
-            connectAccessTokenSubtitle: 'è²¼ä¸ GitHub personal access token',
-            openGithubTokenTemplateTitle: 'å»ºç« GitHub æ¬æ',
-            openGithubTokenTemplateSubtitle: 'éå GitHubï¼ä¸¦é åå¡«å¥ Happier éè¦çæ¬é',
+            setDefaultProfileTitle: '設定預設設定檔',
+            setDefaultProfileSubtitleDefault: ({ profileId }: { profileId: string }) => `預設：${profileId}`,
+            setDefaultProfileSubtitleChoose: '選擇預設要使用的設定檔',
+            setProfileLabelTitle: '設定設定檔標籤',
+            setProfileLabelSubtitle: '在授權選擇器中顯示的選填標籤',
+            addOauthProfileTitle: '新增 OAuth 設定檔',
+            addOauthProfileSubtitle: '連線新的帳號設定檔',
+            addOauthProfileDeviceTitle: '透過裝置驗證新增',
+            addOauthProfileDeviceSubtitle: '建議用於 Web/遠端環境',
+            addOauthProfilePasteTitle: '透過貼上重新導向新增',
+            signInWithGoogle: '使用 Google 登入',
+            addOauthProfilePasteSubtitle: '手動複製/貼上重新導向 URL 流程',
+            addOauthProfileBrowserTitle: '透過應用程式內瀏覽器新增',
+            addOauthProfileBrowserSubtitle: '在支援的環境中使用內嵌瀏覽器',
+            connectApiKeyTitle: '透過 API 金鑰連線',
+            connectApiKeySubtitle: '貼上 Anthropic 的 API 金鑰',
+            connectSetupTokenTitle: '透過 setup-token 連線',
+            connectSetupTokenSubtitle: '貼上 Claude 的 setup-token（來自 claude setup-token）',
+            connectAccessTokenTitle: '透過存取權杖連線',
+            connectAccessTokenSubtitle: '貼上 GitHub personal access token',
+            openGithubTokenTemplateTitle: '建立 GitHub 權杖',
+            openGithubTokenTemplateSubtitle: '開啟 GitHub，並預先填入 Happier 需要的權限',
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `æ·é ${service}ï¼${profileId}ï¼ä¸¦å¾ ${groups} ä¸­ç§»é¤ï¼`,
+                `斷開 ${service}（${profileId}）並從 ${groups} 中移除？`,
             prompts: {
-                profileIdTitle: 'è¨­å®æª ID',
-                profileIdBody: 'ä½¿ç¨ workãpersonalãalt éé¡ç­æ¨ç±¤ã',
+                profileIdTitle: '設定檔 ID',
+                profileIdBody: '使用 work、personal、alt 這類短標籤。',
                 profileIdPlaceholder: 'work-tw',
-                apiKeyTitle: 'API éé°',
-                apiKeyBody: 'è²¼ä¸ä½ ç Anthropic API éé°ã',
-                apiKeyPlaceholder: 'ä¾å¦ sk-ant-â¦',
-                setupTokenTitle: 'è¨­å®æ¬æ',
-                setupTokenBody: 'è²¼ä¸ä½ ç Claude setup-tokenï¼ä¾èª claude setup-tokenï¼ã',
-                setupTokenPlaceholder: 'ä¾å¦ sk-ant-oat01-â¦',
-                accessTokenTitle: 'å­åæ¬æ',
-                accessTokenBody: 'è²¼ä¸ä½ ç GitHub personal access tokenãè«ä½¿ç¨å° ContentsãPull requests å Administration è¨­çºè®å¯«ç fine-grained tokenï¼è® PR èå²å­åº«ç¼å¸æµç¨å¯ä»¥å·è¡ã',
-                accessTokenPlaceholder: 'github_pat_â¦',
+                apiKeyTitle: 'API 金鑰',
+                apiKeyBody: '貼上你的 Anthropic API 金鑰。',
+                apiKeyPlaceholder: '例如 sk-ant-…',
+                setupTokenTitle: '設定權杖',
+                setupTokenBody: '貼上你的 Claude setup-token（來自 claude setup-token）。',
+                setupTokenPlaceholder: '例如 sk-ant-oat01-…',
+                accessTokenTitle: '存取權杖',
+                accessTokenBody: '貼上你的 GitHub personal access token。請使用將 Contents、Pull requests 和 Administration 設為讀寫的 fine-grained token，讓 PR 與儲存庫發布流程可以執行。',
+                accessTokenPlaceholder: 'github_pat_…',
             },
             alerts: {
-                failedToOpenTokenSetupUrl: 'ç¡æ³éå GitHub æ¬æè¨­å®ã',
+                failedToOpenTokenSetupUrl: '無法開啟 GitHub 權杖設定。',
             },
             errors: {
-                credentialReferencedByGroup: 'æ­¤å¸³èä»è¢«å¸³èæ± ä½¿ç¨ãè«åå¾æ± ä¸­ç§»é¤ï¼ç¶å¾éè©¦ã',
-                credentialNotFound: 'æ­¤å·²é£ç·å¸³èå·²è¢«ç§»é¤ã',
-                serviceUnsupportedServer: 'æ­¤ä¸­ç¹¼ä¸æ¯æ´æ­¤é£ç·æåãè«æ´æ°ä¸­ç¹¼ä»¥é£ç·è©²æåã',
-                credentialRequestFailed: 'å·²é£ç·å¸³èè«æ±å¤±æãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                groupRequestFailed: 'å¸³èæ± è«æ±å¤±æãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                generationConflict: 'æ­¤å¸³èæ± å¨æä½å®æåå·²è®æ´ãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                groupNotFound: 'æ­¤å¸³èæ± å·²ä¸å­å¨ãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                memberNotFound: 'æ­¤å¸³èå·²ä¸åæ¯è©²æ± æå¡ãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                profileNotFound: 'æ­¤å·²é£ç·å¸³èå·²ä¸å­å¨ãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
-                fallbackDisabled: 'æ­¤ä¼ºæå¨å·²åç¨æåæ± åæã',
-                requestFailed: 'å·²é£ç·æåè«æ±å¤±æãè«éæ°æ´çå·²é£ç·æåå¾éè©¦ã',
+                credentialReferencedByGroup: '此帳號仍被帳號池使用。請先從池中移除，然後重試。',
+                credentialNotFound: '此已連線帳號已被移除。',
+                serviceUnsupportedServer: '此中繼不支援此連線服務。請更新中繼以連線該服務。',
+                credentialRequestFailed: '已連線帳號請求失敗。請重新整理已連線服務後重試。',
+                groupRequestFailed: '帳號池請求失敗。請重新整理已連線服務後重試。',
+                generationConflict: '此帳號池在操作完成前已變更。請重新整理已連線服務後重試。',
+                groupNotFound: '此帳號池已不存在。請重新整理已連線服務後重試。',
+                memberNotFound: '此帳號已不再是該池成員。請重新整理已連線服務後重試。',
+                profileNotFound: '此已連線帳號已不存在。請重新整理已連線服務後重試。',
+                fallbackDisabled: '此伺服器已停用手動池切換。',
+                requestFailed: '已連線服務請求失敗。請重新整理已連線服務後重試。',
                 runtimeCooldown: ({ reset }: { reset: string }) =>
-                    `æ­¤å¸³èæ­£å¨å·å»ï¼ç´å° ${reset}ã`,
-                runtimeCooldownWithoutReset: 'æ­¤å¸³èæ«ææ­£å¨å·å»ã',
-                runtimeCooldownOverrideTitle: 'åæå°æ­£å¨å·å»çå¸³èï¼',
+                    `此帳號正在冷卻，直到 ${reset}。`,
+                runtimeCooldownWithoutReset: '此帳號暫時正在冷卻。',
+                runtimeCooldownOverrideTitle: '切換到正在冷卻的帳號？',
                 runtimeCooldownOverrideBody: ({ reset }: { reset: string }) =>
-                    `æ­¤å¸³èæ­£å¨å·å»ï¼ç´å° ${reset}ãä»è¦åæå°å®åï¼`,
-                runtimeCooldownOverrideBodyWithoutReset: 'æ­¤å¸³èæ«ææ­£å¨å·å»ãä»è¦åæå°å®åï¼',
-                runtimeCooldownOverrideConfirm: 'ä»ç¶åæ',
-                disconnectGroupCleanupRetryTitle: 'å¾æ± ä¸­ç§»é¤ï¼',
+                    `此帳號正在冷卻，直到 ${reset}。仍要切換到它嗎？`,
+                runtimeCooldownOverrideBodyWithoutReset: '此帳號暫時正在冷卻。仍要切換到它嗎？',
+                runtimeCooldownOverrideConfirm: '仍然切換',
+                disconnectGroupCleanupRetryTitle: '從池中移除？',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service}ï¼${profileId}ï¼ä»è¢«å¸³èæ± ä½¿ç¨ãè¦å¾æ± ä¸­ç§»é¤ä¸¦æ·éé£ç·åï¼`,
-                disconnectGroupCleanupRetryConfirm: 'ç§»é¤ä¸¦æ·é',
+                    `${service}（${profileId}）仍被帳號池使用。要從池中移除並斷開連線嗎？`,
+                disconnectGroupCleanupRetryConfirm: '移除並斷開',
             },
             profiles: {
-                empty: 'å°ç¡è¨­å®æªã',
-                connected: 'å·²é£ç·',
-                defaultBadge: 'é è¨­',
-                needsReauth: 'éè¦éæ°é©è­',
-                refreshing: 'æ­£å¨éæ°æ´ç',
-                refreshFailedRetryable: 'éæ°æ´çå¤±æï¼å°éè©¦',
+                empty: '尚無設定檔。',
+                connected: '已連線',
+                defaultBadge: '預設',
+                needsReauth: '需要重新驗證',
+                refreshing: '正在重新整理',
+                refreshFailedRetryable: '重新整理失敗；將重試',
             },
             groups: {
-                title: 'æ± ',
-                empty: 'å°ç¡æ± ã',
-                activeMember: ({ member }: { member: string }) => `ç®å ${member}`,
+                title: '池',
+                empty: '尚無池。',
+                activeMember: ({ member }: { member: string }) => `目前 ${member}`,
                 memberIdentity: ({ label, id }: { label: string; id: string }) => `${label} (${id})`,
-                enabledMembers: ({ enabled, total }: { enabled: number; total: number }) => `${enabled}/${total} å·²åç¨`,
-                autoFallbackEnabled: 'èªååæ´éå',
-                autoFallbackDisabled: 'èªååæ´éé',
-                strategyPriority: 'åªåé åº',
-                strategyLeastLimited: 'æå°åéåªå',
-                strategyExpiryFirst: "åªåä½¿ç¨å³å°å°æçé¡åº¦",
-                strategyPerSessionSoftmax: "ä¾å·¥ä½éæ®µï¼å æ¬é¨æ©ï¼",
+                enabledMembers: ({ enabled, total }: { enabled: number; total: number }) => `${enabled}/${total} 已啟用`,
+                autoFallbackEnabled: '自動備援開啟',
+                autoFallbackDisabled: '自動備援關閉',
+                strategyPriority: '優先順序',
+                strategyLeastLimited: '最少受限優先',
+                strategyExpiryFirst: "優先使用即將到期的額度",
+                strategyPerSessionSoftmax: "依工作階段（加權隨機）",
                 strategyPerSessionUniform: "依工作階段（隨機）",
-                strategyManual: 'æååæ',
-                priority: ({ priority }: { priority: string }) => `åªåé åº ${priority}`,
-                statusReady: 'å°±ç·',
-                statusExhausted: 'å·²èç¡',
-                statusNeedsMembers: 'éè¦å·²åç¨æå¡',
-                cooldown: ({ time }: { time: string }) => `å·å»è³ ${time}`,
-                memberActive: 'ç®åæå¡',
-                memberEnabled: 'å·²åç¨',
-                memberDisabled: 'å·²åç¨',
-                memberPriority: ({ priority }: { priority: number }) => `åªåé åº ${priority}`,
-                memberExhaustedUntil: ({ time }: { time: string }) => `èç¡è³ ${time}`,
-                memberQuotaExhaustedUntil: ({ time }: { time: string }) => `ä½¿ç¨ééå¶å° ${time}`,
-                memberRateLimitedUntil: ({ time }: { time: string }) => `éçéå¶å° ${time}`,
-                memberCapacityLimitedUntil: ({ time }: { time: string }) => `å®¹ééå¶å° ${time}`,
-                memberAuthInvalidUntil: ({ time }: { time: string }) => `é©è­ç¡æè³ ${time}`,
-                memberPlanUnavailableUntil: ({ time }: { time: string }) => `æ¹æ¡ç¡æ³ä½¿ç¨è³ ${time}`,
-                memberValidationBlockedUntil: ({ time }: { time: string }) => `é©è­æª¢æ¥å°éè³ ${time}`,
-                memberLastFailure: ({ reason }: { reason: string }) => `ä¸æ¬¡åé¡ï¼${reason}`,
-                memberAutoDisabledModelNotEntitled: "å·²èªååç¨ï¼æé¸æ¨¡åä¸å¯ç¨",
-                warningNoEnabledMembers: 'æ²æå¯ç¨æ¼åæ´çå·²åç¨æå¡ã',
-                warningNoFallbackMember: 'è«åæ°å¢æåç¨å¦ä¸ä½æå¡ï¼èªååæ´æè½åæå¸³èã',
+                strategyManual: '手動切換',
+                priority: ({ priority }: { priority: string }) => `優先順序 ${priority}`,
+                statusReady: '就緒',
+                statusExhausted: '已耗盡',
+                statusNeedsMembers: '需要已啟用成員',
+                cooldown: ({ time }: { time: string }) => `冷卻至 ${time}`,
+                memberActive: '目前成員',
+                memberEnabled: '已啟用',
+                memberDisabled: '已停用',
+                memberPriority: ({ priority }: { priority: number }) => `優先順序 ${priority}`,
+                memberExhaustedUntil: ({ time }: { time: string }) => `耗盡至 ${time}`,
+                memberQuotaExhaustedUntil: ({ time }: { time: string }) => `使用量限制到 ${time}`,
+                memberRateLimitedUntil: ({ time }: { time: string }) => `速率限制到 ${time}`,
+                memberCapacityLimitedUntil: ({ time }: { time: string }) => `容量限制到 ${time}`,
+                memberAuthInvalidUntil: ({ time }: { time: string }) => `驗證無效至 ${time}`,
+                memberPlanUnavailableUntil: ({ time }: { time: string }) => `方案無法使用至 ${time}`,
+                memberValidationBlockedUntil: ({ time }: { time: string }) => `驗證檢查封鎖至 ${time}`,
+                memberLastFailure: ({ reason }: { reason: string }) => `上次問題：${reason}`,
+                memberAutoDisabledModelNotEntitled: "已自動停用：所選模型不可用",
+                warningNoEnabledMembers: '沒有可用於備援的已啟用成員。',
+                warningNoFallbackMember: '請先新增或啟用另一位成員，自動備援才能切換帳號。',
             },
             groupActions: {
-                title: 'æ± æä½',
-                createTitle: 'å»ºç«æ± ',
-                createSubtitle: 'çºæ­¤å·²é£ç·æåæ°å¢åæ´æ± ã',
-                groupIdTitle: 'æ±  ID',
-                groupIdBody: 'çºæ­¤å·²é£ç·æåæ± é¸æä¸åç°¡ç­ IDã',
+                title: '池操作',
+                createTitle: '建立池',
+                createSubtitle: '為此已連線服務新增備援池。',
+                groupIdTitle: '池 ID',
+                groupIdBody: '為此已連線服務池選擇一個簡短 ID。',
                 groupIdPlaceholder: 'team-pool-tw',
-                invalidGroupIdTitle: 'æ±  ID ç¡æ',
-                invalidGroupIdBody: 'è«ä½¿ç¨å­æ¯ãæ¸å­ãé»ãé£å­èæåºç·ï¼æå¤ 64 åå­åï¼ã',
-                displayNameTitle: 'æ± é¡¯ç¤ºåç¨±',
-                displayNameBody: 'é¸å¡«ãæé¡¯ç¤ºå¨é©è­é¸æå¨èè¨­å®ä¸­ã',
-                displayNamePlaceholder: 'åéå¸³èæ± ',
-                editTitle: 'ç·¨è¼¯é¡¯ç¤ºåç¨±',
-                deleteTitle: 'åªé¤æ± ',
-                deleteConfirmTitle: 'åªé¤æ± ',
-                deleteConfirmBody: ({ group }: { group: string }) => `åªé¤ã${group}ãï¼ä½¿ç¨æ­¤æ± çå·¥ä½éæ®µå°éè¦é¸æå¦ä¸åå¸³èã`,
-                enableFallback: 'åç¨èªååæ´',
-                disableFallback: 'åç¨èªååæ´',
-                accountFallbackDisabled: 'æ­¤ä¼ºæå¨å·²åç¨èªååæ´ã',
-                runtimeFallbackUnsupported: 'æ­¤æåç¡æ³ç¨æ¼å·è¡éæ®µå¸³èåæ´ã',
-                useManualStrategy: 'ä½¿ç¨æååæ',
-                usePriorityStrategy: 'ä½¿ç¨åªåé åº',
-                addMember: 'æ°å¢æå¡',
-                addMemberSubtitle: 'å°ç¾æå·²é£ç·è¨­å®æªæ°å¢å°æ­¤æ± ã',
-                noProfilesAvailable: 'ææå·²é£ç·è¨­å®æªé½å·²æ¯æå¡ã',
-                memberProfileTitle: 'æå¡è¨­å®æª',
-                memberProfileBody: 'è¼¸å¥è¦æ°å¢å°æ­¤æ± çè¨­å®æª IDã',
-                makeActive: 'è¨­çºç®å',
-                activeMember: 'ç®åæå¡',
-                enableMember: 'åç¨æå¡',
-                disableMember: 'åç¨æå¡',
-                editPriority: 'ç·¨è¼¯åªåé åº',
-                priorityTitle: 'æå¡åªåé åº',
-                priorityBody: 'æ¸å­è¶å°è¶ååè©¦ã',
-                invalidPriorityTitle: 'åªåé åºç¡æ',
-                invalidPriorityBody: 'è«è¼¸å¥æ´æ¸ã',
-                removeMember: 'ç§»é¤æå¡',
-                removeMemberConfirmTitle: 'ç§»é¤æå¡',
-                removeMemberConfirmBody: ({ profileId }: { profileId: string }) => `å¾æ­¤æ± ç§»é¤ã${profileId}ãï¼`,
-                removeMembersConfirmBody: ({ count, members }: { count: number; members: string }) => `è¦å¾æ­¤æ± ç§»é¤${count === 1 ? "éä½æå¡" : `é ${count} ä½æå¡`}åï¼\n\n${members}`,
-                manageMembersTitle: 'ç®¡çæå¡',
-                manageMembersSubtitle: ({ count, total }: { count: number; total: number }) => `${total} åå¸³æ¶ä¸­ç ${count} å`,
-                searchMembersPlaceholder: 'æå°è¨­å®æª',
-                membersTitle: 'æå¡',
-                membersSubtitle: 'å¾é¸è¦åå«å¨æ­¤æ± ä¸­çè¨­å®æªã',
+                invalidGroupIdTitle: '池 ID 無效',
+                invalidGroupIdBody: '請使用字母、數字、點、連字號或底線（最多 64 個字元）。',
+                displayNameTitle: '池顯示名稱',
+                displayNameBody: '選填。會顯示在驗證選擇器與設定中。',
+                displayNamePlaceholder: '團隊帳號池',
+                editTitle: '編輯顯示名稱',
+                deleteTitle: '刪除池',
+                deleteConfirmTitle: '刪除池',
+                deleteConfirmBody: ({ group }: { group: string }) => `刪除「${group}」？使用此池的工作階段將需要選擇另一個帳號。`,
+                enableFallback: '啟用自動備援',
+                disableFallback: '停用自動備援',
+                accountFallbackDisabled: '此伺服器已停用自動備援。',
+                runtimeFallbackUnsupported: '此服務無法用於執行階段帳號備援。',
+                useManualStrategy: '使用手動切換',
+                usePriorityStrategy: '使用優先順序',
+                addMember: '新增成員',
+                addMemberSubtitle: '將現有已連線設定檔新增到此池。',
+                noProfilesAvailable: '所有已連線設定檔都已是成員。',
+                memberProfileTitle: '成員設定檔',
+                memberProfileBody: '輸入要新增到此池的設定檔 ID。',
+                makeActive: '設為目前',
+                activeMember: '目前成員',
+                enableMember: '啟用成員',
+                disableMember: '停用成員',
+                editPriority: '編輯優先順序',
+                priorityTitle: '成員優先順序',
+                priorityBody: '數字越小越先嘗試。',
+                invalidPriorityTitle: '優先順序無效',
+                invalidPriorityBody: '請輸入整數。',
+                removeMember: '移除成員',
+                removeMemberConfirmTitle: '移除成員',
+                removeMemberConfirmBody: ({ profileId }: { profileId: string }) => `從此池移除「${profileId}」？`,
+                removeMembersConfirmBody: ({ count, members }: { count: number; members: string }) => `要從此池移除${count === 1 ? "這位成員" : `這 ${count} 位成員`}嗎？\n\n${members}`,
+                manageMembersTitle: '管理成員',
+                manageMembersSubtitle: ({ count, total }: { count: number; total: number }) => `${total} 個帳戶中的 ${count} 個`,
+                searchMembersPlaceholder: '搜尋設定檔',
+                membersTitle: '成員',
+                membersSubtitle: '勾選要包含在此池中的設定檔。',
             },
             groupDetail: {
-                routeTitle: 'æ± ',
-                nameTitle: 'æ± åç¨±',
-                namePromptBody: 'é¸ææé¡¯ç¤ºå¨è¨­å®èé©è­é¸æå¨ä¸­çåç¨±ã',
-                groupIdTitle: 'æ±  ID',
-                membersTitle: 'æå¡',
-                membersSubtitle: ({ enabled, total }: { enabled: number; total: number }) => `${enabled}/${total} å·²åç¨`,
-                optionsTitle: 'é¸é ',
-                autoSwitchTitle: 'èªååæ´',
-                claudeCodeAutoContinueAtUsageLimitTitle: "è®Claudeå¨éå°ç¨éä¸éæç­å¾",
-                claudeCodeAutoContinueAtUsageLimitSubtitle: "å°æ¼æ°å·¥ä½éæ®µï¼è®Claudeç­å¾ç¨éä¸ééè¨­å¾èªåç¹¼çºãééå¾ç±Happierç®¡çå¾©åã",
-                autoQuotaResetTitle: "èªåä½¿ç¨éé¡éè¨­",
-                autoQuotaResetSubtitle: "åç¶éåä¸­æ²æå¯ç¨å¸³æ¶ä¸èç¡çéé¡å¯ä»¥éè¨­æï¼ææ¶èå·²å²å­çéè¨­æ¬¡æ¸ãé è¨­ééã",
-                autoDisablePlanInvalidTitle: "åç¨ç¡æ³ä½¿ç¨æé¸æ¨¡åçå¸³æ¶",
-                autoDisablePlanInvalidSubtitle: "ç¶å¸³æ¶æ¹æ¡ç¡æ³ä½¿ç¨æé¸æ¨¡åæï¼èªååç¨è©²éåå¸³æ¶ãä½ å¯ä»¥æåéæ°åç¨ãé è¨­ééã",
-                autoSwitchEnabledSubtitle: 'ç¶ç®åå¸³èéè¦å¾©åæåæå°å¦ä¸ä½æå¡ã',
-                autoSwitchDisabledSubtitle: 'ç¹¼çºä½¿ç¨ç®åæå¡ï¼ç´å°ä½ æååæã',
-                strategyTitle: 'é¸æç­ç¥',
-                strategyPriorityTitle: 'åªåé åº',
-                strategyPrioritySubtitle: 'ååè©¦è¼ä½çåªåé åºæ¸å­ã',
-                strategyLeastLimitedTitle: 'éå¶è¼å°åªå',
-                strategyLeastLimitedSubtitle: 'åªåä½¿ç¨å¯ç¨éé¡æå¤çæå¡ã',
-                strategyExpiryFirstSubtitle: "å¨ä¿çè¶³å¤ é¤éçåæä¸ï¼åªåä½¿ç¨ææ©éè¨­æå°æçå¯ç¨é¡åº¦ã",
-                strategyPerSessionSoftmaxTitle: "ä¾å·¥ä½éæ®µï¼å æ¬é¨æ©ï¼",
-                strategyPerSessionSoftmaxSubtitle: "æ¯åæ°å·¥ä½éæ®µé¨æ©é¸æèªå·±çå¸³èï¼åªåå©é¤éé¡è¼å¤çå¸³èã",
+                routeTitle: '池',
+                nameTitle: '池名稱',
+                namePromptBody: '選擇會顯示在設定與驗證選擇器中的名稱。',
+                groupIdTitle: '池 ID',
+                membersTitle: '成員',
+                membersSubtitle: ({ enabled, total }: { enabled: number; total: number }) => `${enabled}/${total} 已啟用`,
+                optionsTitle: '選項',
+                autoSwitchTitle: '自動備援',
+                claudeCodeAutoContinueAtUsageLimitTitle: "讓Claude在達到用量上限時等待",
+                claudeCodeAutoContinueAtUsageLimitSubtitle: "對於新工作階段，讓Claude等待用量上限重設後自動繼續。關閉後由Happier管理復原。",
+                autoQuotaResetTitle: "自動使用配額重設",
+                autoQuotaResetSubtitle: "僅當集區中沒有可用帳戶且耗盡的配額可以重設時，才消耗已儲存的重設次數。預設關閉。",
+                autoDisablePlanInvalidTitle: "停用無法使用所選模型的帳戶",
+                autoDisablePlanInvalidSubtitle: "當帳戶方案無法使用所選模型時，自動停用該集區帳戶。你可以手動重新啟用。預設關閉。",
+                autoSwitchEnabledSubtitle: '當目前帳號需要復原時切換到另一位成員。',
+                autoSwitchDisabledSubtitle: '繼續使用目前成員，直到你手動切換。',
+                strategyTitle: '選擇策略',
+                strategyPriorityTitle: '優先順序',
+                strategyPrioritySubtitle: '先嘗試較低的優先順序數字。',
+                strategyLeastLimitedTitle: '限制較少優先',
+                strategyLeastLimitedSubtitle: '優先使用可用配額最多的成員。',
+                strategyExpiryFirstSubtitle: "在保留足夠餘量的前提下，優先使用最早重設或到期的可用額度。",
+                strategyPerSessionSoftmaxTitle: "依工作階段（加權隨機）",
+                strategyPerSessionSoftmaxSubtitle: "每個新工作階段隨機選擇自己的帳號，優先剩餘配額較多的帳號。",
                 strategyPerSessionUniformTitle: "依工作階段（隨機）",
                 strategyPerSessionUniformSubtitle: "每個新工作階段在可用帳號中均勻隨機選擇自己的帳號，不考慮配額。",
-                softmaxTemperatureTitle: "æº«åº¦ (Ï)",
-                softmaxTemperatureSubtitle: ({ value }: { value: string }) => `Ï = ${value}ãè¶é«å·¥ä½éæ®µåå¸è¶å¹³åï¼è¶ä½è¶ååå©é¤éé¡æå¤çå¸³èã`,
-                softmaxTemperaturePromptBody: "è¼¸å¥ 0.25 å° 10 ä¹éçæº«åº¦ãé è¨­å¼çº 1.5ï¼1 å° 3 ææè¼å¥½ã",
-                softmaxOffsetTitle: "åç§» (Î´)",
-                softmaxOffsetSubtitle: ({ value }: { value: string }) => `Î´ = ${value} åç¾åé»ãé¿åå¨æ°å¸³èæ¿æ¥ææå·¥ä½éæ®µã`,
-                softmaxOffsetPromptBody: "è¼¸å¥ 0.1 å° 100 ä¹éçåç§»ï¼ç¾åé»ï¼ãé è¨­å¼çº 10ï¼5 å° 20 ææè¼å¥½ã",
-                invalidSoftmaxValueTitle: "ç¡æçå¼",
-                invalidSoftmaxTemperatureBody: "è«è¼¸å¥ 0.25 å° 10 ä¹éçæ¸å­ã",
-                invalidSoftmaxOffsetBody: "è«è¼¸å¥ 0.1 å° 100 ä¹éçæ¸å­ã",
-                softmaxFormulaTitle: "å¸³èå¦ä½å æ¬",
-                softmaxFormulaBody: "w = (sâ² / (100 â sâ² + Î´))^(1/Ï)ï¼å¶ä¸­ sâ² = å©é¤% / (1 + é çæ¸)ã",
-                strategyManualTitle: 'æååæ',
-                strategyManualSubtitle: 'åªä½¿ç¨ç®åæå¡ï¼ç´å°æåè®æ´ã',
-                softSwitchThresholdTitle: 'è»åæé¾å¼',
-                softSwitchThresholdSubtitle: ({ percent }: { percent: string }) => `ç¶æ­¤æ± ä¸­æå¦ä¸åæå¡æææ´æ°çå¯ç¨éé¡æï¼å¨å©é¤ä½æ¼ ${percent}% æåæã`,
-                softSwitchThresholdPromptTitle: 'è»åæé¾å¼',
-                softSwitchThresholdPromptBody: 'è¼¸å¥å©é¤ç¾åæ¯ï¼Happier æå¨è©²å¼ä»¥ä¸åªåé¸ææ­¤å¤å¸³èæ± ä¸­æ´å®å¨çæå¡ãä½¿ç¨ 0 å¯ééé é²æ§åæã',
-                invalidSoftSwitchThresholdTitle: 'é¾å¼ç¡æ',
-                invalidSoftSwitchThresholdBody: 'è«è¼¸å¥ 0 å° 100 ä¹éçæ¸å­ã',
-                staleProbeTitle: 'éé¡è³æéæå¾éæ°æª¢æ¥',
-                staleProbeSubtitle: ({ minutes }: { minutes: string }) => `ç¶éé¡è³ææ©æ¼ ${minutes} åéæåæ¬¡æª¢æ¥ã`,
-                staleProbePromptTitle: 'éé¡è³æéæå¾éæ°æª¢æ¥',
-                staleProbePromptBody: 'è¼¸å¥éé¡è³æå¯éè¤ä½¿ç¨çåéæ¸ï¼è¶éå¾ Happier æéæ°æª¢æ¥ã',
-                invalidStaleProbeTitle: 'æª¢æ¥ééç¡æ',
-                invalidStaleProbeBody: 'è«è¼¸å¥è³å° 1 åéã',
-                switchBudgetTitle: 'èªååæéå¶',
-                switchBudgetSubtitle: ({ perTurn, perHour }: { perTurn: string; perHour: string }) => `æ¯è¼ªæå¤ ${perTurn} æ¬¡èªååæï¼æ¯å°æå·¥ä½éæ®µæå¤ ${perHour} æ¬¡ã`,
-                recoveryModeTitle: 'æ¢å¾©æ¨¡å¼',
-                recoveryModeOffSubtitle: 'ä¸èªåæ¢å¾©æ­¤æ± ã',
-                recoveryModeWaitUntilResetSubtitle: 'ç­å¾éå¶éè¨­å¾ç¹¼çºã',
-                recoveryModeSwitchThenResumeSubtitle: 'åæå°å¶ä»æå¡å¾ç¹¼çºã',
-                recoveryModeSwitchOrWaitSubtitle: 'å¯è¡æåæå°å¶ä»æå¡ï¼å¦åç­å¾éè¨­ã',
-                recoveryPromptTitle: 'æ¢å¾©æç¤º',
-                recoveryPromptSubtitle: 'å°æ­¤æ± ä½¿ç¨æ¨æºæ¢å¾©åç¹¼çºæç¤ºã',
-                missingTitle: 'æ¾ä¸å°æ± ',
+                softmaxTemperatureTitle: "溫度 (τ)",
+                softmaxTemperatureSubtitle: ({ value }: { value: string }) => `τ = ${value}。越高工作階段分布越平均；越低越偏向剩餘配額最多的帳號。`,
+                softmaxTemperaturePromptBody: "輸入 0.25 到 10 之間的溫度。預設值為 1.5；1 到 3 效果較好。",
+                softmaxOffsetTitle: "偏移 (δ)",
+                softmaxOffsetSubtitle: ({ value }: { value: string }) => `δ = ${value} 個百分點。避免全新帳號承接所有工作階段。`,
+                softmaxOffsetPromptBody: "輸入 0.1 到 100 之間的偏移（百分點）。預設值為 10；5 到 20 效果較好。",
+                invalidSoftmaxValueTitle: "無效的值",
+                invalidSoftmaxTemperatureBody: "請輸入 0.25 到 10 之間的數字。",
+                invalidSoftmaxOffsetBody: "請輸入 0.1 到 100 之間的數字。",
+                softmaxFormulaTitle: "帳號如何加權",
+                softmaxFormulaBody: "w = (s′ / (100 − s′ + δ))^(1/τ)，其中 s′ = 剩餘% / (1 + 預留數)。",
+                strategyManualTitle: '手動切換',
+                strategyManualSubtitle: '只使用目前成員，直到手動變更。',
+                softSwitchThresholdTitle: '軟切換閾值',
+                softSwitchThresholdSubtitle: ({ percent }: { percent: string }) => `當此池中有另一個成員擁有更新的可用配額時，在剩餘低於 ${percent}% 時切換。`,
+                softSwitchThresholdPromptTitle: '軟切換閾值',
+                softSwitchThresholdPromptBody: '輸入剩餘百分比，Happier 會在該值以下優先選擇此多帳號池中更安全的成員。使用 0 可關閉預防性切換。',
+                invalidSoftSwitchThresholdTitle: '閾值無效',
+                invalidSoftSwitchThresholdBody: '請輸入 0 到 100 之間的數字。',
+                staleProbeTitle: '配額資料過期後重新檢查',
+                staleProbeSubtitle: ({ minutes }: { minutes: string }) => `當配額資料早於 ${minutes} 分鐘時再次檢查。`,
+                staleProbePromptTitle: '配額資料過期後重新檢查',
+                staleProbePromptBody: '輸入配額資料可重複使用的分鐘數，超過後 Happier 會重新檢查。',
+                invalidStaleProbeTitle: '檢查間隔無效',
+                invalidStaleProbeBody: '請輸入至少 1 分鐘。',
+                switchBudgetTitle: '自動切換限制',
+                switchBudgetSubtitle: ({ perTurn, perHour }: { perTurn: string; perHour: string }) => `每輪最多 ${perTurn} 次自動切換，每小時工作階段最多 ${perHour} 次。`,
+                recoveryModeTitle: '恢復模式',
+                recoveryModeOffSubtitle: '不自動恢復此池。',
+                recoveryModeWaitUntilResetSubtitle: '等待限制重設後繼續。',
+                recoveryModeSwitchThenResumeSubtitle: '切換到其他成員後繼續。',
+                recoveryModeSwitchOrWaitSubtitle: '可行時切換到其他成員，否則等待重設。',
+                recoveryPromptTitle: '恢復提示',
+                recoveryPromptSubtitle: '對此池使用標準恢復和繼續提示。',
+                missingTitle: '找不到池',
                 missingBody: ({ service, groupId }: { service: string; groupId: string }) =>
-                    `${service} ä¸­ä¸å­å¨åçºã${groupId}ãçæ± ã`,
+                    `${service} 中不存在名為「${groupId}」的池。`,
             },
         },
         pools: {
-            title: 'æ± ',
-            autoBadge: 'èªå',
-            manualBadge: 'æå',
-            capacity: ({ percent }: { percent: number }) => `å®¹é ${percent}%`,
-            avatarOverflowA11y: ({ count }: { count: number }) => `å¦æ ${count} ä½æå¡`,
-            memberWarningsA11y: ({ count }: { count: number }) => `${count} ä½æå¡éè¦æ³¨æ`,
+            title: '池',
+            autoBadge: '自動',
+            manualBadge: '手動',
+            capacity: ({ percent }: { percent: number }) => `容量 ${percent}%`,
+            avatarOverflowA11y: ({ count }: { count: number }) => `另有 ${count} 位成員`,
+            memberWarningsA11y: ({ count }: { count: number }) => `${count} 位成員需要注意`,
             create: {
-                title: 'å»ºç«æ± ',
-                subtitle: 'çºæ­¤å·²é£ç·æåæ°å¢åæ´æ± ã',
+                title: '建立池',
+                subtitle: '為此已連線服務新增備援池。',
             },
             empty: {
-                title: 'å°ç¡æ± ',
-                subtitle: 'å»ºç«æ± å³å¯å¨å¸³èä¹éèªååæ´ã',
+                title: '尚無池',
+                subtitle: '建立池即可在帳號之間自動備援。',
             },
             loadError: {
-                title: 'ç¡æ³è¼å¥æ± ',
-                subtitle: 'å¸³èæ± è¼å¥å¤±æãè«æª¢æ¥ç¶²è·¯é£ç·å¾éè©¦ã',
-                staleTitle: 'é¡¯ç¤ºæè¿ä¸æ¬¡å·²ç¥çæ± ',
-                staleSubtitle: 'ç¡æ³éæ°æ´çææ°çæ± æ¸å®ãè«éè©¦ä»¥æ´æ°ã',
-                retry: 'éè©¦',
+                title: '無法載入池',
+                subtitle: '帳號池載入失敗。請檢查網路連線後重試。',
+                staleTitle: '顯示最近一次已知的池',
+                staleSubtitle: '無法重新整理最新的池清單。請重試以更新。',
+                retry: '重試',
             },
             detail: {
-                summaryTitle: 'æ¦è¦½',
-                serverActiveStatusTitle: 'å·²å²å­å°ä¼ºæå¨',
-                serverActiveStatusSubtitle: 'éæ¯ä¼ºæå¨ä¸æä¹å²å­çä½¿ç¨ä¸­å¸³èãé¢ç·è£ç½®æå¨éæ°é£ç·æå¥ç¨ï¼æ­¤ç«é¢ä¸¦ä¸è¡¨ç¤ºææè£ç½®é½å·²å®æåæ­¥ã',
-                summary: ({ count, strategy }: { count: number; strategy: string }) => `${count} åå¸³è Â· ${strategy}`,
-                membersTitle: 'æå¡',
-                moveUp: 'ä¸ç§»',
-                moveDown: 'ä¸ç§»',
-                activeBadge: 'ç®å',
-                noMembersTitle: 'å°ç¡æå¡',
-                noMembersSubtitle: 'å°å·²é£ç·å¸³èæ°å¢å°æ­¤æ± ã',
-                behaviorTitle: 'è¡çº',
-                quotaLimitsTitle: 'ä½¿ç¨éå¶',
-                quotaLimitsAll: 'ææå·²åå ±çéå¶',
-                quotaLimitsAllDescription: 'ä½¿ç¨éåä¸­å·²åç¨å¸³èåå ±çææéå¶ï¼æ°åå ±çéå¶æèªåç´å¥ã',
-                quotaLimitsRefreshing: ({ count }: { count: number }) => `æ­£å¨éæ°æ´ç ${count} åå·²åç¨å¸³èï¼éå¶æ¸å®å¯è½ä»ä¸å®æ´ã`,
-                quotaLimitsSelected: ({ count }: { count: number }) => `å·²é¸å ${count} é `,
-                quotaLimitsUnavailable: 'éæ°æ´çå¸³æ¶è³æå¾æé¡¯ç¤ºä½¿ç¨éå¶ã',
-                quotaLimitsSearch: 'æå°ä½¿ç¨éå¶',
-                quotaLimitNotReportedWithId: ({ id }: { id: string }) => `ç®åæ²æå·²åç¨å¸³èåå ± Â· ä¾æå IDï¼${id}`,
-                quotaLimitProviderTitle: 'ä¾æåéå¶',
-                quotaLimitDetails: ({ windowCount, windowSummary, accountCount, totalAccountCount }: { windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} åè¦çª Â· ` : ''}${totalAccountCount} åå·²åç¨å¸³èä¸­æ ${accountCount} ååå ±`,
-                quotaLimitModelDetails: ({ model, windowCount, windowSummary, accountCount, totalAccountCount }: { model: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${model} Â· ${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} åè¦çª Â· ` : ''}${totalAccountCount} åå·²åç¨å¸³èä¸­æ ${accountCount} ååå ±`,
-                quotaLimitProviderDetails: ({ id, windowCount, windowSummary, accountCount, totalAccountCount }: { id: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} Â· ` : windowCount > 1 ? `${windowCount} åè¦çª Â· ` : ''}${totalAccountCount} åå·²åç¨å¸³èä¸­æ ${accountCount} ååå ± Â· IDï¼${id}`,
-                advancedTitle: 'é²é',
-                advancedSubtitle: 'å¾®èª¿æ­¤æ± åæå¸³èçææ©èæ¹å¼ã',
-                manualApplyDivergenceTitle: 'å·²å¨ä¼ºæå¨ä¸åæï¼ä½æªå¨å·è¡ä¸­çå·¥ä½éæ®µçæ',
-                manualApplyDivergenceSubtitle: ({ detail }: { detail: string }) => `ä½¿ç¨ä¸­çå¸³èå·²å¨ä¼ºæå¨ä¸è®æ´ï¼ä½æªè½å¥ç¨å°å·è¡ä¸­çå·¥ä½éæ®µï¼${detail}ï¼ãè«éè©¦ï¼æéåä»¥è®ææå§å®¹ä¿æå¨ä¸ä¸åå¸³èã`,
-                manualApplyRetry: 'éè©¦å¥ç¨å°å·è¡ä¸­çå·¥ä½éæ®µ',
-                manualApplyRevert: 'éåå°ä¸ä¸åå¸³è',
+                summaryTitle: '概覽',
+                serverActiveStatusTitle: '已儲存到伺服器',
+                serverActiveStatusSubtitle: '這是伺服器上持久儲存的使用中帳號。離線裝置會在重新連線時套用；此畫面並不表示所有裝置都已完成同步。',
+                summary: ({ count, strategy }: { count: number; strategy: string }) => `${count} 個帳號 · ${strategy}`,
+                membersTitle: '成員',
+                moveUp: '上移',
+                moveDown: '下移',
+                activeBadge: '目前',
+                noMembersTitle: '尚無成員',
+                noMembersSubtitle: '將已連線帳號新增到此池。',
+                behaviorTitle: '行為',
+                quotaLimitsTitle: '使用限制',
+                quotaLimitsAll: '所有已回報的限制',
+                quotaLimitsAllDescription: '使用集區中已啟用帳號回報的所有限制；新回報的限制會自動納入。',
+                quotaLimitsRefreshing: ({ count }: { count: number }) => `正在重新整理 ${count} 個已啟用帳號；限制清單可能仍不完整。`,
+                quotaLimitsSelected: ({ count }: { count: number }) => `已選取 ${count} 項`,
+                quotaLimitsUnavailable: '重新整理帳戶資料後會顯示使用限制。',
+                quotaLimitsSearch: '搜尋使用限制',
+                quotaLimitNotReportedWithId: ({ id }: { id: string }) => `目前沒有已啟用帳號回報 · 供應商 ID：${id}`,
+                quotaLimitProviderTitle: '供應商限制',
+                quotaLimitDetails: ({ windowCount, windowSummary, accountCount, totalAccountCount }: { windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} 個視窗 · ` : ''}${totalAccountCount} 個已啟用帳號中有 ${accountCount} 個回報`,
+                quotaLimitModelDetails: ({ model, windowCount, windowSummary, accountCount, totalAccountCount }: { model: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${model} · ${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} 個視窗 · ` : ''}${totalAccountCount} 個已啟用帳號中有 ${accountCount} 個回報`,
+                quotaLimitProviderDetails: ({ id, windowCount, windowSummary, accountCount, totalAccountCount }: { id: string; windowCount: number; windowSummary: string | null; accountCount: number; totalAccountCount: number }) => `${windowSummary ? `${windowSummary} · ` : windowCount > 1 ? `${windowCount} 個視窗 · ` : ''}${totalAccountCount} 個已啟用帳號中有 ${accountCount} 個回報 · ID：${id}`,
+                advancedTitle: '進階',
+                advancedSubtitle: '微調此池切換帳號的時機與方式。',
+                manualApplyDivergenceTitle: '已在伺服器上切換，但未在執行中的工作階段生效',
+                manualApplyDivergenceSubtitle: ({ detail }: { detail: string }) => `使用中的帳號已在伺服器上變更，但未能套用到執行中的工作階段（${detail}）。請重試，或還原以讓所有內容保持在上一個帳號。`,
+                manualApplyRetry: '重試套用到執行中的工作階段',
+                manualApplyRevert: '還原到上一個帳號',
                 machineTarget: {
-                    title: 'ç¡æ³å¥ç¨å°å·è¡ä¸­çå·¥ä½éæ®µ',
-                    noBoundSession: 'ç®åæ²æå·è¡ä¸­çå·¥ä½éæ®µå¨ä½¿ç¨æ­¤æ± ï¼å æ­¤ç¡æ³å³æå¥ç¨åæãè«å¨æ­¤æ± ä¸ååä¸åå·¥ä½éæ®µå¾éè©¦ã',
-                    offline: 'å·è¡æ­¤æ± å·¥ä½éæ®µçæ©å¨å·²é¢ç·ï¼åæç¡æ³ééãè«è®è©²æ©å¨éæ°ä¸ç·å¾éè©¦ã',
+                    title: '無法套用到執行中的工作階段',
+                    noBoundSession: '目前沒有執行中的工作階段在使用此池，因此無法即時套用切換。請在此池上啟動一個工作階段後重試。',
+                    offline: '執行此池工作階段的機器已離線，切換無法送達。請讓該機器重新上線後重試。',
                 },
             },
             behavior: {
-                autoRestorePrimaryTitle: 'éè¨­ææ¢å¾©ä¸»è¦å¸³è',
-                autoRestorePrimarySubtitle: 'ç¶é¦é¸æå¡çéé¡éè¨­å¾åæåå®ã',
-                switchOnGroupSubtitle: 'ç¼çæ­¤ææ³æåæå°å¶ä»æå¡ã',
+                autoRestorePrimaryTitle: '重設時恢復主要帳號',
+                autoRestorePrimarySubtitle: '當首選成員的配額重設後切換回它。',
+                switchOnGroupSubtitle: '發生此情況時切換到其他成員。',
                 switchOn: {
-                    usageLimit: 'å·²éä½¿ç¨éä¸é',
-                    authExpired: 'é©è­å·²éæ',
-                    accountChanged: 'å¸³èå·²è®æ´',
-                    refreshFailure: 'éæ°æ´çå¤±æ',
+                    usageLimit: '已達使用量上限',
+                    authExpired: '驗證已過期',
+                    accountChanged: '帳號已變更',
+                    refreshFailure: '重新整理失敗',
                 },
             },
             delete: {
-                title: 'åªé¤æ± ',
-                subtitle: 'åªé¤æ­¤æ± ãæå¡å¸³èä»ä¿æé£ç·ã',
-                confirmTitle: 'åªé¤æ± ',
-                confirmMessage: ({ name }: { name: string }) => `åªé¤ã${name}ãï¼ä½¿ç¨æ­¤æ± çå·¥ä½éæ®µå°éè¦é¸æå¦ä¸åå¸³èã`,
+                title: '刪除池',
+                subtitle: '刪除此池。成員帳號仍保持連線。',
+                confirmTitle: '刪除池',
+                confirmMessage: ({ name }: { name: string }) => `刪除「${name}」？使用此池的工作階段將需要選擇另一個帳號。`,
             },
         },
         profile: {
-            profileId: 'è¨­å®æª ID',
-            status: 'çæ',
-            email: 'é»å­éµä»¶',
-            accountId: 'å¸³è ID',
-            quotaTitle: 'éé¡',
-            defaultSubtitle: 'æ­¤è¨­å®æªé è¨­é¸å',
-            setDefaultSubtitle: 'é è¨­ä½¿ç¨æ­¤è¨­å®æª',
-            disconnectSubtitle: 'ç§»é¤æ­¤è¨­å®æªçæè­',
-            reconnectSubtitle: 'éæ°é©è­æ­¤è¨­å®æª',
-            replaceTokenSubtitle: 'æ¿ææ­¤è¨­å®æªçæè­',
-            connectionGroupTitle: 'é£ç·',
-            connectedVia: 'é£ç·æ¹å¼',
-            connectedViaToken: 'å­åæ¬æ',
+            profileId: '設定檔 ID',
+            status: '狀態',
+            email: '電子郵件',
+            accountId: '帳號 ID',
+            quotaTitle: '配額',
+            defaultSubtitle: '此設定檔預設選取',
+            setDefaultSubtitle: '預設使用此設定檔',
+            disconnectSubtitle: '移除此設定檔的憑證',
+            reconnectSubtitle: '重新驗證此設定檔',
+            replaceTokenSubtitle: '替換此設定檔的憑證',
+            connectionGroupTitle: '連線',
+            connectedVia: '連線方式',
+            connectedViaToken: '存取權杖',
             connectedViaOauth: 'OAuth',
-            lastRefreshed: 'ä¸æ¬¡éæ°æ´ç',
-            refreshQuotaNow: 'ç«å³éæ°æ´çéé¡',
-            refreshQuotaNowSubtitle: 'åå¾æ­¤å¸³èçææ°ç¨éã',
-            poolsGroupTitle: 'æ± ',
+            lastRefreshed: '上次重新整理',
+            refreshQuotaNow: '立即重新整理配額',
+            refreshQuotaNowSubtitle: '取得此帳號的最新用量。',
+            poolsGroupTitle: '池',
             pools: {
-                emptyTitle: 'æªå å¥ä»»ä½æ± ',
-                emptySubtitle: 'å°æ­¤å¸³èå å¥æ± ä»¥å¯¦ç¾èªååæ´ã',
+                emptyTitle: '未加入任何池',
+                emptySubtitle: '將此帳號加入池以實現自動備援。',
             },
-            addToPool: 'å å¥æ± ',
-            addToPoolSubtitle: 'å°æ­¤å¸³èç¨ä½æ± ä¸­çåæ´å¸³èã',
-            settingsGroupTitle: 'è¨­å®',
-            setDefaultRowTitle: 'è¨­çºé è¨­',
-            removeGroupTitle: 'ç§»é¤',
+            addToPool: '加入池',
+            addToPoolSubtitle: '將此帳號用作池中的備援帳號。',
+            settingsGroupTitle: '設定',
+            setDefaultRowTitle: '設為預設',
+            removeGroupTitle: '移除',
         },
         authModal: {
-            nativeAuthTitle: 'å¾ç«¯åçé©è­',
-            nativeAuthSubtitle: 'ä½¿ç¨æ¬æ© CLI ç»å¥ / API éé°',
-            groupReadySubtitle: 'ä½¿ç¨ç®åæå¡ï¼ä¸¦å¯å¨éè¦æåæ´',
-            groupExhaustedSubtitle: 'ææå·²åç¨æå¡é½å¨ç­å¾é¡åº¦æ¢å¾©',
-            groupNeedsMembersSubtitle: 'ä½¿ç¨æ­¤æ± åè«æ°å¢æåç¨æå¡',
-            groupSwitchingSubtitle: 'æ­£å¨åææ± æå¡',
-            startOnMember: 'èµ·å§å¸³æ¶',
-            groupErrorSubtitle: 'æ­¤æ± éè¦èç',
-            groupUnknownSubtitle: 'æºåçæä»å¨åæ­¥',
-            groupUnsupportedSubtitle: 'æ­¤å·è¡éæ®µç¡æ³åæå¸³èæ± ',
-            connectedServicesTitle: 'ä½¿ç¨å·²é£ç·æå',
-            connectedServicesSubtitle: 'å¾ Happier é²ç«¯åå¾ä¸¦çæ',
-            notConnectedTitle: 'æ²æå·²é£ç·çæå',
-            notConnectedSubtitle: 'é»æä»¥éåè¨­å®',
-            profileLabel: 'è¨­å®æª',
+            nativeAuthTitle: '後端原生驗證',
+            nativeAuthSubtitle: '使用本機 CLI 登入 / API 金鑰',
+            groupReadySubtitle: '使用目前成員，並可在需要時備援',
+            groupExhaustedSubtitle: '所有已啟用成員都在等待額度恢復',
+            groupNeedsMembersSubtitle: '使用此池前請新增或啟用成員',
+            groupSwitchingSubtitle: '正在切換池成員',
+            startOnMember: '起始帳戶',
+            groupErrorSubtitle: '此池需要處理',
+            groupUnknownSubtitle: '準備狀態仍在同步',
+            groupUnsupportedSubtitle: '此執行階段無法切換帳號池',
+            connectedServicesTitle: '使用已連線服務',
+            connectedServicesSubtitle: '從 Happier 雲端取得並生成',
+            notConnectedTitle: '沒有已連線的服務',
+            notConnectedSubtitle: '點按以開啟設定',
+            profileLabel: '設定檔',
         },
     },
 
     appCrash: {
-        saveDiagnostics: "å²å­è¨ºæ·è³è¨",
-        diagnosticsSaveFailed: "ç¡æ³å²å­è¨ºæ·è³è¨ãç¶æ©è©³ç´°è³æä»å¯ä½¿ç¨ãè«éè©¦æè¤è£½è©³ç´°è³æã",
-        copyFailed: "ç¡æ³è¤è£½ç¶æ©è©³ç´°è³æãè«éè©¦ã",
-        discardFailed: "ç¡æ³æ¨æ£å·²å²å­çç¶æ©ãè«éè©¦ã",
-        restartWithoutReport: "ä¸å²å­ä¸¦éæ°åå",
-        reportSaveFailed: "ç¡æ³å²å­ç¶æ©è©³ç´°è³æãè«å¨éæ°åååè¤è£½é¯èª¤è©³ç´°è³æï¼æéè©¦åå ±ã",
-        savedReportNotice: "å·²å²å­çç¶æ©é¡¯ç¤ºæ¼ä¸æ¹ãè«å¨æäº¤åæª¢æ¥ä¸¦ç·¨è¼¯ãæäº¤ææ¨æ£åï¼è³è¨æä¿çå¨æ­¤è£ç½®ä¸ã",
-        discardSavedReport: "æ¨æ£å·²å²å­çç¶æ©",
-        stackTruncated: "æ­¤æ¬ä½ä¸­çå çå·²ç¸®ç­ãå®æ´ç¶æ©è³è¨ä»å²å­å¨æ­¤è£ç½®ä¸ã",
-        title: 'ç¼çé¯èª¤',
-        subtitle: 'Happier ç¼çäºéé æçé¯èª¤ãä½ å¯ä»¥éæ°ååæç¨ç¨å¼ä»é¢ï¼æè¤è£½è©³ç´°è³è¨ä»¥ä¾¿æ¯æ´ææ¥ã',
-        detailsTitle: 'é¯èª¤è©³ç´°è³è¨',
-        restart: 'éæ°ååæç¨ç¨å¼',
-        restartAndReportIssue: 'éæ°ååä¸¦æäº¤åé¡åå ±',
-        copyDetails: 'è¤è£½é¯èª¤è©³ç´°è³è¨',
+        saveDiagnostics: "儲存診斷資訊",
+        diagnosticsSaveFailed: "無法儲存診斷資訊。當機詳細資料仍可使用。請重試或複製詳細資料。",
+        copyFailed: "無法複製當機詳細資料。請重試。",
+        discardFailed: "無法捨棄已儲存的當機。請重試。",
+        restartWithoutReport: "不儲存並重新啟動",
+        reportSaveFailed: "無法儲存當機詳細資料。請在重新啟動前複製錯誤詳細資料，或重試回報。",
+        savedReportNotice: "已儲存的當機顯示於下方。請在提交前檢查並編輯。提交或捨棄前，資訊會保留在此裝置上。",
+        discardSavedReport: "捨棄已儲存的當機",
+        stackTruncated: "此欄位中的堆疊已縮短。完整當機資訊仍儲存在此裝置上。",
+        title: '發生錯誤',
+        subtitle: 'Happier 發生了非預期的錯誤。你可以重新啟動應用程式介面，或複製詳細資訊以便支援排查。',
+        detailsTitle: '錯誤詳細資訊',
+        restart: '重新啟動應用程式',
+        restartAndReportIssue: '重新啟動並提交問題回報',
+        copyDetails: '複製錯誤詳細資訊',
     },
 
     webCryptoGate: {
-        title: 'éè¦å®å¨é£ç·',
-        subtitle: 'æ­¤é é¢éè¦ WebCrypto ä¾ä¿è­·ä½ çè³æãç±æ¼çè¦½å¨è¦æ±å®å¨å§å®¹ç°å¢ï¼å¦ HTTPS/localhostï¼ï¼æ­¤ä¾æºç¡æ³ä½¿ç¨ WebCryptoã',
-        howToFix: 'å¦ä½ä¿®æ­£',
-        fixHttps: 'è«ä½¿ç¨ HTTPS éå UIï¼å»ºè­°ï¼ã',
-        fixTunnel: 'å¦éå¨ LAN å§å­åï¼è«ä½¿ç¨ HTTPS é§éæå· TLS çååä»£çã',
-        fixLocalhost: 'è¥å¨åä¸å°æ©å¨ä¸å­åï¼è«ä½¿ç¨ http://localhostï¼åç°ä½åæè¢«è¦çºå®å¨ï¼ã',
-        currentOrigin: 'ç®åä¾æº',
-        secureContext: 'å®å¨å§å®¹ç°å¢',
-        copyDetails: 'è¤è£½è©³ç´°è³è¨',
-        reload: 'éæ°æ´ç',
+        title: '需要安全連線',
+        subtitle: '此頁面需要 WebCrypto 來保護你的資料。由於瀏覽器要求安全內容環境（如 HTTPS/localhost），此來源無法使用 WebCrypto。',
+        howToFix: '如何修正',
+        fixHttps: '請使用 HTTPS 開啟 UI（建議）。',
+        fixTunnel: '如需在 LAN 內存取，請使用 HTTPS 隧道或具 TLS 的反向代理。',
+        fixLocalhost: '若在同一台機器上存取，請使用 http://localhost（回環位址會被視為安全）。',
+        currentOrigin: '目前來源',
+        secureContext: '安全內容環境',
+        copyDetails: '複製詳細資訊',
+        reload: '重新整理',
     },
 
       common: {
           // Simple string constants
-          cancel: 'åæ¶',
-          close: 'éé',
-          minimizeWindow: "æå°åè¦çª",
-          maximizeWindow: "æå¤§åè¦çª",
-          restoreWindow: "éåè¦çª",
-          closeWindow: "ééè¦çª",
-          open: 'éå',
-          done: 'å®æ',
-          reorder: 'éæ°æåº',
-          moveUp: 'ä¸ç§»',
-          moveDown: 'ä¸ç§»',
-          authenticate: 'é©è­',
-          moreActions: 'æ´å¤æä½',
-          moreActionsHint: 'æéåå«æ´å¤æä½çé¸å®',
-          dismissKeyboard: 'æ¶èµ·éµç¤',
-          duplicate: 'è¤è£½',
-          save: 'å²å­',
-          saveAs: 'å¦å­çº',
-		          error: 'é¯èª¤',
-		          success: 'æå',
-		          info: 'è³è¨',
-		          comingSoon: 'å³å°æ¨åº',
-		        ok: 'ç¢ºå®',
-		        continue: 'ç¹¼çº',
-		        back: 'è¿å',
-                previous: 'ä¸ä¸å',
-                next: 'ä¸ä¸å',
-	        start: 'éå§',
-	        create: 'å»ºç«',
-        rename: 'éæ°å½å',
-        remove: 'ç§»é¤',
-        edit: 'ç·¨è¼¯',
-        update: 'æ´æ°',
-        commit: 'æäº¤',
-        history: 'æ­·å²',
-        applied: 'å·²å¥ç¨',
-        signOut: 'ç»åº',
-        keep: 'ä¿ç',
-        reset: 'éè¨­',
-        logout: 'ç»åº',
-        yes: 'æ¯',
-        no: 'å¦',
-        on: 'éå',
-        off: 'éé',
-        discard: 'æ¾æ£',
-        version: 'çæ¬',
-        copied: 'å·²è¤è£½',
-        copy: 'è¤è£½',
-        paste: 'è²¼ä¸',
-        expand: 'å±é',
-        collapse: 'æ¶èµ·',
-        scanning: 'ææä¸­...',
+          cancel: '取消',
+          close: '關閉',
+          minimizeWindow: "最小化視窗",
+          maximizeWindow: "最大化視窗",
+          restoreWindow: "還原視窗",
+          closeWindow: "關閉視窗",
+          open: '開啟',
+          done: '完成',
+          reorder: '重新排序',
+          moveUp: '上移',
+          moveDown: '下移',
+          authenticate: '驗證',
+          moreActions: '更多操作',
+          moreActionsHint: '打開包含更多操作的選單',
+          dismissKeyboard: '收起鍵盤',
+          duplicate: '複製',
+          save: '儲存',
+          saveAs: '另存為',
+		          error: '錯誤',
+		          success: '成功',
+		          info: '資訊',
+		          comingSoon: '即將推出',
+		        ok: '確定',
+		        continue: '繼續',
+		        back: '返回',
+                previous: '上一個',
+                next: '下一個',
+	        start: '開始',
+	        create: '建立',
+        rename: '重新命名',
+        remove: '移除',
+        edit: '編輯',
+        update: '更新',
+        commit: '提交',
+        history: '歷史',
+        applied: '已套用',
+        signOut: '登出',
+        keep: '保留',
+        reset: '重設',
+        logout: '登出',
+        yes: '是',
+        no: '否',
+        on: '開啟',
+        off: '關閉',
+        discard: '放棄',
+        version: '版本',
+        copied: '已複製',
+        copy: '複製',
+        paste: '貼上',
+        expand: '展開',
+        collapse: '收起',
+        scanning: '掃描中...',
         urlPlaceholder: 'https://example.com',
-        home: 'é¦é ',
-        message: 'è¨æ¯',
-        send: 'å³é',
-        attach: 'éå ',
-        addImage: 'æ°å¢åç',
-        takePhoto: 'æç§',
-        addFile: 'æ°å¢æªæ¡',
-        linkFile: 'é£çµæªæ¡',
-        files: 'æªæ¡',
-        path: 'è·¯å¾',
-        fileViewer: 'æªæ¡æª¢è¦å¨',
-        loading: 'è¼å¥ä¸­...',
-        retry: 'éè©¦',
-        or: 'æ',
-        delete: 'åªé¤',
-        deleted: 'å·²åªé¤',
-        optional: 'é¸å¡«',
-        default: 'é è¨­',
-        enabled: 'å·²åç¨',
-          disabled: 'å·²åç¨',
+        home: '首頁',
+        message: '訊息',
+        send: '傳送',
+        attach: '附加',
+        addImage: '新增圖片',
+        takePhoto: '拍照',
+        addFile: '新增檔案',
+        linkFile: '連結檔案',
+        files: '檔案',
+        path: '路徑',
+        fileViewer: '檔案檢視器',
+        loading: '載入中...',
+        retry: '重試',
+        or: '或',
+        delete: '刪除',
+        deleted: '已刪除',
+        optional: '選填',
+        default: '預設',
+        enabled: '已啟用',
+          disabled: '已停用',
       },
 
       modelPickerOverlay: {
-          refreshModelsA11y: 'éæ°æ´çæ¨¡å',
-          loadingModelsA11y: 'æ­£å¨è¼å¥æ¨¡åâ¦',
-          refreshingModelsA11y: 'æ­£å¨éæ°æ´çæ¨¡åâ¦',
-          searchPlaceholder: 'æå°æ¨¡åâ¦',
-          customTitle: 'èªè¨â¦',
-          effectiveLabel: ({ label }: { label: string }) => `çæï¼${label}`,
+          refreshModelsA11y: '重新整理模型',
+          loadingModelsA11y: '正在載入模型…',
+          refreshingModelsA11y: '正在重新整理模型…',
+          searchPlaceholder: '搜尋模型…',
+          customTitle: '自訂…',
+          effectiveLabel: ({ label }: { label: string }) => `生效：${label}`,
       },
 
       profile: {
-          userProfile: 'ä½¿ç¨èè³æ',
-          details: 'è©³æ',
-          firstName: 'å',
-        lastName: 'å§',
-        username: 'ä½¿ç¨èåç¨±',
-        status: 'çæ',
+          userProfile: '使用者資料',
+          details: '詳情',
+          firstName: '名',
+        lastName: '姓',
+        username: '使用者名稱',
+        status: '狀態',
     },
 
     status: {
-        connected: 'å·²é£ç·',
-        connecting: 'é£ç·ä¸­',
-        disconnected: 'å·²ä¸­æ·é£ç·',
-        error: 'é¯èª¤',
-        online: 'ç·ä¸',
-        working: 'æ­£å¨å·¥ä½...',
-        workingRetained: 'å·¥ä½ä¸­ï¼ç­å¾æ´æ°â¦',
-        keptInAttention: 'å·²ä¿çå¨éè¦æ³¨æ',
-        archiving: 'æ­£å¨å°å­â¦',
-        backgroundActive: ({ count }: { count: number }) => `èæ¯å·è¡ ${count} é `,
-        activityUnknown: 'æ´»åçæç¡æ³ä½¿ç¨',
-        readyForReview: 'å·²å¯å¯©é±',
-        offline: 'é¢ç·',
-        lastSeen: ({ time }: { time: string }) => `æå¾æ´»èºæé ${time}`,
-        actionRequired: 'éè¦æä½',
-        waitingForYourResponse: 'ç­å¾ä½ çåè¦',
-        permissionRequired: 'éè¦æ¬é',
-        activeNow: 'ç®åæ´»èº',
-        unknown: 'æªç¥',
+        connected: '已連線',
+        connecting: '連線中',
+        disconnected: '已中斷連線',
+        error: '錯誤',
+        online: '線上',
+        working: '正在工作...',
+        workingRetained: '工作中，等待更新…',
+        keptInAttention: '已保留在需要注意',
+        archiving: '正在封存…',
+        backgroundActive: ({ count }: { count: number }) => `背景執行 ${count} 項`,
+        activityUnknown: '活動狀態無法使用',
+        readyForReview: '已可審閱',
+        offline: '離線',
+        lastSeen: ({ time }: { time: string }) => `最後活躍時間 ${time}`,
+        actionRequired: '需要操作',
+        waitingForYourResponse: '等待你的回覆',
+        permissionRequired: '需要權限',
+        activeNow: '目前活躍',
+        unknown: '未知',
     },
 
     connectionStatus: {
-        title: 'é£ç·',
-        thisComputerConnectedTo: ({ relay }: { relay: string }) => `éå°é»è¦å·²é£ç·å° ${relay}`,
-        thisComputerRelayConnected: 'å·²é£ç·',
-        thisComputerRelayOffline: 'é¢ç·',
-        thisComputerRelayNeedsAttention: 'éè¦èç',
-        thisComputerSetUpFor: ({ relay }: { relay: string }) => `å·²çº ${relay} è¨­å®`,
+        title: '連線',
+        thisComputerConnectedTo: ({ relay }: { relay: string }) => `這台電腦已連線到 ${relay}`,
+        thisComputerRelayConnected: '已連線',
+        thisComputerRelayOffline: '離線',
+        thisComputerRelayNeedsAttention: '需要處理',
+        thisComputerSetUpFor: ({ relay }: { relay: string }) => `已為 ${relay} 設定`,
         labels: {
-            server: 'ä¼ºæå¨',
-            socket: 'å¥æ¥å­',
-            authenticated: 'å·²é©è­',
-            lastSync: 'ä¸æ¬¡åæ­¥',
-            nextRetry: 'ä¸æ¬¡éè©¦',
-            lastError: 'ä¸æ¬¡é¯èª¤',
-            thisComputer: 'éå°é»è¦',
+            server: '伺服器',
+            socket: '套接字',
+            authenticated: '已驗證',
+            lastSync: '上次同步',
+            nextRetry: '下次重試',
+            lastError: '上次錯誤',
+            thisComputer: '這台電腦',
         },
     },
 
     time: {
-        justNow: 'åå',
-        minutesAgo: ({ count }: { count: number }) => `${count} åéå`,
-        hoursAgo: ({ count }: { count: number }) => `${count} å°æå`,
-        nowShort: 'ç¾å¨',
-        minutesAgoShort: ({ count }: { count: number }) => `${count}åéå`,
-        hoursAgoShort: ({ count }: { count: number }) => `${count}å°æå`,
-        daysAgoShort: ({ count }: { count: number }) => `${count}å¤©å`,
+        justNow: '剛剛',
+        minutesAgo: ({ count }: { count: number }) => `${count} 分鐘前`,
+        hoursAgo: ({ count }: { count: number }) => `${count} 小時前`,
+        nowShort: '現在',
+        minutesAgoShort: ({ count }: { count: number }) => `${count}分鐘前`,
+        hoursAgoShort: ({ count }: { count: number }) => `${count}小時前`,
+        daysAgoShort: ({ count }: { count: number }) => `${count}天前`,
     },
 
     commandMenu: {
-        empty: 'æ²æçµæ',
+        empty: '沒有結果',
     },
 
     selectionList: {
-        emptyMatch: 'æ²æç¬¦åé ç®',
-        clearInput: 'æ¸é¤',
-        backTo: ({ label }: { label: string }) => `è¿å ${label}`,
-        dynamicSectionError: 'ç¼çäºé¯èª¤',
-        pathNotFound: 'æ¾ä¸å°è·¯å¾',
-        backShortcut: 'è¿å',
+        emptyMatch: '沒有符合項目',
+        clearInput: '清除',
+        backTo: ({ label }: { label: string }) => `返回 ${label}`,
+        dynamicSectionError: '發生了錯誤',
+        pathNotFound: '找不到路徑',
+        backShortcut: '返回',
     },
 
     connect: {
-        restoreAccount: 'æ¢å¾©å¸³æ¶',
-        enterSecretKey: 'è«è¼¸å¥éé°',
-        invalidSecretKey: 'ç¡æçéé°ï¼è«æª¢æ¥å¾éè©¦ã',
-        enterUrlManually: 'æåè¼¸å¥ URL',
-        scanComputerQrUnavailableTitle: 'ç¡æ³ææé»è¦ç«¯ QR ç¢¼',
-        scanComputerQrUnavailableBody: 'æ­¤ä¼ºæå¨å·²åç¨æ­¤ç»å¥æ¹å¼ãè«ä½¿ç¨ä¸æ¹å¶ä»é¸é ä¾éåå¸³èã',
-        scanComputerQrInstructions: 'ææé»è¦ç«¯ Happierï¼è¨­å® â æ°å¢ææ©ï¼ä¸­é¡¯ç¤ºç QR ç¢¼ã',
-        scanComputerQrButton: 'ææ QR ç¢¼ç»å¥',
-        waitingForApproval: 'ç­å¾ç¢ºèªâ¦',
-        showQrInstead: 'æ¹çºé¡¯ç¤º QR ç¢¼',
-        addPhoneQrInstructions: 'ä½¿ç¨ Happier ææ© App æææ­¤ QR ç¢¼ï¼å¨ææ©ä¸ç»å¥ã',
-        serverUrlNotEmbeddedTitle: 'å¨ææ©ä¸è¨­å®ä¼ºæå¨',
+        restoreAccount: '恢復帳戶',
+        enterSecretKey: '請輸入金鑰',
+        invalidSecretKey: '無效的金鑰，請檢查後重試。',
+        enterUrlManually: '手動輸入 URL',
+        scanComputerQrUnavailableTitle: '無法掃描電腦端 QR 碼',
+        scanComputerQrUnavailableBody: '此伺服器已停用此登入方式。請使用下方其他選項來還原帳號。',
+        scanComputerQrInstructions: '掃描電腦端 Happier（設定 → 新增手機）中顯示的 QR 碼。',
+        scanComputerQrButton: '掃描 QR 碼登入',
+        waitingForApproval: '等待確認…',
+        showQrInstead: '改為顯示 QR 碼',
+        addPhoneQrInstructions: '使用 Happier 手機 App 掃描此 QR 碼，在手機上登入。',
+        serverUrlNotEmbeddedTitle: '在手機上設定伺服器',
         serverUrlNotEmbeddedBody:
-            'æ­¤ QR ç¢¼ç¡æ³åå«ä¼ºæå¨ä½åï¼å çºä¼ºæå¨è¢«è¨­å®çº localhostãè«å¨ææ©ä¸åå¾ è¨­å® â ä¼ºæå¨ï¼æ°å¢ä¸åææ©å¯é£ç·ç URLï¼ä¾å¦åç¶² IP æ Tailscale URLï¼ï¼ç¶å¾åææä¸æ¬¡ã',
-        pairingRequestTitle: 'éå°è«æ±',
-        pairingRequestBody: 'ç¢ºèªæ­¤é©è­ç¢¼èææ©ä¸é¡¯ç¤ºçä¸è´ï¼ç¶å¾æ¹åã',
-        pairingAlreadyRequestedTitle: 'QR ç¢¼å·²è¢«ä½¿ç¨',
-        pairingAlreadyRequestedBody: 'æ­¤ QR ç¢¼å·²å¨å¦ä¸æ¯ææ©ä¸ææãè«å¨é»è¦ä¸ç¢çæ°ç QR ç¢¼ã',
-        deviceLabel: 'è£ç½®',
-        confirmCodeLabel: 'ç¢ºèªç¢¼',
-        approveButton: 'æ¹å',
-        generateNewQrCode: 'ç¢çæ°ç QR ç¢¼',
-        pairingQrExpired: 'æ­¤ QR ç¢¼å·²éæãè«ç¢çæ°ç QR ç¢¼ã',
+            '此 QR 碼無法包含伺服器位址，因為伺服器被設定為 localhost。請在手機上前往 設定 → 伺服器，新增一個手機可連線的 URL（例如區網 IP 或 Tailscale URL），然後再掃描一次。',
+        pairingRequestTitle: '配對請求',
+        pairingRequestBody: '確認此驗證碼與手機上顯示的一致，然後批准。',
+        pairingAlreadyRequestedTitle: 'QR 碼已被使用',
+        pairingAlreadyRequestedBody: '此 QR 碼已在另一支手機上掃描。請在電腦上產生新的 QR 碼。',
+        deviceLabel: '裝置',
+        confirmCodeLabel: '確認碼',
+        approveButton: '批准',
+        generateNewQrCode: '產生新的 QR 碼',
+        pairingQrExpired: '此 QR 碼已過期。請產生新的 QR 碼。',
         accountUrlPlaceholder: 'happier:///account?...',
-        restoreQrInstructions: 'å¨å·²ç»å¥çè£ç½®ä¸åå¾ è¨­å® â å¸³æ¶ ä¸¦æææ­¤ QR ç¢¼ã',
-        externalAuthVerifiedTitle: ({ provider }: { provider: string }) => `${provider} é©è­å®æ`,
+        restoreQrInstructions: '在已登入的裝置上前往 設定 → 帳戶 並掃描此 QR 碼。',
+        externalAuthVerifiedTitle: ({ provider }: { provider: string }) => `${provider} 驗證完成`,
         externalAuthVerifiedBody: ({ provider }: { provider: string }) =>
-            `æåæ¾å°äºè ${provider} éè¯çæ¢æ Happier å¸³æ¶ãè¦å¨æ­¤è£ç½®ä¸å®æç»å¥ï¼è«ä½¿ç¨ QR code æä½ çå¯é°ä¾éåå¸³æ¶éé°ã`,
-        linkNewDeviceTitle: 'é£çµæ°è£ç½®',
-        linkNewDeviceSubtitle: 'æææ°è£ç½®ä¸é¡¯ç¤ºç QR Code ä»¥å°å¶é£çµè³æ­¤å¸³æ¶',
-        pairingConnectionWarningTitle: "ä¼ºæå¨å·²ä¸­æ·é£ç·",
-        pairingConnectionWarningBody: "éå°éè¦è½å¤ å­åä¼ºæå¨ãè«æª¢æ¥é£ç·ï¼æææå¶ä»ä¼ºæå¨ç QR Codeã",
-        linkNewDeviceQrInstructions: 'å¨æ°è£ç½®ä¸éå Happier ä¸¦é¡¯ç¤º QR Code',
-        scanQrCodeOnDevice: 'ææ QR Code',
+            `我們找到了與 ${provider} 關聯的既有 Happier 帳戶。要在此裝置上完成登入，請使用 QR code 或你的密鑰來還原帳戶金鑰。`,
+        linkNewDeviceTitle: '連結新裝置',
+        linkNewDeviceSubtitle: '掃描新裝置上顯示的 QR Code 以將其連結至此帳戶',
+        pairingConnectionWarningTitle: "伺服器已中斷連線",
+        pairingConnectionWarningBody: "配對需要能夠存取伺服器。請檢查連線，或掃描其他伺服器的 QR Code。",
+        linkNewDeviceQrInstructions: '在新裝置上開啟 Happier 並顯示 QR Code',
+        scanQrCodeOnDevice: '掃描 QR Code',
         unsupported: {
-            connectTitle: ({ name }: { name: string }) => `é£çµ ${name}`,
-            runCommandInTerminal: 'å¨çµç«¯æ©ä¸­å·è¡ä»¥ä¸æä»¤ï¼',
+            connectTitle: ({ name }: { name: string }) => `連結 ${name}`,
+            runCommandInTerminal: '在終端機中執行以下指令：',
             runCommandInTerminalWithCommand: ({ command }: { command: string }) =>
-                `å¨çµç«¯æ©ä¸­å·è¡ä»¥ä¸æä»¤ï¼\n\n${command}`,
+                `在終端機中執行以下指令：\n\n${command}`,
             command: ({ name }: { name: string }) => `happier connect ${name}`,
         },
     },
@@ -2221,1884 +2221,1884 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
   subAgentGuidance: {
     ruleEditor: {
       header: {
-        newRule: "æ°è¦å",
-        editRule: "ç·¨è¼¯è¦å",
+        newRule: "新規則",
+        editRule: "編輯規則",
       },
       enabled: {
-        title: "åç¨",
+        title: "啟用",
       },
       enabledState: {
-        enabled: "å·²åç¨",
-        disabled: "å·²åç¨",
+        enabled: "已啟用",
+        disabled: "已停用",
       },
       common: {
-        noPreference: "ç¡åå¥½",
+        noPreference: "無偏好",
       },
       titleField: {
-        label: "æ¨é¡ï¼å¯é¸ï¼",
-        placeholder: "ä¾å¦ï¼UI å·¥ä½",
+        label: "標題（可選）",
+        placeholder: "例如：UI 工作",
       },
       descriptionField: {
-        label: "ä»£çæè©²ä½æå§æ´¾ï¼",
-        placeholder: "æè¿°ä½æï¼å¦ä½å§æ´¾â¦",
+        label: "代理應該何時委派？",
+        placeholder: "描述何時／如何委派…",
       },
       backendPicker: {
-        title: "ç®æ¨å¾ç«¯ï¼å¯é¸ï¼",
-        searchPlaceholder: "æå°å¾ç«¯",
+        title: "目標後端（可選）",
+        searchPlaceholder: "搜尋後端",
         noPreference: {
-          subtitle: "è®ä»£çèªè¡é¸æå¾ç«¯ã",
+          subtitle: "讓代理自行選擇後端。",
         },
       },
       modelPicker: {
-        title: "ç®æ¨æ¨¡åï¼å¯é¸ï¼",
-        searchPlaceholder: "æå°æ¨¡å",
+        title: "目標模型（可選）",
+        searchPlaceholder: "搜尋模型",
         noPreference: {
-          subtitle: "è®å¾ç«¯é¸æé è¨­æ¨¡åã",
+          subtitle: "讓後端選擇預設模型。",
         },
       },
       intent: {
-        title: "å»ºè­°æåï¼å¯é¸ï¼",
+        title: "建議意圖（可選）",
         noPreference: {
-          subtitle: "è®ä»£çèªè¡æ±ºå®æåã",
+          subtitle: "讓代理自行決定意圖。",
         },
         options: {
           review: {
-            title: "å¯©æ¥",
-            subtitle: "ç¨å¼ç¢¼å¯©æ¥ï¼ç¼ç¾ã",
+            title: "審查",
+            subtitle: "程式碼審查／發現。",
           },
           plan: {
-            title: "è¦å",
-            subtitle: "è¦åï¼æ¶æ§ã",
+            title: "規劃",
+            subtitle: "規劃／架構。",
           },
           delegate: {
-            title: "å§æ´¾",
-            subtitle: "å§æ´¾ï¼å·è¡ã",
+            title: "委派",
+            subtitle: "委派／執行。",
           },
         },
       },
       exampleToolCalls: {
-        label: "å·¥å·å¼å«ç¯ä¾ï¼å¯é¸ï¼æ¯è¡ä¸åï¼",
-        placeholder: "ä¾å¦ï¼execution.run.start â¦",
+        label: "工具呼叫範例（可選，每行一個）",
+        placeholder: "例如：execution.run.start …",
       },
     },
         settings: {
-      groupTitle: "å­ä»£ç",
+      groupTitle: "子代理",
       disabled: {
         footer:
-          "Execution runs å·²åç¨ãè«å¨ è¨­å® â åè½ ä¸­åç¨ Execution Runsï¼ä»¥ä½¿ç¨å§æ´¾æå¼ã",
+          "Execution runs 已停用。請在 設定 → 功能 中啟用 Execution Runs，以使用委派指引。",
         enableExecutionRuns: {
-          title: "åç¨ Execution Runs",
-          subtitle: "éååè½è¨­å®",
+          title: "啟用 Execution Runs",
+          subtitle: "開啟功能設定",
         },
       },
       footer:
-        "è¦åæéå å°ç³»çµ±æç¤ºè©ï¼è®ä¸»ä»£çç¥éä½ åå¥½ä½æä»¥åå¦ä½ååå­ä»£çå·è¡ã",
+        "規則會附加到系統提示詞，讓主代理知道你偏好何時以及如何啟動子代理執行。",
       overview: {
-        groupTitle: "ç¸½è¦½",
+        groupTitle: "總覽",
         footer:
-          "ä½¿ç¨æ­¤é é¢è¨­å®å­ä»£çæå¼ï¼ä¸¦å¿«éåå¾ç¸éçæä¾èãå¾ç«¯èå·¥ä½éæ®µè¨­å®ã",
-        explainerTitle: "æ­¤é é¢æ§å¶çå§å®¹",
+          "使用此頁面設定子代理指引，並快速前往相關的提供者、後端與工作階段設定。",
+        explainerTitle: "此頁面控制的內容",
         explainerSubtitle:
-          "å­ä»£ççå§æ´¾æå¼ï¼ä»¥ååå¾æä¾èå°å±¬å­ä»£çè¨­å®çé£çµã",
-        happierStatusTitle: "å­ä»£ç",
+          "子代理的委派指引，以及前往提供者專屬子代理設定的連結。",
+        happierStatusTitle: "子代理",
         happierStatusEnabledSubtitle:
-          "å·²åç¨ãä½ å¯ä»¥å¾æ¯æ´çå·¥ä½éæ®µååå­ä»£çã",
+          "已啟用。你可以從支援的工作階段啟動子代理。",
         happierStatusDisabledSubtitle:
-          "å·²åç¨ãéååè½è¨­å®ä»¥åç¨å­ä»£çã",
+          "已停用。開啟功能設定以啟用子代理。",
       },
       related: {
-        groupTitle: "ç¸éè¨­å®",
+        groupTitle: "相關設定",
         footer:
-          "å­ä»£ççååèæ§å¶ä¹åæ±ºæ¼å·¥ä½éæ®µè¡çºãæä¾èèå·²è¨­å®çå¾ç«¯ã",
-        sessionTitle: "å·¥ä½éæ®µè¡çº",
+          "子代理的啟動與控制也取決於工作階段行為、提供者與已設定的後端。",
+        sessionTitle: "工作階段行為",
         sessionSubtitle:
-          "è¨æ¯éåºãå¿ç¢å°åèéæ­ï¼æ¢å¾©è¡çºã",
-        providersTitle: "æä¾è",
+          "訊息送出、忙碌導向與重播／恢復行為。",
+        providersTitle: "提供者",
         providersSubtitle:
-          "æä¾èå°å±¬çé©è­ãå·è¡éæ®µèä»£çè¨­å®ã",
-        backendsTitle: "ACP ç®é",
-        backendsSubtitle: "å·²è¨­å®çå¾ç«¯èèªè¨ååç®æ¨ã",
+          "提供者專屬的驗證、執行階段與代理設定。",
+        backendsTitle: "ACP 目錄",
+        backendsSubtitle: "已設定的後端與自訂啟動目標。",
       },
       enableInjection: {
-        title: "Happier å·è¡æç¤º",
-        subtitle: "ééå¾ï¼ç·¨ç¢¼ä»£ççç³»çµ±æç¤ºè©ä¸­å°ç§»é¤åçåªåè·¯ç±èªªæè Happier å·è¡æ©å¶ã",
+        title: "Happier 執行指示",
+        subtitle: "關閉後，編碼代理的系統提示詞中將移除原生優先路由說明與 Happier 執行機制。",
       },
-      notifyParentOnCompletion: { title: 'å·è¡å®ææéç¥ç¶ä»£ç', subtitle: 'åç¶ä»£çå³éçµæ§åçå®æäºä»¶ã' },
+      notifyParentOnCompletion: { title: '執行完成時通知父代理', subtitle: '向父代理傳送結構化的完成事件。' },
       characterBudget: {
-        title: "èªè¨è¦åå­åä¸é",
-        subtitle: ({ value }: { value: string }) => `${value} åå­å`,
-        promptTitle: "èªè¨è¦åå­åä¸é",
-        promptBody: "ç³»çµ±æç¤ºè©ä¸­èªè¨å·è¡è¦åçæå¤§å­åæ¸ã",
+        title: "自訂規則字元上限",
+        subtitle: ({ value }: { value: string }) => `${value} 個字元`,
+        promptTitle: "自訂規則字元上限",
+        promptBody: "系統提示詞中自訂執行規則的最大字元數。",
       },
       rules: {
-        groupTitle: "æå¼è¦å",
+        groupTitle: "指引規則",
         footerEnabled:
-          "é»ä¸ä¸è¦åå³å¯ç·¨è¼¯ãä»£çææå®åç¶æå§æ´¾æç¤ºã",
-        footerDisabled: "åç¨æ³¨å¥ä»¥ååè¦åã",
-        emptyTitle: "å°ç¡è¦å",
-        emptySubtitle: "æ°å¢è¦åä»¥å¼å°å§æ´¾ã",
-        addRuleTitle: "æ°å¢è¦å",
-        addRuleSubtitle: "å»ºç«æ°çæå¼è¦å",
-        untitled: "æªå½åè¦å",
-        descriptionFallback: "æè¿°ä½ææå§æ´¾ã",
-        tapToEdit: "é»ä¸ä¸å³å¯ç·¨è¼¯",
+          "點一下規則即可編輯。代理會把它們當成委派提示。",
+        footerDisabled: "啟用注入以啟動規則。",
+        emptyTitle: "尚無規則",
+        emptySubtitle: "新增規則以引導委派。",
+        addRuleTitle: "新增規則",
+        addRuleSubtitle: "建立新的指引規則",
+        untitled: "未命名規則",
+        descriptionFallback: "描述何時應委派。",
+        tapToEdit: "點一下即可編輯",
         meta: {
-          target: ({ value }: { value: string }) => `ç®æ¨ï¼${value}`,
-          model: ({ value }: { value: string }) => `æ¨¡åï¼${value}`,
-          intent: ({ value }: { value: string }) => `æåï¼${value}`,
+          target: ({ value }: { value: string }) => `目標：${value}`,
+          model: ({ value }: { value: string }) => `模型：${value}`,
+          intent: ({ value }: { value: string }) => `意圖：${value}`,
         },
       },
       preview: {
-        title: "é è¦½",
-        footer: "éæ¯éå å°ç³»çµ±æç¤ºè©ä¸­çï¼æªæ·å¾ï¼æå­ã",
-        systemPromptLabel: "ç³»çµ±æç¤ºè©ï¼å·²éå ï¼",
+        title: "預覽",
+        footer: "這是附加到系統提示詞中的（截斷後）文字。",
+        systemPromptLabel: "系統提示詞（已附加）",
       },
       providers: {
         claude: {
-          title: "Claude åéä»£ç",
+          title: "Claude 團隊代理",
           footer:
-            "æä¾èå°å±¬çå­ä»£çè¡çºä»ç±æä¾èè¨­å®ç«é¢è² è²¬ã",
-          openTitle: "Claude å­ä»£çé¸é ",
+            "提供者專屬的子代理行為仍由提供者設定畫面負責。",
+          openTitle: "Claude 子代理選項",
           openSubtitle:
-            "ç®¡ç Agent Teams èå¶ä» Claude å°å±¬çå­ä»£çè¡çºã",
+            "管理 Agent Teams 與其他 Claude 專屬的子代理行為。",
         },
       },
     },
   },
 
   settings: {
-        title: 'è¨­å®',
+        title: '設定',
 
         // Main settings hub category groups
-        profileAndAccount: 'åäººè³æèå¸³è',
-        aiAndAgents: 'AI èä»£ç',
-        sessionsBehavior: 'å·¥ä½éæ®µèè¡çº',
-        general: 'ä¸è¬',
-        filesAndSourceControl: 'æªæ¡èåå§ç¢¼æ§å¶',
-        system: 'ç³»çµ±',
+        profileAndAccount: '個人資料與帳號',
+        aiAndAgents: 'AI 與代理',
+        sessionsBehavior: '工作階段與行為',
+        general: '一般',
+        filesAndSourceControl: '檔案與原始碼控制',
+        system: '系統',
 
         // Renamed / promoted items
-        sessions: 'å·¥ä½éæ®µ',
-        transcript: 'å°è©±è¨é',
-        transcriptSubtitle: 'æèãå·¥å·åç¾èç¨å¼ç¢¼é¡¯ç¤º',
-        permissions: 'æ¬é',
-        permissionsSubtitle: 'æ¬éæ¨¡å¼èæ ¸åè¡çº',
-        filesSourceControl: 'æªæ¡èåå§ç¢¼æ§å¶',
-        filesSourceControlSubtitle: 'ç·¨è¼¯å¨ãå·®ç°æ¯è¼èåå§ç¢¼æ§å¶æ´å',
-        workspaces: 'å·¥ä½å',
-        workspacesSubtitle: 'ç®¡çå·²é£çµçå·¥ä½åãä½ç½®èç°½åº',
+        sessions: '工作階段',
+        transcript: '對話記錄',
+        transcriptSubtitle: '思考、工具呈現與程式碼顯示',
+        permissions: '權限',
+        permissionsSubtitle: '權限模式與核准行為',
+        filesSourceControl: '檔案與原始碼控制',
+        filesSourceControlSubtitle: '編輯器、差異比較與原始碼控制整合',
+        workspaces: '工作區',
+        workspacesSubtitle: '管理已連結的工作區、位置與簽出',
 
-        connectedAccounts: 'å·²é£çµå¸³æ¶',
-        connectedAccountsDisabled: 'å·²åç¨å·²é£çµçæåã',
-        connectAccount: 'é£çµå¸³æ¶',
+        connectedAccounts: '已連結帳戶',
+        connectedAccountsDisabled: '已停用已連結的服務。',
+        connectAccount: '連結帳戶',
         github: 'GitHub',
-        machines: 'è£ç½®',
-        features: 'åè½',
-        social: 'ç¤¾äº¤',
-        account: 'å¸³æ¶',
-        accountSubtitle: 'ç®¡çæ¨çå¸³æ¶è©³æ',
-        addYourPhone: 'æ°å¢ææ©',
-        addYourPhoneSubtitle: 'é¡¯ç¤º QR ç¢¼ä»¥ä¾¿å¨ææ©ä¸ç»å¥',
-        addMachine: 'æ°å¢æ©å¨',
-        machineSetupCurrentMachineTitle: 'éå°é»è¦',
-        machineSetupCurrentMachineSubtitle: 'ç´æ¥å¨æ­¤è£ç½®ä¸åç¨ Happier',
-        machineSetupAdoptExistingTitle: 'æ¡ç¨æ¢æå®è£',
-        machineSetupAdoptExistingSubtitle: 'ä½¿ç¨æ­¤è£ç½®ä¸æ¢æçå®è­·è¡ç¨/æåè¨­å®',
-        machineSetupAdoptExistingProgressTitle: 'æ­£å¨æª¢æ¥æ¢æå®è£',
-        machineSetupAdoptExistingNotReady: 'æªæ¾å°å¯ç¨çå®è£ãè«æ¹çºå¨æ­¤è£ç½®ä¸éå§è¨­å®ã',
-        machineSetupSshMachineTitle: 'éé SSH é£ç·é ç«¯æ©å¨',
-        machineSetupSshMachineSubtitle: 'é£ç·éç¼ä¸»æ©ãVM æä¼ºæå¨',
-        machineSetupStagesTitle: 'æ¥ä¸ä¾æç¼çä»éº¼',
-        machineSetupStageConnect: 'é£ç·ä¸¦é©è­å­åæ¬',
-        machineSetupStageInstall: 'å®è£ Happier ä¸¦éå°æ­¤æ©å¨',
-        machineSetupStageFinish: 'å¨å§å»ºçµç«¯ä¸­å®æè¨­å®',
-        machineSetupComingSoon: 'æ©å¨åç¨åè½å³å°æ¨åºã',
-        machineSetupTaskWaitingForInput: 'ç­å¾è¼¸å¥',
-        machineSetupRemoteSshTargetLabel: 'SSH ç®æ¨',
-        machineSetupRemoteSshAgentAuthLabel: 'ä½¿ç¨ SSH ä»£çç¨å¼',
-        machineSetupRemoteSshKeyFileAuthLabel: 'ä½¿ç¨èº«åéé°æª',
-        machineSetupRemoteSshIdentityFileLabel: 'èº«åéé°æªè·¯å¾',
-        machineSetupRemoteRelayRuntimeLabel: 'ä¹å¨é ç«¯æ©å¨ä¸å®è£ Relay å·è¡éæ®µ',
-        machineSetupRemoteRelayRuntimeTitle: 'é ç«¯ Relay å·è¡éæ®µ',
-        machineSetupRemoteRelayRuntimeReadyTitle: 'å·²å¨é ç«¯æ©å¨ä¸å°±ç·',
-        machineSetupRemoteRelayRuntimeReadySubtitle: 'Relay å·è¡éæ®µå·²å¨ SSH è¨­å®æéå®è£å®æãä¹å¾å¨è©²æ©å¨ä¸é²è¡ç¶²è·¯è¨­å®æï¼è«ä½¿ç¨é ç«¯ Relay URLã',
-        machineSetupRemoteRelayRuntimeUrlTitle: 'é ç«¯ Relay URL',
-        machineSetupRemoteRelayKeepCurrentTitle: 'ä¿çç®åç Relay',
-        machineSetupRemoteRelayKeepCurrentSubtitle: 'å²å­æ­¤ Relay URLï¼ä½ä¸åæã',
-        machineSetupRemoteRelaySwitchTitle: 'åæå°æ­¤ Relay',
-        machineSetupRemoteRelaySwitchSubtitle: 'ç«å³åæä¸¦å¨æ°ç Relay ä¸ç¹¼çºè¨­å®ã',
-        machineSetupRemoteRelaySwitchConfirmTitle: 'åæ Relayï¼',
+        machines: '裝置',
+        features: '功能',
+        social: '社交',
+        account: '帳戶',
+        accountSubtitle: '管理您的帳戶詳情',
+        addYourPhone: '新增手機',
+        addYourPhoneSubtitle: '顯示 QR 碼以便在手機上登入',
+        addMachine: '新增機器',
+        machineSetupCurrentMachineTitle: '這台電腦',
+        machineSetupCurrentMachineSubtitle: '直接在此裝置上啟用 Happier',
+        machineSetupAdoptExistingTitle: '採用既有安裝',
+        machineSetupAdoptExistingSubtitle: '使用此裝置上既有的守護行程/服務設定',
+        machineSetupAdoptExistingProgressTitle: '正在檢查既有安裝',
+        machineSetupAdoptExistingNotReady: '未找到可用的安裝。請改為在此裝置上開始設定。',
+        machineSetupSshMachineTitle: '透過 SSH 連線遠端機器',
+        machineSetupSshMachineSubtitle: '連線開發主機、VM 或伺服器',
+        machineSetupStagesTitle: '接下來會發生什麼',
+        machineSetupStageConnect: '連線並驗證存取權',
+        machineSetupStageInstall: '安裝 Happier 並配對此機器',
+        machineSetupStageFinish: '在內建終端中完成設定',
+        machineSetupComingSoon: '機器啟用功能即將推出。',
+        machineSetupTaskWaitingForInput: '等待輸入',
+        machineSetupRemoteSshTargetLabel: 'SSH 目標',
+        machineSetupRemoteSshAgentAuthLabel: '使用 SSH 代理程式',
+        machineSetupRemoteSshKeyFileAuthLabel: '使用身分金鑰檔',
+        machineSetupRemoteSshIdentityFileLabel: '身分金鑰檔路徑',
+        machineSetupRemoteRelayRuntimeLabel: '也在遠端機器上安裝 Relay 執行階段',
+        machineSetupRemoteRelayRuntimeTitle: '遠端 Relay 執行階段',
+        machineSetupRemoteRelayRuntimeReadyTitle: '已在遠端機器上就緒',
+        machineSetupRemoteRelayRuntimeReadySubtitle: 'Relay 執行階段已在 SSH 設定期間安裝完成。之後在該機器上進行網路設定時，請使用遠端 Relay URL。',
+        machineSetupRemoteRelayRuntimeUrlTitle: '遠端 Relay URL',
+        machineSetupRemoteRelayKeepCurrentTitle: '保留目前的 Relay',
+        machineSetupRemoteRelayKeepCurrentSubtitle: '儲存此 Relay URL，但不切換。',
+        machineSetupRemoteRelaySwitchTitle: '切換到此 Relay',
+        machineSetupRemoteRelaySwitchSubtitle: '立即切換並在新的 Relay 上繼續設定。',
+        machineSetupRemoteRelaySwitchConfirmTitle: '切換 Relay？',
         machineSetupRemoteRelaySwitchConfirmBody: ({ relayUrl }: { relayUrl: string }) =>
-            `åæ Happier å° ${relayUrl} ä¸¦ç¹¼çºè¨­å®ï¼`,
-        machineSetupRemotePromptTrustAction: 'ä¿¡ä»»ä¸»æ©éé°',
-        machineSetupRemotePromptReplaceAction: 'æ¿æå·²å²å­çéé°',
-        machineSetupRemotePromptApproveAction: 'æ ¸åéå°',
+            `切換 Happier 到 ${relayUrl} 並繼續設定？`,
+        machineSetupRemotePromptTrustAction: '信任主機金鑰',
+        machineSetupRemotePromptReplaceAction: '替換已儲存的金鑰',
+        machineSetupRemotePromptApproveAction: '核准配對',
         localRelayRuntime: {
-            title: 'æ¬å° Relay å·è¡éæ®µ',
-            statusTitle: 'çæ',
-            statusChecking: 'æ­£å¨æª¢æ¥æ¬å° Relay å·è¡éæ®µ',
-            statusNotInstalled: 'éå°é»è¦ä¸å°æªå®è£',
-            statusStopped: 'å·²å®è£ï¼ä½ç®åæªå·è¡',
-            statusRunningHealthy: 'æ­£å¨å·è¡ä¸åææ­£å¸¸',
-            statusRunningNeedsAttention: 'æ­£å¨å·è¡ï¼ä½å¥åº·æª¢æ¥éè¦çæ',
-            versionTitle: 'å·²å®è£çæ¬',
-            relayUrlTitle: 'æ¬å° Relay URL',
-            installOrUpdateAction: 'å®è£ææ´æ° Relay å·è¡éæ®µ',
-            startAction: 'åå Relay å·è¡éæ®µ',
-            stopAction: 'åæ­¢ Relay å·è¡éæ®µ',
-            refreshAction: 'éæ°æ´ç Relay çæ',
-            footer: 'å¨é£æ¥å¶ä»è£ç½®ä¹åï¼åç®¡çéå°é»è¦ä¸å·è¡çèªè¨ç®¡ Relayã',
-            progressTitle: 'æ­£å¨æ´æ°æ¬å° Relay å·è¡éæ®µ',
-            progressStepInspect: 'æª¢æ¥æ¬å° Relay å·è¡éæ®µ',
-            progressStepHealth: 'æª¢æ¥ Relay å¥åº·çæ',
-            progressStepInstall: 'å®è£ Relay å·è¡éæ®µ',
-            progressStepStart: 'åå Relay å·è¡éæ®µ',
-            progressStepStop: 'åæ­¢ Relay å·è¡éæ®µ',
+            title: '本地 Relay 執行階段',
+            statusTitle: '狀態',
+            statusChecking: '正在檢查本地 Relay 執行階段',
+            statusNotInstalled: '這台電腦上尚未安裝',
+            statusStopped: '已安裝，但目前未執行',
+            statusRunningHealthy: '正在執行且回應正常',
+            statusRunningNeedsAttention: '正在執行，但健康檢查需要留意',
+            versionTitle: '已安裝版本',
+            relayUrlTitle: '本地 Relay URL',
+            installOrUpdateAction: '安裝或更新 Relay 執行階段',
+            startAction: '啟動 Relay 執行階段',
+            stopAction: '停止 Relay 執行階段',
+            refreshAction: '重新整理 Relay 狀態',
+            footer: '在連接其他裝置之前，先管理這台電腦上執行的自託管 Relay。',
+            progressTitle: '正在更新本地 Relay 執行階段',
+            progressStepInspect: '檢查本地 Relay 執行階段',
+            progressStepHealth: '檢查 Relay 健康狀態',
+            progressStepInstall: '安裝 Relay 執行階段',
+            progressStepStart: '啟動 Relay 執行階段',
+            progressStepStop: '停止 Relay 執行階段',
         },
         localTailscale: {
-            title: 'éé Tailscale çç§å¯å­å',
-            statusTitle: 'çæ',
-            statusUnavailable: 'è«åååæ¬å° Relay å·è¡éæ®µ',
-            statusIdle: 'å°æªåç¨',
-            statusWorking: 'æ­£å¨è¨­å®å®å¨çç§å¯å­å',
-            statusReady: 'å·²å¯ä¾å¶ä» tailnet è£ç½®ä½¿ç¨',
-            statusNeedsApproval: 'æ­£å¨ç­å¾ Tailscale æ ¸å',
-            shareableUrlTitle: 'å¯åäº«çç§å¯ URL',
-            approvalTitle: 'éè¦æ ¸å',
-            approvalSubtitle: 'å®æ Tailscale æ ¸åæµç¨å¾ååå°éè£¡ã',
-            enableAction: 'åç¨éé Tailscale çç§å¯å­å',
-            refreshAction: 'éæ°æª¢æ¥ç§å¯å­å',
-            openApprovalAction: 'éå Tailscale æ ¸å',
-            footer: 'éæå°å­åéå¶å¨ tailnet å§ãä½ çææ©æå¶ä»é»è¦ä¹å¿é å å¥åä¸å tailnetã',
-            progressTitle: 'æ­£å¨è¨­å® Tailscale å®å¨å­å',
-            progressStepDetect: 'æª¢æ¥ Tailscale å¯ç¨æ§',
-            progressStepInstall: 'å®è£ Tailscale',
-            progressStepLogin: 'ç»å¥ Tailscale',
-            progressStepServeEnable: 'åç¨ Relay ç§å¯å­å',
-            progressStepVerifyUrl: 'é©è­å¯åäº« URL',
+            title: '透過 Tailscale 的私密存取',
+            statusTitle: '狀態',
+            statusUnavailable: '請先啟動本地 Relay 執行階段',
+            statusIdle: '尚未啟用',
+            statusWorking: '正在設定安全的私密存取',
+            statusReady: '已可供其他 tailnet 裝置使用',
+            statusNeedsApproval: '正在等待 Tailscale 核准',
+            shareableUrlTitle: '可分享的私密 URL',
+            approvalTitle: '需要核准',
+            approvalSubtitle: '完成 Tailscale 核准流程後再回到這裡。',
+            enableAction: '啟用透過 Tailscale 的私密存取',
+            refreshAction: '重新檢查私密存取',
+            openApprovalAction: '開啟 Tailscale 核准',
+            footer: '這會將存取限制在 tailnet 內。你的手機或其他電腦也必須加入同一個 tailnet。',
+            progressTitle: '正在設定 Tailscale 安全存取',
+            progressStepDetect: '檢查 Tailscale 可用性',
+            progressStepInstall: '安裝 Tailscale',
+            progressStepLogin: '登入 Tailscale',
+            progressStepServeEnable: '啟用 Relay 私密存取',
+            progressStepVerifyUrl: '驗證可分享 URL',
         },
-        systemTaskStepPrepare: 'æºåä»»å',
-        systemTaskStepInstallRuntime: 'å®è£å·è¡ç°å¢',
-        systemTaskStepFinish: 'å®æè¨­å®',
-        systemTaskCurrentStepLabel: 'ç®åæ­¥é©',
-        systemTaskLatestUpdateLabel: 'ææ°é²åº¦',
-        systemTaskBridgeUnavailable: 'æ­¤çæ¬ç®åå°æªæä¾ç³»çµ±ä»»åã',
-        systemTaskStartFailed: 'ç¡æ³ååç³»çµ±ä»»åã',
-        appearance: 'å¤è§',
-        appearanceSubtitle: 'èªè¨æç¨ç¨å¼å¤è§',
-        voiceAssistant: 'èªé³å©ç',
-        voiceAssistantSubtitle: 'è¨­å®èªé³äºååå¥½',
-        memorySearch: 'æ¬å°è¨æ¶æå°',
-        memorySearchSubtitle: 'å¨è£ç½®æ¬å°æå°éå¾å°è©±',
-        channelBridges: 'é »éæ©æ¥',
-        channelBridgesSubtitle: 'å°å¤é¨èå¤©ï¼Telegramï¼æ©æ¥å°å·¥ä½éæ®µ',
-        featuresTitle: 'åè½',
-        featuresSubtitle: 'åç¨æåç¨æç¨ç¨å¼åè½',
-        pets: 'å¯µç©',
-        petsSubtitle: 'é¸æ Blink åæ­¤è£ç½®ä¸çå¯µç©å¤¥ä¼´',
-        developer: 'éç¼è',
-        developerTools: 'éç¼èå·¥å·',
-        about: 'éæ¼',
-        actionsSettingsAboutSubtitle: 'å¯å¨åãä¾ä»é¢ï¼UI/èªé³/MCPï¼ä»¥åä¾é¡¯ç¤ºä½ç½®ï¼å¨ä»é¢ä¸­åºç¾çä½ç½®ï¼åç¨æåç¨æä½ãåç¨çæä½å¨å·è¡ææä»¥å®å¨æ¹å¼ï¼fail-closedï¼è¢«é»æã',
-        aboutFooter: 'Happier Coder æ¯ä¸å Codex å Claude Code è¡åç¨æ¶ç«¯ãé è¨­æ¡ç¨ç«¯å°ç«¯å å¯ï¼ä¸¦å¯å¨å¶ä»è£ç½®ä¸éåæ¨çå¸³æ¶ãè Anthropic ç¡éè¯ã',
-        whatsNew: 'æ´æ°æ¥èª',
-        whatsNewSubtitle: 'æ¥çææ°æ´æ°åæ¹é²',
-        reportIssue: 'åå ±åé¡',
-        privacyPolicy: 'é±ç§æ¬æ¿ç­',
-        termsOfService: 'æåæ¢æ¬¾',
-        rateUs: 'çº Happier è©å',
-        rateUsSubtitle: 'å¦æä½ åæ­¡éå appï¼æ­¡è¿çµ¦æåä¸åç°¡ç­è©å',
-        eula: 'çµç«¯ä½¿ç¨èææ¬åè­°',
-        supportUs: 'æ¯æ´æå',
-        supportUsSubtitlePro: 'æè¬æ¨çæ¯æ´ï¼',
-        supportUsSubtitle: 'æ¯æ´å°æ¡éç¼',
-        scanQrCodeToAuthenticate: 'ææ QR ç¢¼ä»¥é£æ¥çµç«¯æ©',
-        githubConnected: ({ login }: { login: string }) => `å·²é£çµçº @${login}`,
-        connectGithubAccount: 'é£çµæ¨ç GitHub å¸³æ¶',
-        claudeAuthSuccess: 'æåé£çµå° Claude',
-        exchangingTokens: 'æ­£å¨äº¤ææ¬æ...',
-        usage: 'ä½¿ç¨ææ³',
-        usageSubtitle: 'æ¥ç API ä½¿ç¨ææ³åè²»ç¨',
-        profiles: 'è¨­å®æª',
-        profilesSubtitle: 'ç®¡çå·¥ä½éæ®µçç°å¢è®æ¸è¨­å®æª',
-        actionsSubtitle: 'é¸ææ¯åæä½å¨ appãèªé³èæ´åä¸­çé¡¯ç¤ºä½ç½®ã',
+        systemTaskStepPrepare: '準備任務',
+        systemTaskStepInstallRuntime: '安裝執行環境',
+        systemTaskStepFinish: '完成設定',
+        systemTaskCurrentStepLabel: '目前步驟',
+        systemTaskLatestUpdateLabel: '最新進度',
+        systemTaskBridgeUnavailable: '此版本目前尚未提供系統任務。',
+        systemTaskStartFailed: '無法啟動系統任務。',
+        appearance: '外觀',
+        appearanceSubtitle: '自訂應用程式外觀',
+        voiceAssistant: '語音助理',
+        voiceAssistantSubtitle: '設定語音互動偏好',
+        memorySearch: '本地記憶搜尋',
+        memorySearchSubtitle: '在裝置本地搜尋過往對話',
+        channelBridges: '頻道橋接',
+        channelBridgesSubtitle: '將外部聊天（Telegram）橋接到工作階段',
+        featuresTitle: '功能',
+        featuresSubtitle: '啟用或停用應用程式功能',
+        pets: '寵物',
+        petsSubtitle: '選擇 Blink 和此裝置上的寵物夥伴',
+        developer: '開發者',
+        developerTools: '開發者工具',
+        about: '關於',
+        actionsSettingsAboutSubtitle: '可全域、依介面（UI/語音/MCP）以及依顯示位置（在介面中出現的位置）啟用或停用操作。停用的操作在執行時會以安全方式（fail-closed）被阻擋。',
+        aboutFooter: 'Happier Coder 是一個 Codex 和 Claude Code 行動用戶端。預設採用端對端加密，並可在其他裝置上還原您的帳戶。與 Anthropic 無關聯。',
+        whatsNew: '更新日誌',
+        whatsNewSubtitle: '查看最新更新和改進',
+        reportIssue: '回報問題',
+        privacyPolicy: '隱私權政策',
+        termsOfService: '服務條款',
+        rateUs: '為 Happier 評分',
+        rateUsSubtitle: '如果你喜歡這個 app，歡迎給我們一個簡短評分',
+        eula: '終端使用者授權協議',
+        supportUs: '支援我們',
+        supportUsSubtitlePro: '感謝您的支援！',
+        supportUsSubtitle: '支援專案開發',
+        scanQrCodeToAuthenticate: '掃描 QR 碼以連接終端機',
+        githubConnected: ({ login }: { login: string }) => `已連結為 @${login}`,
+        connectGithubAccount: '連結您的 GitHub 帳戶',
+        claudeAuthSuccess: '成功連結到 Claude',
+        exchangingTokens: '正在交換權杖...',
+        usage: '使用情況',
+        usageSubtitle: '查看 API 使用情況和費用',
+        profiles: '設定檔',
+        profilesSubtitle: '管理工作階段的環境變數設定檔',
+        actionsSubtitle: '選擇每個操作在 app、語音與整合中的顯示位置。',
         servers: 'Relay',
-	        serversSubtitle: 'å·²å²å­ç Relayãç¾¤çµèé è¨­å¼',
-		        systemStatus: 'ç³»çµ±çæ',
-        systemStatusSubtitle: 'Relayãå¸³æ¶ãæ©å¨ãå®è­·ç¨å¼',
-		        mcpServers: 'MCP ä¼ºæå¨',
-		        mcpServersSubtitle: 'ç®¡ç MCP ä¼ºæå¨èç¶å®',
-		        mcpServersComingSoon: 'MCP ä¼ºæå¨è¨­å®å³å°æ¨åºã',
-		        mcpServersStrictMode: 'å´æ ¼æ¨¡å¼',
-		        mcpServersStrictModeSubtitle: 'ç¶ MCP ä¼ºæå¨è¨­å®ç¡æææ¡åå°éå¼å¤±æã',
-		        mcpServersCatalogTitle: 'ç®é',
-		        mcpServersUnnamed: 'æªå½åä¼ºæå¨',
-		        mcpServersEmptyTitle: 'å°ç¡ MCP ä¼ºæå¨',
-		        mcpServersEmptySubtitle: 'æ°å¢ MCP ä¼ºæå¨å³å¯å¨å·¥ä½éæ®µä¸­ä½¿ç¨ã',
-		        mcpServersAddServer: 'æ°å¢ä¼ºæå¨',
-		        mcpServersAddServerSubtitle: 'å»ºç«æ°ç MCP ä¼ºæå¨é ç®',
-		        mcpServersEditorTitle: 'MCP ä¼ºæå¨',
-		        mcpServersPickSecretTitle: 'é¸æç§å¯',
-		        mcpServersPickSecretNoneSubtitle: 'å°æªé¸æç§å¯',
-		        mcpServersEditorBasics: 'åºæ¬è¨­å®',
-		        mcpServersEditorStdio: 'æ¨æºè¼¸å¥ï¼è¼¸åº',
-		        mcpServersEditorRemote: 'é ç«¯',
-		        mcpServersEditorBindings: 'ç¶å®',
-		        mcpServersFieldName: 'åç¨±',
-		        mcpServersFieldTitle: 'æ¨é¡',
-		        mcpServersFieldTitlePlaceholder: 'é¸å¡«é¡¯ç¤ºæ¨é¡',
-		        mcpServersFieldTransport: 'å³è¼¸æ¹å¼',
-		        mcpServersFieldCommand: 'æä»¤',
-		        mcpServersFieldArgs: 'åæ¸',
-		        mcpServersFieldUrl: 'ç¶²å',
-		        mcpServersBindingTitle: 'ç¶å®',
-		        mcpServersBindingEnabled: 'å·²åç¨',
-		        mcpServersBindingEnabledSubtitle: 'åææ­¤ç¶å®çéåæéé',
-		        mcpServersBindingTarget: 'ç®æ¨',
-		        mcpServersBindingTargetSubtitle: 'æ­¤ä¼ºæå¨å¯ç¨çä½ç½®',
-		        mcpServersBindingMachine: 'æ©å¨',
-		        mcpServersBindingMachineSubtitle: 'é¸æä¸å°æ©å¨',
-		        mcpServersBindingDeleteSubtitle: 'ç§»é¤æ­¤ç¶å®',
-		        mcpServersBindingTargetAllMachines: 'æææ©å¨',
-		        mcpServersBindingTargetMachine: ({ machine }: { machine: string }) => `æ©å¨ï¼${machine}`,
+	        serversSubtitle: '已儲存的 Relay、群組與預設值',
+		        systemStatus: '系統狀態',
+        systemStatusSubtitle: 'Relay、帳戶、機器、守護程式',
+		        mcpServers: 'MCP 伺服器',
+		        mcpServersSubtitle: '管理 MCP 伺服器與綁定',
+		        mcpServersComingSoon: 'MCP 伺服器設定即將推出。',
+		        mcpServersStrictMode: '嚴格模式',
+		        mcpServersStrictModeSubtitle: '當 MCP 伺服器設定無效時採取封閉式失敗。',
+		        mcpServersCatalogTitle: '目錄',
+		        mcpServersUnnamed: '未命名伺服器',
+		        mcpServersEmptyTitle: '尚無 MCP 伺服器',
+		        mcpServersEmptySubtitle: '新增 MCP 伺服器即可在工作階段中使用。',
+		        mcpServersAddServer: '新增伺服器',
+		        mcpServersAddServerSubtitle: '建立新的 MCP 伺服器項目',
+		        mcpServersEditorTitle: 'MCP 伺服器',
+		        mcpServersPickSecretTitle: '選擇秘密',
+		        mcpServersPickSecretNoneSubtitle: '尚未選擇秘密',
+		        mcpServersEditorBasics: '基本設定',
+		        mcpServersEditorStdio: '標準輸入／輸出',
+		        mcpServersEditorRemote: '遠端',
+		        mcpServersEditorBindings: '綁定',
+		        mcpServersFieldName: '名稱',
+		        mcpServersFieldTitle: '標題',
+		        mcpServersFieldTitlePlaceholder: '選填顯示標題',
+		        mcpServersFieldTransport: '傳輸方式',
+		        mcpServersFieldCommand: '指令',
+		        mcpServersFieldArgs: '參數',
+		        mcpServersFieldUrl: '網址',
+		        mcpServersBindingTitle: '綁定',
+		        mcpServersBindingEnabled: '已啟用',
+		        mcpServersBindingEnabledSubtitle: '切換此綁定的開啟或關閉',
+		        mcpServersBindingTarget: '目標',
+		        mcpServersBindingTargetSubtitle: '此伺服器可用的位置',
+		        mcpServersBindingMachine: '機器',
+		        mcpServersBindingMachineSubtitle: '選擇一台機器',
+		        mcpServersBindingDeleteSubtitle: '移除此綁定',
+		        mcpServersBindingTargetAllMachines: '所有機器',
+		        mcpServersBindingTargetMachine: ({ machine }: { machine: string }) => `機器：${machine}`,
 		        mcpServersBindingTargetWorkspace: ({ machine, path }: { machine: string; path: string }) =>
-		            `å·¥ä½åï¼${machine} â¢ ${path}`,
-		        mcpServersBindingTargetAllMachinesSubtitle: 'å¨æ¯å°æ©å¨ä¸åç¨',
-		        mcpServersBindingTargetMachineTitle: 'æ©å¨',
-		        mcpServersBindingTargetMachineSubtitle: 'åªå¨å®ä¸æ©å¨ä¸åç¨',
-		        mcpServersBindingTargetWorkspaceTitle: 'å·¥ä½å',
-		        mcpServersBindingTargetWorkspaceSubtitle: 'åªçºç¹å®å·¥ä½åè·¯å¾åç¨',
-		        mcpServersValidationFailed: 'MCP ä¼ºæå¨è¨­å®ç¡æã',
-		        mcpServersServerNotFound: 'æ¾ä¸å°ä¼ºæå¨ã',
-		        mcpServersBindingsEmptyTitle: 'å°ç¡ç¶å®',
-		        mcpServersBindingsEmptySubtitle: 'æ°å¢ç¶å®å³å¯ä½¿ç¨æ­¤ä¼ºæå¨ã',
-		        mcpServersAddBinding: 'æ°å¢ç¶å®',
-		        mcpServersAddBindingSubtitle: 'çºæ©å¨æå·¥ä½ååç¨æ­¤ä¼ºæå¨',
-		        mcpServersSaveDisabledSubtitle: 'æ²æå¯å²å­çè®æ´ã',
-		        mcpServersDeleteTitle: 'è¦åªé¤ MCP ä¼ºæå¨åï¼',
-		        mcpServersDeleteConfirm: ({ name }: { name: string }) => `è¦åªé¤ã${name}ãåï¼`,
-		        mcpServersDeleteSubtitle: 'å¾ä½ çç®éç§»é¤æ­¤ä¼ºæå¨',
-		        mcpServersNoMachineSelected: 'å°æªé¸ææ©å¨',
-		        mcpServersDetectedTitle: 'å¾æä¾èè¨­å®åµæ¸¬å°',
-		        mcpServersDetectedMachineTitle: 'æ©å¨',
-		        mcpServersDetectedRefreshTitle: 'éæ°æ´çåµæ¸¬å°çä¼ºæå¨',
-		        mcpServersDetectedRefreshSubtitle: 'æææ­¤æ©å¨ä¸çæä¾èè¨­å®æª',
-		        mcpServersDetectedWarningsTitle: 'åµæ¸¬è­¦å',
-		        mcpServersDetectedEmptyTitle: 'æªåµæ¸¬å° MCP ä¼ºæå¨',
-		        mcpServersDetectedEmptySubtitle: 'é»ä¸ä¸éæ°æ´çä»¥ææ Claudeï¼Codexï¼OpenCode è¨­å®ã',
-		        mcpServersImportTitle: 'è¦å¯å¥ MCP ä¼ºæå¨åï¼',
-		        mcpServersImportConfirm: ({ provider, name }: { provider: string; name: string }) => `è¦å¾ ${provider} å¯å¥ã${name}ãåï¼`,
-		        mcpServersImportAction: 'å¯å¥',
-		        mcpServersBindingSummaryAllMachines: 'æææ©å¨',
-		        mcpServersBindingSummaryMachines: ({ count }: { count: number }) => `${count} å°æ©å¨`,
-		        mcpServersBindingSummaryWorkspaces: ({ count }: { count: number }) => `${count} åå·¥ä½å`,
-		        mcpServersBindingSummaryNone: 'æªç¶å®',
-		        mcpServersPickWorkspaceTitle: 'é¸æå·¥ä½åæ ¹ç®é',
-		        mcpServersBindingWorkspaceRootTitle: 'å·¥ä½åæ ¹ç®é',
-		        mcpServersBindingOverridesTitle: 'è¦å¯«',
-		        mcpServersBindingOverridesNone: 'æ²æè¦å¯«',
-		        mcpServersBindingOverridesCount: ({ count }: { count: number }) => `${count} åè¦å¯«`,
-		        mcpServersEditorEnv: 'ç°å¢è®æ¸',
-		        mcpServersEnvAdd: 'æ°å¢ç°å¢è®æ¸',
-		        mcpServersEnvAddSubtitle: 'çºæ­¤ä¼ºæå¨è¨­å®ç°å¢è®æ¸',
-		        mcpServersEnvEmptyTitle: 'æ²æç°å¢è®æ¸',
-		        mcpServersEnvEmptySubtitle: 'æ°å¢ç°å¢è®æ¸æä½¿ç¨å·²å²å­çç§å¯ã',
-		        mcpServersEditorHeaders: 'æ¨é ­',
-		        mcpServersHeadersAdd: 'æ°å¢æ¨é ­',
-		        mcpServersHeadersAddSubtitle: 'çºæ­¤ä¼ºæå¨è¨­å® HTTP/SSE æ¨é ­',
-		        mcpServersHeadersEmptyTitle: 'æ²ææ¨é ­',
-		        mcpServersHeadersEmptySubtitle: 'å¦æä½ çä¼ºæå¨éè¦é©è­ï¼è«æ°å¢æ¨é ­ã',
-		        mcpServersEnvEditorTitle: 'ç·¨è¼¯ç°å¢è®æ¸',
-		        mcpServersHeadersEditorTitle: 'ç·¨è¼¯æ¨é ­',
-		        mcpServersEnvKeyLabel: 'ç°å¢è®æ¸åç¨±',
+		            `工作區：${machine} • ${path}`,
+		        mcpServersBindingTargetAllMachinesSubtitle: '在每台機器上啟用',
+		        mcpServersBindingTargetMachineTitle: '機器',
+		        mcpServersBindingTargetMachineSubtitle: '只在單一機器上啟用',
+		        mcpServersBindingTargetWorkspaceTitle: '工作區',
+		        mcpServersBindingTargetWorkspaceSubtitle: '只為特定工作區路徑啟用',
+		        mcpServersValidationFailed: 'MCP 伺服器設定無效。',
+		        mcpServersServerNotFound: '找不到伺服器。',
+		        mcpServersBindingsEmptyTitle: '尚無綁定',
+		        mcpServersBindingsEmptySubtitle: '新增綁定即可使用此伺服器。',
+		        mcpServersAddBinding: '新增綁定',
+		        mcpServersAddBindingSubtitle: '為機器或工作區啟用此伺服器',
+		        mcpServersSaveDisabledSubtitle: '沒有可儲存的變更。',
+		        mcpServersDeleteTitle: '要刪除 MCP 伺服器嗎？',
+		        mcpServersDeleteConfirm: ({ name }: { name: string }) => `要刪除「${name}」嗎？`,
+		        mcpServersDeleteSubtitle: '從你的目錄移除此伺服器',
+		        mcpServersNoMachineSelected: '尚未選擇機器',
+		        mcpServersDetectedTitle: '從提供者設定偵測到',
+		        mcpServersDetectedMachineTitle: '機器',
+		        mcpServersDetectedRefreshTitle: '重新整理偵測到的伺服器',
+		        mcpServersDetectedRefreshSubtitle: '掃描此機器上的提供者設定檔',
+		        mcpServersDetectedWarningsTitle: '偵測警告',
+		        mcpServersDetectedEmptyTitle: '未偵測到 MCP 伺服器',
+		        mcpServersDetectedEmptySubtitle: '點一下重新整理以掃描 Claude／Codex／OpenCode 設定。',
+		        mcpServersImportTitle: '要匯入 MCP 伺服器嗎？',
+		        mcpServersImportConfirm: ({ provider, name }: { provider: string; name: string }) => `要從 ${provider} 匯入「${name}」嗎？`,
+		        mcpServersImportAction: '匯入',
+		        mcpServersBindingSummaryAllMachines: '所有機器',
+		        mcpServersBindingSummaryMachines: ({ count }: { count: number }) => `${count} 台機器`,
+		        mcpServersBindingSummaryWorkspaces: ({ count }: { count: number }) => `${count} 個工作區`,
+		        mcpServersBindingSummaryNone: '未綁定',
+		        mcpServersPickWorkspaceTitle: '選擇工作區根目錄',
+		        mcpServersBindingWorkspaceRootTitle: '工作區根目錄',
+		        mcpServersBindingOverridesTitle: '覆寫',
+		        mcpServersBindingOverridesNone: '沒有覆寫',
+		        mcpServersBindingOverridesCount: ({ count }: { count: number }) => `${count} 個覆寫`,
+		        mcpServersEditorEnv: '環境變數',
+		        mcpServersEnvAdd: '新增環境變數',
+		        mcpServersEnvAddSubtitle: '為此伺服器設定環境變數',
+		        mcpServersEnvEmptyTitle: '沒有環境變數',
+		        mcpServersEnvEmptySubtitle: '新增環境變數或使用已儲存的秘密。',
+		        mcpServersEditorHeaders: '標頭',
+		        mcpServersHeadersAdd: '新增標頭',
+		        mcpServersHeadersAddSubtitle: '為此伺服器設定 HTTP/SSE 標頭',
+		        mcpServersHeadersEmptyTitle: '沒有標頭',
+		        mcpServersHeadersEmptySubtitle: '如果你的伺服器需要驗證，請新增標頭。',
+		        mcpServersEnvEditorTitle: '編輯環境變數',
+		        mcpServersHeadersEditorTitle: '編輯標頭',
+		        mcpServersEnvKeyLabel: '環境變數名稱',
 		        mcpServersEnvKeyPlaceholder: 'API_KEY',
-		        mcpServersHeaderKeyLabel: 'æ¨é ­åç¨±',
+		        mcpServersHeaderKeyLabel: '標頭名稱',
 		        mcpServersHeaderKeyPlaceholder: 'Authorization',
-		        mcpServersValueSourceTitle: 'å¼ä¾æº',
+		        mcpServersValueSourceTitle: '值來源',
 		        mcpServersArgsPlaceholder: '--flag\nvalue',
-		        mcpServersValueSourceLiteral: 'ç´æ¥å¼',
-		        mcpServersValueSourceLiteralSubtitle: 'å²å­ä¸åå¼ï¼æ¯æ´ ${VAR} ç¯æ¬ï¼',
-		        mcpServersValueSourceSavedSecret: 'å·²å²å­çç§å¯',
-		        mcpServersValueSourceSavedSecretNamed: ({ name }: { name: string }) => `å·²å²å­çç§å¯ï¼${name}`,
-		        mcpServersValueSourceSavedSecretSubtitle: 'åç§ä¸åå·²å²å­çç§å¯',
-		        mcpServersValueLiteralLabel: 'å¼',
-		        mcpServersValueLiteralPlaceholder: 'å¼æ ${ENV_VAR}',
-		        mcpServersValueSecretLabel: 'å·²å²å­çç§å¯',
-		        mcpServersValueSecretSelect: 'é¸æç§å¯',
-		        mcpServersValueSecretSelectSubtitle: 'é¸æä¸åå·²å²å­çç§å¯',
-		        mcpServersKeyInvalid: 'éµå¼ç¡æã',
-		        mcpServersKeyAlreadyExists: 'éµå¼å·²å­å¨ã',
-		        mcpServersOverridesStdioTitle: 'Stdio è¦å¯«',
-		        mcpServersOverridesCommandTitle: 'è¦å¯«æä»¤',
-		        mcpServersOverridesCommandSubtitle: 'çºæ­¤ç¶å®ä½¿ç¨ä¸åçæä»¤',
-		        mcpServersOverridesArgsTitle: 'è¦å¯«åæ¸',
-		        mcpServersOverridesArgsSubtitle: 'çºæ­¤ç¶å®ä½¿ç¨ä¸åçåæ¸ï¼çç©º = ç©ºåæ¸ï¼',
-		        mcpServersOverridesRemoteTitle: 'é ç«¯è¦å¯«',
-		        mcpServersOverridesUrlTitle: 'è¦å¯« URL',
-		        mcpServersOverridesUrlSubtitle: 'çºæ­¤ç¶å®ä½¿ç¨ä¸åç URL',
-		        mcpServersOverridesEnvPatchTitle: 'ç°å¢è®æ¸ä¿®è£',
-		        mcpServersOverridesEnvPatchEmptyTitle: 'æ²æç°å¢è®æ¸è¦å¯«',
-		        mcpServersOverridesEnvPatchEmptySubtitle: 'æ°å¢ç°å¢è®æ¸çè¦å¯«æåªé¤ã',
-		        mcpServersOverridesHeadersPatchTitle: 'æ¨é ­ä¿®è£',
-		        mcpServersOverridesHeadersPatchEmptyTitle: 'æ²ææ¨é ­è¦å¯«',
-		        mcpServersOverridesHeadersPatchEmptySubtitle: 'æ°å¢æ¨é ­çè¦å¯«æåªé¤ã',
-		        mcpServersOverridesDeleteValue: 'çºæ­¤ç¶å®åªé¤æ­¤éµå¼',
-		        mcpServersOverridesEnvPatchAddTitle: 'æ°å¢ç°å¢è®æ¸è¦å¯«',
-		        mcpServersOverridesEnvPatchAddSubtitle: 'çºæ­¤ç¶å®è¨­å®æè¦å¯«ä¸åç°å¢è®æ¸',
-		        mcpServersOverridesEnvPatchDeleteTitle: 'åªé¤ç°å¢è®æ¸éµ',
-		        mcpServersOverridesEnvPatchDeleteSubtitle: 'çºæ­¤ç¶å®ç§»é¤ä¸åç°å¢è®æ¸',
-		        mcpServersOverridesHeadersPatchAddTitle: 'æ°å¢æ¨é ­è¦å¯«',
-		        mcpServersOverridesHeadersPatchAddSubtitle: 'çºæ­¤ç¶å®è¨­å®æè¦å¯«ä¸åæ¨é ­',
-		        mcpServersOverridesHeadersPatchDeleteTitle: 'åªé¤æ¨é ­éµ',
-		        mcpServersOverridesHeadersPatchDeleteSubtitle: 'çºæ­¤ç¶å®ç§»é¤ä¸åæ¨é ­',
-		        mcpServersOverridesDeleteEnvTitle: 'åªé¤ç°å¢è®æ¸éµ',
-		        mcpServersOverridesDeleteEnvPrompt: 'è¼¸å¥è¦çºæ­¤ç¶å®åªé¤çç°å¢è®æ¸åç¨±ã',
-		        mcpServersOverridesDeleteHeaderTitle: 'åªé¤æ¨é ­éµ',
-		        mcpServersOverridesDeleteHeaderPrompt: 'è¼¸å¥è¦çºæ­¤ç¶å®åªé¤çæ¨é ­åç¨±ã',
-		        mcpServersOverridesCommandRequired: 'å·²åç¨æä»¤è¦å¯«ï¼ä½å§å®¹çºç©ºã',
-		        mcpServersOverridesUrlRequired: 'å·²åç¨ URL è¦å¯«ï¼ä½å§å®¹çºç©ºã',
-		        mcpServersTestTitle: 'æ¸¬è©¦',
-		        mcpServersTestFooter: 'å¨é¸åçæ©å¨ä¸å·è¡ãçµæä¸­ä¸æé¡¯ç¤ºä»»ä½ç§å¯ã',
-		        mcpServersTestMachineTitle: 'å¨æ©å¨ä¸æ¸¬è©¦',
-		        mcpServersTestBindingTitle: 'ä½¿ç¨ç¶å®',
-		        mcpServersTestNoBinding: 'ä¸ä½¿ç¨ç¶å®',
-		        mcpServersTestNoBindingSubtitle: 'æ¸¬è©¦æä¸å¥ç¨ç¶å®è¦å¯«',
-		        mcpServersTestDirectoryTitle: 'å·¥ä½ç®é',
-		        mcpServersTestDirectorySubtitle: 'é»ä¸ä¸ä»¥è¨­å®ç®é',
-		        mcpServersTestDirectoryPrompt: 'è¼¸å¥è¦ç¨æ¼æ¸¬è©¦çå·¥ä½ç®éã',
-		        mcpServersTestRunTitle: 'æ¸¬è©¦ä¼ºæå¨',
-		        mcpServersTestRunSubtitle: 'é£ç·ä¸¦ååºå·¥å·',
-		        mcpServersTestResultOkTitle: 'æ¸¬è©¦æå',
-		        mcpServersTestResultOkSubtitle: ({ toolCount, durationMs }: { toolCount: number; durationMs: number }) => `${toolCount} åå·¥å· Â· ${durationMs}ms`,
-		        mcpServersTestResultErrorTitle: 'æ¸¬è©¦å¤±æ',
+		        mcpServersValueSourceLiteral: '直接值',
+		        mcpServersValueSourceLiteralSubtitle: '儲存一個值（支援 ${VAR} 範本）',
+		        mcpServersValueSourceSavedSecret: '已儲存的秘密',
+		        mcpServersValueSourceSavedSecretNamed: ({ name }: { name: string }) => `已儲存的秘密：${name}`,
+		        mcpServersValueSourceSavedSecretSubtitle: '參照一個已儲存的秘密',
+		        mcpServersValueLiteralLabel: '值',
+		        mcpServersValueLiteralPlaceholder: '值或 ${ENV_VAR}',
+		        mcpServersValueSecretLabel: '已儲存的秘密',
+		        mcpServersValueSecretSelect: '選擇秘密',
+		        mcpServersValueSecretSelectSubtitle: '選擇一個已儲存的秘密',
+		        mcpServersKeyInvalid: '鍵值無效。',
+		        mcpServersKeyAlreadyExists: '鍵值已存在。',
+		        mcpServersOverridesStdioTitle: 'Stdio 覆寫',
+		        mcpServersOverridesCommandTitle: '覆寫指令',
+		        mcpServersOverridesCommandSubtitle: '為此綁定使用不同的指令',
+		        mcpServersOverridesArgsTitle: '覆寫參數',
+		        mcpServersOverridesArgsSubtitle: '為此綁定使用不同的參數（留空 = 空參數）',
+		        mcpServersOverridesRemoteTitle: '遠端覆寫',
+		        mcpServersOverridesUrlTitle: '覆寫 URL',
+		        mcpServersOverridesUrlSubtitle: '為此綁定使用不同的 URL',
+		        mcpServersOverridesEnvPatchTitle: '環境變數修補',
+		        mcpServersOverridesEnvPatchEmptyTitle: '沒有環境變數覆寫',
+		        mcpServersOverridesEnvPatchEmptySubtitle: '新增環境變數的覆寫或刪除。',
+		        mcpServersOverridesHeadersPatchTitle: '標頭修補',
+		        mcpServersOverridesHeadersPatchEmptyTitle: '沒有標頭覆寫',
+		        mcpServersOverridesHeadersPatchEmptySubtitle: '新增標頭的覆寫或刪除。',
+		        mcpServersOverridesDeleteValue: '為此綁定刪除此鍵值',
+		        mcpServersOverridesEnvPatchAddTitle: '新增環境變數覆寫',
+		        mcpServersOverridesEnvPatchAddSubtitle: '為此綁定設定或覆寫一個環境變數',
+		        mcpServersOverridesEnvPatchDeleteTitle: '刪除環境變數鍵',
+		        mcpServersOverridesEnvPatchDeleteSubtitle: '為此綁定移除一個環境變數',
+		        mcpServersOverridesHeadersPatchAddTitle: '新增標頭覆寫',
+		        mcpServersOverridesHeadersPatchAddSubtitle: '為此綁定設定或覆寫一個標頭',
+		        mcpServersOverridesHeadersPatchDeleteTitle: '刪除標頭鍵',
+		        mcpServersOverridesHeadersPatchDeleteSubtitle: '為此綁定移除一個標頭',
+		        mcpServersOverridesDeleteEnvTitle: '刪除環境變數鍵',
+		        mcpServersOverridesDeleteEnvPrompt: '輸入要為此綁定刪除的環境變數名稱。',
+		        mcpServersOverridesDeleteHeaderTitle: '刪除標頭鍵',
+		        mcpServersOverridesDeleteHeaderPrompt: '輸入要為此綁定刪除的標頭名稱。',
+		        mcpServersOverridesCommandRequired: '已啟用指令覆寫，但內容為空。',
+		        mcpServersOverridesUrlRequired: '已啟用 URL 覆寫，但內容為空。',
+		        mcpServersTestTitle: '測試',
+		        mcpServersTestFooter: '在選取的機器上執行。結果中不會顯示任何秘密。',
+		        mcpServersTestMachineTitle: '在機器上測試',
+		        mcpServersTestBindingTitle: '使用綁定',
+		        mcpServersTestNoBinding: '不使用綁定',
+		        mcpServersTestNoBindingSubtitle: '測試時不套用綁定覆寫',
+		        mcpServersTestDirectoryTitle: '工作目錄',
+		        mcpServersTestDirectorySubtitle: '點一下以設定目錄',
+		        mcpServersTestDirectoryPrompt: '輸入要用於測試的工作目錄。',
+		        mcpServersTestRunTitle: '測試伺服器',
+		        mcpServersTestRunSubtitle: '連線並列出工具',
+		        mcpServersTestResultOkTitle: '測試成功',
+		        mcpServersTestResultOkSubtitle: ({ toolCount, durationMs }: { toolCount: number; durationMs: number }) => `${toolCount} 個工具 · ${durationMs}ms`,
+		        mcpServersTestResultErrorTitle: '測試失敗',
         ...mcpServersUxTranslationExtension,
         ...acpCatalogTranslationExtension.settings,
-		        mcpServersConfiguredEmptySubtitle: 'å»ºç«ä¼ºæå¨ãå¯å¥ä¸»æ© JSONï¼æå®è£å»ºè­°çé è¨­ã',
-		        mcpServersHeroSubtitleEmpty: 'å»ºç«ä¼ºæå¨ä¸æ¬¡ï¼é è¦½å®åé©ç¨çä½ç½®ï¼ä¸¦å¯å¥å¶ä»å·¥å·å·²å¨ä½¿ç¨çè¨­å®ã',
-		        mcpServersSegmentConfigured: 'å·²è¨­å®',
-		        mcpServersSegmentConfiguredSubtitle: 'ä½ ç Happier ç®é',
-		        mcpServersSegmentDetected: 'å·²åµæ¸¬',
-		        mcpServersSegmentDetectedSubtitle: 'å¨æä¾èè¨­å®æªä¸­æ¾å°',
-		        mcpServersSegmentPreview: 'é è¦½',
-		        mcpServersSegmentPreviewSubtitle: 'æ­¤å·¥ä½éæ®µæåå¾çå§å®¹',
-		        mcpServersAdvancedTitle: 'é²é',
-		        mcpServersAdvancedSubtitle: 'å´æ ¼æ¨¡å¼èé©è­è¡çº',
-		        mcpServersDetectedDirectoryTitle: 'å°æ¡ç®é',
-		        mcpServersDetectedDirectorySubtitle: 'å°æ¡å±¤ç´è¨­å®æªçé¸å¡«å·¥ä½åè·¯å¾',
-		        mcpServersPreviewAgentTitle: 'å¾ç«¯',
-		        mcpServersPreviewMachineTitle: 'æ©å¨',
-		        mcpServersPreviewDeliveryTitle: 'å·¥å·å³éæ¹å¼',
-		        mcpServersPreviewDirectoryTitle: 'å·¥ä½åç®é',
-		        mcpServersPreviewDirectorySubtitle: 'é¸æä½ æç®ååå·¥ä½éæ®µçè³æå¤¾',
-		        mcpServersPreviewRefreshTitle: 'éæ°æ´çé è¦½',
-		        mcpServersPreviewRefreshSubtitle: 'éå°æ­¤æå¢è§£æ Happier èæä¾èåçç MCP ä¼ºæå¨',
-		        mcpServersPreviewEmptyTitle: 'å°ç¡é è¦½',
-		        mcpServersPreviewEmptySubtitle: 'é¸æå¾ç«¯ãæ©å¨èç®éå¾ï¼åéæ°æ´çä»¥æª¢è¦çæä¸­ç MCP éåã',
-		        mcpServersPreviewDirectoryRequired: 'è«é¸æç®éä»¥é è¦½æ­¤å·¥ä½éæ®µã',
-		        mcpServersBuiltInDescription: 'å¨ Happier å·¥ä½éæ®µä¸­å§çµå¯ç¨ã',
-		        mcpServersSourceBuiltIn: 'å§å»º',
-		        mcpServersSourceDetected: 'å·²åµæ¸¬',
-		        mcpServersQuickInstallTitle: 'å¿«éå®è£',
-		        mcpServersQuickInstallSubtitle: 'ä¸æ­¥å®è£å¸¸ç¨çéç¼è MCP ä¼ºæå¨ã',
-		        mcpServersQuickInstallAction: 'å®è£',
-		        mcpServersQuickInstallEmptyTitle: 'é¸æä¸åé è¨­',
-		        mcpServersQuickInstallEmptySubtitle: 'é¸æå¶ä¸­ä¸åå»ºè­°ç MCP ä¼ºæå¨ä»¥ç¹¼çºã',
-		        mcpServersEditAction: 'ç·¨è¼¯',
-		        mcpServersDeleteAction: 'ç§»é¤',
-		        mcpServersAddServerFlowSubtitle: 'æåè¨­å®ä¼ºæå¨ãå¯å¥ä¸»æ© JSONï¼æå¾ç²¾é¸é è¨­éå§ã',
-		        mcpServersAddFlowConfigureTitle: 'è¨­å®',
-		        mcpServersAddFlowConfigureSubtitle: 'æåè¨­å®',
-		        mcpServersAddFlowImportJsonTitle: 'å¯å¥ JSON',
-		        mcpServersAddFlowImportJsonSubtitle: 'è²¼ä¸ä¸»æ©è¨­å®',
-		        mcpServersAddFlowQuickInstallTitle: 'å¿«éå®è£',
-		        mcpServersAddFlowQuickInstallSubtitle: 'ç²¾é¸é è¨­',
-		        mcpServersFieldCommandLine: 'æä»¤å',
-		        mcpServersTransportLocalTitle: 'æ¬æ©æä»¤',
-		        mcpServersTransportLocalSubtitle: 'å¨é¸åçæ©å¨ä¸å·è¡',
-		        mcpServersTransportHttpTitle: 'é ç«¯ HTTP',
-		        mcpServersTransportHttpSubtitle: 'å¾ HTTP ç«¯é»æ©æ¥',
-		        mcpServersTransportSseTitle: 'é ç«¯ SSE',
-		        mcpServersTransportSseSubtitle: 'å¾ä¼ºæå¨å³éäºä»¶æ©æ¥',
-		        mcpServersAdvancedCommandEditorTitle: 'é²éæä»¤ç·¨è¼¯å¨',
-		        mcpServersAdvancedCommandEditorSubtitle: 'æåæåæä»¤èåæ¸',
-		        mcpServersCancelSubtitle: 'é¢éèä¸å²å­æ­¤èç¨¿',
-		        mcpServersImportJsonTitle: 'è²¼ä¸ MCP ä¸»æ© JSON',
-		        mcpServersImportJsonSubtitle: 'æåæ¯æ´ README èæ¡é¢ä¸»æ©å¸¸è¦çæ ¼å¼ã',
-		        mcpServersImportJsonErrorTitle: 'å¯å¥é¯èª¤',
-		        mcpServersImportJsonWarningsTitle: 'å¯å¥è­¦å',
-		        mcpServersImportJsonEmptyTitle: 'å°æªè§£æåºä»»ä½ä¼ºæå¨',
-		        mcpServersImportJsonEmptySubtitle: 'è²¼ä¸ä¸»æ© MCP JSONï¼ä»¥å¨å¯å¥åé è¦½ä¼ºæå¨ã',
-		        mcpServersImportJsonAction: 'å¯å¥ä¼ºæå¨',
-		        mcpServersImportMappingSavedSecret: 'ä½¿ç¨å·²å²å­çç§å¯',
-		        mcpServersImportMappingMachineEnv: 'ä½¿ç¨æ©å¨ç°å¢è®æ¸',
-		        mcpServersImportSecretNamePlaceholder: 'å·²å²å­çç§å¯åç¨±',
-		        mcpServersImportSecretValuePlaceholder: 'å·²å²å­çç§å¯å¼',
-		        mcpServersAuthSavedSecret: 'å·²å²å­çç§å¯',
-		        mcpServersAuthMachineEnv: 'æ©å¨ç°å¢è®æ¸',
-		        mcpServersAuthPlainText: 'ç´æå­',
-		        mcpServersAuthUnknown: 'æªç¥çé©è­æ¹å¼',
-		        mcpServersAuthNone: 'ç¡é©è­',
-		        mcpServersScopeAllMachines: 'æææ©å¨',
-		        mcpServersScopeMachine: 'æ©å¨',
-		        mcpServersScopeWorkspace: 'å·¥ä½å',
-		        mcpServersScopeProviderProject: 'æä¾èå°æ¡è¨­å®',
-		        mcpServersScopeProviderUser: 'æä¾èä½¿ç¨èè¨­å®',
-		        mcpServersScopeBuiltIn: 'å§å»º',
-		        mcpServersStatusActive: 'åç¨ä¸­',
-		        mcpServersStatusAvailable: 'å¯ç¨',
-		        mcpServersStatusUnavailable: 'ä¸å¯ç¨',
-		        mcpServersEditorAppliesTo: 'é©ç¨æ¼',
-		        mcpServersEditorAppliesToSubtitle: 'é¸æ Happier é è¨­æå°æ­¤ä¼ºæå¨å å°åªäºå°æ¹ã',
-		        mcpServersAddApplyRule: 'æ°å¢é©ç¨è¦å',
-		        mcpServersAddApplyRuleSubtitle: 'é¸ææ­¤ä¼ºæå¨é è¨­æå¥ç¨å°åªäºå°æ¹ã',
-		        mcpServersAddApplyRuleHelp: 'å²å­éæ¢é©ç¨è¦åï¼è®å®æçºæ­¤ä¼ºæå¨è¨­å®çä¸é¨åã',
-		        mcpServersAddApplyRuleSave: 'å²å­é©ç¨è¦å',
-		        mcpServersDeliveryNativeTitle: 'åç MCP',
-		        mcpServersDeliveryNativeSubtitle: 'æ­¤å¾ç«¯æä»¥åç MCP ä¼ºæå¨çæ¹å¼æ¥æ¶ Happier å·¥å·ã',
-		        mcpServersDeliveryShellBridgeTitle: 'Happier Shell æ©æ¥',
-		        mcpServersDeliveryShellBridgeSubtitle: 'æ­¤å¾ç«¯æéé `happier tools` æ©æ¥å¼å« Happier å·¥å·ã',
-		        mcpServersDeliveryUnsupportedTitle: 'ä¸æ¯æ´',
-		        mcpServersDeliveryUnsupportedSubtitle: 'æ­¤å¾ç«¯ç®åä¸ææ¥æ¶ Happier å·¥å·ã',
+		        mcpServersConfiguredEmptySubtitle: '建立伺服器、匯入主機 JSON，或安裝建議的預設。',
+		        mcpServersHeroSubtitleEmpty: '建立伺服器一次，預覽它們適用的位置，並匯入其他工具已在使用的設定。',
+		        mcpServersSegmentConfigured: '已設定',
+		        mcpServersSegmentConfiguredSubtitle: '你的 Happier 目錄',
+		        mcpServersSegmentDetected: '已偵測',
+		        mcpServersSegmentDetectedSubtitle: '在提供者設定檔中找到',
+		        mcpServersSegmentPreview: '預覽',
+		        mcpServersSegmentPreviewSubtitle: '此工作階段會取得的內容',
+		        mcpServersAdvancedTitle: '進階',
+		        mcpServersAdvancedSubtitle: '嚴格模式與驗證行為',
+		        mcpServersDetectedDirectoryTitle: '專案目錄',
+		        mcpServersDetectedDirectorySubtitle: '專案層級設定檔的選填工作區路徑',
+		        mcpServersPreviewAgentTitle: '後端',
+		        mcpServersPreviewMachineTitle: '機器',
+		        mcpServersPreviewDeliveryTitle: '工具傳遞方式',
+		        mcpServersPreviewDirectoryTitle: '工作區目錄',
+		        mcpServersPreviewDirectorySubtitle: '選擇你打算啟動工作階段的資料夾',
+		        mcpServersPreviewRefreshTitle: '重新整理預覽',
+		        mcpServersPreviewRefreshSubtitle: '針對此情境解析 Happier 與提供者原生的 MCP 伺服器',
+		        mcpServersPreviewEmptyTitle: '尚無預覽',
+		        mcpServersPreviewEmptySubtitle: '選擇後端、機器與目錄後，再重新整理以檢視生效中的 MCP 集合。',
+		        mcpServersPreviewDirectoryRequired: '請選擇目錄以預覽此工作階段。',
+		        mcpServersBuiltInDescription: '在 Happier 工作階段中始終可用。',
+		        mcpServersSourceBuiltIn: '內建',
+		        mcpServersSourceDetected: '已偵測',
+		        mcpServersQuickInstallTitle: '快速安裝',
+		        mcpServersQuickInstallSubtitle: '一步安裝常用的開發者 MCP 伺服器。',
+		        mcpServersQuickInstallAction: '安裝',
+		        mcpServersQuickInstallEmptyTitle: '選擇一個預設',
+		        mcpServersQuickInstallEmptySubtitle: '選擇其中一個建議的 MCP 伺服器以繼續。',
+		        mcpServersEditAction: '編輯',
+		        mcpServersDeleteAction: '移除',
+		        mcpServersAddServerFlowSubtitle: '手動設定伺服器、匯入主機 JSON，或從精選預設開始。',
+		        mcpServersAddFlowConfigureTitle: '設定',
+		        mcpServersAddFlowConfigureSubtitle: '手動設定',
+		        mcpServersAddFlowImportJsonTitle: '匯入 JSON',
+		        mcpServersAddFlowImportJsonSubtitle: '貼上主機設定',
+		        mcpServersAddFlowQuickInstallTitle: '快速安裝',
+		        mcpServersAddFlowQuickInstallSubtitle: '精選預設',
+		        mcpServersFieldCommandLine: '指令列',
+		        mcpServersTransportLocalTitle: '本機指令',
+		        mcpServersTransportLocalSubtitle: '在選取的機器上執行',
+		        mcpServersTransportHttpTitle: '遠端 HTTP',
+		        mcpServersTransportHttpSubtitle: '從 HTTP 端點橋接',
+		        mcpServersTransportSseTitle: '遠端 SSE',
+		        mcpServersTransportSseSubtitle: '從伺服器傳送事件橋接',
+		        mcpServersAdvancedCommandEditorTitle: '進階指令編輯器',
+		        mcpServersAdvancedCommandEditorSubtitle: '手動拆分指令與參數',
+		        mcpServersCancelSubtitle: '離開而不儲存此草稿',
+		        mcpServersImportJsonTitle: '貼上 MCP 主機 JSON',
+		        mcpServersImportJsonSubtitle: '我們支援 README 與桌面主機常見的格式。',
+		        mcpServersImportJsonErrorTitle: '匯入錯誤',
+		        mcpServersImportJsonWarningsTitle: '匯入警告',
+		        mcpServersImportJsonEmptyTitle: '尚未解析出任何伺服器',
+		        mcpServersImportJsonEmptySubtitle: '貼上主機 MCP JSON，以在匯入前預覽伺服器。',
+		        mcpServersImportJsonAction: '匯入伺服器',
+		        mcpServersImportMappingSavedSecret: '使用已儲存的秘密',
+		        mcpServersImportMappingMachineEnv: '使用機器環境變數',
+		        mcpServersImportSecretNamePlaceholder: '已儲存的秘密名稱',
+		        mcpServersImportSecretValuePlaceholder: '已儲存的秘密值',
+		        mcpServersAuthSavedSecret: '已儲存的秘密',
+		        mcpServersAuthMachineEnv: '機器環境變數',
+		        mcpServersAuthPlainText: '純文字',
+		        mcpServersAuthUnknown: '未知的驗證方式',
+		        mcpServersAuthNone: '無驗證',
+		        mcpServersScopeAllMachines: '所有機器',
+		        mcpServersScopeMachine: '機器',
+		        mcpServersScopeWorkspace: '工作區',
+		        mcpServersScopeProviderProject: '提供者專案設定',
+		        mcpServersScopeProviderUser: '提供者使用者設定',
+		        mcpServersScopeBuiltIn: '內建',
+		        mcpServersStatusActive: '啟用中',
+		        mcpServersStatusAvailable: '可用',
+		        mcpServersStatusUnavailable: '不可用',
+		        mcpServersEditorAppliesTo: '適用於',
+		        mcpServersEditorAppliesToSubtitle: '選擇 Happier 預設應將此伺服器加到哪些地方。',
+		        mcpServersAddApplyRule: '新增適用規則',
+		        mcpServersAddApplyRuleSubtitle: '選擇此伺服器預設應套用到哪些地方。',
+		        mcpServersAddApplyRuleHelp: '儲存這條適用規則，讓它成為此伺服器設定的一部分。',
+		        mcpServersAddApplyRuleSave: '儲存適用規則',
+		        mcpServersDeliveryNativeTitle: '原生 MCP',
+		        mcpServersDeliveryNativeSubtitle: '此後端會以原生 MCP 伺服器的方式接收 Happier 工具。',
+		        mcpServersDeliveryShellBridgeTitle: 'Happier Shell 橋接',
+		        mcpServersDeliveryShellBridgeSubtitle: '此後端會透過 `happier tools` 橋接呼叫 Happier 工具。',
+		        mcpServersDeliveryUnsupportedTitle: '不支援',
+		        mcpServersDeliveryUnsupportedSubtitle: '此後端目前不會接收 Happier 工具。',
 
 		        // Dynamic settings messages
-		        accountConnected: ({ service }: { service: string }) => `å·²é£çµ ${service} å¸³æ¶`,
+		        accountConnected: ({ service }: { service: string }) => `已連結 ${service} 帳戶`,
 		        machineStatus: ({ name, status }: { name: string; status: 'online' | 'offline' }) =>
-            `${name} ${status === 'online' ? 'ç·ä¸' : 'é¢ç·'}`,
+            `${name} ${status === 'online' ? '線上' : '離線'}`,
         featureToggled: ({ feature, enabled }: { feature: string; enabled: boolean }) =>
-            `${feature} å·²${enabled ? 'åç¨' : 'åç¨'}`,
+            `${feature} 已${enabled ? '啟用' : '停用'}`,
     },
 
     promptLibrary: {
-        sections: 'åæ®µ',
-        library: 'æç¤ºåº«',
-        librarySubtitle: 'ç®¡çæç¤ºèæè½',
-        create: 'å»ºç«',
-        newPrompt: 'æ°æç¤º',
-        editPrompt: 'ç·¨è¼¯æç¤º',
-        untitledPrompt: 'æªå½åæç¤º',
-        newSkill: 'æ°æè½',
-        editSkill: 'ç·¨è¼¯æè½',
-        untitledSkill: 'æªå½åæè½',
-        prompts: 'æç¤º',
-        skills: 'æè½',
-        origin: 'ä¾æº',
-        schema: 'çµæ§',
-        titlePlaceholder: 'æ¨é¡',
-	        saveError: 'å²å­å¤±æã',
-	        templates: 'æ¨¡æ¿',
-	        templatesSubtitle: 'å»ºç«ä¸¦ç®¡ç / æç·æ¨¡æ¿',
-	        newTemplate: 'æ°æ¨¡æ¿',
-	        stacks: 'å ç',
-	        stacksSubtitle: 'å°æç¤ºèæè½éå å°å·¥ä½éæ®µèåäººæªæ¡',
-        externalAssets: "å¤é¨è³æº",
-        externalAssetsSubtitle: "å¾å·²é£ç·çæ©å¨å¯å¥æè½èæç¤ºè³æº",
-        externalAssetsContext: "æ¢ç´¢å§å®¹",
-        externalAssetsMachine: "æ©å¨",
-        externalAssetsScope: "ç¯å",
-        externalAssetsProjectScope: "å°æ¡",
-        externalAssetsProjectScopeSubtitle: "å¨å·¥ä½åè·¯å¾ä¸­æ¢ç´¢è³æº",
-        externalAssetsUserScope: "ä½¿ç¨è",
-        externalAssetsUserScopeSubtitle: "å¨ä½¿ç¨èå±¤ç´è³æå¤¾ä¸­æ¢ç´¢è³æº",
-        externalAssetsProjectDirectory: "å°æ¡ç®é",
-        externalAssetsProjectDirectoryRequired: "å¨å¯å¥æå¯åºå°æ¡ç¯åè³ç¢ä¹åï¼è«åé¸æå°æ¡ç®éã",
-        externalAssetsRefresh: "éæ°æ´çå¤é¨è³æº",
-        externalAssetsRefreshSubtitle: "çºæé¸æ©å¨èç¯åæ¢ç´¢æç¤ºè³æº",
-        externalAssetsTypes: "è³æºé¡å",
-        externalAssetsNoMachine: "è«é¸æä¸å°æ©å¨ä»¥ç¹¼çºã",
-        externalAssetsNoTypes: "æ²æå¤é¨è³æºé¡å",
-        externalAssetsNoTypesSubtitle: "éå°æ©å¨å°æªæä¾ä»»ä½æç¤ºè³æºä»é¢å¡ã",
-        externalAssetsNoItems: "æ¾ä¸å°å¤é¨è³æº",
-        externalAssetsNoItemsSubtitle: "é¸ææ©å¨ãç¯åæç®éå¾è«éæ°æ´çã",
-        externalAssetsUnsupportedImport: "éè£¡åªè½å¯å¥ä»¥ bundle çºåºç¤çæç¤ºè³æºã",
-        externalAssetsExportTitle: "å¯åºå¤é¨è³æº",
-        externalAssetsExportOptions: "å¯åºé¸é ",
-        externalAssetsExportType: "è³æºé¡å",
-        externalAssetsExportAction: "å¯åº",
-        externalAssetsExportConfirmTitle: "å¯åºå¤é¨è³æºï¼",
-        externalAssetsExportConfirmBody: "éæå°æé¸æç¤ºè³æºå¯«å¥å¤é¨ä½ç½®ã",
-        externalAssetsExportTargetPathPlaceholder: "ç®æ¨è·¯å¾ï¼ä¾å¦ review/code.mdï¼",
-        externalAssetsExportTargetNamePlaceholder: "ç®æ¨åç¨±ï¼ä¾å¦ reviewerï¼",
-        externalAssetsDeleteConfirmTitle: "åªé¤å¤é¨è³æºï¼",
-        externalAssetsDeleteConfirmBody: "éæå¾ç£ç¢åªé¤å·²é£çµçå¤é¨è³æºã",
-        externalAssetsLinkedTitle: "å·²é£çµçå¤é¨è³æº",
-        registries: "è¨»åè¡¨",
-        registriesSubtitle: "çè¦½æè½è¨»åè¡¨ä¸¦å° bundle å¯å¥è³æåº«",
-        registriesContext: "è¨»åè¡¨å§å®¹",
-        registriesNoMachine: "è«é¸æä¸å°æ©å¨ä»¥ç¹¼çºã",
-        registriesRefresh: "éæ°æ´çè¨»åè¡¨",
-        registriesRefreshSubtitle: "çºæé¸æ©å¨è¼å¥å§å»ºèå·²è¨­å®çè¨»åè¡¨ä¾æº",
-        registriesAddGitSource: "æ°å¢ Git ä¾æº",
-        registriesAddGitSourceAction: "å²å­ Git ä¾æº",
-        registriesAddGitSourceActionSubtitle: "å°æ­¤å²å­åº«å²å­çºè¨»åè¡¨ä¾æº",
-        registriesAddGitSourceError: "è«åæå¡«å¯«æ¨é¡èå²å­åº« URLã",
-        registriesSourceTitlePlaceholder: "ä¾æºæ¨é¡",
-        registriesSourceUrlPlaceholder: "å²å­åº« URL ææ¬æ©è·¯å¾",
-        registriesSources: "ä¾æº",
-        registriesNoSources: "æªè¼å¥ä»»ä½è¨»åè¡¨ä¾æº",
-        registriesNoSourcesSubtitle: "æ°å¢ Git ä¾æºæéæ°æ´çä»¥è¼å¥å§å»ºä¾æºã",
-        registriesItems: "è¨»åè¡¨é ç®",
-        registriesNoItems: "æ²æè¨»åè¡¨é ç®",
-        registriesNoItemsSubtitle: "é¸æä¸åä¾æºä»¥ææå¯ç¨æè½ã",
-	        editTemplate: 'ç·¨è¼¯æ¨¡æ¿',
-        tokenPlaceholder: 'æ¨è¨ï¼ä¾å¦ /dailyï¼',
-        codingStack: 'ç·¨ç¢¼å ç',
-        codingStackSubtitle: 'å¥ç¨å°ç·¨ç¢¼å·¥ä½éæ®µ',
-        voiceStack: 'èªé³å ç',
-        voiceStackSubtitle: 'å¥ç¨å° Happier Voice',
-        profileStacks: 'åäººæªæ¡å ç',
-        profileStacksSubtitle: ({ count }: { count: number }) => `${count} ååäººæªæ¡`,
-        profileStackCount: ({ count }: { count: number }) => `${count} åé ç®`,
-        noProfilesTitle: 'æ²æåäººæªæ¡',
-        noProfilesSubtitle: 'å»ºç«åäººæªæ¡ä»¥ä½¿ç¨åäººæªæ¡å çã',
-        stackEntries: 'å çé ç®',
-        stackPlacementSkill: 'æè½æç¤º',
-        stackPlacementComposer: 'æå¥å°ç·¨è¼¯å¨',
-        stackPlacementSystem: 'éå å°ç³»çµ±',
-        stackEmptyTitle: 'æ­¤å çæ¯ç©ºç',
-        stackEmptySubtitle: 'æ°å¢æç¤ºææè½ä»¥éå§ã',
-        actions: 'æä½',
-        addToStack: 'æ°å¢å°å ç',
-        stackAlreadyContainsPrompt: 'æ­¤å çå·²åå«è©²é ç®ã',
-        stackPickerNoPrompts: 'å°ç¡æç¤ºã',
-        stackPickerNoSkills: 'å°ç¡æè½ã',
-        removeFromStack: 'å¾å çç§»é¤ï¼',
-        removeFromStackConfirm: 'éæå¾å çç§»é¤è©²é ç®ã',
-        deleteTemplate: 'åªé¤æ¨¡æ¿ï¼',
-        deleteTemplateConfirm: 'éæåªé¤æ¨¡æ¿ã',
-        templateTokenReserved: 'è©²æ¨è¨å·²ä¿çã',
-        templateTokenConflictsWithAction: 'è©²æ¨è¨èå§å»ºæä½è¡çªã',
-        templateTokenDuplicate: 'è©²æ¨è¨å·²è¢«ä½¿ç¨ã',
-        templateTarget: 'ç®æ¨æç¤º',
-        templateBehavior: 'è¡çº',
-        templateBehaviorInsert: 'æå¥',
-        templateBehaviorInsertOnSend: 'éåºææå¥',
-        templateBehaviorInsertAndSend: 'æå¥ä¸¦éåº',
-        templateAllowArgs: 'åè¨±åæ¸',
-        templateAllowArgsSubtitle: 'åç¨å¾ï¼æ¨è¨å¾çæå­æä½çº $args å³å¥ã',
+        sections: '區段',
+        library: '提示庫',
+        librarySubtitle: '管理提示與技能',
+        create: '建立',
+        newPrompt: '新提示',
+        editPrompt: '編輯提示',
+        untitledPrompt: '未命名提示',
+        newSkill: '新技能',
+        editSkill: '編輯技能',
+        untitledSkill: '未命名技能',
+        prompts: '提示',
+        skills: '技能',
+        origin: '來源',
+        schema: '結構',
+        titlePlaceholder: '標題',
+	        saveError: '儲存失敗。',
+	        templates: '模板',
+	        templatesSubtitle: '建立並管理 / 斜線模板',
+	        newTemplate: '新模板',
+	        stacks: '堆疊',
+	        stacksSubtitle: '將提示與技能附加到工作階段與個人檔案',
+        externalAssets: "外部資源",
+        externalAssetsSubtitle: "從已連線的機器匯入技能與提示資源",
+        externalAssetsContext: "探索內容",
+        externalAssetsMachine: "機器",
+        externalAssetsScope: "範圍",
+        externalAssetsProjectScope: "專案",
+        externalAssetsProjectScopeSubtitle: "在工作區路徑中探索資源",
+        externalAssetsUserScope: "使用者",
+        externalAssetsUserScopeSubtitle: "在使用者層級資料夾中探索資源",
+        externalAssetsProjectDirectory: "專案目錄",
+        externalAssetsProjectDirectoryRequired: "在匯入或匯出專案範圍資產之前，請先選擇專案目錄。",
+        externalAssetsRefresh: "重新整理外部資源",
+        externalAssetsRefreshSubtitle: "為所選機器與範圍探索提示資源",
+        externalAssetsTypes: "資源類型",
+        externalAssetsNoMachine: "請選擇一台機器以繼續。",
+        externalAssetsNoTypes: "沒有外部資源類型",
+        externalAssetsNoTypesSubtitle: "這台機器尚未提供任何提示資源介面卡。",
+        externalAssetsNoItems: "找不到外部資源",
+        externalAssetsNoItemsSubtitle: "選擇機器、範圍或目錄後請重新整理。",
+        externalAssetsUnsupportedImport: "這裡只能匯入以 bundle 為基礎的提示資源。",
+        externalAssetsExportTitle: "匯出外部資源",
+        externalAssetsExportOptions: "匯出選項",
+        externalAssetsExportType: "資源類型",
+        externalAssetsExportAction: "匯出",
+        externalAssetsExportConfirmTitle: "匯出外部資源？",
+        externalAssetsExportConfirmBody: "這會將所選提示資源寫入外部位置。",
+        externalAssetsExportTargetPathPlaceholder: "目標路徑（例如 review/code.md）",
+        externalAssetsExportTargetNamePlaceholder: "目標名稱（例如 reviewer）",
+        externalAssetsDeleteConfirmTitle: "刪除外部資源？",
+        externalAssetsDeleteConfirmBody: "這會從磁碟刪除已連結的外部資源。",
+        externalAssetsLinkedTitle: "已連結的外部資源",
+        registries: "註冊表",
+        registriesSubtitle: "瀏覽技能註冊表並將 bundle 匯入資料庫",
+        registriesContext: "註冊表內容",
+        registriesNoMachine: "請選擇一台機器以繼續。",
+        registriesRefresh: "重新整理註冊表",
+        registriesRefreshSubtitle: "為所選機器載入內建與已設定的註冊表來源",
+        registriesAddGitSource: "新增 Git 來源",
+        registriesAddGitSourceAction: "儲存 Git 來源",
+        registriesAddGitSourceActionSubtitle: "將此儲存庫儲存為註冊表來源",
+        registriesAddGitSourceError: "請同時填寫標題與儲存庫 URL。",
+        registriesSourceTitlePlaceholder: "來源標題",
+        registriesSourceUrlPlaceholder: "儲存庫 URL 或本機路徑",
+        registriesSources: "來源",
+        registriesNoSources: "未載入任何註冊表來源",
+        registriesNoSourcesSubtitle: "新增 Git 來源或重新整理以載入內建來源。",
+        registriesItems: "註冊表項目",
+        registriesNoItems: "沒有註冊表項目",
+        registriesNoItemsSubtitle: "選擇一個來源以掃描可用技能。",
+	        editTemplate: '編輯模板',
+        tokenPlaceholder: '標記（例如 /daily）',
+        codingStack: '編碼堆疊',
+        codingStackSubtitle: '套用到編碼工作階段',
+        voiceStack: '語音堆疊',
+        voiceStackSubtitle: '套用到 Happier Voice',
+        profileStacks: '個人檔案堆疊',
+        profileStacksSubtitle: ({ count }: { count: number }) => `${count} 個個人檔案`,
+        profileStackCount: ({ count }: { count: number }) => `${count} 個項目`,
+        noProfilesTitle: '沒有個人檔案',
+        noProfilesSubtitle: '建立個人檔案以使用個人檔案堆疊。',
+        stackEntries: '堆疊項目',
+        stackPlacementSkill: '技能指示',
+        stackPlacementComposer: '插入到編輯器',
+        stackPlacementSystem: '附加到系統',
+        stackEmptyTitle: '此堆疊是空的',
+        stackEmptySubtitle: '新增提示或技能以開始。',
+        actions: '操作',
+        addToStack: '新增到堆疊',
+        stackAlreadyContainsPrompt: '此堆疊已包含該項目。',
+        stackPickerNoPrompts: '尚無提示。',
+        stackPickerNoSkills: '尚無技能。',
+        removeFromStack: '從堆疊移除？',
+        removeFromStackConfirm: '這會從堆疊移除該項目。',
+        deleteTemplate: '刪除模板？',
+        deleteTemplateConfirm: '這會刪除模板。',
+        templateTokenReserved: '該標記已保留。',
+        templateTokenConflictsWithAction: '該標記與內建操作衝突。',
+        templateTokenDuplicate: '該標記已被使用。',
+        templateTarget: '目標提示',
+        templateBehavior: '行為',
+        templateBehaviorInsert: '插入',
+        templateBehaviorInsertOnSend: '送出時插入',
+        templateBehaviorInsertAndSend: '插入並送出',
+        templateAllowArgs: '允許參數',
+        templateAllowArgsSubtitle: '啟用後，標記後的文字會作為 $args 傳入。',
         ...promptLibraryUxRefinementTranslationExtension.zhHant,
     },
 
     systemStatus: {
         sections: {
-            application: 'æç¨ç¨å¼',
-            updates: 'æ´æ°',
-            appHealth: 'æç¨ç¨å¼èåæ­¥çæ',
-            currentServer: 'ç®å Relay',
-            identity: 'å·²ç»å¥èº«ä»½',
-            configuredServers: 'å·²è¨­å® Relay',
-            machinesActiveServer: 'æ©å¨ï¼ç®å Relayï¼',
-            machinesOtherServer: ({ server }: { server: string }) => `æ©å¨ï¼${server}ï¼`,
-            actions: 'æä½',
+            application: '應用程式',
+            updates: '更新',
+            appHealth: '應用程式與同步狀態',
+            currentServer: '目前 Relay',
+            identity: '已登入身份',
+            configuredServers: '已設定 Relay',
+            machinesActiveServer: '機器（目前 Relay）',
+            machinesOtherServer: ({ server }: { server: string }) => `機器（${server}）`,
+            actions: '操作',
         },
         application: {
-            appVersion: 'æç¨ç¨å¼çæ¬',
-            nativeVersion: 'åççæ¬',
-            buildNumber: 'å»ºç½®èç¢¼',
-            applicationId: 'æç¨ç¨å¼ ID',
-            updateChannel: 'æ´æ°é »é',
-            updateId: 'ç®åæ´æ° ID',
-            runtimeVersion: 'å·è¡éæ®µçæ¬',
-            updateCreatedAt: 'ç®åæ´æ°æé',
-            launchSource: 'ååä¾æº',
-            launchSourceEmbedded: 'å§å»ºåçäºé²ä½',
-            launchSourceOta: 'å·²ä¸è¼ç OTA æ´æ°',
-            launchSourceUnknown: 'æªç¥',
+            appVersion: '應用程式版本',
+            nativeVersion: '原生版本',
+            buildNumber: '建置號碼',
+            applicationId: '應用程式 ID',
+            updateChannel: '更新頻道',
+            updateId: '目前更新 ID',
+            runtimeVersion: '執行階段版本',
+            updateCreatedAt: '目前更新時間',
+            launchSource: '啟動來源',
+            launchSourceEmbedded: '內建原生二進位',
+            launchSourceOta: '已下載的 OTA 更新',
+            launchSourceUnknown: '未知',
         },
         updates: {
-            otaStatus: 'OTA çæ',
-            lastChecked: 'ä¸æ¬¡æª¢æ¥',
-            openStore: 'éåååºæ´æ°',
-            available: 'å¯ç¨',
-            checkNow: 'ç«å³æª¢æ¥',
-            checkNowSubtitle: 'æåæª¢æ¥ç®åæ´æ°é »éæ¯å¦æè¼æ°ç OTA æ´æ°ã',
-            applyNow: 'ç«å³å¥ç¨æ´æ°',
-            disabled: 'å·²åç¨',
-            applying: 'æ­£å¨å¥ç¨æ´æ°',
-            readyToApply: 'å¯ç«å³å¥ç¨',
-            downloading: 'ä¸è¼ä¸­',
-            downloadingProgress: ({ progress }: { progress: string }) => `ä¸è¼ä¸­ (${progress})`,
-            checking: 'æª¢æ¥ä¸­',
-            error: 'é¯èª¤',
-            upToDate: 'å·²æ¯ææ°',
-            unknown: 'æªç¥',
+            otaStatus: 'OTA 狀態',
+            lastChecked: '上次檢查',
+            openStore: '開啟商店更新',
+            available: '可用',
+            checkNow: '立即檢查',
+            checkNowSubtitle: '手動檢查目前更新頻道是否有較新的 OTA 更新。',
+            applyNow: '立即套用更新',
+            disabled: '已停用',
+            applying: '正在套用更新',
+            readyToApply: '可立即套用',
+            downloading: '下載中',
+            downloadingProgress: ({ progress }: { progress: string }) => `下載中 (${progress})`,
+            checking: '檢查中',
+            error: '錯誤',
+            upToDate: '已是最新',
+            unknown: '未知',
         },
         ui: {
-            dataReady: 'è³æå°±ç·',
-            realtime: 'å³æ',
-            socket: 'å¥æ¥å­',
-            socketLastError: ({ error }: { error: string }) => `æè¿é¯èª¤ï¼${error}`,
-            lastSync: 'æè¿åæ­¥',
+            dataReady: '資料就緒',
+            realtime: '即時',
+            socket: '套接字',
+            socketLastError: ({ error }: { error: string }) => `最近錯誤：${error}`,
+            lastSync: '最近同步',
         },
         server: {
-            activeServer: 'ç®å Relay',
+            activeServer: '目前 Relay',
         },
         identity: {
-            accountId: 'å¸³æ¶ ID',
-            username: 'ä½¿ç¨èåç¨±',
+            accountId: '帳戶 ID',
+            username: '使用者名稱',
         },
         servers: {
-            noneConfigured: 'æªè¨­å® Relay',
-            active: 'ç®å',
+            noneConfigured: '未設定 Relay',
+            active: '目前',
         },
         machines: {
-            none: 'æ²ææ©å¨',
-            status: ({ status }: { status: string }) => `çæï¼${status}`,
+            none: '沒有機器',
+            status: ({ status }: { status: string }) => `狀態：${status}`,
         },
         machine: {
-            unknownHost: 'æªç¥æ©å¨',
-            online: 'ç·ä¸',
-            offline: 'é¢ç·',
+            unknownHost: '未知機器',
+            online: '線上',
+            offline: '離線',
             fetchDoctorSnapshot: {
-                loading: 'æ­£å¨åå¾å®è­·ç¨å¼ç Relay/å¸³æ¶â¦',
-                invalid: 'ç¡æ³å¾æ©å¨è®å doctor snapshot',
+                loading: '正在取得守護程式的 Relay/帳戶…',
+                invalid: '無法從機器讀取 doctor snapshot',
             },
-            daemonAttributionUnknown: 'å®è­·ç¨å¼ Relay/å¸³æ¶ï¼æªç¥',
+            daemonAttributionUnknown: '守護程式 Relay/帳戶：未知',
             daemonAttribution: ({ serverUrl, accountId }: { serverUrl: string; accountId: string }) =>
-                `å®è­·ç¨å¼ï¼${serverUrl} â¢ ${accountId}`,
-            daemonAttributionAge: ({ age }: { age: string }) => `æè¿æª¢æ¥ï¼${age}`,
-            cliVersionBullet: ({ version }: { version: string }) => ` â¢ v${version}`,
+                `守護程式：${serverUrl} • ${accountId}`,
+            daemonAttributionAge: ({ age }: { age: string }) => `最近檢查：${age}`,
+            cliVersionBullet: ({ version }: { version: string }) => ` • v${version}`,
         },
-        mismatch: 'ä¸ä¸è´',
+        mismatch: '不一致',
         time: {
-            secondsAgo: ({ count }: { count: number }) => `${count} ç§å`,
-            minutesAgo: ({ count }: { count: number }) => `${count} åéå`,
-            hoursAgo: ({ count }: { count: number }) => `${count} å°æå`,
-            daysAgo: ({ count }: { count: number }) => `${count} å¤©å`,
+            secondsAgo: ({ count }: { count: number }) => `${count} 秒前`,
+            minutesAgo: ({ count }: { count: number }) => `${count} 分鐘前`,
+            hoursAgo: ({ count }: { count: number }) => `${count} 小時前`,
+            daysAgo: ({ count }: { count: number }) => `${count} 天前`,
         },
         actions: {
-            runDiagnosis: 'å·è¡è¨ºæ·',
-            runDiagnosisSubtitle: 'åµæ¸¬ Relay/å¸³æ¶/å®è­·ç¨å¼ä¸ä¸è´',
-            refreshMachineAttribution: 'æ´æ°å®è­·ç¨å¼æ­¸å±¬è³è¨',
-            refreshMachineAttributionSubtitle: 'çºé¨åç·ä¸æ©å¨åå¾å®è­·ç¨å¼ç Relay/å¸³æ¶',
-            copyJson: 'è¤è£½ç³»çµ±çæ JSON',
-            copyJsonSubtitle: 'è¤è£½å·²å»è­å¥çå¿«ç§ä¾æ¯æ´ä½¿ç¨',
+            runDiagnosis: '執行診斷',
+            runDiagnosisSubtitle: '偵測 Relay/帳戶/守護程式不一致',
+            refreshMachineAttribution: '更新守護程式歸屬資訊',
+            refreshMachineAttributionSubtitle: '為部分線上機器取得守護程式的 Relay/帳戶',
+            copyJson: '複製系統狀態 JSON',
+            copyJsonSubtitle: '複製已去識別的快照供支援使用',
         },
     },
 
     diagnosis: {
-        title: 'è¨ºæ·',
+        title: '診斷',
         sections: {
-            overview: 'æ¦è¦½',
-            actions: 'æä½',
-            pasteDoctorJson: 'è²¼ä¸ CLI doctor JSON',
-            machineRuns: 'æ©å¨å·è¡çæ',
-            serverProbe: 'ä¼ºæå¨æ¢æ¸¬',
-            findings: 'ç¼ç¾çåé¡',
+            overview: '概覽',
+            actions: '操作',
+            pasteDoctorJson: '貼上 CLI doctor JSON',
+            machineRuns: '機器執行狀態',
+            serverProbe: '伺服器探測',
+            findings: '發現的問題',
         },
         overview: {
-            activeServer: 'ç®å Relay',
-            account: 'å¸³æ¶',
-            onlineMachines: 'ç·ä¸æ©å¨ï¼ç®åä¼ºæå¨ï¼',
-            cachedAttribution: ({ count }: { count: number }) => `å¯ç¨å¿«å doctor snapshotï¼${count} å`,
+            activeServer: '目前 Relay',
+            account: '帳戶',
+            onlineMachines: '線上機器（目前伺服器）',
+            cachedAttribution: ({ count }: { count: number }) => `可用快取 doctor snapshot：${count} 個`,
         },
         actions: {
-            run: 'å·è¡è¨ºæ·',
-            runSubtitle: 'æª¢æ¥ä¼ºæå¨ãå¸³æ¶ãæ©å¨èå®è­·ç¨å¼ç®æ¨',
-            copyReport: 'è¤è£½è¨ºæ·å ±å',
-            copyReportSubtitle: 'è¤è£½å·²å»è­å¥ç JSON å ±åä¾æ¯æ´ä½¿ç¨',
+            run: '執行診斷',
+            runSubtitle: '檢查伺服器、帳戶、機器與守護程式目標',
+            copyReport: '複製診斷報告',
+            copyReportSubtitle: '複製已去識別的 JSON 報告供支援使用',
         },
         pasteDoctorJson: {
-            footer: 'æç¤ºï¼å¨é»è¦ä¸å·è¡ `happier doctor --json`ï¼ç¶å¾è²¼å°éè£¡ã',
+            footer: '提示：在電腦上執行 `happier doctor --json`，然後貼到這裡。',
             placeholder: '{ "capturedAt": "...", ... }',
-            parse: 'é©è­è²¼ä¸ç JSON',
-            ok: 'è²¼ä¸ç doctor JSON çèµ·ä¾ææã',
-            helper: 'å¯é¸ï¼ç¶æ©å¨ä¸å¯éæï¼è²¼ä¸ doctor JSON ä¾è¨ºæ·å¸³æ¶/ä¼ºæå¨ä¸ä¸è´ã',
-            error: ({ error }: { error: string }) => `doctor JSON ç¡æï¼${error}`,
+            parse: '驗證貼上的 JSON',
+            ok: '貼上的 doctor JSON 看起來有效。',
+            helper: '可選：當機器不可達時，貼上 doctor JSON 來診斷帳戶/伺服器不一致。',
+            error: ({ error }: { error: string }) => `doctor JSON 無效：${error}`,
         },
         machine: {
-            invalidDoctorSnapshot: 'æ©å¨åå³äºç¡æç doctor snapshot',
+            invalidDoctorSnapshot: '機器回傳了無效的 doctor snapshot',
         },
         machineRuns: {
-            none: 'æ²æå¯ç¨çç·ä¸æ©å¨',
-            idle: 'éç½®',
-            loading: 'å·è¡ä¸­â¦',
-            ready: 'å®æ',
-            error: 'é¯èª¤',
+            none: '沒有可用的線上機器',
+            idle: '閒置',
+            loading: '執行中…',
+            ready: '完成',
+            error: '錯誤',
         },
         serverProbe: {
-            title: 'ä¼ºæå¨è¨ºæ·',
+            title: '伺服器診斷',
             httpError: ({ status }: { status: string }) => `HTTP ${status}`,
         },
         findings: {
-            notRun: 'å·è¡è¨ºæ·ä»¥æ¥ççµæ',
-            notRunSubtitle: 'æ­¤èåªæå·è¡å®å¨çå»è­å¥æª¢æ¥ï¼é¤éå¨ Bug åå ±ä¸­åå«è¨ºæ·ï¼å¦åä¸æä¸å³æ¥èªï¼ã',
-            none: 'æªç¼ç¾åé¡',
-            noneSubtitle: 'è¥åé¡ä»å­å¨ï¼è«æäº¤åå«è¨ºæ·ç Bug åå ±ã',
-            code: ({ code }: { code: string }) => `ä»£ç¢¼ï¼${code}`,
+            notRun: '執行診斷以查看結果',
+            notRunSubtitle: '此處只會執行安全的去識別檢查（除非在 Bug 回報中包含診斷，否則不會上傳日誌）。',
+            none: '未發現問題',
+            noneSubtitle: '若問題仍存在，請提交包含診斷的 Bug 回報。',
+            code: ({ code }: { code: string }) => `代碼：${code}`,
             generic: {
-                subtitle: ({ code }: { code: string }) => `éæ¼ ${code} çè©³æ`,
+                subtitle: ({ code }: { code: string }) => `關於 ${code} 的詳情`,
                 steps: {
-                    reportIssue: 'æäº¤ Bug åå ±ä¸¦éä¸æ­¤è¨ºæ·å ±åã',
+                    reportIssue: '提交 Bug 回報並附上此診斷報告。',
                 },
             },
             serverMismatch: {
-                title: 'ä¼ºæå¨ä¸ä¸è´ï¼UI vs å®è­·ç¨å¼ï¼',
-                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UIï¼${ui} â¢ å®è­·ç¨å¼ï¼${machine}`,
+                title: '伺服器不一致（UI vs 守護程式）',
+                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI：${ui} • 守護程式：${machine}`,
                 steps: {
-                    chooseAccount: 'ç¢ºèªä½ æ³ä½¿ç¨çä¼ºæå¨/å¸³æ¶ã',
-                    switchUiServer: 'å° UI èå®è­·ç¨å¼åæå°åä¸ä¼ºæå¨ï¼æåä¹ï¼ã',
-                    restartDaemon: 'è®å®è­·ç¨å¼æåæ­£ç¢ºä¼ºæå¨å¾éåï¼ä¸¦éè©¦ã',
+                    chooseAccount: '確認你想使用的伺服器/帳戶。',
+                    switchUiServer: '將 UI 與守護程式切換到同一伺服器（或反之）。',
+                    restartDaemon: '讓守護程式指向正確伺服器後重啟，並重試。',
                 },
             },
             serverMismatchPasted: {
-                title: 'ä¼ºæå¨ä¸ä¸è´ï¼UI vs è²¼ä¸ç doctorï¼',
-                subtitle: ({ ui, pasted }: { ui: string; pasted: string }) => `UIï¼${ui} â¢ è²¼ä¸ï¼${pasted}`,
+                title: '伺服器不一致（UI vs 貼上的 doctor）',
+                subtitle: ({ ui, pasted }: { ui: string; pasted: string }) => `UI：${ui} • 貼上：${pasted}`,
             },
             settingsMismatch: {
-                title: 'CLI è¨­å®èè§£æå°çä¼ºæå¨ä¸ä¸è´',
-                subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.jsonï¼${settings} â¢ è§£æï¼${resolved}`,
+                title: 'CLI 設定與解析到的伺服器不一致',
+                subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json：${settings} • 解析：${resolved}`,
             },
             accountMismatch: {
-                title: 'å¸³æ¶ä¸ä¸è´ï¼UI vs å®è­·ç¨å¼ï¼',
-                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UIï¼${ui} â¢ å®è­·ç¨å¼ï¼${machine}`,
+                title: '帳戶不一致（UI vs 守護程式）',
+                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI：${ui} • 守護程式：${machine}`,
                 steps: {
-                    signInSameAccount: 'ç¢ºä¿ UI è CLI å¨åä¸ä¼ºæå¨ä¸ç»å¥åä¸å¸³æ¶ã',
-                    cliReauth: 'å¨ CLI ä¸­ç»åºä¸¦å¨æ­£ç¢ºä¼ºæå¨ä¸éæ°ç»å¥ã',
+                    signInSameAccount: '確保 UI 與 CLI 在同一伺服器上登入同一帳戶。',
+                    cliReauth: '在 CLI 中登出並在正確伺服器上重新登入。',
                 },
             },
             machineMissingAccount: {
-                title: 'æ©å¨ç¼ºå°å¸³æ¶è³è¨',
+                title: '機器缺少帳戶資訊',
             },
             noOnlineMachines: {
-                title: 'æ²æç·ä¸æ©å¨',
+                title: '沒有線上機器',
                 steps: {
-                    startDaemon: 'ååå®è­·ç¨å¼ï¼ä¸¦ç¢ºä¿æçºéä½ï¼ã',
-                    checkNetwork: 'æª¢æ¥ç¶²è·¯é£ç·å¾éè©¦ã',
+                    startDaemon: '啟動守護程式（並確保持續運作）。',
+                    checkNetwork: '檢查網路連線後重試。',
                 },
             },
             serverDiagnosticsDisabled: {
-                title: 'ä¼ºæå¨è¨ºæ·å·²åç¨',
+                title: '伺服器診斷已停用',
                 steps: {
-                    ok: 'å¦æä½ çä¼ºæå¨åç¨äºè¨ºæ·ï¼éæ¯æ­£å¸¸ç¾è±¡ã',
+                    ok: '如果你的伺服器停用了診斷，這是正常現象。',
                 },
             },
             serverAuthError: {
-                title: 'ä¼ºæå¨èªè­é¯èª¤ï¼401ï¼',
+                title: '伺服器認證錯誤（401）',
             },
             serverUnreachable: {
-                title: 'ç¡æ³é£ç·å°ä¼ºæå¨',
+                title: '無法連線到伺服器',
                 steps: {
-                    checkServerUrl: 'æª¢æ¥ä¼ºæå¨ URL èç¶²è·¯é£ç·ã',
-                    tryAgain: 'ç¨å¾åè©¦ã',
+                    checkServerUrl: '檢查伺服器 URL 與網路連線。',
+                    tryAgain: '稍後再試。',
                 },
             },
             serverHttpError: {
-                title: 'ä¼ºæå¨è¨ºæ· HTTP é¯èª¤',
-                subtitle: ({ status }: { status: string }) => `ä¼ºæå¨åå³ï¼${status}`,
+                title: '伺服器診斷 HTTP 錯誤',
+                subtitle: ({ status }: { status: string }) => `伺服器回傳：${status}`,
             },
             activeServerNotInProfiles: {
-                title: 'ç®åä¼ºæå¨ä¸å¨å·²å²å­çä¼ºæå¨è¨­å®ä¸­',
+                title: '目前伺服器不在已儲存的伺服器設定中',
             },
             multipleServers: {
-                title: 'å¨å¤å°æ©å¨ä¸åµæ¸¬å°å¤åä¼ºæå¨',
+                title: '在多台機器上偵測到多個伺服器',
             },
         },
     },
 
     settingsAttachments: {
         disabled: {
-            title: 'éä»¶',
-            footer: 'æ­¤åè½å·²è¢«ä¼ºæå¨æå»ºç½®ç­ç¥åç¨ã',
+            title: '附件',
+            footer: '此功能已被伺服器或建置策略停用。',
         },
         fileUploads: {
-            title: 'æªæ¡ä¸å³',
+            title: '檔案上傳',
         },
         uploadLocation: {
-            title: 'ä¸å³ä½ç½®',
-            footer: 'ä¸å³å°å·¥ä½åç®éæç¸å®¹ãä¸å³å°ç³»çµ±æ«å­ç®éå¯ç¨æ¼é¿åå¨å²å­åº«ä¸­çä¸æªæ¡ï¼ä½å¨æ´å´æ ¼çæ²çä¸­å¯è½ç¡æ³è®åã',
+            title: '上傳位置',
+            footer: '上傳到工作區目錄最相容。上傳到系統暫存目錄可用於避免在儲存庫中留下檔案，但在更嚴格的沙盒中可能無法讀取。',
             options: {
                 workspace: {
-                    title: 'å·¥ä½åç®éï¼æ¨è¦ï¼',
-                    subtitle: 'ä¸å³å§å®¹æå¯«å¥å·¥ä½åç¸å°ç®éï¼ä»¥ä¾¿ä»£çæ²çè½å¯é è®åã',
+                    title: '工作區目錄（推薦）',
+                    subtitle: '上傳內容會寫入工作區相對目錄，以便代理沙盒能可靠讀取。',
                 },
                 osTemp: {
-                    title: 'ç³»çµ±æ«å­ç®é',
-                    subtitle: 'ä¸å³å§å®¹æå¯«å¥ç³»çµ±æ«å­ç®éãå¨æ´å´æ ¼çæ²çä¸­å¯è½æåºåé¡ã',
+                    title: '系統暫存目錄',
+                    subtitle: '上傳內容會寫入系統暫存目錄。在更嚴格的沙盒中可能會出問題。',
                 },
             },
         },
         workspaceDirectory: {
-            title: 'å·¥ä½åç®é',
-            footer: 'åå¨ä¸å³ä½ç½®è¨­çºå·¥ä½åç®éæä½¿ç¨ã',
+            title: '工作區目錄',
+            footer: '僅在上傳位置設為工作區目錄時使用。',
             uploadsDirectory: {
-                title: 'ä¸å³ç®é',
-                promptTitle: 'ä¸å³ç®é',
-                promptMessage: 'è«è¼¸å¥å·¥ä½åç¸å°ç®éï¼ä¸åè¨±çµå°è·¯å¾ï¼ä¸åè¨± ..ï¼ã',
-                invalidDirectoryTitle: 'ç®éç¡æ',
-                invalidDirectoryMessage: 'è«ä½¿ç¨ç¸å°è·¯å¾ï¼ä¾å¦ `.happier/uploads`ã',
+                title: '上傳目錄',
+                promptTitle: '上傳目錄',
+                promptMessage: '請輸入工作區相對目錄（不允許絕對路徑，不允許 ..）。',
+                invalidDirectoryTitle: '目錄無效',
+                invalidDirectoryMessage: '請使用相對路徑，例如 `.happier/uploads`。',
             },
         },
         sourceControlIgnore: {
-            title: 'çæ¬æ§å¶å¿½ç¥',
-            footer: 'åæ¬æ©å¿½ç¥å¯é¿åèª¤æäº¤ãå¦æé¸æ .gitignoreï¼å¯è½æä¿®æ¹åè¿½è¹¤çæªæ¡ã',
+            title: '版本控制忽略',
+            footer: '僅本機忽略可避免誤提交。如果選擇 .gitignore，可能會修改受追蹤的檔案。',
             options: {
                 gitInfoExclude: {
-                    title: 'æ¬æ©å¿½ç¥ï¼.git/info/excludeï¼ï¼æ¨è¦ï¼',
-                    subtitle: 'ç¡éä¿®æ¹å²å­åº«æªæ¡å³å¯é¿åèª¤æäº¤ã',
+                    title: '本機忽略（.git/info/exclude）（推薦）',
+                    subtitle: '無需修改儲存庫檔案即可避免誤提交。',
                 },
                 gitignore: {
-                    title: 'éé .gitignore å¿½ç¥',
-                    subtitle: 'æå¨å·¥ä½åç .gitignore ä¸­å¯«å¥æ¢ç®ï¼å¯è½è¢«æäº¤ï¼ã',
+                    title: '透過 .gitignore 忽略',
+                    subtitle: '會在工作區的 .gitignore 中寫入條目（可能被提交）。',
                 },
                 none: {
-                    title: 'ä¸å¯«å¥å¿½ç¥è¦å',
-                    subtitle: 'ä¾å²å­åº«è¨­å®ï¼ä¸å³çæªæ¡å¯è½æè¢«çæ¬æ§å¶æ¾åã',
+                    title: '不寫入忽略規則',
+                    subtitle: '依儲存庫設定，上傳的檔案可能會被版本控制拾取。',
                 },
             },
             writeIgnoreRules: {
-                title: 'å¯«å¥å¿½ç¥è¦å',
+                title: '寫入忽略規則',
             },
         },
         limits: {
-            title: 'éå¶',
-            footer: 'éäºéå¶ç±æ¬æ© CLI ä¸å³èçå¨ç¡åå·è¡ã',
-            invalidValueTitle: 'å¼ç¡æ',
+            title: '限制',
+            footer: '這些限制由本機 CLI 上傳處理器盡力執行。',
+            invalidValueTitle: '值無效',
             maxAttachmentSize: {
-                title: 'éä»¶æå¤§å¤§å°ï¼ä½åçµï¼',
-                promptTitle: 'éä»¶æå¤§å¤§å°ï¼ä½åçµï¼',
-                promptMessage: 'ç¯ä¾ï¼25MB çº 26214400ã',
-                invalidValueMessage: 'è«è¼¸å¥ 1024 å° 1073741824 ä¹éçæ¸å­ã',
+                title: '附件最大大小（位元組）',
+                promptTitle: '附件最大大小（位元組）',
+                promptMessage: '範例：25MB 為 26214400。',
+                invalidValueMessage: '請輸入 1024 到 1073741824 之間的數字。',
             },
         },
     },
 
     settingsSourceControl: {
-        title: 'æªæ¡èåå§ç¢¼æ§å¶',
-        editor: 'ç·¨è¼¯å¨',
-        editorFooter: 'è¨­å®æªæ¡ç·¨è¼¯å¨çè¡çºã',
-        editorAutoSave: 'èªåå²å­',
-        editorAutoSaveDescription: 'ç·¨è¼¯å¾èªåå²å­æªæ¡ã',
+        title: '檔案與原始碼控制',
+        editor: '編輯器',
+        editorFooter: '設定檔案編輯器的行為。',
+        editorAutoSave: '自動儲存',
+        editorAutoSaveDescription: '編輯後自動儲存檔案。',
         markdownEditMode: {
-            title: 'é è¨­ Markdown ç·¨è¼¯æ¨¡å¼',
-            footer: 'é¸æ Markdown æªæ¡ä»¥ä½ç¨®æ¹å¼éåé²è¡ç·¨è¼¯ãè±å¯æ¨¡å¼æä¾æè¦å³æå¾ (WYSIWYG) ç·¨è¼¯å¨ï¼åå§æ¨¡å¼ç´æ¥ç·¨è¼¯ Markdown åå§ç¢¼ãç¡æ³å®å¨éåè½æçæªæ¡ä¸å¾ä»¥åå§æ¨¡å¼éåã',
+            title: '預設 Markdown 編輯模式',
+            footer: '選擇 Markdown 檔案以何種方式開啟進行編輯。豐富模式提供所見即所得 (WYSIWYG) 編輯器；原始模式直接編輯 Markdown 原始碼。無法安全雙向轉換的檔案一律以原始模式開啟。',
             options: {
                 rich: {
-                    title: 'è±å¯ (WYSIWYG)',
-                    subtitle: 'ééå³ææ ¼å¼åè¦è¦ºåç·¨è¼¯ Markdownã',
+                    title: '豐富 (WYSIWYG)',
+                    subtitle: '透過即時格式化視覺化編輯 Markdown。',
                 },
                 raw: {
-                    title: 'åå§æå­',
-                    subtitle: 'ç´æ¥ç·¨è¼¯ Markdown åå§ç¢¼ã',
+                    title: '原始文字',
+                    subtitle: '直接編輯 Markdown 原始碼。',
                 },
             },
             disabledReason: {
-                mdx: 'ç±æ¼éæ¯ MDX æªæ¡ï¼æ­£å¨ä»¥åå§æå­ç·¨è¼¯ã',
-                tooLarge: 'ç±æ¼æ­¤æªæ¡å°æ¼è±å¯ç·¨è¼¯å¨ä¾èªªéå¤§ï¼æ­£å¨ä»¥åå§æå­ç·¨è¼¯ã',
-                referenceLinks: 'ç±æ¼æ­¤æªæ¡åå«åç§æ¨£å¼é£çµï¼æ­£å¨ä»¥åå§æå­ç·¨è¼¯ã',
-                footnotes: 'ç±æ¼æ­¤æªæ¡åå«è¨»è³ï¼æ­£å¨ä»¥åå§æå­ç·¨è¼¯ã',
-                htmlOrJsx: 'ç±æ¼æ­¤æªæ¡åå« HTML æ JSXï¼æ­£å¨ä»¥åå§æå­ç·¨è¼¯ã',
+                mdx: '由於這是 MDX 檔案，正在以原始文字編輯。',
+                tooLarge: '由於此檔案對於豐富編輯器來說過大，正在以原始文字編輯。',
+                referenceLinks: '由於此檔案包含參照樣式連結，正在以原始文字編輯。',
+                footnotes: '由於此檔案包含註腳，正在以原始文字編輯。',
+                htmlOrJsx: '由於此檔案包含 HTML 或 JSX，正在以原始文字編輯。',
             },
         },
         commitStrategy: {
-            title: 'æäº¤ç­ç¥',
-            footer: 'åå­æäº¤å¯é¿åå¤ä»£çå°ç´¢å¼çå¹²æ¾ãGit æ«å­æ¯æ´äºåå¼ include/exclude å·¥ä½æµç¨ã',
+            title: '提交策略',
+            footer: '原子提交可避免多代理對索引的干擾。Git 暫存支援互動式 include/exclude 工作流程。',
             options: {
                 atomic: {
-                    title: 'åå­æäº¤ï¼æ¨è¦ï¼',
-                    subtitle: 'ä¸æå¨å²å­åº«ç´¢å¼ä¸­é²è¡å³ææ«å­ãä¸æ¬¡ RPC æä½æäº¤ææå¾æäº¤è®æ´ã',
+                    title: '原子提交（推薦）',
+                    subtitle: '不會在儲存庫索引中進行即時暫存。一次 RPC 操作提交所有待提交變更。',
                 },
                 gitStaging: {
-                    title: 'Git æ«å­å·¥ä½æµç¨',
-                    subtitle: 'çº Git å²å­åº«åç¨ include/exclude èæè¡é¨åæ«å­ã',
+                    title: 'Git 暫存工作流程',
+                    subtitle: '為 Git 儲存庫啟用 include/exclude 與按行部分暫存。',
                 },
             },
         },
         gitRoutingPreference: {
-            title: '.git è·¯ç±åå¥½',
-            footer: 'é¸æç¶å²å­åº«æ¨¡å¼çº .git æåªåä½¿ç¨çå¾ç«¯ã',
+            title: '.git 路由偏好',
+            footer: '選擇當儲存庫模式為 .git 時優先使用的後端。',
             options: {
                 git: {
-                    title: '.git å²å­åº«ä½¿ç¨ Git',
-                    subtitle: 'é è¨­ä¸æ¨è¦ï¼æç¸å®¹ã',
+                    title: '.git 儲存庫使用 Git',
+                    subtitle: '預設且推薦，最相容。',
                 },
                 sapling: {
-                    title: '.git å²å­åº«åªå Sapling',
-                    subtitle: 'ç¶ Git å Sapling é½å¯ç¨æä½¿ç¨ Sapling å¾ç«¯ã',
+                    title: '.git 儲存庫優先 Sapling',
+                    subtitle: '當 Git 和 Sapling 都可用時使用 Sapling 後端。',
                 },
             },
         },
         remoteConfirmation: {
-            title: 'é ç«¯ç¢ºèª',
-            footer: 'æ§å¶ pull/push æ¯å¦éè¦ç¢ºèªã',
+            title: '遠端確認',
+            footer: '控制 pull/push 是否需要確認。',
             pull: {
-                title: 'pull åè©¢å',
-                subtitle: 'æåé ç«¯è®æ´åé¡¯ç¤ºç¢ºèªã',
+                title: 'pull 前詢問',
+                subtitle: '拉取遠端變更前顯示確認。',
             },
             push: {
-                title: 'push åè©¢å',
-                subtitle: 'æ¨éæ¬æ©æäº¤åé¡¯ç¤ºç¢ºèªã',
+                title: 'push 前詢問',
+                subtitle: '推送本機提交前顯示確認。',
             },
         },
         pushRejectionRecovery: {
-            title: 'Push è¢«æçµå¾çå¾©å',
-            footer: 'ç¶ push å åæ¯è½å¾æ¼ upstream èè¢«æçµæçè¡çºã',
+            title: 'Push 被拒絕後的復原',
+            footer: '當 push 因分支落後於 upstream 而被拒絕時的行為。',
             options: {
                 promptFetch: {
-                    title: 'æç¤ºå·è¡ fetch',
-                    subtitle: 'ç¶ non-fast-forward push è¢«æçµæï¼å¨å·è¡ fetch åè©¢åã',
+                    title: '提示執行 fetch',
+                    subtitle: '當 non-fast-forward push 被拒絕時，在執行 fetch 前詢問。',
                 },
                 autoFetch: {
-                    title: 'èªå fetch',
-                    subtitle: 'non-fast-forward push è¢«æçµå¾èªåå·è¡ fetchã',
+                    title: '自動 fetch',
+                    subtitle: 'non-fast-forward push 被拒絕後自動執行 fetch。',
                 },
                 manual: {
-                    title: 'æåå¾©å',
-                    subtitle: 'push è¢«æçµå¾ä¸èªåå·è¡ fetchã',
+                    title: '手動復原',
+                    subtitle: 'push 被拒絕後不自動執行 fetch。',
                 },
             },
         },
         commitMessageGenerator: {
-            title: 'æäº¤è¨æ¯ç¢çå¨',
-            footer: 'å¯é¸ï¼ééä¸æ¬¡æ§ LLM ä»»åç¢çæäº¤è¨æ¯å»ºè­°ãéè¦ daemon æ¯æ´ execution runsã',
-            backendItemTitle: ({ backendId }: { backendId: string }) => `ç¢çå¾ç«¯ï¼${backendId}`,
-            backendItemSubtitle: 'ç¨æ¼ä¸æ¬¡æ§ç¢çæäº¤è¨æ¯çå¾ç«¯ IDã',
-            backendPromptTitle: 'æäº¤è¨æ¯å¾ç«¯',
-            backendPromptMessage: 'è¼¸å¥å¾ç«¯ ID',
-            instructionsPlaceholder: 'æäº¤è¨æ¯æä»¤',
+            title: '提交訊息產生器',
+            footer: '可選：透過一次性 LLM 任務產生提交訊息建議。需要 daemon 支援 execution runs。',
+            backendItemTitle: ({ backendId }: { backendId: string }) => `產生後端：${backendId}`,
+            backendItemSubtitle: '用於一次性產生提交訊息的後端 ID。',
+            backendPromptTitle: '提交訊息後端',
+            backendPromptMessage: '輸入後端 ID',
+            instructionsPlaceholder: '提交訊息指令',
         },
         commitAttribution: {
-            title: 'æäº¤ç½²å',
-            footer: 'åç¨å¾ï¼AI ç¢ççæäº¤è¨æ¯å°åå« Co-Authored-By ç½²åã',
+            title: '提交署名',
+            footer: '啟用後，AI 產生的提交訊息將包含 Co-Authored-By 署名。',
             includeCoAuthoredBy: {
-                title: 'åå« Co-Authored-By',
+                title: '包含 Co-Authored-By',
             },
         },
         filesDisplay: {
-            title: 'æªæ¡é¡¯ç¤º',
-            footer: 'èªæ³éç®æç¤ºçºå¯¦é©åè½ï¼è¶å¤§ diff å¯è½æè¢«åç¨ã',
+            title: '檔案顯示',
+            footer: '語法醒目提示為實驗功能，超大 diff 可能會被停用。',
             diffRenderer: {
                 options: {
                     pierre: {
-                        title: 'Diff æ¸²æå¨ï¼Pierre',
-                        subtitle: 'å¨ web/desktop ä¸æä¾æä½³ diff æ¸²æãä½¿ç¨ worker ç®¡ç·ï¼è¥ä¸å¯ç¨æå®å¨éç´ã',
+                        title: 'Diff 渲染器：Pierre',
+                        subtitle: '在 web/desktop 上提供最佳 diff 渲染。使用 worker 管線，若不可用會安全降級。',
                     },
                     happier: {
-                        title: 'Diff æ¸²æå¨ï¼Happier',
-                        subtitle: 'ç¸å®¹èæéç¨çéç´æ¸²æå¨ã',
+                        title: 'Diff 渲染器：Happier',
+                        subtitle: '相容與排障用的降級渲染器。',
                     },
                 },
             },
             diffPresentation: {
                 options: {
                     unified: {
-                        title: 'Diff çé¢ï¼çµ±ä¸',
-                        subtitle: 'å§è¯æª¢è¦ï¼å®æ¬ï¼ãé©åçªè¢å¹èå¿«éçè¦½ã',
+                        title: 'Diff 版面：統一',
+                        subtitle: '內聯檢視（單欄）。適合窄螢幕與快速瀏覽。',
                     },
                     split: {
-                        title: 'Diff çé¢ï¼ä¸¦æ',
-                        subtitle: 'åæ¬æª¢è¦ï¼éæ¬ï¼ãé©åå¤§è¢å¹èç²¾ç¢ºæ¯å°ã',
+                        title: 'Diff 版面：並排',
+                        subtitle: '分欄檢視（雙欄）。適合大螢幕與精確比對。',
                     },
                 },
             },
             syntaxHighlighting: {
                 options: {
                     off: {
-                        title: 'èªæ³éç®æç¤ºï¼éé',
-                        subtitle: 'å° diff èæªæ¡æ¸²æçºç´ç­å¯¬æå­ã',
+                        title: '語法醒目提示：關閉',
+                        subtitle: '將 diff 與檔案渲染為純等寬文字。',
                     },
                     simple: {
-                        title: 'èªæ³éç®æç¤ºï¼ç°¡å®',
-                        subtitle: 'çºå¸¸è¦èªè¨æä¾å¿«éçåºæ¼ token çéç®æç¤ºã',
+                        title: '語法醒目提示：簡單',
+                        subtitle: '為常見語言提供快速的基於 token 的醒目提示。',
                     },
                     advanced: {
-                        title: 'èªæ³éç®æç¤ºï¼é²é',
-                        subtitle: 'å¨ web/desktop ä¸æ´é«ä¿çï¼å¨åçç«¯éç´çºç°¡å®æ¨¡å¼ã',
+                        title: '語法醒目提示：進階',
+                        subtitle: '在 web/desktop 上更高保真；在原生端降級為簡單模式。',
                     },
                 },
             },
             changedFilesDensity: {
                 options: {
                     comfortable: {
-                        title: 'è®æ´æªæ¡å¯åº¦ï¼èé©',
-                        subtitle: 'æ´å¤§çè¡é«ï¼æªæ¡å¯æ¨é¡èçææ´æ¸æ°ã',
+                        title: '變更檔案密度：舒適',
+                        subtitle: '更大的行高，檔案副標題與狀態更清晰。',
                     },
                     compact: {
-                        title: 'è®æ´æªæ¡å¯åº¦ï¼ç·æ¹',
-                        subtitle: 'ç¶è®æ´æªæ¡å¾å¤ææ´æçè¦½çç·æ¹è¡ã',
+                        title: '變更檔案密度：緊湊',
+                        subtitle: '當變更檔案很多時更易瀏覽的緊湊行。',
                     },
                 },
             },
         },
         backends: {
-            backendGroupTitle: ({ backendTitle }: { backendTitle: string }) => `${backendTitle} å¾ç«¯`,
+            backendGroupTitle: ({ backendTitle }: { backendTitle: string }) => `${backendTitle} 後端`,
             defaultDiffItemTitle: ({ backendTitle, diffModeTitle }: { backendTitle: string; diffModeTitle: string }) =>
-                `${backendTitle} é è¨­ diffï¼${diffModeTitle}`,
-            defaultDiffItemSubtitle: 'æ¥çå·²åå«èå¾èçå¢éæçé è¨­æ¨¡å¼ã',
+                `${backendTitle} 預設 diff：${diffModeTitle}`,
+            defaultDiffItemSubtitle: '查看已包含與待處理增量時的預設模式。',
         },
         diffMode: {
-            pending: 'å¾èç',
-            combined: 'åä½µ',
-            included: 'å·²åå«',
+            pending: '待處理',
+            combined: '合併',
+            included: '已包含',
         },
     },
 
 		    settingsDesktop: {
-		        nativeTitleBarTitle: 'ä½¿ç¨ Windows æ¨é¡å',
-		        nativeTitleBarSubtitle: 'é¡¯ç¤º Windows æ¨æºè¦çªéæ¡åæ§å¶æéã',
-		        nativeTitleBarChangeFailed: 'ç¡æ³è®æ´æ¨é¡åãè«åè©¦ä¸æ¬¡ã',
-		        nativeTitleBarPersistenceFailed: 'ç¡æ³è¼å¥æå²å­æ¨é¡ååå¥½è¨­å®ãè«åæ¬¡è®æ´æ­¤è¨­å®ä»¥éè©¦ã',
-		        title: 'æ¡é¢',
-		        footer: 'æ§å¶ Happier å¨éå°é»è¦ä¸çè¡çºã',
-		        backgroundServiceTitle: 'å¨èæ¯ä¿æå¯é£ç·',
-		        backgroundServiceSubtitle: 'çµæ Happier å¾ï¼éå°é»è¦ä»æå¨å®é£ç·çæ¯åä¸­ç¹¼ä¸ç¹¼çºåæï¼Happier æå¨ä½ ç»å¥æååï¼ä¸¦çå¨é¸å®åæç³»çµ±å£ä¸­ãéæä¹å¾ï¼çµæ Happier æåæ­¢èæ¯æåï¼ä½ çææ©åçè¦½å¨å¨ä½ åæ¬¡éåæç¨ç¨å¼ä¹åé½ç¡æ³é£å°éå°é»è¦ã',
-		        backgroundServiceUnknown: 'éå°é»è¦ä¸ç Happier å½ä»¤åæ²æåå ±èæ¯æåæ¯å¦å¨ç»å¥æååã',
-        backgroundServiceNotSetUp: 'è¨­å®å¥½éå°é»è¦å¾å³å¯ä½¿ç¨ã',
-        backgroundServiceChangeFailed: 'è®æ´æªçæãè«åè©¦ä¸æ¬¡ã',
-        trayOpen: 'éå Happier',
-        trayQuit: 'çµæ Happier',
-        trayQuitKeepServices: 'çµæ Happierï¼èæ¯æåä¿æå·è¡ï¼',
-        trayQuitStopServices: 'çµæ Happier ä¸¦åæ­¢èæ¯æå',
-        trayOpenInHappier: 'å¨ Happier ä¸­éå',
-        traySettings: 'è¨­å®â¦',
-        trayStartAtLogin: 'ç»å¥æåå',
-        trayStopAndQuit: 'çµæ Happierï¼åæ­¢èæ¯æåï¼',
-        trayStart: 'åå',
-        trayRestart: 'éæ°åå',
-        trayStop: 'åæ­¢',
-        trayUserOwned: 'å¨ Happier ä¹å¤è¨­å®',
-        trayChecking: 'æ­£å¨æª¢æ¥èæ¯æåâ¦',
-        trayReadFailed: 'ç¡æ³è®åèæ¯æå',
-        trayIncomplete: 'é¨åèæ¯æåç¡æ³è®å',
-        trayNoServices: 'éå°é»è¦å°æªè¨­å®',
-        trayWorking: 'æ­£å¨èçâ¦',
-        trayStopConfirmTitle: ({ relay }: { relay: string }) => `åæ­¢ç¨æ¼ ${relay} ç Happier èæ¯æåï¼`,
-        trayStopConfirmBody: ({ relay }: { relay: string }) => `éå°é»è¦ä¸çº ${relay} å·è¡çä»£çå·¥ä½éæ®µå°çµæï¼å¨å®åæ¬¡ååä¹åï¼ä½ çææ©åçè¦½å¨é½ç¡æ³å¨é£è£¡é£å°å®ã`,
-        trayStopAllConfirmTitle: 'åæ­¢ Happier èæ¯æåä¸¦çµæï¼',
-        trayStopAllConfirmBody: 'éå°é»è¦ä¸å·è¡çä»£çå·¥ä½éæ®µå°çµæï¼å¨ä½ åæ¬¡éå Happier ä¹åï¼ä½ çææ©åçè¦½å¨é½ç¡æ³é£å°å®ã',
-        trayStopConfirmAction: 'åæ­¢',
-        trayActionFailedTitle: 'æ²ææå',
-        trayQuitWaitForSystemTasks: "Happier ä»å¨è¨­å®æç§»é¤åä»¶ãè«ç­å¾å®æå¾ååè©¦çµæã",
-        trayLoginItemFailed: 'ç¡æ³æ´æ° Happier çç»å¥é ç®',
-        traySessions: ({ count }: { count: string }) => `å·¥ä½éæ®µï¼${count}`,
-		        closeStopTitle: 'ä»£çç¨å¼å·¥ä½éæ®µä»å¨å·è¡',
-		        closeStopBody: 'éé Happier æåæ­¢éå°é»è¦ä¸çèæ¯æåï¼ä¸¦çµæå¨éè£¡å·è¡çå·¥ä½éæ®µã',
-        closeStopUnknownTitle: 'è¦åæ­¢èæ¯æååï¼',
-        closeStopUnknownBody: 'Happier çä¸å°éå°é»è¦ä¸æ­£å¨å·è¡åªäºå·¥ä½éæ®µãééå®æåæ­¢èæ¯æåï¼ä¸¦çµææ­£å¨å·è¡çå·¥ä½éæ®µã',
-		        closeStopConfirm: 'ä»è¦åæ­¢',
-		        closeStopKeep: 'è®å®ç¹¼çºå·è¡',
-		        closeStopFailedBody: 'Happier ç¡æ³åæ­¢èæ¯æåï¼å æ­¤æçå¨é¸å®åæç³»çµ±å£ä¸­ï¼ä½ å¯ä»¥å¨é£è£¡åè©¦ä¸æ¬¡ã',
+		        nativeTitleBarTitle: '使用 Windows 標題列',
+		        nativeTitleBarSubtitle: '顯示 Windows 標準視窗邊框和控制按鈕。',
+		        nativeTitleBarChangeFailed: '無法變更標題列。請再試一次。',
+		        nativeTitleBarPersistenceFailed: '無法載入或儲存標題列偏好設定。請再次變更此設定以重試。',
+		        title: '桌面',
+		        footer: '控制 Happier 在這台電腦上的行為。',
+		        backgroundServiceTitle: '在背景保持可連線',
+		        backgroundServiceSubtitle: '結束 Happier 後，這台電腦仍會在它連線的每個中繼上繼續回應：Happier 會在你登入時啟動，並留在選單列或系統匣中。關掉之後，結束 Happier 會停止背景服務，你的手機和瀏覽器在你再次開啟應用程式之前都無法連到這台電腦。',
+		        backgroundServiceUnknown: '這台電腦上的 Happier 命令列沒有回報背景服務是否在登入時啟動。',
+        backgroundServiceNotSetUp: '設定好這台電腦後即可使用。',
+        backgroundServiceChangeFailed: '變更未生效。請再試一次。',
+        trayOpen: '開啟 Happier',
+        trayQuit: '結束 Happier',
+        trayQuitKeepServices: '結束 Happier（背景服務保持執行）',
+        trayQuitStopServices: '結束 Happier 並停止背景服務',
+        trayOpenInHappier: '在 Happier 中開啟',
+        traySettings: '設定…',
+        trayStartAtLogin: '登入時啟動',
+        trayStopAndQuit: '結束 Happier（停止背景服務）',
+        trayStart: '啟動',
+        trayRestart: '重新啟動',
+        trayStop: '停止',
+        trayUserOwned: '在 Happier 之外設定',
+        trayChecking: '正在檢查背景服務…',
+        trayReadFailed: '無法讀取背景服務',
+        trayIncomplete: '部分背景服務無法讀取',
+        trayNoServices: '這台電腦尚未設定',
+        trayWorking: '正在處理…',
+        trayStopConfirmTitle: ({ relay }: { relay: string }) => `停止用於 ${relay} 的 Happier 背景服務？`,
+        trayStopConfirmBody: ({ relay }: { relay: string }) => `這台電腦上為 ${relay} 執行的代理工作階段將結束，在它再次啟動之前，你的手機和瀏覽器都無法在那裡連到它。`,
+        trayStopAllConfirmTitle: '停止 Happier 背景服務並結束？',
+        trayStopAllConfirmBody: '這台電腦上執行的代理工作階段將結束，在你再次開啟 Happier 之前，你的手機和瀏覽器都無法連到它。',
+        trayStopConfirmAction: '停止',
+        trayActionFailedTitle: '沒有成功',
+        trayQuitWaitForSystemTasks: "Happier 仍在設定或移除元件。請等待完成後再嘗試結束。",
+        trayLoginItemFailed: '無法更新 Happier 的登入項目',
+        traySessions: ({ count }: { count: string }) => `工作階段：${count}`,
+		        closeStopTitle: '代理程式工作階段仍在執行',
+		        closeStopBody: '關閉 Happier 會停止這台電腦上的背景服務，並結束在這裡執行的工作階段。',
+        closeStopUnknownTitle: '要停止背景服務嗎？',
+        closeStopUnknownBody: 'Happier 看不到這台電腦上正在執行哪些工作階段。關閉它會停止背景服務，並結束正在執行的工作階段。',
+		        closeStopConfirm: '仍要停止',
+		        closeStopKeep: '讓它繼續執行',
+		        closeStopFailedBody: 'Happier 無法停止背景服務，因此會留在選單列或系統匣中，你可以在那裡再試一次。',
 		    },
 
 		    settingsPets: {
-		        title: 'å¯µç©',
-		        previewTitle: 'Blink å¤¥ä¼´',
-		        previewSubtitle: 'ç¨æ¼å·¥ä½éæ®µçæèå¯©æ¥æéçå°å¤¥ä¼´ã',
-		        disabledTitle: 'å¯µç©å·²åç¨',
-		        disabledSubtitle: 'å¨åè½ä¸­åç¨å¯µç©ï¼å³å¯å¨æ­¤è£ç½®ä½¿ç¨å¤¥ä¼´ã',
-		        disabledByServerTitle: 'æ­¤ä¼ºæå¨å·²åç¨å¯µç©',
-		        disabledByServerSubtitle: 'ç®¡çå¡å·²çºæ­¤ä¼ºæå¨ééå¯µç©å¤¥ä¼´ã',
-		        accountTitle: 'å¸³æ¶é è¨­å¼',
-		        enabledTitle: 'åç¨å¯µç©',
-		        enabledSubtitle: 'çºæ­¤å¸³æ¶é¡¯ç¤ºå¤¥ä¼´ä»é¢ã',
-		        companionSizeTitle: 'å¯µç©å¤§å°',
-		        companionSizeSubtitle: 'èª¿æ´æ­¤è£ç½®ä¸çå¤¥ä¼´å¤§å°ã',
+		        title: '寵物',
+		        previewTitle: 'Blink 夥伴',
+		        previewSubtitle: '用於工作階段狀態與審查提醒的小夥伴。',
+		        disabledTitle: '寵物已停用',
+		        disabledSubtitle: '在功能中啟用寵物，即可在此裝置使用夥伴。',
+		        disabledByServerTitle: '此伺服器已停用寵物',
+		        disabledByServerSubtitle: '管理員已為此伺服器關閉寵物夥伴。',
+		        accountTitle: '帳戶預設值',
+		        enabledTitle: '啟用寵物',
+		        enabledSubtitle: '為此帳戶顯示夥伴介面。',
+		        companionSizeTitle: '寵物大小',
+		        companionSizeSubtitle: '調整此裝置上的夥伴大小。',
 		        companionSizeValue: ({ percent }: { percent: number }) => `${percent}%`,
-		        deviceOverrideTitle: 'å¨æ­¤è£ç½®ä½¿ç¨',
-		        deviceOverrideSubtitle: 'å¨æ¬æ©è¦å¯«å¸³æ¶å¯µç©è¨­å®ã',
-		        sourceTitle: 'å¯µç©ä¾æº',
-		        builtInSubtitle: 'å§å»ºæ¼ Happierã',
-		        builtInBlinkSubtitle: 'æå·¥ä½éæ®µè¨èè®æå®éçå°çæçã',
-		        builtInFurySubtitle: 'å¨é²å¥ production åå£åæ¸¬è©¦æ£ææµç¨ã',
-		        builtInMiloSubtitle: 'ä¿æ UI æ´æ½ï¼ä¸¦è¶´å¨å¤±ææ¸¬è©¦ä¸æç¹ã',
-		        builtInOliSubtitle: 'å¨å»ºç½®å¯è¦ºåææéåºä¿®å¾©ã',
-		        builtInTitiSubtitle: 'ä»¥è³æ·± staff çå°æ³¨æ´çç¼å¸èªªæã',
-		        localLibraryTitle: 'æ­¤è£ç½®',
-		        localLibraryFooter: 'æ¬æ©å¯µç©æçå¨æ­¤è£ç½®ï¼é¤éä½ å°å®åå¯å¥å¸³æ¶ã',
-		        helpDocsTitle: 'å¯µç©èªªæ',
-		        helpDocsSubtitle: 'éå Happier æä»¶ä»¥æ¥çè¨­å®åçé£æè§£ã',
-		        detectCodexPetsTitle: 'åµæ¸¬ Codex å¯µç©',
-		        detectCodexPetsSubtitle: 'å¨æ¬æ© Codex homes ä¸­å°æ¾ç¸å®¹å¯µç©ã',
-		        detectedCodexPetsTileSubtitle: 'å·²å¨ Codex ä¸­æ¾å°ï¼æºåå å¥æ­¤è£ç½®ã',
-		        detectedCodexPetsEmptyTitle: 'æ¾ä¸å° Codex å¯µç©',
-		        detectedCodexPetsEmptySubtitle: 'å¨ Codex ä¸­å»ºç«ä¸åï¼ç¶å¾åæ¬¡å·è¡åµæ¸¬ã',
-		        detectedCodexPetsErrorTitle: 'ç¡æ³åµæ¸¬ Codex å¯µç©',
-		        detectedCodexPetsErrorSubtitle: 'è«ç¢ºèª daemon å·²é£ç·ï¼ç¶å¾åè©¦ä¸æ¬¡ã',
-		        detectedCodexPetsNoTargetTitle: 'æ²æå¯ç¨ç daemon',
-		        detectedCodexPetsNoTargetSubtitle: 'å¨æ­¤é»è¦ä¸åå Happierï¼ç¶å¾åæ¬¡åµæ¸¬ Codex å¯µç©ã',
-		        detectedCodexPetsDaemonMismatchTitle: 'æ´æ° daemon ä»¥åµæ¸¬å¯µç©',
-		        detectedCodexPetsDaemonMismatchSubtitle: 'æ­¤ daemon å°æªéæ¾å¯µç©åµæ¸¬ãéæ°æ´ç stack å¾åè©¦ä¸æ¬¡ã',
-		        useOnThisDeviceTitle: 'å¨æ­¤è£ç½®ä½¿ç¨',
-		        useOnThisDeviceSubtitle: 'é¸ææ¬æ©å¯µç©ä¸ä¸æ´æ¹å¸³æ¶é è¨­å¼ã',
-		        importedLocalSubtitle: 'å·²å¾æ­¤è£ç½®ä¸ç Codex å¯å¥ã',
-		        removeFromDeviceTitle: 'å¾è£ç½®ç§»é¤',
-		        removeFromDeviceSubtitle: 'å¾æ­¤è£ç½®ç§»é¤æ­¤æ¬æ©å¯µç©ã',
-		        accountLibraryTitle: 'å¸³æ¶è³æåº«',
-		        accountLibraryFooter: 'å·²åæ­¥çå¯µç©å¯å¨ä½ ç»å¥çè£ç½®ä¸ä½¿ç¨ã',
-		        accountPetTileSubtitle: 'å·²å¾ä½ çå¸³æ¶åæ­¥ã',
-		        removeFromDeviceDaemonErrorTitle: 'å·²å¨æ¬æ©ç§»é¤ï¼daemon æ¸çå¤±æ',
-		        removeFromDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `å¯µç©å·²å¾æ­¤è£ç½®æ¸å®ä¸­ç§»é¤ï¼ä½ daemon æ¸çåå³ ${code}ã`,
-		        importToDeviceDaemonErrorTitle: 'ç¡æ³å¯å¥å¯µç©',
-		        importToDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `daemon ç¡æ³å¯å¥æ­¤å¯µç©ãè«éæ°åµæ¸¬ Codex å¯µç©å¾åè©¦ã(${code})`,
-		        importToAccountTitle: 'å¯å¥å¸³æ¶',
-		        importToAccountSubtitle: 'ä¸å³ç¸å®¹çæ¬æ©å¯µç©ä»¥è·¨è£ç½®ä½¿ç¨ã',
-		        desktopOverlayTitle: 'æ¡é¢æµ®å±¤',
-		        overlayTrayTitle: 'å¯µç©æ´»å',
-		        overlayStatusWaiting: 'ç­å¾ä¸­',
-		        overlayStatusFailed: 'å¤±æ',
-		        overlayStatusReview: 'å¯©æ¥',
-		        overlayStatusRunning: 'å·è¡ä¸­',
-		        overlayQuickReplyPlaceholder: 'å¿«éåè¦',
-		        overlayReplyAction: 'åè¦',
-		        overlayQuickReplyAction: 'å³éå¿«éåè¦',
-		        overlayDismissAction: 'å¿½ç¥æ´»å',
-		        overlayTuckAction: 'æ¶èµ·',
-		        overlayClosePetAction: 'ééå¯µç©',
-		        desktopOverlayEnabledTitle: 'åç¨æ¡é¢æµ®å±¤',
-		        desktopOverlayEnabledSubtitle: 'å¨éææ¡é¢å¤¥ä¼´è¦çªä¸­é¡¯ç¤ºå¯µç©ã',
-		        desktopOverlayDeviceOverrideTitle: 'æ­¤è£ç½®ä¸çæ¡é¢æµ®å±¤',
-		        desktopOverlayVisibilityModeTitle: 'æ­¤è£ç½®ä¸çæµ®å±¤å¯è¦åº¦',
-		        desktopOverlayVisibilityModeSubtitle: 'é¸ææ¡é¢å¯µç©å¨æ¬æ©ä½æé¡¯ç¤ºã',
-		        desktopOverlayResetPositionTitle: 'éè¨­ä½ç½®',
-		        desktopOverlayResetPositionSubtitle: 'å°æµ®å±¤ç§»åå³ä¸è§ã',
-		        overrideInherit: 'å¸³æ¶å¼',
-		        overrideEnabled: 'å·²åç¨',
-		        overrideDisabled: 'å·²åç¨',
-		        visibilityModeInherit: 'å¸³æ¶å¼',
-		        visibilityModeAlwaysWhenEnabled: 'åç¨æä¸å¾é¡¯ç¤º',
-		        visibilityModeAttentionOrActive: 'éè¦æ³¨æææ´»èºæ',
-		        visibilityModeAttentionOnly: 'åéè¦æ³¨ææ',
+		        deviceOverrideTitle: '在此裝置使用',
+		        deviceOverrideSubtitle: '在本機覆寫帳戶寵物設定。',
+		        sourceTitle: '寵物來源',
+		        builtInSubtitle: '內建於 Happier。',
+		        builtInBlinkSubtitle: '把工作階段訊號變成安靜的小狀態燈。',
+		        builtInFurySubtitle: '在進入 production 前壓力測試棘手流程。',
+		        builtInMiloSubtitle: '保持 UI 整潔，並趴在失敗測試上打盹。',
+		        builtInOliSubtitle: '在建置察覺前悄悄送出修復。',
+		        builtInTitiSubtitle: '以資深 staff 的專注整理發布說明。',
+		        localLibraryTitle: '此裝置',
+		        localLibraryFooter: '本機寵物會留在此裝置，除非你將它們匯入帳戶。',
+		        helpDocsTitle: '寵物說明',
+		        helpDocsSubtitle: '開啟 Happier 文件以查看設定和疑難排解。',
+		        detectCodexPetsTitle: '偵測 Codex 寵物',
+		        detectCodexPetsSubtitle: '在本機 Codex homes 中尋找相容寵物。',
+		        detectedCodexPetsTileSubtitle: '已在 Codex 中找到，準備加入此裝置。',
+		        detectedCodexPetsEmptyTitle: '找不到 Codex 寵物',
+		        detectedCodexPetsEmptySubtitle: '在 Codex 中建立一個，然後再次執行偵測。',
+		        detectedCodexPetsErrorTitle: '無法偵測 Codex 寵物',
+		        detectedCodexPetsErrorSubtitle: '請確認 daemon 已連線，然後再試一次。',
+		        detectedCodexPetsNoTargetTitle: '沒有可用的 daemon',
+		        detectedCodexPetsNoTargetSubtitle: '在此電腦上啟動 Happier，然後再次偵測 Codex 寵物。',
+		        detectedCodexPetsDaemonMismatchTitle: '更新 daemon 以偵測寵物',
+		        detectedCodexPetsDaemonMismatchSubtitle: '此 daemon 尚未開放寵物偵測。重新整理 stack 後再試一次。',
+		        useOnThisDeviceTitle: '在此裝置使用',
+		        useOnThisDeviceSubtitle: '選擇本機寵物且不更改帳戶預設值。',
+		        importedLocalSubtitle: '已從此裝置上的 Codex 匯入。',
+		        removeFromDeviceTitle: '從裝置移除',
+		        removeFromDeviceSubtitle: '從此裝置移除此本機寵物。',
+		        accountLibraryTitle: '帳戶資料庫',
+		        accountLibraryFooter: '已同步的寵物可在你登入的裝置上使用。',
+		        accountPetTileSubtitle: '已從你的帳戶同步。',
+		        removeFromDeviceDaemonErrorTitle: '已在本機移除；daemon 清理失敗',
+		        removeFromDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `寵物已從此裝置清單中移除，但 daemon 清理回傳 ${code}。`,
+		        importToDeviceDaemonErrorTitle: '無法匯入寵物',
+		        importToDeviceDaemonErrorSubtitle: ({ code }: { code: string }) => `daemon 無法匯入此寵物。請重新偵測 Codex 寵物後再試。(${code})`,
+		        importToAccountTitle: '匯入帳戶',
+		        importToAccountSubtitle: '上傳相容的本機寵物以跨裝置使用。',
+		        desktopOverlayTitle: '桌面浮層',
+		        overlayTrayTitle: '寵物活動',
+		        overlayStatusWaiting: '等待中',
+		        overlayStatusFailed: '失敗',
+		        overlayStatusReview: '審查',
+		        overlayStatusRunning: '執行中',
+		        overlayQuickReplyPlaceholder: '快速回覆',
+		        overlayReplyAction: '回覆',
+		        overlayQuickReplyAction: '傳送快速回覆',
+		        overlayDismissAction: '忽略活動',
+		        overlayTuckAction: '收起',
+		        overlayClosePetAction: '關閉寵物',
+		        desktopOverlayEnabledTitle: '啟用桌面浮層',
+		        desktopOverlayEnabledSubtitle: '在透明桌面夥伴視窗中顯示寵物。',
+		        desktopOverlayDeviceOverrideTitle: '此裝置上的桌面浮層',
+		        desktopOverlayVisibilityModeTitle: '此裝置上的浮層可見度',
+		        desktopOverlayVisibilityModeSubtitle: '選擇桌面寵物在本機何時顯示。',
+		        desktopOverlayResetPositionTitle: '重設位置',
+		        desktopOverlayResetPositionSubtitle: '將浮層移回右下角。',
+		        overrideInherit: '帳戶值',
+		        overrideEnabled: '已啟用',
+		        overrideDisabled: '已停用',
+		        visibilityModeInherit: '帳戶值',
+		        visibilityModeAlwaysWhenEnabled: '啟用時一律顯示',
+		        visibilityModeAttentionOrActive: '需要注意或活躍時',
+		        visibilityModeAttentionOnly: '僅需要注意時',
 		    },
 
 		    settingsNotifications: {
-        mutePhoneWhenComputerFocusedTitle: "é»è¦è¦çªåå¾ç¦é»æéé³ææ©éç¥",
-        mutePhoneWhenComputerFocusedSubtitle: "ä»»ä¸é»è¦ä¸ç Happier è¦çªåå¾ç¦é»æï¼ä¸å³éå°±ç·åè«æ±æ¨æ­éç¥ãææé»è¦è¦çªé½å¤±å»ç¦é»å¾æ¢å¾©éç¥ã",
+        mutePhoneWhenComputerFocusedTitle: "電腦視窗取得焦點時靜音手機通知",
+        mutePhoneWhenComputerFocusedSubtitle: "任一電腦上的 Happier 視窗取得焦點時，不傳送就緒和請求推播通知。所有電腦視窗都失去焦點後恢復通知。",
 		        badges: {
-		            title: 'æ­¤è£ç½®çå¾½ç« ',
-		            footer: 'é¸æåªäºæ´»åæå½±é¿æ­¤è£ç½®ç App åç¤ºå¾½ç« ã',
-		            enabledTitle: 'åç¨å¾½ç« ',
-	            enabledSubtitle: 'ç¶æéè¦æ³¨æçæ´»åæï¼å¨ App åç¤ºä¸é¡¯ç¤ºå¾½ç« ',
-	            unreadTitle: 'æªè®å·¥ä½éæ®µ',
-	            unreadSubtitle: 'è¨ç®å·ææªè®éå­ç¨¿æ´»åçå·¥ä½éæ®µ',
-	            permissionRequestsTitle: 'æ¬éè«æ±',
-	            permissionRequestsSubtitle: 'è¨ç®ç­å¾æ¹åçå·¥ä½éæ®µ',
-	            userActionsTitle: 'æä½è«æ±',
-	            userActionsSubtitle: 'è¨ç®ç­å¾åç­æç¢ºèªçå·¥ä½éæ®µ',
-	            queuedTitle: 'å·²æéçä½¿ç¨èè¼¸å¥',
-	            queuedSubtitle: 'è¨ç®ä»ææéå·¥ä½å°æªéåºçå·¥ä½éæ®µ',
-	            friendRequestsTitle: 'å¥½åè«æ±',
-	            friendRequestsSubtitle: 'å°æ¶å°çå¥½åè«æ±ç´å¥æ¸å­å¾½ç« ',
-	            desktopDotTitle: 'æ¡é¢ Dock é»',
-	            desktopDotSubtitle: 'å¨æ¡é¢ä¸ï¼ç¶åªæéæ¸å­çæ¶ä»¶å£æ´»åæé¡¯ç¤ºä¸åé»',
+		            title: '此裝置的徽章',
+		            footer: '選擇哪些活動會影響此裝置的 App 圖示徽章。',
+		            enabledTitle: '啟用徽章',
+	            enabledSubtitle: '當有需要注意的活動時，在 App 圖示上顯示徽章',
+	            unreadTitle: '未讀工作階段',
+	            unreadSubtitle: '計算具有未讀逐字稿活動的工作階段',
+	            permissionRequestsTitle: '權限請求',
+	            permissionRequestsSubtitle: '計算等待批准的工作階段',
+	            userActionsTitle: '操作請求',
+	            userActionsSubtitle: '計算等待回答或確認的工作階段',
+	            queuedTitle: '已排隊的使用者輸入',
+	            queuedSubtitle: '計算仍有排隊工作尚未送出的工作階段',
+	            friendRequestsTitle: '好友請求',
+	            friendRequestsSubtitle: '將收到的好友請求納入數字徽章',
+	            desktopDotTitle: '桌面 Dock 點',
+	            desktopDotSubtitle: '在桌面上，當只有非數字的收件匣活動時顯示一個點',
 	        },
         local: {
-            title: 'æ­¤è£ç½®çæ¬æ©éç¥',
-            footer: 'éäºæ§å¶æå½±é¿éç¥å¨æ­¤è£ç½®ä¸çé¡¯ç¤ºæ¹å¼ã',
-            enabledSubtitle: 'åè¨±æ­¤è£ç½®é¡¯ç¤ºæ¬æ©éç¥',
-	            readyTitle: 'å°±ç·',
-	            readySubtitle: 'ç¶ä¸è¼ªå®ææé¡¯ç¤ºæ¬æ©éç¥',
-	            readyPreviewTitle: 'å°±ç·è¨æ¯é è¦½',
-            readyPreviewSubtitle: 'å¨æ­¤è£ç½®çå°±ç·éç¥ä¸­åå«ææ°çå©çè¨æ¯',
-	            requestPreviewTitle: "è«æ±é è¦½",
-	            requestPreviewSubtitle: "åå«éè¦ææ¬çå½ä»¤ãåé¡ååç­é¸é ãéäºå§å®¹å¯è½æé¡¯ç¤ºå¨éå®ç«é¢ä¸ã",
-            permissionRequestsTitle: 'æ¬éè«æ±',
-            permissionRequestsSubtitle: 'ç¶å·¥ä½éæ®µéè¦æ¹åæé¡¯ç¤ºæ¬æ©éç¥',
-            userActionsTitle: 'æä½è«æ±',
-            userActionsSubtitle: 'ç¶å·¥ä½éæ®µéè¦ä½ çè¼¸å¥æé¡¯ç¤ºæ¬æ©éç¥',
+            title: '此裝置的本機通知',
+            footer: '這些控制會影響通知在此裝置上的顯示方式。',
+            enabledSubtitle: '允許此裝置顯示本機通知',
+	            readyTitle: '就緒',
+	            readySubtitle: '當一輪完成時顯示本機通知',
+	            readyPreviewTitle: '就緒訊息預覽',
+            readyPreviewSubtitle: '在此裝置的就緒通知中包含最新的助理訊息',
+	            requestPreviewTitle: "請求預覽",
+	            requestPreviewSubtitle: "包含需要授權的命令、問題和回答選項。這些內容可能會顯示在鎖定畫面上。",
+            permissionRequestsTitle: '權限請求',
+            permissionRequestsSubtitle: '當工作階段需要批准時顯示本機通知',
+            userActionsTitle: '操作請求',
+            userActionsSubtitle: '當工作階段需要你的輸入時顯示本機通知',
         },
         desktop: {
-            title: 'æ¡é¢éç¥',
-            footer: 'æª¢æ¥æ­¤æ¡é¢ App çæ¬æ©éç¥å³éã',
+            title: '桌面通知',
+            footer: '檢查此桌面 App 的本機通知傳遞。',
             permission: {
-                title: 'ç³»çµ±æ¬é',
-                checkingSubtitle: 'æ­£å¨æª¢æ¥ macOS éç¥æ¬é',
-                grantedSubtitle: 'macOS åè¨±æ­¤ App å³ééç¥',
-                notGrantedSubtitle: 'é»ä¸ä¸ä»¥è«æ± macOS éç¥æ¬é',
-                errorSubtitle: 'ç¡æ³è®å macOS éç¥æ¬é',
+                title: '系統權限',
+                checkingSubtitle: '正在檢查 macOS 通知權限',
+                grantedSubtitle: 'macOS 允許此 App 傳送通知',
+                notGrantedSubtitle: '點一下以請求 macOS 通知權限',
+                errorSubtitle: '無法讀取 macOS 通知權限',
             },
         },
         push: {
-            title: 'æ¨æ­éç¥',
-            footer: 'ç¶å·¥ä½éæ®µéè¦ä½ æ³¨ææï¼éäºéç¥æç±ä½ ç CLI éé Expo å³éã',
-            enabledSubtitle: 'åè¨±æ­¤å¸³æ¶æ¥æ¶æ¨æ­éç¥',
-            troubleshootTitle: 'çé£æè§£',
-            troubleshootSubtitle: 'æ¥çæ¬éèå·²è¨»åè£ç½®',
+            title: '推播通知',
+            footer: '當工作階段需要你注意時，這些通知會由你的 CLI 透過 Expo 傳送。',
+            enabledSubtitle: '允許此帳戶接收推播通知',
+            troubleshootTitle: '疑難排解',
+            troubleshootSubtitle: '查看權限與已註冊裝置',
         },
         connectedServices: {
-            title: 'æä¾èå¾©å',
-            footer: 'æ§å¶å¸³æ¶åæèéé¡å¾©åéç¥ã',
+            title: '提供者復原',
+            footer: '控制帳戶切換與配額復原通知。',
             accountSwitch: {
-                title: 'å¸³æ¶åæ',
-                subtitle: 'ç¶ Happier èªåå°æä¾èåæå°å¦ä¸åå·²é£æ¥å¸³æ¶æéç¥',
+                title: '帳戶切換',
+                subtitle: '當 Happier 自動將提供者切換到另一個已連接帳戶時通知',
             },
             quotaBlocked: {
-                title: 'éé¡åé»',
-                subtitle: 'ç¶æä¾èå éé¡èç¡èç¡æ³ç¹¼çºæéç¥',
+                title: '配額受阻',
+                subtitle: '當提供者因配額耗盡而無法繼續時通知',
             },
             quotaRecovered: {
-                title: 'éé¡å·²å¾©å',
-                subtitle: 'ç¶åé»çæä¾èå¯ä»¥åæ¬¡ç¹¼çºæéç¥',
+                title: '配額已復原',
+                subtitle: '當受阻的提供者可以再次繼續時通知',
             },
         },
         pushPriming: {
-            title: 'éåéç¥ï¼',
-            body: 'Happier å¯ä»¥å¨ä»£çå®æå·¥ä½ãéè¦æ¬éæ±ºå®ææ­£å¨ç­å¾ä½ æéç¥ä½ ãä½ é¨æå¯ä»¥å¨è¨­å®ä¸­è®æ´ã',
-            accept: 'éå',
-            decline: 'æ«ä¸',
-            blockedTitle: 'éç¥å·²è¢«å°é',
-            blockedBody: 'æ­¤æç¨ç¨å¼çéç¥å·²å¨ç³»çµ±è¨­å®ä¸­ééãè«éåè¨­å®ä»¥åè¨±éç¥ã',
-            openSettings: 'éåè¨­å®',
-            openSettingsFailed: 'ç¡æ³éåç³»çµ±è¨­å®ã',
+            title: '開啟通知？',
+            body: 'Happier 可以在代理完成工作、需要權限決定或正在等待你時通知你。你隨時可以在設定中變更。',
+            accept: '開啟',
+            decline: '暫不',
+            blockedTitle: '通知已被封鎖',
+            blockedBody: '此應用程式的通知已在系統設定中關閉。請開啟設定以允許通知。',
+            openSettings: '開啟設定',
+            openSettingsFailed: '無法開啟系統設定。',
         },
         pushTroubleshooting: {
             remoteTest: {
-                title: "å³éé ç«¯æ¸¬è©¦",
-                subtitle: "ééé£ç·è³æ­¤ Home çæ©å¨ï¼åæ­¤ææ©å³éçå¯¦çæ¨æ­éç¥ã",
-                notRegistered: "è«è¨»åæ­¤ææ©çæ¬æï¼ç¶å¾éè©¦ã",
-                noMachine: "è«å°æ©å¨é£ç·è³æ­¤ Homeï¼ä»¥å³éé ç«¯æ¸¬è©¦ã",
-                accepted: "æ¨æ­æåå·²æ¥åæ¸¬è©¦ãéä¸¦ä¸ç¢ºèªææ©å·²æ¶å°æé¡¯ç¤ºéç¥ãè«æª¢æ¥éç¥ã",
-                rejected: "æ¨æ­æåæªç¢ºèªæ¥åãåæ¬¡åè©¦åï¼è«æª¢æ¥éç¥åè¨»åçæã",
-                invalidCredentials: "æ¨æ­ä¾æåæçµäºæ­¤æç¨ç¨å¼çæè­ãè«æª¢æ¥ APNs æ FCM è¨­å®ã",
-                unsupported: "è«æ´æ°æé£ç·æ©å¨ç Happier CLIï¼ä»¥å³éé ç«¯æ¸¬è©¦ã",
-                unconfirmed: "ç¡æ³ç¢ºèªçµæãè«æ±ä»å¯è½å®æï¼åæ¬¡åè©¦åè«æª¢æ¥éç¥ã",
+                title: "傳送遠端測試",
+                subtitle: "透過連線至此 Home 的機器，向此手機傳送真實的推播通知。",
+                notRegistered: "請註冊此手機的權杖，然後重試。",
+                noMachine: "請將機器連線至此 Home，以傳送遠端測試。",
+                accepted: "推播服務已接受測試。這並不確認手機已收到或顯示通知。請檢查通知。",
+                rejected: "推播服務未確認接受。再次嘗試前，請檢查通知和註冊狀態。",
+                invalidCredentials: "推播供應商拒絕了此應用程式的憑證。請檢查 APNs 或 FCM 設定。",
+                unsupported: "請更新所連線機器的 Happier CLI，以傳送遠端測試。",
+                unconfirmed: "無法確認結果。請求仍可能完成；再次嘗試前請檢查通知。",
             },
             status: {
-                title: 'çæ',
-                footer: 'æª¢æ¥å¸³æ¶è¨­å®ãä½æ¥­ç³»çµ±æ¬éèä¼ºæå¨è¨»åçæã',
-                accountSettingTitle: 'å¸³æ¶è¨­å®',
-                accountSettingEnabledSubtitle: 'æ­¤å¸³æ¶å·²åç¨æ¨æ­éç¥',
-                accountSettingDisabledSubtitle: 'æ­¤å¸³æ¶å·²åç¨æ¨æ­éç¥',
+                title: '狀態',
+                footer: '檢查帳戶設定、作業系統權限與伺服器註冊狀態。',
+                accountSettingTitle: '帳戶設定',
+                accountSettingEnabledSubtitle: '此帳戶已啟用推播通知',
+                accountSettingDisabledSubtitle: '此帳戶已停用推播通知',
             },
             permission: {
-                title: 'æ¬é',
-                loading: 'è¼å¥ä¸­â¦',
-                loadingSubtitle: 'æ­£å¨æª¢æ¥éç¥æ¬é',
-                runtimeUnavailable: 'ç¡æ³ä½¿ç¨',
-                runtimeUnavailableSubtitle: 'ç¡æ³å¨æ­¤è£ç½®ä¸é£ç·è³éç¥æåã',
-                runtimeTimeoutSubtitle: 'éç¥æåæªåæãè«æª¢æ¥éç¼ä¼ºæå¨é£ç·å¾éè©¦ã',
-                unsupported: 'ä¸æ¯æ´',
-                unsupportedSubtitle: 'Web ä¸ç¡æ³ä½¿ç¨æ¨æ­æ¬éã',
-                allowed: 'å·²åè¨±',
-                allowedSubtitle: 'æ­¤æç¨ç¨å¼å·²åè¨±éç¥ã',
-                denied: 'å·²æçµ',
-                notRequested: 'å°æªè«æ±',
-                canAskAgainSubtitle: 'é»æä»¥è«æ±æ¬éã',
-                openSettingsSubtitle: 'é»æä»¥éåç³»çµ±è¨­å®ã',
+                title: '權限',
+                loading: '載入中…',
+                loadingSubtitle: '正在檢查通知權限',
+                runtimeUnavailable: '無法使用',
+                runtimeUnavailableSubtitle: '無法在此裝置上連線至通知服務。',
+                runtimeTimeoutSubtitle: '通知服務未回應。請檢查開發伺服器連線後重試。',
+                unsupported: '不支援',
+                unsupportedSubtitle: 'Web 上無法使用推播權限。',
+                allowed: '已允許',
+                allowedSubtitle: '此應用程式已允許通知。',
+                denied: '已拒絕',
+                notRequested: '尚未請求',
+                canAskAgainSubtitle: '點按以請求權限。',
+                openSettingsSubtitle: '點按以開啟系統設定。',
             },
             token: {
-                title: 'æ­¤è£ç½®',
-                subtitle: ({ fingerprint }: { fingerprint: string }) => `ç®å Tokenï¼${fingerprint}`,
-                unavailableSubtitle: 'ç¡æ³è®å Expo æ¨æ­ Tokenã',
-                checkingSubtitle: 'æ­£å¨è®åæ­¤è£ç½®çæ¬æâ¦',
-                runtimeUnavailableSubtitle: 'ç¡æ³å¨æ­¤è£ç½®ä¸é£ç·è³éç¥æåã',
-                runtimeTimeoutSubtitle: 'éç¥æåæªå¨æéå§åæã',
-                deviceUnavailableSubtitle: 'æ­¤çæ¬ç¡æ³æä¾æ¨æ­æ¬æãè«ç¢ºèªæ­¤æç¨ç¨å¼çæ¬å·²åç¨æ¨æ­éç¥ã',
-                registered: 'å·²è¨»å',
+                title: '此裝置',
+                subtitle: ({ fingerprint }: { fingerprint: string }) => `目前 Token：${fingerprint}`,
+                unavailableSubtitle: '無法讀取 Expo 推播 Token。',
+                checkingSubtitle: '正在讀取此裝置的權杖…',
+                runtimeUnavailableSubtitle: '無法在此裝置上連線至通知服務。',
+                runtimeTimeoutSubtitle: '通知服務未在時限內回應。',
+                deviceUnavailableSubtitle: '此版本無法提供推播權杖。請確認此應用程式版本已啟用推播通知。',
+                registered: '已註冊',
             },
             actions: {
-                title: 'æä½',
-                footer: 'å¦ææ¨æ­éç¥æ²æééï¼è«åè©¦ä»¥ä¸æ­¥é©ã',
-                requestPermissionTitle: 'è«æ±æ¬é',
-                requestPermissionSubtitle: 'åä½æ¥­ç³»çµ±è«æ±éç¥æ¬éã',
-                reregisterTitle: 'éæ°è¨»å Token',
-                reregisterSubtitle: 'åæ¬¡å°æ­¤è£ç½®ç Token å³éå°ä¼ºæå¨ã',
-                refreshTitle: 'éæ°æ´ç',
-                refreshSubtitle: 'éæ°è¼å¥æ¬éãToken èä¼ºæå¨è£ç½®ã',
+                title: '操作',
+                footer: '如果推播通知沒有送達，請嘗試以下步驟。',
+                requestPermissionTitle: '請求權限',
+                requestPermissionSubtitle: '向作業系統請求通知權限。',
+                reregisterTitle: '重新註冊 Token',
+                reregisterSubtitle: '再次將此裝置的 Token 傳送到伺服器。',
+                refreshTitle: '重新整理',
+                refreshSubtitle: '重新載入權限、Token 與伺服器裝置。',
             },
             devices: {
-                title: 'å·²è¨»åè£ç½®',
+                title: '已註冊裝置',
                 footer: ({ count, serverUrl }: { count: string; serverUrl: string }) =>
-                    `${serverUrl} ä¸æ ${count} å Token`,
-                emptyTitle: 'æ²æè£ç½®',
-                emptySubtitle: 'æ­¤å¸³æ¶å¨ä¼ºæå¨ä¸æ²æè¨»åä»»ä½æ¨æ­ Tokenã',
-                clientServerUrl: ({ url }: { url: string }) => `ä¼ºæå¨ï¼${url}`,
-                registeredAt: ({ at }: { at: string }) => `è¨»åï¼${at}`,
-                lastSeenAt: ({ at }: { at: string }) => `æå¾åºç¾ï¼${at}`,
-                thisDevice: 'æ­¤è£ç½®',
+                    `${serverUrl} 上有 ${count} 個 Token`,
+                emptyTitle: '沒有裝置',
+                emptySubtitle: '此帳戶在伺服器上沒有註冊任何推播 Token。',
+                clientServerUrl: ({ url }: { url: string }) => `伺服器：${url}`,
+                registeredAt: ({ at }: { at: string }) => `註冊：${at}`,
+                lastSeenAt: ({ at }: { at: string }) => `最後出現：${at}`,
+                thisDevice: '此裝置',
             },
-            loadError: 'ç¡æ³è¼å¥æ¨æ­éç¥çæã',
-            authRequired: 'è«åç»å¥ä»¥ç®¡çæ¨æ­éç¥ã',
+            loadError: '無法載入推播通知狀態。',
+            authRequired: '請先登入以管理推播通知。',
             remove: {
-                confirmTitle: 'ç§»é¤è£ç½®',
-                confirmBody: ({ fingerprint }: { fingerprint: string }) => `è¦ç§»é¤æ¨æ­ Token ${fingerprint} åï¼`,
-                error: 'ç§»é¤æ¨æ­ Token å¤±æã',
+                confirmTitle: '移除裝置',
+                confirmBody: ({ fingerprint }: { fingerprint: string }) => `要移除推播 Token ${fingerprint} 嗎？`,
+                error: '移除推播 Token 失敗。',
             },
         },
 	        webhooks: {
-	            title: 'Webhook éç¥',
-	            footer: 'å°é ç«¯æ´»åéç¥å³éå°æ­¤å¸³æ¶çå¶ä» webhook ç«¯é»ã',
-	            addTitle: 'æ°å¢ webhook',
-	            addSubtitle: 'å°éç¥å³éå°å¦ä¸åç«¯é»',
-            emptyTitle: 'æ²æ webhook ç®¡é',
-            emptySubtitle: 'æ°å¢ webhookï¼å°é ç«¯æ´»åäºä»¶å³éå° Expo æ¨æ­ä¹å¤çå°æ¹ã',
-            enabledTitle: 'åç¨ webhook',
-            enabledSubtitle: 'Webhook éç¥å·²åç¨',
-            disabledSubtitle: 'Webhook éç¥å·²åç¨',
-            channelEnabledSubtitle: 'åè¨±æ­¤ç«¯é»æ¥æ¶æ´»åéç¥',
-            urlPromptTitle: 'Webhook ç¶²å',
-            urlPromptSubtitle: 'è¼¸å¥æ­¤éç¥ webhook çç®æ¨ URLã',
+	            title: 'Webhook 通知',
+	            footer: '將遠端活動通知傳送到此帳戶的其他 webhook 端點。',
+	            addTitle: '新增 webhook',
+	            addSubtitle: '將通知傳送到另一個端點',
+            emptyTitle: '沒有 webhook 管道',
+            emptySubtitle: '新增 webhook，將遠端活動事件傳送到 Expo 推播之外的地方。',
+            enabledTitle: '啟用 webhook',
+            enabledSubtitle: 'Webhook 通知已啟用',
+            disabledSubtitle: 'Webhook 通知已停用',
+            channelEnabledSubtitle: '允許此端點接收活動通知',
+            urlPromptTitle: 'Webhook 網址',
+            urlPromptSubtitle: '輸入此通知 webhook 的目標 URL。',
             urlPromptPlaceholder: 'https://hooks.example.test/notify',
-            invalidUrlTitle: 'Webhook URL ç¡æ',
-            invalidUrlSubtitle: 'è«è¼¸å¥ææç HTTP æ HTTPS URLã',
-            deleteTitle: 'ç§»é¤ webhook',
-            deleteConfirm: ({ url }: { url: string }) => `è¦åæ­¢å³ééç¥å° ${url} åï¼`,
-            signingSecretTitle: 'ç°½ç« ç§å¯',
-            signingSecretEmptySubtitle: 'æ°å¢å±äº«ç§å¯ä»¥ç°½ç½² webhook è¼è·',
-            signingSecretConfiguredSubtitle: 'Webhook è¼è·æä»¥å±äº«ç§å¯ç°½ç½²',
-            signingSecretPromptTitle: 'Webhook ç°½ç« ç§å¯',
-            signingSecretPromptSubtitleAdd: 'è¼¸å¥å±äº«ç§å¯ä»¥ç°½ç½²æ­¤ webhook è¼è·ã',
-            signingSecretPromptSubtitleReplace: 'è¼¸å¥æ°çå±äº«ç§å¯ä»¥åä»£ç¾æçç°½ç« ç§å¯ã',
+            invalidUrlTitle: 'Webhook URL 無效',
+            invalidUrlSubtitle: '請輸入有效的 HTTP 或 HTTPS URL。',
+            deleteTitle: '移除 webhook',
+            deleteConfirm: ({ url }: { url: string }) => `要停止傳送通知到 ${url} 嗎？`,
+            signingSecretTitle: '簽章秘密',
+            signingSecretEmptySubtitle: '新增共享秘密以簽署 webhook 載荷',
+            signingSecretConfiguredSubtitle: 'Webhook 載荷會以共享秘密簽署',
+            signingSecretPromptTitle: 'Webhook 簽章秘密',
+            signingSecretPromptSubtitleAdd: '輸入共享秘密以簽署此 webhook 載荷。',
+            signingSecretPromptSubtitleReplace: '輸入新的共享秘密以取代現有的簽章秘密。',
             signingSecretPromptPlaceholder: 'shared-secret',
-            signingSecretClearAction: 'æ¸é¤ç§å¯',
-            readyTitle: 'å°±ç·',
-            readySubtitle: 'ç¶ä¸è¼ªçµæä¸ä»£çæ­£å¨ç­å¾ä½ çå½ä»¤æå³é',
-            readyPreviewTitle: 'å°±ç·è¨æ¯é è¦½',
-            readyPreviewSubtitle: 'å¨æ­¤ webhook çå°±ç·éç¥ä¸­åå«ææ°çå©çè¨æ¯æå­',
-            requestPreviewTitle: "è«æ±é è¦½",
-            requestPreviewSubtitle: "å¨æ­¤ webhook çè³æä¸­åå«éè¦ææ¬çå½ä»¤ãåé¡ååç­é¸é ã",
-            permissionRequestsTitle: 'æ¬éè«æ±',
-            permissionRequestsSubtitle: 'ç¶å·¥ä½éæ®µå ç­å¾æ¹åèè¢«é»ææå³é',
-            userActionsTitle: 'æä½è«æ±',
-            userActionsSubtitle: 'ç¶å·¥ä½éæ®µéè¦åç­æç¢ºèªæå³é',
+            signingSecretClearAction: '清除秘密',
+            readyTitle: '就緒',
+            readySubtitle: '當一輪結束且代理正在等待你的命令時傳送',
+            readyPreviewTitle: '就緒訊息預覽',
+            readyPreviewSubtitle: '在此 webhook 的就緒通知中包含最新的助理訊息文字',
+            requestPreviewTitle: "請求預覽",
+            requestPreviewSubtitle: "在此 webhook 的資料中包含需要授權的命令、問題和回答選項。",
+            permissionRequestsTitle: '權限請求',
+            permissionRequestsSubtitle: '當工作階段因等待批准而被阻擋時傳送',
+            userActionsTitle: '操作請求',
+            userActionsSubtitle: '當工作階段需要回答或確認時傳送',
         },
         foregroundBehavior: {
-            title: 'æç¨ç¨å¼å§éç¥',
-            footer: 'æ§å¶æ¨ä½¿ç¨æç¨ç¨å¼æçéç¥æ¹å¼ãç®åæ­£å¨æª¢è¦çå·¥ä½éæ®µéç¥ä¸å¾æéé³ã',
-            full: 'å®æ´',
-            fullDescription: 'é¡¯ç¤ºæ©«å¹ä¸¦æ­æ¾é³æ',
-            silent: 'éé³',
-            silentDescription: 'é¡¯ç¤ºæ©«å¹ä½ä¸æ­æ¾é³æ',
-            off: 'éé',
-            offDescription: 'åé¡¯ç¤ºå¾½ç« ï¼ä¸é¡¯ç¤ºæ©«å¹',
+            title: '應用程式內通知',
+            footer: '控制您使用應用程式時的通知方式。目前正在檢視的工作階段通知一律會靜音。',
+            full: '完整',
+            fullDescription: '顯示橫幅並播放音效',
+            silent: '靜音',
+            silentDescription: '顯示橫幅但不播放音效',
+            off: '關閉',
+            offDescription: '僅顯示徽章，不顯示橫幅',
         },
         types: {
-            title: 'é¡å',
-            footer: 'å¦æä½ åªæ³è¦æäºæéï¼å¯ä»¥åç¨åå¥é¡åã',
+            title: '類型',
+            footer: '如果你只想要某些提醒，可以停用個別類型。',
             ready: {
-                title: 'å°±ç·',
-                subtitle: 'ç¶ä¸è¼ªå®æä¸ä»£çæ­£å¨ç­å¾ä½ çå½ä»¤æéç¥',
+                title: '就緒',
+                subtitle: '當一輪完成且代理正在等待你的命令時通知',
             },
             readyPreview: {
-                title: 'å°±ç·è¨æ¯é è¦½',
-                subtitle: 'å¨å°±ç·ååçæ¨æ­éç¥ä¸­åå«ææ°çå©çè¨æ¯æå­',
+                title: '就緒訊息預覽',
+                subtitle: '在就緒回合的推播通知中包含最新的助理訊息文字',
             },
             requestPreview: {
-                title: "è«æ±é è¦½",
-                subtitle: "åå«éè¦ææ¬çå½ä»¤ãåé¡ååç­é¸é ãéäºå§å®¹å¯è½æé¡¯ç¤ºå¨éå®ç«é¢ä¸ã",
+                title: "請求預覽",
+                subtitle: "包含需要授權的命令、問題和回答選項。這些內容可能會顯示在鎖定畫面上。",
             },
             permissionRequests: {
-                title: 'æ¬éè«æ±',
-                subtitle: 'ç¶å·¥ä½éæ®µå ç­å¾æ¹åèè¢«é»å¡æéç¥',
+                title: '權限請求',
+                subtitle: '當工作階段因等待批准而被阻塞時通知',
             },
             userActions: {
-                title: 'æä½è«æ±',
-                subtitle: 'ç¶å·¥ä½éæ®µéè¦ä½ çåç­æç¢ºèªæéç¥',
+                title: '操作請求',
+                subtitle: '當工作階段需要你的回答或確認時通知',
             },
         },
     },
 
     notifications: {
-        permissionActionNeedsReview: "ç¡æ³ç¢ºèªå¾éç¥å³éçåè¦ãè«åæª¢æ¥å¾èçè«æ±ï¼åæ¬¡åè¦ã",
-        permissionActionReviewUnavailable: "ç¡æ³éåæ­¤åè¦å°æç Home åå¸³æ¶ãè«å¨è¨­å®ä¸­æª¢æ¥é£ç·èç»å¥çæï¼åæª¢æ¥å¾èçè«æ±ã",
+        permissionActionNeedsReview: "無法確認從通知傳送的回覆。請先檢查待處理請求，再次回覆。",
+        permissionActionReviewUnavailable: "無法開啟此回覆對應的 Home 和帳戶。請在設定中檢查連線與登入狀態，再檢查待處理請求。",
         actions: {
-            reviewPendingRequests: "æª¢æ¥å¾èçè«æ±",
-            questionReply: "åè¦",
-            questionPlaceholder: "ä½ çåç­",
-            allow: 'åè¨±',
-            deny: 'æçµ',
-            answer: 'åç­',
+            reviewPendingRequests: "檢查待處理請求",
+            questionReply: "回覆",
+            questionPlaceholder: "你的回答",
+            allow: '允許',
+            deny: '拒絕',
+            answer: '回答',
         },
         activity: {
-            defaultSessionTitle: 'å·¥ä½éæ®µ',
-            readyFallbackBody: 'éä¸è¼ªå·²å®æãéåå·¥ä½éæ®µä»¥ç¹¼çºã',
-            permissionFallbackBody: 'éè¦æ ¸åã',
-            userActionFallbackBody: 'æ­¤å·¥ä½éæ®µéè¦ä½ çè¼¸å¥ã',
+            defaultSessionTitle: '工作階段',
+            readyFallbackBody: '這一輪已完成。開啟工作階段以繼續。',
+            permissionFallbackBody: '需要核准。',
+            userActionFallbackBody: '此工作階段需要你的輸入。',
             requestLabels: {
-                command: "å½ä»¤",
-                file: "æªæ¡",
-                selectOne: "å®é¸",
-                selectMultiple: "è¤é¸",
-                customAnswer: "åè¨±èªè¨åç­",
-                localMessages: "æ¬æ©è¨æ¯",
-                remoteMessages: "é ç«¯è¨æ¯",
+                command: "命令",
+                file: "檔案",
+                selectOne: "單選",
+                selectMultiple: "複選",
+                customAnswer: "允許自訂回答",
+                localMessages: "本機訊息",
+                remoteMessages: "遠端訊息",
             },
         },
         channels: {
-            default: 'é è¨­',
-            permissionRequests: 'æ¬éè«æ±',
-            userActionRequests: 'æä½è«æ±',
+            default: '預設',
+            permissionRequests: '權限請求',
+            userActionRequests: '操作請求',
         },
     },
 
     settingsProviders: {
         sessionRetention: {
-            invalidSettings: "ä¿®å¾© Claude è¨­å®ä¸­ç¡æç JSONï¼ç¶å¾éæ°é£æ¥æ­¤æ©å¨ä»¥éè©¦ã",
-            permissionDenied: "åè¨±å­å Claude è¨­å®æªï¼ç¶å¾éæ°é£æ¥æ­¤æ©å¨ä»¥éè©¦ã",
-            writeFailed: "ç¡æ³å²å­ Claude è¨­å®ãæª¢æ¥æªæ¡å­åæ¬éï¼ç¶å¾éæ°é£æ¥æ­¤æ©å¨ä»¥éè©¦ã",
-            managedUnreadable: "ç¡æ³è®åçµç¹è¨­å®ãè®æ´ä¿çæéåï¼è«æª¢æ¥ Claude ä¸­çæ¬éã",
-            group: "ç¾¤çµ",
-            title: "å·¥ä½éæ®µä¿çæé",
-            footer: "å¨åå°æ©å¨ä¸è¨­å® Claude ä½¿ç¨èå±¤ç´çä¿çæéãå°æ¡ãçµç¹ææç¢ºçååè¨­å®å¯è½è¦å¯«æ­¤è¨­å®ã",
-            policy: "ä¿çæ¬æ©æ­·å²",
-            unmanaged: "ä¿çç¾æè¨­å®",
-            unmanagedHint: "åæ­¢ç®¡çä¿çæéï¼ååçä¿®æ¹ä¿æä¸è®ã",
-            providerDefault: "Claude é è¨­å¼",
-            providerDefaultHint: "ç§»é¤ä½¿ç¨èå±¤ç´æ¸çæéï¼ä½¿ç¨ Claude é è¨­å¼ã",
-            year: "1 å¹´ï¼365 å¤©ï¼",
-            century: "100 å¹´ï¼36,500 å¤©ï¼",
-            custom: "èªè¨å¤©æ¸",
-            customDays: "å¤©æ¸",
-            invalidDays: "è«è¼¸å¥æ­£æ´æ¸å¤©æ¸ã",
-            machines: "æ©å¨çæ",
-            noMachines: "å·²éå°çæ©å¨å°é¡¯ç¤ºæ¼æ­¤ã",
-            native: "åç Claude",
-            profile: "è¨­å®æª",
-            applied: "å·²è¨­å®",
-            unmanagedStatus: "æªç®¡ç",
-            pending: "ç­å¾æ©å¨",
-            unknown: "æ´æ° daemon ä»¥åå ±çæ",
-            error: "ç¡æ³å¥ç¨ä¿çæé",
-            managed: "çµç¹ååå¯è½è¦å¯«ä¿çæé",
-            offline: "é¢ç· Â· ä¸æ¬¡ç¢ºèªççæ",
-            confirmTitle: "ç¸®ç­ Claude å·¥ä½éæ®µä¿çæéï¼",
-            confirmBody: "è¼ç­çæéå¯è½è® Claude åªé¤è¼èçæ¬æ©æ­·å²ãåªé¤çæ­·å²ç¡æ³å¾©åãå°æ¡æçµç¹è¨­å®å¯è½æè¦å¯«æ­¤ä½¿ç¨èè¨­å®ã",
-            confirmAction: "å¥ç¨ä¿çæé",
+            invalidSettings: "修復 Claude 設定中無效的 JSON，然後重新連接此機器以重試。",
+            permissionDenied: "允許存取 Claude 設定檔，然後重新連接此機器以重試。",
+            writeFailed: "無法儲存 Claude 設定。檢查檔案存取權限，然後重新連接此機器以重試。",
+            managedUnreadable: "無法讀取組織設定。變更保留期限前，請檢查 Claude 中的權限。",
+            group: "群組",
+            title: "工作階段保留期限",
+            footer: "在各台機器上設定 Claude 使用者層級的保留期限。專案、組織或明確的啟動設定可能覆寫此設定。",
+            policy: "保留本機歷史",
+            unmanaged: "保留現有設定",
+            unmanagedHint: "停止管理保留期限；先前的修改保持不變。",
+            providerDefault: "Claude 預設值",
+            providerDefaultHint: "移除使用者層級清理期限，使用 Claude 預設值。",
+            year: "1 年（365 天）",
+            century: "100 年（36,500 天）",
+            custom: "自訂天數",
+            customDays: "天數",
+            invalidDays: "請輸入正整數天數。",
+            machines: "機器狀態",
+            noMachines: "已配對的機器將顯示於此。",
+            native: "原生 Claude",
+            profile: "設定檔",
+            applied: "已設定",
+            unmanagedStatus: "未管理",
+            pending: "等待機器",
+            unknown: "更新 daemon 以回報狀態",
+            error: "無法套用保留期限",
+            managed: "組織原則可能覆寫保留期限",
+            offline: "離線 · 上次確認的狀態",
+            confirmTitle: "縮短 Claude 工作階段保留期限？",
+            confirmBody: "較短的期限可能讓 Claude 刪除較舊的本機歷史。刪除的歷史無法復原。專案或組織設定可能會覆寫此使用者設定。",
+            confirmAction: "套用保留期限",
         },
-        title: 'AI ä¾æåè¨­å®',
-        entrySubtitle: 'è¨­å®ä¾æåå°å±¬é¸é ',
-        footer: 'è¨­å®ä¾æåå°å±¬é¸é ãéäºè¨­å®å¯è½æå½±é¿å·¥ä½éæ®µè¡çºã',
-            configuration: 'è¨­å®',
-            cliConnection: 'CLI é£ç·',
-            capabilities: 'è½å',
-            models: 'æ¨¡å',
-        providerSubtitle: 'ä¾æåå°å±¬è¨­å®',
-        stateEnabled: 'å·²åç¨',
-        stateDisabled: 'å·²åç¨',
-        channelStable: 'ç©©å®ç',
-        channelExperimental: 'å¯¦é©ç',
-        supported: 'æ¯æ´',
-        notSupported: 'ä¸æ¯æ´',
-        allowed: 'åè¨±',
-        notAllowed: 'ä¸åè¨±',
-        notAvailable: 'ä¸å¯ç¨',
-        enabledTitle: 'å·²åç¨',
-        enabledSubtitle: 'å¨é¸æå¨ãè¨­å®æªèå·¥ä½éæ®µä¸­ä½¿ç¨æ­¤å¾ç«¯',
-        releaseChannelTitle: 'ç¼å¸ç®¡é',
-        capabilitiesTitle: 'è½å',
-        resumeSupportTitle: 'æ¢å¾©æ¯æ´',
-        sessionModeSupportTitle: 'å·¥ä½éæ®µæ¨¡å¼æ¯æ´',
-        runtimeModeSwitchingTitle: 'å·è¡ææ¨¡å¼åæ',
-        localControlTitle: 'æ¬æ©æ§å¶',
-        resumeSupportSupported: 'æ¯æ´',
-        resumeSupportSupportedExperimental: 'æ¯æ´ï¼å¯¦é©ï¼',
-        resumeSupportNotSupported: 'ä¸æ¯æ´',
-        sessionModeNone: 'ç¡ ACP æ¨¡å¼',
-        sessionModeAcpPolicyPresets: 'ACP ç­ç¥é è¨­',
-        sessionModeAcpAgentModes: 'ACP ä»£çæ¨¡å¼',
-        sessionModeDynamicPolicyModes: 'åæç­ç¥æ¨¡å¼',
-        sessionModeDynamicAgentModes: 'åæä»£çæ¨¡å¼',
-        sessionModeStaticAgentModes: 'éæä»£çæ¨¡å¼',
-        runtimeSwitchNone: 'ç¡å·è¡æåæ',
-        runtimeSwitchMetadataGating: 'ç±ä¸­ç¹¼è³æéæ§',
-        runtimeSwitchAcpSetSessionMode: 'ACPï¼setSessionMode',
-        runtimeSwitchSessionModeApi: 'å·¥ä½éæ®µæ¨¡å¼ API',
-        runtimeSwitchProviderNative: 'ä¾æååç',
-        modelsTitle: 'æ¨¡å',
-        modelSelectionTitle: 'æ¨¡åé¸æ',
-        freeformModelIdsTitle: 'èªè¨æ¨¡å ID',
-        defaultModelTitle: 'é è¨­æ¨¡å',
-        catalogModelListTitle: 'ç®éæ¨¡åæ¸å®',
-        catalogModelListEmpty: 'æ²æå¯ç¨çç®éæ¨¡å',
-        dynamicModelProbeTitle: 'åææ¨¡åæ¢æ¸¬',
-        dynamicModelProbeAuto: 'èªå',
-        dynamicModelProbeStaticOnly: 'åéæ',
-        nonAcpApplyScopeTitle: 'é ACP æ¨¡åå¥ç¨ç¯å',
-        nonAcpApplyScopeSpawnOnly: 'å¨å·¥ä½éæ®µéå§æå¥ç¨',
-        nonAcpApplyScopeNextPrompt: 'å¨ä¸ä¸åè¨æ¯æå¥ç¨',
-        acpApplyBehaviorTitle: 'ACP æ¨¡åå¥ç¨è¡çº',
-        acpApplyBehaviorSetModel: 'å³æè¨­å®æ¨¡å',
-        acpApplyBehaviorRestartSession: 'éæ°ååå·¥ä½éæ®µ',
-        acpConfigOptionTitle: 'ACP æ¨¡åè¨­å®é¸é  ID',
-        cliConnectionTitle: 'CLI èé£ç·',
-        detectedCliTitle: 'åµæ¸¬å°ç CLI',
-        installSetupTitle: 'å®è£ / è¨­å®',
-        installInfoSeeSetupGuide: 'æ¥çè¨­å®æå',
-        installInfoUseProviderCliInstaller: 'ä½¿ç¨ä¾æåç CLI å®è£å¨',
+        title: 'AI 供應商設定',
+        entrySubtitle: '設定供應商專屬選項',
+        footer: '設定供應商專屬選項。這些設定可能會影響工作階段行為。',
+            configuration: '設定',
+            cliConnection: 'CLI 連線',
+            capabilities: '能力',
+            models: '模型',
+        providerSubtitle: '供應商專屬設定',
+        stateEnabled: '已啟用',
+        stateDisabled: '已停用',
+        channelStable: '穩定版',
+        channelExperimental: '實驗版',
+        supported: '支援',
+        notSupported: '不支援',
+        allowed: '允許',
+        notAllowed: '不允許',
+        notAvailable: '不可用',
+        enabledTitle: '已啟用',
+        enabledSubtitle: '在選擇器、設定檔與工作階段中使用此後端',
+        releaseChannelTitle: '發布管道',
+        capabilitiesTitle: '能力',
+        resumeSupportTitle: '恢復支援',
+        sessionModeSupportTitle: '工作階段模式支援',
+        runtimeModeSwitchingTitle: '執行時模式切換',
+        localControlTitle: '本機控制',
+        resumeSupportSupported: '支援',
+        resumeSupportSupportedExperimental: '支援（實驗）',
+        resumeSupportNotSupported: '不支援',
+        sessionModeNone: '無 ACP 模式',
+        sessionModeAcpPolicyPresets: 'ACP 策略預設',
+        sessionModeAcpAgentModes: 'ACP 代理模式',
+        sessionModeDynamicPolicyModes: '動態策略模式',
+        sessionModeDynamicAgentModes: '動態代理模式',
+        sessionModeStaticAgentModes: '靜態代理模式',
+        runtimeSwitchNone: '無執行時切換',
+        runtimeSwitchMetadataGating: '由中繼資料門控',
+        runtimeSwitchAcpSetSessionMode: 'ACP：setSessionMode',
+        runtimeSwitchSessionModeApi: '工作階段模式 API',
+        runtimeSwitchProviderNative: '供應商原生',
+        modelsTitle: '模型',
+        modelSelectionTitle: '模型選擇',
+        freeformModelIdsTitle: '自訂模型 ID',
+        defaultModelTitle: '預設模型',
+        catalogModelListTitle: '目錄模型清單',
+        catalogModelListEmpty: '沒有可用的目錄模型',
+        dynamicModelProbeTitle: '動態模型探測',
+        dynamicModelProbeAuto: '自動',
+        dynamicModelProbeStaticOnly: '僅靜態',
+        nonAcpApplyScopeTitle: '非 ACP 模型套用範圍',
+        nonAcpApplyScopeSpawnOnly: '在工作階段開始時套用',
+        nonAcpApplyScopeNextPrompt: '在下一則訊息時套用',
+        acpApplyBehaviorTitle: 'ACP 模型套用行為',
+        acpApplyBehaviorSetModel: '即時設定模型',
+        acpApplyBehaviorRestartSession: '重新啟動工作階段',
+        acpConfigOptionTitle: 'ACP 模型設定選項 ID',
+        cliConnectionTitle: 'CLI 與連線',
+        detectedCliTitle: '偵測到的 CLI',
+        installSetupTitle: '安裝 / 設定',
+        installInfoSeeSetupGuide: '查看設定指南',
+        installInfoUseProviderCliInstaller: '使用供應商的 CLI 安裝器',
         setup: {
-            selectionFooter: 'é¸æä¸åæå¤åä¾æåï¼ç¶å¾å¨æé¸æ©å¨ä¸éä¸å®æè¨­å®ã',
-            startTitle: 'è¨­å®ä¾æå',
-            startDescription: 'å°æé¸ä¾æåå å¥ä½åï¼ä¸¦ééå®ä¸çæ¨æºæµç¨å®æå®è£èç»å¥ã',
-            queueTitle: 'ä¾æåè¨­å®ä½å',
+            selectionFooter: '選擇一個或多個供應商，然後在所選機器上逐一完成設定。',
+            startTitle: '設定供應商',
+            startDescription: '將所選供應商加入佇列，並透過單一的標準流程完成安裝與登入。',
+            queueTitle: '供應商設定佇列',
             queueDescription: ({ provider }: { provider: string }) => `Finish ${provider}, then continue to the next provider in the queue.`,
-            activeDescription: 'è¨­å®ä½åä¸­çç®åä¾æå',
-            activeStatus: 'é²è¡ä¸­',
-            completedStatus: 'å·²å®æ',
-            skippedStatus: 'å·²ç¥é',
-            skipAction: 'ç¥éæ­¤ä¾æå',
-            completedTitle: 'ä¾æåè¨­å®å®æ',
-            completedDescription: 'ä½ å·²å°éæé¸ä¾æåä½åçæ«ç«¯ã',
+            activeDescription: '設定佇列中的目前供應商',
+            activeStatus: '進行中',
+            completedStatus: '已完成',
+            skippedStatus: '已略過',
+            skipAction: '略過此供應商',
+            completedTitle: '供應商設定完成',
+            completedDescription: '你已到達所選供應商佇列的末端。',
         },
         cliSourcePreference: {
-            title: 'CLI ä¾æºåå¥½',
-            subtitle: 'ç¶ç³»çµ± CLI è Happier ç®¡çå®è£åæå­å¨æï¼é¸æåªåä½¿ç¨åªä¸åã',
+            title: 'CLI 來源偏好',
+            subtitle: '當系統 CLI 與 Happier 管理安裝同時存在時，選擇優先使用哪一個。',
             options: {
                 systemFirst: {
-                    title: 'åªåç³»çµ±å®è£',
-                    subtitle: 'åªåä½¿ç¨éå°æ©å¨ä¸å·²å®è£ç CLIã',
+                    title: '優先系統安裝',
+                    subtitle: '優先使用這台機器上已安裝的 CLI。',
                 },
                 managedFirst: {
-                    title: 'åªåç®¡çå®è£',
-                    subtitle: 'åªåä½¿ç¨ Happier çºæ­¤æä¾èå®è£ç CLIã',
+                    title: '優先管理安裝',
+                    subtitle: '優先使用 Happier 為此提供者安裝的 CLI。',
                 },
             },
         },
-        setupGuideUrlTitle: 'è¨­å®æå URL',
+        setupGuideUrlTitle: '設定指南 URL',
         authentication: {
-            title: 'èªè­',
-            footer: 'æª¢è¦æ¬æ© CLI çèªè­çæï¼ä¸¦å¨æ¯æ´æååç»å¥ã',
-            terminalTitle: 'ä¾æåç»å¥çµç«¯æ©',
-            logInTitle: 'ç»å¥',
-            logInSubtitle: 'éåçµç«¯æ©ä¸¦å¨éå°æ©å¨ä¸å·è¡ä¾æåç»å¥æµç¨ã',
-            reauthenticateTitle: 'éæ°èªè­',
-            reauthenticateSubtitle: 'éåçµç«¯æ©ä¸¦å¨éå°æ©å¨ä¸æ´æ°ä¾æåç»å¥ã',
-            deviceCodeTitle: "ä½¿ç¨è£ç½®ä»£ç¢¼",
-            deviceCodeSubtitle: "å¨ç¡ä»é¢æé ç«¯æ©å¨ä¸ä½¿ç¨è£ç½®ä»£ç¢¼é²è¡èªè­ã",
-            checkNowTitle: 'ç«å³æª¢æ¥',
-            checkNowSubtitle: 'éæ°æ´çåµæ¸¬å°çæ¬æ©èªè­çæã',
-            statusTitle: 'çæ',
-            loggedInAsTitle: 'ç»å¥å¸³è',
-            methodTitle: 'èªè­æ¹å¼',
-            sourceTitle: 'æè­ä¾æº',
-            reasonTitle: 'åé¡',
-            lastCheckedTitle: 'ä¸æ¬¡æª¢æ¥',
-            stateUnknown: 'æªç¥',
-            stateLoggedIn: 'å·²ç»å¥',
-            stateLoggedOut: 'å·²ç»åº',
+            title: '認證',
+            footer: '檢視本機 CLI 的認證狀態，並在支援時啟動登入。',
+            terminalTitle: '供應商登入終端機',
+            logInTitle: '登入',
+            logInSubtitle: '開啟終端機並在這台機器上執行供應商登入流程。',
+            reauthenticateTitle: '重新認證',
+            reauthenticateSubtitle: '開啟終端機並在這台機器上更新供應商登入。',
+            deviceCodeTitle: "使用裝置代碼",
+            deviceCodeSubtitle: "在無介面或遠端機器上使用裝置代碼進行認證。",
+            checkNowTitle: '立即檢查',
+            checkNowSubtitle: '重新整理偵測到的本機認證狀態。',
+            statusTitle: '狀態',
+            loggedInAsTitle: '登入帳號',
+            methodTitle: '認證方式',
+            sourceTitle: '憑證來源',
+            reasonTitle: '問題',
+            lastCheckedTitle: '上次檢查',
+            stateUnknown: '未知',
+            stateLoggedIn: '已登入',
+            stateLoggedOut: '已登出',
             methods: {
-                apiKeyEnv: 'API éé°ç°å¢è®æ¸',
-                authTokenEnv: 'é©è­æ¬æç°å¢è®æ¸',
-                credentialsFile: 'æè­æªæ¡',
-                oauthCli: 'CLI OAuth ç»å¥',
-                configFile: 'è¨­å®æª',
-                gcloudAdc: 'Google Cloud æç¨ç¨å¼é è¨­æè­',
-                unknown: 'æªç¥',
+                apiKeyEnv: 'API 金鑰環境變數',
+                authTokenEnv: '驗證權杖環境變數',
+                credentialsFile: '憑證檔案',
+                oauthCli: 'CLI OAuth 登入',
+                configFile: '設定檔',
+                gcloudAdc: 'Google Cloud 應用程式預設憑證',
+                unknown: '未知',
             },
             reasons: {
-                missingCredentials: 'ç¼ºå°æè­',
-                expired: 'æè­å·²éæ',
-                cliMissing: 'æªå®è£ CLI',
-                probeFailed: 'çææª¢æ¥å¤±æ',
-                timeout: 'çææª¢æ¥é¾æ',
-                unsupported: 'ä¸æ¯æ´æ¬æ©èªè­',
-                interactiveBlocked: 'äºåå¼ç»å¥é­å°å°é',
-                notConfigured: 'å°æªè¨­å®',
+                missingCredentials: '缺少憑證',
+                expired: '憑證已過期',
+                cliMissing: '未安裝 CLI',
+                probeFailed: '狀態檢查失敗',
+                timeout: '狀態檢查逾時',
+                unsupported: '不支援本機認證',
+                interactiveBlocked: '互動式登入遭到封鎖',
+                notConfigured: '尚未設定',
             },
             sources: {
-                environment: 'ç°å¢',
-                file: 'æªæ¡',
-                command: 'æä»¤',
-                mixed: 'æ··å',
+                environment: '環境',
+                file: '檔案',
+                command: '指令',
+                mixed: '混合',
             },
         },
-        connectedServiceTitle: 'å·²é£çµæå',
-        notFoundTitle: 'æ¾ä¸å°ä¾æå',
-        notFoundSubtitle: 'æ­¤ä¾æåæ²æè¨­å®ç«é¢ã',
-        noOptionsAvailable: 'æ²æå¯ç¨é¸é ',
-        invalidNumber: 'ç¡ææ¸å­',
-        invalidJson: 'ç¡æ JSON',
+        connectedServiceTitle: '已連結服務',
+        notFoundTitle: '找不到供應商',
+        notFoundSubtitle: '此供應商沒有設定畫面。',
+        noOptionsAvailable: '沒有可用選項',
+        invalidNumber: '無效數字',
+        invalidJson: '無效 JSON',
         plugins: {
             claude: {
                 title: "Claude Code",
                 responseLocationOptions: {
-                    app_and_terminal: { title: "æç¨ç¨å¼åçµç«¯æ©", subtitle: "å¨ Happier æç¨ç¨å¼æ Claude Code çµç«¯æ©ä¸­åæã" },
-                    app_only: { title: "æç¨ç¨å¼å§è«æ±", subtitle: "ä½¿ç¨ç¾æçæç¨ç¨å¼è«æ±æµç¨ãClaude ä»å¯è½å¨å¶çµç«¯æ©ä¸­æ¥ååæã" },
-                    terminal_only: { title: "åçµç«¯æ©", subtitle: "å¨ Claude Code çµç«¯æ©ä¸­åæã" },
+                    app_and_terminal: { title: "應用程式和終端機", subtitle: "在 Happier 應用程式或 Claude Code 終端機中回應。" },
+                    app_only: { title: "應用程式內請求", subtitle: "使用現有的應用程式請求流程。Claude 仍可能在其終端機中接受回應。" },
+                    terminal_only: { title: "僅終端機", subtitle: "在 Claude Code 終端機中回應。" },
                 },
                 sections: {
                     claudeModelDiscovery: {
-                        title: "æ¨¡åæ¢ç´¢",
-                        footer: "æ§å¶ Happier æ¯å¦å Anthropic æ¥è©¢æé¸ Claude å¸³æ¶å¯ç¨çæ¨¡åã"
+                        title: "模型探索",
+                        footer: "控制 Happier 是否向 Anthropic 查詢所選 Claude 帳戶可用的模型。"
                     },
                     claudeUnifiedTerminal: {
-                        title: "çµ±ä¸çµç«¯å·è¡éæ®µ",
-                        footer: "åç¨å¾ï¼Happier æå°æç¤ºéå¥åä¸å Claude Code çµç«¯å·¥ä½éæ®µï¼èä¸æ¯ååç¨ç«ç Agent SDK runnerã"
+                        title: "統一終端執行階段",
+                        footer: "啟用後，Happier 會將提示送入同一個 Claude Code 終端工作階段，而不是啟動獨立的 Agent SDK runner。"
                     },
                     claudeCodeExperiments: {
-                        title: "Claude Code å¯¦é©åè½",
-                        footer: "éäºè¨­å®åæé©ç¨æ¼ç± Happier ååç Claude æ¬æ©å·¥ä½éæ®µï¼çµç«¯ï¼èé ç«¯å·¥ä½éæ®µï¼Agent SDKï¼ã"
+                        title: "Claude Code 實驗功能",
+                        footer: "這些設定同時適用於由 Happier 啟動的 Claude 本機工作階段（終端）與遠端工作階段（Agent SDK）。"
                     },
                     claudeIdleReclaim: {
-                        title: "éç½®å·¥ä½éæ®µ",
-                        footer: "ä¸ä¸åæç¤ºææ¢å¾©åä¸å Claude å·¥ä½éæ®µï¼å¯è½éè¦ç¨é·ä¸é»æéãè¨æ¶é«ä¸­ççæå°è¢«éæ¾ãèæ¯å·¥ä½ãæç¨å·¥ä½åæªæ¡æª¢æ¥é»æä½¿ç¨åºç¹¼çºå·è¡ãçµ±ä¸çµç«¯æ©å·¥ä½éæ®µæä¿æå·è¡ã"
+                        title: "閒置工作階段",
+                        footer: "下一則提示會恢復同一個 Claude 工作階段，可能需要稍長一點時間。記憶體中的狀態將被釋放。背景工作、排程工作和檔案檢查點會使程序繼續執行。統一終端機工作階段會保持執行。"
                     },
                     claudeRemoteSdk: {
-                        title: "ç¶å¸å·è¡éæ®µï¼Agent SDK å¾åï¼",
-                        footer: "ç¶çµ±ä¸çµç«¯å·è¡éæ®µééæä¸å¯ç¨æï¼ä½¿ç¨ Agent SDK è·¯å¾ã"
+                        title: "經典執行階段（Agent SDK 後備）",
+                        footer: "當統一終端執行階段關閉或不可用時，使用 Agent SDK 路徑。"
                     }
                 },
                 fields: {
                     claudeDynamicModelProbeEnabled: {
-                        title: "æ¢ç´¢å¯ç¨æ¨¡å",
-                        subtitle: "åè¨± Happier ä½¿ç¨æé¸ Claude å¸³æ¶æ¥è©¢ Anthropicãééå¾å°ä½¿ç¨ Happier å§å»ºæ¨¡åç®éï¼ä¸ä¸æè®å Claude Code åçæè­ã"
+                        title: "探索可用模型",
+                        subtitle: "允許 Happier 使用所選 Claude 帳戶查詢 Anthropic。關閉後將使用 Happier 內建模型目錄，且不會讀取 Claude Code 原生憑證。"
                     },
                     claudeUnifiedTerminalEnabled: {
-                        title: "ä½¿ç¨çµ±ä¸çµç«¯å·è¡éæ®µ",
-                        subtitle: "ééçµç«¯å·¥ä½éæ®µé©å Claudeï¼è® UI èçµç«¯å±äº«åä¸æ¬¡ Claude Code å·è¡ã"
+                        title: "使用統一終端執行階段",
+                        subtitle: "透過終端工作階段驅動 Claude，讓 UI 與終端共享同一次 Claude Code 執行。"
                     },
                     claudeUnifiedTerminalHost: {
-                        title: "çµç«¯ä¸»æ©",
-                        subtitle: "é¸æ Happier å¦ä½è¨ç®¡å±äº«ç Claude çµç«¯å·¥ä½éæ®µã",
+                        title: "終端主機",
+                        subtitle: "選擇 Happier 如何託管共享的 Claude 終端工作階段。",
                         options: {
                             auto: {
-                                title: "èªå",
-                                subtitle: "å¯ç¨æä½¿ç¨ tmuxï¼å¦åä½¿ç¨å§å»º zellijã"
+                                title: "自動",
+                                subtitle: "可用時使用 tmux，否則使用內建 zellij。"
                             },
                             tmux: {
                                 title: "tmux",
-                                subtitle: "ä½¿ç¨ç³»çµ± tmux å®è£ã"
+                                subtitle: "使用系統 tmux 安裝。"
                             },
                             zellij: {
                                 title: "zellij",
-                                subtitle: "ä½¿ç¨ Happier å§å»ºç zellij ä¸»æ©ã"
+                                subtitle: "使用 Happier 內建的 zellij 主機。"
                             }
                         }
                     },
                     claudeUnifiedTerminalWorkspaceTrust: {
-                        title: "å·¥ä½åä¿¡ä»»",
-                        subtitle: "é¸æç¶ Claude è©¢åæ¯å¦ä¿¡ä»»å·¥ä½åæ Happier çåææ¹å¼ã",
+                        title: "工作區信任",
+                        subtitle: "選擇當 Claude 詢問是否信任工作區時 Happier 的回應方式。",
                         options: {
                             ask_every_time: {
-                                title: "æ¯æ¬¡è©¢å",
-                                subtitle: "å¨å·¥ä½éæ®µä¸­é¡¯ç¤ºç¢ºåçå·¥ä½åä¿¡ä»»åé¡ã"
+                                title: "每次詢問",
+                                subtitle: "在工作階段中顯示確切的工作區信任問題。"
                             },
                             always_trust_happier_workspaces: {
-                                title: "ä¸å¾ä¿¡ä»» Happier å·¥ä½å",
-                                subtitle: "ä¿¡ä»» Happier éåçå·¥ä½åä¸­ç®åéæ°æ·åç Claude æç¤ºã"
+                                title: "一律信任 Happier 工作區",
+                                subtitle: "信任 Happier 開啟的工作區中目前重新擷取的 Claude 提示。"
                             },
                             always_reject_happier_workspaces: {
-                                title: "ä¸å¾æçµ Happier å·¥ä½å",
-                                subtitle: "æçµ Happier éåçå·¥ä½åä¸­ç®åéæ°æ·åç Claude æç¤ºã"
+                                title: "一律拒絕 Happier 工作區",
+                                subtitle: "拒絕 Happier 開啟的工作區中目前重新擷取的 Claude 提示。"
                             }
                         }
                     },
                     claudeUnifiedTerminalQuestionResponseLocation: {
-                        title: "åç­åé¡",
-                        subtitle: "é¸æå¨çµ±ä¸çµç«¯æ©å·¥ä½éæ®µä¸­åç­åé¡çä½ç½®ã"
+                        title: "回答問題",
+                        subtitle: "選擇在統一終端機工作階段中回答問題的位置。"
                     },
                     claudeUnifiedTerminalPermissionResponseLocation: {
-                        title: "æ ¸åæ¬éè«æ±",
-                        subtitle: "é¸æå¨çµ±ä¸çµç«¯æ©å·¥ä½éæ®µä¸­æ ¸åæ¬éè«æ±çä½ç½®ã"
+                        title: "核准權限請求",
+                        subtitle: "選擇在統一終端機工作階段中核准權限請求的位置。"
                     },
                     claudeUnifiedTerminalResumeChoice: {
-                        title: "å¤§åæè©±æ¢å¾©",
-                        subtitle: "é¸æç¶ Claude è©¢åå¦ä½æ¢å¾©å¤§åæè©±æ Happier çåææ¹å¼ã",
+                        title: "大型會話恢復",
+                        subtitle: "選擇當 Claude 詢問如何恢復大型會話時 Happier 的回應方式。",
                         options: {
                             ask_every_time: {
-                                title: "æ¯æ¬¡è©¢å",
-                                subtitle: "æ¯ç¶ Claude è©¢åæï¼å¨æè©±ä¸­é¡¯ç¤ºä½¿ç¨èæä½ã"
+                                title: "每次詢問",
+                                subtitle: "每當 Claude 詢問時，在會話中顯示使用者操作。"
                             },
                             resume_from_summary: {
-                                title: "å¾æè¦æ¢å¾©",
-                                subtitle: "ä½¿ç¨ Claude çæè¦ï¼è®å¤§åæè©±æ´å¿«æ¢å¾©ã"
+                                title: "從摘要恢復",
+                                subtitle: "使用 Claude 的摘要，讓大型會話更快恢復。"
                             },
                             resume_full_session: {
-                                title: "æ¢å¾©å®æ´æè©±",
-                                subtitle: "ç¶ Claude æä¾é¸ææï¼è¼å¥å®æ´çæè©±ä¸ä¸æã"
+                                title: "恢復完整會話",
+                                subtitle: "當 Claude 提供選擇時，載入完整的會話上下文。"
                             }
                         }
                     },
                     claudeCodeIncludeInNativeHistory: {
-                        title: "å¨ Claude Code ä¸­é¡¯ç¤ºå·¥ä½éæ®µ",
-                        subtitle: "å°æ°ç Claude å·¥ä½éæ®µæ¨è¨çº Happier ä¾æºï¼åæ¬ Agent SDK å·¥ä½éæ®µãééæä¿çå·è¡ç°å¢é è¨­å¼ã"
+                        title: "在 Claude Code 中顯示工作階段",
+                        subtitle: "將新的 Claude 工作階段標記為 Happier 來源，包括 Agent SDK 工作階段。關閉時保留執行環境預設值。"
                     },
                     claudeCodeExperimentalAgentTeamsEnabled: {
-                        title: "å¼·å¶åç¨ Agent Teams",
-                        subtitle: "å¨ææç± Happier ååç Claude å·¥ä½éæ®µä¸­åç¨ Claude Code çå¯¦é©æ§ Agent Teamsï¼ä»£çç¾¤ï¼åè½ã"
+                        title: "強制啟用 Agent Teams",
+                        subtitle: "在所有由 Happier 啟動的 Claude 工作階段中啟用 Claude Code 的實驗性 Agent Teams（代理群）功能。"
                     },
                     claudeRemoteIdleReclaimEnabled: {
-                        title: "éæ¾éç½®ç Claude ç¨åº",
-                        subtitle: "å¨ä¸æ®µéç½®æéå¾éæ¾è¨æ¶é«ãé è¨­ééã"
+                        title: "釋放閒置的 Claude 程序",
+                        subtitle: "在一段閒置時間後釋放記憶體。預設關閉。"
                     },
                     claudeRemoteIdleReclaimTimeoutMinutes: {
-                        title: "éç½®æéï¼åéï¼",
-                        subtitle: "é¸æåç¨æ­¤é¸é å¾ï¼é ç«¯ Claude å·¥ä½éæ®µä¿æå°±ç·çæéã"
+                        title: "閒置時間（分鐘）",
+                        subtitle: "選擇啟用此選項後，遠端 Claude 工作階段保持就緒的時間。"
                     },
                     claudeRemoteAgentSdkEnabled: {
-                        title: "ä½¿ç¨ Agent SDK å¾å",
-                        subtitle: "ç¶çµ±ä¸çµç«¯å·è¡éæ®µééæï¼éé Agent SDK å·è¡ç± Happier æ§å¶ç Claude å·¥ä½éæ®µã"
+                        title: "使用 Agent SDK 後備",
+                        subtitle: "當統一終端執行階段關閉時，透過 Agent SDK 執行由 Happier 控制的 Claude 工作階段。"
                     },
                     claudeRemoteDebugEnabled: {
-                        title: "é¤é¯æ¨¡å¼",
-                        subtitle: "åç¨ Claude Code é¤é¯æ¥èªï¼ç­åæ¼ --debugï¼ã"
+                        title: "除錯模式",
+                        subtitle: "啟用 Claude Code 除錯日誌（等同於 --debug）。"
                     },
                     claudeRemoteVerboseEnabled: {
-                        title: "è©³ç´°",
-                        subtitle: "åç¨è©³ç´°æ¥èªï¼ç­åæ¼ --verboseï¼ã"
+                        title: "詳細",
+                        subtitle: "啟用詳細日誌（等同於 --verbose）。"
                     },
                     claudeRemoteDebugCategories: {
-                        title: "é¤é¯é¡å¥",
-                        subtitle: "å¯é¸çé¡å¥ç¯©é¸å¨ãçºç©ºæï¼Claude æè¼¸åºææé¤é¯é¡å¥ã",
+                        title: "除錯類別",
+                        subtitle: "可選的類別篩選器。為空時，Claude 會輸出所有除錯類別。",
                         options: {
                             api: {
                                 title: "API",
-                                subtitle: "HTTP/API è«æ±èåæã"
+                                subtitle: "HTTP/API 請求與回應。"
                             },
                             mcp: {
                                 title: "MCP",
-                                subtitle: "MCP ä¼ºæå¨é£ç·èå·¥å·æµéã"
+                                subtitle: "MCP 伺服器連線與工具流量。"
                             },
                             hooks: {
                                 title: "Hooks",
-                                subtitle: "Hook çå½é±æèå½ä»¤å·è¡ã"
+                                subtitle: "Hook 生命週期與命令執行。"
                             },
                             file: {
-                                title: "æªæ¡",
-                                subtitle: "æªæ¡ç³»çµ±æä½èæªæ¡è¼å©éè¼¯ã"
+                                title: "檔案",
+                                subtitle: "檔案系統操作與檔案輔助邏輯。"
                             },
                             '1p': {
                                 title: "1p",
-                                subtitle: "ç¬¬ä¸æ¹å§é¨é¡å¥ã"
+                                subtitle: "第一方內部類別。"
                             }
                         }
                     },
                     claudeRemoteSettingSourcesV2: {
-                        title: "è¨­å®ä¾æº",
-                        subtitle: "æ§å¶è¦è¼å¥åªäº Claude è¨­å®ã",
+                        title: "設定來源",
+                        subtitle: "控制要載入哪些 Claude 設定。",
                         options: {
                             user: {
-                                title: "ä½¿ç¨è",
-                                subtitle: "è¼å¥ Claude çä½¿ç¨èå¨åè¨­å®ã"
+                                title: "使用者",
+                                subtitle: "載入 Claude 的使用者全域設定。"
                             },
                             project: {
-                                title: "å°æ¡",
-                                subtitle: "è¼å¥å²å­åº«è¨­å®ï¼åå« CLAUDE.mdï¼ã"
+                                title: "專案",
+                                subtitle: "載入儲存庫設定（包含 CLAUDE.md）。"
                             },
                             local: {
-                                title: "æ¬æ©",
-                                subtitle: "è¼å¥åéæ¬æ©çè¦å¯«è¨­å®ã"
+                                title: "本機",
+                                subtitle: "載入僅限本機的覆寫設定。"
                             }
                         }
                     },
                     claudeLocalPermissionBridgeEnabled: {
-                        title: "å¯¦é©æ§ï¼æ¬æ©æ¬éæ©æ¥",
-                        subtitle: "å°å³çµ±æ¬æ© Claude å·¥ä½éæ®µçæ¬éè«æ±è½éå° Happierãçµ±ä¸çµç«¯æ©å·¥ä½éæ®µä½¿ç¨ä¸æ¹çåæé¸é ã"
+                        title: "實驗性：本機權限橋接",
+                        subtitle: "將傳統本機 Claude 工作階段的權限請求轉送到 Happier。統一終端機工作階段使用上方的回應選項。"
                     },
                     claudeLocalPermissionBridgeWaitIndefinitely: {
-                        title: "ä¿æè«æ±éåç´å°åæ",
-                        subtitle: "åç¨å¾ï¼Happier ææçºä¿ç Claude æ¬æ©æ¬éè«æ±çºå¾èççæï¼ç´å°ä½ å¨ä»é¢ä¸­æ ¸åææçµã"
+                        title: "保持請求開啟直到回應",
+                        subtitle: "啟用後，Happier 會持續保留 Claude 本機權限請求為待處理狀態，直到你在介面中核准或拒絕。"
                     },
                     claudeLocalPermissionBridgeTimeoutSeconds: {
-                        title: "å¯é¸çæ¬éé¾æï¼ç§ï¼",
-                        subtitle: "åå¨ééç¡éç­å¾æä½¿ç¨ãè¶éæ­¤æéå¾ï¼Happier æåéå° Claude ççµç«¯æç¤ºã"
+                        title: "可選的權限逾時（秒）",
+                        subtitle: "僅在關閉無限等待時使用。超過此時間後，Happier 會回退到 Claude 的終端提示。"
                     },
                     claudeRemoteEnableFileCheckpointing: {
-                        title: "æªæ¡æª¢æ¥é» + /rewind",
-                        subtitle: "åç¨æªæ¡æª¢æ¥é»è /rewindï¼åéæªæ¡ï¼ä¸æåéå°è©±ï¼ãä½¿ç¨ /checkpoints ååºï¼ä½¿ç¨ /rewind --confirm å¥ç¨ï¼é¡å¤è² æè¼é«ï¼ã"
+                        title: "檔案檢查點 + /rewind",
+                        subtitle: "啟用檔案檢查點與 /rewind（僅限檔案，不會回退對話）。使用 /checkpoints 列出，使用 /rewind --confirm 套用（額外負擔較高）。"
                     },
                     claudeRemoteMaxThinkingTokens: {
-                        title: "æå¤§æèæ¬ææ¸",
-                        subtitle: "éå¶ Claude çå§é¨æèé ç®ï¼null = é è¨­ï¼ã"
+                        title: "最大思考權杖數",
+                        subtitle: "限制 Claude 的內部思考預算（null = 預設）。"
                     },
                     claudeRemoteDisableTodos: {
-                        title: "åç¨ TODO",
-                        subtitle: "é²æ­¢ Claude å¨é ç«¯æ¨¡å¼ä¸­å»ºç« TODO é ç®ã"
+                        title: "停用 TODO",
+                        subtitle: "防止 Claude 在遠端模式中建立 TODO 項目。"
                     },
                     claudeRemoteStrictMcpServerConfig: {
-                        title: "å´æ ¼ç MCP ä¼ºæå¨è¨­å®",
-                        subtitle: "è¥ä»»ä½ MCP ä¼ºæå¨è¨­å®ç¡æåå¤±æã"
+                        title: "嚴格的 MCP 伺服器設定",
+                        subtitle: "若任何 MCP 伺服器設定無效則失敗。"
                     },
                     claudeRemoteAdvancedOptionsJson: {
-                        title: "é²éé¸é ï¼JSONï¼",
-                        subtitle: "æä¾çµ¦é²éä½¿ç¨èç Agent SDK è¦å¯«è¨­å®ï¼æ¼ç¨æ¶ç«¯é©è­ï¼ã"
+                        title: "進階選項（JSON）",
+                        subtitle: "提供給進階使用者的 Agent SDK 覆寫設定（於用戶端驗證）。"
                     }
                 }
             },
@@ -4106,45 +4106,45 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 title: "OpenCode",
                 sections: {
                     cliGeneration: {
-                        title: "OpenCode çæ¬",
-                        footer: "èªåæ¨¡å¼åªåä½¿ç¨ opencodeï¼ç¡æ³ä½¿ç¨ææ¹ç¨ opencode2ï¼ä¸¦å¨ååå¾åµæ¸¬ä¼ºæå¨ APIãç©©å®çä¸å¾é¸æ opencodeï¼ä½ä»æåµæ¸¬ V1 æ V2ãV2 åªåä½¿ç¨ opencode2ï¼å¦åä»¥å·²é¸æ V2 çæ¹å¼ä½¿ç¨ opencodeãHappier MCP å·¥å·å¯éé V2 ç ACP æ¨¡å¼ä½¿ç¨ï¼å¶ä¼ºæå¨ API æ«ä¸æ¯æ´åæ MCP è¨»åã"
+                        title: "OpenCode 版本",
+                        footer: "自動模式優先使用 opencode，無法使用時改用 opencode2，並在啟動後偵測伺服器 API。穩定版一律選擇 opencode，但仍會偵測 V1 或 V2。V2 優先使用 opencode2，否則以已選擇 V2 的方式使用 opencode。Happier MCP 工具可透過 V2 的 ACP 模式使用；其伺服器 API 暫不支援動態 MCP 註冊。"
                     },
                     backendMode: {
-                        title: "å¾ç«¯æ¨¡å¼",
-                        footer: "ä¼ºæå¨æ¨¡å¼å¯è§£éæåèåçååãACP æ¨¡å¼æ¯èçå¾åæ¹æ¡ã"
+                        title: "後端模式",
+                        footer: "伺服器模式可解鎖提問與原生分叉。ACP 模式是舊版後備方案。"
                     },
                     server: {
-                        title: "ä¼ºæå¨é£ç·",
-                        footer: "çç©ºå³å¯ä½¿ç¨ Happier ç®¡çç OpenCode ä¼ºæå¨çå½é±æãè¨­å®çµå° http(s) URL ä»¥é£ç·å°ç¾æç OpenCode ä¼ºæå¨ã"
+                        title: "伺服器連線",
+                        footer: "留空即可使用 Happier 管理的 OpenCode 伺服器生命週期。設定絕對 http(s) URL 以連線到現有的 OpenCode 伺服器。"
                     }
                 },
                 fields: {
                     opencodeCliGeneration: {
-                        title: "CLI çæ¬",
-                        subtitle: "é¸æ Happier è¦ååçå·²å®è£ OpenCode æä»¤ã",
+                        title: "CLI 版本",
+                        subtitle: "選擇 Happier 要啟動的已安裝 OpenCode 指令。",
                         options: {
-                            auto: { title: "èªåï¼å»ºè­°ï¼", subtitle: "åªåä½¿ç¨ opencodeï¼ç¡æ³ä½¿ç¨ææ¹ç¨ opencode2ã" },
-                            stable: { title: "ç©©å®ç", subtitle: "ä¸å¾åå opencodeï¼ä¸¦å¨ååå¾åµæ¸¬ä¼ºæå¨ APIã" },
-                            v2: { title: "V2", subtitle: "åªåä½¿ç¨ opencode2ï¼å¦åä»¥å·²é¸æ V2 çæ¹å¼åå opencodeã" }
+                            auto: { title: "自動（建議）", subtitle: "優先使用 opencode，無法使用時改用 opencode2。" },
+                            stable: { title: "穩定版", subtitle: "一律啟動 opencode，並在啟動後偵測伺服器 API。" },
+                            v2: { title: "V2", subtitle: "優先使用 opencode2；否則以已選擇 V2 的方式啟動 opencode。" }
                         }
                     },
                     opencodeBackendMode: {
-                        title: "OpenCode å¾ç«¯æ¨¡å¼",
-                        subtitle: "é¸ææ´åå¾ç«¯ã",
+                        title: "OpenCode 後端模式",
+                        subtitle: "選擇整合後端。",
                         options: {
                             server: {
-                                title: "ä¼ºæå¨ï¼å»ºè­°ï¼",
-                                subtitle: "ä½¿ç¨ OpenCode ä¼ºæå¨ APIï¼ä»¥ç²å¾æ´å®æ´çåè½èæ´é«å¯é æ§ã"
+                                title: "伺服器（建議）",
+                                subtitle: "使用 OpenCode 伺服器 API，以獲得更完整的功能與更高可靠性。"
                             },
                             acp: {
-                                title: "ACPï¼èçï¼",
-                                subtitle: "éé ACP è·¯ç± OpenCodeï¼åè½è¼å°ã"
+                                title: "ACP（舊版）",
+                                subtitle: "透過 ACP 路由 OpenCode；功能較少。"
                             }
                         }
                     },
                     opencodeServerBaseUrl: {
-                        title: "ç¾æ OpenCode ä¼ºæå¨ URL",
-                        subtitle: "ä½¿ç¨èèªç®¡ OpenCode ä¼ºæå¨çå¯é¸è¦å¯«ä½åã"
+                        title: "現有 OpenCode 伺服器 URL",
+                        subtitle: "使用者自管 OpenCode 伺服器的可選覆寫位址。"
                     }
                 }
             },
@@ -4158,27 +4158,27 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 title: "Cursor",
                 sections: {
                     cli: {
-                        title: "Cursor å½ä»¤å",
-                        footer: "ç¶èªååµæ¸¬ä¸è¶³æï¼ä½¿ç¨æå®ç Cursor äºé²ä½æªãHappier åªåä½¿ç¨ cursor-agentï¼ä¸¦å¯å¨åç¨æåéå° agentã"
+                        title: "Cursor 命令列",
+                        footer: "當自動偵測不足時，使用指定的 Cursor 二進位檔。Happier 優先使用 cursor-agent，並可在啟用時回退到 agent。"
                     }
                 },
                 fields: {
                     cursorBinaryPath: {
-                        title: "Cursor äºé²ä½è·¯å¾",
-                        subtitle: "å¯é¸ç cursor-agent æ agent çµå°è·¯å¾ã"
+                        title: "Cursor 二進位路徑",
+                        subtitle: "可選的 cursor-agent 或 agent 絕對路徑。"
                     },
                     cursorApiEndpoint: {
-                        title: "Cursor API ç«¯é»",
-                        subtitle: "å¯é¸ç Cursor Agent API ç«¯é»è¦å¯«ã"
+                        title: "Cursor API 端點",
+                        subtitle: "可選的 Cursor Agent API 端點覆寫。"
                     },
                     cursorAgentFallbackEnabled: {
-                        title: "åè¨± agent åé",
-                        subtitle: "ç¶ cursor-agent ç¡æ³ä½¿ç¨æä½¿ç¨ agent å½ä»¤ã"
+                        title: "允許 agent 回退",
+                        subtitle: "當 cursor-agent 無法使用時使用 agent 命令。"
                     }
                 }
             },
             customAcp: {
-                title: "èªè¨ ACP"
+                title: "自訂 ACP"
             },
             gemini: {
                 title: "Gemini"
@@ -4205,40 +4205,40 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 title: 'Codex',
                 sections: {
                     backendMode: {
-                        title: 'è·¯ç±æ¨¡å¼',
-                        footer: 'é¸æ Codex çè·¯ç±æ¹å¼ãApp Server æ¯å»ºè­°çé è¨­é¸é ãæ¬æ©/é ç«¯åæèæ¢å¾©å¯æ­é App Server ä½¿ç¨ï¼ACP ä»å¯ä½çºèçåæ´ã',
+                        title: '路由模式',
+                        footer: '選擇 Codex 的路由方式。App Server 是建議的預設選項。本機/遠端切換與恢復可搭配 App Server 使用；ACP 仍可作為舊版備援。',
                     },
                     installOverrides: {
-                        title: 'å®è£ä¾æºè¦å¯«',
-                        footer: 'å¯é¸ãçç©ºä»¥ä½¿ç¨é è¨­å®è£ä¾æºã',
+                        title: '安裝來源覆寫',
+                        footer: '可選。留空以使用預設安裝來源。',
                     },
                 },
                 fields: {
                     codexReasoningSummaries: {
-                        title: "æ¨çæè¦",
-                        footer: "æ§å¶ Codex æ¯å¦ç¢çæè¦ï¼èå°è©±ä¸­çé¡¯ç¤ºæ¹å¼ç¡éãå¨ååææ¢å¾©å·¥ä½éæ®µæçæãå¯ç¨æ§åæ±ºæ¼æ¨¡åã",
-                        generation: "ç¢ç",
+                        title: "推理摘要",
+                        footer: "控制 Codex 是否產生摘要，與對話中的顯示方式無關。在啟動或恢復工作階段時生效。可用性取決於模型。",
+                        generation: "產生",
                         options: {
-                            default: "ä½¿ç¨ Codex è¨­å®ææ¨¡åé è¨­å¼ã",
-                            enabled: "å¨æ¨¡åæ¯æ´æè«æ±æè¦ã",
-                            disabled: "ä¸ç¢çæ¨çæè¦ã",
+                            default: "使用 Codex 設定或模型預設值。",
+                            enabled: "在模型支援時請求摘要。",
+                            disabled: "不產生推理摘要。",
                         },
                     },
                     codexBackendMode: {
-                        title: 'Codex è·¯ç±æ¨¡å¼',
-                        subtitle: 'é¸æ App ServerãACP æ MCPã',
+                        title: 'Codex 路由模式',
+                        subtitle: '選擇 App Server、ACP 或 MCP。',
                         options: {
                             appServer: {
-                                title: 'æç¨ç¨å¼ä¼ºæå¨',
-                                subtitle: 'å»ºè­°ä½¿ç¨çå®æ¹ Codex app-server æ¨¡å¼',
+                                title: '應用程式伺服器',
+                                subtitle: '建議使用的官方 Codex app-server 模式',
                             },
                             acp: {
                                 title: 'ACP',
-                                subtitle: 'éé ACP è·¯ç± Codexï¼codex-acpï¼',
+                                subtitle: '透過 ACP 路由 Codex（codex-acp）',
                             },
                             mcp: {
                                 title: 'MCP',
-                                subtitle: 'é è¨­ Codex MCP æ¨¡å¼',
+                                subtitle: '預設 Codex MCP 模式',
                             },
                         },
                     },
@@ -4248,556 +4248,556 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     workspaceCockpit: {
-        openCockpit: 'éåé§é§è',
-        openClassicView: 'éåå³çµ±æª¢è¦',
-        tabs: 'åé ',
-        previousSession: 'ä¸ä¸åå·¥ä½éæ®µ',
-        nextSession: 'ä¸ä¸åå·¥ä½éæ®µ',
-        sessionPosition: ({ position, total }: { position: number; total: number }) => 'ç¬¬ ' + position + ' åï¼å± ' + total + ' å',
-        switchedToSession: ({ name, position, total }: { name: string; position: number; total: number }) => 'å·²åæè³ ' + name + 'ï¼ç¬¬ ' + position + ' åï¼å± ' + total + ' å',
+        openCockpit: '開啟駕駛艙',
+        openClassicView: '開啟傳統檢視',
+        tabs: '分頁',
+        previousSession: '上一個工作階段',
+        nextSession: '下一個工作階段',
+        sessionPosition: ({ position, total }: { position: number; total: number }) => '第 ' + position + ' 個，共 ' + total + ' 個',
+        switchedToSession: ({ name, position, total }: { name: string; position: number; total: number }) => '已切換至 ' + name + '，第 ' + position + ' 個，共 ' + total + ' 個',
     },
 
     settingsAppearance: {
       tabBarAppearance: {
-        sideRailTitle: "å¨å´éæ¬é¡¯ç¤ºåé ",
-        sideRailSubtitle: "ééå¾å³å¯ä½¿ç¨ Happier çåé åèæ»åæå¢ã",
-        title: 'æ¨ç±¤å',
-        footer: 'èªè¨åºé¨æ¨ç±¤åã',
-        showLabels: 'é¡¯ç¤ºæ¨ç±¤åæå­',
-        size: 'æ¨ç±¤åå¤§å°',
-        sizeCompact: 'ç·æ¹',
-        sizeRegular: 'æ¨æº',
-        sizeLarge: 'å¤§',
+        sideRailTitle: "在側邊欄顯示分頁",
+        sideRailSubtitle: "關閉後即可使用 Happier 的分頁列與滑動手勢。",
+        title: '標籤列',
+        footer: '自訂底部標籤列。',
+        showLabels: '顯示標籤列文字',
+        size: '標籤列大小',
+        sizeCompact: '緊湊',
+        sizeRegular: '標準',
+        sizeLarge: '大',
       },
       glass: {
-        title: 'ç»çè¡¨é¢',
-        footer: 'çºæµ®åçç»çè¡¨é¢ï¼æ¨ç±¤åãè·³è³åºé¨æéç­ï¼ä½¿ç¨åéææ¨¡ç³æè³ªã',
-        enable: 'ç»çæ¨¡ç³',
-        intensity: 'æ¨¡ç³å¼·åº¦',
-        intensityLight: 'è¼',
-        intensityRegular: 'æ¨æº',
-        intensityStrong: 'å¼·',
-        composer: 'ç»çè¼¸å¥æ¬',
-        composerHint: 'èæ¨ç±¤åä¿æä¸è´ â çºè¨æ¯è¼¸å¥æ¬ä½¿ç¨å¶è¡¨é¢é¡è²ä¸¦æå°é°å½±ã',
+        title: '玻璃表面',
+        footer: '為浮動的玻璃表面（標籤列、跳至底部按鈕等）使用半透明模糊材質。',
+        enable: '玻璃模糊',
+        intensity: '模糊強度',
+        intensityLight: '輕',
+        intensityRegular: '標準',
+        intensityStrong: '強',
+        composer: '玻璃輸入欄',
+        composerHint: '與標籤列保持一致 — 為訊息輸入欄使用其表面顏色並投射陰影。',
       },
         tabBarBadges: {
-            title: 'æ¨ç±¤åå¾½ç« ',
-            footer: 'é¸æè¦å¨åºé¨æ¨ç±¤åä¸é¡¯ç¤ºåªäºå¾½ç« ã',
-            gitTitle: 'Git æ¨ç±¤å¾½ç« ',
-            gitChangedFiles: 'è®æ´çæªæ¡',
-            gitDiffLines: 'æ°å¢èåªé¤çè¡',
-            gitOff: 'éé',
+            title: '標籤列徽章',
+            footer: '選擇要在底部標籤列上顯示哪些徽章。',
+            gitTitle: 'Git 標籤徽章',
+            gitChangedFiles: '變更的檔案',
+            gitDiffLines: '新增與刪除的行',
+            gitOff: '關閉',
         },
         ...settingsAppearanceTranslationExtension,
         // Appearance settings screen
-        theme: 'ç®åä¸»é¡',
-        themeDescription: 'é¸ææ¨åæ­¡çéè²æ¹æ¡',
+        theme: '目前主題',
+        themeDescription: '選擇您喜歡的配色方案',
         themeOptions: {
-            adaptive: 'èªé©æ',
-            light: 'æ·ºè²',
-            dark: 'æ·±è²',
+            adaptive: '自適應',
+            light: '淺色',
+            dark: '深色',
         },
         themeDescriptions: {
-            adaptive: 'è·é¨ç³»çµ±è¨­å®',
-            light: 'å§çµä½¿ç¨æ·ºè²ä¸»é¡',
-            dark: 'å§çµä½¿ç¨æ·±è²ä¸»é¡',
+            adaptive: '跟隨系統設定',
+            light: '始終使用淺色主題',
+            dark: '始終使用深色主題',
         },
-        display: 'é¡¯ç¤º',
-        displayDescription: 'æ§å¶çé¢éç½®åéè·',
-        contentWidth: 'å§å®¹å¯¬åº¦',
-        contentWidthDescription: 'é¸æä¸»å§å®¹å¯æ´å±å°çæå¤§å¯¬åº¦',
+        display: '顯示',
+        displayDescription: '控制版面配置和間距',
+        contentWidth: '內容寬度',
+        contentWidthDescription: '選擇主內容可擴展到的最大寬度',
         contentWidthOptions: {
-            compact: 'ç·æ¹',
-            compactDescription: 'å°ä¸»å§å®¹éå¶å¨ 850 px',
-            medium: 'ä¸­ç­',
-            mediumDescription: 'åè¨±ä¸»å§å®¹æ´å±å° 960 px',
-            full: 'å¨å¯¬',
-            fullDescription: 'ä½¿ç¨å¯ç¨è¦çªå¯¬åº¦',
+            compact: '緊湊',
+            compactDescription: '將主內容限制在 850 px',
+            medium: '中等',
+            mediumDescription: '允許主內容擴展到 960 px',
+            full: '全寬',
+            fullDescription: '使用可用視窗寬度',
         },
-        feedback: "åé¥",
-        haptics: "è§¸è¦ºåé¥",
-        hapticsDescription: "å¨æ­¤è£ç½®ä¸çºæä½åéæ°æåºæä¾è§¸è¦ºåé¥ã",
-        backdropBlur: 'èæ¯æ¨¡ç³',
-        backdropBlurDescription: 'å¨å½çªèé¸å®å¾æ¹ä½¿ç¨èæ¯æ¨¡ç³ãééå¾å¯æåçè¦½å¨æè½ã',
-        multiPanePanels: 'å³å´é¢æ¿',
-        multiPanePanelsDescription: 'é¡¯ç¤ºå¯èª¿æ´å¤§å°çå³å´æªæ¡/çæ¬æ§å¶é¢æ¿ï¼Web/å¹³æ¿ï¼',
-        sessionsRightPaneDefaultOpen: 'å¨å·¥ä½éæ®µä¸­ä¸å¾é¡¯ç¤ºå³å´éæ¬',
-        sessionsRightPaneDefaultOpenDescription: 'é²å¥å·¥ä½éæ®µæèªåéåå³å´éæ¬ï¼Web/å¹³æ¿ï¼',
-        detailsPaneTabsBehavior: 'ç·¨è¼¯å¨åé ',
-        detailsPaneTabsBehaviorDescription: 'é¸æç·¨è¼¯å¨é¢æ¿ä¸­çæªæ¡åé è¡çº',
+        feedback: "回饋",
+        haptics: "觸覺回饋",
+        hapticsDescription: "在此裝置上為操作和重新排序提供觸覺回饋。",
+        backdropBlur: '背景模糊',
+        backdropBlurDescription: '在彈窗與選單後方使用背景模糊。關閉後可提升瀏覽器效能。',
+        multiPanePanels: '右側面板',
+        multiPanePanelsDescription: '顯示可調整大小的右側檔案/版本控制面板（Web/平板）',
+        sessionsRightPaneDefaultOpen: '在工作階段中一律顯示右側邊欄',
+        sessionsRightPaneDefaultOpenDescription: '進入工作階段時自動開啟右側邊欄（Web/平板）',
+        detailsPaneTabsBehavior: '編輯器分頁',
+        detailsPaneTabsBehaviorDescription: '選擇編輯器面板中的檔案分頁行為',
         detailsPaneTabsBehaviorOptions: {
-            preview: 'é è¦½åé ',
-            persistent: 'åºå®åé ',
+            preview: '預覽分頁',
+            persistent: '固定分頁',
         },
-        inlineToolCalls: 'å§åµå·¥å·å¼å«',
-        inlineToolCallsDescription: 'å¨èå¤©è¨æ¯ä¸­ç´æ¥é¡¯ç¤ºå·¥å·å¼å«',
-        expandTodoLists: 'å±éå¾è¾¦æ¸å®',
-        expandTodoListsDescription: 'é¡¯ç¤ºææå¾è¾¦äºé èä¸ååæ¯è®æ´',
-        showLineNumbersInDiffs: 'å¨å·®ç°ä¸­é¡¯ç¤ºè¡è',
-        showLineNumbersInDiffsDescription: 'å¨ç¨å¼ç¢¼å·®ç°ä¸­é¡¯ç¤ºè¡è',
-        showLineNumbersInToolViews: 'å¨å·¥å·æª¢è¦ä¸­é¡¯ç¤ºè¡è',
-        showLineNumbersInToolViewsDescription: 'å¨å·¥å·æª¢è¦å·®ç°ä¸­é¡¯ç¤ºè¡è',
+        inlineToolCalls: '內嵌工具呼叫',
+        inlineToolCallsDescription: '在聊天訊息中直接顯示工具呼叫',
+        expandTodoLists: '展開待辦清單',
+        expandTodoListsDescription: '顯示所有待辦事項而不僅僅是變更',
+        showLineNumbersInDiffs: '在差異中顯示行號',
+        showLineNumbersInDiffsDescription: '在程式碼差異中顯示行號',
+        showLineNumbersInToolViews: '在工具檢視中顯示行號',
+        showLineNumbersInToolViewsDescription: '在工具檢視差異中顯示行號',
         chatCodeBlocks: {
-            title: 'èå¤©ç¨å¼ç¢¼åå¡',
-            showWrapControls: 'é¡¯ç¤ºæè¡éé',
-            showWrapControlsDescription: 'å¨æ¯åèå¤©ç¨å¼ç¢¼åå¡ä¸é¡¯ç¤ºèªåæè¡éé',
-            wrapByDefault: 'é è¨­èªåæè¡',
-            wrapByDefaultDescription: 'èªåæè¡èå¤©ç¨å¼ç¢¼åå¡ä¸­çé·è¡ï¼é¤éåå¥æ´æ¹è©²åå¡çè¨­å®',
+            title: '聊天程式碼區塊',
+            showWrapControls: '顯示換行開關',
+            showWrapControlsDescription: '在每個聊天程式碼區塊上顯示自動換行開關',
+            wrapByDefault: '預設自動換行',
+            wrapByDefaultDescription: '自動換行聊天程式碼區塊中的長行，除非個別更改該區塊的設定',
         },
-        wrapLinesInDiffs: 'å¨ç¨å¼ç¢¼æª¢è¦ä¸­èªåæè¡',
-        wrapLinesInDiffsDescription: 'å¨ç¨å¼ç¢¼é è¦½åç·¨è¼¯å¨ä¸­èªåæè¡é¡¯ç¤ºé·è¡ï¼èä¸æ¯æ°´å¹³æ²å',
-        alwaysShowContextSize: 'å§çµé¡¯ç¤ºä¸ä¸æå¤§å°',
-        alwaysShowContextSizeDescription: 'å³ä½¿æªæ¥è¿éå¶æä¹é¡¯ç¤ºä¸ä¸æä½¿ç¨ææ³',
-        loadingIndicator: "è¼å¥æç¤ºå¨",
-        loadingIndicatorStyle: "æ¨£å¼",
-        loadingIndicatorDescription: "å·¥ä½é²è¡ææç¤ºå¨çæ¨£å­",
-        loadingIndicatorFooter: "éåãæ¸å°åæææãå¾ï¼åé»æ¨£å¼ä¿æéæ­¢ä¸¦è¼æå°æ·¡å¥æ·¡åºï¼ç¶å¸åç°ååæ­¢æè½ã",
+        wrapLinesInDiffs: '在程式碼檢視中自動換行',
+        wrapLinesInDiffsDescription: '在程式碼預覽和編輯器中自動換行顯示長行，而不是水平捲動',
+        alwaysShowContextSize: '始終顯示上下文大小',
+        alwaysShowContextSizeDescription: '即使未接近限制時也顯示上下文使用情況',
+        loadingIndicator: "載入指示器",
+        loadingIndicatorStyle: "樣式",
+        loadingIndicatorDescription: "工作進行時指示器的樣子",
+        loadingIndicatorFooter: "開啟「減少動態效果」後，圓點樣式保持靜止並輕柔地淡入淡出，經典圓環則停止旋轉。",
         loadingIndicatorOptions: {
-            wave: "æ³¢æµª",
-            handwritten: "æå¯«",
-            buildAndRelease: "å»ºæ§èéæ¾",
-            relay: "æ¥å",
-            twinStems: "éè",
-            slowBreath: "ç·©æ¢å¼å¸",
-            starfield: "æç©º",
-            sweep: "ææ ",
-            radar: "é·é",
-            ripple: "æ¼£æ¼ª",
-            aurora: "æ¥µå",
-            hWave: "H Â· æ³¢æµª",
-            hHandwritten: "H Â· æå¯«",
-            hBuildAndRelease: "H Â· å»ºæ§èéæ¾",
-            hRelay: "H Â· æ¥å",
-            hTwinStems: "H Â· éè",
-            hSlowBreath: "H Â· ç·©æ¢å¼å¸",
-            hStarfield: "H Â· æç©º",
-            hSweep: "H Â· ææ ",
-            hRadar: "H Â· é·é",
-            hRipple: "H Â· æ¼£æ¼ª",
-            hAurora: "H Â· æ¥µå",
-            classicRing: "ç¶å¸åç°",
+            wave: "波浪",
+            handwritten: "手寫",
+            buildAndRelease: "建構與釋放",
+            relay: "接力",
+            twinStems: "雙莖",
+            slowBreath: "緩慢呼吸",
+            starfield: "星空",
+            sweep: "掃掠",
+            radar: "雷達",
+            ripple: "漣漪",
+            aurora: "極光",
+            hWave: "H · 波浪",
+            hHandwritten: "H · 手寫",
+            hBuildAndRelease: "H · 建構與釋放",
+            hRelay: "H · 接力",
+            hTwinStems: "H · 雙莖",
+            hSlowBreath: "H · 緩慢呼吸",
+            hStarfield: "H · 星空",
+            hSweep: "H · 掃掠",
+            hRadar: "H · 雷達",
+            hRipple: "H · 漣漪",
+            hAurora: "H · 極光",
+            classicRing: "經典圓環",
         },
-        loadingIndicatorSpeed: "éåº¦",
-        loadingIndicatorSpeedDescription: "åé»å¨åé»éç§»åçå¿«æ¢",
+        loadingIndicatorSpeed: "速度",
+        loadingIndicatorSpeedDescription: "光點在圓點間移動的快慢",
         loadingIndicatorSpeedOptions: {
-            slow: "æ¢",
-            normal: "æ­£å¸¸",
-            fast: "å¿«",
+            slow: "慢",
+            normal: "正常",
+            fast: "快",
         },
-        loadingIndicatorPause: "åé ",
-        loadingIndicatorPauseDescription: "æ¯è¼ªå¾ªç°ååé»åæ­çæé·",
+        loadingIndicatorPause: "停頓",
+        loadingIndicatorPauseDescription: "每輪循環前圓點停歇的時長",
         loadingIndicatorPauseOptions: {
-            none: "ç¡",
-            short: "ç­",
-            long: "é·",
+            none: "無",
+            short: "短",
+            long: "長",
         },
-        loadingIndicatorPauseUnavailable: "æ­¤æ¨£å¼é£çºå¾ªç°ï¼ä¸æåé ã",
-        loadingIndicatorSpeedUnavailable: "ç¶å¸åç°ä»¥åºå®çç¯å¥è½åã",
-        avatarStyle: 'é ­åé¢¨æ ¼',
-        avatarStyleDescription: 'é¸æå·¥ä½éæ®µé ­åå¤è§',
+        loadingIndicatorPauseUnavailable: "此樣式連續循環，不會停頓。",
+        loadingIndicatorSpeedUnavailable: "經典圓環以固定的節奏轉動。",
+        avatarStyle: '頭像風格',
+        avatarStyleDescription: '選擇工作階段頭像外觀',
         avatarOptions: {
-            pixelated: 'åç´ å',
-            gradient: 'æ¼¸å±¤',
-            brutalist: 'ç²ç·é¢¨æ ¼',
-            meshGradient: 'ç¶²æ ¼æ¼¸å±¤',
-            meshGradientOrganic: 'ç¶²æ ¼æ¼¸å±¤ï¼ææ©',
-            meshGradientRows: 'ç¶²æ ¼æ¼¸å±¤ï¼å',
-            meshGradientColumns: 'ç¶²æ ¼æ¼¸å±¤ï¼æ¬',
-            meshGradientDiagonal: 'ç¶²æ ¼æ¼¸å±¤ï¼å°è§ç·',
-            meshGradientOval: 'ç¶²æ ¼æ¼¸å±¤ï¼æ©¢å',
-            meshGradientWaves: 'ç¶²æ ¼æ¼¸å±¤ï¼æ³¢ç´',
-            meshGradientSoftNoise: 'ç¶²æ ¼æ¼¸å±¤ï¼æåéè¨',
-            photoGradient: 'å±¤çæ¼¸å±¤',
-            photoGradientRows: 'å±¤çæ¼¸å±¤ï¼å',
-            photoGradientColumns: 'å±¤çæ¼¸å±¤ï¼æ¬',
-            photoGradientDiagonal: 'å±¤çæ¼¸å±¤ï¼å°è§ç·',
-            photoGradientWaves: 'å±¤çæ¼¸å±¤ï¼æ³¢ç´',
-            photoGradientOval: 'å±¤çæ¼¸å±¤ï¼æ©¢å',
-            photoGradientValueNoise: 'å±¤çæ¼¸å±¤ï¼æåéè¨',
-            photoGradientVoronoi: 'å±¤çæ¼¸å±¤ï¼å®å',
-            photoGradientMeshGrid: 'å±¤çæ¼¸å±¤ï¼ç¶²æ ¼',
+            pixelated: '像素化',
+            gradient: '漸層',
+            brutalist: '粗獷風格',
+            meshGradient: '網格漸層',
+            meshGradientOrganic: '網格漸層：有機',
+            meshGradientRows: '網格漸層：列',
+            meshGradientColumns: '網格漸層：欄',
+            meshGradientDiagonal: '網格漸層：對角線',
+            meshGradientOval: '網格漸層：橢圓',
+            meshGradientWaves: '網格漸層：波紋',
+            meshGradientSoftNoise: '網格漸層：柔和雜訊',
+            photoGradient: '層疊漸層',
+            photoGradientRows: '層疊漸層：列',
+            photoGradientColumns: '層疊漸層：欄',
+            photoGradientDiagonal: '層疊漸層：對角線',
+            photoGradientWaves: '層疊漸層：波紋',
+            photoGradientOval: '層疊漸層：橢圓',
+            photoGradientValueNoise: '層疊漸層：柔和雜訊',
+            photoGradientVoronoi: '層疊漸層：單元',
+            photoGradientMeshGrid: '層疊漸層：網格',
         },
-        showFlavorIcons: 'é¡¯ç¤º AI æä¾èåç¤º',
-        showFlavorIconsDescription: 'å¨å·¥ä½éæ®µé ­åä¸é¡¯ç¤º AI æä¾èåç¤º',
-        compactSessionView: 'ç·æ¹å·¥ä½éæ®µæª¢è¦',
-        compactSessionViewDescription: 'ä»¥æ´ç·æ¹ççé¢éç½®é¡¯ç¤ºæ´»èºå·¥ä½éæ®µ',
-        compactSessionViewMinimal: 'æ¥µç°¡ç·æ¹æª¢è¦',
-        compactSessionViewMinimalDescription: 'ä½¿ç¨æçªçå·¥ä½éæ®µåçé¢',
-        text: 'æå­',
-        textDescription: 'èª¿æ´æç¨ç¨å¼å§æå­å¤§å°',
-        textSize: 'æå­å¤§å°',
-        textSizeDescription: 'è®æå­æ´å¤§ææ´å°',
+        showFlavorIcons: '顯示 AI 提供者圖示',
+        showFlavorIconsDescription: '在工作階段頭像上顯示 AI 提供者圖示',
+        compactSessionView: '緊湊工作階段檢視',
+        compactSessionViewDescription: '以更緊湊的版面配置顯示活躍工作階段',
+        compactSessionViewMinimal: '極簡緊湊檢視',
+        compactSessionViewMinimalDescription: '使用最窄的工作階段列版面',
+        text: '文字',
+        textDescription: '調整應用程式內文字大小',
+        textSize: '文字大小',
+        textSizeDescription: '讓文字更大或更小',
         textSizeOptions: {
-            xxsmall: 'è¶ç¹å°',
-            xsmall: 'ç¹å°',
-            small: 'å°',
-            default: 'é è¨­',
-            large: 'å¤§',
-            xlarge: 'ç¹å¤§',
-            xxlarge: 'è¶ç¹å¤§',
+            xxsmall: '超特小',
+            xsmall: '特小',
+            small: '小',
+            default: '預設',
+            large: '大',
+            xlarge: '特大',
+            xxlarge: '超特大',
         },
-        itemDensity: 'é ç®å¯åº¦',
-        itemDensityDescription: 'é¸ææ´åæç¨ç¨å¼ä¸­æ¸å®åèè¨­å®é ç®çé¡¯ç¤ºå¤§å°',
+        itemDensity: '項目密度',
+        itemDensityDescription: '選擇整個應用程式中清單列與設定項目的顯示大小',
         itemDensityOptions: {
-            comfortable: 'é è¨­',
-            comfortableDescription: 'ä½¿ç¨æ¨æºåé«èéè·',
-            cozy: 'ä¸­ç­',
-            cozyDescription: 'å¨ä¸åæå°ç·æ¹çé¢çææ³ä¸ï¼ä½¿ç¨ç¨å¾®æ´ç·å¯çåéè·',
-            compact: 'ç·æ¹',
-            compactDescription: 'ä½¿ç¨æ´ç·å¯çéè·ï¼å¨ç«é¢ä¸é¡¯ç¤ºæ´å¤å',
+            comfortable: '預設',
+            comfortableDescription: '使用標準列高與間距',
+            cozy: '中等',
+            cozyDescription: '在不切換到緊湊版面的情況下，使用稍微更緊密的列間距',
+            compact: '緊湊',
+            compactDescription: '使用更緊密的間距，在畫面上顯示更多列',
         },
     },
 
     settingsChannelBridges: {
-        unsupported: 'æ­¤ç°å¢ä¸æ¯æ´é »éæ©æ¥ã',
-        enableInFeatures: 'åç¨é »éæ©æ¥',
-        enableInFeaturesSubtitle: 'é »éæ©æ¥çºå¯¦é©åè½ï¼é è¨­ééã',
-        description: 'é »éæ©æ¥å¯å°å¤é¨èå¤©ï¼Telegramï¼éå å°å·¥ä½éæ®µï¼ä¸¦å°è¨æ¯è½ç¼çµ¦ä»£çã',
+        unsupported: '此環境不支援頻道橋接。',
+        enableInFeatures: '啟用頻道橋接',
+        enableInFeaturesSubtitle: '頻道橋接為實驗功能，預設關閉。',
+        description: '頻道橋接可將外部聊天（Telegram）附加到工作階段，並將訊息轉發給代理。',
         telegramTitle: 'Telegram',
-        telegramFooter: 'è«éé CLI è¨­å® Telegramï¼ç¶å¾å¨ Telegram ä¸­ä½¿ç¨ /sessionsã/attachã/detachã/help ç®¡çç¶å®ã',
+        telegramFooter: '請透過 CLI 設定 Telegram，然後在 Telegram 中使用 /sessions、/attach、/detach、/help 管理綁定。',
     },
 
     settingsFeatures: {
         // Features settings screen
-        experiments: 'å¯¦é©åè½',
-        experimentsDescription: 'åç¨ä»å¨éç¼ä¸­çå¯¦é©åè½ãéäºåè½å¯è½ä¸ç©©å®ææå¨æ²æéç¥çææ³ä¸æ¹è®ã',
-        experimentalFeatures: 'å¯¦é©åè½',
-        experimentalFeaturesEnabled: 'å¯¦é©åè½å·²åç¨',
-        experimentalFeaturesDisabled: 'åä½¿ç¨ç©©å®åè½',
-        voice: 'èªé³',
-        voiceSubtitle: 'åç¨èªé³åè½',
-        expVoiceAgent: 'èªé³ä»£ç',
-        expVoiceAgentSubtitle: 'åç¨ç±å®è­·ç¨åºæ¯æ´çèªé³ä»£çä»é¢ï¼éè¦å·è¡éè¡ï¼',
-        expConnectedServices: 'å·²é£çµçæå',
-        expConnectedServicesSubtitle: 'åç¨å·²é£çµæåè¨­å®èå·¥ä½éæ®µç¶å®',
-        expConnectedServicesQuotas: 'å·²é£çµæåéé¡',
-        expConnectedServicesQuotasSubtitle: 'é¡¯ç¤ºå·²é£çµæåçéé¡å¾½ç« èç¨éåè¡¨',
-        expChannelBridges: 'é »éæ©æ¥',
-        expChannelBridgesSubtitle: 'å° Telegram ç­èå¤©é »éé£æ¥å° Happier å·¥ä½éæ®µï¼å¯¦é©æ§ï¼',
-        expMemorySearch: 'è¨æ¶æå°',
-        expMemorySearchSubtitle: 'åç¨æ¬æ©è¨æ¶æå°é é¢èè¨­å®',
-        expSessionsDirect: 'ç´æ¥å·¥ä½éæ®µ',
-        expSessionsDirectSubtitle: 'å¨å´éæ¬ååºä¸¦éåç±ä¾æåæ¯æ´çç´æ¥å·¥ä½éæ®µ',
-        expSessionsFolders: 'å·¥ä½éæ®µè³æå¤¾',
-        expSessionsFoldersSubtitle: 'ä½¿ç¨å·¥ä½åè³æå¤¾æ´ç Happier å´éæ¬å·¥ä½éæ®µ',
-        expPetsCompanion: 'å¯µç©',
-        expPetsCompanionSubtitle: 'åç¨ Blink å¤¥ä¼´ä»é¢èæ¬æ©å¯µç©é¸æ',
-        expScmOperations: 'çæ¬æ§å¶æä½',
-        expScmOperationsSubtitle: 'åç¨å¯¦é©æ§ççæ¬æ§å¶å¯«å¥æä½ï¼stage/commit/push/pullï¼',
-        expFilesReviewComments: 'æªæ¡å¯©æ¥è¨»è§£',
-        expFilesReviewCommentsSubtitle: 'å¨æªæ¡èå·®ç°æª¢è¦æ°å¢éè¡å¯©æ¥è¨»è§£ï¼ä¸¦ä»¥çµæ§åè¨æ¯éåº',
-        expFilesDiffSyntaxHighlighting: 'å·®ç°èªæ³éç®æç¤º',
-        expFilesDiffSyntaxHighlightingSubtitle: 'å¨å·®ç°èç¨å¼ç¢¼æª¢è¦åç¨èªæ³éç®æç¤ºï¼ææ§è½éå¶ï¼',
-        expFilesAdvancedSyntaxHighlighting: 'é²éèªæ³éç®æç¤º',
-        expFilesAdvancedSyntaxHighlightingSubtitle: 'ä½¿ç¨æ´éãæ´é«ä¿ççèªæ³éç®æç¤ºï¼å Webï¼å¯è½è¼æ¢ï¼',
-        expFilesEditor: 'å§åµæªæ¡ç·¨è¼¯å¨',
-        expFilesEditorSubtitle: 'åè¨±ç´æ¥å¨æªæ¡çè¦½å¨ç·¨è¼¯æªæ¡ï¼Web/æ¡é¢ä½¿ç¨ Monacoï¼åçä½¿ç¨ CodeMirrorï¼',
-        expMarkdownRichEditor: 'è±å¯ Markdown ç·¨è¼¯å¨',
-        expMarkdownRichEditorSubtitle: 'å¨æªæ¡ç·¨è¼¯å¨ä¸­çº Markdown æªæ¡åç¨è±å¯ (WYSIWYG) ç·¨è¼¯å¨ï¼å¿è¦æåéå°åå§æå­',
-        expEmbeddedTerminal: 'å§åµçµç«¯',
-        expEmbeddedTerminalSubtitle: 'å¨å·¥ä½éæ®µä¸­éåçå¯¦çµç«¯ã',
-        expZen: 'Zen æ¨¡å¼',
-        webFeatures: 'Web åè½',
-        webFeaturesDescription: 'åå¨æç¨ç¨å¼ç Web çæ¬ä¸­å¯ç¨çåè½ã',
-        enterToSend: 'Enter éµå³é',
-        enterToSendEnabled: 'æ Enter å³éï¼Shift+Enter æè¡ï¼',
-        enterToSendDisabled: 'Enter éµæå¥æè¡',
-        historyScope: 'è¨æ¯æ­·å²',
-        historyScopePerSession: 'åå¨æ­¤å·¥ä½éæ®µå¾ªç°æ­·å²',
-        historyScopeGlobal: 'å¨ææå·¥ä½éæ®µå¾ªç°æ­·å²',
-        historyScopeModalTitle: 'è¨æ¯æ­·å²',
-        historyScopeModalMessage: 'é¸ææ¹åéµä¸/ä¸æ¯åå¨æ­¤å·¥ä½éæ®µéåºçè¨æ¯éå¾ªç°ï¼æå¨ææå·¥ä½éæ®µéå¾ªç°ã',
-        historyScopePerSessionOption: 'æå·¥ä½éæ®µ',
-        historyScopeGlobalOption: 'å¨å',
-          commandPalette: 'å½ä»¤é¢æ¿',
-          commandPaletteEnabled: 'ä½¿ç¨å¿«æ·éµéå',
-          commandPaletteDisabled: 'å¿«éå½ä»¤å­åå·²åç¨',
-          hideInactiveSessions: 'é±èéæ´»èºå·¥ä½éæ®µ',
-          hideInactiveSessionsSubtitle: 'åå¨æ¸å®ä¸­é¡¯ç¤ºæ´»èºçèå¤©',
-          hiddenInactiveSessionsEmptyStateTitle: 'ç®åæ²ææ´»èºå·¥ä½éæ®µ',
-          hiddenInactiveSessionsEmptyStateSubtitle: 'éæ´»èºå·¥ä½éæ®µå·²å¨æ­¤æ¸å®ä¸­é±è',
-          hiddenInactiveSessionsSectionTitle: 'éæ´»èºå·¥ä½éæ®µ',
-          hiddenInactiveSessionsSectionSubtitle: 'å®åå¨ä¸»æ¸å®ä¸­è¢«é±èï¼å çºé£è£¡åªé¡¯ç¤ºæ´»èºèå¤©',
-        sessionListGroupGitWorktrees: "ä¾å²å­åº«åçµ Git å·¥ä½æ¨¹",
-        sessionListGroupGitWorktreesSubtitle: "å°åä¸å²å­åº«çå·¥ä½éæ®µæ¾å¨ä¸èµ·ãééå¾ä¾ç®éåçµã",
-        sessionListActiveGrouping: 'æ´»èºå·¥ä½éæ®µåçµ',
-        sessionListActiveGroupingSubtitle: 'é¸æå´éæ¬ä¸­æ´»èºå·¥ä½éæ®µçåçµæ¹å¼',
-        sessionListInactiveGrouping: 'éæ´»èºå·¥ä½éæ®µåçµ',
-        sessionListInactiveGroupingSubtitle: 'é¸æå´éæ¬ä¸­éæ´»èºå·¥ä½éæ®µçåçµæ¹å¼',
+        experiments: '實驗功能',
+        experimentsDescription: '啟用仍在開發中的實驗功能。這些功能可能不穩定或會在沒有通知的情況下改變。',
+        experimentalFeatures: '實驗功能',
+        experimentalFeaturesEnabled: '實驗功能已啟用',
+        experimentalFeaturesDisabled: '僅使用穩定功能',
+        voice: '語音',
+        voiceSubtitle: '啟用語音功能',
+        expVoiceAgent: '語音代理',
+        expVoiceAgentSubtitle: '啟用由守護程序支援的語音代理介面（需要執行運行）',
+        expConnectedServices: '已連結的服務',
+        expConnectedServicesSubtitle: '啟用已連結服務設定與工作階段綁定',
+        expConnectedServicesQuotas: '已連結服務配額',
+        expConnectedServicesQuotasSubtitle: '顯示已連結服務的配額徽章與用量儀表',
+        expChannelBridges: '頻道橋接',
+        expChannelBridgesSubtitle: '將 Telegram 等聊天頻道連接到 Happier 工作階段（實驗性）',
+        expMemorySearch: '記憶搜尋',
+        expMemorySearchSubtitle: '啟用本機記憶搜尋頁面與設定',
+        expSessionsDirect: '直接工作階段',
+        expSessionsDirectSubtitle: '在側邊欄列出並開啟由供應商支援的直接工作階段',
+        expSessionsFolders: '工作階段資料夾',
+        expSessionsFoldersSubtitle: '使用工作區資料夾整理 Happier 側邊欄工作階段',
+        expPetsCompanion: '寵物',
+        expPetsCompanionSubtitle: '啟用 Blink 夥伴介面與本機寵物選擇',
+        expScmOperations: '版本控制操作',
+        expScmOperationsSubtitle: '啟用實驗性的版本控制寫入操作（stage/commit/push/pull）',
+        expFilesReviewComments: '檔案審查註解',
+        expFilesReviewCommentsSubtitle: '在檔案與差異檢視新增逐行審查註解，並以結構化訊息送出',
+        expFilesDiffSyntaxHighlighting: '差異語法醒目提示',
+        expFilesDiffSyntaxHighlightingSubtitle: '在差異與程式碼檢視啟用語法醒目提示（有性能限制）',
+        expFilesAdvancedSyntaxHighlighting: '進階語法醒目提示',
+        expFilesAdvancedSyntaxHighlightingSubtitle: '使用更重、更高保真的語法醒目提示（僅 Web，可能較慢）',
+        expFilesEditor: '內嵌檔案編輯器',
+        expFilesEditorSubtitle: '允許直接在檔案瀏覽器編輯檔案（Web/桌面使用 Monaco，原生使用 CodeMirror）',
+        expMarkdownRichEditor: '豐富 Markdown 編輯器',
+        expMarkdownRichEditorSubtitle: '在檔案編輯器中為 Markdown 檔案啟用豐富 (WYSIWYG) 編輯器，必要時回退到原始文字',
+        expEmbeddedTerminal: '內嵌終端',
+        expEmbeddedTerminalSubtitle: '在工作階段中開啟真實終端。',
+        expZen: 'Zen 模式',
+        webFeatures: 'Web 功能',
+        webFeaturesDescription: '僅在應用程式的 Web 版本中可用的功能。',
+        enterToSend: 'Enter 鍵傳送',
+        enterToSendEnabled: '按 Enter 傳送（Shift+Enter 換行）',
+        enterToSendDisabled: 'Enter 鍵插入換行',
+        historyScope: '訊息歷史',
+        historyScopePerSession: '僅在此工作階段循環歷史',
+        historyScopeGlobal: '在所有工作階段循環歷史',
+        historyScopeModalTitle: '訊息歷史',
+        historyScopeModalMessage: '選擇方向鍵上/下是僅在此工作階段送出的訊息間循環，或在所有工作階段間循環。',
+        historyScopePerSessionOption: '按工作階段',
+        historyScopeGlobalOption: '全域',
+          commandPalette: '命令面板',
+          commandPaletteEnabled: '使用快捷鍵開啟',
+          commandPaletteDisabled: '快速命令存取已停用',
+          hideInactiveSessions: '隱藏非活躍工作階段',
+          hideInactiveSessionsSubtitle: '僅在清單中顯示活躍的聊天',
+          hiddenInactiveSessionsEmptyStateTitle: '目前沒有活躍工作階段',
+          hiddenInactiveSessionsEmptyStateSubtitle: '非活躍工作階段已在此清單中隱藏',
+          hiddenInactiveSessionsSectionTitle: '非活躍工作階段',
+          hiddenInactiveSessionsSectionSubtitle: '它們在主清單中被隱藏，因為那裡只顯示活躍聊天',
+        sessionListGroupGitWorktrees: "依儲存庫分組 Git 工作樹",
+        sessionListGroupGitWorktreesSubtitle: "將同一儲存庫的工作階段放在一起。關閉後依目錄分組。",
+        sessionListActiveGrouping: '活躍工作階段分組',
+        sessionListActiveGroupingSubtitle: '選擇側邊欄中活躍工作階段的分組方式',
+        sessionListInactiveGrouping: '非活躍工作階段分組',
+        sessionListInactiveGroupingSubtitle: '選擇側邊欄中非活躍工作階段的分組方式',
         sessionListGrouping: {
-            projectTitle: 'å°æ¡',
-            projectSubtitle: 'ææ©å¨ + è·¯å¾åçµå·¥ä½éæ®µ',
-            dateTitle: 'æ¥æ',
-            dateSubtitle: 'ææè¿æ´»åæ¥æåçµå·¥ä½éæ®µ',
+            projectTitle: '專案',
+            projectSubtitle: '按機器 + 路徑分組工作階段',
+            dateTitle: '日期',
+            dateSubtitle: '按最近活動日期分組工作階段',
         },
-        enhancedSessionWizard: 'å¢å¼·å·¥ä½éæ®µç²¾é',
-        enhancedSessionWizardEnabled: 'è¨­å®æªåªåçå·¥ä½éæ®µååå¨å·²åç¨',
-        enhancedSessionWizardDisabled: 'ä½¿ç¨æ¨æºå·¥ä½éæ®µååå¨',
+        enhancedSessionWizard: '增強工作階段精靈',
+        enhancedSessionWizardEnabled: '設定檔優先的工作階段啟動器已啟用',
+        enhancedSessionWizardDisabled: '使用標準工作階段啟動器',
     },
 
     zen: {
-        title: 'Zen æ¨¡å¼',
+        title: 'Zen 模式',
     },
 
     errors: {
-        quotaRefreshFailed: "ç¡æ³éæ°æ´çç¨éãè«åè©¦ä¸æ¬¡ã",
-        quotaRefreshRetryAt: ({ time }: { time: string }) => `ç¡æ³éæ°æ´çç¨éãè«å¨ ${time} å¾éè©¦ã`,
-        machineRpcDecryptionFailed: "ç¡æ³è§£å¯æ­¤æ©å¨çè³æãè«ä½¿ç¨ç¸ç¬¦çå¸³æ¶éé°ç»å¥å¾åè©¦ã",
-        machineRpcContextUnavailable: "æ­¤æ©å¨çé£ç·ç¡æ³ä½¿ç¨ãè«éæ°æ´çæ©å¨æ¸å®å¾åè©¦ã",
-        networkError: 'ç¼çç¶²è·¯é¯èª¤',
-        serverError: 'ç¼çä¼ºæå¨é¯èª¤',
-        unknownError: 'ç¼çæªç¥é¯èª¤',
-        connectionTimeout: 'é£ç·é¾æ',
-        authenticationFailed: 'é©è­å¤±æ',
-        permissionDenied: 'æ¬éè¢«æçµ',
-        permissionDeniedReadOnlyMode: 'è¢«å¯è®æ¨¡å¼æçµï¼å¯«å¥æä½è¢«æçµï¼ã',
-        permissionCanceled: 'æ¬éå·²åæ¶',
-        permissionCanceledSessionInactive: 'å·¥ä½éæ®µèæ¼éä½¿ç¨ä¸­çæ â ç¡æ³æ ¸åæ­¤æ¬éè«æ±ã',
-        fileNotFound: 'æªæ¡æªæ¾å°',
-        invalidFormat: 'æ ¼å¼ç¡æ',
-        operationFailed: 'æä½å¤±æ',
-        signupDisabled: 'æ­¤ä¼ºæå¨å·²åç¨æ°å¸³èè¨»åãè«ä½¿ç¨ç¾æå¸³èç»å¥ï¼æè¯çµ¡ä¼ºæå¨ç®¡çå¡éåè¨»åã',
-        failedToForkSession: 'åæ¯å·¥ä½éæ®µå¤±æ',
-        daemonUnavailableTitle: 'å®è­·ç¨åºç¡æ³ä½¿ç¨',
+        quotaRefreshFailed: "無法重新整理用量。請再試一次。",
+        quotaRefreshRetryAt: ({ time }: { time: string }) => `無法重新整理用量。請在 ${time} 後重試。`,
+        machineRpcDecryptionFailed: "無法解密此機器的資料。請使用相符的帳戶金鑰登入後再試。",
+        machineRpcContextUnavailable: "此機器的連線無法使用。請重新整理機器清單後再試。",
+        networkError: '發生網路錯誤',
+        serverError: '發生伺服器錯誤',
+        unknownError: '發生未知錯誤',
+        connectionTimeout: '連線逾時',
+        authenticationFailed: '驗證失敗',
+        permissionDenied: '權限被拒絕',
+        permissionDeniedReadOnlyMode: '被唯讀模式拒絕（寫入操作被拒絕）。',
+        permissionCanceled: '權限已取消',
+        permissionCanceledSessionInactive: '工作階段處於非使用中狀態 — 無法核准此權限請求。',
+        fileNotFound: '檔案未找到',
+        invalidFormat: '格式無效',
+        operationFailed: '操作失敗',
+        signupDisabled: '此伺服器已停用新帳號註冊。請使用現有帳號登入，或聯絡伺服器管理員開啟註冊。',
+        failedToForkSession: '分支工作階段失敗',
+        daemonUnavailableTitle: '守護程序無法使用',
         daemonUnavailableBody:
-            'Happier ç¡æ³é£ç·å°æ­¤è£ç½®ä¸çå®è­·ç¨åºãå®å¯è½é¢ç·ãä»å¨ååï¼æèä¼ºæå¨ä¸­æ·é£ç·ã',
-        tryAgain: 'è«éè©¦',
-        contactSupport: 'å¦æåé¡æçºå­å¨ï¼è«è¯çµ¡æ¯æ´',
-        sessionNotFound: 'å·¥ä½éæ®µæªæ¾å°',
-        voiceSessionFailed: 'ååèªé³å·¥ä½éæ®µå¤±æ',
-        voiceServiceUnavailable: 'èªé³æåæ«æç¡æ³ä½¿ç¨',
-        voiceSessionLimitStarted: ({ duration }: { duration: string }) => `èªé³å·¥ä½éæ®µæé·ä¸éï¼ç´ ${duration}ã`,
-        voiceSessionLimitExpiring: ({ duration }: { duration: string }) => `èªé³å·¥ä½éæ®µå°å¨ç´ ${duration} å¾çµæã`,
-        voiceSessionLimitExpired: 'èªé³å·¥ä½éæ®µå·²éå°ç®åçæé·ä¸éä¸¦çµæã',
-        voiceAlreadyStarting: 'èªé³å·²å¨å¦ä¸åå·¥ä½éæ®µä¸­åå',
-        oauthInitializationFailed: 'åå§å OAuth æµç¨å¤±æ',
-        tokenStorageFailed: 'å²å­é©è­æ¬æå¤±æ',
-        oauthStateMismatch: 'å®å¨é©è­å¤±æãè«éè©¦',
+            'Happier 無法連線到此裝置上的守護程序。它可能離線、仍在啟動，或與伺服器中斷連線。',
+        tryAgain: '請重試',
+        contactSupport: '如果問題持續存在，請聯絡支援',
+        sessionNotFound: '工作階段未找到',
+        voiceSessionFailed: '啟動語音工作階段失敗',
+        voiceServiceUnavailable: '語音服務暫時無法使用',
+        voiceSessionLimitStarted: ({ duration }: { duration: string }) => `語音工作階段時長上限：約 ${duration}。`,
+        voiceSessionLimitExpiring: ({ duration }: { duration: string }) => `語音工作階段將在約 ${duration} 後結束。`,
+        voiceSessionLimitExpired: '語音工作階段已達到目前的時長上限並結束。',
+        voiceAlreadyStarting: '語音已在另一個工作階段中啟動',
+        oauthInitializationFailed: '初始化 OAuth 流程失敗',
+        tokenStorageFailed: '儲存驗證權杖失敗',
+        oauthStateMismatch: '安全驗證失敗。請重試',
         providerAlreadyLinked: ({ provider }: { provider: string }) =>
-            `${provider} å·²é£çµå°ç¾æç Happier å¸³èãè¦å¨æ­¤è£ç½®ä¸ç»å¥ï¼è«å¾å·²ç»å¥çè£ç½®å°æ­¤è£ç½®é£çµé²ä¾ã`,
-        tokenExchangeFailed: 'äº¤æææ¬ç¢¼å¤±æ',
-        oauthAuthorizationDenied: 'ææ¬è¢«æçµ',
-        webViewLoadFailed: 'è¼å¥é©è­é é¢å¤±æ',
-        failedToLoadProfile: 'ç¡æ³è¼å¥ä½¿ç¨èè³æ',
-        userNotFound: 'æªæ¾å°ä½¿ç¨è',
-        sessionDeleted: 'å·¥ä½éæ®µä¸å¯ç¨',
-        sessionDeletedDescription: 'å®å¯è½å·²è¢«åªé¤ï¼ææ¨å¯è½ä¸åææå­åæ¬éã',
+            `${provider} 已連結到現有的 Happier 帳號。要在此裝置上登入，請從已登入的裝置將此裝置連結進來。`,
+        tokenExchangeFailed: '交換授權碼失敗',
+        oauthAuthorizationDenied: '授權被拒絕',
+        webViewLoadFailed: '載入驗證頁面失敗',
+        failedToLoadProfile: '無法載入使用者資料',
+        userNotFound: '未找到使用者',
+        sessionDeleted: '工作階段不可用',
+        sessionDeletedDescription: '它可能已被刪除，或您可能不再擁有存取權限。',
 
         // Error functions with context
         fieldError: ({ field, reason }: { field: string; reason: string }) =>
             `${field}: ${reason}`,
         validationError: ({ field, min, max }: { field: string; min: number; max: number }) =>
-            `${field} å¿é å¨ ${min} å ${max} ä¹é`,
+            `${field} 必須在 ${min} 和 ${max} 之間`,
         retryIn: ({ seconds }: { seconds: number }) =>
-            `${seconds} ç§å¾éè©¦`,
+            `${seconds} 秒後重試`,
         errorWithCode: ({ message, code }: { message: string; code: number | string }) =>
-            `${message} (é¯èª¤ ${code})`,
+            `${message} (錯誤 ${code})`,
         disconnectServiceFailed: ({ service }: { service: string }) =>
-            `ä¸­æ·é£ç· ${service} å¤±æ`,
+            `中斷連線 ${service} 失敗`,
         connectServiceFailed: ({ service }: { service: string }) =>
-            `é£çµ ${service} å¤±æãè«éè©¦ã`,
-        failedToLoadFriends: 'è¼å¥å¥½åæ¸å®å¤±æ',
-        failedToAcceptRequest: 'æ¥åå¥½åè«æ±å¤±æ',
-        failedToRejectRequest: 'æçµå¥½åè«æ±å¤±æ',
-        failedToRemoveFriend: 'åªé¤å¥½åå¤±æ',
-        searchFailed: 'æå°å¤±æãè«éè©¦ã',
-        failedToSendRequest: 'å³éå¥½åè«æ±å¤±æ',
-        failedToSwitchControl: 'åææ§å¶æ¨¡å¼å¤±æ',
+            `連結 ${service} 失敗。請重試。`,
+        failedToLoadFriends: '載入好友清單失敗',
+        failedToAcceptRequest: '接受好友請求失敗',
+        failedToRejectRequest: '拒絕好友請求失敗',
+        failedToRemoveFriend: '刪除好友失敗',
+        searchFailed: '搜尋失敗。請重試。',
+        failedToSendRequest: '傳送好友請求失敗',
+        failedToSwitchControl: '切換控制模式失敗',
     },
 
   newSession: {
-    terminalHostUnavailableTitle: 'çµç«¯å®¿ä¸»ç¡æ³ä½¿ç¨',
-    terminalHostUnavailableBody: ({ host }: { host: string }) => `è«å¨æ­¤è£ç½®ä¸å®è£ææ´æ° ${host} ä¸¦éæ°ååå¶ä¼ºæå¨ï¼æé¸æå¶ä»çµç«¯å®¿ä¸»ãèç¨¿å·²ä¿çã`,
+    terminalHostUnavailableTitle: '終端宿主無法使用',
+    terminalHostUnavailableBody: ({ host }: { host: string }) => `請在此裝置上安裝或更新 ${host} 並重新啟動其伺服器，或選擇其他終端宿主。草稿已保留。`,
     ...newSessionMcpTranslationExtension,
     ...acpCatalogTranslationExtension.newSession,
     // Used by new-session screen and launch flows
-	        title: 'ååæ°å·¥ä½éæ®µ',
-	        noMachinesFound: 'æªæ¾å°è£ç½®ãè«åå¨æ¨çé»è¦ä¸åå Happier å·¥ä½éæ®µã',
-	        allMachinesOffline: 'ææè£ç½®ä¼¼ä¹é½å·²é¢ç·',
-	        machineOfflineInlineTitle: 'æ©å¨é¢ç·',
-	        machineOfflineInlineBody: 'è«å¨æ­¤æ©å¨ä¸ååå®è­·ç¨åºï¼æå¨å»ºç«æè©±åé¸æå¦ä¸å°æ©å¨ã',
-	        machineOfflineCannotStartStatus: 'é¢ç·ï¼ç¡æ³ååå·¥ä½éæ®µï¼',
+	        title: '啟動新工作階段',
+	        noMachinesFound: '未找到裝置。請先在您的電腦上啟動 Happier 工作階段。',
+	        allMachinesOffline: '所有裝置似乎都已離線',
+	        machineOfflineInlineTitle: '機器離線',
+	        machineOfflineInlineBody: '請在此機器上啟動守護程序，或在建立會話前選擇另一台機器。',
+	        machineOfflineCannotStartStatus: '離線（無法啟動工作階段）',
             automationChip: {
-                default: 'èªåå',
-                interval: ({ minutes }: { minutes: number }) => `æ¯ ${minutes} åé`,
-                cron: 'Cron æç¨',
+                default: '自動化',
+                interval: ({ minutes }: { minutes: number }) => `每 ${minutes} 分鐘`,
+                cron: 'Cron 排程',
             },
-	        machineDetails: 'æ¥çè£ç½®è©³æ â',
-	        directoryDoesNotExist: 'ç®éä¸å­å¨',
-	        createDirectoryConfirm: ({ directory }: { directory: string }) => `ç®é ${directory} ä¸å­å¨ãæ¨è¦å»ºç«å®åï¼`,
-	        sessionStarted: 'å·¥ä½éæ®µå·²åå',
-        sessionStartedMessage: 'å·¥ä½éæ®µå·²æåååã',
-        sessionSpawningFailed: 'å·¥ä½éæ®µçæå¤±æ - æªè¿åå·¥ä½éæ®µ IDã',
-        startingSession: 'æ­£å¨ååå·¥ä½éæ®µ...',
-        startNewSessionInFolder: 'å¨æ­¤è³æå¤¾ä¸­ååæ°å·¥ä½éæ®µ',
-        failedToStart: 'ååå·¥ä½éæ®µå¤±æãç¢ºä¿å®è­·ç¨åºå¨ç®æ¨è£ç½®ä¸å·è¡ã',
-        sessionTimeout: 'å·¥ä½éæ®µååé¾æãè£ç½®å¯è½å·è¡ç·©æ¢æå®è­·ç¨åºå¯è½ç¡åæã',
-        notConnectedToServer: 'æªé£ç·å°ä¼ºæå¨ãè«æª¢æ¥æ¨çç¶²è·¯é£ç·ã',
-        daemonRpcUnavailableTitle: 'å®è­·ç¨åºç¡æ³ä½¿ç¨',
+	        machineDetails: '查看裝置詳情 →',
+	        directoryDoesNotExist: '目錄不存在',
+	        createDirectoryConfirm: ({ directory }: { directory: string }) => `目錄 ${directory} 不存在。您要建立它嗎？`,
+	        sessionStarted: '工作階段已啟動',
+        sessionStartedMessage: '工作階段已成功啟動。',
+        sessionSpawningFailed: '工作階段生成失敗 - 未返回工作階段 ID。',
+        startingSession: '正在啟動工作階段...',
+        startNewSessionInFolder: '在此資料夾中啟動新工作階段',
+        failedToStart: '啟動工作階段失敗。確保守護程序在目標裝置上執行。',
+        sessionTimeout: '工作階段啟動逾時。裝置可能執行緩慢或守護程序可能無回應。',
+        notConnectedToServer: '未連線到伺服器。請檢查您的網路連線。',
+        daemonRpcUnavailableTitle: '守護程序無法使用',
         daemonRpcUnavailableBody:
-            'Happier ç¡æ³é£ç·å°æ­¤è£ç½®ä¸çå®è­·ç¨åºãå®å¯è½é¢ç·ãä»å¨ååï¼æèä¼ºæå¨ä¸­æ·é£ç·ã',
-        launchStillPendingTitle: 'å·¥ä½éæ®µä»å¨åå',
-        createdWithSetupIssueTitle: 'å·¥ä½éæ®µå·²å»ºç«',
-        createdWithSetupIssueBody: 'å·¥ä½éæ®µå·²å»ºç«ï¼ä½åå§è¨­å®å°æªå®æãä½ å¯ä»¥å¨æ­¤ç«é¢éè©¦ï¼èä¸æå»ºç«å¦ä¸åå·¥ä½éæ®µã',
+            'Happier 無法連線到此裝置上的守護程序。它可能離線、仍在啟動，或與伺服器中斷連線。',
+        launchStillPendingTitle: '工作階段仍在啟動',
+        createdWithSetupIssueTitle: '工作階段已建立',
+        createdWithSetupIssueBody: '工作階段已建立，但初始設定尚未完成。你可以在此畫面重試，而不會建立另一個工作階段。',
         launchStillPendingBody:
-            'Happier å°æªç¢ºèªæ°çå·¥ä½éæ®µãååè¦æ±ä»å·²å²å­ãè«éè©¦ä»¥ç¹¼çºåä¸æ¬¡ååï¼ä¸æå»ºç«éè¤çå·¥ä½éæ®µã',
+            'Happier 尚未確認新的工作階段。啟動要求仍已儲存。請重試以繼續同一次啟動，不會建立重複的工作階段。',
         connectedServiceSwitchUnavailable: {
-            title: 'ç¡æ³åæ',
+            title: '無法切換',
             body: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                `æ­¤å·¥ä½éæ®µç¡æ³å¨æ°å¸³æ¶ä¸ç¹¼çºï¼å çºååç ${agentId} å°è©±ç¡æ³ç§»è½ (${reason})ã\n\næ¨å¯ä»¥æ¹çºå¨æ°å¸³æ¶ä¸éæ°éå§ â éæéå§ä¸åä¸å«ååæ­·å²çæ°å°è©±ã`,
-            startFreshAction: 'å¨æ°å¸³æ¶ä¸éæ°éå§',
+                `此工作階段無法在新帳戶下繼續，因為先前的 ${agentId} 對話無法移轉 (${reason})。\n\n您可以改為在新帳戶下重新開始 — 這會開始一個不含先前歷史的新對話。`,
+            startFreshAction: '在新帳戶下重新開始',
         },
-        noMachineSelected: 'è«é¸æä¸å°è£ç½®ä»¥ååå·¥ä½éæ®µ',
-        noPathSelected: 'è«é¸æä¸åç®éä»¥ååå·¥ä½éæ®µ',
+        noMachineSelected: '請選擇一台裝置以啟動工作階段',
+        noPathSelected: '請選擇一個目錄以啟動工作階段',
         checkout: {
-            selectTitle: 'é¸æ checkout',
-            noWorktree: 'ç®åè³æå¤¾',
-            noWorktreeSubtitle: 'ä½¿ç¨ä½ ç®åå·²é¸åçè³æå¤¾ï¼èä¸é£çµä»»ä½ workspace checkoutã',
-            noWorktreeSectionTitle: 'ç®åè³æå¤¾',
-            existingWorktreesSectionTitle: 'å·²é£çµ checkouts',
-            actionsSectionTitle: 'åä½',
-            newWorktree: 'æ°ç worktree',
-            newWorktreeSubtitle: 'çºæ­¤å·¥ä½éæ®µå»ºç«ä¸¦ä½¿ç¨æ°ç Git worktreeã',
-            pendingWorktreeSubtitle: ({ branch, path }: { branch: string; path: string }) => `ä¾èª ${branch} Â· ${path}`,
-            existingWorktree: 'ç¾æ worktree',
-            existingWorktreeSubtitle: 'çºæ­¤å·¥ä½éæ®µé¸æç¾æç Git worktreeã',
-            existingWorktreeEmptyTitle: 'æ²æç¾æ worktree',
-            existingWorktreeEmptySubtitle: 'è«åå»ºç« Git worktreeï¼æé¸ææ°ç worktreeã',
-            newWorktreeDetailWorkspace: 'å¨æ­¤ workspace ä¸­å»ºç«æ°çå·²é£çµ checkoutã',
-            newWorktreeDetailBranch: 'å¾ç®åå²å­åº«çæéå§ï¼ä¸¦é¸ææ°ç branch/worktree åç¨±ã',
-            branchPickerTitle: 'åºåºåæ¯',
-            branchPickerCurrentHead: 'ç®å HEAD',
-            branchPickerCurrentHeadDescription: 'å¾å²å­åº«ç®åç HEAD éå§ã',
-            branchPickerEmpty: 'æ­¤å²å­åº«æ²æå¯ç¨çåæ¯ã',
-            primaryDetailDescription: 'å¨é¸åçè£ç½®ä¸ä½¿ç¨æ­¤ workspace çä¸»è¦å·²é£çµ checkoutã',
-            gitWorktreeDetailDescription: 'çºæ­¤å·¥ä½éæ®µä½¿ç¨ç¾æçå·²é£çµ Git worktree checkoutã',
-            detailBranch: ({ branch }: { branch: string }) => `åæ¯ï¼${branch}`,
-            detailPath: ({ path }: { path: string }) => `è·¯å¾ï¼${path}`,
-            detailLinkedWorkspace: 'å·²é£çµå°ç®åçå·¥ä½åã',
+            selectTitle: '選擇 checkout',
+            noWorktree: '目前資料夾',
+            noWorktreeSubtitle: '使用你目前已選取的資料夾，而不連結任何 workspace checkout。',
+            noWorktreeSectionTitle: '目前資料夾',
+            existingWorktreesSectionTitle: '已連結 checkouts',
+            actionsSectionTitle: '動作',
+            newWorktree: '新的 worktree',
+            newWorktreeSubtitle: '為此工作階段建立並使用新的 Git worktree。',
+            pendingWorktreeSubtitle: ({ branch, path }: { branch: string; path: string }) => `來自 ${branch} · ${path}`,
+            existingWorktree: '現有 worktree',
+            existingWorktreeSubtitle: '為此工作階段選擇現有的 Git worktree。',
+            existingWorktreeEmptyTitle: '沒有現有 worktree',
+            existingWorktreeEmptySubtitle: '請先建立 Git worktree，或選擇新的 worktree。',
+            newWorktreeDetailWorkspace: '在此 workspace 中建立新的已連結 checkout。',
+            newWorktreeDetailBranch: '從目前儲存庫狀態開始，並選擇新的 branch/worktree 名稱。',
+            branchPickerTitle: '基底分支',
+            branchPickerCurrentHead: '目前 HEAD',
+            branchPickerCurrentHeadDescription: '從儲存庫目前的 HEAD 開始。',
+            branchPickerEmpty: '此儲存庫沒有可用的分支。',
+            primaryDetailDescription: '在選取的裝置上使用此 workspace 的主要已連結 checkout。',
+            gitWorktreeDetailDescription: '為此工作階段使用現有的已連結 Git worktree checkout。',
+            detailBranch: ({ branch }: { branch: string }) => `分支：${branch}`,
+            detailPath: ({ path }: { path: string }) => `路徑：${path}`,
+            detailLinkedWorkspace: '已連結到目前的工作區。',
         },
         pathPicker: {
-            enterPathTitle: 'è¼¸å¥è·¯å¾',
-            enterPathPlaceholder: 'è¼¸å¥è·¯å¾...',
-            customPathTitle: 'èªè¨è·¯å¾',
-            truncatedDirectoryInfo: ({ count }: { count: number }) => `é¡¯ç¤ºå ${count} é `,
-            recentTitle: 'æè¿',
-            favoritesTitle: 'æçææ',
-            suggestedTitle: 'å»ºè­°',
-            allTitle: 'å¨é¨',
-            emptyRecent: 'æ²ææè¿çè·¯å¾',
-            emptyFavorites: 'æ²æææçè·¯å¾',
-            emptySuggested: 'æ²æå»ºè­°çè·¯å¾',
-            emptyAll: 'æ²æè·¯å¾',
-            inThisFolderTitle: 'æ­¤è³æå¤¾ä¸­',
-            openInTreeBrowserLabel: 'å¨æ¨¹ççè¦½å¨ä¸­éå',
-            openFolderLabel: 'é¡¯ç¤ºè³æå¤¾å§å®¹',
-            emptyInThisFolder: 'æ­¤è³æå¤¾ä¸­æ²æç¸ç¬¦é ç®',
-            favoriteAdd: 'å å¥æçææ',
-            favoriteRemove: 'å¾æçææç§»é¤',
+            enterPathTitle: '輸入路徑',
+            enterPathPlaceholder: '輸入路徑...',
+            customPathTitle: '自訂路徑',
+            truncatedDirectoryInfo: ({ count }: { count: number }) => `顯示前 ${count} 項`,
+            recentTitle: '最近',
+            favoritesTitle: '我的最愛',
+            suggestedTitle: '建議',
+            allTitle: '全部',
+            emptyRecent: '沒有最近的路徑',
+            emptyFavorites: '沒有最愛的路徑',
+            emptySuggested: '沒有建議的路徑',
+            emptyAll: '沒有路徑',
+            inThisFolderTitle: '此資料夾中',
+            openInTreeBrowserLabel: '在樹狀瀏覽器中開啟',
+            openFolderLabel: '顯示資料夾內容',
+            emptyInThisFolder: '此資料夾中沒有相符項目',
+            favoriteAdd: '加入我的最愛',
+            favoriteRemove: '從我的最愛移除',
             hints: {
-                navigate: 'å°è¦½',
-                commit: 'ç¢ºèªè·¯å¾',
-                autocomplete: 'èªåå®æ',
-                walkUp: 'ä¸ä¸å±¤',
+                navigate: '導覽',
+                commit: '確認路徑',
+                autocomplete: '自動完成',
+                walkUp: '上一層',
             },
         },
         sessionType: {
-            title: 'å·¥ä½éæ®µé¡å',
-            simple: 'ç°¡å®',
-            worktree: 'Worktreeï¼Gitï¼',
-            comingSoon: 'å³å°æ¨åº',
+            title: '工作階段類型',
+            simple: '簡單',
+            worktree: 'Worktree（Git）',
+            comingSoon: '即將推出',
         },
         worktree: {
-            creating: ({ name }: { name: string }) => `æ­£å¨å»ºç« worktree '${name}'...`,
-            notGitRepo: 'Worktree éè¦ git ååº«',
-            failed: ({ error }: { error: string }) => `å»ºç« worktree å¤±æï¼${error}`,
-            success: 'Worktree å»ºç«æå',
-            createTitle: 'å¾åæ¯å»ºç«æ°ç worktree',
+            creating: ({ name }: { name: string }) => `正在建立 worktree '${name}'...`,
+            notGitRepo: 'Worktree 需要 git 倉庫',
+            failed: ({ error }: { error: string }) => `建立 worktree 失敗：${error}`,
+            success: 'Worktree 建立成功',
+            createTitle: '從分支建立新的 worktree',
             backToRoot: 'Worktrees',
-            searchPlaceholder: 'æå° worktrees',
-            searchBranchPlaceholder: 'æå°åæ¯',
+            searchPlaceholder: '搜尋 worktrees',
+            searchBranchPlaceholder: '搜尋分支',
             sections: {
-                localBranches: 'æ¬æ©åæ¯',
-                remoteBranches: 'é ç«¯åæ¯',
+                localBranches: '本機分支',
+                remoteBranches: '遠端分支',
             },
             statusPill: {
-                clean: 'ä¹¾æ·¨',
-                idle: 'éç½®',
+                clean: '乾淨',
+                idle: '閒置',
                 // FR4-10: StatusPill renders the count separately; suffix-only.
-                changesSuffix: (_params: { count: number }) => 'é è®æ´',
+                changesSuffix: (_params: { count: number }) => '項變更',
             },
             branchRow: {
-                reuseLabel: 'æ worktree',
+                reuseLabel: '有 worktree',
                 reuseSubtitle: ({ path }: { path: string }) => path,
             },
             nameStep: {
-                title: 'çºä½ ç worktree å½å',
-                backLabel: 'åæ¯',
-                placeholder: 'çºæ­¤ worktree å½å',
-                emptyHint: 'éå°æçºæ°åæ¯å worktree çåç¨±ã',
-                suggestedSectionTitle: 'å»ºè­°',
-                suggestedSubtitle: 'ä½¿ç¨ç¢ççåç¨±',
-                useSuggested: ({ name }: { name: string }) => `ä½¿ç¨å»ºè­°çåç¨±ï¼${name}`,
-                createNamed: ({ name }: { name: string }) => `å»ºç« worktreeï¼${name}`,
-                customHint: 'æå¨ä¸æ¹è¼¸å¥åç¨±ä»¥èªè¨ worktree',
+                title: '為你的 worktree 命名',
+                backLabel: '分支',
+                placeholder: '為此 worktree 命名',
+                emptyHint: '這將成為新分支和 worktree 的名稱。',
+                suggestedSectionTitle: '建議',
+                suggestedSubtitle: '使用產生的名稱',
+                useSuggested: ({ name }: { name: string }) => `使用建議的名稱：${name}`,
+                createNamed: ({ name }: { name: string }) => `建立 worktree：${name}`,
+                customHint: '或在上方輸入名稱以自訂 worktree',
                 hints: {
-                    create: 'å»ºç«',
-                    back: 'è¿å',
+                    create: '建立',
+                    back: '返回',
                 },
             },
             reuseOrCreate: {
-                title: 'åæ¯å·²æ worktree',
-                useExisting: 'ä½¿ç¨ç¾æç worktree',
-                createNew: 'å¾æ­¤åæ¯å»ºç«æ°ç worktree',
-                createNewSubtitle: 'ååçºä¸åå½åçæ° worktree',
+                title: '分支已有 worktree',
+                useExisting: '使用現有的 worktree',
+                createNew: '從此分支建立新的 worktree',
+                createNewSubtitle: '分叉為一個命名的新 worktree',
             },
             hints: {
-                navigate: 'å°è¦½',
-                select: 'é¸å',
-                back: 'è¿å',
+                navigate: '導覽',
+                select: '選取',
+                back: '返回',
             },
         },
         resume: {
-            title: 'æ¢å¾©å·¥ä½éæ®µ',
-            optional: 'æ¢å¾©ï¼å¯é¸',
-            chipOptional: ({ agent }: { agent: string }) => `æ¢å¾© ${agent} å·¥ä½éæ®µ`,
-            pickerTitle: 'æ¢å¾©å·¥ä½éæ®µ',
-            subtitle: ({ agent }: { agent: string }) => `è²¼ä¸ ${agent} å·¥ä½éæ®µ ID ä»¥æ¢å¾©`,
-            placeholder: ({ agent }: { agent: string }) => `è²¼ä¸ ${agent} å·¥ä½éæ®µ IDâ¦`,
-            browse: 'çè¦½å·¥ä½éæ®µ',
-            paste: 'è²¼ä¸',
-            save: 'å²å­',
-            clearAndRemove: 'æ¸é¤',
-            helpText: 'ä½ å¯ä»¥å¨ãå·¥ä½éæ®µè³è¨ãé é¢æ¾å°å·¥ä½éæ®µ IDã',
-            cannotApplyBody: 'æ­¤æ¢å¾© ID ç®åç¡æ³å¥ç¨ãHappier å°æ¹çºååæ°çå·¥ä½éæ®µã',
+            title: '恢復工作階段',
+            optional: '恢復：可選',
+            chipOptional: ({ agent }: { agent: string }) => `恢復 ${agent} 工作階段`,
+            pickerTitle: '恢復工作階段',
+            subtitle: ({ agent }: { agent: string }) => `貼上 ${agent} 工作階段 ID 以恢復`,
+            placeholder: ({ agent }: { agent: string }) => `貼上 ${agent} 工作階段 ID…`,
+            browse: '瀏覽工作階段',
+            paste: '貼上',
+            save: '儲存',
+            clearAndRemove: '清除',
+            helpText: '你可以在「工作階段資訊」頁面找到工作階段 ID。',
+            cannotApplyBody: '此恢復 ID 目前無法套用。Happier 將改為啟動新的工作階段。',
         },
         githubCliBanner: {
             title: 'GitHub CLI',
-            install: 'å®è£',
-            update: 'æ´æ°',
-            reinstall: 'éæ°å®è£',
+            install: '安裝',
+            update: '更新',
+            reinstall: '重新安裝',
         },
         githubCliInstallModal: {
-            installTitle: 'å®è£ GitHub CLIï¼',
-            updateTitle: 'æ´æ° GitHub CLIï¼',
-            reinstallTitle: 'éæ°å®è£ GitHub CLIï¼',
-            description: 'éæå®è£ GitHub CLIï¼ä»¥ä¾¿ Happier å¨ pull request æµç¨ä¸­ä½¿ç¨ä½ çæ¬æ© GitHub é©è­ã',
+            installTitle: '安裝 GitHub CLI？',
+            updateTitle: '更新 GitHub CLI？',
+            reinstallTitle: '重新安裝 GitHub CLI？',
+            description: '這會安裝 GitHub CLI，以便 Happier 在 pull request 流程中使用你的本機 GitHub 驗證。',
         },
     },
 
     deps: {
         installable: {
-            downloading: "æ­£å¨ä¸è¼â¦ é»æä»¥éæ°æ´çã",
-            install: "å®è£",
-            update: "æ´æ°",
-            reinstall: "éæ°å®è£",
+            downloading: "正在下載… 點按以重新整理。",
+            install: "安裝",
+            update: "更新",
+            reinstall: "重新安裝",
             localEmbeddings: {
-                title: "æ¬æ©åµå¥å·è¡ç°å¢",
-                description: "åå®è£å·è¡ç°å¢ãè¥è¦é¢ç·ä½¿ç¨èªææå°ï¼ééå¨é£ç·æè¼å¥æé¸çæ¬æ©æ¨¡åã",
+                title: "本機嵌入執行環境",
+                description: "僅安裝執行環境。若要離線使用語意搜尋，還需在連線時載入所選的本機模型。",
             },
             difftastic: {
                 title: "Difftastic",
-                description: "å¨é¢ç·åå®è£ Difftasticï¼ä»¥æª¢è¦åºæ¼èªæ³çç¨å¼ç¢¼å·®ç°ã",
+                description: "在離線前安裝 Difftastic，以檢視基於語法的程式碼差異。",
             },
             githubCli: {
                 title: 'GitHub CLI',
@@ -4807,153 +4807,153 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
     sessionHistory: {
         // Used by session history screen
-        title: 'å·¥ä½éæ®µæ­·å²',
-        empty: 'æªæ¾å°å·¥ä½éæ®µ',
-        today: 'ä»å¤©',
-        yesterday: 'æ¨å¤©',
-        daysAgo: ({ count }: { count: number }) => `${count} å¤©å`,
-        viewAll: 'æ¥çææå·¥ä½éæ®µ',
+        title: '工作階段歷史',
+        empty: '未找到工作階段',
+        today: '今天',
+        yesterday: '昨天',
+        daysAgo: ({ count }: { count: number }) => `${count} 天前`,
+        viewAll: '查看所有工作階段',
     },
 
     sessionHandoff: sessionHandoffTranslationExtensions['zh-Hant'],
 
       session: {
-          inputPlaceholder: 'è¼¸å¥è¨æ¯...',
+          inputPlaceholder: '輸入訊息...',
           transcriptNavigation: {
-              title: 'å°è¦½',
-              modeAll: 'å¨é¨',
-              modePinned: 'å·²åºå®',
-              entryCount: ({ count }: { count: number }) => `${count} ç­`,
-              pinnedCount: ({ count }: { count: number }) => `${count} ç­å·²åºå®`,
-              emptyPinnedTitle: 'æ²æåºå®è¨æ¯',
-              emptyPinnedBody: 'åºå®è¨æ¯å¾ï¼éè¦ååæä¿çå¨éè£¡ã',
-              emptyAllTitle: 'æ²æå°è¦½é ç®',
-              emptyAllBody: 'ä½¿ç¨èååååºå®è¨æ¯æé¡¯ç¤ºå¨éè£¡ã',
-              entryA11y: ({ label }: { label: string }) => `è·³è³ ${label}`,
-              entryPinnedA11y: ({ label }: { label: string }) => `è·³è³åºå®è¨æ¯ï¼${label}`,
-              fallbackPinnedAssistant: 'å·²åºå®çå©çè¨æ¯',
-              fallbackPinnedTool: 'å·²åºå®çå·¥å·è¨æ¯',
-              fallbackPinnedMessage: 'å·²åºå®è¨æ¯',
-              pinMessageA11y: 'åºå®è¨æ¯',
-              unpinMessageA11y: 'åæ¶åºå®è¨æ¯',
-              pinToolCallA11y: 'åºå®å·¥å·å¼å«',
-              unpinToolCallA11y: 'åæ¶åºå®å·¥å·å¼å«',
-              jumpFailed: 'ç¡æ³è·³è³æ­¤è¨æ¯ã',
-              emptyPinnedHint: 'å°æ¸¸æ¨ç§»å°è¨æ¯ä¸ä¸¦é¸æåºå®åç¤ºå³å¯åºå®ã',
-              emptyPinnedPrivacy: 'åºå®å§å®¹åå²å­å¨æ­¤è£ç½®ä¸ã',
-              awaitingReply: 'æ­£å¨ç­å¾åè¦',
-              replyNotLoaded: 'åè¦å°æªè¼å¥',
-              loadingBody: 'æ­£å¨å»ºç«æ­¤å·¥ä½éæ®µçæéè»¸',
-              railScrollUpA11y: 'åä¸æ²åå°è¦½',
-              railScrollDownA11y: 'åä¸æ²åå°è¦½',
+              title: '導覽',
+              modeAll: '全部',
+              modePinned: '已固定',
+              entryCount: ({ count }: { count: number }) => `${count} 筆`,
+              pinnedCount: ({ count }: { count: number }) => `${count} 筆已固定`,
+              emptyPinnedTitle: '沒有固定訊息',
+              emptyPinnedBody: '固定訊息後，重要回合會保留在這裡。',
+              emptyAllTitle: '沒有導覽項目',
+              emptyAllBody: '使用者回合和固定訊息會顯示在這裡。',
+              entryA11y: ({ label }: { label: string }) => `跳至 ${label}`,
+              entryPinnedA11y: ({ label }: { label: string }) => `跳至固定訊息：${label}`,
+              fallbackPinnedAssistant: '已固定的助理訊息',
+              fallbackPinnedTool: '已固定的工具訊息',
+              fallbackPinnedMessage: '已固定訊息',
+              pinMessageA11y: '固定訊息',
+              unpinMessageA11y: '取消固定訊息',
+              pinToolCallA11y: '固定工具呼叫',
+              unpinToolCallA11y: '取消固定工具呼叫',
+              jumpFailed: '無法跳至此訊息。',
+              emptyPinnedHint: '將游標移到訊息上並選擇固定圖示即可固定。',
+              emptyPinnedPrivacy: '固定內容僅儲存在此裝置上。',
+              awaitingReply: '正在等待回覆',
+              replyNotLoaded: '回覆尚未載入',
+              loadingBody: '正在建立此工作階段的時間軸',
+              railScrollUpA11y: '向上捲動導覽',
+              railScrollDownA11y: '向下捲動導覽',
           },
           usageLimitRecovery: {
-              overloadTitle: "æ¨¡åéè¼",
-              overloadWaiting: "ç­å¾éè©¦ã",
-              overloadDispatching: "æ­£å¨éè©¦ã",
-              overloadAwaiting: "æ­£å¨ç­å¾æ¨¡ååæã",
-              overloadStopped: "èªåéè©¦å·²åæ­¢ãæºåå¥½å¾å¯éè©¦ã",
-              overloadExhausted: "èªåéè©¦æ¬¡æ¸å·²ç¨ç¡ãæºåå¥½å¾å¯éè©¦ã",
-              overloadOffline: "è«éæ°é£ç·è³å·¥ä½éæ®µæå¨æ©å¨ä»¥æ¥çéè©¦çæã",
-              stopRetrying: "åæ­¢éè©¦",
-              overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `æ¨¡åéè¼ â ${seconds}ç§å¾éè©¦ Â· ç¬¬${attempt}æ¬¡`,
-              overloadAttempt: ({ attempt }: { attempt: number }) => `ç¬¬${attempt}æ¬¡`,
-            title: 'å·²éå°ä½¿ç¨éå¶',
-            readyTitle: 'ä½¿ç¨éå¶å·²éè¨­',
-            resetBody: ({ time, duration }: { time: string; duration?: string }) => `æ­¤æä¾èè¦æ±å·¥ä½éæ®µç­å° ${time}${duration ? ` (${duration})` : ''} å¾åç¹¼çºã`,
-            genericBody: 'æ­¤æä¾èè¦æ±å·¥ä½éæ®µç­å¾å¾åç¹¼çºã',
-            stoppedBody: 'èªåå¾©åå·²åæ­¢ï¼ä¸æèªè¡éè©¦ãè«å¨ä¸æ¹éè©¦ã',
-            resetCreditBody: ({ count }: { count: number }) => `${count} æ¬¡ä½¿ç¨éè¨­å¯ç¨ã`,
-            resetCreditExpiresBody: ({ count, time }: { count: number; time: string }) => `${count} æ¬¡ä½¿ç¨éè¨­å¯ç¨ï¼ä¸ä¸åå°æ¼ ${time} å°æã`,
-            readyBody: 'ä½ ç¾å¨å¯ä»¥æ¢å¾©æ­¤å·¥ä½éæ®µã',
-            enableAction: 'éå¶éç½®å¾æ¢å¾©',
-            cancelAction: 'åæ­¢ç­å¾',
-            checkNowAction: 'ç«å³æª¢æ¥éå¶',
-            consumeResetCreditAction: 'å¥ç¨éè¨­',
-            resumeNowAction: 'ç«å³æ¢å¾©',
-            switchFallbackNowAction: 'ç«å³åæå°åç¨å¸³è',
-            switchAccountNowAction: 'ç«å³åæå¸³è',
-            retryTemporaryThrottleAction: 'ç«å³éè©¦',
-            rememberAction: 'ä¸å¾ç­å¾ä¸¦æ¢å¾©',
-            forgetAction: 'æ¯æ¬¡è©¢å',
-            hideBannerAction: 'é±èä½¿ç¨éå¶æ©«å¹',
-            showBannerAction: 'é¡¯ç¤ºä½¿ç¨éå¶æ©«å¹',
-            statusLimitReached: 'å·²éå°éå¶',
-            statusTemporaryThrottle: 'æ«æåé',
-            statusReady: 'å¯æ¢å¾©',
-            statusWaiting: 'ç­å¾éå¶éè¨­',
-            statusWaitingUntil: ({ time }: { time: string }) => `ç­å¾å° ${time}`,
-            statusWaitingResetUntil: ({ time }: { time: string }) => `ç­å¾éé¡éè¨­ï¼éè¨­æé ${time}ï¼`,
-            statusAccountRotationPending: 'å¸³èè¼ªæå¾èç',
-            statusChecking: 'æ­£å¨æª¢æ¥éå¶',
-            statusPaused: 'ç­å¾å·²æ«å',
-            statusExhausted: 'ç¾¤çµå·²èç¡',
+              overloadTitle: "模型過載",
+              overloadWaiting: "等待重試。",
+              overloadDispatching: "正在重試。",
+              overloadAwaiting: "正在等待模型回應。",
+              overloadStopped: "自動重試已停止。準備好後可重試。",
+              overloadExhausted: "自動重試次數已用盡。準備好後可重試。",
+              overloadOffline: "請重新連線至工作階段所在機器以查看重試狀態。",
+              stopRetrying: "停止重試",
+              overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `模型過載 — ${seconds}秒後重試 · 第${attempt}次`,
+              overloadAttempt: ({ attempt }: { attempt: number }) => `第${attempt}次`,
+            title: '已達到使用限制',
+            readyTitle: '使用限制已重設',
+            resetBody: ({ time, duration }: { time: string; duration?: string }) => `此提供者要求工作階段等到 ${time}${duration ? ` (${duration})` : ''} 後再繼續。`,
+            genericBody: '此提供者要求工作階段等待後再繼續。',
+            stoppedBody: '自動復原已停止，不會自行重試。請在下方重試。',
+            resetCreditBody: ({ count }: { count: number }) => `${count} 次使用重設可用。`,
+            resetCreditExpiresBody: ({ count, time }: { count: number; time: string }) => `${count} 次使用重設可用；下一個將於 ${time} 到期。`,
+            readyBody: '你現在可以恢復此工作階段。',
+            enableAction: '限制重置後恢復',
+            cancelAction: '停止等待',
+            checkNowAction: '立即檢查限制',
+            consumeResetCreditAction: '套用重設',
+            resumeNowAction: '立即恢復',
+            switchFallbackNowAction: '立即切換到備用帳號',
+            switchAccountNowAction: '立即切換帳號',
+            retryTemporaryThrottleAction: '立即重試',
+            rememberAction: '一律等待並恢復',
+            forgetAction: '每次詢問',
+            hideBannerAction: '隱藏使用限制橫幅',
+            showBannerAction: '顯示使用限制橫幅',
+            statusLimitReached: '已達到限制',
+            statusTemporaryThrottle: '暫時受限',
+            statusReady: '可恢復',
+            statusWaiting: '等待限制重設',
+            statusWaitingUntil: ({ time }: { time: string }) => `等待到 ${time}`,
+            statusWaitingResetUntil: ({ time }: { time: string }) => `等待配額重設（重設時間 ${time}）`,
+            statusAccountRotationPending: '帳號輪換待處理',
+            statusChecking: '正在檢查限制',
+            statusPaused: '等待已暫停',
+            statusExhausted: '群組已耗盡',
           },
           workState: {
-            commandDescription: 'è¨­å®ææ¥çå·¥ä½éæ®µç®æ¨',
-            unsupportedTitle: 'ç®æ¨ç¡æ³ä½¿ç¨',
-            unsupportedMessage: 'æ­¤å¾ç«¯å°ä¸æ¯æ´å¯ç·¨è¼¯çå·¥ä½éæ®µç®æ¨ã',
-            notReadyTitle: 'ç®æ¨æ§å¶é å°æªå°±ç·',
-            notReadyMessage: 'æ­¤å·¥ä½éæ®µä»å¨ååä¸­ãè«ç¨å¾ååè©¦è¨­å®ç®æ¨ã',
-            noCurrentGoalTitle: 'æ²æå¯æ´æ°çç®æ¨',
-            noCurrentGoalMessage: 'è«åè¨­å®ç®æ¨ï¼åæ«åæç¹¼çºã',
-            dirtyCloseTitle: 'æ¾æ£ç®æ¨ç·¨è¼¯ï¼',
-            dirtyCloseBody: 'æªå²å­çç®æ¨è®æ´å°æéºå¤±ã',
-            emptyPlaceholder: 'éè£¡éæ²æå§å®¹',
+            commandDescription: '設定或查看工作階段目標',
+            unsupportedTitle: '目標無法使用',
+            unsupportedMessage: '此後端尚不支援可編輯的工作階段目標。',
+            notReadyTitle: '目標控制項尚未就緒',
+            notReadyMessage: '此工作階段仍在啟動中。請稍後再嘗試設定目標。',
+            noCurrentGoalTitle: '沒有可更新的目標',
+            noCurrentGoalMessage: '請先設定目標，再暫停或繼續。',
+            dirtyCloseTitle: '放棄目標編輯？',
+            dirtyCloseBody: '未儲存的目標變更將會遺失。',
+            emptyPlaceholder: '這裡還沒有內容',
             badge: {
-              goal: ({ title }: { title: string }) => `ç®æ¨ï¼${title}`,
-              goalPaused: 'ç®æ¨å·²æ«å',
-              goalBlocked: 'ç®æ¨å·²é»å¡',
-              goalBudgetLimited: 'ç®æ¨åé ç®éå¶',
-              goalComplete: 'ç®æ¨å·²å®æ',
+              goal: ({ title }: { title: string }) => `目標：${title}`,
+              goalPaused: '目標已暫停',
+              goalBlocked: '目標已阻塞',
+              goalBudgetLimited: '目標受預算限制',
+              goalComplete: '目標已完成',
               item: ({ title }: { title: string }) => title,
             },
             group: {
-              active: 'é²è¡ä¸­',
-              pending: 'å¾èç',
-              blockedPaused: 'å·²é»å¡æå·²æ«å',
-              done: 'å·²å®ææå·²åæ¶',
+              active: '進行中',
+              pending: '待處理',
+              blockedPaused: '已阻塞或已暫停',
+              done: '已完成或已取消',
             },
           activity: {
-              sectionTitle: "æ­£å¨å·è¡",
-              openFullRoster: "éåææä»£ç",
+              sectionTitle: "正在執行",
+              openFullRoster: "開啟所有代理",
           },
           workflow: {
-              join: ({ left, right }: { left: string; right: string }) => `${left} Â· ${right}`,
+              join: ({ left, right }: { left: string; right: string }) => `${left} · ${right}`,
           },
             goal: {
-              title: 'ç®æ¨',
-              placeholder: 'æ­¤å·¥ä½éæ®µæå°æ³¨æ¼ä»éº¼ï¼',
-              set: 'è¨­å®ç®æ¨',
-              setTitle: 'è¨­å®ç®æ¨',
-              setSubtitle: 'çºæ­¤å·¥ä½éæ®µè¨­å®éé»ï¼è®æºè½é«ä¿æå°æ³¨ã',
-              addBudget: '+ æ°å¢é ç®ä¸éï¼é¸å¡«ï¼',
-              removeBudget: 'ç§»é¤é ç®',
-              noUsageYet: 'å°ç¡ä½¿ç¨',
-              tokensSuffix: ({ count }: { count: string }) => `${count} å token`,
-              pause: 'æ«å',
-              resume: 'ç¹¼çº',
-              clear: 'æ¸é¤',
-              clearTitle: 'æ¸é¤ç®æ¨ï¼',
-              clearBody: 'éæå¾æ­¤å·¥ä½éæ®µä¸­ç§»é¤å¯ç·¨è¼¯ç®æ¨ã',
-              statusActive: 'é²è¡ä¸­',
-              statusPaused: 'å·²æ«å',
-              statusComplete: 'å·²å®æ',
-              statusBudgetLimited: 'åé ç®éå¶',
-              budgetReachedBody: 'æ­¤ç®æ¨å·²éå° Token é ç®ãç§»é¤é ç®å¾å³å¯ç¹¼çºã',
-              removeBudgetAndResume: 'ç§»é¤é ç®ä¸¦ç¹¼çº',
-              statusInterrupted: 'å·²ä¸­æ·',
-              tokenBudget: 'Token é ç®',
+              title: '目標',
+              placeholder: '此工作階段應專注於什麼？',
+              set: '設定目標',
+              setTitle: '設定目標',
+              setSubtitle: '為此工作階段設定重點，讓智能體保持專注。',
+              addBudget: '+ 新增預算上限（選填）',
+              removeBudget: '移除預算',
+              noUsageYet: '尚無使用',
+              tokensSuffix: ({ count }: { count: string }) => `${count} 個 token`,
+              pause: '暫停',
+              resume: '繼續',
+              clear: '清除',
+              clearTitle: '清除目標？',
+              clearBody: '這會從此工作階段中移除可編輯目標。',
+              statusActive: '進行中',
+              statusPaused: '已暫停',
+              statusComplete: '已完成',
+              statusBudgetLimited: '受預算限制',
+              budgetReachedBody: '此目標已達到 Token 預算。移除預算後即可繼續。',
+              removeBudgetAndResume: '移除預算並繼續',
+              statusInterrupted: '已中斷',
+              tokenBudget: 'Token 預算',
               budgetProgress: ({ used, budget }: { used: string; budget: string }) => `${used} / ${budget}`,
-              budgetCaption: ({ budget }: { budget: string }) => `é ç®å± ${budget}`,
-              budgetPlaceholder: 'Token éå¶',
-              invalidBudget: 'è«è¼¸å¥æ­£æ¸ token é ç®ã',
-              pending: 'æ­£å¨è¨­å®ç®æ¨â¦',
-              stillWaiting: 'ä»å¨ç­å¾ç¢ºèªâ¦',
-              accessibilityCurrent: ({ objective }: { objective: string }) => `ç®åç®æ¨ï¼${objective}`,
-              errorUnsupportedResponse: 'å·¥ä½éæ®µ RPC å³åäºä¸æ¯æ´çåæ',
-              errorUnknown: 'æªç¥é¯èª¤',
-              errorCannotResume: 'ç¡æ³æ¢å¾©å·¥ä½éæ®µä»¥æ´æ°åçç®æ¨',
+              budgetCaption: ({ budget }: { budget: string }) => `預算共 ${budget}`,
+              budgetPlaceholder: 'Token 限制',
+              invalidBudget: '請輸入正數 token 預算。',
+              pending: '正在設定目標…',
+              stillWaiting: '仍在等待確認…',
+              accessibilityCurrent: ({ objective }: { objective: string }) => `目前目標：${objective}`,
+              errorUnsupportedResponse: '工作階段 RPC 傳回了不支援的回應',
+              errorUnknown: '未知錯誤',
+              errorCannotResume: '無法恢復工作階段以更新原生目標',
             },
           },
           rightPanel: {
@@ -4961,728 +4961,728 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                   git: 'Git',
               },
           },
-          toolCalls: 'å·¥å·å¼å«',
-          toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} æ´å¤â¦`,
+          toolCalls: '工具呼叫',
+          toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} 更多…`,
             agentContinuation: {
-                currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}ãæ­£å¨å·è¡éåå·¥ä½éæ®µã`,
-                currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}ãæ­¤å·¥ä½éæ®µä¸æ¬¡ä½¿ç¨ã`,
-                currentAgentLastReportedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}ãæ­¤å·¥ä½éæ®µä¸æ¬¡åå ±ã`,
-                armedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}ãå·²é¸æç¨æ¼ä½ çä¸ä¸åè¨æ¯ã`,
-                detailTitle: ({ agent }: { agent: string }) => `ç¹¼çºä½¿ç¨ ${agent}`,
-                sendLabel: ({ agent }: { agent: string }) => `ç¹¼çºä½¿ç¨ ${agent}`,
-                detailDescription: 'æè¿çå°è©±æä»¥æå­å½¢å¼ä¿çï¼åçåæªæ¡ä¸æãå¨ä½ å³éä¸ä¸åè¨æ¯åä¸æå³éä»»ä½å§å®¹ã',
-                detailDescriptionEmpty: 'ç®åéæ²æå¯ä¿ççå°è©±ãå¨ä½ å³éä¸ä¸åè¨æ¯åä¸æå³éä»»ä½å§å®¹ã',
-                announcement: ({ agent }: { agent: string }) => `å·²é¸æ ${agent} ç¨æ¼ä¸ä¸åè¨æ¯ï¼å°æªéåºä»»ä½å§å®¹ã`,
-                dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `éåå·¥ä½éæ®µå·²å¾ ${from_} è½ç± ${to} ç¹¼çº`,
+                currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。正在執行這個工作階段。`,
+                currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。此工作階段上次使用。`,
+                currentAgentLastReportedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。此工作階段上次回報。`,
+                armedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。已選擇用於你的下一則訊息。`,
+                detailTitle: ({ agent }: { agent: string }) => `繼續使用 ${agent}`,
+                sendLabel: ({ agent }: { agent: string }) => `繼續使用 ${agent}`,
+                detailDescription: '最近的對話會以文字形式保留；圖片和檔案不會。在你傳送下一則訊息前不會傳送任何內容。',
+                detailDescriptionEmpty: '目前還沒有可保留的對話。在你傳送下一則訊息前不會傳送任何內容。',
+                announcement: ({ agent }: { agent: string }) => `已選擇 ${agent} 用於下一則訊息，尚未送出任何內容。`,
+                dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `這個工作階段已從 ${from_} 轉由 ${to} 繼續`,
                 handedOver: {
-                    open: "æª¢è¦å¨æ­¤èç§»äº¤çèçµ¡",
-                    title: "ç§»äº¤çèçµ¡",
-                    reconstructed: "éæ¯ç¾å¨ä¾ææ¬å·¥ä½éæ®µçéå­ç´ééæ°å»ºæ§çï¼ä¸¦éç¶æå²å­çå§å®¹ï¼å æ­¤å¯è½èå¯¦ééåºçå§å®¹ä¸åãä¸ä¸åä»£çæ­£å¨è¿½è¹¤çå·¥ä½åå¶èªèº«ç´éç¡æ³éå»ºï¼å æ­¤æªåå«å¨å§ã",
-                    loading: "æ­£å¨éå»ºâ¦",
-                    empty: "æ²æç§»äº¤ä»»ä½å§å®¹ãç¶ææ²æå¯éæ­çååå°è©±ã",
-                    unavailableOperation: "è«æ´æ°æéæ°é£ç·éå°æ©å¨ä¸ç CLI ä»¥éå»ºæ­¤å§å®¹ã",
-                    notRebuildable: "æ­¤èç¢ºå¯¦ç§»äº¤äºèçµ¡ï¼ä½æ¬å·¥ä½éæ®µçéå­ç´éå·²ä¸ååå«å®ï¼å æ­¤ç¡æ³éå»ºã",
-                    unavailableSource: "Happier ç¡æ³è®åæ¬å·¥ä½éæ®µçéå­ç´éï¼å æ­¤ç¡æ³éå»ºæ­¤å§å®¹ã",
-                    unreachable: "Happier ç¡æ³é£ç·å°ä»£ç®¡æ¬å·¥ä½éæ®µçæ©å¨ã",
-                    retryAction: "éè©¦",
-                    jumpAction: "åå¾åå«çæå¾ä¸åè¨æ¯",
+                    open: "檢視在此處移交的脈絡",
+                    title: "移交的脈絡",
+                    reconstructed: "這是現在依據本工作階段的逐字紀錄重新建構的，並非當時儲存的內容，因此可能與實際送出的內容不同。上一個代理正在追蹤的工作及其自身紀錄無法重建，因此未包含在內。",
+                    loading: "正在重建…",
+                    empty: "沒有移交任何內容。當時沒有可重播的先前對話。",
+                    unavailableOperation: "請更新或重新連線這台機器上的 CLI 以重建此內容。",
+                    notRebuildable: "此處確實移交了脈絡，但本工作階段的逐字紀錄已不再包含它，因此無法重建。",
+                    unavailableSource: "Happier 無法讀取本工作階段的逐字紀錄，因此無法重建此內容。",
+                    unreachable: "Happier 無法連線到代管本工作階段的機器。",
+                    retryAction: "重試",
+                    jumpAction: "前往包含的最後一則訊息",
                 },
-                checking: 'æ­£å¨æª¢æ¥å¯ç¨æ§â¦',
+                checking: '正在檢查可用性…',
                 unavailable: {
-                    unsupportedSession: ({ agent }: { agent: string }) => `éåå·¥ä½éæ®µç¡æ³ç± ${agent} ç¹¼çºã`,
-                    updateCli: 'è«æ´æ°éå°æ©å¨ä¸ç CLI ä»¥åæä»£çã',
-                    updateOrReconnect: 'è«æ´æ°æéæ°é£ç· CLI ä»¥åæä»£çã',
-                    targetNotProven: ({ agent }: { agent: string }) => `å°æªæ¯æ´åæå° ${agent}ã`,
-                    targetUnavailable: ({ agent }: { agent: string }) => `${agent} å¨éå°æ©å¨ä¸ç¡æ³ä½¿ç¨ã`,
+                    unsupportedSession: ({ agent }: { agent: string }) => `這個工作階段無法由 ${agent} 繼續。`,
+                    updateCli: '請更新這台機器上的 CLI 以切換代理。',
+                    updateOrReconnect: '請更新或重新連線 CLI 以切換代理。',
+                    targetNotProven: ({ agent }: { agent: string }) => `尚未支援切換到 ${agent}。`,
+                    targetUnavailable: ({ agent }: { agent: string }) => `${agent} 在這台機器上無法使用。`,
                 },
                 transition: {
                     rejected: {
-                        unsupportedOperation: 'æ­¤å·¥ä½éæ®µä¸æ¯æ´åæä»£çãå°æªå³éä»»ä½å§å®¹ã',
-                        forbidden: 'ä½ æ²ææ¬éåææ­¤å·¥ä½éæ®µçä»£çãå°æªå³éä»»ä½å§å®¹ã',
-                        sameTarget: ({ agent }: { agent: string }) => `æ­¤å·¥ä½éæ®µå·²ç¶å¨å·è¡ ${agent}ãå°æªå³éä»»ä½å§å®¹ã`,
-                        staleSelection: 'ä½ é¸æææ­¤å·¥ä½éæ®µç¼çäºè®åãå°æªå³éä»»ä½å§å®¹ï¼è«éè©¦ã',
-                        targetUnavailable: ({ agent }: { agent: string }) => `${agent} å¨éå°æ©å¨ä¸ç¡æ³ä½¿ç¨ãå°æªå³éä»»ä½å§å®¹ã`,
-                        sourceNotIdle: ({ agent }: { agent: string }) => `${agent} ä»å¨å·¥ä½ãå°æªå³éä»»ä½å§å®¹ï¼è«å¨å®å®æå¾éè©¦ã`,
-                        sourceStopFailed: ({ agent }: { agent: string }) => `ç¡æ³åæ­¢ ${agent}ï¼å æ­¤æ²æä»»ä½è®åãå°æªå³éä»»ä½å§å®¹ã`,
+                        unsupportedOperation: '此工作階段不支援切換代理。尚未傳送任何內容。',
+                        forbidden: '你沒有權限切換此工作階段的代理。尚未傳送任何內容。',
+                        sameTarget: ({ agent }: { agent: string }) => `此工作階段已經在執行 ${agent}。尚未傳送任何內容。`,
+                        staleSelection: '你選擇時此工作階段發生了變化。尚未傳送任何內容，請重試。',
+                        targetUnavailable: ({ agent }: { agent: string }) => `${agent} 在這台機器上無法使用。尚未傳送任何內容。`,
+                        sourceNotIdle: ({ agent }: { agent: string }) => `${agent} 仍在工作。尚未傳送任何內容，請在它完成後重試。`,
+                        sourceStopFailed: ({ agent }: { agent: string }) => `無法停止 ${agent}，因此沒有任何變化。尚未傳送任何內容。`,
                     },
-                    conflictingDestination: ({ agent }: { agent: string }) => `å°æªå³éä»»ä½å§å®¹ãéåè¨æ¯å·²ç¶æå¦ä¸åç®æ¨ï¼å æ­¤ä¸è½åæææ­¤å·¥ä½éæ®µåæå° ${agent}ãè«å»æå¶ä¸­ä¹ä¸å¾éæ°å³éã`,
-                    sourceStopped: ({ source, agent }: { source: string; agent: string }) => `${source} å·²åæ­¢ï¼ä½åæå° ${agent} æªå®æãä½ çè¨æ¯æªå³éã`,
-                    switched: ({ agent }: { agent: string }) => `æ­¤å·¥ä½éæ®µç¾å¨æ¯ ${agent}ï¼ä½ä½ çè¨æ¯æªå³éãè«éæ°å³éã`,
+                    conflictingDestination: ({ agent }: { agent: string }) => `尚未傳送任何內容。這則訊息已經有另一個目標，因此不能同時把此工作階段切換到 ${agent}。請去掉其中之一後重新傳送。`,
+                    sourceStopped: ({ source, agent }: { source: string; agent: string }) => `${source} 已停止，但切換到 ${agent} 未完成。你的訊息未傳送。`,
+                    switched: ({ agent }: { agent: string }) => `此工作階段現在是 ${agent}，但你的訊息未傳送。請重新傳送。`,
                     /** Compact status for the collapsed composer banner badge. */
-                    badgeLabel: 'åæ Agent',
-                    /** Delegates to the Sessionâs existing resume owner; never a second start path. */
-                    resumeAction: 'ç¹¼çºå·¥ä½éæ®µ',
-                    unknown: 'Happier ç¡æ³ç¢ºèªç¼çäºä»éº¼ãè«åæª¢æ¥æ­¤å·¥ä½éæ®µåéæ°å³éã',
+                    badgeLabel: '切換 Agent',
+                    /** Delegates to the Session’s existing resume owner; never a second start path. */
+                    resumeAction: '繼續工作階段',
+                    unknown: 'Happier 無法確認發生了什麼。請先檢查此工作階段再重新傳送。',
                 },
             },
             sourceContext: {
-                chipLabel: ({ session }: { session: string }) => `ä¾èª${session}`,
-                unknownSession: 'å¦ä¸åå·¥ä½éæ®µ',
-                detailTitle: 'å¾å¦ä¸åå·¥ä½éæ®µç¹¼çº',
-                detailBodyLatest: ({ session }: { session: string }) => `${session}ä¸­çå°è©±å°ä½çºéåæ°å·¥ä½éæ®µçå§å®¹å¸¶éä¾ã`,
-                detailBodyAtMessage: ({ session }: { session: string }) => `${session}ä¸­æªè³ä½ æé¸è¨æ¯çå°è©±ï¼å°ä½çºéåæ°å·¥ä½éæ®µçå§å®¹å¸¶éä¾ã`,
-                carriedOver: 'å°è©±å°è¢«å¸¶éä¾',
-                removeAction: 'ç§»é¤',
-                removeA11y: 'ç§»é¤ä¾æºå°è©±',
-                keepAction: 'ä¿ç',
-                serverMismatch: 'è©²å°è©±ä½æ¼å¦ä¸å° Happier ä¼ºæå¨ä¸ãè«åæåè©²ä¼ºæå¨ï¼æç§»é¤ä¾æºå°è©±ä»¥éæ°éå§ã',
+                chipLabel: ({ session }: { session: string }) => `來自${session}`,
+                unknownSession: '另一個工作階段',
+                detailTitle: '從另一個工作階段繼續',
+                detailBodyLatest: ({ session }: { session: string }) => `${session}中的對話將作為這個新工作階段的內容帶過來。`,
+                detailBodyAtMessage: ({ session }: { session: string }) => `${session}中截至你所選訊息的對話，將作為這個新工作階段的內容帶過來。`,
+                carriedOver: '對話將被帶過來',
+                removeAction: '移除',
+                removeA11y: '移除來源對話',
+                keepAction: '保留',
+                serverMismatch: '該對話位於另一台 Happier 伺服器上。請切換回該伺服器，或移除來源對話以重新開始。',
             },
             forking: {
-                dividerTitle: 'å¾è¼æ©çå§å®¹åæ¯',
-                dividerTitleWithParent: ({ parent }: { parent: string }) => `å¾${parent}åæ¯`,
-                dividerSubtitle: 'è¼æ©å§å®¹ï¼å¯è®ï¼',
-                openParent: 'éå',
-                openParentA11y: 'éåç¶å·¥ä½éæ®µ',
-                forkFromMessageA11y: 'å¾æ­¤è¨æ¯åæ¯',
+                dividerTitle: '從較早的內容分支',
+                dividerTitleWithParent: ({ parent }: { parent: string }) => `從${parent}分支`,
+                dividerSubtitle: '較早內容（唯讀）',
+                openParent: '開啟',
+                openParentA11y: '開啟父工作階段',
+                forkFromMessageA11y: '從此訊息分支',
                 strategy: {
-                    title: 'åæ¯æ­¤å·¥ä½éæ®µ',
-                    subtitleLatest: 'å¾éæ®µå°è©±ç®åçä½ç½®å»ºç«åæ¯ã',
-                    subtitleFromMessage: 'å¾å°è©±çéåä½ç½®å»ºç«åæ¯ã',
-                    recommended: 'å»ºè­°',
+                    title: '分支此工作階段',
+                    subtitleLatest: '從這段對話目前的位置建立分支。',
+                    subtitleFromMessage: '從對話的這個位置建立分支。',
+                    recommended: '建議',
                     native: {
-                        title: 'åçåæ¯',
-                        subtitle: 'ç±ä»£çåæ¯å®èªå·±çå°è©±ï¼ææ¥è¿åå§çæã',
+                        title: '原生分支',
+                        subtitle: '由代理分支它自己的對話，最接近原始狀態。',
                     },
                     replay: {
-                        title: 'Replay åæ¯',
-                        subtitle: 'Happier æéæ­ç®åçå°è©±ï¼ä½çºæ°å·¥ä½éæ®µçå§å®¹ã',
+                        title: 'Replay 分支',
+                        subtitle: 'Happier 會重播目前的對話，作為新工作階段的內容。',
                     },
                     configure: {
-                        title: 'è¨­å®æ°çå·¥ä½éæ®µ',
-                        subtitle: 'é¸æå¶ä»ä»£çãæ¨¡åãæ©å¨æè³æå¤¾ï¼ä¸¦æéæ®µå°è©±å¸¶éå»ã',
+                        title: '設定新的工作階段',
+                        subtitle: '選擇其他代理、模型、機器或資料夾，並把這段對話帶過去。',
                     },
                     unavailable: {
-                        nativeAgent: 'æ­¤ä»£çç¡æ³åæ¯èªå·±çå°è©±ã',
-                        nativeFromMessage: 'æ­¤ä»£çå¯ä»¥åæ¯æ´æ®µå°è©±ï¼ä½ç¡æ³å¾è¼æ©çè¨æ¯åæ¯ã',
-                        replayOff: 'Replay å·²å¨è¨­å®ä¸­ééã',
-                        replaySettingsAction: 'Replay è¨­å®',
+                        nativeAgent: '此代理無法分支自己的對話。',
+                        nativeFromMessage: '此代理可以分支整段對話，但無法從較早的訊息分支。',
+                        replayOff: 'Replay 已在設定中關閉。',
+                        replaySettingsAction: 'Replay 設定',
                     },
                     progress: {
-                        creatingNative: 'æ­£å¨å»ºç«åçåæ¯â¦',
-                        creatingReplay: 'æ­£å¨å»ºç« Replay åæ¯â¦',
-                        opening: 'æ­£å¨éååæ¯â¦',
-                        stalledTitle: 'åæ¯å·²å»ºç«',
-                        stalledBody: 'å®éæ²æåºç¾å¨éè£¡ãè«åè©¦èéåä¸æ¬¡ã',
-                        openAction: 'éååæ¯',
+                        creatingNative: '正在建立原生分支…',
+                        creatingReplay: '正在建立 Replay 分支…',
+                        opening: '正在開啟分支…',
+                        stalledTitle: '分支已建立',
+                        stalledBody: '它還沒有出現在這裡。請再試著開啟一次。',
+                        openAction: '開啟分支',
                     },
                     unknown: {
-                        title: 'Happier ç¡æ³ç¢ºèªåæ¯æ¯å¦å»ºç«',
-                        body: 'è«æ±å·²ç¶éåºï¼å æ­¤åæ¯å¯è½å·²ç¶å­å¨ãè«åå°æ¾å®ï¼èä¸æ¯ååæ¯ä¸æ¬¡ï¼å çºç¬¬äºæ¬¡åè©¦å¯è½æå»ºç«éè¤é ç®ã',
-                        checkAction: 'å°æ¾åæ¯',
-                        checking: 'æ­£å¨å°æ¾ä½ çåæ¯â¦',
-                        noneFound: 'éæ²æç¸ç¬¦çåæ¯ãå®å¯è½ä»å¨ååï¼ä½ å¯ä»¥åæ¥ä¸æ¬¡ã',
-                        ambiguous: 'åºç¾äºå¤åç¸ç¬¦çåæ¯ãè«éåå·¥ä½éæ®µæ¸å®é¸ææ­£ç¢ºçé£ä¸åã',
+                        title: 'Happier 無法確認分支是否建立',
+                        body: '請求已經送出，因此分支可能已經存在。請先尋找它，而不是再分支一次，因為第二次嘗試可能會建立重複項目。',
+                        checkAction: '尋找分支',
+                        checking: '正在尋找你的分支…',
+                        noneFound: '還沒有相符的分支。它可能仍在啟動，你可以再查一次。',
+                        ambiguous: '出現了多個相符的分支。請開啟工作階段清單選擇正確的那一個。',
                     },
                     failure: {
-                        updateRequired: 'è«æ´æ°æéæ°é£ç·éå°æ©å¨ä¸ç CLIï¼æè½åæ¯æ­¤å·¥ä½éæ®µã',
-                        generic: 'Happier ç¡æ³å»ºç«åæ¯ã',
+                        updateRequired: '請更新或重新連線這台機器上的 CLI，才能分支此工作階段。',
+                        generic: 'Happier 無法建立分支。',
                     },
                 },
             },
             transcriptGap: {
-                earlierMessages: 'è¼æ©çè¨æ¯',
-                laterMessages: 'è¼æçè¨æ¯',
+                earlierMessages: '較早的訊息',
+                laterMessages: '較晚的訊息',
             },
             rollback: {
-                latestTurnA11y: 'åéææ°ä¸è¼ª',
-                beforeUserMessageA11y: 'åéå°éåè¨æ¯ä¹å',
+                latestTurnA11y: '回退最新一輪',
+                beforeUserMessageA11y: '回退到這則訊息之前',
             },
-            resuming: 'æ­£å¨æ¢å¾©...',
-            resumeFailed: 'ç¡æ³æ¢å¾©å·¥ä½éæ®µ',
+            resuming: '正在恢復...',
+            resumeFailed: '無法恢復工作階段',
         pendingActivation: {
-            waiting_offline: { title: 'è¨æ¯å·²å å¥æ­¤æ©å¨çä½å', body: 'éå°æ©å¨åå¶èæ¯æåéæ°ä¸ç·å¾ï¼è¨æ¯å°è¢«èçã' },
-            waiting: { title: 'ç­å¾æ¢å¾©', body: 'èæ¯æåæ¢å¾©æ­¤å·¥ä½éæ®µæï¼ä½ çè¨æ¯æå®å¨å°ä¿çå¨ä½åä¸­ã' },
-            failed: { title: 'ç¡æ³æ¢å¾©å·¥ä½éæ®µ', body: 'ä½ çè¨æ¯ä»å®å¨å°ä¿çå¨ä½åä¸­ãæºåå¥½å¾è«éè©¦ã' },
-            queued: { title: 'è¨æ¯å·²å å¥ä½å', body: 'æ­¤éä½ç¨ä¸­å·¥ä½éæ®µæä¸åæéè¨æ¯ãæºåå¥½å¾è«æ¢å¾©å·¥ä½éæ®µã' },
-            queued_offline: { title: 'è¨æ¯ç­å¾æåæ¢å¾©', body: 'å¨ä½ æ¢å¾©æ­¤å·¥ä½éæ®µä¹åï¼è¨æ¯æä¸ç´çå¨ä½åä¸­ã' },
-            actions: { retry: 'éè©¦', resume: 'æ¢å¾©', process_when_online: 'ä¸ç·å¾èç', keepQueued: 'ä¿çå¨ä½åä¸­', autoResumeOptions: 'èªåæ¢å¾©é¸é ' },
+            waiting_offline: { title: '訊息已加入此機器的佇列', body: '這台機器及其背景服務重新上線後，訊息將被處理。' },
+            waiting: { title: '等待恢復', body: '背景服務恢復此工作階段時，你的訊息會安全地保留在佇列中。' },
+            failed: { title: '無法恢復工作階段', body: '你的訊息仍安全地保留在佇列中。準備好後請重試。' },
+            queued: { title: '訊息已加入佇列', body: '此非作用中工作階段有一則排隊訊息。準備好後請恢復工作階段。' },
+            queued_offline: { title: '訊息等待手動恢復', body: '在你恢復此工作階段之前，訊息會一直留在佇列中。' },
+            actions: { retry: '重試', resume: '恢復', process_when_online: '上線後處理', keepQueued: '保留在佇列中', autoResumeOptions: '自動恢復選項' },
         },
         composerBanners: {
-                showBannerAction: 'é¡¯ç¤ºæ©«å¹',
-                hideBannerAction: 'é±èæ©«å¹',
+                showBannerAction: '顯示橫幅',
+                hideBannerAction: '隱藏橫幅',
             },
             runnerRestartBackgroundWork: {
-                title: 'èæ¯å·¥ä½æ­£å¨å·è¡',
-                body: ({ count }: { count: number }) => `${count} åèæ¯å·¥ä½æ­£å¨å·è¡ãéæ°ååå°åæ­¢éäºå·¥ä½ã`,
-                confirmAction: 'åæ­¢ä¸¦éæ°åå',
+                title: '背景工作正在執行',
+                body: ({ count }: { count: number }) => `${count} 個背景工作正在執行。重新啟動將停止這些工作。`,
+                confirmAction: '停止並重新啟動',
             },
             staleRunner: {
-                title: 'å·¥ä½éæ®µä»å¨èç CLI ä¸å·è¡',
-                body: 'éæ°ååæ­¤å·¥ä½éæ®µ runnerï¼ä»¥ç¹¼çºä½¿ç¨å·²æ´æ°ç daemon CLIãHappier å·¥ä½éæ®µæ¬èº«æä¿æä¸è®ã',
-                busyBody: 'å·¥ä½éæ®µ runner æ­£å¿ãè«å¨ç®åæ´»åçµæå¾éè©¦ã',
-                failureBody: 'Happier ç¡æ³éæ°ååæ­¤å·¥ä½éæ®µ runnerãè«å¨å·¥ä½éæ®µéæ°æ´çå¾éè©¦ã',
-                identityChangedBody: 'è¦æ±éæ°ååæï¼å·¥ä½éæ®µ runner å·²è®æ´ãè«éæ°æ´çå·¥ä½éæ®µå¾éè©¦ã',
-                ineligibleBody: 'æ­¤å·¥ä½éæ®µ runner å·²ä¸åç¬¦åè¨ç«éæ°ååæ¢ä»¶ã',
-                unsupportedBody: 'æ­¤ daemon å°æªå¬éå·¥ä½éæ®µ runner éæ°ååæä½ã',
-                versionUnknownBody: 'Happier å°ç¡æ³ç¢ºèªæ­¤ runner ä½¿ç¨ç CLI çæ¬ã',
-                restartAction: 'éæ°åå runner',
-                restartPendingAction: 'æ­£å¨éæ°åå...',
-                statusBadge: 'èç CLI',
-                showBannerAction: 'é¡¯ç¤ºèç CLI éç¥',
-                hideBannerAction: 'é±èèç CLI éç¥',
-                errorTitle: 'Runner éæ°ååä¸å¯ç¨',
-                errorBody: 'Daemon ç¡æ³éæ°ååæ­¤å·¥ä½éæ®µ runnerãæ­¤å·¥ä½éæ®µä»å¯ä½¿ç¨ã',
+                title: '工作階段仍在舊版 CLI 上執行',
+                body: '重新啟動此工作階段 runner，以繼續使用已更新的 daemon CLI。Happier 工作階段本身會保持不變。',
+                busyBody: '工作階段 runner 正忙。請在目前活動結束後重試。',
+                failureBody: 'Happier 無法重新啟動此工作階段 runner。請在工作階段重新整理後重試。',
+                identityChangedBody: '要求重新啟動時，工作階段 runner 已變更。請重新整理工作階段後重試。',
+                ineligibleBody: '此工作階段 runner 已不再符合計畫重新啟動條件。',
+                unsupportedBody: '此 daemon 尚未公開工作階段 runner 重新啟動操作。',
+                versionUnknownBody: 'Happier 尚無法確認此 runner 使用的 CLI 版本。',
+                restartAction: '重新啟動 runner',
+                restartPendingAction: '正在重新啟動...',
+                statusBadge: '舊版 CLI',
+                showBannerAction: '顯示舊版 CLI 通知',
+                hideBannerAction: '隱藏舊版 CLI 通知',
+                errorTitle: 'Runner 重新啟動不可用',
+                errorBody: 'Daemon 無法重新啟動此工作階段 runner。此工作階段仍可使用。',
             },
-            openRuns: 'éåå·¥ä½éæ®µå·è¡',
-            openAutomations: 'éåå·¥ä½éæ®µèªåå',
-            openSubagents: ({ count }: { count: number }) => (count > 0 ? `éåä»£ç (${count})` : 'éåä»£ç'),
-            openTranscriptNavigation: 'éåéå­ç¨¿å°è¦½',
+            openRuns: '開啟工作階段執行',
+            openAutomations: '開啟工作階段自動化',
+            openSubagents: ({ count }: { count: number }) => (count > 0 ? `開啟代理 (${count})` : '開啟代理'),
+            openTranscriptNavigation: '開啟逐字稿導覽',
             participants: {
-                to: 'å³éçµ¦',
-                lead: 'ä¸»å©æ',
-                sendToTitle: 'å³éçµ¦',
-                broadcast: ({ teamId }: { teamId: string }) => `å»£æ­ï¼${teamId}`,
-                executionRun: ({ runId }: { runId: string }) => `å·è¡ ${runId}`,
-                cardTo: ({ label }: { label: string }) => `å³éçµ¦ï¼${label}`,
-                unsupportedAttachmentsOrReviewComments: 'å³éçµ¦æå®å°è±¡ç®åä¸æ¯æ´éä»¶æå¯©æ¥è©è«ã',
+                to: '傳送給',
+                lead: '主助手',
+                sendToTitle: '傳送給',
+                broadcast: ({ teamId }: { teamId: string }) => `廣播：${teamId}`,
+                executionRun: ({ runId }: { runId: string }) => `執行 ${runId}`,
+                cardTo: ({ label }: { label: string }) => `傳送給：${label}`,
+                unsupportedAttachmentsOrReviewComments: '傳送給指定對象目前不支援附件或審查評論。',
             },
             // Agent-activity row vocabulary. Status is rendered as a translated word, never as a raw
             // enum, so colour is never the only carrier of an abnormal state.
             agentActivity: {
                 composer: {
                     workflowsWithAgents: ({ workflows, agents }: { workflows: number; agents: number }) =>
-                        `${workflows} åå·¥ä½æµç¨ï¼${agents} åä»£ç`,
-                    workflowsRunning: ({ count }: { count: number }) => `${count} åå·¥ä½æµç¨æ­£å¨å·è¡`,
-                    subagentsWorking: ({ count }: { count: number }) => `${count} åå­ä»£çæ­£å¨å·¥ä½`,
-                    backgroundTasksRunning: ({ count }: { count: number }) => `${count} åèæ¯æä»¤æ­£å¨å·è¡`,
+                        `${workflows} 個工作流程，${agents} 個代理`,
+                    workflowsRunning: ({ count }: { count: number }) => `${count} 個工作流程正在執行`,
+                    subagentsWorking: ({ count }: { count: number }) => `${count} 個子代理正在工作`,
+                    backgroundTasksRunning: ({ count }: { count: number }) => `${count} 個背景指令正在執行`,
                 },
-                untitled: "æªå½åä»£ç",
-                screenTitle: "ä»£ç",
-                transcriptScreenTitle: "ä»£çè¨é",
-                menuTitle: "ä»£çæä½",
+                untitled: "未命名代理",
+                screenTitle: "代理",
+                transcriptScreenTitle: "代理記錄",
+                menuTitle: "代理操作",
                 row: {
-                    a11yLabel: ({ title, status }: { title: string; status: string }) => `${title}ï¼${status}`,
-                    expand: ({ title }: { title: string }) => `é¡¯ç¤º ${title} çè¿ææ´»å`,
-                    collapse: ({ title }: { title: string }) => `é±è ${title} çè¿ææ´»å`,
+                    a11yLabel: ({ title, status }: { title: string; status: string }) => `${title}，${status}`,
+                    expand: ({ title }: { title: string }) => `顯示 ${title} 的近期活動`,
+                    collapse: ({ title }: { title: string }) => `隱藏 ${title} 的近期活動`,
                 },
                 staleness: {
-                    quiet: "è¿æç¡æ´æ°",
-                    stale: ({ minutes }: { minutes: number }) => `è¶é ${minutes} åéç¡æ´æ°`,
+                    quiet: "近期無更新",
+                    stale: ({ minutes }: { minutes: number }) => `超過 ${minutes} 分鐘無更新`,
                 },
                 sessionNotice: {
-                    stopped: "æ­¤å·¥ä½éæ®µå·²åæ­¢ï¼é¡¯ç¤ºçå§å®¹å¯è½å·²ä¸åå·è¡ã",
-                    stoppedAuth: "ç»å¥å·²éæï¼æ­¤å·¥ä½éæ®µå·²åæ­¢ï¼é¡¯ç¤ºçå§å®¹å¯è½å·²ä¸åå·è¡ã",
-                    unobserved: "æ­¤å·¥ä½éæ®µå·²ç¡äººè§å¯ï¼é¡¯ç¤ºçå§å®¹å¯è½å·²ä¸åå·è¡ã",
+                    stopped: "此工作階段已停止，顯示的內容可能已不再執行。",
+                    stoppedAuth: "登入已過期，此工作階段已停止，顯示的內容可能已不再執行。",
+                    unobserved: "此工作階段已無人觀察，顯示的內容可能已不再執行。",
                 },
                 backgroundTask: {
-                    title: 'èæ¯æä»¤',
-                    statusWithDuration: ({ status, duration }: { status: string; duration: string }) => `${status} Â· ${duration}`,
-                    openCommand: 'å¨ç´éä¸­éåè©²æä»¤',
+                    title: '背景指令',
+                    statusWithDuration: ({ status, duration }: { status: string; duration: string }) => `${status} · ${duration}`,
+                    openCommand: '在紀錄中開啟該指令',
                 },
                 preview: {
-                    openDetails: 'éåè©³ç´°è³æ',
-                    empty: 'å°æªæä»»ä½ç´é',
+                    openDetails: '開啟詳細資料',
+                    empty: '尚未有任何紀錄',
                 },
                 status: {
-                    queued: "æéä¸­",
-                    starting: "ååä¸­",
-                    running: "å·è¡ä¸­",
-                    waiting: "ç­å¾æ ¸å",
-                    blocked: "å·²é»æ",
-                    succeeded: "å·²å®æ",
-                    failed: "å·²å¤±æ",
-                    timedOut: "å·²é¾æ",
-                    cancelled: "å·²åæ¶",
-                    unknown: "æªç¥",
+                    queued: "排隊中",
+                    starting: "啟動中",
+                    running: "執行中",
+                    waiting: "等待核准",
+                    blocked: "已阻擋",
+                    succeeded: "已完成",
+                    failed: "已失敗",
+                    timedOut: "已逾時",
+                    cancelled: "已取消",
+                    unknown: "未知",
                 },
                 time: {
-                    staleA11y: ({ duration }: { duration: string }) => `å·²ç¨æ ${duration}ï¼è¿æç¡æ´æ°`,
-                    hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} å°æ ${minutes} å`,
-                    elapsedA11y: ({ duration }: { duration: string }) => `å·²å·è¡ ${duration}`,
-                    totalA11y: ({ duration }: { duration: string }) => `èæ ${duration}`,
+                    staleA11y: ({ duration }: { duration: string }) => `已用時 ${duration}，近期無更新`,
+                    hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} 小時 ${minutes} 分`,
+                    elapsedA11y: ({ duration }: { duration: string }) => `已執行 ${duration}`,
+                    totalA11y: ({ duration }: { duration: string }) => `耗時 ${duration}`,
                 },
                 action: {
-                    openFull: "éåå®æ´æª¢è¦",
-                    openAdvanced: "é²éè©³ç´°è³æ",
-                    send: "å³éè¨æ¯",
-                    stop: "åæ­¢",
-                    delete: "åªé¤",
-                    deleteConfirmTitle: "è¦åªé¤éåä»£çåï¼",
-                    deleteConfirmMessage: ({ title }: { title: string }) => `${title} å°å¾éåå·¥ä½éæ®µä¸­ç§»é¤ã`,
-                    deleteConfirmAction: "åªé¤",
-                    deleteTeam: "åªé¤åé",
-                    deleteTeamConfirmTitle: "è¦åªé¤éååéåï¼",
-                    deleteTeamConfirmMessage: "éååéçæææå¡é½æåæ­¢ãæ­¤æä½ç¡æ³å¾©åã",
-                    deleteTeamConfirmAction: "åªé¤åé",
+                    openFull: "開啟完整檢視",
+                    openAdvanced: "進階詳細資料",
+                    send: "傳送訊息",
+                    stop: "停止",
+                    delete: "刪除",
+                    deleteConfirmTitle: "要刪除這個代理嗎？",
+                    deleteConfirmMessage: ({ title }: { title: string }) => `${title} 將從這個工作階段中移除。`,
+                    deleteConfirmAction: "刪除",
+                    deleteTeam: "刪除團隊",
+                    deleteTeamConfirmTitle: "要刪除這個團隊嗎？",
+                    deleteTeamConfirmMessage: "這個團隊的所有成員都會停止。此操作無法復原。",
+                    deleteTeamConfirmAction: "刪除團隊",
                 },
                 section: {
-                    working: "é²è¡ä¸­",
-                    finished: "å·²å®æ",
+                    working: "進行中",
+                    finished: "已完成",
                 },
                 list: {
-                    showAllFinished: ({ count }: { count: number }) => `æ¥çå¨é¨ï¼${count}ï¼`,
+                    showAllFinished: ({ count }: { count: number }) => `查看全部（${count}）`,
                 },
                 empty: {
-                    firstUseTitle: "ä½ çä»£çæé¡¯ç¤ºå¨éè£¡",
-                    firstUseSubtitle: "ååä¸åï¼å°±è½çå°å®å¨åä»éº¼ãè±äºå¤ä¹ï¼ä»¥åä»éº¼æåéè¦ä½ ã",
+                    firstUseTitle: "你的代理會顯示在這裡",
+                    firstUseSubtitle: "啟動一個，就能看到它在做什麼、花了多久，以及什麼時候需要你。",
                 },
             },
             subagents: {
                 messages: {
-                    teamLabel: ({ teamId }: { teamId: string }) => `åéï¼${teamId}`,
+                    teamLabel: ({ teamId }: { teamId: string }) => `團隊：${teamId}`,
                     memberLabel: ({ memberLabel, teamId }: { memberLabel: string; teamId: string }) =>
-                        `${memberLabel} Â· ${teamId}`,
+                        `${memberLabel} · ${teamId}`,
                     launch: {
-                        createTeamTitle: "å»ºç«åé",
-                        createMemberTitle: "ååéå",
+                        createTeamTitle: "建立團隊",
+                        createMemberTitle: "啟動隊友",
                     },
                     command: {
-                        deleteTeamTitle: "åªé¤åé",
-                        deleteMemberTitle: "åæ­¢éå",
+                        deleteTeamTitle: "刪除團隊",
+                        deleteMemberTitle: "停止隊友",
                     },
                 },
                                 panel: {
-                  title: "ä»£ç",
-                  active: "æ´»èº",
-                  recent: "æè¿",
-                  emptyActive: "æ²ææ´»èºä»£çã",
-                  emptyRecent: "å°ç¡æè¿çä»£çã",
-                  tabWithRunningCount: ({ count }: { count: number }) => `ä»£çï¼${count} åå·è¡ä¸­`,
-                  openFull: "æéå®æ´æª¢è¦",
-                  openAdvancedRun: "å·è¡è©³æ",
-                  send: "ç¼éè¨æ¯",
-                  delete: "åªé¤",
-                  launchSectionTitle: "åå",
-                  launchSectionSubtitle: "å¾éåå·¥ä½éæ®µååæ°çä»£çèå·è¡ä½æ¥­ã",
+                  title: "代理",
+                  active: "活躍",
+                  recent: "最近",
+                  emptyActive: "沒有活躍代理。",
+                  emptyRecent: "尚無最近的代理。",
+                  tabWithRunningCount: ({ count }: { count: number }) => `代理，${count} 個執行中`,
+                  openFull: "打開完整檢視",
+                  openAdvancedRun: "執行詳情",
+                  send: "發送訊息",
+                  delete: "刪除",
+                  launchSectionTitle: "啟動",
+                  launchSectionSubtitle: "從這個工作階段啟動新的代理與執行作業。",
                   sectionCount: ({ count }: { count: number }) => `${count}`,
-                  groupCount: ({ count }: { count: number }) => `${count} åä»£ç`,
-                  launchExecutionRunsTitle: "ååå·è¡ä½æ¥­",
-                  launchExecutionRunsSubtitle: "ä»¥å¯©æ¥ãè¨ç«æå§æ´¾é è¨­éåå·è¡ååå¨ã",
-                  launchExecutionRunsAdvanced: "é²éâ¦",
-                  launchClaudeTeamsTitle: "åå Claude åé",
-                  launchClaudeTeamsSubtitle: "ä½¿ç¨çµæ§åç Claude åéæä»¤å»ºç«åéæååéåã",
-                  teamIdLabel: "åé ID",
-                  teamIdPlaceholder: "åé-id",
-                  teamDescriptionPlaceholder: "éååéè² è²¬ä»éº¼ï¼",
-                  launchClaudeTeamA11y: "å»ºç« Claude åé",
-                  launchClaudeTeamAction: "å»ºç«åé",
-                  teammateTeamIdLabel: "éåæå±¬åé",
-                  teammateLabelPlaceholder: "éåæ¨ç±¤",
-                  teammateInstructionsPlaceholder: "éä½éåæè©²åä»éº¼ï¼",
-                  launchTeammateA11y: "ååéå",
-                  launchTeammateAction: "ååéå",
-                  typeFact: ({ value }: { value: string }) => `é¡åï¼${value}`,
-                  nativeTypeFact: ({ value }: { value: string }) => `åçé¡åï¼${value}`,
-                  modelFact: ({ value }: { value: string }) => `æ¨¡åï¼${value}`,
-                  agentIdFact: ({ value }: { value: string }) => `ä»£ç IDï¼${value}`,
-                  durationFact: ({ value }: { value: string }) => `æé·ï¼${value}`,
-                  providerFact: ({ value }: { value: string }) => `ä¾æåï¼${value}`,
-                  backendFact: ({ value }: { value: string }) => `å¾ç«¯ï¼${value}`,
-                  intentFact: ({ value }: { value: string }) => `æåï¼${value}`,
+                  groupCount: ({ count }: { count: number }) => `${count} 個代理`,
+                  launchExecutionRunsTitle: "啟動執行作業",
+                  launchExecutionRunsSubtitle: "以審查、計畫或委派預設開啟執行啟動器。",
+                  launchExecutionRunsAdvanced: "進階…",
+                  launchClaudeTeamsTitle: "啟動 Claude 團隊",
+                  launchClaudeTeamsSubtitle: "使用結構化的 Claude 團隊指令建立團隊或啟動隊友。",
+                  teamIdLabel: "團隊 ID",
+                  teamIdPlaceholder: "團隊-id",
+                  teamDescriptionPlaceholder: "這個團隊負責什麼？",
+                  launchClaudeTeamA11y: "建立 Claude 團隊",
+                  launchClaudeTeamAction: "建立團隊",
+                  teammateTeamIdLabel: "隊友所屬團隊",
+                  teammateLabelPlaceholder: "隊友標籤",
+                  teammateInstructionsPlaceholder: "這位隊友應該做什麼？",
+                  launchTeammateA11y: "啟動隊友",
+                  launchTeammateAction: "啟動隊友",
+                  typeFact: ({ value }: { value: string }) => `類型：${value}`,
+                  nativeTypeFact: ({ value }: { value: string }) => `原生類型：${value}`,
+                  modelFact: ({ value }: { value: string }) => `模型：${value}`,
+                  agentIdFact: ({ value }: { value: string }) => `代理 ID：${value}`,
+                  durationFact: ({ value }: { value: string }) => `時長：${value}`,
+                  providerFact: ({ value }: { value: string }) => `供應商：${value}`,
+                  backendFact: ({ value }: { value: string }) => `後端：${value}`,
+                  intentFact: ({ value }: { value: string }) => `意圖：${value}`,
                   errors: {
-                    teamIdRequired: "è«åè¼¸å¥åé IDã",
-                    memberTeamIdRequired: "è«åè¼¸å¥éåæå±¬åéç IDã",
-                    memberLabelRequired: "è«åè¼¸å¥éåæ¨ç±¤ã",
-                    memberInstructionsRequired: "è«åè¼¸å¥éåèªªæã",
+                    teamIdRequired: "請先輸入團隊 ID。",
+                    memberTeamIdRequired: "請先輸入隊友所屬團隊的 ID。",
+                    memberLabelRequired: "請先輸入隊友標籤。",
+                    memberInstructionsRequired: "請先輸入隊友說明。",
                   },
                 },
                 details: {
-                  unavailable: "æ­¤ä»£çéå­ç¨¿å·²ä¸å¯ç¨ã",
+                  unavailable: "此代理逐字稿已不可用。",
                 },
                 kind: {
-                  execution_run: "å·è¡",
-                  agent_team_member: "åéä»£ç",
-                  subagent_sidechain: "å­ä»£ç",
+                  execution_run: "執行",
+                  agent_team_member: "團隊代理",
+                  subagent_sidechain: "子代理",
                 },
                 intent: {
-                  review: "å¯©æ¥",
-                  plan: "è¦å",
-                  delegate: "å§æ´¾",
+                  review: "審查",
+                  plan: "規劃",
+                  delegate: "委派",
                 },
             },
             detailsPanel: {
-                emptyHint: 'å¾å³å´é¢æ¿éåæªæ¡æå·®ç°ã',
-                unsupportedTab: 'ä¸æ¯æ´çè©³ç´°åé ã',
-                transcriptFromOtherSession: 'æ­¤å°è©±è¨éå±¬æ¼å¶ä»å·¥ä½éæ®µã',
-                closeA11y: 'ééè©³ç´°è³æ',
-                openRightSidebarA11y: 'éåå³å´éæ¬',
-                closeRightSidebarA11y: 'ééå³å´éæ¬',
-                openTabA11y: ({ title }: { title: string }) => `éååé  ${title}`,
-                pinTabA11y: 'éé¸åé ',
-                unpinTabA11y: 'åæ¶éé¸åé ',
-                pinnedTabA11y: 'å·²éé¸åé ',
-                closeTabA11y: 'ééåé ',
-                enterFocusModeA11y: 'é²å¥é¢æ¿å°æ³¨æ¨¡å¼',
-                exitFocusModeA11y: 'éåºé¢æ¿å°æ³¨æ¨¡å¼',
+                emptyHint: '從右側面板開啟檔案或差異。',
+                unsupportedTab: '不支援的詳細分頁。',
+                transcriptFromOtherSession: '此對話記錄屬於其他工作階段。',
+                closeA11y: '關閉詳細資料',
+                openRightSidebarA11y: '開啟右側邊欄',
+                closeRightSidebarA11y: '關閉右側邊欄',
+                openTabA11y: ({ title }: { title: string }) => `開啟分頁 ${title}`,
+                pinTabA11y: '釘選分頁',
+                unpinTabA11y: '取消釘選分頁',
+                pinnedTabA11y: '已釘選分頁',
+                closeTabA11y: '關閉分頁',
+                enterFocusModeA11y: '進入面板專注模式',
+                exitFocusModeA11y: '退出面板專注模式',
           },
           actionsDraft: {
-              noInputHints: 'æ­¤æä½æ²æè¼¸å¥æç¤ºã',
+              noInputHints: '此操作沒有輸入提示。',
               validation: {
-                  requiredField: ({ field }: { field: string }) => `å¿é å¡«å¯«${field}ã`,
+                  requiredField: ({ field }: { field: string }) => `必須填寫${field}。`,
               },
           },
             pendingMessages: {
-                title: 'å¾å³éè¨æ¯',
-                indicator: ({ count }: { count: number }) => `å¾å³é (${count})`,
-                badgeLabel: ({ count }: { count: number }) => (count > 0 ? `å¾å³é (+${count})` : 'å¾å³é'),
+                title: '待傳送訊息',
+                indicator: ({ count }: { count: number }) => `待傳送 (${count})`,
+                badgeLabel: ({ count }: { count: number }) => (count > 0 ? `待傳送 (+${count})` : '待傳送'),
                 deliveryStatus: {
-                    blocked: 'å·²é»æ',
-                    deliveryUncertain: 'ééçæä¸ç¢ºå®',
-                    delivering: 'ééä¸­',
-                    queuedInClaude: 'å·²å¨ Claude ä¸­æé',
-                    queued: 'å·²æé',
-                    sending: 'æ­£å¨å³éâ¦',
-                    sendFailed: 'æªå³é',
-                    waitingForTurn: 'ç­å¾ä¸­',
+                    blocked: '已阻擋',
+                    deliveryUncertain: '遞送狀態不確定',
+                    delivering: '遞送中',
+                    queuedInClaude: '已在 Claude 中排隊',
+                    queued: '已排隊',
+                    sending: '正在傳送…',
+                    sendFailed: '未傳送',
+                    waitingForTurn: '等待中',
                 },
-                sendFailedNotice: 'è¨æ¯æªå³éãè«æª¢æ¥ä½ çé£ç·ï¼ç¶å¾éè©¦ã',
+                sendFailedNotice: '訊息未傳送。請檢查你的連線，然後重試。',
                 waitingForTurnNotice: ({ minutes }: { minutes: number }) =>
                     minutes > 0
-                        ? `ç­å¾ç®åå·¥ä½å®æ Â· å·²å·è¡ ${minutes} åé`
-                        : 'ç­å¾ç®åå·¥ä½å®æ',
-                steerUnavailableWaitingForTurnNotice: 'æ«æç¡æ³å¼å°æ¬è¼ª Â· çµæå¾å³é',
+                        ? `等待目前工作完成 · 已執行 ${minutes} 分鐘`
+                        : '等待目前工作完成',
+                steerUnavailableWaitingForTurnNotice: '暫時無法引導本輪 · 結束後傳送',
                 deliveryBlockedReasons: {
-                    terminalComposerDraft: 'çµç«¯æ©è¼¸å¥æ¡ä¸­çèç¨¿é»æäºéé',
-                    runtimeConfigBlocked: 'å·è¡éæ®µè¨­å®é»æäºéé',
-                    providerUnavailableBeforeAcceptance: 'æä¾èæ«æç¡æ³ä½¿ç¨',
-                    ambiguousTerminalDelivery: 'ééçæä¸æç¢º',
-                    terminalHostUnreachable: 'ç¡æ³é£ç·å°çµç«¯æ©ä¸»æ©',
-                    runtimeDisposedBeforeDelivery: 'å·è¡éæ®µå¨ééåå·²éé',
-                    invalidPromptText: 'è¨æ¯æå­ç¡æ³éé',
-                    manualUserHandled: 'å·²æ¨è¨çºå·²èç',
-                    attemptExpiredBeforeWrite: 'ééåè©¦å¨å¯«å¥åå·²éæ',
-                    providerRejectedBeforeAcceptance: 'æä¾èæçµäºè©²è¨æ¯',
-                    payloadTooLarge: 'è¨æ¯éå¤§',
-                    unknown: 'éè¦æª¢æ¥ééçæ',
+                    terminalComposerDraft: '終端機輸入框中的草稿阻擋了遞送',
+                    runtimeConfigBlocked: '執行階段設定阻擋了遞送',
+                    providerUnavailableBeforeAcceptance: '提供者暫時無法使用',
+                    ambiguousTerminalDelivery: '遞送狀態不明確',
+                    terminalHostUnreachable: '無法連線到終端機主機',
+                    runtimeDisposedBeforeDelivery: '執行階段在遞送前已關閉',
+                    invalidPromptText: '訊息文字無法遞送',
+                    manualUserHandled: '已標記為已處理',
+                    attemptExpiredBeforeWrite: '遞送嘗試在寫入前已過期',
+                    providerRejectedBeforeAcceptance: '提供者拒絕了該訊息',
+                    payloadTooLarge: '訊息過大',
+                    unknown: '需要檢查遞送狀態',
                 },
-	                empty: 'æ²æå¾å³éè¨æ¯ã',
-	                decryptFailed: 'ç¡æ³è§£å¯éåå¾å³éè¨æ¯ã',
-	                nonSteerableNotice: 'ç®åååå¨æ­¤æ¬¡æ¨¡å¼åæå¾ç¡æ³åæ¥åå¼å°ãå®æå¨ä¸ä¸ååå·è¡ï¼æä½¿ç¨ç«å³å³éä¾ä¸­æ·ã',
-	                steerBlockedTerminalDraftNotice: 'ç­å¾ä¸­ï¼çµç«¯æ©è¼¸å¥æ¡ä¸­çèç¨¿é»æäºè¨æ¯ééãè«å¨çµç«¯æ©æ¸é¤èç¨¿æä¸­æ·æ¬ååã',
+	                empty: '沒有待傳送訊息。',
+	                decryptFailed: '無法解密這則待傳送訊息。',
+	                nonSteerableNotice: '目前回合在此次模式切換後無法再接受引導。它會在下一回合執行，或使用立即傳送來中斷。',
+	                steerBlockedTerminalDraftNotice: '等待中：終端機輸入框中的草稿阻擋了訊息送達。請在終端機清除草稿或中斷本回合。',
 	                clearTerminalComposer: {
-	                    action: 'æ¸ç©ºè¼¸å¥æ¡',
-	                    confirmTitle: 'æ¸ç©ºçµç«¯æ©è¼¸å¥æ¡ï¼',
-	                    confirmBody: 'éææ¨æ£ç®åå¨çµç«¯æ©ä¸­è¼¸å¥ä½å°æªå³éçæå­ãä¹å¾ä½åä¸­çè¨æ¯å¯ä»¥ç¹¼çºå³éã',
-	                    confirmButton: 'æ¸ç©ºè¼¸å¥æ¡',
+	                    action: '清空輸入框',
+	                    confirmTitle: '清空終端機輸入框？',
+	                    confirmBody: '這會捨棄目前在終端機中輸入但尚未傳送的文字。之後佇列中的訊息可以繼續傳送。',
+	                    confirmButton: '清空輸入框',
 	                },
 	                actions: {
-                    up: 'ä¸ç§»',
-                    down: 'ä¸ç§»',
-                    edit: 'ç·¨è¼¯',
-                    viewMore: 'æ¥çæ´å¤',
-                    viewLess: 'æ¶èµ·',
-                    steerNow: 'ç«å³å¼å°',
-                    sendNow: 'ç«å³å³é',
-                    sendToAgentNow: 'ç«å³å³éçµ¦ä»£ç',
-                    sendNowInterrupt: 'ç«å³å³éï¼ä¸­æ·ï¼',
-                    interruptAndRunNow: 'ä¸­æ·ä¸¦ç«å³å·è¡',
-                    continueWaiting: 'ç¹¼çºç­å¾',
-                    dismiss: 'å¿½ç¥',
-                    sendAsNew: 'ä»¥æ°è¨æ¯å³é',
-                    retryDelivery: 'éè©¦',
-                    retrySend: 'éè©¦å³é',
-                    markHandled: 'æ¨è¨çºå·²èç',
-                    requeue: 'éæ°æå¥ä½å',
+                    up: '上移',
+                    down: '下移',
+                    edit: '編輯',
+                    viewMore: '查看更多',
+                    viewLess: '收起',
+                    steerNow: '立即引導',
+                    sendNow: '立即傳送',
+                    sendToAgentNow: '立即傳送給代理',
+                    sendNowInterrupt: '立即傳送（中斷）',
+                    interruptAndRunNow: '中斷並立即執行',
+                    continueWaiting: '繼續等待',
+                    dismiss: '忽略',
+                    sendAsNew: '以新訊息傳送',
+                    retryDelivery: '重試',
+                    retrySend: '重試傳送',
+                    markHandled: '標記為已處理',
+                    requeue: '重新排入佇列',
                 },
                 editPrompt: {
-                    title: 'ç·¨è¼¯å¾å³éè¨æ¯',
+                    title: '編輯待傳送訊息',
                 },
                 removeConfirm: {
-                    title: 'ç§»é¤å¾å³éè¨æ¯ï¼',
-                    body: 'éå°åªé¤å¾å³éè¨æ¯ã',
+                    title: '移除待傳送訊息？',
+                    body: '這將刪除待傳送訊息。',
                 },
                 discardConfirm: {
-                    title: 'ä¸æ£å¾å³éè¨æ¯ï¼',
-                    body: 'éæä¿çä¸ä»½å·²ä¸æ£å¯æ¬ï¼ä¸¦é»æ­¢ Happier éééåå¾å³éè¨æ¯ã',
+                    title: '丟棄待傳送訊息？',
+                    body: '這會保留一份已丟棄副本，並阻止 Happier 遞送這則待傳送訊息。',
                 },
                 markHandledConfirm: {
-                    title: 'å°å¾å³éè¨æ¯æ¨è¨çºå·²èçï¼',
-                    body: 'åå¨æä¾èå·²èçè©²è¨æ¯ï¼æä½ ä¸åå¸æ Happier ééå®æä½¿ç¨ã',
+                    title: '將待傳送訊息標記為已處理？',
+                    body: '僅在提供者已處理該訊息，或你不再希望 Happier 遞送它時使用。',
                 },
                 dismissDeliveryConfirm: {
-                    title: 'å¿½ç¥çµæä¸ç¢ºå®çééï¼',
-                    body: 'éæå°å­åå§è¨æ¯ï¼ä¸æåæ¬¡å³éãå¦ææä¾èä¹å¾ç¢ºèªå·²ééï¼Happier ä»å¯å°åå§è¨æ¯å å¥éå­ç¨¿ã',
+                    title: '忽略結果不確定的遞送？',
+                    body: '這會封存原始訊息，不會再次傳送。如果提供者之後確認已遞送，Happier 仍可將原始訊息加入逐字稿。',
                 },
                 sendAsNewConfirm: {
-                    title: 'å°æ­¤è¨æ¯ä»¥æ°è¨æ¯å³éï¼',
-                    body: 'éæå°å­çµæä¸ç¢ºå®çééï¼ä¸¦å°æ°å¯æ¬å å¥ä½åãæä¾èå¯è½å·²æ¶å°åå§è¨æ¯ï¼å æ­¤è¨æ¯å¯è½æè¢«èçå©æ¬¡ã',
+                    title: '將此訊息以新訊息傳送？',
+                    body: '這會封存結果不確定的遞送，並將新副本加入佇列。提供者可能已收到原始訊息，因此訊息可能會被處理兩次。',
                 },
                 sendConfirm: {
-                    title: 'ç«å³å³éï¼',
-                    interruptTitle: 'ç«å³å³éï¼ä¸­æ·ï¼ï¼',
-                    backgroundTitle: 'ç«å³å³éçµ¦ä»£çï¼',
-                    body: 'éæåæ­¢ç®åååï¼ä¸¦ç«å³å³éæ­¤è¨æ¯ã',
-                    backgroundBody: 'ä»£çæç«å³æ¶å°æ­¤è¨æ¯ãèæ¯å·¥ä½å°ç¹¼çºã',
-                    resumeBody: 'éå°æ¢å¾©å·¥ä½éæ®µä¸¦ç«å³å³éæ­¤è¨æ¯ã',
+                    title: '立即傳送？',
+                    interruptTitle: '立即傳送（中斷）？',
+                    backgroundTitle: '立即傳送給代理？',
+                    body: '這會停止目前回合，並立即傳送此訊息。',
+                    backgroundBody: '代理會立即收到此訊息。背景工作將繼續。',
+                    resumeBody: '這將恢復工作階段並立即傳送此訊息。',
                 },
                 discarded: {
-                    title: 'å·²ä¸æ£è¨æ¯',
-                    subtitle: 'éäºè¨æ¯å·²ä¸å¨ä½åä¸­ãå³éçµæå¯è½ä¸ç¢ºå®ï¼éæ°å³éåè«æª¢æ¥å°è©±è¨éã',
-                    label: 'å·²ä¸æ£',
+                    title: '已丟棄訊息',
+                    subtitle: '這些訊息已不在佇列中。傳送結果可能不確定；重新傳送前請檢查對話記錄。',
+                    label: '已丟棄',
                     removeConfirm: {
-                        title: 'ç§»é¤å·²ä¸æ£è¨æ¯ï¼',
-                        body: 'éå°åªé¤å·²ä¸æ£è¨æ¯ã',
+                        title: '移除已丟棄訊息？',
+                        body: '這將刪除已丟棄訊息。',
                     },
                 },
                 errors: {
-                    updateFailed: 'æ´æ°å¾å³éè¨æ¯å¤±æ',
-                    deleteFailed: 'åªé¤å¾å³éè¨æ¯å¤±æ',
-                    discardFailed: 'ä¸æ£å¾å³éè¨æ¯å¤±æ',
-                    sendFailed: 'å³éå¾å³éè¨æ¯å¤±æ',
-                    restoreFailed: 'éåå·²ä¸æ£è¨æ¯å¤±æ',
-                    deleteDiscardedFailed: 'åªé¤å·²ä¸æ£è¨æ¯å¤±æ',
-                    sendDiscardedFailed: 'å³éå·²ä¸æ£è¨æ¯å¤±æ',
-                    reorderFailed: 'éæ°æåºå¾å³éè¨æ¯å¤±æ',
-                    retrySendFailed: 'éè©¦å³éè¨æ¯å¤±æ',
-                    retryDeliveryFailed: 'éè©¦å¾ééè¨æ¯å¤±æ',
-                    actionConflict: 'å¥ç¨æä½æï¼éåå¾èçè¨æ¯ççæå·²è®æ´ãè«æª¢æ¥ç®åçæå¾åè©¦ä¸æ¬¡ã',
-                    markHandledFailed: 'å°å¾ééè¨æ¯æ¨è¨çºå·²èçå¤±æ',
-                    clearTerminalComposerFailed: 'æ¸ç©ºçµç«¯æ©è¼¸å¥æ¡å¤±æ',
-                    clearTerminalComposerUnsupported: 'æ­¤å·¥ä½éæ®µä¸æ¯æ´å¾ Happier æ¸ç©ºçµç«¯æ©è¼¸å¥æ¡ã',
-                    clearTerminalComposerUnsafe: 'ç®åç¡æ³å®å¨å°æ¸ç©ºçµç«¯æ©è¼¸å¥æ¡ã',
+                    updateFailed: '更新待傳送訊息失敗',
+                    deleteFailed: '刪除待傳送訊息失敗',
+                    discardFailed: '丟棄待傳送訊息失敗',
+                    sendFailed: '傳送待傳送訊息失敗',
+                    restoreFailed: '還原已丟棄訊息失敗',
+                    deleteDiscardedFailed: '刪除已丟棄訊息失敗',
+                    sendDiscardedFailed: '傳送已丟棄訊息失敗',
+                    reorderFailed: '重新排序待傳送訊息失敗',
+                    retrySendFailed: '重試傳送訊息失敗',
+                    retryDeliveryFailed: '重試待遞送訊息失敗',
+                    actionConflict: '套用操作時，這則待處理訊息的狀態已變更。請檢查目前狀態後再試一次。',
+                    markHandledFailed: '將待遞送訊息標記為已處理失敗',
+                    clearTerminalComposerFailed: '清空終端機輸入框失敗',
+                    clearTerminalComposerUnsupported: '此工作階段不支援從 Happier 清空終端機輸入框。',
+                    clearTerminalComposerUnsafe: '目前無法安全地清空終端機輸入框。',
                 },
             },
           planOutput: {
-            title: 'è¨ç«',
-            recommendedBackend: 'å»ºè­°å¾ç«¯',
-            risks: 'é¢¨éª',
-            milestones: 'éç¨ç¢',
-            adoptPlan: 'æ¡ç¨è¨ç«',
-            sending: 'æ­£å¨å³éâ¦',
-            failedToAdopt: 'æ¡ç¨è¨ç«å¤±æ',
+            title: '計畫',
+            recommendedBackend: '建議後端',
+            risks: '風險',
+            milestones: '里程碑',
+            adoptPlan: '採用計畫',
+            sending: '正在傳送…',
+            failedToAdopt: '採用計畫失敗',
             a11y: {
-                adoptPlan: 'æ¡ç¨è¨ç«',
+                adoptPlan: '採用計畫',
             },
         },
         reviewFindings: {
-            title: ({ count }: { count: number }) => `å¯©æ¥ç¼ç¾ (${count})`,
-            questionsTitle: 'å¯©æ¥èåé¡',
-            assumptionsTitle: 'åè¨­',
+            title: ({ count }: { count: number }) => `審查發現 (${count})`,
+            questionsTitle: '審查者問題',
+            assumptionsTitle: '假設',
             status: {
-                untriaged: 'å¾èç',
-                accept: 'å¯¦ä½ä¿®æ­£',
-                reject: 'å¿½ç¥',
-                defer: 'ç¨å¾æ±ºå®',
-                needsRefinement: 'è¦æ±éæ¸',
+                untriaged: '待處理',
+                accept: '實作修正',
+                reject: '忽略',
+                defer: '稍後決定',
+                needsRefinement: '要求釐清',
             },
-            refinementPlaceholder: 'éè¦éæ¸ä»éº¼ï¼',
+            refinementPlaceholder: '需要釐清什麼？',
             actions: {
-                applyTriage: 'å¥ç¨å¯©æ¥åä½',
-                applying: 'æ­£å¨å¥ç¨â¦',
-                askReviewer: 'è©¢åå¯©æ¥è',
-                answerQuestion: 'åè¦å¯©æ¥è',
-                applyAcceptedFindings: 'å¯¦ä½æé¸ä¿®æ­£',
-                sendFollowUp: 'å³éå¾çºè¿½å',
-                sending: 'æ­£å¨å³éâ¦',
+                applyTriage: '套用審查動作',
+                applying: '正在套用…',
+                askReviewer: '詢問審查者',
+                answerQuestion: '回覆審查者',
+                applyAcceptedFindings: '實作所選修正',
+                sendFollowUp: '傳送後續追問',
+                sending: '正在傳送…',
             },
             errors: {
-                applyTriageFailed: 'å¥ç¨å¯©æ¥åä½å¤±æã',
-                followUpFailed: 'å³éå¯©æ¥å¾çºè¿½åå¤±æã',
-                applyAcceptedFailed: 'å³éæé¸ä¿®æ­£å¤±æã',
+                applyTriageFailed: '套用審查動作失敗。',
+                followUpFailed: '傳送審查後續追問失敗。',
+                applyAcceptedFailed: '傳送所選修正失敗。',
             },
         },
     },
 
     commandPalette: {
-        placeholder: 'è¼¸å¥å½ä»¤ææå°...',
-        noCommandsFound: 'æ¾ä¸å°å½ä»¤',
-        shortcutsHelpTitle: 'éµç¤å¿«ééµ',
-        shortcutsHelpBody: ({ shortcuts }: { shortcuts: string }) => `å¯ç¨å¿«ééµ:\n${shortcuts}`,
-        shortcutsHelpEmpty: 'æ­¤è£ç½®ä¸æ²æåç¨çå¿«ééµã',
-        shortcutsHelpCommandPalette: 'éåå½ä»¤é¢æ¿',
-        shortcutsHelpHelp: 'éåéµç¤å¿«ééµ',
-        shortcutsHelpNewSession: 'æ°å¢å·¥ä½éæ®µ',
+        placeholder: '輸入命令或搜尋...',
+        noCommandsFound: '找不到命令',
+        shortcutsHelpTitle: '鍵盤快速鍵',
+        shortcutsHelpBody: ({ shortcuts }: { shortcuts: string }) => `可用快速鍵:\n${shortcuts}`,
+        shortcutsHelpEmpty: '此裝置上沒有啟用的快速鍵。',
+        shortcutsHelpCommandPalette: '開啟命令面板',
+        shortcutsHelpHelp: '開啟鍵盤快速鍵',
+        shortcutsHelpNewSession: '新增工作階段',
         pets: {
-            category: 'å¯µç©',
-            wakeTitle: 'åéå¯µç©',
-            wakeSubtitle: 'å¨æ­¤ä»é¢é¡¯ç¤ºå¤¥ä¼´ã',
-            tuckTitle: 'æ¶èµ·å¯µç©',
-            tuckSubtitle: 'å¨æ­¤ä»é¢é±èå¤¥ä¼´ã',
-            resetPositionTitle: 'éè¨­å¯µç©ä½ç½®',
-            resetPositionSubtitle: 'å°å¤¥ä¼´ç§»åé è¨­ä½ç½®ã',
-            chooseTitle: 'é¸æå¯µç©',
-            chooseSubtitle: 'éåå¯µç©è¨­å®ã',
-            refreshCodexTitle: 'éæ°æ´ç Codex å¯µç©',
-            refreshCodexSubtitle: 'éåè¨­å®ä¸¦åµæ¸¬æ¬æ© Codex å¯µç©ã',
+            category: '寵物',
+            wakeTitle: '喚醒寵物',
+            wakeSubtitle: '在此介面顯示夥伴。',
+            tuckTitle: '收起寵物',
+            tuckSubtitle: '在此介面隱藏夥伴。',
+            resetPositionTitle: '重設寵物位置',
+            resetPositionSubtitle: '將夥伴移回預設位置。',
+            chooseTitle: '選擇寵物',
+            chooseSubtitle: '開啟寵物設定。',
+            refreshCodexTitle: '重新整理 Codex 寵物',
+            refreshCodexSubtitle: '開啟設定並偵測本機 Codex 寵物。',
         },
     },
 
     server: {
         // Used by Server Configuration screen (app/(app)/server.tsx)
-        serverConfiguration: 'Relay è¨­å®',
-        enterServerUrl: 'è«è¼¸å¥ Relay URL',
-        notValidHappyServer: 'ä¸æ¯ææç Happier Relay',
-        changeServer: 'æ´æ¹ Relay',
-        continueWithServer: 'ç¹¼çºä½¿ç¨æ­¤ Relayï¼',
-        resetToDefault: 'éè¨­çºé è¨­',
-        resetServerDefault: 'éè¨­ Relay çºé è¨­å¼ï¼',
-        validating: 'é©è­ä¸­...',
-        validatingServer: 'æ­£å¨é©è­ Relay...',
-        serverReturnedError: 'Relay è¿åé¯èª¤',
-        failedToConnectToServer: 'é£ç· Relay å¤±æ',
-        currentlyUsingCustomServer: 'ç®åä½¿ç¨èªè¨ Relay',
-        customServerUrlLabel: 'èªè¨ Relay URL',
-        advancedFeatureFooter: "éæ¯ä¸åé²éåè½ãåªæå¨æ¨ç¥éèªå·±å¨åä»éº¼æææ´æ¹ Relayãæ´æ¹ Relay å¾æ¨éè¦éæ°ç»å¥ã",
-        useThisServer: 'ä½¿ç¨æ­¤ Relay',
-        autoConfigHint: 'å¦æä½ æ¯èªæ¶ï¼åè¨­å® Relayï¼æ¥èç»å¥ï¼æå»ºç«å¸³èï¼ï¼æå¾é£æ¥ä½ ççµç«¯ã',
-        renameServer: 'éæ°å½å Relay',
-        renameServerPrompt: 'è¼¸å¥æ­¤ Relay çæ°åç¨±ã',
-        renameServerGroup: 'éæ°å½å Relay ç¾¤çµ',
-        renameServerGroupPrompt: 'è¼¸å¥æ­¤ Relay ç¾¤çµçæ°åç¨±ã',
-        serverNamePlaceholder: 'Relay åç¨±',
-        cannotRenameCloud: 'ç¡æ³éæ°å½åé²ç«¯ Relayã',
-        removeServer: 'ç§»é¤ Relay',
-        removeServerConfirm: ({ name }: { name: string }) => `å¾å·²å²å­ç Relay ä¸­ç§»é¤ã${name}ãï¼`,
-        removeServerDisconnectsThisComputer: ({ name }: { name: string }) => `éå°é»è¦ä¹æèã${name}ãä¸­æ·é£ç·ï¼éè£¡çºå®å·è¡çä»£çå·¥ä½éæ®µé½æåæ­¢ã`,
-        removeServerMayDisconnectThisComputer: ({ name }: { name: string }) => `å¦æéå°é»è¦é£ç·èã${name}ãï¼å®ä¹æä¸­æ·é£ç·ï¼éè£¡çºå®å·è¡çä»£çå·¥ä½éæ®µé½æåæ­¢ã`,
-        removeServerEndsSessions: ({ count }: { count: number }) => `éè£¡ç¾å¨æ ${count} åä»£çå·¥ä½éæ®µæ­£å¨å·è¡ã`,
-        removeServerKeepsUserService: ({ name }: { name: string }) => `éå°é»è¦çºã${name}ãè¨­å®çèæ¯æåæ¯å¨ Happier ä¹å¤è¨­å®çï¼æä»¥ä¿æä¸è®ã`,
-        removeServerDisconnectFailed: 'éå°é»è¦ç¡æ³èéåä¸­ç¹¼ä¸­æ·é£ç·ï¼æä»¥ä¿çäºéåä¸­ç¹¼ãè«åè©¦ä¸æ¬¡ã',
-        removeServerAnywayTitle: 'ä»è¦ç§»é¤åï¼',
-        removeServerAnywayBody: ({ name }: { name: string }) => `ç¡æ³æª¢æ¥éå°é»è¦çèæ¯æåï¼æä»¥ç§»é¤å¾ï¼ã${name}ãçæåå¯è½ä»æå¨éè£¡å·è¡ãä½ ä¹å¾å¯ä»¥ç¨ Happier CLI ç§»é¤å®ã`,
-        removeServerAnywayConfirm: 'ä»è¦ç§»é¤',
-        removeServerGroup: 'ç§»é¤ Relay ç¾¤çµ',
-        removeServerGroupConfirm: ({ name }: { name: string }) => `å¾å·²å²å­ç Relay ç¾¤çµä¸­ç§»é¤ã${name}ãï¼`,
-        cannotRemoveCloud: 'ç¡æ³ç§»é¤é²ç«¯ Relayã',
-        signOutThisServer: 'ä¹è¦å¾æ­¤ Relay ç»åºåï¼',
-        signOutThisServerPrompt: 'æ­¤è£ç½®ä¸æ¾å°æ­¤ Relay çå·²å²å­æè­ã',
-        savedServersTitle: 'å·²å²å­ç Relay',
-        signedIn: 'å·²ç»å¥',
-        signedOut: 'æªç»å¥',
-        authStatusUnknown: 'é©è­çææªç¥',
-        switchToServer: 'åæå°æ­¤ Relay',
-        active: 'ç®å',
-        default: 'é è¨­',
-        addServerTitle: 'æ°å¢ Relay',
-        switchForThisTab: 'åçºæ­¤åé åæ',
-        makeDefaultOnDevice: 'è¨­çºæ­¤è£ç½®é è¨­',
-        serverNameLabel: 'Relay åç¨±',
-        addAndUse: 'æ°å¢ä¸¦ä½¿ç¨',
-        addTargetsTitle: 'æ°å¢',
-        addServerSubtitle: 'æ°å¢ Relay ä¸¦åæ',
-        notificationAddServerHint: 'æ­¤ Relay å°æªå¨æ­¤è£ç½®ä¸å²å­ãè«å¨ä¸æ¹æ°å¢ä»¥ç¹¼çºã',
-        useCanonicalServerUrlTitle: 'ä½¿ç¨ Relay çæ¨æº URLï¼',
-        useCanonicalServerUrlBody: 'æ­¤ Relay æä¾äºä¸åå¯å¨å¶ä»è£ç½®ä¸ä½¿ç¨çæ¨æº URLãè¦æ¹ç¨å®åä»£ä½ è¼¸å¥ç URL åï¼',
-        insecureHttpUrlTitle: 'ä¸å®å¨ç Relay URL',
-        insecureHttpUrlBody: 'æ­¤ URL ä½¿ç¨ http://ï¼å¯è½ç¡æ³å¨ææ©æååç¶²è·¯å¤æ­£å¸¸éä½ãå»ºè­°ç¡éä½¿ç¨ HTTPSãä»è¦ç¹¼çºåï¼',
-        addServerGroupTitle: 'æ°å¢ Relay ç¾¤çµ',
-        addServerGroupSubtitle: 'å»ºç«å¯éè¤ä½¿ç¨ç Relay ç¾¤çµ',
-        serverGroupNameLabel: 'ç¾¤çµåç¨±',
-        serverGroupNamePlaceholder: 'æç Relay ç¾¤çµ',
+        serverConfiguration: 'Relay 設定',
+        enterServerUrl: '請輸入 Relay URL',
+        notValidHappyServer: '不是有效的 Happier Relay',
+        changeServer: '更改 Relay',
+        continueWithServer: '繼續使用此 Relay？',
+        resetToDefault: '重設為預設',
+        resetServerDefault: '重設 Relay 為預設值？',
+        validating: '驗證中...',
+        validatingServer: '正在驗證 Relay...',
+        serverReturnedError: 'Relay 返回錯誤',
+        failedToConnectToServer: '連線 Relay 失敗',
+        currentlyUsingCustomServer: '目前使用自訂 Relay',
+        customServerUrlLabel: '自訂 Relay URL',
+        advancedFeatureFooter: "這是一個進階功能。只有在您知道自己在做什麼時才更改 Relay。更改 Relay 後您需要重新登入。",
+        useThisServer: '使用此 Relay',
+        autoConfigHint: '如果你是自架：先設定 Relay，接著登入（或建立帳號），最後連接你的終端。',
+        renameServer: '重新命名 Relay',
+        renameServerPrompt: '輸入此 Relay 的新名稱。',
+        renameServerGroup: '重新命名 Relay 群組',
+        renameServerGroupPrompt: '輸入此 Relay 群組的新名稱。',
+        serverNamePlaceholder: 'Relay 名稱',
+        cannotRenameCloud: '無法重新命名雲端 Relay。',
+        removeServer: '移除 Relay',
+        removeServerConfirm: ({ name }: { name: string }) => `從已儲存的 Relay 中移除「${name}」？`,
+        removeServerDisconnectsThisComputer: ({ name }: { name: string }) => `這台電腦也會與「${name}」中斷連線，這裡為它執行的代理工作階段都會停止。`,
+        removeServerMayDisconnectThisComputer: ({ name }: { name: string }) => `如果這台電腦連線著「${name}」，它也會中斷連線，這裡為它執行的代理工作階段都會停止。`,
+        removeServerEndsSessions: ({ count }: { count: number }) => `這裡現在有 ${count} 個代理工作階段正在執行。`,
+        removeServerKeepsUserService: ({ name }: { name: string }) => `這台電腦為「${name}」設定的背景服務是在 Happier 之外設定的，所以保持不變。`,
+        removeServerDisconnectFailed: '這台電腦無法與這個中繼中斷連線，所以保留了這個中繼。請再試一次。',
+        removeServerAnywayTitle: '仍要移除嗎？',
+        removeServerAnywayBody: ({ name }: { name: string }) => `無法檢查這台電腦的背景服務，所以移除後，「${name}」的服務可能仍會在這裡執行。你之後可以用 Happier CLI 移除它。`,
+        removeServerAnywayConfirm: '仍要移除',
+        removeServerGroup: '移除 Relay 群組',
+        removeServerGroupConfirm: ({ name }: { name: string }) => `從已儲存的 Relay 群組中移除「${name}」？`,
+        cannotRemoveCloud: '無法移除雲端 Relay。',
+        signOutThisServer: '也要從此 Relay 登出嗎？',
+        signOutThisServerPrompt: '此裝置上找到此 Relay 的已儲存憑證。',
+        savedServersTitle: '已儲存的 Relay',
+        signedIn: '已登入',
+        signedOut: '未登入',
+        authStatusUnknown: '驗證狀態未知',
+        switchToServer: '切換到此 Relay',
+        active: '目前',
+        default: '預設',
+        addServerTitle: '新增 Relay',
+        switchForThisTab: '僅為此分頁切換',
+        makeDefaultOnDevice: '設為此裝置預設',
+        serverNameLabel: 'Relay 名稱',
+        addAndUse: '新增並使用',
+        addTargetsTitle: '新增',
+        addServerSubtitle: '新增 Relay 並切換',
+        notificationAddServerHint: '此 Relay 尚未在此裝置上儲存。請在下方新增以繼續。',
+        useCanonicalServerUrlTitle: '使用 Relay 的標準 URL？',
+        useCanonicalServerUrlBody: '此 Relay 提供了一個可在其他裝置上使用的標準 URL。要改用它取代你輸入的 URL 嗎？',
+        insecureHttpUrlTitle: '不安全的 Relay URL',
+        insecureHttpUrlBody: '此 URL 使用 http://，可能無法在手機或區域網路外正常運作。建議盡量使用 HTTPS。仍要繼續嗎？',
+        addServerGroupTitle: '新增 Relay 群組',
+        addServerGroupSubtitle: '建立可重複使用的 Relay 群組',
+        serverGroupNameLabel: '群組名稱',
+        serverGroupNamePlaceholder: '我的 Relay 群組',
         serverGroupServersLabel: 'Relay',
-        saveServerGroup: 'å²å­ç¾¤çµ',
-        serverGroupMustHaveServer: 'Relay ç¾¤çµè³å°éè¦åå«ä¸å Relayã',
+        saveServerGroup: '儲存群組',
+        serverGroupMustHaveServer: 'Relay 群組至少需要包含一個 Relay。',
         relayDrift: {
-            bannerDifferentRelayTitle: 'ä½ çèæ¯æåå·²é£ç·å°å¶ä» Relay',
-            bannerNeedsAuthTitle: 'ä½ çèæ¯æåéè¦ç»å¥å°æ­¤ Relay',
+            bannerDifferentRelayTitle: '你的背景服務已連線到其他 Relay',
+            bannerNeedsAuthTitle: '你的背景服務需要登入到此 Relay',
             bannerNeedsAuthDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) => `The app is using ${activeRelayUrl}, but the background service still needs approval or sign-in.`,
-            bannerAccountMismatchTitle: 'ä½ çèæ¯æåç»å¥çæ¯å¦ä¸åå¸³è',
-            bannerAccountMismatchDescription: ({ relay, account, appAccount }: { relay: string; account: string; appAccount: string }) => `éå°é»è¦ä»¥ ${account} èé ${appAccount} çèº«åé£ç·å° ${relay}ã`,
-            bannerNotConfiguredTitle: 'ä½ çèæ¯æåå°æªé£ç·å°æ­¤ Relay',
+            bannerAccountMismatchTitle: '你的背景服務登入的是另一個帳號',
+            bannerAccountMismatchDescription: ({ relay, account, appAccount }: { relay: string; account: string; appAccount: string }) => `這台電腦以 ${account} 而非 ${appAccount} 的身分連線到 ${relay}。`,
+            bannerNotConfiguredTitle: '你的背景服務尚未連線到此 Relay',
             bannerNotConfiguredDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) => `The app is using ${activeRelayUrl}, but this computer has not finished connecting the background service.`,
-            bannerNotInstalledTitle: 'ä½ çèæ¯æåå°æªçºæ­¤ Relay å®è£',
+            bannerNotInstalledTitle: '你的背景服務尚未為此 Relay 安裝',
             bannerNotInstalledDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
                 `The app is using ${activeRelayUrl}, but this computer still needs to install the background service for it.`,
-            bannerNotRunningTitle: 'ä½ çèæ¯æåå·²å®è£ä½æªå·è¡',
+            bannerNotRunningTitle: '你的背景服務已安裝但未執行',
             bannerNotRunningDescription: ({ activeRelayUrl }: { activeRelayUrl: string }) =>
                 `The app is using ${activeRelayUrl}, but the background service is stopped and needs to be started again.`,
-            repairAction: 'å°èæ¯æåé£ç·å°æ­¤ Relay',
-            connectHereAction: 'å°éå°é»è¦é£ç·å°éè£¡',
-            connectedElsewhere: ({ relay }: { relay: string }) => `éå°é»è¦å·²é£ç·å° ${relay}ã`,
-            connectedElsewhereAs: ({ relay, account }: { relay: string; account: string }) => `éå°é»è¦ä»¥ ${account} çèº«åé£ç·å° ${relay}ã`,
-            serviceConnectedElsewhere: ({ relay }: { relay: string }) => `èæ¯æåå·²é£ç·å° ${relay}ã`,
-            progressTitle: 'æ­£å¨å°èæ¯æåé£ç·å°æ­¤ Relay',
-            progressStepPrepare: 'æºåèæ¯æå',
-            progressStepAuthenticate: 'å®æç»å¥èææ¬',
-            statusUnknown: 'æªç¥',
+            repairAction: '將背景服務連線到此 Relay',
+            connectHereAction: '將這台電腦連線到這裡',
+            connectedElsewhere: ({ relay }: { relay: string }) => `這台電腦已連線到 ${relay}。`,
+            connectedElsewhereAs: ({ relay, account }: { relay: string; account: string }) => `這台電腦以 ${account} 的身分連線到 ${relay}。`,
+            serviceConnectedElsewhere: ({ relay }: { relay: string }) => `背景服務已連線到 ${relay}。`,
+            progressTitle: '正在將背景服務連線到此 Relay',
+            progressStepPrepare: '準備背景服務',
+            progressStepAuthenticate: '完成登入與授權',
+            statusUnknown: '未知',
         },
         retention: {
-            title: 'è³æä¿çæ¿ç­',
-            summary: 'æè¦',
-            keepForever: 'ä¸èªååªé¤',
-            automaticDeletionEnabled: 'å·²åç¨èªååªé¤',
-            detailsUnavailable: 'å·²åç¨èªååªé¤ï¼ä½æ­¤ç¨æ¶ç«¯ç¡æ³é¡¯ç¤ºææçæçä¿çæ¿ç­',
-            singlePolicySummary: ({ domain, policy }: { domain: string; policy: string }) => `${domain}ï¼${policy}`,
-            relayCleanupSummary: ({ policies }: { policies: string }) => `æ­¤ Relay ææ¸ç${policies}ã`,
-            relayCleanupAfterDays: ({ domain, count }: { domain: string; count: number }) => `${domain}ï¼${count} å¤©å¾ï¼`,
-            relayCleanupInactiveSessionsAfterDays: ({ count }: { count: number }) => `éæ´»èºå·¥ä½éæ®µï¼${count} å¤©å¾ï¼`,
-            deleteInactiveSessionsDays: ({ count }: { count: number }) => `å¨ ${count} ${plural({ count, singular: 'å¤©', plural: 'å¤©' })}å¾åªé¤éæ´»èºå·¥ä½éæ®µã`,
-            deleteOlderThanDays: ({ count }: { count: number }) => `å¨ ${count} ${plural({ count, singular: 'å¤©', plural: 'å¤©' })}å¾åªé¤è³æã`,
-            sessionNotice: ({ count }: { count: number }) => `æ­¤ Relay æå¨å·¥ä½éæ®µéæ´»èº ${count} ${plural({ count, singular: 'å¤©', plural: 'å¤©' })}å¾èªååªé¤ã`,
-            sessions: 'å·¥ä½éæ®µ',
-            sessionMessages: 'å·¥ä½éæ®µè¨é',
-            sidechainMessages: 'å­ä»£çè¨é',
-            accountChanges: 'å¸³æ¶è®æ´',
-            voiceSessionLeases: 'èªé³å·¥ä½éæ®µç§ç´',
-            feedItems: 'åæé ç®',
-            sessionShareAccessLogs: 'å·¥ä½éæ®µåäº«å­åç´é',
-            publicShareAccessLogs: 'å¬éåäº«å­åç´é',
-            terminalAuthRequests: 'çµç«¯æ©é©è­è«æ±',
-            accountAuthRequests: 'å¸³æ¶é©è­è«æ±',
-            authPairingSessions: 'é©è­éå°å·¥ä½éæ®µ',
-            repeatKeys: 'éè¤éé°',
-            globalLocks: 'å¨åé',
-            automationRuns: 'èªååå·è¡',
-            automationRunEvents: 'èªååå·è¡äºä»¶',
+            title: '資料保留政策',
+            summary: '摘要',
+            keepForever: '不自動刪除',
+            automaticDeletionEnabled: '已啟用自動刪除',
+            detailsUnavailable: '已啟用自動刪除，但此用戶端無法顯示所有生效的保留政策',
+            singlePolicySummary: ({ domain, policy }: { domain: string; policy: string }) => `${domain}：${policy}`,
+            relayCleanupSummary: ({ policies }: { policies: string }) => `此 Relay 會清理${policies}。`,
+            relayCleanupAfterDays: ({ domain, count }: { domain: string; count: number }) => `${domain}（${count} 天後）`,
+            relayCleanupInactiveSessionsAfterDays: ({ count }: { count: number }) => `非活躍工作階段（${count} 天後）`,
+            deleteInactiveSessionsDays: ({ count }: { count: number }) => `在 ${count} ${plural({ count, singular: '天', plural: '天' })}後刪除非活躍工作階段。`,
+            deleteOlderThanDays: ({ count }: { count: number }) => `在 ${count} ${plural({ count, singular: '天', plural: '天' })}後刪除資料。`,
+            sessionNotice: ({ count }: { count: number }) => `此 Relay 會在工作階段非活躍 ${count} ${plural({ count, singular: '天', plural: '天' })}後自動刪除。`,
+            sessions: '工作階段',
+            sessionMessages: '工作階段記錄',
+            sidechainMessages: '子代理記錄',
+            accountChanges: '帳戶變更',
+            voiceSessionLeases: '語音工作階段租約',
+            feedItems: '動態項目',
+            sessionShareAccessLogs: '工作階段分享存取紀錄',
+            publicShareAccessLogs: '公開分享存取紀錄',
+            terminalAuthRequests: '終端機驗證請求',
+            accountAuthRequests: '帳戶驗證請求',
+            authPairingSessions: '驗證配對工作階段',
+            repeatKeys: '重複金鑰',
+            globalLocks: '全域鎖',
+            automationRuns: '自動化執行',
+            automationRunEvents: '自動化執行事件',
         },
         multiServerView: {
-            title: 'å¤ Relay ä¸¦è¡æª¢è¦',
-            footer: 'é¸ææ¯å¦å°å¤å Relay åä½µå¨åä¸åå·¥ä½éæ®µæ¸å®ä¸­é¡¯ç¤ºã',
-            enableTitle: 'åç¨ä¸¦è¡æª¢è¦',
-            enableSubtitle: 'å°æé¸ Relay çå·¥ä½éæ®µåä½µé¡¯ç¤º',
-            presentationTitle: 'åç¾æ¨¡å¼',
+            title: '多 Relay 並行檢視',
+            footer: '選擇是否將多個 Relay 合併在同一個工作階段清單中顯示。',
+            enableTitle: '啟用並行檢視',
+            enableSubtitle: '將所選 Relay 的工作階段合併顯示',
+            presentationTitle: '呈現模式',
             presentation: {
-                flatWithBadges: 'æå¹³æ¸å®ï¼å« Relay å¾½ç« ï¼',
-                groupedByServer: 'ä¾ Relay åçµ',
+                flatWithBadges: '扁平清單（含 Relay 徽章）',
+                groupedByServer: '依 Relay 分組',
             },
         },
     },
 
     sessionTags: {
-        searchOrAddPlaceholder: 'æå°ææ°å¢æ¨ç±¤',
-        editTagsLabel: 'ç·¨è¼¯æ¨ç±¤',
-        noTagsFound: 'æ¾ä¸å°æ¨ç±¤',
-        newTagItem: 'æ°å¢æ¨ç±¤â¦',
-        newTagTitle: 'æ°å¢æ¨ç±¤',
-        newTagMessage: 'è¼¸å¥æ°æ¨ç±¤åç¨±ã',
-        newTagConfirm: 'æ°å¢',
+        searchOrAddPlaceholder: '搜尋或新增標籤',
+        editTagsLabel: '編輯標籤',
+        noTagsFound: '找不到標籤',
+        newTagItem: '新增標籤…',
+        newTagTitle: '新增標籤',
+        newTagMessage: '輸入新標籤名稱。',
+        newTagConfirm: '新增',
     },
 
     sessionDrafts: {
-        sectionTitle: 'èç¨¿', badge: 'èç¨¿', untitled: 'æªå½åèç¨¿', continueEditing: 'ç¹¼çºç·¨è¼¯', startAnother: 'éå§å¦ä¸ä»½', startedOpen: "å·¥ä½éæ®µå·²åå Â· éå",
-        status: { offline: 'é¢ç·', syncing: 'åæ­¥ä¸­', conflict: 'è¡çª', machineUnavailable: 'æ©å¨ç¡æ³ä½¿ç¨', attachmentNeedsAttention: 'éä»¶éè¦èç', starting: 'æ­£å¨åå', startFailed: 'ç¡æ³åå' },
-        error: { title: 'èç¨¿é¯èª¤', storageDescription: 'ç¡æ³å¨æ­¤è£ç½®ä¸å²å­æ­¤èç¨¿ãé¢éåè«å°æå­è¤è£½å°å®å¨çä½ç½®ï¼ä¸æ¬¡ç·¨è¼¯ææéæ°åè©¦å²å­ã', encryptionDescription: "æ­¤è£ç½®ç¡æ³åæ­¥èç¨¿ã", showDetailsHint: 'é¡¯ç¤ºæ­¤èç¨¿åºé¯çåå ' },
-        new: { action: 'æ°å¢èç¨¿' }, delete: { action: 'åªé¤èç¨¿', confirmTitle: 'åªé¤èç¨¿ï¼', confirmDescription: 'æ­¤èç¨¿å°å¾ä½ çè£ç½®ç§»é¤ã' },
-        conflict: { title: 'èç¨¿è¡çª', description: 'æ­¤æ¬ä½å·²å¨å¶ä»è£ç½®ä¸è®æ´ã', mine: 'æ­¤è£ç½®', synced: 'å·²åæ­¥', useSynced: 'ä½¿ç¨åæ­¥çæ¬', keepDevice: 'ä¿çè£ç½®çæ¬', copyMine: 'è¤è£½æççæ¬', copied: 'å·²è¤è£½', copyFailed: 'ç¡æ³è¤è£½', field: { text: 'æå­', mentions: 'æå', attachments: 'éä»¶', recipient: 'æ¶ä»¶è', agentContinuation: 'ä»£çå»¶çº', executionRunDelivery: 'å·è¡å³é' } },
+        sectionTitle: '草稿', badge: '草稿', untitled: '未命名草稿', continueEditing: '繼續編輯', startAnother: '開始另一份', startedOpen: "工作階段已啟動 · 開啟",
+        status: { offline: '離線', syncing: '同步中', conflict: '衝突', machineUnavailable: '機器無法使用', attachmentNeedsAttention: '附件需要處理', starting: '正在啟動', startFailed: '無法啟動' },
+        error: { title: '草稿錯誤', storageDescription: '無法在此裝置上儲存此草稿。離開前請將文字複製到安全的位置；下次編輯時會重新嘗試儲存。', encryptionDescription: "此裝置無法同步草稿。", showDetailsHint: '顯示此草稿出錯的原因' },
+        new: { action: '新增草稿' }, delete: { action: '刪除草稿', confirmTitle: '刪除草稿？', confirmDescription: '此草稿將從你的裝置移除。' },
+        conflict: { title: '草稿衝突', description: '此欄位已在其他裝置上變更。', mine: '此裝置', synced: '已同步', useSynced: '使用同步版本', keepDevice: '保留裝置版本', copyMine: '複製我的版本', copied: '已複製', copyFailed: '無法複製', field: { text: '文字', mentions: '提及', attachments: '附件', recipient: '收件者', agentContinuation: '代理延續', executionRunDelivery: '執行傳送' } },
     },
     sessionsList: {
-        serverHeader: ({ server }: { server: string }) => `ä¼ºæå¨ï¼${server}`,
+        serverHeader: ({ server }: { server: string }) => `伺服器：${server}`,
         storagePersistedTab: 'Happier',
-        storageDirectTab: 'ç´æ¥',
-        renameWorkspace: 'éæ°å½åå·¥ä½å',
-        renameWorkspacePromptTitle: 'éæ°å½åå·¥ä½å',
-        renameWorkspacePromptPlaceholder: 'è¼¸å¥åç¨±...',
-        resetWorkspaceName: 'éè¨­åç¨±',
-        viewOptions: 'æª¢è¦é¸é ',
-        searchSessions: 'æå°å·¥ä½éæ®µ',
-        searchSessionsPlaceholder: 'æå°å·¥ä½éæ®µ...',
-        filterByTags: 'ä¾æ¨ç±¤ç¯©é¸',
-        folders: 'è³æå¤¾',
-        addFolder: 'æ°å¢è³æå¤¾',
-        addFolderPromptTitle: 'æ°å¢è³æå¤¾',
-        addSubfolder: 'æ°å¢å­è³æå¤¾',
-        addSubfolderPromptTitle: 'æ°å¢å­è³æå¤¾',
-        folderNamePlaceholder: 'è³æå¤¾åç¨±',
-        renameFolder: 'éæ°å½åè³æå¤¾',
-        renameFolderPromptTitle: 'éæ°å½åè³æå¤¾',
-        moveFolder: 'ç§»åè³æå¤¾',
-        deleteFolder: 'åªé¤è³æå¤¾',
-        deleteFolderPromptTitle: 'åªé¤è³æå¤¾',
-        deleteFolderPromptDescription: 'æ­¤è³æå¤¾ä¸­çå·¥ä½éæ®µæä¿çå¨å·¥ä½åä¸­ã',
-        newSessionInFolder: 'å¨è³æå¤¾ä¸­æ°å»ºå·¥ä½éæ®µ',
-        clearFolderFocus: 'æ¸é¤è³æå¤¾ç¦é»',
-        folderVisibility: 'è³æå¤¾å¯è¦æ§',
-        folderViewTree: 'è³æå¤¾æª¢è¦',
-        folderViewOff: 'é±èè³æå¤¾',
-        folderSortMode: 'è³æå¤¾é åº',
-        folderSortFoldersFirst: 'è³æå¤¾åªå',
-        folderSortFoldersFirstDescription: 'å¨æ¯åç¾¤çµä¸­åé¡¯ç¤ºè³æå¤¾ï¼åé¡¯ç¤ºå·¥ä½éæ®µã',
-        folderSortMixed: 'èå·¥ä½éæ®µæ··æ',
-        folderSortMixedDescription: 'ä¿çè³æå¤¾åå·¥ä½éæ®µçèªè¨é åºã',
-        folderSortMixedDisabledInDateMode: 'æ··åè³æå¤¾é åºåå¨èªè¨é åºä¸­å¯ç¨ã',
-        filters: 'ç¯©é¸å¨',
-        moveToFolder: 'ç§»åå°è³æå¤¾',
-        moveToWorkspaceRoot: 'å·¥ä½åæ ¹ç®é',
+        storageDirectTab: '直接',
+        renameWorkspace: '重新命名工作區',
+        renameWorkspacePromptTitle: '重新命名工作區',
+        renameWorkspacePromptPlaceholder: '輸入名稱...',
+        resetWorkspaceName: '重設名稱',
+        viewOptions: '檢視選項',
+        searchSessions: '搜尋工作階段',
+        searchSessionsPlaceholder: '搜尋工作階段...',
+        filterByTags: '依標籤篩選',
+        folders: '資料夾',
+        addFolder: '新增資料夾',
+        addFolderPromptTitle: '新增資料夾',
+        addSubfolder: '新增子資料夾',
+        addSubfolderPromptTitle: '新增子資料夾',
+        folderNamePlaceholder: '資料夾名稱',
+        renameFolder: '重新命名資料夾',
+        renameFolderPromptTitle: '重新命名資料夾',
+        moveFolder: '移動資料夾',
+        deleteFolder: '刪除資料夾',
+        deleteFolderPromptTitle: '刪除資料夾',
+        deleteFolderPromptDescription: '此資料夾中的工作階段會保留在工作區中。',
+        newSessionInFolder: '在資料夾中新建工作階段',
+        clearFolderFocus: '清除資料夾焦點',
+        folderVisibility: '資料夾可見性',
+        folderViewTree: '資料夾檢視',
+        folderViewOff: '隱藏資料夾',
+        folderSortMode: '資料夾順序',
+        folderSortFoldersFirst: '資料夾優先',
+        folderSortFoldersFirstDescription: '在每個群組中先顯示資料夾，再顯示工作階段。',
+        folderSortMixed: '與工作階段混排',
+        folderSortMixedDescription: '保留資料夾和工作階段的自訂順序。',
+        folderSortMixedDisabledInDateMode: '混合資料夾順序僅在自訂順序中可用。',
+        filters: '篩選器',
+        moveToFolder: '移動到資料夾',
+        moveToWorkspaceRoot: '工作區根目錄',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,
         moveSheetDestinationLabel: 'Destination',
@@ -5710,413 +5710,413 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         dragA11yBlockedDirectSession: 'direct sessions cannot be moved to folders',
         dragA11yBlockedFeatureDisabled: 'session folders are not enabled',
         dragA11yBlockedUnsupportedItem: 'this item cannot be moved to folders',
-        dragA11yBlockedDateOrderingMode: 'å·¥ä½éæ®µé åºç±ç®åçæ¥ææåºæ§å¶ã',
+        dragA11yBlockedDateOrderingMode: '工作階段順序由目前的日期排序控制。',
         selectionSelectedCount: ({ count }: { count: number }) => count === 1 ? '1 session selected' : `${count} sessions selected`,
         selectionA11ySelectedCount: ({ count }: { count: number }) => count === 1 ? '1 session selected' : `${count} sessions selected`,
-        selectionCheckboxA11yLabel: 'é¸åå·¥ä½éæ®µ',
-        selectionSelectAction: 'é¸å',
-        selectionSelectAllVisible: 'å¨é¸',
-        selectionSelectAllVisibleA11yLabel: 'é¸åææå¯è¦å·¥ä½éæ®µ',
-        selectionAddTags: 'æ°å¢æ¨ç±¤',
-        selectionRemoveTags: 'ç§»é¤æ¨ç±¤',
-        selectionSetTags: 'è¨­å®æ¨ç±¤',
-        selectionKeepInAttention: 'ä¿çå¨éè¦æ³¨æ',
-        selectionRemoveFromAttention: 'å¾éè¦æ³¨æä¸­ç§»é¤',
-        selectionAddTagsPromptTitle: 'æ°å¢æ¨ç±¤',
-        selectionRemoveTagsPromptTitle: 'ç§»é¤æ¨ç±¤',
-        selectionSetTagsPromptTitle: 'è¨­å®æ¨ç±¤',
-        selectionTagsPromptMessage: 'ç¨éèåéæ¨ç±¤ã',
-        selectionTagsPlaceholder: 'æ¨ç±¤ä¸, æ¨ç±¤äº',
-        selectionCancelA11yLabel: 'åæ¶å·¥ä½éæ®µé¸å',
+        selectionCheckboxA11yLabel: '選取工作階段',
+        selectionSelectAction: '選取',
+        selectionSelectAllVisible: '全選',
+        selectionSelectAllVisibleA11yLabel: '選取所有可見工作階段',
+        selectionAddTags: '新增標籤',
+        selectionRemoveTags: '移除標籤',
+        selectionSetTags: '設定標籤',
+        selectionKeepInAttention: '保留在需要注意',
+        selectionRemoveFromAttention: '從需要注意中移除',
+        selectionAddTagsPromptTitle: '新增標籤',
+        selectionRemoveTagsPromptTitle: '移除標籤',
+        selectionSetTagsPromptTitle: '設定標籤',
+        selectionTagsPromptMessage: '用逗號分隔標籤。',
+        selectionTagsPlaceholder: '標籤一, 標籤二',
+        selectionCancelA11yLabel: '取消工作階段選取',
         selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
-        selectionCancelRunningA11yLabel: 'åæ¶æé¸å·¥ä½éæ®µæä½',
+        selectionCancelRunningA11yLabel: '取消所選工作階段操作',
         selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: 'ééæé¸å·¥ä½éæ®µæä½çµæ',
+        selectionDismissResultA11yLabel: '關閉所選工作階段操作結果',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
         orderingMode: {
-            title: 'å·¥ä½éæ®µé åº',
-            description: 'é¸ææåé åºæç©©å®çæ¥ææåºã',
+            title: '工作階段順序',
+            description: '選擇手動順序或穩定的日期排序。',
             custom: 'Custom order',
             created: 'Sort by created date',
             updated: 'Sort by last activity',
         },
-        attentionSectionTitle: 'éè¦æ³¨æ',
+        attentionSectionTitle: '需要注意',
         reminders: {
-            due: 'æéæéå·²å°',
-            title: 'æéæ', inOneHour: '1 å°æå¾', inThreeHours: '3 å°æå¾',
-            tomorrowMorning: 'æå¤©æ©ä¸', nextWeek: 'ä¸é±', custom: 'é¸ææ¥æåæéâ¦',
-            customTitle: 'é¸ææ¥æåæé', customMessage: 'è¼¸å¥æ¬å°æ¥æåæé',
-            customPlaceholder: '2026-09-08 09:00', futureTimeRequired: 'è«é¸ææªä¾çæéã',
-            dateLabel: 'æ¥æ', timeLabel: 'æé', addToPresets: 'å å¥é è¨­',
-            datePlaceholder: 'å¹´-æ-æ¥', hourLabel: 'æ', minuteLabel: 'å',
-            setReminder: 'è¨­å®æé',
-            remove: 'ç§»é¤æé',
-            presetPreviewUnavailable: 'è«é¸æææçæªä¾æéä»¥é è¦½é è¨­ã',
-            managePresets: 'ç®¡çé è¨­', managePresetsMessage: 'éæ°å½åãæåºæç§»é¤å·²å²å­çæéé¸é ã',
-            presetName: 'é è¨­åç¨±', movePresetUp: 'ä¸ç§»é è¨­', movePresetDown: 'ä¸ç§»é è¨­',
-            noPresets: 'æ²æå·²å²å­çé è¨­', noPresetsMessage: 'ä¸æ¬¡é¸æèªè¨æéæå³å¯å²å­ã',
+            due: '提醒時間已到',
+            title: '提醒我', inOneHour: '1 小時後', inThreeHours: '3 小時後',
+            tomorrowMorning: '明天早上', nextWeek: '下週', custom: '選擇日期和時間…',
+            customTitle: '選擇日期和時間', customMessage: '輸入本地日期和時間',
+            customPlaceholder: '2026-09-08 09:00', futureTimeRequired: '請選擇未來的時間。',
+            dateLabel: '日期', timeLabel: '時間', addToPresets: '加入預設',
+            datePlaceholder: '年-月-日', hourLabel: '時', minuteLabel: '分',
+            setReminder: '設定提醒',
+            remove: '移除提醒',
+            presetPreviewUnavailable: '請選擇有效的未來時間以預覽預設。',
+            managePresets: '管理預設', managePresetsMessage: '重新命名、排序或移除已儲存的提醒選項。',
+            presetName: '預設名稱', movePresetUp: '上移預設', movePresetDown: '下移預設',
+            noPresets: '沒有已儲存的預設', noPresetsMessage: '下次選擇自訂提醒時即可儲存。',
         },
         appearance: {
-            setColor: 'è¨­å®é¡è²',
-            customColor: 'èªè¨é¡è²â¦',
-            customColorTitle: 'èªè¨é¡è²',
-            customColorMessage: 'é¸æä¸åè²èª¿ï¼æè¼¸å¥åå­é²ä½å¼ã',
-            invalidColor: 'è«ä½¿ç¨åå­é²ä½å¼ï¼ä¾å¦ #3A7BD5ã',
-            removeColor: 'ç§»é¤é¡è²',
-            inheritedFromProject: 'ä¾èªå°æ¡',
-            customColorLabel: ({ hex }: { hex: string }) => `èªè¨é¡è² ${hex}`,
-            colors: { blue: 'èè²', green: 'ç¶ è²', orange: 'æ©è²', yellow: 'é»è²', red: 'ç´è²', indigo: 'éè', purple: 'ç´«è²' },
+            setColor: '設定顏色',
+            customColor: '自訂顏色…',
+            customColorTitle: '自訂顏色',
+            customColorMessage: '選擇一個色調，或輸入十六進位值。',
+            invalidColor: '請使用十六進位值，例如 #3A7BD5。',
+            removeColor: '移除顏色',
+            inheritedFromProject: '來自專案',
+            customColorLabel: ({ hex }: { hex: string }) => `自訂顏色 ${hex}`,
+            colors: { blue: '藍色', green: '綠色', orange: '橙色', yellow: '黃色', red: '紅色', indigo: '靛藍', purple: '紫色' },
         },
-        workingSectionTitle: 'æ­£å¨å·¥ä½',
-        hideInactiveSessions: 'é±èéä½¿ç¨ä¸­å·¥ä½éæ®µ',
-        showInactiveSessions: 'é¡¯ç¤ºéä½¿ç¨ä¸­å·¥ä½éæ®µ',
+        workingSectionTitle: '正在工作',
+        hideInactiveSessions: '隱藏非使用中工作階段',
+        showInactiveSessions: '顯示非使用中工作階段',
     },
 
     directSessions: {
-        browseTitle: "çè¦½æä¾èå·¥ä½éæ®µ",
-        browseOpenExisting: "çè¦½æä¾èå·¥ä½éæ®µ",
-        browseActionSubtitle: "é¸ææ©å¨ãæä¾èèå·¥ä½éæ®µï¼ä»¥ä¾¿å¨éè£¡éåã",
-        browseFiltersTitle: "é¸æä¾æº",
-        browseMachines: "æ©å¨",
-        browseProviders: "æä¾è",
-        browseSources: "ä¾æº",
-        browseSourceCodexUserHome: "æç Codex ä¸»ç®é",
+        browseTitle: "瀏覽提供者工作階段",
+        browseOpenExisting: "瀏覽提供者工作階段",
+        browseActionSubtitle: "選擇機器、提供者與工作階段，以便在這裡開啟。",
+        browseFiltersTitle: "選擇來源",
+        browseMachines: "機器",
+        browseProviders: "提供者",
+        browseSources: "來源",
+        browseSourceCodexUserHome: "我的 Codex 主目錄",
         browseSourceCodexConnectedServices: ({ service }: { service: string }) => `${service} connected services`,
-        browseSourceClaudeDefault: "é è¨­ Claude è¨­å®",
-        browseSourceOpenCodeDefault: "é è¨­ OpenCode ä¼ºæå¨",
-        browseSourceAcpAgentSessions: 'ä»£çå·¥ä½éæ®µ',
-        browseSourcePiDefault: "é è¨­ Pi ä»£çç®é",
-        browseCandidates: "å¯ç¨å·¥ä½éæ®µ",
-        browseNoMachines: "ç®åå°ç¡å¯ç¨æ¼ç´æ¥å·¥ä½éæ®µçæ©å¨ã",
-        browseNoCandidates: "æ¾ä¸å°éå°æ©å¨èæä¾èå°æçå·¥ä½éæ®µã",
-        browseActivityRunning: "å·è¡ä¸­",
-        browseActivityRunningNow: "æ­£å¨å·è¡",
-        browseActivityRecent: "æè¿æ´»èº",
-        browseActivityIdle: "éç½®",
-        browseActivityUnknown: "æªç¥",
-        browseSearchPlaceholder: "æå°å·¥ä½éæ®µâ¦",
-        browseNoSearchResults: "ç®åæ²æå·¥ä½éæ®µç¬¦åæ­¤æå°ã",
-        browseLoadMore: "è¼å¥æ´å¤å·¥ä½éæ®µ",
-        browseFailedToLoad: "è¼å¥æä¾èå·¥ä½éæ®µå¤±æã",
-        browseLinkFailed: "é£çµæé¸æä¾èå·¥ä½éæ®µå¤±æã",
-        deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `${title} çæ´å¤æä½`,
-        deleteCandidateConfirmTitle: "åªé¤æä¾èå·¥ä½éæ®µï¼",
-        deleteCandidateConfirmMessage: ({ title, provider }: { title: string; provider: string }) => `è¦å¾ ${provider} åªé¤ã${title}ãåï¼æ­¤æä½ç¡æ³å¾©åã`,
-        deleteCandidateFailed: "ç¡æ³åªé¤æä¾èå·¥ä½éæ®µã",
+        browseSourceClaudeDefault: "預設 Claude 設定",
+        browseSourceOpenCodeDefault: "預設 OpenCode 伺服器",
+        browseSourceAcpAgentSessions: '代理工作階段',
+        browseSourcePiDefault: "預設 Pi 代理目錄",
+        browseCandidates: "可用工作階段",
+        browseNoMachines: "目前尚無可用於直接工作階段的機器。",
+        browseNoCandidates: "找不到這台機器與提供者對應的工作階段。",
+        browseActivityRunning: "執行中",
+        browseActivityRunningNow: "正在執行",
+        browseActivityRecent: "最近活躍",
+        browseActivityIdle: "閒置",
+        browseActivityUnknown: "未知",
+        browseSearchPlaceholder: "搜尋工作階段…",
+        browseNoSearchResults: "目前沒有工作階段符合此搜尋。",
+        browseLoadMore: "載入更多工作階段",
+        browseFailedToLoad: "載入提供者工作階段失敗。",
+        browseLinkFailed: "連結所選提供者工作階段失敗。",
+        deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `${title} 的更多操作`,
+        deleteCandidateConfirmTitle: "刪除提供者工作階段？",
+        deleteCandidateConfirmMessage: ({ title, provider }: { title: string; provider: string }) => `要從 ${provider} 刪除「${title}」嗎？此操作無法復原。`,
+        deleteCandidateFailed: "無法刪除提供者工作階段。",
     },
 
     workspacePresentation: {
         checkoutKinds: {
-            primary: 'ä¸»è¦ checkout',
-            git_worktree: 'Git å·¥ä½æ¨¹',
+            primary: '主要 checkout',
+            git_worktree: 'Git 工作樹',
         },
     },
     sourceControlWorkspace: {
-        createTitle: 'å»ºç«å·²é£çµå·¥ä½å',
-        createSubtitle: 'å°æ­¤ checkout å å¥å·²é£çµå·¥ä½åä¸¦éåå¶è¨­å®ã',
-        otherCheckoutsTitle: 'å¶ä»ç°½åº',
-        unlinkedWorktreesTitle: 'æªé£çµç worktree',
-        createSessionInWorktreeTitle: 'å¨æ­¤å»ºç«å·¥ä½éæ®µ',
-        adoptWorktreeTitle: 'å° worktree å å¥å·¥ä½å',
+        createTitle: '建立已連結工作區',
+        createSubtitle: '將此 checkout 加入已連結工作區並開啟其設定。',
+        otherCheckoutsTitle: '其他簽出',
+        unlinkedWorktreesTitle: '未連結的 worktree',
+        createSessionInWorktreeTitle: '在此建立工作階段',
+        adoptWorktreeTitle: '將 worktree 加入工作區',
     },
 
 	    sessionInfo: {
 	        // Used by Session Info screen (app/(app)/session/[id]/info.tsx)
-	        title: 'å·¥ä½éæ®µè³è¨',
-	        killSession: 'çµæ­¢å·¥ä½éæ®µ',
-        killSessionConfirm: 'æ¨ç¢ºå®è¦çµæ­¢æ­¤å·¥ä½éæ®µåï¼',
-        stopSession: 'åæ­¢å·¥ä½éæ®µ',
-        stopSessionConfirm: 'æ¨ç¢ºå®è¦åæ­¢æ­¤å·¥ä½éæ®µåï¼',
-        stopSessionControlUnavailable: 'Happier ç¡æ³é£ç·å·¥ä½éæ®µæ§å¶ãè«ç¢ºèªå·¥ä½éæ®µæå¨æ©å¨åå®è­·ç¨åºå¨ç·ä¸ï¼ç¶å¾éè©¦ã',
-        archiveSession: 'å°å­å·¥ä½éæ®µ',
-        archiveSessionConfirm: 'æ¨ç¢ºå®è¦å°å­æ­¤å·¥ä½éæ®µåï¼',
-        workspaceTitle: 'å·¥ä½å',
-        workspaceLabel: 'å·¥ä½å',
-        linkWorkspaceTitle: 'é£çµæ­¤å·¥ä½å',
-        linkWorkspaceSubtitle: 'å¾éåå·¥ä½éæ®µè·¯å¾å»ºç«å·²é£çµçå·¥ä½åä¸¦éåå¶è¨­å®ã',
-        openWorkspaceTitle: 'éåå·¥ä½å',
-        openWorkspaceSubtitle: 'éåå·²é£çµå·¥ä½åçè©³ç´°è³è¨èè¨­å®ã',
-        createWorktreeTitle: 'å»ºç« worktree',
-        createWorktreeSubtitle: 'ååæ°çå·¥ä½éæ®µï¼å¨éåå·²é£çµå·¥ä½åä¸­å»ºç« Git worktreeã',
-        locationLabel: 'ä½ç½®',
-        checkoutLabel: 'ç°½åº',
-        happySessionIdCopied: 'Happier å·¥ä½éæ®µ ID å·²è¤è£½å°åªè²¼ç°¿',
-        failedToCopySessionId: 'è¤è£½ Happier å·¥ä½éæ®µ ID å¤±æ',
-        happySessionId: 'Happier å·¥ä½éæ®µ ID',
-        claudeCodeSessionId: 'Claude Code å·¥ä½éæ®µ ID',
-        claudeCodeSessionIdCopied: 'Claude Code å·¥ä½éæ®µ ID å·²è¤è£½å°åªè²¼ç°¿',
-        aiProvider: 'AI æä¾è',
-        failedToCopyClaudeCodeSessionId: 'è¤è£½ Claude Code å·¥ä½éæ®µ ID å¤±æ',
-        copilotSessionId: 'Copilot å·¥ä½éæ®µ ID',
-        copilotSessionIdCopied: 'Copilot å·¥ä½éæ®µ ID å·²è¤è£½å°åªè²¼ç°¿',
-        cursorSessionId: 'Cursor å·¥ä½éæ®µ ID',
-        cursorSessionIdCopied: 'Cursor å·¥ä½éæ®µ ID å·²è¤è£½å°åªè²¼ç°¿',
-        grokSessionId: "Grok å·¥ä½éæ®µ ID",
-        grokSessionIdCopied: "Grok å·¥ä½éæ®µ ID å·²è¤è£½å°åªè²¼ç°¿",
-        metadataCopied: 'ä¸­ç¹¼è³æå·²è¤è£½å°åªè²¼ç°¿',
-        failedToCopyMetadata: 'è¤è£½ä¸­ç¹¼è³æå¤±æ',
-        failedToKillSession: 'çµæ­¢å·¥ä½éæ®µå¤±æ',
-        failedToStopSession: 'åæ­¢å·¥ä½éæ®µå¤±æ',
-        failedToArchiveSession: 'å°å­å·¥ä½éæ®µå¤±æ',
-        connectionStatus: 'é£ç·çæ',
-        created: 'å»ºç«æé',
-        lastUpdated: 'æå¾æ´æ°',
-        sequence: 'åºå',
-        quickActions: 'å¿«éæä½',
-        markSessionRead: 'æ¨çºå·²è®',
-        markSessionReadSubtitle: 'æ¸é¤æ­¤å·¥ä½éæ®µçæªè®æé',
-        markSessionUnread: 'æ¨çºæªè®',
-        markSessionUnreadSubtitle: 'å°æ­¤å·¥ä½éæ®µä¿çå¨æªè®æ¸å®ä¸­',
-        keepInAttention: 'ä¿çå¨éè¦æ³¨æ',
-        keepInAttentionSubtitle: 'å³ä½¿å·²è®ï¼ä¹æçå¨éè£¡',
-        removeFromAttention: 'å¾éè¦æ³¨æä¸­ç§»é¤',
-        removeFromAttentionSubtitle: 'å·²è®å¾å¯ä»¥éæ°æåæ¸å®ä¸æ¹',
-        executionRunsSubtitle: 'æ¥çæ­¤å·¥ä½éæ®µçå·è¡',
-        automationsTitle: 'èªåå',
-        automationsSubtitle: 'ç®¡çæ­¤å·¥ä½éæ®µçæç¨è¨æ¯',
-        viewSessionLogTitle: 'æ¥çå·¥ä½éæ®µæ¥èª',
-        viewSessionLogSubtitle: 'éåæ­¤å·¥ä½éæ®µçå³ææ¥èªå°¾ç«¯',
-        pinSession: 'éé¸å·¥ä½éæ®µ',
-        unpinSession: 'åæ¶éé¸',
-        pinLimitExceeded: ({ count }: { count: number }) => `æå¤å¯éé¸ ${count.toLocaleString()} åå·¥ä½éæ®µãè«åæ¶éé¸å¦ä¸åå·¥ä½éæ®µå¾åè©¦ä¸æ¬¡ã`,
-        viewMachine: 'æ¥çè£ç½®',
-        viewMachineSubtitle: 'æ¥çè£ç½®è©³æåå·¥ä½éæ®µ',
-        killSessionSubtitle: 'ç«å³çµæ­¢å·¥ä½éæ®µ',
-        stopSessionSubtitle: 'åæ­¢å·¥ä½éæ®µç¨åº',
-        archiveSessionSubtitle: 'å°æ­¤å·¥ä½éæ®µç§»è³å°å­',
-        archivedSessions: 'å·²å°å­å·¥ä½éæ®µ',
-        inactiveAndArchivedSessions: 'éæ´»èºèå·²å°å­å·¥ä½éæ®µ',
-        unarchiveSession: 'åæ¶å°å­å·¥ä½éæ®µ',
-        unarchiveSessionConfirm: 'æ¨ç¢ºå®è¦åæ¶å°å­æ­¤å·¥ä½éæ®µåï¼',
-        unarchiveSessionSubtitle: 'å°æ­¤å·¥ä½éæ®µç§»åå°éä½¿ç¨ä¸­',
-        failedToUnarchiveSession: 'åæ¶å°å­å·¥ä½éæ®µå¤±æ',
-        metadata: 'ä¸­ç¹¼è³æ',
-        host: 'ä¸»æ©',
-        path: 'è·¯å¾',
-        operatingSystem: 'ä½æ¥­ç³»çµ±',
-        processId: 'èçç¨åº ID',
-        happyHome: 'Happier ä¸»ç®é',
-        copyMetadata: 'è¤è£½ä¸­ç¹¼è³æ',
-        copyDebugInformation: 'è¤è£½è³è¨',
-        sessionInformation: "å·¥ä½éæ®µè³è¨",
-        happierSessionId: "Happier å·¥ä½éæ®µ ID",
-        providerSessionId: ({ provider }: { provider: string }) => `${provider} å·¥ä½éæ®µ ID`,
-        debugInformationCopyLabel: 'è³è¨',
-        providerSessionLogs: ({ provider }: { provider: string }) => `${provider} å·¥ä½éæ®µæ¥èª`,
-        agentState: 'Agent çæ',
-        controlledByUser: 'ä½¿ç¨èæ§å¶',
-        pendingRequests: 'å¾èçè«æ±',
-        activity: 'æ´»å',
-        thinking: 'æèä¸­',
-        thinkingSince: 'æèéå§æé',
-        thinkingLevel: 'æèç­ç´',
-        peerReportFrom: ({ name }: { name: string }) => `ä¾èª${name}çå ±å`,
-        peerMessageFrom: ({ name }: { name: string }) => `ä¾èª${name}çè¨æ¯`,
-        peerUnnamedSender: 'å¦ä¸åä»£ç',
-        cliVersion: 'CLI çæ¬',
-        cliVersionOutdated: 'éè¦æ´æ° CLI',
+	        title: '工作階段資訊',
+	        killSession: '終止工作階段',
+        killSessionConfirm: '您確定要終止此工作階段嗎？',
+        stopSession: '停止工作階段',
+        stopSessionConfirm: '您確定要停止此工作階段嗎？',
+        stopSessionControlUnavailable: 'Happier 無法連線工作階段控制。請確認工作階段所在機器和守護程序在線上，然後重試。',
+        archiveSession: '封存工作階段',
+        archiveSessionConfirm: '您確定要封存此工作階段嗎？',
+        workspaceTitle: '工作區',
+        workspaceLabel: '工作區',
+        linkWorkspaceTitle: '連結此工作區',
+        linkWorkspaceSubtitle: '從這個工作階段路徑建立已連結的工作區並開啟其設定。',
+        openWorkspaceTitle: '開啟工作區',
+        openWorkspaceSubtitle: '開啟已連結工作區的詳細資訊與設定。',
+        createWorktreeTitle: '建立 worktree',
+        createWorktreeSubtitle: '啟動新的工作階段，在這個已連結工作區中建立 Git worktree。',
+        locationLabel: '位置',
+        checkoutLabel: '簽出',
+        happySessionIdCopied: 'Happier 工作階段 ID 已複製到剪貼簿',
+        failedToCopySessionId: '複製 Happier 工作階段 ID 失敗',
+        happySessionId: 'Happier 工作階段 ID',
+        claudeCodeSessionId: 'Claude Code 工作階段 ID',
+        claudeCodeSessionIdCopied: 'Claude Code 工作階段 ID 已複製到剪貼簿',
+        aiProvider: 'AI 提供者',
+        failedToCopyClaudeCodeSessionId: '複製 Claude Code 工作階段 ID 失敗',
+        copilotSessionId: 'Copilot 工作階段 ID',
+        copilotSessionIdCopied: 'Copilot 工作階段 ID 已複製到剪貼簿',
+        cursorSessionId: 'Cursor 工作階段 ID',
+        cursorSessionIdCopied: 'Cursor 工作階段 ID 已複製到剪貼簿',
+        grokSessionId: "Grok 工作階段 ID",
+        grokSessionIdCopied: "Grok 工作階段 ID 已複製到剪貼簿",
+        metadataCopied: '中繼資料已複製到剪貼簿',
+        failedToCopyMetadata: '複製中繼資料失敗',
+        failedToKillSession: '終止工作階段失敗',
+        failedToStopSession: '停止工作階段失敗',
+        failedToArchiveSession: '封存工作階段失敗',
+        connectionStatus: '連線狀態',
+        created: '建立時間',
+        lastUpdated: '最後更新',
+        sequence: '序列',
+        quickActions: '快速操作',
+        markSessionRead: '標為已讀',
+        markSessionReadSubtitle: '清除此工作階段的未讀提醒',
+        markSessionUnread: '標為未讀',
+        markSessionUnreadSubtitle: '將此工作階段保留在未讀清單中',
+        keepInAttention: '保留在需要注意',
+        keepInAttentionSubtitle: '即使已讀，也會留在這裡',
+        removeFromAttention: '從需要注意中移除',
+        removeFromAttentionSubtitle: '已讀後可以重新排回清單下方',
+        executionRunsSubtitle: '查看此工作階段的執行',
+        automationsTitle: '自動化',
+        automationsSubtitle: '管理此工作階段的排程訊息',
+        viewSessionLogTitle: '查看工作階段日誌',
+        viewSessionLogSubtitle: '開啟此工作階段的即時日誌尾端',
+        pinSession: '釘選工作階段',
+        unpinSession: '取消釘選',
+        pinLimitExceeded: ({ count }: { count: number }) => `最多可釘選 ${count.toLocaleString()} 個工作階段。請取消釘選另一個工作階段後再試一次。`,
+        viewMachine: '查看裝置',
+        viewMachineSubtitle: '查看裝置詳情和工作階段',
+        killSessionSubtitle: '立即終止工作階段',
+        stopSessionSubtitle: '停止工作階段程序',
+        archiveSessionSubtitle: '將此工作階段移至封存',
+        archivedSessions: '已封存工作階段',
+        inactiveAndArchivedSessions: '非活躍與已封存工作階段',
+        unarchiveSession: '取消封存工作階段',
+        unarchiveSessionConfirm: '您確定要取消封存此工作階段嗎？',
+        unarchiveSessionSubtitle: '將此工作階段移回到非使用中',
+        failedToUnarchiveSession: '取消封存工作階段失敗',
+        metadata: '中繼資料',
+        host: '主機',
+        path: '路徑',
+        operatingSystem: '作業系統',
+        processId: '處理程序 ID',
+        happyHome: 'Happier 主目錄',
+        copyMetadata: '複製中繼資料',
+        copyDebugInformation: '複製資訊',
+        sessionInformation: "工作階段資訊",
+        happierSessionId: "Happier 工作階段 ID",
+        providerSessionId: ({ provider }: { provider: string }) => `${provider} 工作階段 ID`,
+        debugInformationCopyLabel: '資訊',
+        providerSessionLogs: ({ provider }: { provider: string }) => `${provider} 工作階段日誌`,
+        agentState: 'Agent 狀態',
+        controlledByUser: '使用者控制',
+        pendingRequests: '待處理請求',
+        activity: '活動',
+        thinking: '思考中',
+        thinkingSince: '思考開始時間',
+        thinkingLevel: '思考等級',
+        peerReportFrom: ({ name }: { name: string }) => `來自${name}的報告`,
+        peerMessageFrom: ({ name }: { name: string }) => `來自${name}的訊息`,
+        peerUnnamedSender: '另一個代理',
+        cliVersion: 'CLI 版本',
+        cliVersionOutdated: '需要更新 CLI',
         cliVersionOutdatedMessage: ({ currentVersion, requiredVersion }: { currentVersion: string; requiredVersion: string }) =>
-            `å·²å®è£çæ¬ ${currentVersion}ãè«æ´æ°å° ${requiredVersion} ææ´é«çæ¬`,
-        updateCliInstructions: 'è«å·è¡ happier self update',
-        deleteSession: 'åªé¤å·¥ä½éæ®µ',
-        deleteSessionSubtitle: 'æ°¸ä¹åªé¤æ­¤å·¥ä½éæ®µ',
-        deleteSessionConfirm: 'æ°¸ä¹åªé¤å·¥ä½éæ®µï¼',
-        deleteSessionWarning: 'æ­¤æä½ç¡æ³å¾©åãèæ­¤å·¥ä½éæ®µç¸éçææè¨æ¯åè³æå°è¢«æ°¸ä¹åªé¤ã',
-        stopAndDeleteSession: "åæ­¢ä¸¦åªé¤",
-        stopAndDeleteSessionWarning: "éå°åæ­¢å·¥ä½éæ®µï¼ä¸¦æ°¸ä¹åªé¤å¶ææè¨æ¯åè³æãæ­¤æä½ç¡æ³å¾©åã",
-        failedToDeleteSession: 'åªé¤å·¥ä½éæ®µå¤±æ',
-        sessionDeleted: 'å·¥ä½éæ®µåªé¤æå',
-        forkSession: 'åæ¯å·¥ä½éæ®µ',
-        forkSessionSubtitle: 'å¾ææ°å§å®¹å»ºç«æ°çå·¥ä½éæ®µ',
-        newSessionSameSetup: 'ä½¿ç¨ç¸åè¨­å®å»ºç«æ°å·¥ä½éæ®µ',
-        newSessionSameSetupSubtitle: 'éç¨æ­¤å·¥ä½éæ®µçæ©å¨ãè³æå¤¾ãå¼æãæ¨¡åèå·¥ä½éæ®µé¸é ã',
-        failedToMarkSessionRead: 'å°å·¥ä½éæ®µæ¨çºå·²è®å¤±æ',
-        failedToMarkSessionUnread: 'å°å·¥ä½éæ®µæ¨çºæªè®å¤±æ',
+            `已安裝版本 ${currentVersion}。請更新到 ${requiredVersion} 或更高版本`,
+        updateCliInstructions: '請執行 happier self update',
+        deleteSession: '刪除工作階段',
+        deleteSessionSubtitle: '永久刪除此工作階段',
+        deleteSessionConfirm: '永久刪除工作階段？',
+        deleteSessionWarning: '此操作無法復原。與此工作階段相關的所有訊息和資料將被永久刪除。',
+        stopAndDeleteSession: "停止並刪除",
+        stopAndDeleteSessionWarning: "這將停止工作階段，並永久刪除其所有訊息和資料。此操作無法復原。",
+        failedToDeleteSession: '刪除工作階段失敗',
+        sessionDeleted: '工作階段刪除成功',
+        forkSession: '分支工作階段',
+        forkSessionSubtitle: '從最新內容建立新的工作階段',
+        newSessionSameSetup: '使用相同設定建立新工作階段',
+        newSessionSameSetupSubtitle: '重用此工作階段的機器、資料夾、引擎、模型與工作階段選項。',
+        failedToMarkSessionRead: '將工作階段標為已讀失敗',
+        failedToMarkSessionUnread: '將工作階段標為未讀失敗',
 
     },
 
     components: {
         emptyMainScreen: {
             // Used by SessionGettingStartedGuidance component
-            readyToCode: 'æºåéå§å¯«ç¨å¼ï¼',
-            installCli: 'å®è£ Happier CLI',
-            runIt: 'å·è¡å®',
-            scanQrCode: 'ææ QR Code',
-            openCamera: 'éåç¸æ©',
+            readyToCode: '準備開始寫程式？',
+            installCli: '安裝 Happier CLI',
+            runIt: '執行它',
+            scanQrCode: '掃描 QR Code',
+            openCamera: '開啟相機',
         },
     },
 
     agentInput: {
-        keepKeyboard: { label: "å³éå¾ä¿æéµç¤éå" },
+        keepKeyboard: { label: "傳送後保持鍵盤開啟" },
         historyPosition: ({ index, total }: { index: number; total: number }) => `${index} / ${total}`,
         sendOptions: {
-            title: "å³éé¸é ",
-            sendAndStartAnother: "å³éä¸¦éå§å¦ä¸å",
-            sendAndOpen: "å³éä¸¦éåå·¥ä½éæ®µ",
-            queue: "å å¥ä½å",
-            hint: "é·æé¸æå³éæ¹å¼",
+            title: "傳送選項",
+            sendAndStartAnother: "傳送並開始另一個",
+            sendAndOpen: "傳送並開啟工作階段",
+            queue: "加入佇列",
+            hint: "長按選擇傳送方式",
         },
         chipPicker: {
-            selectedOptionAccessibilityLabel: ({ option }: { option: string }) => `${option}ãå·²é¸æã`,
+            selectedOptionAccessibilityLabel: ({ option }: { option: string }) => `${option}。已選擇。`,
         },
         suggestionGroups: {
-            files: 'æªæ¡',
-            plugins: 'å¤æ',
-            sessions: 'å·¥ä½éæ®µ',
-            skills: 'æè½',
-            commands: 'å½ä»¤',
+            files: '檔案',
+            plugins: '外掛',
+            sessions: '工作階段',
+            skills: '技能',
+            commands: '命令',
         },
         nonSteerableSend: {
-            title: 'ä»£çç¨å¼å¿ç¢ä¸­',
-            modeChangeMessage: 'æ¬éæ¨¡å¼è®æ´ç¡æ³å¥ç¨å°é²è¡ä¸­çååã',
-            providerConfigMessage: 'æ­¤æä¾èè¨­å®è®æ´ç¡æ³å¥ç¨å°é²è¡ä¸­çååã',
-            specialCommandMessage: 'æ­¤æä»¤ç¡æ³å¨é²è¡ä¸­çååå·è¡ã',
-            interruptAndSend: 'ä¸­æ·ä¸¦ç«å³å³é',
-            applySettingAndSteer: 'å¥ç¨è¨­å®ä¸¦ç«å³æå¥',
-            applyNamedSettingAndSteer: ({ setting, value }: { setting: string; value: string }) => `å¥ç¨ ${setting} â ${value} ä¸¦ç«å³æå¥`,
-            steerWithoutApplying: 'ç«å³æå¥ä½ä¸å¥ç¨ï¼å°å¨ä¸ä¸åè¨æ¯æå¥ç¨ï¼',
-            queueForAfterTurn: 'æå¥ä½åç­ååçµæ',
+            title: '代理程式忙碌中',
+            modeChangeMessage: '權限模式變更無法套用到進行中的回合。',
+            providerConfigMessage: '此提供者設定變更無法套用到進行中的回合。',
+            specialCommandMessage: '此指令無法在進行中的回合執行。',
+            interruptAndSend: '中斷並立即傳送',
+            applySettingAndSteer: '套用設定並立即插入',
+            applyNamedSettingAndSteer: ({ setting, value }: { setting: string; value: string }) => `套用 ${setting} → ${value} 並立即插入`,
+            steerWithoutApplying: '立即插入但不套用（將在下一則訊息時套用）',
+            queueForAfterTurn: '排入佇列等回合結束',
         },
-        dropToAttach: 'ææ¾ä»¥éå æªæ¡',
+        dropToAttach: '拖放以附加檔案',
         providerUsage: {
-            title: 'æä¾èä½¿ç¨é',
-            titleForProvider: ({ provider }: { provider: string }) => `${provider} ä½¿ç¨é`,
-            activeAccount: ({ account }: { account: string }) => `å¸³èï¼${account}`,
-            accessibilityLabel: ({ value }: { value: string }) => `æä¾èä½¿ç¨éï¼${value}`,
-            remaining: ({ percent }: { percent: string }) => `å©é¤ ${percent}`,
-            remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `å©é¤ ${percent} Â· ${reset} å¾éè¨­`,
-            usedCount: ({ used, limit }: { used: string; limit: string }) => `å·²ç¨ ${used}/${limit}`,
+            title: '提供者使用量',
+            titleForProvider: ({ provider }: { provider: string }) => `${provider} 使用量`,
+            activeAccount: ({ account }: { account: string }) => `帳號：${account}`,
+            accessibilityLabel: ({ value }: { value: string }) => `提供者使用量：${value}`,
+            remaining: ({ percent }: { percent: string }) => `剩餘 ${percent}`,
+            remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `剩餘 ${percent} · ${reset} 後重設`,
+            usedCount: ({ used, limit }: { used: string; limit: string }) => `已用 ${used}/${limit}`,
             duration: {
-                now: 'ç¾å¨',
-                outdated: 'å·²éæ',
-                daysHours: ({ days, hours }: { days: number; hours: number }) => `${days}å¤© ${hours}å°æ`,
-                hoursMinutes: ({ hours, minutes }: { hours: number; minutes: number }) => `${hours}å°æ ${minutes}åé`,
-                hours: ({ hours }: { hours: number }) => `${hours}å°æ`,
-                minutes: ({ minutes }: { minutes: number }) => `${minutes}åé`,
+                now: '現在',
+                outdated: '已過期',
+                daysHours: ({ days, hours }: { days: number; hours: number }) => `${days}天 ${hours}小時`,
+                hoursMinutes: ({ hours, minutes }: { hours: number; minutes: number }) => `${hours}小時 ${minutes}分鐘`,
+                hours: ({ hours }: { hours: number }) => `${hours}小時`,
+                minutes: ({ minutes }: { minutes: number }) => `${minutes}分鐘`,
             },
         },
         usageOverflow: {
-            accessibilityLabel: 'é¡¯ç¤ºé±èçä½¿ç¨éè©³ç´°è³è¨',
+            accessibilityLabel: '顯示隱藏的使用量詳細資訊',
         },
         permissionMode: {
-            nativeModeOverrides: ({ mode }: { mode: string }) => `ä»£çç¨å¼æ¨¡å¼ ${mode} åªåæ¼æ­¤æ¬éè¨­å®ãæ¸é¤æ¨¡å¼è¦å¯«å¾å³å¯ä½¿ç¨æ¬éè¨­å®ã`,
-            usePermissionSetting: 'ä½¿ç¨æ¬éè¨­å®',
-            title: 'æ¬éæ¨¡å¼',
-            default: 'é è¨­',
-            acceptEdits: 'æ¥åç·¨è¼¯',
-            safeYolo: 'èªå',
-            plan: 'è¨ç«æ¨¡å¼',
-            bypassPermissions: 'Yolo æ¨¡å¼',
-            badgeSafeYolo: 'èªå',
-            badgeAcceptAllEdits: 'æ¥åææç·¨è¼¯',
-            badgeBypassAllPermissions: 'ç¹éæææ¬é',
-            badgePlanMode: 'è¨ç«æ¨¡å¼',
+            nativeModeOverrides: ({ mode }: { mode: string }) => `代理程式模式 ${mode} 優先於此權限設定。清除模式覆寫後即可使用權限設定。`,
+            usePermissionSetting: '使用權限設定',
+            title: '權限模式',
+            default: '預設',
+            acceptEdits: '接受編輯',
+            safeYolo: '自動',
+            plan: '計畫模式',
+            bypassPermissions: 'Yolo 模式',
+            badgeSafeYolo: '自動',
+            badgeAcceptAllEdits: '接受所有編輯',
+            badgeBypassAllPermissions: '繞過所有權限',
+            badgePlanMode: '計畫模式',
         },
         agent: {
             claude: 'Claude',
             codex: 'Codex',
-            customAcp: 'èªè¨ ACP',
+            customAcp: '自訂 ACP',
             gemini: 'Gemini',
             copilot: 'Copilot',
             cursor: 'Cursor',
             grok: 'Grok',
         },
           model: {
-              title: 'æ¨¡å',
-              useCliSettings: 'ä½¿ç¨ CLI è¨­å®',
-              configureInCli: 'å¨ CLI è¨­å®ä¸­éç½®æ¨¡å',
-              running: ({ model }: { model: string }) => `å·è¡ä¸­ï¼${model}`,
-              lastUsed: ({ model }: { model: string }) => `ä¸æ¬¡ä½¿ç¨ï¼${model}`,
-              lastReported: ({ model }: { model: string }) => `ä¸æ¬¡åå ±ï¼${model}`,
-              applyTimingNextMessage: 'å¾ä½ çä¸ä¸åè¨æ¯èµ·çæ',
-              applyTimingNewSession: 'å¨ä½ éå§æ°çå·¥ä½éæ®µæçæ',
-              selectedForResume: 'æ¢å¾©æ­¤å·¥ä½éæ®µæå°ä½¿ç¨æé¸æ¨¡åã',
-              extendedContextToggleLabel: '1M ä¸ä¸æ',
-              extendedContextToggleDescription: 'çºæ­¤æ¨¡åä½¿ç¨æ´åç 100 è¬ token ä¸ä¸æè¦çªã',
+              title: '模型',
+              useCliSettings: '使用 CLI 設定',
+              configureInCli: '在 CLI 設定中配置模型',
+              running: ({ model }: { model: string }) => `執行中：${model}`,
+              lastUsed: ({ model }: { model: string }) => `上次使用：${model}`,
+              lastReported: ({ model }: { model: string }) => `上次回報：${model}`,
+              applyTimingNextMessage: '從你的下一則訊息起生效',
+              applyTimingNewSession: '在你開始新的工作階段時生效',
+              selectedForResume: '恢復此工作階段時將使用所選模型。',
+              extendedContextToggleLabel: '1M 上下文',
+              extendedContextToggleDescription: '為此模型使用擴充的 100 萬 token 上下文視窗。',
               extendedContextLabel: ({ model }: { model: string }) => `${model} (1M)`,
           },
         codexPermissionMode: {
-            title: 'æ¬éæ¨¡å¼',
-            default: 'CLI è¨­å®',
-            readOnly: 'å¯è®æ¨¡å¼',
-            safeYolo: 'èªå',
+            title: '權限模式',
+            default: 'CLI 設定',
+            readOnly: '唯讀模式',
+            safeYolo: '自動',
             yolo: 'YOLO',
-            badgeReadOnly: 'å¯è®æ¨¡å¼',
-            badgeSafeYolo: 'èªå',
+            badgeReadOnly: '唯讀模式',
+            badgeSafeYolo: '自動',
             badgeYolo: 'YOLO',
         },
         codexModel: {
-            title: 'CODEX æ¨¡å',
+            title: 'CODEX 模型',
             gpt5CodexLow: 'gpt-5-codex low',
             gpt5CodexMedium: 'gpt-5-codex medium',
             gpt5CodexHigh: 'gpt-5-codex high',
-            gpt5Minimal: 'GPT-5 æ¥µç°¡',
-            gpt5Low: 'GPT-5 ä½',
-            gpt5Medium: 'GPT-5 ä¸­',
-            gpt5High: 'GPT-5 é«',
+            gpt5Minimal: 'GPT-5 極簡',
+            gpt5Low: 'GPT-5 低',
+            gpt5Medium: 'GPT-5 中',
+            gpt5High: 'GPT-5 高',
         },
         geminiPermissionMode: {
-            title: 'GEMINI æ¬éæ¨¡å¼',
-            default: 'é è¨­',
-            readOnly: 'å¯è®',
-            safeYolo: 'å®å¨ YOLO',
+            title: 'GEMINI 權限模式',
+            default: '預設',
+            readOnly: '唯讀',
+            safeYolo: '安全 YOLO',
             yolo: 'YOLO',
-            badgeReadOnly: 'å¯è®',
-            badgeSafeYolo: 'å®å¨ YOLO',
+            badgeReadOnly: '唯讀',
+            badgeSafeYolo: '安全 YOLO',
             badgeYolo: 'YOLO',
         },
         context: {
-            remaining: ({ percent }: { percent: number }) => `å©é¤ ${percent}%`,
-            badgeLabel: 'ä¸ä¸æ',
-            windowTitle: 'ä¸ä¸æè¦çª',
+            remaining: ({ percent }: { percent: number }) => `剩餘 ${percent}%`,
+            badgeLabel: '上下文',
+            windowTitle: '上下文視窗',
             usedDetail: ({ percent, used, total }: { percent: string; used: string; total: string }) =>
-                `${percent} â¢ å·²ä½¿ç¨ ${used}/${total} ä¸ä¸æ`,
-            description: 'æå¨éè¦æèªåå£ç¸®å¶ä¸ä¸æã',
+                `${percent} • 已使用 ${used}/${total} 上下文`,
+            description: '會在需要時自動壓縮其上下文。',
         },
         suggestion: {
-            fileLabel: 'æªæ¡',
-            folderLabel: 'è³æå¤¾',
+            fileLabel: '檔案',
+            folderLabel: '資料夾',
         },
         mode: {
-            sectionTitle: 'æ¨¡å¼',
-            badge: ({ name }: { name: string }) => `æ¨¡å¼ï¼${name}`,
-            badgePending: ({ name }: { name: string }) => `æ¨¡å¼ï¼${name}ï¼å¾èçï¼`,
-            refreshModesA11y: 'éæ°æ´çæ¨¡å¼',
-            pendingSwitching: ({ from, to }: { from: string; to: string }) => `å¾èçï¼å¾ ${from} åæå° ${to}`,
-            currentMode: ({ name }: { name: string }) => `ç®åï¼${name}`,
-            loadingModes: 'æ­£å¨è¼å¥æ¨¡å¼â¦',
-            refreshingModes: 'æ­£å¨éæ°æ´çæ¨¡å¼â¦',
-            useDefaultModeHint: 'ä½¿ç¨æ­¤ä»£ççé è¨­æ¨¡å¼ã',
-            startIn: ({ name }: { name: string }) => `éå§æ¼ï¼${name}`,
-            build: 'æ§å»º',
-            buildDescription: 'é è¨­è¡çº',
-            plan: 'è¨ç«',
-            planDescription: 'åæè',
+            sectionTitle: '模式',
+            badge: ({ name }: { name: string }) => `模式：${name}`,
+            badgePending: ({ name }: { name: string }) => `模式：${name}（待處理）`,
+            refreshModesA11y: '重新整理模式',
+            pendingSwitching: ({ from, to }: { from: string; to: string }) => `待處理：從 ${from} 切換到 ${to}`,
+            currentMode: ({ name }: { name: string }) => `目前：${name}`,
+            loadingModes: '正在載入模式…',
+            refreshingModes: '正在重新整理模式…',
+            useDefaultModeHint: '使用此代理的預設模式。',
+            startIn: ({ name }: { name: string }) => `開始於：${name}`,
+            build: '構建',
+            buildDescription: '預設行為',
+            plan: '計畫',
+            planDescription: '先思考',
         },
         acp: {
-            modeSectionTitle: 'æ¨¡å¼',
-            refreshModesA11y: 'éæ°æ´çæ¨¡å¼',
-            pendingSwitching: ({ from, to }: { from: string; to: string }) => `å¾èçï¼å¾ ${from} åæå° ${to}`,
-            currentMode: ({ name }: { name: string }) => `ç®åï¼${name}`,
-            loadingModes: 'æ­£å¨è¼å¥æ¨¡å¼â¦',
-            refreshingModes: 'æ­£å¨éæ°æ´çæ¨¡å¼â¦',
-            useDefaultModeHint: 'ä½¿ç¨æ­¤ä»£ççé è¨­æ¨¡å¼ã',
-            startIn: ({ name }: { name: string }) => `éå§æ¼ï¼${name}`,
-            optionsSectionTitle: 'é¸é ',
-            currentValue: ({ value }: { value: string }) => `ç®åï¼${value}`,
-            pendingValue: ({ current, requested }: { current: string; requested: string }) => `å¾èçï¼${current} â ${requested}`,
-            optionOverriddenBy: ({ name }: { name: string }) => `å·²è¢« ${name} è¦å¯«`,
+            modeSectionTitle: '模式',
+            refreshModesA11y: '重新整理模式',
+            pendingSwitching: ({ from, to }: { from: string; to: string }) => `待處理：從 ${from} 切換到 ${to}`,
+            currentMode: ({ name }: { name: string }) => `目前：${name}`,
+            loadingModes: '正在載入模式…',
+            refreshingModes: '正在重新整理模式…',
+            useDefaultModeHint: '使用此代理的預設模式。',
+            startIn: ({ name }: { name: string }) => `開始於：${name}`,
+            optionsSectionTitle: '選項',
+            currentValue: ({ value }: { value: string }) => `目前：${value}`,
+            pendingValue: ({ current, requested }: { current: string; requested: string }) => `待處理：${current} → ${requested}`,
+            optionOverriddenBy: ({ name }: { name: string }) => `已被 ${name} 覆寫`,
         },
-        noMachinesAvailable: 'ç¡è£ç½®',
+        noMachinesAvailable: '無裝置',
     },
 
     machineLauncher: {
-        showLess: 'é¡¯ç¤ºæ´å°',
-        showAll: ({ count }: { count: number }) => `é¡¯ç¤ºå¨é¨ (${count} åè·¯å¾)`,
-        enterCustomPath: 'è¼¸å¥èªè¨è·¯å¾',
-        offlineUnableToSpawn: 'ç¡æ³çææ°å·¥ä½éæ®µï¼å·²é¢ç·',
+        showLess: '顯示更少',
+        showAll: ({ count }: { count: number }) => `顯示全部 (${count} 個路徑)`,
+        enterCustomPath: '輸入自訂路徑',
+        offlineUnableToSpawn: '無法生成新工作階段，已離線',
     },
 
     sidebar: {
@@ -6124,766 +6124,766 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     toolView: {
-        open: 'éåè©³ç´°è³æ',
-        expand: 'å±é/æºç',
-        input: 'è¼¸å¥',
-        output: 'è¼¸åº',
-        payloadTruncated: 'çºäºæè½ï¼å·²æªæ·å¤§åè² è¼ã',
-        showFullPayload: 'é¡¯ç¤ºå®æ´è² è¼',
-        showLessPayload: 'é¡¯ç¤ºè¼å°',
+        open: '開啟詳細資料',
+        expand: '展開/摺疊',
+        input: '輸入',
+        output: '輸出',
+        payloadTruncated: '為了效能，已截斷大型負載。',
+        showFullPayload: '顯示完整負載',
+        showLessPayload: '顯示較少',
     },
 
     tools: {
         common: {
-            more: ({ count }: { count: number }) => `+${count} æ´å¤`,
+            more: ({ count }: { count: number }) => `+${count} 更多`,
             elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
-            unknownToolTitle: 'å·¥å·',
+            unknownToolTitle: '工具',
         },
         taskOutputView: {
-            waitingForTask: 'æ­£å¨ç­å¾èæ¯å·¥ä½å®æã',
+            waitingForTask: '正在等待背景工作完成。',
         },
         taskStopView: {
-            stoppedCommandLabel: 'å·²åæ­¢çå½ä»¤',
+            stoppedCommandLabel: '已停止的命令',
         },
         bashView: {
-            backgroundNotice: 'å·²è½å¥èæ¯å·è¡ââæ­¤æ­¥é©ä¸æç­å¾å¶å®æã',
-            commandDiffTitle: 'åå§å½ä»¤',
-            commandDiffHint: 'å½ä»¤é è¦½æé±èä¸å°æ®µç¨æ¼æ¸çç°å¢çåç¶´ï¼ä»¥ä¾¿æ´æé±è®ãå®æ´çåå§å½ä»¤å¦ä¸æç¤ºã',
+            backgroundNotice: '已轉入背景執行——此步驟不會等待其完成。',
+            commandDiffTitle: '原始命令',
+            commandDiffHint: '命令預覽會隱藏一小段用於清理環境的前綴，以便更易閱讀。完整的原始命令如下所示。',
         },
         webFetch: {
             httpStatus: ({ status }: { status: number }) => `HTTP ${status}`,
         },
         codeSearch: {
-            aggregateMatchUnavailable: '1 åç¸ç¬¦é ç®ï¼æªæä¾è©³ç´°è³æã',
-            aggregateMatchesUnavailable: ({ count }: { count: number }) => `${count} åç¸ç¬¦é ç®ï¼æªæä¾è©³ç´°è³æã`,
-            aggregateFilesUnavailable: ({ count }: { count: number }) => `${count} åæªæ¡ï¼æªæä¾è©³ç´°è³æã`,
-            detailsUnavailable: 'æå°å·²å®æï¼æªæä¾è©³ç´°è³æã',
-            truncated: 'çµæå¯è½å·²æªæ·ã',
+            aggregateMatchUnavailable: '1 個相符項目；未提供詳細資料。',
+            aggregateMatchesUnavailable: ({ count }: { count: number }) => `${count} 個相符項目；未提供詳細資料。`,
+            aggregateFilesUnavailable: ({ count }: { count: number }) => `${count} 個檔案；未提供詳細資料。`,
+            detailsUnavailable: '搜尋已完成；未提供詳細資料。',
+            truncated: '結果可能已截斷。',
         },
         fullView: {
-            description: 'æè¿°',
-            inputParams: 'è¼¸å¥åæ¸',
-            output: 'è¼¸åº',
-            error: 'é¯èª¤',
-            completed: 'å·¥å·å·²æåå®æ',
-            noOutput: 'æªç¢çè¼¸åº',
-            running: 'å·¥å·æ­£å¨å·è¡...',
-            debug: 'åµé¯',
-            show: 'é¡¯ç¤º',
-            hide: 'é±è',
-            rawJsonDevMode: 'åå§ JSONï¼éç¼æ¨¡å¼ï¼',
+            description: '描述',
+            inputParams: '輸入參數',
+            output: '輸出',
+            error: '錯誤',
+            completed: '工具已成功完成',
+            noOutput: '未產生輸出',
+            running: '工具正在執行...',
+            debug: '偵錯',
+            show: '顯示',
+            hide: '隱藏',
+            rawJsonDevMode: '原始 JSON（開發模式）',
         },
         agentTeamView: {
-            team: 'åé',
-            member: 'æå¡',
-            type: 'é¡å',
-            content: 'å§å®¹',
-            status: 'çæ',
-            description: 'æè¿°',
+            team: '團隊',
+            member: '成員',
+            type: '類型',
+            content: '內容',
+            status: '狀態',
+            description: '描述',
         },
         subAgentRunView: {
-            planTitle: 'è¨ç«',
-            delegateTitle: 'å§æ´¾',
-            reviewDigestTitle: 'å¯©æ¥æè¦',
+            planTitle: '計畫',
+            delegateTitle: '委派',
+            reviewDigestTitle: '審查摘要',
         },
         workflowActivityView: {
-            untitled: 'å·¥ä½æµç¨',
-            loading: 'è¼å¥ä¸­â¦',
-            unavailable: 'è©³æä¸å¯ç¨',
-            noDetail: 'æ«ç¡æ´å¤è©³æ',
-            statusActive: 'å·è¡ä¸­',
-            statusComplete: 'å·²å®æ',
-            statusFailed: 'å¤±æ',
-            statusStopped: 'å·²åæ­¢',
-            statusInterrupted: 'å·²ä¸­æ·',
-            statusBlocked: 'å·²é»å¡',
-            statusCancelled: 'å·²åæ¶',
-            statusUnknown: 'æªç¥',
-            phaseUntitled: 'éæ®µ',
-            phaseActivity: 'æ´»å',
-            phaseComplete: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} å·²å®æ`,
-            phaseActive: ({ count }: { count: number }) => `${count} é²è¡ä¸­`,
-            phaseFailed: ({ count }: { count: number }) => `${count} å¤±æ`,
-            phaseBlocked: ({ count }: { count: number }) => `${count} é»å¡`,
-            phasePending: ({ count }: { count: number }) => `${count} å¾èç`,
-            phaseSummary: ({ index, total, complete, agents }: { index: number; total: number; complete: number; agents: number }) => `éæ®µ ${index} / ${total} Â· ${complete}/${agents} åä»£ç`,
-            agentFraction: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} åä»£ç`,
-            agentsCount: ({ count }: { count: number }) => `${count} åä»£ç`,
-            tokens: ({ tokens }: { tokens: string }) => `${tokens} åæ¬æ`,
-            toolCalls: ({ count }: { count: number }) => `${count} åå·¥å·`,
-            showMore: ({ count }: { count: number }) => `é¡¯ç¤º ${count}`,
-            detailShowMore: 'é¡¯ç¤ºæ´å¤',
-            detailShowLess: 'æ¶å',
+            untitled: '工作流程',
+            loading: '載入中…',
+            unavailable: '詳情不可用',
+            noDetail: '暫無更多詳情',
+            statusActive: '執行中',
+            statusComplete: '已完成',
+            statusFailed: '失敗',
+            statusStopped: '已停止',
+            statusInterrupted: '已中斷',
+            statusBlocked: '已阻塞',
+            statusCancelled: '已取消',
+            statusUnknown: '未知',
+            phaseUntitled: '階段',
+            phaseActivity: '活動',
+            phaseComplete: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} 已完成`,
+            phaseActive: ({ count }: { count: number }) => `${count} 進行中`,
+            phaseFailed: ({ count }: { count: number }) => `${count} 失敗`,
+            phaseBlocked: ({ count }: { count: number }) => `${count} 阻塞`,
+            phasePending: ({ count }: { count: number }) => `${count} 待處理`,
+            phaseSummary: ({ index, total, complete, agents }: { index: number; total: number; complete: number; agents: number }) => `階段 ${index} / ${total} · ${complete}/${agents} 個代理`,
+            agentFraction: ({ complete, total }: { complete: number; total: number }) => `${complete}/${total} 個代理`,
+            agentsCount: ({ count }: { count: number }) => `${count} 個代理`,
+            tokens: ({ tokens }: { tokens: string }) => `${tokens} 個權杖`,
+            toolCalls: ({ count }: { count: number }) => `${count} 個工具`,
+            showMore: ({ count }: { count: number }) => `顯示 ${count}`,
+            detailShowMore: '顯示更多',
+            detailShowLess: '收合',
         },
         changeTitleView: {
-            titleLabel: 'æ¨é¡',
+            titleLabel: '標題',
         },
         enterPlanMode: {
-            title: 'å·²é²å¥è¨ç«æ¨¡å¼',
-            body: 'ä»£çç¾å¨æå¨æ¡åè¡ååæä¾çµæ§åè¨ç«ãæºåå¥½å¾ï¼ä½ å¯ä»¥é¢éè¨ç«æ¨¡å¼æè«æ±ä¿®æ¹ã',
+            title: '已進入計畫模式',
+            body: '代理現在會在採取行動前提供結構化計畫。準備好後，你可以離開計畫模式或請求修改。',
         },
         structuredResult: {
-            exit: 'çµæç¢¼',
-            stdout: 'æ¨æºè¼¸åº',
-            stderr: 'æ¨æºé¯èª¤',
-            diff: 'å·®ç°',
-            result: 'çµæ',
-            items: 'é ç®',
-            more: ({ count }: { count: number }) => `+${count} æ´å¤`,
+            exit: '結束碼',
+            stdout: '標準輸出',
+            stderr: '標準錯誤',
+            diff: '差異',
+            result: '結果',
+            items: '項目',
+            more: ({ count }: { count: number }) => `+${count} 更多`,
         },
         taskLikeSummary: {
-            createTaskWithSubject: ({ subject }: { subject: string }) => `å»ºç«å­ä»£çï¼${subject}`,
-            createTask: 'å»ºç«å­ä»£ç',
-            listTasks: 'ååºå­ä»£ç',
-            updateTaskWithIdStatus: ({ id, status }: { id: string; status: string }) => `æ´æ°å­ä»£ç ${id} â ${status}`,
-            updateTaskWithId: ({ id }: { id: string }) => `æ´æ°å­ä»£ç ${id}`,
-            updateTask: 'æ´æ°å­ä»£ç',
+            createTaskWithSubject: ({ subject }: { subject: string }) => `建立子代理：${subject}`,
+            createTask: '建立子代理',
+            listTasks: '列出子代理',
+            updateTaskWithIdStatus: ({ id, status }: { id: string; status: string }) => `更新子代理 ${id} → ${status}`,
+            updateTaskWithId: ({ id }: { id: string }) => `更新子代理 ${id}`,
+            updateTask: '更新子代理',
         },
         taskView: {
-            moreTools: ({ count }: { count: number }) => `+${count} åæ´å¤å·¥å·`,
+            moreTools: ({ count }: { count: number }) => `+${count} 個更多工具`,
         },
         workspaceIndexingPermission: {
-            defaultTitle: 'å·¥ä½åç´¢å¼',
-            description: 'ç´¢å¼å¯å¹«å©ä»£çæ´å¿«æå°ä½ çç¨å¼ç¢¼åº«ä¸¦æä¾æ´æºç¢ºçç­æ¡ãéå¯è½æææå·¥ä½åä¸­çæªæ¡ã',
-            optionFallback: 'é¸é ',
-            chooseOptionHint: 'è«é¸æä¸æ¹çé¸é ä»¥ç¹¼çºã',
+            defaultTitle: '工作區索引',
+            description: '索引可幫助代理更快搜尋你的程式碼庫並提供更準確的答案。這可能會掃描工作區中的檔案。',
+            optionFallback: '選項',
+            chooseOptionHint: '請選擇下方的選項以繼續。',
         },
         acpHistoryImport: {
-            title: 'å¯å¥å·¥ä½éæ®µæ­·å²è¨éï¼',
-            defaultNote: 'æ­¤å·¥ä½éæ®µæ­·å²è¨éè Happier ä¸­æ¢æå§å®¹ä¸åãå¯å¥å¯è½æç¢çéè¤é ã',
+            title: '匯入工作階段歷史記錄？',
+            defaultNote: '此工作階段歷史記錄與 Happier 中既有內容不同。匯入可能會產生重複項。',
             counts: {
-                local: ({ count }: { count: number }) => `æ¬æ©ï¼${count}`,
-                remote: ({ count }: { count: number }) => `é ç«¯ï¼${count}`,
+                local: ({ count }: { count: number }) => `本機：${count}`,
+                remote: ({ count }: { count: number }) => `遠端：${count}`,
             },
             preview: {
-                localTail: 'æ¬æ©ï¼å°¾ç«¯ï¼',
-                remoteTail: 'é ç«¯ï¼å°¾ç«¯ï¼',
-                unknownRole: 'æªç¥',
+                localTail: '本機（尾端）',
+                remoteTail: '遠端（尾端）',
+                unknownRole: '未知',
             },
             actions: {
-                import: 'å¯å¥',
-                skip: 'è·³é',
+                import: '匯入',
+                skip: '跳過',
             },
         },
         multiEdit: {
-            editNumber: ({ index, total }: { index: number; total: number }) => `ç·¨è¼¯ ${index}/${total}`,
-            replaceAll: 'å¨é¨åä»£',
-            summaryEdits: ({ count }: { count: number }) => `${count} æ¬¡ç·¨è¼¯`,
+            editNumber: ({ index, total }: { index: number; total: number }) => `編輯 ${index}/${total}`,
+            replaceAll: '全部取代',
+            summaryEdits: ({ count }: { count: number }) => `${count} 次編輯`,
         },
-        subAgentTitle: ({ label }: { label: string }) => `${label}ä»£ç`,
+        subAgentTitle: ({ label }: { label: string }) => `${label}代理`,
         names: {
-            task: 'ä»»å',
-            subAgent: 'å­ä»£ç',
-            terminal: 'çµç«¯æ©',
-            searchFiles: 'æå°æªæ¡',
-            search: 'æå°',
-            searchContent: 'æå°å§å®¹',
-            listFiles: 'ååºæªæ¡',
-            planProposal: 'è¨ç«ææ¡',
-            readFile: 'è®åæªæ¡',
-            editFile: 'ç·¨è¼¯æªæ¡',
-            writeFile: 'å¯«å¥æªæ¡',
-            fetchUrl: 'åå¾ URL',
-            readNotebook: 'è®å Notebook',
-            editNotebook: 'ç·¨è¼¯ Notebook',
-            todoList: 'å¾è¾¦æ¸å®',
-            webSearch: 'ç¶²é æå°',
-            reasoning: 'æ¨ç',
-            applyChanges: 'æ´æ°æªæ¡',
-            viewDiff: 'å·®ç°',
-            turnDiff: 'ååå·®ç°',
-            question: 'åé¡',
-            changeTitle: 'è®æ´æ¨é¡',
-            switchMode: 'åææ¨¡å¼',
-            taskOutput: 'ä»»åè¼¸åº',
-            taskStop: 'åæ­¢ä»»å',
+            task: '任務',
+            subAgent: '子代理',
+            terminal: '終端機',
+            searchFiles: '搜尋檔案',
+            search: '搜尋',
+            searchContent: '搜尋內容',
+            listFiles: '列出檔案',
+            planProposal: '計畫提案',
+            readFile: '讀取檔案',
+            editFile: '編輯檔案',
+            writeFile: '寫入檔案',
+            fetchUrl: '取得 URL',
+            readNotebook: '讀取 Notebook',
+            editNotebook: '編輯 Notebook',
+            todoList: '待辦清單',
+            webSearch: '網頁搜尋',
+            reasoning: '推理',
+            applyChanges: '更新檔案',
+            viewDiff: '差異',
+            turnDiff: '回合差異',
+            question: '問題',
+            changeTitle: '變更標題',
+            switchMode: '切換模式',
+            taskOutput: '任務輸出',
+            taskStop: '停止任務',
         },
         geminiExecute: {
-            cwd: ({ cwd }: { cwd: string }) => `ð ${cwd}`,
+            cwd: ({ cwd }: { cwd: string }) => `📁 ${cwd}`,
         },
         desc: {
-            terminalCmd: ({ cmd }: { cmd: string }) => `çµç«¯æ©ï¼å½ä»¤ï¼${cmd}ï¼`,
-            searchPattern: ({ pattern }: { pattern: string }) => `æå°ï¼æ¨¡å¼ï¼${pattern}ï¼`,
-            searchPath: ({ basename }: { basename: string }) => `æå°ï¼è·¯å¾ï¼${basename}ï¼`,
-            fetchUrlHost: ({ host }: { host: string }) => `åå¾ URLï¼ä¸»æ©ï¼${host}ï¼`,
-            editNotebookMode: ({ path, mode }: { path: string; mode: string }) => `ç·¨è¼¯ Notebookï¼æªæ¡ï¼${path}ï¼æ¨¡å¼ï¼${mode}ï¼`,
-            todoListCount: ({ count }: { count: number }) => `å¾è¾¦æ¸å®ï¼æ¸éï¼${count}ï¼`,
-            webSearchQuery: ({ query }: { query: string }) => `ç¶²é æå°ï¼æ¥è©¢ï¼${query}ï¼`,
-            grepPattern: ({ pattern }: { pattern: string }) => `grepï¼æ¨¡å¼ï¼${pattern}ï¼`,
-            multiEditEdits: ({ path, count }: { path: string; count: number }) => `${path}ï¼${count} èç·¨è¼¯ï¼`,
-            readingFile: ({ file }: { file: string }) => `æ­£å¨è®å ${file}`,
-            writingFile: ({ file }: { file: string }) => `æ­£å¨å¯«å¥ ${file}`,
-            modifyingFile: ({ file }: { file: string }) => `æ­£å¨ä¿®æ¹ ${file}`,
-            modifyingFiles: ({ count }: { count: number }) => `æ­£å¨ä¿®æ¹ ${count} åæªæ¡`,
-            modifyingMultipleFiles: ({ file, count }: { file: string; count: number }) => `${file} èå¦å¤ ${count} å`,
-            showingDiff: 'é¡¯ç¤ºè®æ´',
-            turnDiffRecap: 'æ¬ååè®æ´æè¦',
+            terminalCmd: ({ cmd }: { cmd: string }) => `終端機（命令：${cmd}）`,
+            searchPattern: ({ pattern }: { pattern: string }) => `搜尋（模式：${pattern}）`,
+            searchPath: ({ basename }: { basename: string }) => `搜尋（路徑：${basename}）`,
+            fetchUrlHost: ({ host }: { host: string }) => `取得 URL（主機：${host}）`,
+            editNotebookMode: ({ path, mode }: { path: string; mode: string }) => `編輯 Notebook（檔案：${path}，模式：${mode}）`,
+            todoListCount: ({ count }: { count: number }) => `待辦清單（數量：${count}）`,
+            webSearchQuery: ({ query }: { query: string }) => `網頁搜尋（查詢：${query}）`,
+            grepPattern: ({ pattern }: { pattern: string }) => `grep（模式：${pattern}）`,
+            multiEditEdits: ({ path, count }: { path: string; count: number }) => `${path}（${count} 處編輯）`,
+            readingFile: ({ file }: { file: string }) => `正在讀取 ${file}`,
+            writingFile: ({ file }: { file: string }) => `正在寫入 ${file}`,
+            modifyingFile: ({ file }: { file: string }) => `正在修改 ${file}`,
+            modifyingFiles: ({ count }: { count: number }) => `正在修改 ${count} 個檔案`,
+            modifyingMultipleFiles: ({ file, count }: { file: string; count: number }) => `${file} 與另外 ${count} 個`,
+            showingDiff: '顯示變更',
+            turnDiffRecap: '本回合變更摘要',
         },
         askUserQuestion: {
-            submit: 'æäº¤ç­æ¡',
-            dismiss: 'ééåé¡',
-            dismissed: 'åé¡å·²éé',
+            submit: '提交答案',
+            dismiss: '關閉問題',
+            dismissed: '問題已關閉',
             submissionFailures: {
-                unconfirmed: 'Happier ç¡æ³ç¢ºèªä½ çåç­ãè«éè©¦ï¼æéå Claude çµç«¯æ¥çã',
+                unconfirmed: 'Happier 無法確認你的回答。請重試，或開啟 Claude 終端查看。',
             },
             claudeDialogNotice: {
-                header: 'Claude å°è©±æ¡',
-                question: 'Claude æ­£å¨é¡¯ç¤ºå°è©±æ¡ãè«éåçµç«¯æ©æ¥çä¸¦é¸æå¦ä½ç¹¼çºã',
-                openTerminal: 'éåçµç«¯æ©',
-                description: 'å¨ Claude çµç«¯æ©ä¸­æ¥çä¸¦åç­è©²å°è©±æ¡ã',
+                header: 'Claude 對話框',
+                question: 'Claude 正在顯示對話框。請開啟終端機查看並選擇如何繼續。',
+                openTerminal: '開啟終端機',
+                description: '在 Claude 終端機中查看並回答該對話框。',
             },
-            multipleQuestions: ({ count }: { count: number }) => `${count} ååé¡`,
-            other: 'å¶ä»',
-            otherDescription: 'è¼¸å¥ä½ èªå·±çç­æ¡',
-            otherPlaceholder: 'è¼¸å¥ä½ çç­æ¡...',
+            multipleQuestions: ({ count }: { count: number }) => `${count} 個問題`,
+            other: '其他',
+            otherDescription: '輸入你自己的答案',
+            otherPlaceholder: '輸入你的答案...',
         },
         exitPlanMode: {
-        selectionLimit: ({ count }: { count: number }) => `æå¤å¯é¸æ ${count} åç­æ¡ãåæ¶é¸æä¸åç­æ¡å¾å¯é¸æå¶ä»ç­æ¡ã`,
-            approve: 'æ¹åè¨ç«',
-            reject: 'æçµ',
-            requestChanges: 'è¦æ±ä¿®æ¹',
-            planMissing: 'æªæä¾è¨ç«æå­ãè«æ¥çä¸æ¹è¨æ¯ä¸­çè¨ç«ï¼æè«ä»£çå¨å¯©æ¹è«æ±ä¸­åå«è¨ç«æå­ã',
-            requestChangesPlaceholder: 'åè¨´ Claude ä½ å¸æå¦ä½ä¿®æ¹éåè¨ç«â¦',
-            requestChangesSend: 'éåºåé¥',
-            requestChangesEmpty: 'è«å¡«å¯«ä½ å¸æä¿®æ¹çå§å®¹ã',
-            requestChangesFailed: 'è¦æ±ä¿®æ¹å¤±æï¼è«éè©¦ã',
-            responded: 'å·²éåºåè¦',
-            approvalMessage: 'ææ¹åéåè¨ç«ãè«ç¹¼çºå¯¦ä½ã',
-            rejectionMessage: 'æä¸æ¹åéåè¨ç«ãè«ä¿®æ¹å®ï¼æè©¢åæå¸æååªäºæ´æ¹ã',
+        selectionLimit: ({ count }: { count: number }) => `最多可選擇 ${count} 個答案。取消選擇一個答案後可選擇其他答案。`,
+            approve: '批准計畫',
+            reject: '拒絕',
+            requestChanges: '要求修改',
+            planMissing: '未提供計畫文字。請查看上方訊息中的計畫，或請代理在審批請求中包含計畫文字。',
+            requestChangesPlaceholder: '告訴 Claude 你希望如何修改這個計畫…',
+            requestChangesSend: '送出回饋',
+            requestChangesEmpty: '請填寫你希望修改的內容。',
+            requestChangesFailed: '要求修改失敗，請重試。',
+            responded: '已送出回覆',
+            approvalMessage: '我批准這個計畫。請繼續實作。',
+            rejectionMessage: '我不批准這個計畫。請修改它，或詢問我希望做哪些更改。',
         },
     },
 
     files: {
-            revealInFiles: "å¨æªæ¡ä¸­é¡¯ç¤º",
-            openChanges: "éåè®æ´",
-        searchPlaceholder: 'æå°æªæ¡...',
-        clearSearchA11y: 'æ¸é¤æå°',
-        createFileA11y: 'å»ºç«æªæ¡',
-        createFolderA11y: 'å»ºç«è³æå¤¾',
-        createFilePromptTitle: 'å»ºç«æªæ¡',
-        createFilePromptBody: 'è«è¼¸å¥ç¸å°æ¼å°æ¡æ ¹ç®éçè·¯å¾ã',
-        createFileInvalidPath: 'æªæ¡è·¯å¾ç¡æãè«ä½¿ç¨å·¥ä½åå§çç¸å°è·¯å¾ï¼ä¾å¦ src/new-file.tsã',
-        createFileFailed: 'å»ºç«æªæ¡å¤±æã',
-        createFolderPromptTitle: 'å»ºç«è³æå¤¾',
-        createFolderPromptBody: 'è«è¼¸å¥ç¸å°æ¼å°æ¡æ ¹ç®éçè³æå¤¾è·¯å¾ã',
-        createFolderInvalidPath: 'è³æå¤¾è·¯å¾ç¡æãè«ä½¿ç¨å·¥ä½åå§çç¸å°è·¯å¾ï¼ä¾å¦ src/new-folderã',
-        createFolderFailed: 'å»ºç«è³æå¤¾å¤±æã',
+            revealInFiles: "在檔案中顯示",
+            openChanges: "開啟變更",
+        searchPlaceholder: '搜尋檔案...',
+        clearSearchA11y: '清除搜尋',
+        createFileA11y: '建立檔案',
+        createFolderA11y: '建立資料夾',
+        createFilePromptTitle: '建立檔案',
+        createFilePromptBody: '請輸入相對於專案根目錄的路徑。',
+        createFileInvalidPath: '檔案路徑無效。請使用工作區內的相對路徑，例如 src/new-file.ts。',
+        createFileFailed: '建立檔案失敗。',
+        createFolderPromptTitle: '建立資料夾',
+        createFolderPromptBody: '請輸入相對於專案根目錄的資料夾路徑。',
+        createFolderInvalidPath: '資料夾路徑無效。請使用工作區內的相對路徑，例如 src/new-folder。',
+        createFolderFailed: '建立資料夾失敗。',
         repositoryTree: {
             actions: {
-                copyPath: 'è¤è£½è·¯å¾',
-                download: 'ä¸è¼',
-                downloadAsZip: 'ä»¥ ZIP ä¸è¼',
-                openWith: 'éåæ¹å¼',
-                share: 'åäº«',
+                copyPath: '複製路徑',
+                download: '下載',
+                downloadAsZip: '以 ZIP 下載',
+                openWith: '開啟方式',
+                share: '分享',
             },
-            dropToUpload: 'ææ¾æªæ¡ä»¥ä¸å³',
+            dropToUpload: '拖放檔案以上傳',
             rename: {
-                title: 'éæ°å½å',
-                body: 'è«è¼¸å¥ç¸å°æ¼å°æ¡æ ¹ç®éçæ°è·¯å¾ã',
-                invalidPath: 'è·¯å¾ç¡æãè«ä½¿ç¨å·¥ä½åå§çç¸å°è·¯å¾ï¼ä¾å¦ src/new-file.tsã',
-                failed: 'éæ°å½åå¤±æã',
+                title: '重新命名',
+                body: '請輸入相對於專案根目錄的新路徑。',
+                invalidPath: '路徑無效。請使用工作區內的相對路徑，例如 src/new-file.ts。',
+                failed: '重新命名失敗。',
                 conflicts: {
-                    title: 'ç®æ¨å·²å­å¨',
-                    body: ({ path }: { path: string }) => `ã${path}ãå·²å­å¨ãä½ æ³æéº¼èçï¼`,
+                    title: '目標已存在',
+                    body: ({ path }: { path: string }) => `「${path}」已存在。你想怎麼處理？`,
                 },
             },
             deleteFolder: {
-                title: 'åªé¤è³æå¤¾ï¼',
-                body: ({ path }: { path: string }) => `åªé¤è³æå¤¾ ${path} åå¶ææå§å®¹ï¼`,
-                confirm: 'åªé¤è³æå¤¾',
+                title: '刪除資料夾？',
+                body: ({ path }: { path: string }) => `刪除資料夾 ${path} 及其所有內容？`,
+                confirm: '刪除資料夾',
             },
             deleteFile: {
-                title: 'åªé¤æªæ¡ï¼',
-                body: ({ path }: { path: string }) => `åªé¤æªæ¡ ${path}ï¼`,
+                title: '刪除檔案？',
+                body: ({ path }: { path: string }) => `刪除檔案 ${path}？`,
             },
             delete: {
-                failed: 'åªé¤å¤±æã',
+                failed: '刪除失敗。',
             },
             download: {
-                notReady: 'ä¸è¼æ«ä¸å¯ç¨ã',
+                notReady: '下載暫不可用。',
             },
         },
         changeRow: {
-            viewDiffA11y: ({ file }: { file: string }) => `æ¥ç ${file} çå·®ç°`,
+            viewDiffA11y: ({ file }: { file: string }) => `查看 ${file} 的差異`,
             status: {
-                untracked: 'æªè¿½è¹¤æªæ¡',
-                added: 'æ°æªæ¡',
-                deleted: 'å·²åªé¤æªæ¡',
-                renamed: 'å·²éæ°å½åæªæ¡',
-                copied: 'å·²è¤è£½æªæ¡',
-                conflicted: 'è¡çªæªæ¡',
-                modified: 'å·²ä¿®æ¹æªæ¡',
+                untracked: '未追蹤檔案',
+                added: '新檔案',
+                deleted: '已刪除檔案',
+                renamed: '已重新命名檔案',
+                copied: '已複製檔案',
+                conflicted: '衝突檔案',
+                modified: '已修改檔案',
             },
         },
         projectLinkPicker: {
-            title: 'é£çµå°æ¡æªæ¡',
-            searchFailed: 'æå°å¤±æãè«åè©¦ä¸æ¬¡ã',
+            title: '連結專案檔案',
+            searchFailed: '搜尋失敗。請再試一次。',
         },
-        detachedHead: 'æ¸¸é¢ HEAD',
+        detachedHead: '游離 HEAD',
         branchSwitchDialog: {
-            title: 'åæåæ¯',
-            body: 'ä½ ææªæäº¤çè®æ´ãä½ æ³å¦ä½èçï¼',
-            leaveTitle: ({ branch }: { branch: string }) => `å°æçè®æ´çå¨ ${branch}`,
-            leaveSubtitle: 'å¨ç®ååæ¯å»ºç« stash ä¸¦åæã',
-            bringTitle: ({ branch }: { branch: string }) => `å°æçè®æ´å¸¶å° ${branch}`,
-            bringSubtitle: 'åè©¦åæä¸¦æè®æ´å¸¶å°æ°åæ¯ã',
+            title: '切換分支',
+            body: '你有未提交的變更。你想如何處理？',
+            leaveTitle: ({ branch }: { branch: string }) => `將我的變更留在 ${branch}`,
+            leaveSubtitle: '在目前分支建立 stash 並切換。',
+            bringTitle: ({ branch }: { branch: string }) => `將我的變更帶到 ${branch}`,
+            bringSubtitle: '嘗試切換並把變更帶到新分支。',
         },
         branchMenu: {
-            openA11y: 'éååæ¯é¸å®',
-            failedToLoad: 'è¼å¥åæ¯å¤±æã',
-            unavailable: 'åæ¯æ¸å®ä¸å¯ç¨',
-            empty: 'æ¾ä¸å°åæ¯',
-            searchPlaceholder: 'æå°åæ¯...',
+            openA11y: '開啟分支選單',
+            failedToLoad: '載入分支失敗。',
+            unavailable: '分支清單不可用',
+            empty: '找不到分支',
+            searchPlaceholder: '搜尋分支...',
             category: {
-                actions: 'æä½',
-                branches: 'åæ¯',
-                worktrees: 'å·¥ä½æ¨¹',
-                remote: 'é ç«¯',
-                local: 'æ¬å°',
-                options: 'é¸é ',
+                actions: '操作',
+                branches: '分支',
+                worktrees: '工作樹',
+                remote: '遠端',
+                local: '本地',
+                options: '選項',
             },
             publish: {
-                title: 'ç¼ä½åæ¯',
-                subtitle: 'å°ç®ååæ¯æ¨éå°ä¸æ¸¸é ç«¯åæ¯',
-                short: 'ç¼ä½',
-                failed: 'ç¼ä½åæ¯å¤±æã',
+                title: '發佈分支',
+                subtitle: '將目前分支推送到上游遠端分支',
+                short: '發佈',
+                failed: '發佈分支失敗。',
             },
             create: {
-                title: 'å»ºç«åæ¯',
-                subtitle: ({ name }: { name: string }) => `å»ºç« "${name}"`,
-                failed: 'å»ºç«åæ¯å¤±æã',
+                title: '建立分支',
+                subtitle: ({ name }: { name: string }) => `建立 "${name}"`,
+                failed: '建立分支失敗。',
             },
             switch: {
-                failed: 'åæåæ¯å¤±æã',
+                failed: '切換分支失敗。',
             },
             branch: {
-                upstream: ({ upstream }: { upstream: string }) => `ä¸æ¸¸ï¼${upstream}`,
+                upstream: ({ upstream }: { upstream: string }) => `上游：${upstream}`,
             },
             remotes: {
-                show: 'é¡¯ç¤ºé ç«¯åæ¯',
-                hide: 'é±èé ç«¯åæ¯',
-                subtitle: 'å¨æ¸å®ä¸­åå«é ç«¯åæ¯',
+                show: '顯示遠端分支',
+                hide: '隱藏遠端分支',
+                subtitle: '在清單中包含遠端分支',
             },
             pullRequests: {
-                checkoutLocalTitle: 'ç°½åº pull request',
-                checkoutLocalSubtitle: 'è²¼ä¸ PR æ merge request URLãç·¨èæ checkout æä»¤ã',
-                openWorktreeTitle: 'å¨å·¥ä½æ¨¹ä¸­éå pull request',
-                openWorktreeSubtitle: 'å¨ç¨ç«çå·¥ä½æ¨¹ä¸­æºå pull requestï¼ä¸¦å¨é£è£¡éå§å·¥ä½éæ®µã',
-                promptTitle: 'Pull request åç§',
-                promptBody: 'è²¼ä¸ pull request æ merge request URLãç·¨èæ checkout æä»¤ã',
+                checkoutLocalTitle: '簽出 pull request',
+                checkoutLocalSubtitle: '貼上 PR 或 merge request URL、編號或 checkout 指令。',
+                openWorktreeTitle: '在工作樹中開啟 pull request',
+                openWorktreeSubtitle: '在獨立的工作樹中準備 pull request，並在那裡開始工作階段。',
+                promptTitle: 'Pull request 參照',
+                promptBody: '貼上 pull request 或 merge request URL、編號或 checkout 指令。',
                 promptPlaceholder: 'https://github.com/owner/repo/pull/123',
-                invalidReferenceBody: 'è«è¼¸å¥ææç pull request æ merge request åç§ã',
-                checkoutFailed: 'ç°½åº pull request å¤±æã',
-                worktreeFailed: 'æºå pull request å·¥ä½æ¨¹å¤±æã',
+                invalidReferenceBody: '請輸入有效的 pull request 或 merge request 參照。',
+                checkoutFailed: '簽出 pull request 失敗。',
+                worktreeFailed: '準備 pull request 工作樹失敗。',
             },
             indexLock: {
-                title: 'ç§»é¤éæç Git éå®ï¼',
-                body: 'Git åå ±å­å¨ç´¢å¼éå®ãå¦ææ²æå¶ä» Git æä»¤æ­£å¨å·è¡ï¼Happier å¯ä»¥ç§»é¤éæéå®ä¸¦éè©¦ã',
-                confirm: 'ç§»é¤éå®ä¸¦éè©¦',
-                recoveryFailed: 'ç§»é¤ Git ç´¢å¼éå®å¤±æã',
+                title: '移除過期的 Git 鎖定？',
+                body: 'Git 回報存在索引鎖定。如果沒有其他 Git 指令正在執行，Happier 可以移除過期鎖定並重試。',
+                confirm: '移除鎖定並重試',
+                recoveryFailed: '移除 Git 索引鎖定失敗。',
             },
             stashOverwrite: {
-                title: 'è¦å¯«åæ¯çå²èï¼',
-                body: ({ branch }: { branch: string }) => `å·²å­å¨ ${branch} çå²èãè¦è¦å¯«åï¼`,
-                confirm: 'è¦å¯«å²è',
+                title: '覆寫分支的儲藏？',
+                body: ({ branch }: { branch: string }) => `已存在 ${branch} 的儲藏。要覆寫嗎？`,
+                confirm: '覆寫儲藏',
             },
         },
         stash: {
-            summaryA11y: 'éåå²èè©³æ',
-            summaryTitle: 'ç®¡ççå²è',
-            detailsTitle: 'ç®¡ççå²è',
-            empty: 'æ²æåç®¡çç stashã',
-            failedToLoad: 'ç¡æ³è¼å¥ stashã',
-            failedToLoadDiff: 'ç¡æ³è¼å¥ stash diffã',
-            diffTruncated: 'diff å·²æªæ·ï¼è¼¸åºéå¶ï¼ã',
-            writeDisabled: 'åå§ç¢¼æ§å¶å¯«å¥æä½å·²åç¨ã',
-            noSelection: 'è«é¸æä¸å stash ä»¥ç¹¼çºã',
-            selectA11y: ({ stash }: { stash: string }) => `é¸æ stash ${stash}`,
-            restore: 'éå',
-            discard: 'ä¸æ£',
-            restoreFailed: 'ç¡æ³éå stashã',
-            discardFailed: 'ç¡æ³ä¸æ£ stashã',
+            summaryA11y: '開啟儲藏詳情',
+            summaryTitle: '管理的儲藏',
+            detailsTitle: '管理的儲藏',
+            empty: '沒有受管理的 stash。',
+            failedToLoad: '無法載入 stash。',
+            failedToLoadDiff: '無法載入 stash diff。',
+            diffTruncated: 'diff 已截斷（輸出限制）。',
+            writeDisabled: '原始碼控制寫入操作已停用。',
+            noSelection: '請選擇一個 stash 以繼續。',
+            selectA11y: ({ stash }: { stash: string }) => `選擇 stash ${stash}`,
+            restore: '還原',
+            discard: '丟棄',
+            restoreFailed: '無法還原 stash。',
+            discardFailed: '無法丟棄 stash。',
             restoreConfirm: {
-                title: 'éåå·²æ«å­çè®æ´ï¼',
-                body: 'å°æ stash ä¸­çè®æ´å¥ç¨å°ä½ çå·¥ä½ç®éãè¡çªå¯è½éè¦æåè§£æ±ºã',
-                confirm: 'éå',
+                title: '還原已暫存的變更？',
+                body: '將把 stash 中的變更套用到你的工作目錄。衝突可能需要手動解決。',
+                confirm: '還原',
             },
             discardConfirm: {
-                title: 'ä¸æ£å·²æ«å­çè®æ´ï¼',
-                body: 'éå°æ°¸ä¹åªé¤æ­¤ stashã',
-                confirm: 'ä¸æ£',
+                title: '丟棄已暫存的變更？',
+                body: '這將永久刪除此 stash。',
+                confirm: '丟棄',
             },
         },
-        summary: ({ staged, unstaged }: { staged: number; unstaged: number }) => `${staged} å·²æ«å­ â¢ ${unstaged} æªæ«å­`,
+        summary: ({ staged, unstaged }: { staged: number; unstaged: number }) => `${staged} 已暫存 • ${unstaged} 未暫存`,
         branchSummary: {
-            ahead: 'é å',
-            behind: 'è½å¾',
-            included: 'å·²åå«',
-            staged: 'å·²æ«å­',
-            pending: 'å¾èç',
-            unstaged: 'æªæ«å­',
-            upstreamLabel: ({ upstream }: { upstream: string }) => `ä¸æ¸¸ ${upstream}`,
-            noUpstream: 'ç¡ä¸æ¸¸',
+            ahead: '領先',
+            behind: '落後',
+            included: '已包含',
+            staged: '已暫存',
+            pending: '待處理',
+            unstaged: '未暫存',
+            upstreamLabel: ({ upstream }: { upstream: string }) => `上游 ${upstream}`,
+            noUpstream: '無上游',
         },
         stageActions: {
-            selectPendingDiffMode: 'é¸æãå¾èçãå·®ç°æ¨¡å¼ä»¥é¸åè¦æäº¤çè¡ã',
-            unableToBuildPatchFromSelection: 'ç¡æ³æ ¹ææé¸è¡å»ºç«è£ä¸ã',
-            diffChangedRefreshAndReselect: 'å·®ç°å·²è®åï¼è«éæ°æ´çä¸¦éæ°é¸åè¡ã',
+            selectPendingDiffMode: '選擇「待處理」差異模式以選取要提交的行。',
+            unableToBuildPatchFromSelection: '無法根據所選行建立補丁。',
+            diffChangedRefreshAndReselect: '差異已變化，請重新整理並重新選取行。',
         },
-        discardChangesFor: ({ path }: { path: string }) => `æ¾æ£ ${path} çè®æ´`,
+        discardChangesFor: ({ path }: { path: string }) => `放棄 ${path} 的變更`,
         commitSelection: {
-            addToCommit: 'å å¥æäº¤',
-            removeFromCommit: 'å¾æäº¤ä¸­ç§»é¤',
+            addToCommit: '加入提交',
+            removeFromCommit: '從提交中移除',
         },
         sourceControlStatus: {
-            changedFilesLabel: ({ count }: { count: number }) => `${count} åæªæ¡`,
+            changedFilesLabel: ({ count }: { count: number }) => `${count} 個檔案`,
         },
-        repositoryChangedFiles: ({ count }: { count: number }) => `å²å­åº«è®æ´æªæ¡ï¼${count}ï¼`,
-        sessionAttributedChanges: ({ count }: { count: number }) => `å·¥ä½éæ®µæ­¸å çè®æ´ï¼${count}ï¼`,
-        latestTurnChanges: ({ count }: { count: number }) => `æè¿ä¸è¼ªè®æ´ï¼${count}ï¼`,
-        selectedForCommitChanges: ({ count }: { count: number }) => `å·²é¸åæäº¤ï¼${count}ï¼`,
-        latestTurnDescription: 'ä¾èªæè¿ä¸æ¬¡å·²å®æè¼ªæ¬¡çæä¾èè®æ´ã',
-        otherRepositoryChanges: ({ count }: { count: number }) => `å¶ä»å²å­åº«è®æ´ï¼${count}ï¼`,
-        attributionReliabilityHigh: 'æ­¸å ç¡åèçºãå²å­åº«æª¢è¦ä»çºæçµä¾æã',
-        attributionReliabilityLimited: 'å¯é æ§æéï¼æ­¤å²å­åº«æå¤åå·¥ä½éæ®µèæ¼æ´»åçæãåé¡¯ç¤ºç´æ¥æ­¸å ã',
-        attributionLegendFull: 'direct = ä¾èªæ¬å·¥ä½éæ®µæä½ï¼inferred = åºæ¼å¿«ç§çæ­¸å ',
-        attributionLegendDirectOnly: 'direct = ä¾èªæ¬å·¥ä½éæ®µæä½',
-        inferredSuppressed: ({ count }: { count: number }) => `å·²æ ${count} åæ¨æ·æªæ¡ä¿çå¨åå²å­åº«è®æ´ä¸­ã`,
-        noSessionAttributedChanges: 'ç®åæªåµæ¸¬å°å·¥ä½éæ®µæ­¸å çè®æ´ã',
-        noLatestTurnChanges: 'ç®åæªåµæ¸¬å°æè¿ä¸è¼ªçè®æ´ã',
-        notRepo: 'ä¸æ¯çæ¬æ§å¶ååº«',
-        notUnderSourceControl: 'æ­¤ç®éä¸å¨çæ¬æ§å¶ä¸',
+        repositoryChangedFiles: ({ count }: { count: number }) => `儲存庫變更檔案（${count}）`,
+        sessionAttributedChanges: ({ count }: { count: number }) => `工作階段歸因的變更（${count}）`,
+        latestTurnChanges: ({ count }: { count: number }) => `最近一輪變更（${count}）`,
+        selectedForCommitChanges: ({ count }: { count: number }) => `已選取提交（${count}）`,
+        latestTurnDescription: '來自最近一次已完成輪次的提供者變更。',
+        otherRepositoryChanges: ({ count }: { count: number }) => `其他儲存庫變更（${count}）`,
+        attributionReliabilityHigh: '歸因盡力而為。儲存庫檢視仍為最終依據。',
+        attributionReliabilityLimited: '可靠性有限：此儲存庫有多個工作階段處於活動狀態。僅顯示直接歸因。',
+        attributionLegendFull: 'direct = 來自本工作階段操作，inferred = 基於快照的歸因',
+        attributionLegendDirectOnly: 'direct = 來自本工作階段操作',
+        inferredSuppressed: ({ count }: { count: number }) => `已有 ${count} 個推斷檔案保留在僅儲存庫變更中。`,
+        noSessionAttributedChanges: '目前未偵測到工作階段歸因的變更。',
+        noLatestTurnChanges: '目前未偵測到最近一輪的變更。',
+        notRepo: '不是版本控制倉庫',
+        notUnderSourceControl: '此目錄不在版本控制下',
         repositoryInit: {
-            initialize: 'åå§åå²å­åº«',
-            initializing: 'æ­£å¨åå§åâ¦',
-            confirmTitle: 'åå§åå²å­åº«ï¼',
-            confirmBody: 'å¨æ­¤è³æå¤¾ä¸­å»ºç« Git å²å­åº«ãç¾ææªæ¡ä¸æè¢«æ«å­ææäº¤ã',
+            initialize: '初始化儲存庫',
+            initializing: '正在初始化…',
+            confirmTitle: '初始化儲存庫？',
+            confirmBody: '在此資料夾中建立 Git 儲存庫。現有檔案不會被暫存或提交。',
             errors: {
-                failed: 'åå§åå²å­åº«å¤±æã',
+                failed: '初始化儲存庫失敗。',
             },
         },
-        searching: 'æ­£å¨æå°æªæ¡...',
-        noFilesFound: 'æªæ¾å°æªæ¡',
-        noFilesInProject: 'å°æ¡ä¸­æ²ææªæ¡',
-        repositoryFolderLoadFailed: 'ç¡æ³è¼å¥è³æå¤¾',
-        repositoryCollapseAll: 'å¨é¨æºç',
-        commitCreated: "æäº¤å·²å»ºç«",
-        commitRefreshFailed: ({ sha }: { sha: string }) => `æäº¤ ${sha} å·²å»ºç«ï¼ä½å²å­åº«éæ°æ´çå¤±æãè«éè©¦éæ°æ´çä»¥æ´æ°çæ¬æ§å¶çæã`,
-        refreshingRepository: "æ­£å¨éæ°æ´çå²å­åº«çæâ¦",
-        retryRefresh: "éè©¦éæ°æ´ç",
+        searching: '正在搜尋檔案...',
+        noFilesFound: '未找到檔案',
+        noFilesInProject: '專案中沒有檔案',
+        repositoryFolderLoadFailed: '無法載入資料夾',
+        repositoryCollapseAll: '全部摺疊',
+        commitCreated: "提交已建立",
+        commitRefreshFailed: ({ sha }: { sha: string }) => `提交 ${sha} 已建立，但儲存庫重新整理失敗。請重試重新整理以更新版本控制狀態。`,
+        refreshingRepository: "正在重新整理儲存庫狀態…",
+        retryRefresh: "重試重新整理",
         sourceControlOperationsLog: {
-            title: 'æè¿ççæ¬æ§å¶æä½',
-            allSessions: 'ææå·¥ä½éæ®µ',
-            thisSession: 'æ­¤å·¥ä½éæ®µ',
-            emptyThisSession: 'æ­¤å·¥ä½éæ®µæ²ææè¿çæä½ã',
+            title: '最近的版本控制操作',
+            allSessions: '所有工作階段',
+            thisSession: '此工作階段',
+            emptyThisSession: '此工作階段沒有最近的操作。',
         },
         operationsHistory: {
-            recentCommits: 'æè¿æäº¤',
-            noCommitsAvailable: 'ç®åæ²æå¯ç¨çæäº¤ã',
-            loadMore: 'è¼å¥æ´å¤æäº¤',
+            recentCommits: '最近提交',
+            noCommitsAvailable: '目前沒有可用的提交。',
+            loadMore: '載入更多提交',
         },
-        reviewFilterPlaceholder: 'ç¯©é¸æªæ¡...',
-        reviewNoMatches: 'æ²æç¬¦åé ç®',
-        reviewLargeDiffOneAtATime: 'åµæ¸¬å°è¼å¤§ç diffï¼å°é¨æ²åè¼å¥å·®ç°å§å®¹ã',
-        reviewDiffRequestFailed: 'ç¡æ³è¼å¥ diff',
-        reviewPreviousHunk: "ä¸ä¸åå·®ç°åå¡",
-        reviewNextHunk: "ä¸ä¸åå·®ç°åå¡",
-        reviewUnableToLoadDiff: 'ç¡æ³è¼å¥ diff',
-        tryDifferentTerm: 'åè©¦ä¸åçæå°è©',
-        previousSearchResults: "ä¸ä¸æ¬¡æå°ççµæ",
-        searchResults: ({ count }: { count: number }) => `æå°çµæ (${count})`,
-        projectRoot: 'å°æ¡æ ¹ç®é',
-        stagedChanges: ({ count }: { count: number }) => `å·²æ«å­çæ´æ¹ (${count})`,
-        unstagedChanges: ({ count }: { count: number }) => `æªæ«å­çæ´æ¹ (${count})`,
-        fileReadFailed: 'è®åæªæ¡å¤±æ',
-        androidFileActionsUnavailable: "æ­¤æç¨çæ¬ä¸æ¯æ´ Android æªæ¡æä½ãè«æ´æ° Happier å¾éè©¦ã",
-        fileSharingUnavailable: "æ­¤è£ç½®ä¸æ¯æ´æªæ¡åäº«ã",
-        fileCleanupFailed: "ç¡æ³åªé¤æ«å­æªæ¡",
-        fileTooLargeToPreview: 'æªæ¡éå¤§ï¼ç¡æ³é è¦½',
-        fileWriteFailed: 'å¯«å¥æªæ¡å¤±æ',
+        reviewFilterPlaceholder: '篩選檔案...',
+        reviewNoMatches: '沒有符合項目',
+        reviewLargeDiffOneAtATime: '偵測到較大的 diff；將隨捲動載入差異內容。',
+        reviewDiffRequestFailed: '無法載入 diff',
+        reviewPreviousHunk: "上一個差異區塊",
+        reviewNextHunk: "下一個差異區塊",
+        reviewUnableToLoadDiff: '無法載入 diff',
+        tryDifferentTerm: '嘗試不同的搜尋詞',
+        previousSearchResults: "上一次搜尋的結果",
+        searchResults: ({ count }: { count: number }) => `搜尋結果 (${count})`,
+        projectRoot: '專案根目錄',
+        stagedChanges: ({ count }: { count: number }) => `已暫存的更改 (${count})`,
+        unstagedChanges: ({ count }: { count: number }) => `未暫存的更改 (${count})`,
+        fileReadFailed: '讀取檔案失敗',
+        androidFileActionsUnavailable: "此應用版本不支援 Android 檔案操作。請更新 Happier 後重試。",
+        fileSharingUnavailable: "此裝置不支援檔案分享。",
+        fileCleanupFailed: "無法刪除暫存檔案",
+        fileTooLargeToPreview: '檔案過大，無法預覽',
+        fileWriteFailed: '寫入檔案失敗',
         fileEditor: {
-            experimentalHint: 'ç·¨è¼¯åè½çºå¯¦é©æ§ãå²å­ä»¥å°è®æ´å¯«åå·¥ä½éæ®µ worktreeã',
-            frontmatterReadOnly: 'Frontmatter (å¯è®)',
+            experimentalHint: '編輯功能為實驗性。儲存以將變更寫回工作階段 worktree。',
+            frontmatterReadOnly: 'Frontmatter (唯讀)',
         },
-        fileEditingUnsupported: 'é£ç·çå®è­·ç¨å¼ä¸æ¯æ´æªæ¡ç·¨è¼¯ãè«å¨è©²æ©å¨ä¸æ´æ° Happier ä»¥åç¨å¯«å¥æä½ã',
-        fileChangedExternally: 'ä½ ç·¨è¼¯æï¼æ­¤æªæ¡å·²å¨ç£ç¢ä¸è®æ´ãèç¨¿å·²ä¿æä¸è®ï¼å²å­åè«æ¥çææ°æªæ¡ã',
-        selectionFailed: 'æ´æ°é¸åå¤±æ',
-        openReviewCommentsFailed: 'ç¡æ³éåå¯©é±è©è«',
-        reviewPreviousFile: "ä¸ä¸åæªæ¡",
-                  reviewNextFile: "ä¸ä¸åæªæ¡",
+        fileEditingUnsupported: '連線的守護程式不支援檔案編輯。請在該機器上更新 Happier 以啟用寫入操作。',
+        fileChangedExternally: '你編輯時，此檔案已在磁碟上變更。草稿已保持不變；儲存前請查看最新檔案。',
+        selectionFailed: '更新選取失敗',
+        openReviewCommentsFailed: '無法開啟審閱評論',
+        reviewPreviousFile: "上一個檔案",
+                  reviewNextFile: "下一個檔案",
                   reviewComments: {
-            title: ({ count }: { count: number }) => `å¯©é±è©è«ï¼${count}ï¼`,
-            placeholder: 'æ°å¢å¯©æ¥è©è«â¦',
-            jump: 'è·³è½',
-            addCommentA11y: 'æ°å¢è©è«',
-            closeCommentA11y: 'ééè©è«',
-            draftsChipLabel: ({ count }: { count: number }) => `å¯©é±ï¼${count}ï¼`,
-            modalSubtitle: 'æ¥çåªäºè©è«æé¨ä¸ä¸åè¨æ¯å³éã',
-            modalSummary: ({ included, count }: { included: number; count: number }) => `å·²çºä¸ä¸æ¬¡æç¤ºé¸å ${included}/${count} å`,
-            goToComposer: 'åå¾è¨æ¯è¼¸å¥æ¡',
-            detachOrDiscardTitle: 'ç§»é¤å¯©é±è©è«ï¼',
-            detachOrDiscardBody: 'åé¢æä¿çè©è«ï¼ä½ä¸é¨ä¸ä¸æ¬¡æç¤ºå³éãä¸æ£æåªé¤éäºè©è«ã',
-            detachFromPrompt: 'å¾æç¤ºä¸­åé¢',
+            title: ({ count }: { count: number }) => `審閱評論（${count}）`,
+            placeholder: '新增審查評論…',
+            jump: '跳轉',
+            addCommentA11y: '新增評論',
+            closeCommentA11y: '關閉評論',
+            draftsChipLabel: ({ count }: { count: number }) => `審閱（${count}）`,
+            modalSubtitle: '查看哪些評論會隨下一則訊息傳送。',
+            modalSummary: ({ included, count }: { included: number; count: number }) => `已為下一次提示選取 ${included}/${count} 則`,
+            goToComposer: '前往訊息輸入框',
+            detachOrDiscardTitle: '移除審閱評論？',
+            detachOrDiscardBody: '分離會保留評論，但不隨下一次提示傳送。丟棄會刪除這些評論。',
+            detachFromPrompt: '從提示中分離',
             errors: {
-                empty: 'è©è«ä¸è½çºç©º',
-                couldNotMapSelection: 'ç¡æ³å°é¸åå°æå°å·®ç°è¡',
+                empty: '評論不能為空',
+                couldNotMapSelection: '無法將選取對應到差異行',
             },
         },
         commitDetails: {
-            missingContext: 'ç¼ºå°æäº¤å§å®¹',
-            failedToLoadDiff: 'è¼å¥æäº¤å·®ç°å¤±æ',
-            diffUnavailableTitle: 'æäº¤å·®ç°ä¸å¯ç¨',
-            diffUnavailableHint: 'è«å¾ãæªæ¡ãç«é¢éæ°éåè©²æäº¤ã',
-            commitLabel: 'æäº¤',
-            running: ({ operation }: { operation: string }) => `å·è¡ä¸­ï¼${operation}`,
+            missingContext: '缺少提交內容',
+            failedToLoadDiff: '載入提交差異失敗',
+            diffUnavailableTitle: '提交差異不可用',
+            diffUnavailableHint: '請從「檔案」畫面重新開啟該提交。',
+            commitLabel: '提交',
+            running: ({ operation }: { operation: string }) => `執行中：${operation}`,
             revert: {
-                title: 'åéæäº¤',
-                button: 'åéæäº¤',
-                confirm: 'åé',
-                success: 'æäº¤å·²æååé',
-                failed: 'åéæäº¤å¤±æ',
+                title: '回退提交',
+                button: '回退提交',
+                confirm: '回退',
+                success: '提交已成功回退',
+                failed: '回退提交失敗',
             },
         },
-        commitRevertUnavailable: 'æ­¤æäº¤ç¡æ³åéã',
+        commitRevertUnavailable: '此提交無法回退。',
 	        commitMessageEditor: {
-	            placeholder: 'æäº¤è¨æ¯',
-	            generate: 'ç¢ç',
-	            generating: 'æ­£å¨ç¢çâ¦',
-	            applySuggestion: 'å¥ç¨å»ºè­°',
-	            suggestionReady: 'å»ºè­°å·²æºåå¥½ãè¦å¥ç¨åï¼',
-	            commit: 'æäº¤',
-	            generateFailed: 'ç¢çæäº¤è¨æ¯å¤±æ',
-	            generatorDisabled: 'æäº¤è¨æ¯ç¢çå¨å·²åç¨',
+	            placeholder: '提交訊息',
+	            generate: '產生',
+	            generating: '正在產生…',
+	            applySuggestion: '套用建議',
+	            suggestionReady: '建議已準備好。要套用嗎？',
+	            commit: '提交',
+	            generateFailed: '產生提交訊息失敗',
+	            generatorDisabled: '提交訊息產生器已停用',
 	        },
         commitAdjacentPush: {
-            accessibilityLabel: ({ target }: { target: string }) => `Push å° ${target}`,
+            accessibilityLabel: ({ target }: { target: string }) => `Push 到 ${target}`,
             confirm: {
-                title: 'æ¨éæ¬æ©æäº¤ï¼',
-                body: ({ target }: { target: string }) => `å°ä½ çæ¬æ©æäº¤æ¨éå° ${target}ã`,
-                push: 'æ¯',
-                notNow: 'å¦',
-                pushAndDontAskAgain: 'Push ä¸ä¸åè©¢å',
+                title: '推送本機提交？',
+                body: ({ target }: { target: string }) => `將你的本機提交推送到 ${target}。`,
+                push: '是',
+                notNow: '否',
+                pushAndDontAskAgain: 'Push 且不再詢問',
             },
         },
-        loadingFile: ({ fileName }: { fileName: string }) => `æ­£å¨è¼å¥ ${fileName}...`,
-        binaryFile: 'äºé²ä½æªæ¡',
-        videoPreview: 'å½±çé è¦½',
-        imagePreviewTooLarge: 'åçé è¦½å¤ªå¤§ï¼ç¡æ³é¡¯ç¤º',
+        loadingFile: ({ fileName }: { fileName: string }) => `正在載入 ${fileName}...`,
+        binaryFile: '二進位檔案',
+        videoPreview: '影片預覽',
+        imagePreviewTooLarge: '圖片預覽太大，無法顯示',
         sessionMedia: {
-          generatedImageA11y: ({ name }: { name: string }) => `éåçæçåç ${name}`,
-          attachmentImageA11y: ({ name }: { name: string }) => `éåéä»¶åç ${name}`,
-          toolArtifactImageA11y: ({ name }: { name: string }) => `éåå·¥å·ç¢ç©åç ${name}`,
-          imageUnavailable: 'åçç¡æ³ä½¿ç¨',
+          generatedImageA11y: ({ name }: { name: string }) => `開啟生成的圖片 ${name}`,
+          attachmentImageA11y: ({ name }: { name: string }) => `開啟附件圖片 ${name}`,
+          toolArtifactImageA11y: ({ name }: { name: string }) => `開啟工具產物圖片 ${name}`,
+          imageUnavailable: '圖片無法使用',
         },
-        cannotDisplayBinary: 'ç¡æ³é¡¯ç¤ºäºé²ä½æªæ¡å§å®¹',
-        diff: 'å·®ç°',
-        file: 'æªæ¡',
+        cannotDisplayBinary: '無法顯示二進位檔案內容',
+        diff: '差異',
+        file: '檔案',
         markdown: 'Markdown',
         diffModes: {
-            pending: 'å¾èç',
-            included: 'å·²åå«',
-            combined: 'åä½µ',
+            pending: '待處理',
+            included: '已包含',
+            combined: '合併',
         },
         fileActions: {
-            selectEntireFileForCommit: 'é¸åæ´åæªæ¡é²è¡æäº¤',
-            selectLines: 'é¸åè¡',
-            selectForCommit: 'é¸æç¨æ¼æäº¤',
-            selectFilesToCommit: 'é¸æè¦æäº¤çæªæ¡',
-            stageFile: 'æ«å­æªæ¡',
-            removeFromSelection: 'å¾é¸æä¸­ç§»é¤',
-            removeFromCommitSelection: 'å¾æäº¤é¸æä¸­ç§»é¤',
-            unstageFile: 'åæ¶æ«å­',
-            selectionHint: 'é¸æãå·²åå«ãæãå¾èçãä»¥åç¨è¡é¸æã',
+            selectEntireFileForCommit: '選取整個檔案進行提交',
+            selectLines: '選取行',
+            selectForCommit: '選擇用於提交',
+            selectFilesToCommit: '選擇要提交的檔案',
+            stageFile: '暫存檔案',
+            removeFromSelection: '從選擇中移除',
+            removeFromCommitSelection: '從提交選擇中移除',
+            unstageFile: '取消暫存',
+            selectionHint: '選擇「已包含」或「待處理」以啟用行選擇。',
             selectedLines: {
-                selectLinesForCommit: 'é¸æè¡ç¨æ¼æäº¤',
-                stageSelectedLines: 'æ«å­æé¸è¡',
-                unstageSelectedLines: 'åæ¶æ«å­æé¸è¡',
+                selectLinesForCommit: '選擇行用於提交',
+                stageSelectedLines: '暫存所選行',
+                unstageSelectedLines: '取消暫存所選行',
             },
-            clearSelection: 'æ¸é¤é¸æ',
+            clearSelection: '清除選擇',
         },
 	        toolbar: {
-	            changedFiles: 'è®æ´çæªæ¡',
-	            projectFiles: "å°æ¡",
-	            allFiles: "æææªæ¡",
-	            projectFilesUnavailable: "æ­¤èç¡æ³ä½¿ç¨å°æ¡ç¯©é¸ãæ­£å¨é¡¯ç¤ºæææªæ¡ã",
-	            hiddenFiles: 'é¡¯ç¤ºé±èæªæ¡',
-	            details: 'è©³ç´°è³æ',
-	            upload: 'ä¸å³',
-	            uploadFiles: 'ä¸å³æªæ¡',
-	            uploadFolder: 'ä¸å³è³æå¤¾',
-            allRepositoryFiles: 'å²å­åº«ä¸­çæææªæ¡',
-            repositoryView: 'å²å­åº«æª¢è¦',
-            selectedForCommitView: 'å·²é¸åæäº¤',
-            turnView: 'è¼ªæ¬¡æª¢è¦',
-            sessionView: 'å·¥ä½éæ®µæª¢è¦',
-            view: 'æª¢è¦',
-            review: 'å¯©é±',
-            list: 'æ¸å®',
+	            changedFiles: '變更的檔案',
+	            projectFiles: "專案",
+	            allFiles: "所有檔案",
+	            projectFilesUnavailable: "此處無法使用專案篩選。正在顯示所有檔案。",
+	            hiddenFiles: '顯示隱藏檔案',
+	            details: '詳細資料',
+	            upload: '上傳',
+	            uploadFiles: '上傳檔案',
+	            uploadFolder: '上傳資料夾',
+            allRepositoryFiles: '儲存庫中的所有檔案',
+            repositoryView: '儲存庫檢視',
+            selectedForCommitView: '已選取提交',
+            turnView: '輪次檢視',
+            sessionView: '工作階段檢視',
+            view: '檢視',
+            review: '審閱',
+            list: '清單',
             scm: 'Git',
         },
         transfers: {
-            preparingUpload: ({ count }: { count: number }) => `æ­£å¨æºåä¸å³ï¼${count} åæªæ¡ï¼â¦`,
+            preparingUpload: ({ count }: { count: number }) => `正在準備上傳（${count} 個檔案）…`,
             uploading: ({ completed, total, uploaded, totalBytes }: { completed: number; total: number; uploaded: string; totalBytes: string }) =>
-                `æ­£å¨ä¸å³ ${completed}/${total} Â· ${uploaded} / ${totalBytes}`,
+                `正在上傳 ${completed}/${total} · ${uploaded} / ${totalBytes}`,
             downloading: ({ name, downloaded, totalBytes }: { name: string; downloaded: string; totalBytes: string }) =>
-                `æ­£å¨ä¸è¼ ${name} Â· ${downloaded} / ${totalBytes}`,
+                `正在下載 ${name} · ${downloaded} / ${totalBytes}`,
         },
         upload: {
             conflicts: {
-                title: 'ä¸å³è¡çª',
+                title: '上傳衝突',
                 body: ({ conflictCount, totalCount }: { conflictCount: number; totalCount: number }) =>
-                    `${conflictCount}/${totalCount} åæªæ¡å·²å­å¨ãè¦å¦ä½èçï¼`,
+                    `${conflictCount}/${totalCount} 個檔案已存在。要如何處理？`,
                 keepBoth: {
-                    title: 'ä¿çå©è',
-                    subtitle: 'å¨è¡çªåç¨±å¾å ä¸ã (1)ããã (2)ãâ¦',
+                    title: '保留兩者',
+                    subtitle: '在衝突名稱後加上「 (1)」、「 (2)」…',
                 },
                 replace: {
-                    title: 'åä»£',
-                    subtitle: 'è¦å¯«æ¢ææªæ¡ã',
+                    title: '取代',
+                    subtitle: '覆寫既有檔案。',
                 },
                 skip: {
-                    title: 'è·³é',
-                    subtitle: 'åªä¸å³ä¸å­å¨çæªæ¡ã',
+                    title: '跳過',
+                    subtitle: '只上傳不存在的檔案。',
                 },
             },
         },
-        fileEmpty: 'æªæ¡çºç©º',
-        noChanges: 'æ²æè¦é¡¯ç¤ºçæ´æ¹',
+        fileEmpty: '檔案為空',
+        noChanges: '沒有要顯示的更改',
         sourceControlOperations: {
-            title: 'çæ¬æ§å¶',
-            actorThisSession: 'æ­¤å·¥ä½éæ®µ',
-            actorSession: ({ sessionIdPrefix }: { sessionIdPrefix: string }) => `å·¥ä½éæ®µ ${sessionIdPrefix}`,
-            running: ({ operation, actor }: { operation: string; actor: string }) => `å·è¡ä¸­ï¼${operation} Â· ${actor}`,
-            lockedBy: ({ actor }: { actor: string }) => `çæ¬æ§å¶æä½å·²ç± ${actor} éå®ã`,
-            globalLock: 'æä½æ«æè¢«éå®ï¼å çºå¦ä¸åå·¥ä½éæ®µæ­£å¨å·è¡çæ¬æ§å¶å½ä»¤ã',
+            title: '版本控制',
+            actorThisSession: '此工作階段',
+            actorSession: ({ sessionIdPrefix }: { sessionIdPrefix: string }) => `工作階段 ${sessionIdPrefix}`,
+            running: ({ operation, actor }: { operation: string; actor: string }) => `執行中：${operation} · ${actor}`,
+            lockedBy: ({ actor }: { actor: string }) => `版本控制操作已由 ${actor} 鎖定。`,
+            globalLock: '操作暫時被鎖定，因為另一個工作階段正在執行版本控制命令。',
             selection: ({ count }: { count: number }) =>
                 count === 1
-                    ? 'å·²é¸å 1 åæªæ¡ä»¥ä¾ä¸ä¸æ¬¡æäº¤ã'
-                    : `å·²é¸å ${count} åæªæ¡ä»¥ä¾ä¸ä¸æ¬¡æäº¤ã`,
-            clear: 'æ¸é¤',
-            conflictsDetected: 'åµæ¸¬å°è¡çªãå¨è¡çªè§£æ±ºä¹åï¼æäº¤ãæåèæ¨éå°è¢«é»æ­¢ã',
+                    ? '已選取 1 個檔案以供下一次提交。'
+                    : `已選取 ${count} 個檔案以供下一次提交。`,
+            clear: '清除',
+            conflictsDetected: '偵測到衝突。在衝突解決之前，提交、拉取與推送將被阻止。',
             actions: {
-                fetch: 'åå¾',
-                pull: 'æå',
-                push: 'æ¨é',
+                fetch: '取得',
+                pull: '拉取',
+                push: '推送',
             },
             blockedHints: {
-                lock: 'éå®',
-                commitBlocked: 'æäº¤è¢«é»æ­¢',
-                pullBlocked: 'æåè¢«é»æ­¢',
-                pushBlocked: 'æ¨éè¢«é»æ­¢',
+                lock: '鎖定',
+                commitBlocked: '提交被阻止',
+                pullBlocked: '拉取被阻止',
+                pushBlocked: '推送被阻止',
             },
             update: {
                 remotes: {
-                    title: 'é ç«¯',
-                    empty: 'æ­¤å²å­åº«å°æªè¨­å®é ç«¯ã',
-                    addTitle: 'æ°å¢é ç«¯',
-                    editTitle: ({ name }: { name: string }) => `ç·¨è¼¯ ${name}`,
-                    add: 'æ°å¢é ç«¯',
-                    remove: 'ç§»é¤',
-                    nameLabel: 'é ç«¯åç¨±',
-                    fetchUrlLabel: 'æå URL',
-                    pushUrlLabel: 'æ¨é URL',
+                    title: '遠端',
+                    empty: '此儲存庫尚未設定遠端。',
+                    addTitle: '新增遠端',
+                    editTitle: ({ name }: { name: string }) => `編輯 ${name}`,
+                    add: '新增遠端',
+                    remove: '移除',
+                    nameLabel: '遠端名稱',
+                    fetchUrlLabel: '拉取 URL',
+                    pushUrlLabel: '推送 URL',
                     namePlaceholder: 'origin',
-                    fetchUrlPlaceholder: 'æå URL',
-                    pushUrlPlaceholder: 'Push URLï¼é¸å¡«ï¼',
-                    noFetchUrl: 'ç¡ Fetch URL',
-                    removeConfirmTitle: 'ç§»é¤é ç«¯ï¼',
+                    fetchUrlPlaceholder: '拉取 URL',
+                    pushUrlPlaceholder: 'Push URL（選填）',
+                    noFetchUrl: '無 Fetch URL',
+                    removeConfirmTitle: '移除遠端？',
                     removeConfirmBody: ({ name }: { name: string }) =>
-                        `å¾æ­¤å²å­åº«ç§»é¤ ${name}ï¼`,
+                        `從此儲存庫移除 ${name}？`,
                     errors: {
-                        nameRequired: 'è«è¼¸å¥é ç«¯åç¨±ã',
-                        fetchUrlRequired: 'è«è¼¸å¥ Fetch URLã',
-                        addFailed: 'æ°å¢é ç«¯å¤±æã',
-                        saveFailed: 'æ´æ°é ç«¯å¤±æã',
-                        removeFailed: 'ç§»é¤é ç«¯å¤±æã',
+                        nameRequired: '請輸入遠端名稱。',
+                        fetchUrlRequired: '請輸入 Fetch URL。',
+                        addFailed: '新增遠端失敗。',
+                        saveFailed: '更新遠端失敗。',
+                        removeFailed: '移除遠端失敗。',
                     },
                 },
                 publishRepository: {
-                    title: 'ç¼ä½å° GitHub',
-                    body: 'å»ºç« GitHub å²å­åº«ä¸¦å°å¶æ°å¢çº originã',
-                    ownerLabel: 'ææè',
-                    repositoryNameLabel: 'å²å­åº«åç¨±',
-                    repositoryNamePlaceholder: 'å²å­åº«åç¨±',
-                    visibilityLabel: 'å¯è¦åº¦',
-                    private: 'ç§æ',
-                    public: 'å¬é',
-                    internal: 'å§é¨',
-                    remoteKindLabel: 'é ç«¯ URL',
-                    httpsRemote: 'HTTPS é ç«¯',
-                    sshRemote: 'SSH é ç«¯',
-                    originConflictLabel: 'ç¾æ origin',
-                    keepOrigin: 'ä¸åä»£',
-                    setOriginUrl: 'è¨­å® origin URL',
-                    pushCurrentBranch: 'æ¨éç®ååæ¯',
-                    publish: 'ç¼ä½å²å­åº«',
-                    publishing: 'æ­£å¨ç¼ä½â¦',
-                    noTargets: 'é£æ¥ GitHub æä½¿ç¨ gh CLI ç»å¥ä»¥ç¼ä½æ­¤å²å­åº«ã',
+                    title: '發佈到 GitHub',
+                    body: '建立 GitHub 儲存庫並將其新增為 origin。',
+                    ownerLabel: '擁有者',
+                    repositoryNameLabel: '儲存庫名稱',
+                    repositoryNamePlaceholder: '儲存庫名稱',
+                    visibilityLabel: '可見度',
+                    private: '私有',
+                    public: '公開',
+                    internal: '內部',
+                    remoteKindLabel: '遠端 URL',
+                    httpsRemote: 'HTTPS 遠端',
+                    sshRemote: 'SSH 遠端',
+                    originConflictLabel: '現有 origin',
+                    keepOrigin: '不取代',
+                    setOriginUrl: '設定 origin URL',
+                    pushCurrentBranch: '推送目前分支',
+                    publish: '發佈儲存庫',
+                    publishing: '正在發佈…',
+                    noTargets: '連接 GitHub 或使用 gh CLI 登入以發佈此儲存庫。',
                     errors: {
-                        targetRequired: 'è«é¸æ GitHub å¸³æ¶æçµç¹ã',
-                        nameRequired: 'è«è¼¸å¥å²å­åº«åç¨±ã',
-                        loadTargetsFailed: 'è¼å¥ GitHub ç¼ä½ç®æ¨å¤±æã',
-                        publishFailed: 'ç¼ä½å²å­åº«å¤±æã',
+                        targetRequired: '請選擇 GitHub 帳戶或組織。',
+                        nameRequired: '請輸入儲存庫名稱。',
+                        loadTargetsFailed: '載入 GitHub 發佈目標失敗。',
+                        publishFailed: '發佈儲存庫失敗。',
                     },
                 },
                 branchIntegration: {
-                    title: 'åä½µåè®åº',
-                    sourceLabel: 'ä¾æºåæ¯',
-                    sourcePlaceholder: 'åæ¯æé ç«¯åç§',
-                    merge: 'åä½µ',
-                    rebase: 'è®åº',
-                    continue: 'ç¹¼çº',
-                    abort: 'ä¸­æ­¢',
+                    title: '合併和變基',
+                    sourceLabel: '來源分支',
+                    sourcePlaceholder: '分支或遠端參照',
+                    merge: '合併',
+                    rebase: '變基',
+                    continue: '繼續',
+                    abort: '中止',
                     operationInProgress: ({ operation, source }: { operation: string; source: string }) =>
-                        `æ­£å¨å¾ ${source} å·è¡ ${operation}`,
+                        `正在從 ${source} 執行 ${operation}`,
                     errors: {
-                        sourceRequired: 'è«è¼¸å¥ä¾æºåæ¯æåç§ã',
-                        mergeFailed: 'åä½µåæ¯å¤±æã',
-                        rebaseFailed: 'è®åºåæ¯å¤±æã',
-                        continueFailed: 'ç¹¼çºæä½å¤±æã',
-                        abortFailed: 'ä¸­æ­¢æä½å¤±æã',
+                        sourceRequired: '請輸入來源分支或參照。',
+                        mergeFailed: '合併分支失敗。',
+                        rebaseFailed: '變基分支失敗。',
+                        continueFailed: '繼續操作失敗。',
+                        abortFailed: '中止操作失敗。',
                     },
                 },
                 pullRequests: {
-                    title: 'æåè«æ±',
-                    readyTitle: 'å¯ä»¥éåæåè«æ±',
-                    view: 'æ¥ç PR',
-                    openOrReuse: 'éåæéç¨ PR',
-                    pushAndOpen: 'æ¨éä¸¦éå PR',
-                    createFeatureBranch: 'å»ºç«åè½åæ¯',
-                    createFeatureBranchAndOpen: 'å»ºç«åæ¯ä¸¦éå PR',
-                    featureBranchPromptTitle: 'åè½åæ¯åç¨±',
-                    featureBranchPromptBody: 'Happier æåç°½åºæ­¤åæ¯åç¹¼çºã',
-                    defaultBranchRequiresFeature: 'å¾é è¨­åæ¯éåæåè«æ±åï¼è«åå»ºç«åè½åæ¯ã',
-                    defaultBranchDenied: 'ä¸è½ç´æ¥å¾é è¨­åæ¯éåæåè«æ±ã',
+                    title: '拉取請求',
+                    readyTitle: '可以開啟拉取請求',
+                    view: '查看 PR',
+                    openOrReuse: '開啟或重用 PR',
+                    pushAndOpen: '推送並開啟 PR',
+                    createFeatureBranch: '建立功能分支',
+                    createFeatureBranchAndOpen: '建立分支並開啟 PR',
+                    featureBranchPromptTitle: '功能分支名稱',
+                    featureBranchPromptBody: 'Happier 會先簽出此分支再繼續。',
+                    defaultBranchRequiresFeature: '從預設分支開啟拉取請求前，請先建立功能分支。',
+                    defaultBranchDenied: '不能直接從預設分支開啟拉取請求。',
                     states: {
-                        ready: 'å°±ç·',
-                        open: 'å·²éå',
-                        closed: 'å·²éé',
-                        merged: 'å·²åä½µ',
+                        ready: '就緒',
+                        open: '已開啟',
+                        closed: '已關閉',
+                        merged: '已合併',
                     },
                     status: {
-                        creating: 'æ­£å¨éåæåè«æ±â¦',
-                        creatingFeatureBranch: 'æ­£å¨å»ºç«åè½åæ¯â¦',
-                        creatingFeatureBranchPullRequest: 'æ­£å¨å»ºç«åè½åæ¯ä¸¦éåæåè«æ±â¦',
-                        pushingAndCreating: 'æ­£å¨æ¨éåæ¯ä¸¦éåæåè«æ±â¦',
+                        creating: '正在開啟拉取請求…',
+                        creatingFeatureBranch: '正在建立功能分支…',
+                        creatingFeatureBranchPullRequest: '正在建立功能分支並開啟拉取請求…',
+                        pushingAndCreating: '正在推送分支並開啟拉取請求…',
                     },
                     unavailable: {
-                        notRepositoryTitle: 'æªåµæ¸¬å°å²å­åº«',
-                        notRepositoryBody: 'ç¶æ­¤å·¥ä½éæ®µé£æ¥å°åå§ç¢¼æ§å¶å²å­åº«æï¼æé¡¯ç¤ºæåè«æ±æä½ã',
-                        unknownProviderTitle: 'æªåµæ¸¬å°è¨ç®¡æä¾è',
-                        unknownProviderBody: 'æ°å¢ GitHubãGitLab æ Bitbucket é ç«¯ä»¥åç¨æåè«æ±æä½ã',
-                        noBranchTitle: 'æªé¸æåæ¯',
-                        noBranchBody: 'éåæåè«æ±åè«åç°½åºä¸ååæ¯ã',
-                        detachedHeadTitle: 'åé¢ç HEAD',
-                        detachedHeadBody: 'éåæåè«æ±åè«åç°½åºä¸ååæ¯ã',
+                        notRepositoryTitle: '未偵測到儲存庫',
+                        notRepositoryBody: '當此工作階段連接到原始碼控制儲存庫時，會顯示拉取請求操作。',
+                        unknownProviderTitle: '未偵測到託管提供者',
+                        unknownProviderBody: '新增 GitHub、GitLab 或 Bitbucket 遠端以啟用拉取請求操作。',
+                        noBranchTitle: '未選擇分支',
+                        noBranchBody: '開啟拉取請求前請先簽出一個分支。',
+                        detachedHeadTitle: '分離的 HEAD',
+                        detachedHeadBody: '開啟拉取請求前請先簽出一個分支。',
                     },
                     errors: {
-                        featureBranchRequired: 'éåæåè«æ±åè«åå»ºç«åè½åæ¯ã',
-                        openFailed: 'éåæåè«æ±å¤±æã',
-                        branchNameRequired: 'è«è¼¸å¥åè½åæ¯åç¨±ã',
-                        createBranchFailed: 'å»ºç«åè½åæ¯å¤±æã',
-                        stackedFailed: 'ç¡æ³å®ææåè«æ±æµç¨ã',
+                        featureBranchRequired: '開啟拉取請求前請先建立功能分支。',
+                        openFailed: '開啟拉取請求失敗。',
+                        branchNameRequired: '請輸入功能分支名稱。',
+                        createBranchFailed: '建立功能分支失敗。',
+                        stackedFailed: '無法完成拉取請求流程。',
                     },
                 },
             },
@@ -6892,794 +6892,794 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
     executionRuns: {
         newRun: {
-            headerTitle: 'éå§å·è¡',
+            headerTitle: '開始執行',
             sections: {
-                intent: 'æå',
-                permissions: 'æ¬é',
-                backends: 'å¾ç«¯',
-                instructions: 'æä»¤',
+                intent: '意圖',
+                permissions: '權限',
+                backends: '後端',
+                instructions: '指令',
             },
             intents: {
-                review: 'å¯©é±',
-                plan: 'è¨ç«',
-                delegate: 'å§æ´¾',
+                review: '審閱',
+                plan: '計畫',
+                delegate: '委派',
             },
             permissionModes: {
-                readOnly: 'å¯è®',
-                default: 'é è¨­',
+                readOnly: '唯讀',
+                default: '預設',
             },
-            instructionsPlaceholder: 'å­ä»£çæè©²åä»éº¼ï¼',
+            instructionsPlaceholder: '子代理應該做什麼？',
             actions: {
-                start: 'éå§',
+                start: '開始',
             },
-            guidancePreview: 'æå¼é è¦½',
+            guidancePreview: '指引預覽',
             a11y: {
-                startRun: 'éå§å·è¡',
-                cancel: 'åæ¶',
-                selectIntent: ({ intent }: { intent: string }) => `é¸ææå ${intent}`,
-                selectPermissionMode: ({ mode }: { mode: string }) => `é¸ææ¬é ${mode}`,
-                toggleBackend: ({ backendId }: { backendId: string }) => `åæå¾ç«¯ ${backendId}`,
+                startRun: '開始執行',
+                cancel: '取消',
+                selectIntent: ({ intent }: { intent: string }) => `選擇意圖 ${intent}`,
+                selectPermissionMode: ({ mode }: { mode: string }) => `選擇權限 ${mode}`,
+                toggleBackend: ({ backendId }: { backendId: string }) => `切換後端 ${backendId}`,
             },
         },
         details: {
             titles: {
-                executionRun: 'å·è¡',
-                executionRunWithIntent: ({ intent }: { intent: string }) => `${intent} Â· å·è¡`,
+                executionRun: '執行',
+                executionRunWithIntent: ({ intent }: { intent: string }) => `${intent} · 執行`,
             },
             labels: {
-                status: 'çæ',
+                status: '狀態',
                 statusValue: ({ value }: { value: string }) => `Status: ${value}`,
                 runId: ({ value }: { value: string }) => `Run ID: ${value}`,
                 backend: ({ value }: { value: string }) => `Backend: ${value}`,
                 permissions: ({ value }: { value: string }) => `Permissions: ${value}`,
                 mode: ({ value }: { value: string }) => `Mode: ${value}`,
-                intent: 'æå',
-                backendId: 'å¾ç«¯ ID',
-                permissionMode: 'æ¬éæ¨¡å¼',
-                retentionPolicy: 'ä¿çç­ç¥',
-                runClass: 'å·è¡é¡å¥',
-                ioMode: 'I/O æ¨¡å¼',
+                intent: '意圖',
+                backendId: '後端 ID',
+                permissionMode: '權限模式',
+                retentionPolicy: '保留策略',
+                runClass: '執行類別',
+                ioMode: 'I/O 模式',
             },
             launchOrigin: {
-                crossSession: ({ sessionId }: { sessionId: string }) => `ç±å·¥ä½éæ®µ ${sessionId} åå`,
-                externalCli: 'ç± CLI å¾å¤é¨åå',
-                externalMcp: 'éé MCP å¾å¤é¨åå',
-                externalAction: 'éé Happier åä½å¾å¤é¨åå',
-                externalUnknown: 'å¾å¤é¨ååï¼ä¾æºä¸æï¼',
-                legacyUnknown: 'ååä¾æºä¸æ',
+                crossSession: ({ sessionId }: { sessionId: string }) => `由工作階段 ${sessionId} 啟動`,
+                externalCli: '由 CLI 從外部啟動',
+                externalMcp: '透過 MCP 從外部啟動',
+                externalAction: '透過 Happier 動作從外部啟動',
+                externalUnknown: '從外部啟動（來源不明）',
+                legacyUnknown: '啟動來源不明',
             },
             timestamps: {
-                started: 'éå§',
-                finished: 'å®æ',
+                started: '開始',
+                finished: '完成',
             },
 	        },
 	    },
 	          settingsActions: {
-        aboutSubtitle: 'é¸ææ¯åæä½å¨ appãèªé³èæ´åä¸­çåç¾ä½ç½®ãä¸å¯ç¨çå¡çä»æé¡¯ç¤ºï¼è®ä½ äºè§£æåªäºå§å®¹å åè½ãé±ç§æå·è¡éæ®µæ¯æ´èè¢«é»æã',
-        aboutFooter: 'éäºè¨­å®æå¨åå¥ç¨å°ä½ çå¸³æ¶é è¨­ãä¸å¯ç¨çå¡çæèªªæç®æ¨ç®åçºä½è¢«é»æã',
-        searchPlaceholder: 'æå°æä½',
-        detailSearchPlaceholder: 'æå°ä»é¢',
-        noResults: 'æ²ææä½ç¬¦åç®åçæå°ã',
-        noTargetsMatch: 'æ²æä»é¢èç®åæå°ç¸ç¬¦ã',
-        noDescription: 'å°ç¡æè¿°ã',
-        requireApproval: 'éè¦æ ¸å',
-        invalidActionTitle: 'æ¾ä¸å°åä½',
-        invalidActionSubtitle: 'æ­¤åä½å¨æ­¤çæ¬ä¸­ä¸åå¯ç¨ã',
-        configureActionAccessibilityLabel: 'è¨­å®æä½',
-        approvalHelpTitle: 'æ ¸åæ¨¡å¼',
-        approvalHelpBody: "ãåè©¢åãè¦æ±å¨æ­¤æä½å¾è©²ä»é¢å·è¡ååå¾æ ¸åãæç¨ç¨å¼å§çæ§å¶é å¯è½é¡¯ç¤ºç¢ºèªå°è©±æ¡ãå°æ¼ AI å·¥ä½éæ®µï¼æ ¸åè«æ±ææå¥ç¾ææ ¸åä»é¢ï¼èä¸æå¨å¼·å¶åæè¦çªä¸­ç­å¾ããåè¨±ãåè®æ­¤æä½ä¸éæ ¸åè«æ±å³å¯å·è¡ã",
+        aboutSubtitle: '選擇每個操作在 app、語音與整合中的呈現位置。不可用的卡片仍會顯示，讓你了解有哪些內容因功能、隱私或執行階段支援而被阻擋。',
+        aboutFooter: '這些設定會全域套用到你的帳戶預設。不可用的卡片會說明目標目前為何被阻擋。',
+        searchPlaceholder: '搜尋操作',
+        detailSearchPlaceholder: '搜尋介面',
+        noResults: '沒有操作符合目前的搜尋。',
+        noTargetsMatch: '沒有介面與目前搜尋相符。',
+        noDescription: '尚無描述。',
+        requireApproval: '需要核准',
+        invalidActionTitle: '找不到動作',
+        invalidActionSubtitle: '此動作在此版本中不再可用。',
+        configureActionAccessibilityLabel: '設定操作',
+        approvalHelpTitle: '核准模式',
+        approvalHelpBody: "「先詢問」要求在此操作從該介面執行前取得核准。應用程式內的控制項可能顯示確認對話框。對於 AI 工作階段，核准請求會排入現有核准介面，而不會在強制回應視窗中等待。「允許」則讓此操作不需核准請求即可執行。",
         toolExposure: {
-            title: 'å·¥å·å¬é',
-            footer: 'æ§å¶ç¬¦åæ¢ä»¶çåä½æ¯é¡¯ç¤ºçºç´æ¥å·¥å·ï¼éæ¯åªå¯ééåä½æ¢ç´¢ä½¿ç¨ã',
-            subtitle: 'æ§å¶æ­¤ä»é¢çç´æ¥å·¥å·è¨»åã',
-            disabledSubtitle: 'è«åéåæ­¤ä»é¢ï¼åè®æ´å·¥å·å¬éæ¹å¼ã',
+            title: '工具公開',
+            footer: '控制符合條件的動作是顯示為直接工具，還是只可透過動作探索使用。',
+            subtitle: '控制此介面的直接工具註冊。',
+            disabledSubtitle: '請先開啟此介面，再變更工具公開方式。',
             options: {
                 default: {
-                    subtitle: 'éµå¾ªæ­¤ä»é¢çç¢åé è¨­å¼ã',
+                    subtitle: '遵循此介面的產品預設值。',
                 },
                 defaultDiscoverableOnly: {
-                    title: 'ä½¿ç¨é è¨­å¼ï¼åå¯æ¢ç´¢ï¼',
+                    title: '使用預設值（僅可探索）',
                 },
                 defaultDirect: {
-                    title: 'ä½¿ç¨é è¨­å¼ï¼ç´æ¥å·¥å·ï¼',
+                    title: '使用預設值（直接工具）',
                 },
                 discoverableOnly: {
-                    title: 'åå¯æ¢ç´¢',
-                    subtitle: 'å¯ééåä½æ¢ç´¢ä½¿ç¨ï¼èä¸ææ°å¢ç´æ¥å·¥å·ã',
+                    title: '僅可探索',
+                    subtitle: '可透過動作探索使用，而不會新增直接工具。',
                 },
                 direct: {
-                    title: 'ç´æ¥å·¥å·',
-                    subtitle: 'å°æ­¤åä½è¨»åçºå¯ç´æ¥å¼å«çå·¥å·ã',
+                    title: '直接工具',
+                    subtitle: '將此動作註冊為可直接呼叫的工具。',
                 },
             },
         },
         spawnPolicy: {
-            title: 'AI å·¥ä½éæ®µå»ºç«ç­ç¥',
-            footer: 'éäºæ§å¶é åªæå¨ Happier å·¥ä½éæ®µå§çå©çå»ºç«å¦ä¸åå·¥ä½éæ®µæå¥ç¨ãå¾ç¶å·¥ä½éæ®µç¹¼æ¿çè¨­å®ä»æè¢«åè¨±ï¼è¢«æçµçé ç®æç¨æ¸æ¥é¯èª¤æçµæç¢ºè¦å¯«ã',
+            title: 'AI 工作階段建立策略',
+            footer: '這些控制項只會在 Happier 工作階段內的助理建立另一個工作階段時套用。從父工作階段繼承的設定仍會被允許；被拒絕的項目會用清楚錯誤拒絕明確覆寫。',
             toggles: {
-                allowCustomDirectory: { title: 'èªè¨ç®é', subtitle: 'åè¨±å©çé¸æä¸åçå·¥ä½ç®éã' },
-                allowCrossMachine: { title: 'è·¨æ©å¨ç®æ¨', subtitle: 'åè¨±å¨å¦ä¸å°å¯ç¨æ©å¨ä¸å»ºç«å·¥ä½éæ®µã' },
-                allowBackendTargetOverride: { title: 'å¾ç«¯ç®æ¨', subtitle: 'åè¨±é¸æä¸åçä»£çæå¾ç«¯ç®æ¨ã' },
-                allowModelOverride: { title: 'æ¨¡å', subtitle: 'åè¨±é¸ææ¨¡åï¼èä¸æ¯ç¹¼æ¿ç¶å·¥ä½éæ®µæ¨¡åã' },
-                allowPermissionModeOverride: { title: 'æ¬éæ¨¡å¼', subtitle: 'åè¨±ç¸åæè¼ä½æ¬éçè¦å¯«ãæ¬éæåä»æè¢«æçµã' },
-                allowAgentModeOverride: { title: 'ä»£çæ¨¡å¼', subtitle: 'åè¨±é¸æä»£çæå·¥ä½éæ®µæ¨¡å¼ã' },
-                allowConfigOptionOverrides: { title: 'è¨­å®é¸é ', subtitle: 'åè¨±æèå¼·åº¦å workflow ç­æä¾èé¸é ã' },
-                allowProfileOverride: { title: 'è¨­å®æª', subtitle: 'åè¨±ä¾ id é¸æè¨­å®æªï¼ä¸ä¸æ´é²ç§å¯ã' },
-                allowEnvironmentVariables: { title: 'ç°å¢è®æ¸', subtitle: 'åè¨±å¨æ°å·¥ä½éæ®µä¸­æç¢ºè¨­å®ç°å¢è®æ¸ã' },
-                allowConnectedServicesOverride: { title: 'å·²é£æ¥æå', subtitle: 'åè¨±ä¾åç§é¸æå·²é£æ¥æåç¶å®ã' },
-                allowMcpSelectionOverride: { title: 'MCP é¸æ', subtitle: 'åè¨±è¦å¯«ç¹¼æ¿ç MCP ä¼ºæå¨é¸æã' },
-                allowTranscriptStorageOverride: { title: 'è½éå²å­', subtitle: 'åè¨±é¸æç¸å®¹çè½éå²å­æ¨¡å¼ã' },
+                allowCustomDirectory: { title: '自訂目錄', subtitle: '允許助理選擇不同的工作目錄。' },
+                allowCrossMachine: { title: '跨機器目標', subtitle: '允許在另一台可用機器上建立工作階段。' },
+                allowBackendTargetOverride: { title: '後端目標', subtitle: '允許選擇不同的代理或後端目標。' },
+                allowModelOverride: { title: '模型', subtitle: '允許選擇模型，而不是繼承父工作階段模型。' },
+                allowPermissionModeOverride: { title: '權限模式', subtitle: '允許相同或較低權限的覆寫。權限提升仍會被拒絕。' },
+                allowAgentModeOverride: { title: '代理模式', subtitle: '允許選擇代理或工作階段模式。' },
+                allowConfigOptionOverrides: { title: '設定選項', subtitle: '允許思考強度和 workflow 等提供者選項。' },
+                allowProfileOverride: { title: '設定檔', subtitle: '允許依 id 選擇設定檔，且不暴露秘密。' },
+                allowEnvironmentVariables: { title: '環境變數', subtitle: '允許在新工作階段中明確設定環境變數。' },
+                allowConnectedServicesOverride: { title: '已連接服務', subtitle: '允許依參照選擇已連接服務綁定。' },
+                allowMcpSelectionOverride: { title: 'MCP 選擇', subtitle: '允許覆寫繼承的 MCP 伺服器選擇。' },
+                allowTranscriptStorageOverride: { title: '轉錄儲存', subtitle: '允許選擇相容的轉錄儲存模式。' },
             },
             permissionCeiling: {
-                title: 'æ¬éä¸é',
-                subtitle: 'å¼å«ç«¯æ¬éä»¥ä¸çé¸ç¨é¡å¤ä¸éã',
+                title: '權限上限',
+                subtitle: '呼叫端權限以下的選用額外上限。',
                 options: {
-                    inherit: { title: 'ç¡é¡å¤ä¸é', subtitle: 'åªä½¿ç¨å¼å«ç«¯æ¬éä½çºä¸éã' },
-                    default: { title: 'é è¨­', subtitle: 'è¦æ±ä¸è¬æ ¸åè¡çºæè¼ä½æ¬éã' },
-                    acceptEdits: { title: 'æ¥åç·¨è¼¯', subtitle: 'åè¨±èªåç·¨è¼¯ï¼ä½ä¸åè¨±å®æ´ç¹éã' },
-                    bypassPermissions: { title: 'ç¹éæ¬é', subtitle: 'åªæå¼å«ç«¯ä¹å·åæï¼æåè¨±æé«å°å®æ´ç¹éã' },
-                    plan: { title: 'è¨ç«', subtitle: 'å°å»ºç«çå·¥ä½éæ®µéå¶çºè¨ç«æå¯è®è¡çºã' },
-                    'read-only': { title: 'å¯è®', subtitle: 'å°å»ºç«çå·¥ä½éæ®µéå¶çºå¯è®è¡çºã' },
-                    'safe-yolo': { title: 'å®å¨ yolo', subtitle: 'åè¨±å°å·¥ä½åé²è¡å®å¨çèªåå¯«å¥ã' },
-                    yolo: { title: 'Yolo æ¨¡å¼', subtitle: 'åªæå¼å«ç«¯ä¹å·åæï¼æåè¨±æé«å° yoloã' },
+                    inherit: { title: '無額外上限', subtitle: '只使用呼叫端權限作為上限。' },
+                    default: { title: '預設', subtitle: '要求一般核准行為或較低權限。' },
+                    acceptEdits: { title: '接受編輯', subtitle: '允許自動編輯，但不允許完整繞過。' },
+                    bypassPermissions: { title: '繞過權限', subtitle: '只有呼叫端也具備時，才允許最高到完整繞過。' },
+                    plan: { title: '計畫', subtitle: '將建立的工作階段限制為計畫或唯讀行為。' },
+                    'read-only': { title: '唯讀', subtitle: '將建立的工作階段限制為唯讀行為。' },
+                    'safe-yolo': { title: '安全 yolo', subtitle: '允許對工作區進行安全的自動寫入。' },
+                    yolo: { title: 'Yolo 模式', subtitle: '只有呼叫端也具備時，才允許最高到 yolo。' },
                 },
             },
         },
         status: {
-            allowed: ({ count }: { count: number }) => `${count} ååè¨±`,
-            askFirst: ({ count }: { count: number }) => `${count} ååè©¢å`,
-            off: ({ count }: { count: number }) => `${count} åéé`,
-            unavailable: ({ count }: { count: number }) => `${count} åä¸å¯ç¨`,
+            allowed: ({ count }: { count: number }) => `${count} 個允許`,
+            askFirst: ({ count }: { count: number }) => `${count} 個先詢問`,
+            off: ({ count }: { count: number }) => `${count} 個關閉`,
+            unavailable: ({ count }: { count: number }) => `${count} 個不可用`,
         },
         modes: {
-            off: 'éé',
-            askFirst: 'åè©¢å',
-            allowed: 'åè¨±',
+            off: '關閉',
+            askFirst: '先詢問',
+            allowed: '允許',
         },
         sections: {
-            app: 'å¨ app ä¸­',
-            voice: 'èªé³',
-            integrations: 'æ´å',
+            app: '在 app 中',
+            voice: '語音',
+            integrations: '整合',
         },
         badges: {
-            unavailable: 'ä¸å¯ç¨',
+            unavailable: '不可用',
         },
         reasons: {
-            voiceFeature: 'åç¨èªé³å©çè¨­å®å¾æè½ä½¿ç¨æ­¤ç®æ¨ã',
-            voiceInventoryPrivacy: 'å¨èªé³å©çé±ç§è¨­å®ä¸­éåãåäº«è£ç½®æ¸å®ãå¾æè½ä½¿ç¨æ­¤ç®æ¨ã',
-            mcpFeature: 'åç¨ MCP ä¼ºæå¨å¾ï¼æè½éé MCP é¡¯ç¤ºæ­¤æä½ã',
-            executionRunsFeature: 'åç¨ execution runs å¾æè½ä½¿ç¨æ­¤æä½æç®æ¨ã',
-            memorySearchFeature: 'åç¨æ¬æ©è¨æ¶æå°å¾æè½ä½¿ç¨æ­¤æä½ã',
-            sessionHandoffFeature: 'åç¨å·¥ä½éæ®µäº¤æ¥æ¯æ´å¾æè½ä½¿ç¨æ­¤æä½ã',
-            notAvailableInThisApp: 'æ­¤ç®æ¨ç®åå°æªå¨æ­¤ç¨æ¶ç«¯ä¸­é¡¯ç¤ºã',
+            voiceFeature: '啟用語音助理設定後才能使用此目標。',
+            voiceInventoryPrivacy: '在語音助理隱私設定中開啟「分享裝置清單」後才能使用此目標。',
+            mcpFeature: '啟用 MCP 伺服器後，才能透過 MCP 顯示此操作。',
+            executionRunsFeature: '啟用 execution runs 後才能使用此操作或目標。',
+            memorySearchFeature: '啟用本機記憶搜尋後才能使用此操作。',
+            sessionHandoffFeature: '啟用工作階段交接支援後才能使用此操作。',
+            notAvailableInThisApp: '此目標目前尚未在此用戶端中顯示。',
         },
         targets: {
             session_header: {
-                title: 'å·¥ä½éæ®µé é¦',
-                subtitle: 'é¡¯ç¤ºå¨å·¥ä½éæ®µé é¦å·¥å·åä¸­ã',
+                title: '工作階段頁首',
+                subtitle: '顯示在工作階段頁首工具列中。',
             },
             session_action_menu: {
-                title: 'å·¥ä½éæ®µé¸å®',
-                subtitle: 'é¡¯ç¤ºå¨å·¥ä½éæ®µæä½é¸å®ä¸­ã',
+                title: '工作階段選單',
+                subtitle: '顯示在工作階段操作選單中。',
             },
             session_info: {
-                title: 'å·¥ä½éæ®µè©³ç´°è³è¨',
-                subtitle: 'é¡¯ç¤ºå¨å·¥ä½éæ®µè³è¨ç«é¢ä¸­ã',
+                title: '工作階段詳細資訊',
+                subtitle: '顯示在工作階段資訊畫面中。',
             },
             command_palette: {
-                title: 'æä»¤é¢æ¿',
-                subtitle: 'é¡¯ç¤ºå¨å¨åæä»¤é¢æ¿ä¸­ã',
+                title: '指令面板',
+                subtitle: '顯示在全域指令面板中。',
             },
             slash_command: {
-                title: 'æç·æä»¤',
-                subtitle: 'å¯å¾æç·æä»¤æ¨£å¼çæä½æé¸å¨ä¸­ä½¿ç¨ã',
+                title: '斜線指令',
+                subtitle: '可從斜線指令樣式的操作挑選器中使用。',
             },
             agent_input_chips: {
-                title: 'ç·¨è¼¯å¨æ¶ç',
-                subtitle: 'ä»¥å¿«éæ¶çå½¢å¼é¡¯ç¤ºå¨ä»£çè¼¸å¥åéè¿ã',
+                title: '編輯器晶片',
+                subtitle: '以快速晶片形式顯示在代理輸入列附近。',
             },
             voice_panel: {
-                title: 'èªé³é¢æ¿',
-                subtitle: 'é¡¯ç¤ºå¨èªé³å©çé¢æ¿ä¸­ã',
+                title: '語音面板',
+                subtitle: '顯示在語音助理面板中。',
             },
             run_list: {
-                title: 'å·è¡åè¡¨',
-                subtitle: 'é¡¯ç¤ºæ¼ execution run åè¡¨ä¸­ã',
+                title: '執行列表',
+                subtitle: '顯示於 execution run 列表中。',
             },
             run_card: {
-                title: 'å·è¡å¡ç',
-                subtitle: 'é¡¯ç¤ºå¨ execution run å¡çä¸ã',
+                title: '執行卡片',
+                subtitle: '顯示在 execution run 卡片上。',
             },
             voice_tool: {
-                title: 'èªé³å·¥å·',
-                subtitle: 'å¯ä½çºå¯å¼å«å·¥å·æä¾çµ¦èªé³ä»£çä½¿ç¨ã',
+                title: '語音工具',
+                subtitle: '可作為可呼叫工具提供給語音代理使用。',
             },
             voice_action_block: {
-                title: 'èªé³æä½åå¡',
-                subtitle: 'é¡¯ç¤ºå¨èªé³æä½åå¡èç¸éæä½åä»¶ä¸­ã',
+                title: '語音操作區塊',
+                subtitle: '顯示在語音操作區塊與相關操作元件中。',
             },
             session_agent: {
-                title: 'AI å·¥ä½éæ®µ',
-                subtitle: 'æ§å¶å¨ Happier å·¥ä½éæ®µå§å·è¡çå©çå¯ç¨çå·¥å·ã',
+                title: 'AI 工作階段',
+                subtitle: '控制在 Happier 工作階段內執行的助理可用的工具。',
             },
             mcp: {
                 title: 'MCP',
-                subtitle: 'æ§å¶ä½¿ç¨ Happier MCP æä½ç®éçå¤é¨ MCP ç¨æ¶ç«¯ã',
+                subtitle: '控制使用 Happier MCP 操作目錄的外部 MCP 用戶端。',
             },
             cli: {
-                title: 'å·¥ä½éæ®µæ§å¶ CLI',
-                subtitle: 'å¯ééå·¥ä½éæ®µæ§å¶ CLI ä»é¢ä½¿ç¨ã',
+                title: '工作階段控制 CLI',
+                subtitle: '可透過工作階段控制 CLI 介面使用。',
             },
             contextual_ui: {
-                title: 'æå¢å¼ UI',
-                subtitle: 'é¡¯ç¤ºå¨æ²æå°ç¨ä½ç½®çæå¢å¼ UI ä»é¢ä¸­ã',
+                title: '情境式 UI',
+                subtitle: '顯示在沒有專用位置的情境式 UI 介面中。',
             },
         },
     },
 
 settingsSession: {
-    terminalHostTitle: 'æ°å·¥ä½éæ®µççµç«¯æ©ä¸»æ©',
-    terminalHostNone: 'ä¸ä½¿ç¨çµç«¯æ©ä¸»æ©',
-    newSessionAfterSend: { title: "å³éå¾", footer: "é¸æå¾æ°å·¥ä½éæ®µç·¨è¼¯å¨å³éæçè¡çºãé·æå³éå¯çºå®åè¨æ¯é¸æå¦ä¸ç¨®æ¹å¼ã", openTitle: "éåå·¥ä½éæ®µ", openSubtitle: "å·¥ä½éæ®µååå¾ç«å³åå¾ã", startAnotherTitle: "çä¸ä¸¦éå§å¦ä¸å", startAnotherSubtitle: "å¨èæ¯ç¹¼çºååï¼ä¸¦éåæ°çèç¨¿ã" },
+    terminalHostTitle: '新工作階段的終端機主機',
+    terminalHostNone: '不使用終端機主機',
+    newSessionAfterSend: { title: "傳送後", footer: "選擇從新工作階段編輯器傳送時的行為。長按傳送可為單則訊息選擇另一種方式。", openTitle: "開啟工作階段", openSubtitle: "工作階段啟動後立即前往。", startAnotherTitle: "留下並開始另一個", startAnotherSubtitle: "在背景繼續啟動，並開啟新的草稿。" },
     newSessionDraftEntry: {
-        title: 'æ°å·¥ä½éæ®µèç¨¿',
-        footer: 'é¸æãæ°å·¥ä½éæ®µãè¦ç¹¼çºæ­¤è£ç½®ä¸çèç¨¿ï¼éæ¯éåæ°èç¨¿ã',
-        resumeTitle: 'ç¹¼çºä¸ä¸åèç¨¿',
-        resumeSubtitle: 'ç¹¼çºå¨æ­¤è£ç½®ä¸ééãæ°å·¥ä½éæ®µãéå§çèç¨¿ã',
-        freshTitle: 'ä¸å¾éæ°éå§',
-        freshSubtitle: 'æ¯æ¬¡é¸æãæ°å·¥ä½éæ®µãæé½éåæ°èç¨¿ã',
+        title: '新工作階段草稿',
+        footer: '選擇「新工作階段」要繼續此裝置上的草稿，還是開啟新草稿。',
+        resumeTitle: '繼續上一個草稿',
+        resumeSubtitle: '繼續在此裝置上透過「新工作階段」開始的草稿。',
+        freshTitle: '一律重新開始',
+        freshSubtitle: '每次選擇「新工作階段」時都開啟新草稿。',
     },
 	          sessionList: {
-	              title: 'å·¥ä½éæ®µåè¡¨',
-	              footer: 'å·¥ä½éæ®µå´éæ¬åè¡¨çå¤è§èè¡çºã',
-	              tagsTitle: 'å·¥ä½éæ®µæ¨ç±¤',
-	              tagsEnabledSubtitle: 'å¨å·¥ä½éæ®µåè¡¨ä¸­é¡¯ç¤ºæ¨ç±¤æ§å¶é ',
-	              tagsDisabledSubtitle: 'é±èæ¨ç±¤æ§å¶é ',
-               agentActivityCountTitle: 'æ¸å®åä¸­çä»£çæ¸é',
-               agentActivityCountEnabledSubtitle: 'é¡¯ç¤ºæ¯åå·¥ä½éæ®µæå¤å°ä»£çå¨å·¥ä½',
-               agentActivityCountDisabledSubtitle: 'æ¸å®åä¸­ä¸é¡¯ç¤ºä»£çæ¸é',
-	              workingStatusAnimatedTextTitle: 'åæå·¥ä½æå­',
-	              workingStatusAnimatedTextEnabledSubtitle: 'å·¥ä½éæ®µå·è¡æè¼ªæå·¥ä½åè©',
-	              workingStatusAnimatedTextDisabledSubtitle: 'å·¥ä½éæ®µå·è¡æé¡¯ç¤ºåºå®çãæ­£å¨å·¥ä½...ãæ¨ç±¤',
-	              backgroundWorkAttentionModeTitle: "èæ¯å·¥ä½æéçæªè®åè¦",
-	              backgroundWorkAttentionModeSubtitle: "é¸æèæ¯å·¥ä½æçºé²è¡ææªè®åè¦çé¡¯ç¤ºä½ç½®ãéè¦ä½ èççè«æ±ä»ææ¨è¨çºéè¦æ³¨æã",
-	              backgroundWorkAttentionKeepWorkingTitle: "ä¿çå·¥ä½çæ",
-	              backgroundWorkAttentionKeepWorkingSubtitle: "ä¿çå·¥ä½çæï¼ä¸¦å¨ææªè®åè¦æé¡¯ç¤ºèè²ä¸­å¿åé»",
-	              backgroundWorkAttentionKeepWorkingUnreadTitle: "å¨ãæ­£å¨å·¥ä½ãä¸­é¡¯ç¤ºæªè®çæ",
-	              backgroundWorkAttentionKeepWorkingUnreadSubtitle: "å°å·¥ä½éæ®µä¿çå¨ãæ­£å¨å·¥ä½ãï¼å¨ä½ é±è®åè¦åé¡¯ç¤ºæªè®çæ",
-	              backgroundWorkAttentionShowUnreadTitle: "å°æªè®å·¥ä½éæ®µç§»è³ãéè¦æ³¨æã",
-	              backgroundWorkAttentionShowUnreadSubtitle: "èæ¯å·¥ä½æçºé²è¡æï¼å°ææªè®åè¦çå·¥ä½éæ®µç§»è³ãéè¦æ³¨æã",
-	              attentionPromotionModeTitle: 'éè¦æ³¨æçå·¥ä½éæ®µ',
-	              attentionPromotionModeSubtitle: 'é¸æç­å¾ä½ èçæå¯ä¾æª¢è¦çå·¥ä½éæ®µé¡¯ç¤ºä½ç½®',
-	              attentionPromotionModeOffTitle: 'ä¿çå¨ä¸è¬ä½ç½®',
-	              attentionPromotionModeOffSubtitle: 'ä¿ææ¸å®æ¢æçåçµèæåº',
-	              attentionPromotionModeGlobalTitle: 'å¨é é¨ç½®é åçµ',
-	              attentionPromotionModeGlobalSubtitle: 'å¨å¶ä»å·¥ä½éæ®µä¸æ¹é¡¯ç¤ºä¸åæ³¨æäºé åçµ',
-	              attentionPromotionModeWithinGroupsTitle: 'ç§»å°ç®ååçµé é¨',
-	              attentionPromotionModeWithinGroupsSubtitle: 'å°å·¥ä½éæ®µä¿çå¨å¶è³æå¤¾æå·¥ä½åå§',
-	              reminderAutoClearOnOpenTitle: "éåææ¸é¤æé",
-	              reminderAutoClearOnOpenSubtitle: "ééå¾éæåç§»é¤å·²å°æçæéãæªä¾çæéä»æè¨ç«ä¿çã",
-	              attentionStandingDefaultTitle: 'å°å·¥ä½éæ®µä¿çå¨éè¦æ³¨æ',
-	              attentionStandingDefaultEnabledSubtitle: 'æ¯åå·¥ä½éæ®µé½æä¸ç´ä¿çï¼ç´å°ä½ ç§»é¤å®',
-	              attentionStandingDefaultDisabledSubtitle: 'éåä¿çå·¥ä½éæ®µ',
-	              attentionStandingDefaultUnavailableSubtitle: 'è«åå¨ãéè¦æ³¨æçå·¥ä½éæ®µãä¸­é¸æé¡¯ç¤ºä½ç½®',
-	              workingPlacementModeTitle: 'æ­£å¨å·¥ä½çå·¥ä½éæ®µ',
-	              workingPlacementModeSubtitle: 'é¸æç®åæ­£å¨å·¥ä½çå·¥ä½éæ®µé¡¯ç¤ºä½ç½®',
-	              workingPlacementModeOffTitle: 'ä¿çå¨æ­£å¸¸ä½ç½®',
-	              workingPlacementModeOffSubtitle: 'æç®ååçµåæåºä¿çæ­£å¨å·¥ä½çå·¥ä½éæ®µ',
-	              workingPlacementModeGlobalTitle: 'åçµå°é é¨',
-	              workingPlacementModeGlobalSubtitle: 'å¨éè¦æ³¨æçå·¥ä½éæ®µä¸æ¹é¡¯ç¤ºå·¥ä½ä¸­åæ®µ',
-	              workingPlacementModeWithinGroupsTitle: 'ç§»å°ç®ååçµé é¨',
-	              workingPlacementModeWithinGroupsSubtitle: 'å°æ­£å¨å·¥ä½çå·¥ä½éæ®µä¿çå¨å¶è³æå¤¾æå·¥ä½åå§',
-	              narrowWorkingIndicatorTitle: 'çªåè¡¨å·¥ä½æç¤ºå¨',
-	              narrowWorkingIndicatorSpinnerSelectedSubtitle: 'å¨çªåä¸­é¡¯ç¤ºå°åä¸­æ§è¼å¥æç¤ºå¨',
-	              narrowWorkingIndicatorPulseSelectedSubtitle: 'å¨çªåä¸­é¡¯ç¤ºèè¡åé»',
-	              narrowWorkingIndicatorSpinnerTitle: 'è¼å¥æç¤ºå¨',
-	              narrowWorkingIndicatorSpinnerSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºç²¾ç°¡çä¸­æ§è¼å¥æç¤ºå¨ã',
-	              narrowWorkingIndicatorPulseTitle: 'èè¡åé»',
-	              narrowWorkingIndicatorPulseSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºç²¾ç°¡çåç«åé»ã',
-	              workingIndicatorTitle: 'å·¥ä½æç¤ºå¨',
-	              workingIndicatorSpinnerSelectedSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºå°åä¸­æ§è¼å¥æç¤ºå¨',
-	              workingIndicatorPulseSelectedSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºèè¡åé»',
-	              workingIndicatorSpinnerTitle: 'è¼å¥æç¤ºå¨',
-	              workingIndicatorSpinnerSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºç²¾ç°¡çä¸­æ§è¼å¥æç¤ºå¨ã',
-	              workingIndicatorPulseTitle: 'èè¡åé»',
-	              workingIndicatorPulseSubtitle: 'å·¥ä½éæ®µå·¥ä½æé¡¯ç¤ºç²¾ç°¡çåç«åé»ã',
-	              identityDisplayTitle: 'å·¥ä½éæ®µè­å¥',
-	              identityDisplaySubtitle: 'é¸ææ¸å®ä¸­å·¥ä½éæ®µåç¨±åé¡¯ç¤ºçå§å®¹ã',
-	              identityDisplayAvatarTitle: 'é ­å',
-	              identityDisplayAvatarSubtitle: 'é¡¯ç¤ºæ¯åå·¥ä½éæ®µç¢ççé ­åã',
-	              identityDisplayAgentLogoTitle: 'ä»£çæ¨èª',
-	              identityDisplayAgentLogoSubtitle: 'é¡¯ç¤ºæ¯åå·¥ä½éæ®µçä»£çæ¨èªã',
-	              identityDisplayNoneTitle: 'ç¡',
-	              identityDisplayNoneSubtitle: 'é±èå·¥ä½éæ®µåä¸­çè­å¥æ¨è¨ã',
-	              headerIdentityDisplayTitle: 'å·¥ä½éæ®µæ¨é ­è­å¥',
-	              headerIdentityDisplaySubtitle: 'é¸æå¨å·¥ä½éæ®µå§æ¨é¡åé¡¯ç¤ºçå§å®¹ã',
-	              headerIdentityDisplayAvatarTitle: 'é ­å',
-	              headerIdentityDisplayAvatarSubtitle: 'é¡¯ç¤ºå·¥ä½éæ®µç¢ççé ­åã',
-	              headerIdentityDisplayAgentLogoTitle: 'ä»£çæ¨èª',
-	              headerIdentityDisplayAgentLogoSubtitle: 'é¡¯ç¤ºå·è¡è©²å·¥ä½éæ®µçä»£çæ¨èªã',
-	              headerIdentityDisplayNoneTitle: 'ç¡',
-	              headerIdentityDisplayNoneSubtitle: 'æ¨é ­ç´æ¥å¾å·¥ä½éæ®µæ¨é¡éå§ã',
-	              activeColorTitle: 'ä½ç¨ä¸­æ¨é¡è²å½©',
-	              activeColorSubtitle: 'é¸æåªäºå·¥ä½éæ®µä½¿ç¨ä½ç¨ä¸­çæ¨é¡è²å½©ã',
-	              activeColorActivityAndAttentionTitle: 'æ´»åèéæ³¨æ',
-	              activeColorActivityAndAttentionSubtitle: 'å°æ­£å¨å·¥ä½çå·¥ä½éæ®µåéè¦æ³¨æçå·¥ä½éæ®µä½¿ç¨ä½ç¨ä¸­è²å½©ã',
-	              activeColorAttentionOnlyTitle: 'åéæ³¨æ',
-	              activeColorAttentionOnlySubtitle: 'åå°éè¦ä½ æ³¨æçå·¥ä½éæ®µä½¿ç¨ä½ç¨ä¸­è²å½©ã',
-	              activeColorAllActiveTitle: 'ææä½ç¨ä¸­å·¥ä½éæ®µ',
-	              activeColorAllActiveSubtitle: 'å°æ¯åä½ç¨ä¸­ä¸å·²é£ç·çå·¥ä½éæ®µä½¿ç¨ä½ç¨ä¸­è²å½©ã',
-	              folderSortModeTitle: 'è³æå¤¾é åº',
-	              folderSortModeSubtitle: 'é¸æè³æå¤¾èå·¥ä½éæ®µå¦ä½å±ç¨åè¡¨ã',
-	              folderSortModeFoldersFirstTitle: 'è³æå¤¾åªå',
-	              folderSortModeFoldersFirstSubtitle: 'å¨æ¯åå·¥ä½åæè³æå¤¾ä¸­ï¼å°è³æå¤¾åçµé¡¯ç¤ºå¨å·¥ä½éæ®µä¸æ¹ã',
-	              folderSortModeMixedTitle: 'èå·¥ä½éæ®µæ··å',
-	              folderSortModeMixedSubtitle: 'åè¨±è³æå¤¾èå·¥ä½éæ®µä¿çç²¾ç¢ºçå±äº«é åºã',
-	              sectionModeTitle: 'å·¥ä½éæ®µåæ®µ',
-	              sectionModeActivitySelectedSubtitle: 'åéæ´»èºèéæ´»èºå·¥ä½éæ®µ',
-	              sectionModeSingleSelectedSubtitle: 'é¡¯ç¤ºä¸åä¾å·¥ä½ååçµçå·¥ä½éæ®µåæ®µ',
-	              sectionModeActivityTitle: 'æ´»èºèéæ´»èº',
-	              sectionModeActivitySubtitle: 'åä¾æ´»åçæåéå·¥ä½éæ®µï¼åä¾å·¥ä½ååçµã',
-	              sectionModeSingleTitle: 'ææå·¥ä½éæ®µåä½µ',
-	              sectionModeSingleSubtitle: 'ä½¿ç¨ä¸åå·¥ä½éæ®µåæ®µï¼ä¸¦ä¿çæ¯åå·¥ä½éæ®µçå·¥ä½ååçµã',
-	              workspacePathDisplayTitle: 'å·¥ä½ååç¨±',
-	              workspacePathDisplayNameSelectedSubtitle: 'é è¨­é¡¯ç¤ºæå¾ä¸å±¤è³æå¤¾åç¨±',
-	              workspacePathDisplayPathSelectedSubtitle: 'é¡¯ç¤ºå®æ´å·¥ä½åè·¯å¾',
-	              workspacePathDisplayName: 'è³æå¤¾åç¨±',
-	              workspacePathDisplayNameDescription: 'é¤éä½ éæ°å½åäºå·¥ä½åï¼å¦åä½¿ç¨è·¯å¾çæå¾ä¸æ®µã',
-	              workspacePathDisplayPath: 'å®æ´è·¯å¾',
-	              workspacePathDisplayPathDescription: 'é¤éä½ éæ°å½åäºå·¥ä½åï¼å¦åä½¿ç¨æ ¼å¼åå¾çå·¥ä½åè·¯å¾ã',
-	              workspaceFaviconsTitle: 'å·¥ä½ååç¤º',
-	              workspaceFaviconsEnabledSubtitle: 'å¨å·¥ä½ååç¨±æé¡¯ç¤ºåµæ¸¬å°çå°æ¡åç¤º',
-	              workspaceFaviconsDisabledSubtitle: 'å¨å·¥ä½åæ¨é¡ä¸­é±èå°æ¡åç¤º',
-	              workspaceMachineSubtitlesTitle: 'æ©å¨åç¨±',
-	              workspaceMachineSubtitlesEnabledSubtitle: 'éè¦æå¨å·¥ä½ååç¨±ä¸æ¹é¡¯ç¤ºæ©å¨åç¨±',
-	              workspaceMachineSubtitlesDisabledSubtitle: 'å¨å·¥ä½åæ¨é¡ä¸­é±èæ©å¨åç¨±',
+	              title: '工作階段列表',
+	              footer: '工作階段側邊欄列表的外觀與行為。',
+	              tagsTitle: '工作階段標籤',
+	              tagsEnabledSubtitle: '在工作階段列表中顯示標籤控制項',
+	              tagsDisabledSubtitle: '隱藏標籤控制項',
+               agentActivityCountTitle: '清單列中的代理數量',
+               agentActivityCountEnabledSubtitle: '顯示每個工作階段有多少代理在工作',
+               agentActivityCountDisabledSubtitle: '清單列中不顯示代理數量',
+	              workingStatusAnimatedTextTitle: '動態工作文字',
+	              workingStatusAnimatedTextEnabledSubtitle: '工作階段執行時輪換工作動詞',
+	              workingStatusAnimatedTextDisabledSubtitle: '工作階段執行時顯示固定的「正在工作...」標籤',
+	              backgroundWorkAttentionModeTitle: "背景工作期間的未讀回覆",
+	              backgroundWorkAttentionModeSubtitle: "選擇背景工作持續進行時未讀回覆的顯示位置。需要你處理的請求仍會標記為需要注意。",
+	              backgroundWorkAttentionKeepWorkingTitle: "保留工作狀態",
+	              backgroundWorkAttentionKeepWorkingSubtitle: "保留工作狀態，並在有未讀回覆時顯示藍色中心圓點",
+	              backgroundWorkAttentionKeepWorkingUnreadTitle: "在「正在工作」中顯示未讀狀態",
+	              backgroundWorkAttentionKeepWorkingUnreadSubtitle: "將工作階段保留在「正在工作」，在你閱讀回覆前顯示未讀狀態",
+	              backgroundWorkAttentionShowUnreadTitle: "將未讀工作階段移至「需要注意」",
+	              backgroundWorkAttentionShowUnreadSubtitle: "背景工作持續進行時，將有未讀回覆的工作階段移至「需要注意」",
+	              attentionPromotionModeTitle: '需要注意的工作階段',
+	              attentionPromotionModeSubtitle: '選擇等待你處理或可供檢視的工作階段顯示位置',
+	              attentionPromotionModeOffTitle: '保留在一般位置',
+	              attentionPromotionModeOffSubtitle: '保持清單既有的分組與排序',
+	              attentionPromotionModeGlobalTitle: '在頂部置頂分組',
+	              attentionPromotionModeGlobalSubtitle: '在其他工作階段上方顯示一個注意事項分組',
+	              attentionPromotionModeWithinGroupsTitle: '移到目前分組頂部',
+	              attentionPromotionModeWithinGroupsSubtitle: '將工作階段保留在其資料夾或工作區內',
+	              reminderAutoClearOnOpenTitle: "開啟時清除提醒",
+	              reminderAutoClearOnOpenSubtitle: "關閉後需手動移除已到期的提醒。未來的提醒仍按計畫保留。",
+	              attentionStandingDefaultTitle: '將工作階段保留在需要注意',
+	              attentionStandingDefaultEnabledSubtitle: '每個工作階段都會一直保留，直到你移除它',
+	              attentionStandingDefaultDisabledSubtitle: '逐個保留工作階段',
+	              attentionStandingDefaultUnavailableSubtitle: '請先在「需要注意的工作階段」中選擇顯示位置',
+	              workingPlacementModeTitle: '正在工作的工作階段',
+	              workingPlacementModeSubtitle: '選擇目前正在工作的工作階段顯示位置',
+	              workingPlacementModeOffTitle: '保留在正常位置',
+	              workingPlacementModeOffSubtitle: '按目前分組和排序保留正在工作的工作階段',
+	              workingPlacementModeGlobalTitle: '分組到頂部',
+	              workingPlacementModeGlobalSubtitle: '在需要注意的工作階段下方顯示工作中區段',
+	              workingPlacementModeWithinGroupsTitle: '移到目前分組頂部',
+	              workingPlacementModeWithinGroupsSubtitle: '將正在工作的工作階段保留在其資料夾或工作區內',
+	              narrowWorkingIndicatorTitle: '窄列表工作指示器',
+	              narrowWorkingIndicatorSpinnerSelectedSubtitle: '在窄列中顯示小型中性載入指示器',
+	              narrowWorkingIndicatorPulseSelectedSubtitle: '在窄列中顯示脈衝圓點',
+	              narrowWorkingIndicatorSpinnerTitle: '載入指示器',
+	              narrowWorkingIndicatorSpinnerSubtitle: '工作階段工作時顯示精簡的中性載入指示器。',
+	              narrowWorkingIndicatorPulseTitle: '脈衝圓點',
+	              narrowWorkingIndicatorPulseSubtitle: '工作階段工作時顯示精簡的動畫圓點。',
+	              workingIndicatorTitle: '工作指示器',
+	              workingIndicatorSpinnerSelectedSubtitle: '工作階段工作時顯示小型中性載入指示器',
+	              workingIndicatorPulseSelectedSubtitle: '工作階段工作時顯示脈衝圓點',
+	              workingIndicatorSpinnerTitle: '載入指示器',
+	              workingIndicatorSpinnerSubtitle: '工作階段工作時顯示精簡的中性載入指示器。',
+	              workingIndicatorPulseTitle: '脈衝圓點',
+	              workingIndicatorPulseSubtitle: '工作階段工作時顯示精簡的動畫圓點。',
+	              identityDisplayTitle: '工作階段識別',
+	              identityDisplaySubtitle: '選擇清單中工作階段名稱前顯示的內容。',
+	              identityDisplayAvatarTitle: '頭像',
+	              identityDisplayAvatarSubtitle: '顯示每個工作階段產生的頭像。',
+	              identityDisplayAgentLogoTitle: '代理標誌',
+	              identityDisplayAgentLogoSubtitle: '顯示每個工作階段的代理標誌。',
+	              identityDisplayNoneTitle: '無',
+	              identityDisplayNoneSubtitle: '隱藏工作階段列中的識別標記。',
+	              headerIdentityDisplayTitle: '工作階段標頭識別',
+	              headerIdentityDisplaySubtitle: '選擇在工作階段內標題前顯示的內容。',
+	              headerIdentityDisplayAvatarTitle: '頭像',
+	              headerIdentityDisplayAvatarSubtitle: '顯示工作階段產生的頭像。',
+	              headerIdentityDisplayAgentLogoTitle: '代理標誌',
+	              headerIdentityDisplayAgentLogoSubtitle: '顯示執行該工作階段的代理標誌。',
+	              headerIdentityDisplayNoneTitle: '無',
+	              headerIdentityDisplayNoneSubtitle: '標頭直接從工作階段標題開始。',
+	              activeColorTitle: '作用中標題色彩',
+	              activeColorSubtitle: '選擇哪些工作階段使用作用中的標題色彩。',
+	              activeColorActivityAndAttentionTitle: '活動與需注意',
+	              activeColorActivityAndAttentionSubtitle: '對正在工作的工作階段和需要注意的工作階段使用作用中色彩。',
+	              activeColorAttentionOnlyTitle: '僅需注意',
+	              activeColorAttentionOnlySubtitle: '僅對需要你注意的工作階段使用作用中色彩。',
+	              activeColorAllActiveTitle: '所有作用中工作階段',
+	              activeColorAllActiveSubtitle: '對每個作用中且已連線的工作階段使用作用中色彩。',
+	              folderSortModeTitle: '資料夾順序',
+	              folderSortModeSubtitle: '選擇資料夾與工作階段如何共用列表。',
+	              folderSortModeFoldersFirstTitle: '資料夾優先',
+	              folderSortModeFoldersFirstSubtitle: '在每個工作區或資料夾中，將資料夾分組顯示在工作階段上方。',
+	              folderSortModeMixedTitle: '與工作階段混合',
+	              folderSortModeMixedSubtitle: '允許資料夾與工作階段保留精確的共享順序。',
+	              sectionModeTitle: '工作階段區段',
+	              sectionModeActivitySelectedSubtitle: '分開活躍與非活躍工作階段',
+	              sectionModeSingleSelectedSubtitle: '顯示一個依工作區分組的工作階段區段',
+	              sectionModeActivityTitle: '活躍與非活躍',
+	              sectionModeActivitySubtitle: '先依活動狀態分開工作階段，再依工作區分組。',
+	              sectionModeSingleTitle: '所有工作階段合併',
+	              sectionModeSingleSubtitle: '使用一個工作階段區段，並保留每個工作階段的工作區分組。',
+	              workspacePathDisplayTitle: '工作區名稱',
+	              workspacePathDisplayNameSelectedSubtitle: '預設顯示最後一層資料夾名稱',
+	              workspacePathDisplayPathSelectedSubtitle: '顯示完整工作區路徑',
+	              workspacePathDisplayName: '資料夾名稱',
+	              workspacePathDisplayNameDescription: '除非你重新命名了工作區，否則使用路徑的最後一段。',
+	              workspacePathDisplayPath: '完整路徑',
+	              workspacePathDisplayPathDescription: '除非你重新命名了工作區，否則使用格式化後的工作區路徑。',
+	              workspaceFaviconsTitle: '工作區圖示',
+	              workspaceFaviconsEnabledSubtitle: '在工作區名稱旁顯示偵測到的專案圖示',
+	              workspaceFaviconsDisabledSubtitle: '在工作區標題中隱藏專案圖示',
+	              workspaceMachineSubtitlesTitle: '機器名稱',
+	              workspaceMachineSubtitlesEnabledSubtitle: '需要時在工作區名稱下方顯示機器名稱',
+	              workspaceMachineSubtitlesDisabledSubtitle: '在工作區標題中隱藏機器名稱',
 	          },
 	        mobileWorkspaceExperience: {
-	            groupTitle: 'è¡åå·¥ä½å',
-	            groupFooter: 'æ§å¶ææ©å°ºå¯¸çå·¥ä½éæ®µç«é¢å¦ä½çµç¹ã',
-	            title: 'é§é§èæ¨¡å¼',
-	            subtitle: 'é¸æå·¥ä½éæ®µå§ä½¿ç¨çææ©çé¢ã',
+	            groupTitle: '行動工作區',
+	            groupFooter: '控制手機尺寸的工作階段畫面如何組織。',
+	            title: '駕駛艙模式',
+	            subtitle: '選擇工作階段內使用的手機版面。',
 	            options: {
-	                cockpitTitle: 'é§é§è',
-	                cockpitSubtitle: 'ä½¿ç¨åºé¨åé åæèå¤©ãæªæ¡ãGitãåé åçµç«¯æ©ã',
-	                classicTitle: 'å³çµ±',
-	                classicSubtitle: 'ä½¿ç¨èçå·¥ä½éæ®µç«é¢çé¢ã',
+	                cockpitTitle: '駕駛艙',
+	                cockpitSubtitle: '使用底部分頁切換聊天、檔案、Git、分頁和終端機。',
+	                classicTitle: '傳統',
+	                classicSubtitle: '使用舊版工作階段畫面版面。',
 	            },
 	        },
 	        cockpitSwipeNavigation: {
-	            title: 'æ»ååæå·¥ä½éæ®µ',
-	            enabledSubtitle: 'å¨åºé¨åå·¦å³æ»åå³å¯åæå·¥ä½éæ®µ',
-	            disabledSubtitle: 'å¨åºé¨åæ»åä¸æåæå·¥ä½éæ®µ',
+	            title: '滑動切換工作階段',
+	            enabledSubtitle: '在底部列左右滑動即可切換工作階段',
+	            disabledSubtitle: '在底部列滑動不會切換工作階段',
 	        },
 	        input: {
-	            title: 'è¼¸å¥å¤è§',
-	            footer: 'è¨­å®ä»£çè¼¸å¥åçå¤è§ã',
+	            title: '輸入外觀',
+	            footer: '設定代理輸入列的外觀。',
 	        },
         detailedBehavior: {
-            title: 'è©³ç´°å·¥ä½éæ®µè¡çº',
-            footer: 'éåè¼¸å¥ãæä¾èéå¶ãæ¢å¾©èçµç«¯æ©çå°éè¨­å®é ã',
+            title: '詳細工作階段行為',
+            footer: '開啟輸入、提供者限制、恢復與終端機的專門設定頁。',
         },
         rootGroups: {
-            launchDefaults: { title: 'æ°å·¥ä½éæ®µé è¨­å¼', footer: 'é¸ææ°å·¥ä½éæ®µå¦ä½éå§ï¼ä»¥åè¦è¨ä½åªäºé¸æã' },
-            listOrganization: { title: 'å·¥ä½éæ®µåè¡¨çµç¹', footer: 'æ§å¶æåºãåçµãåæ®µãéæ´»èºå·¥ä½éæ®µåæ¡é¢çªæ ¼é è¨­å¼ã' },
-            rowDetails: { title: 'å·¥ä½éæ®µåè©³ç´°è³æ', footer: 'é¸ææ¯åå·¥ä½éæ®µåé¡¯ç¤ºåªäºæ¨ç±¤åè¦è¦ºè©³ç´°è³æã' },
-            activitySignals: { title: 'æ´»åèçæè¨è', footer: 'æ§å¶å¦ä½çªåºé¡¯ç¤ºæ´»èºãå·è¡ä¸­åéè¦æ³¨æçå·¥ä½éæ®µã' },
-            mobileLayout: { title: 'è¡åçå·¥ä½éæ®µçé¢', footer: 'é¸æå·¥ä½éæ®µå§ä½¿ç¨çææ©çé¢ãå¨é§é§èæ¨¡å¼ä¸ï¼å¨åºé¨åå·¦å³æ»åæä¾ä½ æå¾çå°çæ¸å®é åºåæå°ä¸ä¸åæä¸ä¸åå·¥ä½éæ®µã' },
-            agentPersonalization: { title: 'ä»£çæç¤ºè©æç¤º', footer: 'æ§å¶è¦æ±ä»£çå½åå·¥ä½éæ®µä¸¦å»ºè­°åè¦çæç¤ºè©æç¤ºã' },
+            launchDefaults: { title: '新工作階段預設值', footer: '選擇新工作階段如何開始，以及要記住哪些選擇。' },
+            listOrganization: { title: '工作階段列表組織', footer: '控制排序、分組、區段、非活躍工作階段和桌面窗格預設值。' },
+            rowDetails: { title: '工作階段列詳細資料', footer: '選擇每個工作階段列顯示哪些標籤和視覺詳細資料。' },
+            activitySignals: { title: '活動與狀態訊號', footer: '控制如何突出顯示活躍、執行中和需要注意的工作階段。' },
+            mobileLayout: { title: '行動版工作階段版面', footer: '選擇工作階段內使用的手機版面。在駕駛艙模式下，在底部列左右滑動會依你最後看到的清單順序切換到下一個或上一個工作階段。' },
+            agentPersonalization: { title: '代理提示詞指示', footer: '控制要求代理命名工作階段並建議回覆的提示詞指示。' },
         },
         composer: {
-            title: 'è¼¸å¥èå³é',
-            entrySubtitle: 'Enter å³éãæ­·å²è¨éãè¼¸å¥åå¤è§ï¼ä»¥åä»£çå¿ç¢æçå³éè¡çºã',
+            title: '輸入與傳送',
+            entrySubtitle: 'Enter 傳送、歷史記錄、輸入列外觀，以及代理忙碌時的傳送行為。',
         },
         providerLimits: {
-            title: 'æä¾èéå¶åç¨é',
-            entrySubtitle: 'ç¨ééå¶æ¢å¾©åè¼¸å¥åæçæä¾èç¨éæç¤ºå¨ã',
+            title: '提供者限制和用量',
+            entrySubtitle: '用量限制恢復和輸入列旁的提供者用量指示器。',
         },
         resume: {
-            title: 'æ¢å¾©åäº¤æ¥',
-            entrySubtitle: 'éé transcript éæ¾æ¢å¾©ï¼ä»¥åå¨æ©å¨ä¹éç§»åå·¥ä½éæ®µçé è¨­å¼ã',
+            title: '恢復和交接',
+            entrySubtitle: '透過 transcript 重放恢復，以及在機器之間移動工作階段的預設值。',
         },
         runtime: {
-            title: 'å·è¡ç°å¢åçµç«¯æ©',
-            entrySubtitle: 'TmuxãWindows Terminal è¦çªå Terminal Connect ç¸å®¹æ§ã',
+            title: '執行環境和終端機',
+            entrySubtitle: 'Tmux、Windows Terminal 視窗和 Terminal Connect 相容性。',
         },
         banners: {
-            title: 'æ©«å¹',
-            footer: 'è¼¸å¥æ¡ä¸æ¹çæ©«å¹å¯ä»¥æºççºçæå¾½ç« ãé¸ææ¯å¦è¨ä½è©²çæã',
-            rememberVisibilityTitle: 'è¨ä½æ©«å¹é¡¯ç¤ºçæ',
-            rememberVisibilitySubtitle: 'ä½ ééçæ©«å¹å°å¨æ¬è£ç½®çææå·¥ä½éæ®µä¸­ä¿æé±èã',
-            resetHiddenTitle: 'é¡¯ç¤ºææé±èçæ©«å¹',
-            resetHiddenSubtitle: 'æ¸é¤æ¬è£ç½®ä¸å·²é±èçæ©«å¹ã',
+            title: '橫幅',
+            footer: '輸入框上方的橫幅可以摺疊為狀態徽章。選擇是否記住該狀態。',
+            rememberVisibilityTitle: '記住橫幅顯示狀態',
+            rememberVisibilitySubtitle: '你關閉的橫幅將在本裝置的所有工作階段中保持隱藏。',
+            resetHiddenTitle: '顯示所有隱藏的橫幅',
+            resetHiddenSubtitle: '清除本裝置上已隱藏的橫幅。',
         },
         inputBehavior: {
-            keepFocusTitle: "å³éå¾ä¿æç·¨è¼¯å¨ç¦é»",
-            keepFocusSubtitle: "çå¨è¨æ¯æ¬ä½ï¼ä»¥ä¾¿ç«å³æ°å¯«ä¸ä¸åè¨æ¯ã",
-            typeToFocusTitle: "é¨èè¼¸å¥",
-            typeToFocusSubtitle: "å¨æå­æ¬ä½å¤ç´æ¥è¼¸å¥å³å¯è·³å°è¨æ¯æ¬ä½ã",
-            title: 'è¼¸å¥è¡çº',
-            footer: 'è¨­å®æ Enter å³éèè¨æ¯æ­·å²è¡çºã',
-            enterToSendEnabledNativeSubtitle: 'æ Enter å³é',
+            keepFocusTitle: "傳送後保持編輯器焦點",
+            keepFocusSubtitle: "留在訊息欄位，以便立即撰寫下一則訊息。",
+            typeToFocusTitle: "隨處輸入",
+            typeToFocusSubtitle: "在文字欄位外直接輸入即可跳到訊息欄位。",
+            title: '輸入行為',
+            footer: '設定按 Enter 傳送與訊息歷史行為。',
+            enterToSendEnabledNativeSubtitle: '按 Enter 傳送',
         },
         advanced: {
-            title: 'é²é',
+            title: '進階',
         },
         messageSending: {
-            inactiveResumePolicyTitle: 'å³éå¾èªåæ¢å¾©',
-            inactiveResumePolicySubtitle: 'é¸æåéä½ç¨ä¸­å·¥ä½éæ®µå³éè¨æ¯å¾ Happier æå·è¡çæä½ã',
+            inactiveResumePolicyTitle: '傳送後自動恢復',
+            inactiveResumePolicySubtitle: '選擇向非作用中工作階段傳送訊息後 Happier 應執行的操作。',
             inactiveResumePolicy: {
-                whenAvailableTitle: 'ç«å³ææ©å¨æ¢å¾©æ',
-                whenAvailableSubtitle: 'å¯é£ç·æç«å³æ¢å¾©ï¼å¦åå¨èæ¯æåéæ°é£ç·å¾èçã',
-                onlineOnlyTitle: 'åç¶æ©å¨å¨ç·ä¸æ',
-                onlineOnlySubtitle: 'å³éæåªåè©¦ä¸æ¬¡ãè¥ç¡æ³ä½¿ç¨ï¼åå°è¨æ¯ä¿çå¨ä½åä¸­ã',
-                manualTitle: 'æ°¸ä¸èªåæ¢å¾©',
-                manualSubtitle: 'å§çµå°è¨æ¯ä¿çå¨ä½åä¸­ï¼ç´å°ä½ æ¢å¾©å·¥ä½éæ®µã',
+                whenAvailableTitle: '立即或機器恢復時',
+                whenAvailableSubtitle: '可連線時立即恢復；否則在背景服務重新連線後處理。',
+                onlineOnlyTitle: '僅當機器在線上時',
+                onlineOnlySubtitle: '傳送時只嘗試一次。若無法使用，則將訊息保留在佇列中。',
+                manualTitle: '永不自動恢復',
+                manualSubtitle: '始終將訊息保留在佇列中，直到你恢復工作階段。',
             },
-            title: 'è¨æ¯éåº',
-            footer: 'é¸æå¨ä»£çå·¥ä½æå³éè¨æ¯æç¼çä»éº¼ã',
+            title: '訊息送出',
+            footer: '選擇在代理工作時傳送訊息會發生什麼。',
             busySend: {
-              addToTurnTitle: 'å¼å°ç®åè¼ªæ¬¡',
-              addToTurnSubtitle: 'ä»£çæç«å³è®åä¸¦ç¹¼çºå·¥ä½ï¼å°±åå¨å®èªå·±ççµç«¯æ©è£¡è¼¸å¥ä¸æ¨£ãå¦æå®ç¡æ³å¨è¼ªæ¬¡ä¸­éæ¥æ¶ï¼è¨æ¯æå¨å¾å³éä¸­ç­å°æ¬è¼ªçµæã',
-              waitForTurnTitle: 'å å¥ä½åï¼ç­æ¬è¼ªçµæ',
-              waitForTurnSubtitle: 'å°è¨æ¯çå¨å¾å³éä¸­ï¼ä½ å¯ä»¥ç·¨è¼¯æèª¿æ´é åºï¼æ¬è¼ªçµæå¾åå³éã',
-              interruptTitle: 'ä¸­æ·ä¸¦å³é',
-              interruptSubtitle: 'åæ­¢ä»£çç®åçå·¥ä½ä¸¦ç«å³å³éè¨æ¯ã',
+              addToTurnTitle: '引導目前輪次',
+              addToTurnSubtitle: '代理會立即讀取並繼續工作，就像在它自己的終端機裡輸入一樣。如果它無法在輪次中途接收，訊息會在待傳送中等到本輪結束。',
+              waitForTurnTitle: '加入佇列，等本輪結束',
+              waitForTurnSubtitle: '將訊息留在待傳送中，你可以編輯或調整順序，本輪結束後再傳送。',
+              interruptTitle: '中斷並傳送',
+              interruptSubtitle: '停止代理目前的工作並立即傳送訊息。',
             },
-            inactiveSessionsTitle: 'éä½¿ç¨ä¸­çå·¥ä½éæ®µ',
-            inactiveSessionsFooter: 'å¨å³éçµ¦ä»£çå·²åæ­¢ææ©å¨é¢ç·çå·¥ä½éæ®µæé©ç¨ã',
-            pendingDrainModeTitle: 'å¾èçä½åèç',
-            pendingDrainModeFooter: 'é¸æä»£çæ¯æ¬¡å°±ç·æåªèçä¸åè¨æ¯ï¼æä¸æ¬¡èçæ´åå¾èçä½åã',
+            inactiveSessionsTitle: '非使用中的工作階段',
+            inactiveSessionsFooter: '在傳送給代理已停止或機器離線的工作階段時適用。',
+            pendingDrainModeTitle: '待處理佇列處理',
+            pendingDrainModeFooter: '選擇代理每次就緒時只處理一則訊息，或一次處理整個待處理佇列。',
             pendingDrainMode: {
-                oneAtATimeTitle: 'ä¸æ¬¡ä¸åè¨æ¯',
-                oneAtATimeSubtitle: 'ä»£çæ¯æ¬¡å°±ç·æï¼åªèçä¸ä¸åå¾èçè¨æ¯ã',
-                drainAllTitle: 'èçææå¾èçè¨æ¯',
-                drainAllSubtitle: 'å¨ä¸ä¸æ¬¡å°±ç·æä¸èµ·èçä½åä¸­çææè¨æ¯ï¼èè¡çºï¼ã',
+                oneAtATimeTitle: '一次一則訊息',
+                oneAtATimeSubtitle: '代理每次就緒時，只處理下一則待處理訊息。',
+                drainAllTitle: '處理所有待處理訊息',
+                drainAllSubtitle: '在下一次就緒時一起處理佇列中的所有訊息（舊行為）。',
             },
-            pendingDeliveryTimingTitle: 'å¾èçä½åææ©',
-            pendingDeliveryTimingFooter: 'é¸æå¾èçè¨æ¯æ¯å¨ä¸»è¦åè¦å°±ç·å¾éåºï¼æç­ææå·²è¿½è¹¤çå·è¡éæ®µæ´»åéç½®å¾åéåºã',
+            pendingDeliveryTimingTitle: '待處理佇列時機',
+            pendingDeliveryTimingFooter: '選擇待處理訊息是在主要回覆就緒後送出，或等所有已追蹤的執行階段活動閒置後再送出。',
             pendingDeliveryTiming: {
-                afterForegroundReadyTitle: 'ä¸»è¦åè¦ä¹å¾',
-                afterForegroundReadySubtitle: 'ä»£çå¯ä»¥æ¥åä¸ä¸ååæç«å³éåºå¾èçè¨æ¯ã',
-                afterRuntimeIdleTitle: 'å·è¡éæ®µéç½®å¾',
-                afterRuntimeIdleSubtitle: 'ç¶å·²è¿½è¹¤çå·è¡éæ®µæ´»åä»å¨é²è¡æï¼ç¹¼çºä¿çå¾èçè¨æ¯ã',
+                afterForegroundReadyTitle: '主要回覆之後',
+                afterForegroundReadySubtitle: '代理可以接受下一回合時立即送出待處理訊息。',
+                afterRuntimeIdleTitle: '執行階段閒置後',
+                afterRuntimeIdleSubtitle: '當已追蹤的執行階段活動仍在進行時，繼續保留待處理訊息。',
             },
-            nonSteerablePromptTitle: 'ç¶è¨æ¯ç¡æ³å¼å°ç®åååæ',
-            nonSteerablePromptFooter: 'æ¬éæ¨¡å¼è®æ´ä»¥å /clear æ /compact ç¡æ³å¨ååé²è¡ä¸­å¥ç¨ãé¸æä»£çç¨å¼å¿ç¢æ Happier å¦ä½èçæ­¤é¡è¨æ¯ã',
+            nonSteerablePromptTitle: '當訊息無法引導目前回合時',
+            nonSteerablePromptFooter: '權限模式變更以及 /clear 或 /compact 無法在回合進行中套用。選擇代理程式忙碌時 Happier 如何處理此類訊息。',
             nonSteerablePrompt: {
-                askTitle: 'æ¯æ¬¡è©¢å',
-                askSubtitle: 'æä¾ãä¸­æ·ä¸¦ç«å³å³éãæãæå¥ä½åç­ååçµæãã',
-                queueSilentlyTitle: 'éé»æå¥ä½å',
-                queueSilentlySubtitle: 'ä¸è©¢åï¼ç´æ¥å°è¨æ¯æ¾å¥å¾èçä½åã',
-                offTitle: 'ééï¼èè¡çºï¼',
-                offSubtitle: 'ç§å¸¸å³éï¼å³ä½¿è®æ´ç¡æ³å¨ååé²è¡ä¸­å¥ç¨ã',
+                askTitle: '每次詢問',
+                askSubtitle: '提供「中斷並立即傳送」或「排入佇列等回合結束」。',
+                queueSilentlyTitle: '靜默排入佇列',
+                queueSilentlySubtitle: '不詢問，直接將訊息放入待處理佇列。',
+                offTitle: '關閉（舊行為）',
+                offSubtitle: '照常傳送，即使變更無法在回合進行中套用。',
             },
         },
         usageLimitRecovery: {
-            title: 'ä½¿ç¨éå¶æ¢å¾©',
-            footer: 'é¸æç¶æä¾èè¦æ±ç­å¾å¾æè½ç¹¼çºæ Happier çèçæ¹å¼ã',
-            modeTitle: 'éå°ä½¿ç¨éå¶æ',
-            askTitle: 'æ¯æ¬¡è©¢å',
-            askSubtitle: 'ç­å¾æéè©¦åé¡¯ç¤ºå·¥ä½éæ®µåä½ã',
-            askSelectedSubtitle: 'ç­å¾æéè©¦åè©¢åã',
-            autoWaitTitle: 'èªåç¹¼çº',
-            autoWaitSubtitle: 'å¨æä¾èåå ±å¯åæ¬¡ä½¿ç¨æç­å¾ä¸¦æ¢å¾©ã',
-            autoWaitSelectedSubtitle: 'èªåç­å¾ä¸¦æ¢å¾©ã',
-            resumePromptTitle: 'ç¹¼çºæç¤º',
-            resumePromptStandardTitle: 'å³éç¹¼çºæç¤º',
-            resumePromptStandardSubtitle: 'æ¢å¾©å¾ï¼è«æä¾èå¾ä¸­æ·çä¸ä¸æç¹¼çºã',
-            resumePromptStandardSelectedSubtitle: 'æ¢å¾©å¾å³éç¹¼çºæç¤ºã',
-            resumePromptOffTitle: 'ä¸è¦èªåå³é',
-            resumePromptOffSubtitle: 'æ¢å¾©å¾è®å·¥ä½éæ®µç­å¾æåè¼¸å¥ã',
-            resumePromptOffSelectedSubtitle: 'æ¢å¾©å¾ç­å¾æåè¼¸å¥ã',
-            resumePromptCustomTitle: 'å³éèªè¨æç¤º',
-            resumePromptCustomSubtitle: 'æ¢å¾©å¾å³éä½ èªå·±çç¹¼çºæç¤ºã',
-            resumePromptCustomSelectedSubtitle: 'æ¢å¾©å¾å³éèªè¨ç¹¼çºæç¤ºã',
-            customResumePromptTitle: 'èªè¨ç¹¼çºæç¤º',
-            customResumePromptPlaceholder: 'å¾ä½ ä¸æ¬¡åä¸çå°æ¹ç¹¼çºã',
+            title: '使用限制恢復',
+            footer: '選擇當提供者要求等待後才能繼續時 Happier 的處理方式。',
+            modeTitle: '達到使用限制時',
+            askTitle: '每次詢問',
+            askSubtitle: '等待或重試前顯示工作階段動作。',
+            askSelectedSubtitle: '等待或重試前詢問。',
+            autoWaitTitle: '自動繼續',
+            autoWaitSubtitle: '在提供者回報可再次使用時等待並恢復。',
+            autoWaitSelectedSubtitle: '自動等待並恢復。',
+            resumePromptTitle: '繼續提示',
+            resumePromptStandardTitle: '傳送繼續提示',
+            resumePromptStandardSubtitle: '恢復後，請提供者從中斷的上下文繼續。',
+            resumePromptStandardSelectedSubtitle: '恢復後傳送繼續提示。',
+            resumePromptOffTitle: '不要自動傳送',
+            resumePromptOffSubtitle: '恢復後讓工作階段等待手動輸入。',
+            resumePromptOffSelectedSubtitle: '恢復後等待手動輸入。',
+            resumePromptCustomTitle: '傳送自訂提示',
+            resumePromptCustomSubtitle: '恢復後傳送你自己的繼續提示。',
+            resumePromptCustomSelectedSubtitle: '恢復後傳送自訂繼續提示。',
+            customResumePromptTitle: '自訂繼續提示',
+            customResumePromptPlaceholder: '從你上次停下的地方繼續。',
         },
         providerUsageGauge: {
-            numberTitle: "åç°ä¸­å¿æ¸å¼",
-            numberSubtitle: "é¸æåç°ä¸­æ¸å¼å°æçéé¡ãè¥ç¡æ³ä½¿ç¨ï¼åä½¿ç¨å©é¤é¡åº¦æå°çéé¡ã",
-            title: 'æä¾èä½¿ç¨é',
-            footer: "çºææå¸³æ¶é¸æè¼¸å¥æ¡ä¸æ¹çç¨éåè¡¨ãåè¡¨éµå¾ªæ¯åæ± æé¸çç¨ééå¶ãæ¶èçéé¡æçºç®åå¸³æ¶æ°å¢é¡å¤åè¡¨ã",
-            visibilityTitle: 'é¡¯ç¤ºæä¾èä½¿ç¨éåè¡¨',
-            visibilityEnabledSubtitle: 'å¯ç¨æå¨è¼¸å¥æ¡æé¡¯ç¤ºæä¾èå©é¤éé¡ã',
-            visibilityHiddenSubtitle: 'å¨è¼¸å¥æ¡æé±èæä¾èéé¡ã',
-            windowTitle: "åè¡¨æéè¦çª",
-            labelsTitle: 'é¡¯ç¤ºç¨éæ¨ç±¤',
-            labelsSubtitle: 'çºä¸ä¸æåæä¾èç¨éåè¡¨é¡¯ç¤ºæ¨ç±¤ã',
-            windowMostConstrainedTitle: 'æåéå¶',
-            windowMostConstrainedSubtitle: 'é¡¯ç¤ºå¯é éé¡è¦çªä¸­å©é¤æå°çè¦çªã',
-            windowDailyTitle: 'æ¯æ¥',
-            windowDailySubtitle: 'åªåä½¿ç¨æ¯æ¥éé¡è¦çªã',
-            windowWeeklyTitle: 'æ¯é±',
-            windowWeeklySubtitle: 'åªåä½¿ç¨æ¯é±éé¡è¦çªã',
-            windowSessionTitle: "ç­æè¦çª",
-            windowSessionSubtitle: "é¡¯ç¤ºç­æéé¡è¦çªï¼ä¾å¦äºå°æéé¡ã",
-            windowPrimaryTitle: 'ä¸»è¦',
-            windowPrimarySubtitle: 'åªåä½¿ç¨æä¾èä¸»è¦éé¡è¦çªã',
-            windowSecondaryTitle: 'æ¬¡è¦',
-            windowSecondarySubtitle: 'åªåä½¿ç¨æä¾èæ¬¡è¦éé¡è¦çªã',
+            numberTitle: "圓環中心數值",
+            numberSubtitle: "選擇圓環中數值對應的限額。若無法使用，則使用剩餘額度最少的限額。",
+            title: '提供者使用量',
+            footer: "為所有帳戶選擇輸入框上方的用量儀表。儀表遵循每個池所選的用量限制。收藏的限額會為目前帳戶新增額外儀表。",
+            visibilityTitle: '顯示提供者使用量儀表',
+            visibilityEnabledSubtitle: '可用時在輸入框旁顯示提供者剩餘配額。',
+            visibilityHiddenSubtitle: '在輸入框旁隱藏提供者配額。',
+            windowTitle: "儀表時間視窗",
+            labelsTitle: '顯示用量標籤',
+            labelsSubtitle: '為上下文和提供者用量儀表顯示標籤。',
+            windowMostConstrainedTitle: '最受限制',
+            windowMostConstrainedSubtitle: '顯示可靠配額視窗中剩餘最少的視窗。',
+            windowDailyTitle: '每日',
+            windowDailySubtitle: '優先使用每日配額視窗。',
+            windowWeeklyTitle: '每週',
+            windowWeeklySubtitle: '優先使用每週配額視窗。',
+            windowSessionTitle: "短期視窗",
+            windowSessionSubtitle: "顯示短期配額視窗，例如五小時限額。",
+            windowPrimaryTitle: '主要',
+            windowPrimarySubtitle: '優先使用提供者主要配額視窗。',
+            windowSecondaryTitle: '次要',
+            windowSecondarySubtitle: '優先使用提供者次要配額視窗。',
         },
         thinking: {
-            title: 'æè',
-            footer: 'æ§å¶ä»£çæèè¨æ¯å¨å·¥ä½éæ®µéå­ç¨¿ä¸­çé¡¯ç¤ºæ¹å¼ã',
-            displayModeTitle: 'æèé¡¯ç¤ºæ¹å¼',
+            title: '思考',
+            footer: '控制代理思考訊息在工作階段逐字稿中的顯示方式。',
+            displayModeTitle: '思考顯示方式',
             displayMode: {
-                inlineSummaryTitle: 'è¡å§ï¼æè¦ï¼',
-                inlineSummarySubtitle: 'é¡¯ç¤ºå®è¡æè¦ï¼é»ä¸ä¸å¯å±éã',
-                inlineTitle: 'è¡å§ï¼å®æ´ï¼',
-                inlineSubtitle: 'ç´æ¥å¨éå­ç¨¿ä¸­é¡¯ç¤ºå®æ´çæèè¨æ¯ã',
-                toolTitle: 'å·¥å·å¡ç',
-                toolSubtitle: 'å°æèè¨æ¯é¡¯ç¤ºçº Reasoning å·¥å·å¡çã',
-                hiddenTitle: 'é±è',
-                hiddenSubtitle: 'å¨éå­ç¨¿ä¸­é±èæèè¨æ¯ã',
+                inlineSummaryTitle: '行內（摘要）',
+                inlineSummarySubtitle: '顯示單行摘要；點一下可展開。',
+                inlineTitle: '行內（完整）',
+                inlineSubtitle: '直接在逐字稿中顯示完整的思考訊息。',
+                toolTitle: '工具卡片',
+                toolSubtitle: '將思考訊息顯示為 Reasoning 工具卡片。',
+                hiddenTitle: '隱藏',
+                hiddenSubtitle: '在逐字稿中隱藏思考訊息。',
             },
-                    inlineChromeTitle: 'æèå¡ç',
-                    inlineChromeSubtitle: 'ä»¥ç´°ç·»çå¡çèæ¯é¡¯ç¤ºè¡å§æèåã',
+                    inlineChromeTitle: '思考卡片',
+                    inlineChromeSubtitle: '以細緻的卡片背景顯示行內思考列。',
             },
           toolRendering: {
-              title: 'å·¥å·åç¾',
-              footer: 'æ§å¶å·¥ä½éæ®µæéè»¸ä¸­é¡¯ç¤ºå¤å°å·¥å·ç´°ç¯ãéæ¯ UI åå¥½ï¼ä¸ææ¹è®ä»£çè¡çºã',
-              defaultToolDetailLevelTitle: 'é è¨­å·¥å·ç´°ç¯å±¤ç´',
-              expandedToolDetailLevelTitle: 'å±éå¾çå·¥å·ç´°ç¯å±¤ç´',
-                cardTapActionTitle: 'é»æå·¥å·å¡ççåä½',
+              title: '工具呈現',
+              footer: '控制工作階段時間軸中顯示多少工具細節。這是 UI 偏好，不會改變代理行為。',
+              defaultToolDetailLevelTitle: '預設工具細節層級',
+              expandedToolDetailLevelTitle: '展開後的工具細節層級',
+                cardTapActionTitle: '點擊工具卡片的動作',
               timelineChrome: {
-                  title: 'æéè»¸å·¥å·æ¨£å¼',
-                  cardsTitle: 'å¡ç',
-                  cardsSubtitle: 'å¸¶æè¡å§å§å®¹çå·¥å·å¡çï¼ä¾ç´°ç¯å±¤ç´èå®ï¼ã',
-                  activityFeedTitle: 'å·¥å·æµ',
-                activityFeedSubtitle: 'çºé«å¯åº¦å·¥å·ä½¿ç¨æå¢æä½³åçç²¾ç°¡åã',
+                  title: '時間軸工具樣式',
+                  cardsTitle: '卡片',
+                  cardsSubtitle: '帶有行內內容的工具卡片（依細節層級而定）。',
+                  activityFeedTitle: '工具流',
+                activityFeedSubtitle: '為高密度工具使用情境最佳化的精簡列。',
             },
               cardDensity: {
-                  title: 'å·¥å·å¯åº¦',
-                  comfortableTitle: 'èé©',
-                  comfortableSubtitle: 'è¼å¤éè·èæ´æ¸æ¥çåéï¼å¡çèå·¥å·æµï¼ã',
-                  compactTitle: 'ç²¾ç°¡',
-                  compactSubtitle: 'æ´ç·å¯çåèæ´å°çå§è·ï¼å¡çèå·¥å·æµï¼ã',
+                  title: '工具密度',
+                  comfortableTitle: '舒適',
+                  comfortableSubtitle: '較多間距與更清楚的區隔（卡片與工具流）。',
+                  compactTitle: '精簡',
+                  compactSubtitle: '更緊密的列與更少的內距（卡片與工具流）。',
               },
             activityFeed: {
-                defaultDetailTitle: 'å·¥å·æµé è¨­ç´°ç¯',
-                expandedDetailTitle: 'å·¥å·æµå±éç´°ç¯',
-                tapActionTitle: 'é»æå·¥å·æµçåä½',
+                defaultDetailTitle: '工具流預設細節',
+                expandedDetailTitle: '工具流展開細節',
+                tapActionTitle: '點擊工具流的動作',
                 tapAction: {
-                    expandTitle: 'å±é',
-                    expandSubtitle: 'é»ä¸ä¸å¯å±éææ¶åè¡å§ç´°ç¯ã',
-                    openTitle: 'éå',
-                    openSubtitle: 'é»ä¸ä¸å¯éåå®æ´å·¥å·æª¢è¦ç«é¢ã',
+                    expandTitle: '展開',
+                    expandSubtitle: '點一下可展開或收合行內細節。',
+                    openTitle: '開啟',
+                    openSubtitle: '點一下可開啟完整工具檢視畫面。',
                 },
-                defaultExpandedTitle: 'é è¨­å±é',
-                defaultExpandedSubtitle: 'å¨å·¥å·æµä¸­é è¨­å±éå·¥å·åã',
+                defaultExpandedTitle: '預設展開',
+                defaultExpandedSubtitle: '在工具流中預設展開工具列。',
             },
-            localControlDefaultTitle: 'æ¬æ©æ§å¶é è¨­',
-            showDebugByDefaultTitle: 'é è¨­é¡¯ç¤ºé¤é¯è³è¨',
-            showDebugByDefaultSubtitle: 'å¨å®æ´å·¥å·æª¢è¦ä¸­èªåå±éåå§å·¥å·è¼è·ã',
+            localControlDefaultTitle: '本機控制預設',
+            showDebugByDefaultTitle: '預設顯示除錯資訊',
+            showDebugByDefaultSubtitle: '在完整工具檢視中自動展開原始工具載荷。',
         },
         transcript: {
-            title: 'éå­ç¨¿',
-            entrySubtitle: 'éåéå­ç¨¿è¨­å®',
-            footer: 'èªè¨èå¤©çé¡¯ç¤ºæ¹å¼èéå­ç¨¿è¡çºã',
-            codeDiffs: 'ç¨å¼ç¢¼èå·®ç°',
-            codeDiffsFooter: 'è¨­å®éå­ç¨¿ä¸­ç¨å¼ç¢¼èå·®ç°å§å®¹çé¡¯ç¤ºæ¹å¼ã',
-            layoutTitle: 'çé¢',
-            layoutFooter: 'å¨ç°¡å®ç·æ§éå­ç¨¿èåååçµä¹éé¸æã',
-            layoutPickerTitle: 'éå­ç¨¿çé¢',
-            messageTimestampsTitle: 'å¨è¨æ¯ä¸æ¹é¡¯ç¤ºæéåæ¥æ',
-            messageTimestampsSubtitle: 'å¨æ¯åä½¿ç¨èèå©çè¨æ¯ä¸æ¹é¡¯ç¤ºæéæ³è¨ã',
+            title: '逐字稿',
+            entrySubtitle: '開啟逐字稿設定',
+            footer: '自訂聊天的顯示方式與逐字稿行為。',
+            codeDiffs: '程式碼與差異',
+            codeDiffsFooter: '設定逐字稿中程式碼與差異內容的顯示方式。',
+            layoutTitle: '版面',
+            layoutFooter: '在簡單線性逐字稿與回合分組之間選擇。',
+            layoutPickerTitle: '逐字稿版面',
+            messageTimestampsTitle: '在訊息下方顯示時間和日期',
+            messageTimestampsSubtitle: '在每則使用者與助理訊息下方顯示時間戳記。',
             messageTimestamps: {
-                hoverWebHiddenMobileTitle: 'ç¶²é æ¸åæé¡¯ç¤ºï¼è¡åè£ç½®é±è',
-                hoverWebHiddenMobileSubtitle: 'å¨ç¶²é èè¨æ¯åä½ä¸èµ·é¡¯ç¤ºæéæ³è¨ï¼ä¸¦å¨è¡åè£ç½®é±èã',
-                hoverWebAlwaysMobileTitle: 'ç¶²é æ¸åæé¡¯ç¤ºï¼è¡åè£ç½®æ°¸é é¡¯ç¤º',
-                hoverWebAlwaysMobileSubtitle: 'å¨ç¶²é èè¨æ¯åä½ä¸èµ·é¡¯ç¤ºæéæ³è¨ï¼ä¸¦å¨è¡åè£ç½®ä¿æå¯è¦ã',
-                alwaysTitle: 'æ°¸é é¡¯ç¤º',
-                alwaysSubtitle: 'æ°¸é å¨éå­ç¨¿è¨æ¯ä¸æ¹é¡¯ç¤ºæéæ³è¨ã',
-                neverTitle: 'æ°¸ä¸',
-                neverSubtitle: 'é±èéå­ç¨¿è¨æ¯ä¸æ¹çæéæ³è¨ã',
+                hoverWebHiddenMobileTitle: '網頁懸停時顯示，行動裝置隱藏',
+                hoverWebHiddenMobileSubtitle: '在網頁與訊息動作一起顯示時間戳記，並在行動裝置隱藏。',
+                hoverWebAlwaysMobileTitle: '網頁懸停時顯示，行動裝置永遠顯示',
+                hoverWebAlwaysMobileSubtitle: '在網頁與訊息動作一起顯示時間戳記，並在行動裝置保持可見。',
+                alwaysTitle: '永遠顯示',
+                alwaysSubtitle: '永遠在逐字稿訊息下方顯示時間戳記。',
+                neverTitle: '永不',
+                neverSubtitle: '隱藏逐字稿訊息下方的時間戳記。',
             },
             messageActions: {
-              groupTitle: 'è¨æ¯æä½',
-              groupFooter: 'è¨­å®éå­ç¨¿ä¸­çè¨æ¯é¸åèè½éæä½ã',
+              groupTitle: '訊息操作',
+              groupFooter: '設定逐字稿中的訊息選取與轉送操作。',
               selectionEnabled: {
-                title: 'åç¨è¨æ¯é¸å',
-                subtitle: 'å¨è¨æ¯ä¸æ¹é¡¯ç¤ºé¸ååç¤ºï¼ä»¥ä¾¿æ¹æ¬¡è¤è£½æè½é',
+                title: '啟用訊息選取',
+                subtitle: '在訊息下方顯示選取圖示，以便批次複製或轉送',
               },
               sendToSessionEnabled: {
-                title: 'åç¨å³éå°å·¥ä½éæ®µ',
-                subtitle: 'é¡¯ç¤ºæ¹æ¬¡å³éæä½ï¼å°é¸åçè¨æ¯éå å°å¦ä¸åå·¥ä½éæ®µèç¨¿',
+                title: '啟用傳送到工作階段',
+                subtitle: '顯示批次傳送操作，將選取的訊息附加到另一個工作階段草稿',
               },
               template: {
-                title: 'å³éå°å·¥ä½éæ®µç¯æ¬',
-                subtitle: 'ä½¿ç¨ {{MESSAGES}}ã{{SELECTED_COUNT}} å {{SOURCE_SESSION_NAME}} ä½çºä½ä½ç¬¦',
+                title: '傳送到工作階段範本',
+                subtitle: '使用 {{MESSAGES}}、{{SELECTED_COUNT}} 和 {{SOURCE_SESSION_NAME}} 作為佔位符',
                 placeholder: '{{MESSAGES}}',
-                warningMissingPlaceholder: 'æç¤ºï¼å å¥ {{MESSAGES}} å¯æ§å¶é¸åè¨æ¯åºç¾çä½ç½®',
+                warningMissingPlaceholder: '提示：加入 {{MESSAGES}} 可控制選取訊息出現的位置',
               },
               bulkCopyFormat: {
-                title: 'è¤è£½æ ¼å¼',
-                subtitle: 'å¦ä½æ ¼å¼åè¤è£½çè¨æ¯',
-                markdownLabeled: 'å«è§è²æ¨ç±¤ç Markdownï¼å»ºè­°ï¼',
-                plain: 'ç´æå­',
+                title: '複製格式',
+                subtitle: '如何格式化複製的訊息',
+                markdownLabeled: '含角色標籤的 Markdown（建議）',
+                plain: '純文字',
               },
             },
             layout: {
-                linearTitle: 'ç·æ§',
-                linearSubtitle: 'ä»¥å¹³é¢åè¡¨é¡¯ç¤ºè¨æ¯ã',
-                turnsTitle: 'åå',
-                turnsSubtitle: 'å°è¨æ¯åçµçºä½¿ç¨èï¼å©çååã',
+                linearTitle: '線性',
+                linearSubtitle: '以平面列表顯示訊息。',
+                turnsTitle: '回合',
+                turnsSubtitle: '將訊息分組為使用者／助理回合。',
             },
-            toolCallsGroupTitle: 'åçµå·¥å·å¼å«',
-            toolCallsGroupSubtitle: 'å°å·¥å·å¼å«å£ç¸®çºæ¯åååä¸­çãå·¥å·å¼å«ãåæ®µã',
-            toolCallsGroupBackgroundTitle: 'å·¥å·å¼å«ç¾¤çµèæ¯',
-            toolCallsGroupBackgroundSubtitle: 'å¨å·¥å·æµæ¨¡å¼ä¸çºå·¥å·å¼å«ç¾¤çµé¡¯ç¤ºèæ¯ã',
-            toolAppearanceTitle: 'å·¥å·å¤è§',
-            toolAppearanceSubtitle: 'èªè¨å·¥å·å¨éå­ç¨¿ä¸­çå¤è§ã',
-            motionTitle: 'åç«',
-            motionFooter: 'æ§å¶éå­ç¨¿ä¸­çåç«ã',
-            motionPickerTitle: 'åç«ææ',
+            toolCallsGroupTitle: '分組工具呼叫',
+            toolCallsGroupSubtitle: '將工具呼叫壓縮為每個回合中的「工具呼叫」區段。',
+            toolCallsGroupBackgroundTitle: '工具呼叫群組背景',
+            toolCallsGroupBackgroundSubtitle: '在工具流模式下為工具呼叫群組顯示背景。',
+            toolAppearanceTitle: '工具外觀',
+            toolAppearanceSubtitle: '自訂工具在逐字稿中的外觀。',
+            motionTitle: '動畫',
+            motionFooter: '控制逐字稿中的動畫。',
+            motionPickerTitle: '動畫效果',
             motion: {
-                offTitle: 'éé',
-                offSubtitle: 'åç¨éå­ç¨¿åç«ã',
-                subtleTitle: 'ç´°ç·»ï¼é è¨­ï¼',
-                subtleSubtitle: 'çºæ°æ´»åæä¾å¿«éãè¼éçåç«ã',
-                fullTitle: 'å®æ´',
-                fullSubtitle: 'æä¾æ´è±å¯çåç«èè½å ´ã',
+                offTitle: '關閉',
+                offSubtitle: '停用逐字稿動畫。',
+                subtleTitle: '細緻（預設）',
+                subtleSubtitle: '為新活動提供快速、輕量的動畫。',
+                fullTitle: '完整',
+                fullSubtitle: '提供更豐富的動畫與轉場。',
             },
-            advancedMotionTitle: 'é²éåç«â¦',
-            advancedMotionSubtitle: 'å¾®èª¿æ°é®®åº¦èåç«åæã',
-            scrollTitle: 'æ²å',
-            scrollFooter: 'æ§å¶åºå®å°åºé¨çæ²åèè·³å°åºé¨è¡çºã',
-            scrollPinTitle: 'åºå®å°åºé¨',
-            scrollPinSubtitle: 'ç¶ä½ ä½æ¼åºé¨æè·é¨æ°è¨æ¯ã',
-            jumpToBottomTitle: 'è·³å°åºé¨',
-            jumpToBottomButtonLabel: 'è·³å°åºé¨',
-            jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} åæ°æ´»åï¼è·³å°åºé¨`,
-            jumpToBottomSubtitle: 'ç¶ä½ åä¸æ²åä¸ææ°æ´»åæé¡¯ç¤ºæéã',
-              advancedScrollTitle: 'é²éæ²åâ¦',
-              advancedScrollSubtitle: 'å¾®èª¿åºå®é¾å¼èè¨æ¸å¨ã',
-                advancedTitle: 'é²éâ¦',
-                advancedSubtitle: 'æè½èé¤é¯æ§å¶ã',
+            advancedMotionTitle: '進階動畫…',
+            advancedMotionSubtitle: '微調新鮮度與動畫切換。',
+            scrollTitle: '捲動',
+            scrollFooter: '控制固定到底部的捲動與跳到底部行為。',
+            scrollPinTitle: '固定到底部',
+            scrollPinSubtitle: '當你位於底部時跟隨新訊息。',
+            jumpToBottomTitle: '跳到底部',
+            jumpToBottomButtonLabel: '跳到底部',
+            jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} 則新活動，跳到底部`,
+            jumpToBottomSubtitle: '當你向上捲動且有新活動時顯示按鈕。',
+              advancedScrollTitle: '進階捲動…',
+              advancedScrollSubtitle: '微調固定閾值與計數器。',
+                advancedTitle: '進階…',
+                advancedSubtitle: '效能與除錯控制。',
               advanced: {
-                  turnGroupingTitle: 'åååçµ',
-                  turnGroupingFooter: 'æ§å¶æ¯åååä¸­å·¥å·å¼å«ç¾¤çµçå½¢ææ¹å¼ã',
-                    performanceTitle: 'æè½',
-                    performanceFooter: 'ä¸²æµèåè¡¨æè½æ§å¶ã',
-                    coalesceEnabledTitle: 'åä½µä¸²æµæ´æ°',
-                    coalesceEnabledSubtitle: 'æ¹æ¬¡èç socket æ´æ°ä»¥ä¿æå¹³æ»æ²åã',
-                    coalesceWindowTitle: 'åä½µè¦çª',
-                    coalesceWindowSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}ms`,
-                    coalesceWindowPromptTitle: 'åä½µè¦çªï¼æ¯«ç§ï¼',
-                    coalesceWindowPromptBody: 'è¨­å®ç·©è¡ä¸²æµæ´æ°å¯«å¥ store çé »çã',
-                    coalesceMaxBatchTitle: 'åä½µæå¤§æ¹æ¬¡å¤§å°',
-                    coalesceMaxBatchSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}`,
-                    coalesceMaxBatchPromptTitle: 'åä½µæå¤§æ¹æ¬¡å¤§å°',
-                    coalesceMaxBatchPromptBody: 'è¨­å®å®æ¬¡å¯«å¥å¯å¥ç¨è¨æ¯æ¸çä¸éã',
-                    streamingPartialOutputTitle: 'é¡¯ç¤ºä¸²æµè¼¸åºçä¸­éå§å®¹',
-                    streamingPartialOutputSubtitle: 'ééå¾ï¼å©çè¨æ¯åå¨å®æå¾é¡¯ç¤ºã',
-                    thinkingPulseStaleTitle: 'æèéæè¦çª',
-                    thinkingPulseStaleSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}ms`,
-                    thinkingPulseStalePromptTitle: 'æèéæè¦çªï¼æ¯«ç§ï¼',
-                    thinkingPulseStalePromptBody: 'è¥éæ®µæéå§æ²ææ´æ°ï¼å°±é±èé²è¡ä¸­çæèã',
-                  toolCallsStrategyTitle: 'å·¥å·å¼å«åçµç­ç¥',
+                  turnGroupingTitle: '回合分組',
+                  turnGroupingFooter: '控制每個回合中工具呼叫群組的形成方式。',
+                    performanceTitle: '效能',
+                    performanceFooter: '串流與列表效能控制。',
+                    coalesceEnabledTitle: '合併串流更新',
+                    coalesceEnabledSubtitle: '批次處理 socket 更新以保持平滑捲動。',
+                    coalesceWindowTitle: '合併視窗',
+                    coalesceWindowSubtitle: ({ value }: { value: string }) => `目前：${value}ms`,
+                    coalesceWindowPromptTitle: '合併視窗（毫秒）',
+                    coalesceWindowPromptBody: '設定緩衝串流更新寫入 store 的頻率。',
+                    coalesceMaxBatchTitle: '合併最大批次大小',
+                    coalesceMaxBatchSubtitle: ({ value }: { value: string }) => `目前：${value}`,
+                    coalesceMaxBatchPromptTitle: '合併最大批次大小',
+                    coalesceMaxBatchPromptBody: '設定單次寫入可套用訊息數的上限。',
+                    streamingPartialOutputTitle: '顯示串流輸出的中間內容',
+                    streamingPartialOutputSubtitle: '關閉後，助理訊息僅在完成後顯示。',
+                    thinkingPulseStaleTitle: '思考過期視窗',
+                    thinkingPulseStaleSubtitle: ({ value }: { value: string }) => `目前：${value}ms`,
+                    thinkingPulseStalePromptTitle: '思考過期視窗（毫秒）',
+                    thinkingPulseStalePromptBody: '若這段時間內沒有更新，就隱藏進行中的思考。',
+                  toolCallsStrategyTitle: '工具呼叫分組策略',
                 toolCallsStrategy: {
-                    consecutiveTitle: 'é£çºå·¥å·ï¼é è¨­ï¼',
-                    consecutiveSubtitle: 'åå°é£çºçå·¥å·å¼å«åçµçºãå·¥å·å¼å«ãã',
-                    allToolsTitle: 'ååä¸­çææå·¥å·',
-                    allToolsSubtitle: 'å°å®ä¸ååä¸­çææå·¥å·å¼å«åçµçºä¸åãå·¥å·å¼å«ãåæ®µã',
+                    consecutiveTitle: '連續工具（預設）',
+                    consecutiveSubtitle: '僅將連續的工具呼叫分組為「工具呼叫」。',
+                    allToolsTitle: '回合中的所有工具',
+                    allToolsSubtitle: '將單一回合中的所有工具呼叫分組為一個「工具呼叫」區段。',
                 },
-                toolCallsCollapsedPreviewCountTitle: 'æ¶åé è¦½',
-                toolCallsCollapsedPreviewCountSubtitle: ({ value }: { value: string }) => `ç¶ãå·¥å·å¼å«ãæ¶åæï¼é¡¯ç¤ºæå¾ ${value} åå·¥å·ã`,
+                toolCallsCollapsedPreviewCountTitle: '收合預覽',
+                toolCallsCollapsedPreviewCountSubtitle: ({ value }: { value: string }) => `當「工具呼叫」收合時，顯示最後 ${value} 個工具。`,
                 toolCallsCollapsedPreviewCount: {
-                    offTitle: 'éé',
-                    offSubtitle: 'åªé¡¯ç¤ºãå·¥å·å¼å«ãæ¨é¡ã',
-                    oneTitle: '1 åå·¥å·',
-                    oneSubtitle: 'å°æè¿çå·¥å·é¡¯ç¤ºçºé è¦½åã',
-                    twoTitle: '2 åå·¥å·',
-                    twoSubtitle: 'å°æè¿ 2 åå·¥å·é¡¯ç¤ºçºé è¦½åã',
-                    threeTitle: '3 åå·¥å·',
-                    threeSubtitle: 'å°æè¿ 3 åå·¥å·é¡¯ç¤ºçºé è¦½åã',
-                    countTitle: ({ value }: { value: string }) => `${value} åå·¥å·`,
-                    countSubtitle: ({ value }: { value: string }) => `å°æè¿ç ${value} åå·¥å·é¡¯ç¤ºçºé è¦½åã`,
+                    offTitle: '關閉',
+                    offSubtitle: '只顯示「工具呼叫」標題。',
+                    oneTitle: '1 個工具',
+                    oneSubtitle: '將最近的工具顯示為預覽列。',
+                    twoTitle: '2 個工具',
+                    twoSubtitle: '將最近 2 個工具顯示為預覽列。',
+                    threeTitle: '3 個工具',
+                    threeSubtitle: '將最近 3 個工具顯示為預覽列。',
+                    countTitle: ({ value }: { value: string }) => `${value} 個工具`,
+                    countSubtitle: ({ value }: { value: string }) => `將最近的 ${value} 個工具顯示為預覽列。`,
                 },
-                motionTitle: 'åç«ï¼é²éï¼',
-                motionFooter: 'åç«æä¾æ°é®®åº¦éæª»æ§å¶ï¼ä»¥ä¿ææ­·å²å§å®¹ç©©å®ã',
-                freshnessTitle: 'æ°é®®åº¦è¦çª',
-                freshnessSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}ms`,
-                freshnessPromptTitle: 'æ°é®®åº¦è¦çªï¼æ¯«ç§ï¼',
-                freshnessPromptBody: 'è¨­å®æ°é ç®ç¶­æãæ°é®®ãçæä»¥å¥ç¨åç«çæéã',
-                animateNewItemsTitle: 'çºæ°é ç®å å¥åç«',
-                animateNewItemsSubtitle: 'çºæ°ä¸²æµé²ä¾çè¨æ¯èå·¥å·å å¥åç«ã',
-                animateToolExpandCollapseTitle: 'çºå·¥å·å±éï¼æ¶åå å¥åç«',
-                animateToolExpandCollapseSubtitle: 'çºè¡å§å·¥å·å±éï¼æ¶åè½å ´å å¥åç«ã',
-                animateToolExpandCollapseFreshOnlyTitle: 'åå°æ°é®®å·¥å·å±éï¼æ¶åå åç«',
-                animateToolExpandCollapseFreshOnlySubtitle: 'åªå°æ°é®®å·¥å·çå±éï¼æ¶åå å¥åç«ã',
-                animateThinkingTitle: 'æèåç«',
-                animateThinkingSubtitle: 'å¨å¯è¦æçºä¸²æµæèè¨æ¯å å¥åç«ã',
-                scrollTitle: 'æ²åï¼é²éï¼',
-                scrollFooter: 'å¾®èª¿åºå®é¾å¼èè·³è½è¡çºã',
-                pinOffsetTitle: 'åºå®åç§»é¾å¼',
-                pinOffsetSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}px`,
-                pinOffsetPromptTitle: 'åºå®åç§»é¾å¼ï¼åç´ ï¼',
-                pinOffsetPromptBody: 'è¨­å®è·é¢åºé¨å¤é ä»ç®ä½å·²åºå®ã',
-                autoFollowTitle: 'åºå®æèªåè·é¨',
-                autoFollowSubtitle: 'ç¶å·²åºå®æï¼èªåè·é¨æ°æ´»åã',
-                jumpMinNewCountTitle: 'è·³è½æéæå°æ¸é',
-                jumpMinNewCountSubtitle: ({ value }: { value: string }) => `ç®åï¼${value}`,
-                jumpMinNewCountPromptTitle: 'è·³è½æéæå°æ¸é',
-                jumpMinNewCountPromptBody: 'åªæå¨æééº¼å¤æ°é ç®å°éå¾æé¡¯ç¤ºè·³è½æéã',
-                jumpAnimateScrollTitle: 'è·³å°åºé¨æä½¿ç¨åç«',
-                jumpAnimateScrollSubtitle: 'è·³å°åºé¨æä»¥åç«æ¹å¼æ²åã',
+                motionTitle: '動畫（進階）',
+                motionFooter: '動畫會依新鮮度門檻控制，以保持歷史內容穩定。',
+                freshnessTitle: '新鮮度視窗',
+                freshnessSubtitle: ({ value }: { value: string }) => `目前：${value}ms`,
+                freshnessPromptTitle: '新鮮度視窗（毫秒）',
+                freshnessPromptBody: '設定新項目維持「新鮮」狀態以套用動畫的時間。',
+                animateNewItemsTitle: '為新項目加入動畫',
+                animateNewItemsSubtitle: '為新串流進來的訊息與工具加入動畫。',
+                animateToolExpandCollapseTitle: '為工具展開／收合加入動畫',
+                animateToolExpandCollapseSubtitle: '為行內工具展開／收合轉場加入動畫。',
+                animateToolExpandCollapseFreshOnlyTitle: '僅對新鮮工具展開／收合加動畫',
+                animateToolExpandCollapseFreshOnlySubtitle: '只對新鮮工具的展開／收合加入動畫。',
+                animateThinkingTitle: '思考動畫',
+                animateThinkingSubtitle: '在可見時為串流思考訊息加入動畫。',
+                scrollTitle: '捲動（進階）',
+                scrollFooter: '微調固定閾值與跳轉行為。',
+                pinOffsetTitle: '固定偏移閾值',
+                pinOffsetSubtitle: ({ value }: { value: string }) => `目前：${value}px`,
+                pinOffsetPromptTitle: '固定偏移閾值（像素）',
+                pinOffsetPromptBody: '設定距離底部多遠仍算作已固定。',
+                autoFollowTitle: '固定時自動跟隨',
+                autoFollowSubtitle: '當已固定時，自動跟隨新活動。',
+                jumpMinNewCountTitle: '跳轉按鈕最小數量',
+                jumpMinNewCountSubtitle: ({ value }: { value: string }) => `目前：${value}`,
+                jumpMinNewCountPromptTitle: '跳轉按鈕最小數量',
+                jumpMinNewCountPromptBody: '只有在有這麼多新項目到達後才顯示跳轉按鈕。',
+                jumpAnimateScrollTitle: '跳到底部時使用動畫',
+                jumpAnimateScrollSubtitle: '跳到底部時以動畫方式捲動。',
             },
         },
           toolDetailOverrides: {
-              title: 'å·¥å·ç´°ç¯è¦å¯«',
-                entrySubtitle: 'è¦å¯«åå¥å·¥å·',
-              footer: 'çºç¹å®å·¥å·è¦å¯«ç´°ç¯å±¤ç´ãè¦å¯«æå¨èçæ­£è¦åå¾å¥ç¨å°æ¨æºå·¥å·åç¨±ï¼V2ï¼ã',
-                expandedTitle: 'å±éç´°ç¯è¦å¯«',
-                expandedFooter: 'è¦å¯«ç¹å®å·¥å·çå±éç´°ç¯å±¤ç´ã',
+              title: '工具細節覆寫',
+                entrySubtitle: '覆寫個別工具',
+              footer: '為特定工具覆寫細節層級。覆寫會在舊版正規化後套用到標準工具名稱（V2）。',
+                expandedTitle: '展開細節覆寫',
+                expandedFooter: '覆寫特定工具的展開細節層級。',
           },
         permissions: {
-            title: 'æ¬é',
-            entrySubtitle: 'éåæ¬éè¨­å®',
-            footer: 'è¨­å®é è¨­æ¬éï¼ä»¥åè®æ´å¦ä½å¥ç¨å°å·è¡ä¸­çå·¥ä½éæ®µã',
-            promptSurfaceTitle: 'æ¬éæç¤º',
-            promptSurfaceFooter: 'é¸æå·¥ä½éæ®µæéæ¬éæ ¸åæç¤ºé¡¯ç¤ºçä½ç½®ã',
-            applyChangesFooter: 'é¸ææ¬éè®æ´ä½æå°å·è¡ä¸­çå·¥ä½éæ®µçæã',
-            backendFooter: 'è¨­å®ä½¿ç¨æ­¤å¾ç«¯ååå·¥ä½éæ®µæçé è¨­æ¬éæ¨¡å¼ã',
-            defaultPermissionModeTitle: 'é è¨­æ¬éæ¨¡å¼',
+            title: '權限',
+            entrySubtitle: '開啟權限設定',
+            footer: '設定預設權限，以及變更如何套用到執行中的工作階段。',
+            promptSurfaceTitle: '權限提示',
+            promptSurfaceFooter: '選擇工作階段期間權限核准提示顯示的位置。',
+            applyChangesFooter: '選擇權限變更何時對執行中的工作階段生效。',
+            backendFooter: '設定使用此後端啟動工作階段時的預設權限模式。',
+            defaultPermissionModeTitle: '預設權限模式',
             promptSurface: {
-                composerTitle: 'ç·¨è¼¯å¨éè¿ï¼å»ºè­°ï¼',
-                composerSubtitle: 'å¨è¼¸å¥æ¡éè¿é¡¯ç¤ºå®æ´çæ¬éå¡çã',
-                transcriptTitle: 'å¨éå­ç¨¿ä¸­',
-                transcriptSubtitle: 'å¨å·¥å·è¨æ¯å§é¡¯ç¤ºæ¬éæç¤ºã',
-                bothTitle: 'å©èçé¡¯ç¤º',
-                bothSubtitle: 'åæå¨ç·¨è¼¯å¨éè¿èéå­ç¨¿ä¸­é¡¯ç¤ºæç¤ºã',
+                composerTitle: '編輯器附近（建議）',
+                composerSubtitle: '在輸入框附近顯示完整的權限卡片。',
+                transcriptTitle: '在逐字稿中',
+                transcriptSubtitle: '在工具訊息內顯示權限提示。',
+                bothTitle: '兩者皆顯示',
+                bothSubtitle: '同時在編輯器附近與逐字稿中顯示提示。',
             },
             applyTiming: {
-                immediateTitle: 'ç«å³å¥ç¨',
-                nextPromptTitle: 'æ¼ä¸ä¸åè¨æ¯å¥ç¨',
+                immediateTitle: '立即套用',
+                nextPromptTitle: '於下一則訊息套用',
             },
         },
         subAgentGuidanceEntry: {
-            openSubtitle: 'éåå­ä»£çè¨­å®',
+            openSubtitle: '開啟子代理設定',
         },
           handoff: settingsSessionHandoffTranslationExtensions['zh-Hant'],
           sessionCreation: {
-              title: 'æ°å·¥ä½éæ®µå½çª',
-              footer: 'é¸ææ°å·¥ä½éæ®µå½çªçéåæ¹å¼ï¼ä»¥åå°æ¡æ·å¾å¦ä½å¡«å¥å®ã',
-              modalModeTitle: 'æ°å·¥ä½éæ®µå½çªæ¨¡å¼',
-              modalModeSimpleTitle: 'ç°¡å®',
-              modalModeSimpleSubtitle: 'éåä»¥è¼¸å¥æ¡çºä¸­å¿çç²¾ç°¡å½çªã',
-              modalModeWizardTitle: 'ç²¾é',
-              modalModeWizardSubtitle: 'éååå«ç¨ç«é¸æå¨çå¼å°å¼è¨­å®ã',
-              wizardModeTitle: 'ç²¾éæ¨¡å¼',
-              wizardModeEnabledSubtitle: 'éååå«ç¨ç«é¸æå¨çå¼å°å¼è¨­å®ã',
-              wizardModeDisabledSubtitle: 'ä½¿ç¨ä»¥è¼¸å¥æ¡çºä¸­å¿çç²¾ç°¡å½çªã',
-              rememberLastProjectSelectionsTitle: 'è¨ä½å°æ¡ä¸æ¬¡å·¥ä½éæ®µé¸æ',
-              rememberLastProjectSelectionsEnabledSubtitle: 'å°æ¡æ·å¾æéç¨ææ°å·¥ä½éæ®µçæ©å¨ãè³æå¤¾ãå¼æãæ¨¡åèå·¥ä½éæ®µé¸é ã',
-              rememberLastProjectSelectionsDisabledSubtitle: 'å°æ¡æ·å¾åªæé é¸å°æ¡æ©å¨èè³æå¤¾ã',
-              rememberLastEngineSelectionsTitle: 'è¨ä½æ¯åå¼æçä¸æ¬¡æ¨¡åèé¸é ',
-              rememberLastEngineSelectionsEnabledSubtitle: 'æ°å·¥ä½éæ®µæéåæ­¤å¸³æ¶ä¸æ¬¡é¸æçæ¨¡åãæ¨¡å¼èå¼æé¸é ã',
-              rememberLastEngineSelectionsDisabledSubtitle: 'æ°å·¥ä½éæ®µæä½¿ç¨é è¨­å¼ï¼é¤éå°æ¡æ·å¾æèç¨¿æä¾è¨­å®ã',
-              wizardSettingsTitle: 'æ°å·¥ä½éæ®µç²¾é',
-              wizardSettingsSubtitle: 'é¸ææ¯åç²¾éé¸æå¨è¦é¡¯ç¤ºçºæ¸å®æä¸æé¸å®ã',
-              wizardDispositionTitle: 'ç²¾éçé¢',
-              wizardDispositionSubtitle: 'é¸æåªäºç²¾éé¸æå¨é¡¯ç¤ºçºæ¸å®æä¸æé¸å®ã',
-              wizardLayoutTitle: 'ç²¾éçé¢',
-              wizardLayoutFooter: 'æ§å¶å¯¬è¢å¹ä¸ç²¾éåæ®µçæåæ¹å¼ã',
-              wizardColumnsTitle: 'éæ¬çé¢',
-              wizardColumnsEnabledSubtitle: 'å¨å¯¬è¢å¹ä¸ä¸¦æé¡¯ç¤ºç¸éé¸æå¨ã',
-              wizardColumnsDisabledSubtitle: 'å°ææç²¾éé¸æå¨å çå¨å®æ¬ä¸­ã',
-              defaultWorktreeTitle: 'çºæ°å·¥ä½éæ®µå»ºç« worktree',
-              defaultWorktreeEnabledSubtitle: 'å¨æ°ç worktree ä¸­ååæ¯åæ°ç Git å·¥ä½éæ®µã',
-              defaultWorktreeDisabledSubtitle: 'å¨æé¸è³æå¤¾ä¸­ååæ°ç Git å·¥ä½éæ®µã',
-              wizardPresentationTitle: 'ç²¾éé¸æå¨çé¢',
-              wizardPresentationFooter: 'Auto æå°ç­åæ®µä¿ççºæ¸å®ï¼ä¸¦å°é·åæ®µåæçºå¯æå°ä¸æé¸å®ã',
+              title: '新工作階段彈窗',
+              footer: '選擇新工作階段彈窗的開啟方式，以及專案捷徑如何填入它。',
+              modalModeTitle: '新工作階段彈窗模式',
+              modalModeSimpleTitle: '簡單',
+              modalModeSimpleSubtitle: '開啟以輸入框為中心的精簡彈窗。',
+              modalModeWizardTitle: '精靈',
+              modalModeWizardSubtitle: '開啟包含獨立選擇器的引導式設定。',
+              wizardModeTitle: '精靈模式',
+              wizardModeEnabledSubtitle: '開啟包含獨立選擇器的引導式設定。',
+              wizardModeDisabledSubtitle: '使用以輸入框為中心的精簡彈窗。',
+              rememberLastProjectSelectionsTitle: '記住專案上次工作階段選擇',
+              rememberLastProjectSelectionsEnabledSubtitle: '專案捷徑會重用最新工作階段的機器、資料夾、引擎、模型與工作階段選項。',
+              rememberLastProjectSelectionsDisabledSubtitle: '專案捷徑只會預選專案機器與資料夾。',
+              rememberLastEngineSelectionsTitle: '記住每個引擎的上次模型與選項',
+              rememberLastEngineSelectionsEnabledSubtitle: '新工作階段會還原此帳戶上次選擇的模型、模式與引擎選項。',
+              rememberLastEngineSelectionsDisabledSubtitle: '新工作階段會使用預設值，除非專案捷徑或草稿提供設定。',
+              wizardSettingsTitle: '新工作階段精靈',
+              wizardSettingsSubtitle: '選擇每個精靈選擇器要顯示為清單或下拉選單。',
+              wizardDispositionTitle: '精靈版面',
+              wizardDispositionSubtitle: '選擇哪些精靈選擇器顯示為清單或下拉選單。',
+              wizardLayoutTitle: '精靈版面',
+              wizardLayoutFooter: '控制寬螢幕上精靈區段的排列方式。',
+              wizardColumnsTitle: '雙欄版面',
+              wizardColumnsEnabledSubtitle: '在寬螢幕上並排顯示相關選擇器。',
+              wizardColumnsDisabledSubtitle: '將所有精靈選擇器堆疊在單欄中。',
+              defaultWorktreeTitle: '為新工作階段建立 worktree',
+              defaultWorktreeEnabledSubtitle: '在新的 worktree 中啟動每個新的 Git 工作階段。',
+              defaultWorktreeDisabledSubtitle: '在所選資料夾中啟動新的 Git 工作階段。',
+              wizardPresentationTitle: '精靈選擇器版面',
+              wizardPresentationFooter: 'Auto 會將短區段保留為清單，並將長區段切換為可搜尋下拉選單。',
               wizardPresentationAutoTitle: 'Auto',
-              wizardPresentationAutoSubtitle: 'è® Happier ä¾å§å®¹æ¸éé¸ææä½³çé¢ã',
-              wizardPresentationListTitle: 'æ¸å®',
-              wizardPresentationListSubtitle: 'ç´æ¥å¨ç²¾éä¸­é¡¯ç¤ºææåã',
-              wizardPresentationDropdownTitle: 'ä¸æé¸å®',
-              wizardPresentationDropdownSubtitle: 'é¡¯ç¤ºä¸åå¯éåå®æ´é¸æå¨çç²¾ç°¡åã',
+              wizardPresentationAutoSubtitle: '讓 Happier 依內容數量選擇最佳版面。',
+              wizardPresentationListTitle: '清單',
+              wizardPresentationListSubtitle: '直接在精靈中顯示所有列。',
+              wizardPresentationDropdownTitle: '下拉選單',
+              wizardPresentationDropdownSubtitle: '顯示一個可開啟完整選擇器的精簡列。',
           },
           promptPersonalization: {
               title: 'Prompt personalization',
@@ -7699,738 +7699,738 @@ settingsSession: {
               askAgentToSuggestReplyOptionsDisabledSubtitle: 'The prompt does not ask agents to add quick reply options.',
           },
           defaultPermissions: {
-              title: 'é è¨­æ¬é',
-              footer: 'ååæ°å·¥ä½éæ®µæå¥ç¨ãè¨­å®æªå¯é¸æè¦å¯«æ­¤å¼ã',
-              applyPermissionChangesTitle: 'å¥ç¨æ¬éè®æ´',
-              applyPermissionChangesImmediateSubtitle: 'ç«å³å¥ç¨å°å·è¡ä¸­çå·¥ä½éæ®µï¼ææ´æ°å·¥ä½éæ®µä¸­ç¹¼è³æï¼ã',
-              applyPermissionChangesNextPromptSubtitle: 'åæ¼ä¸ä¸åè¨æ¯æå¥ç¨ã',
+              title: '預設權限',
+              footer: '啟動新工作階段時套用。設定檔可選擇覆寫此值。',
+              applyPermissionChangesTitle: '套用權限變更',
+              applyPermissionChangesImmediateSubtitle: '立即套用到執行中的工作階段（會更新工作階段中繼資料）。',
+              applyPermissionChangesNextPromptSubtitle: '僅於下一則訊息時套用。',
           },
           defaultStorage: {
-              title: 'é è¨­å·¥ä½éæ®µé¡å',
-              footer: 'é¸ææ°å·¥ä½éæ®µè¦ä»¥ Happier å·¥ä½éæ®µï¼æç´æ¥ç±æä¾èæ¯æ´çå·¥ä½éæ®µååã',
-              globalTitle: 'å¨åé è¨­',
-              persistedSubtitle: 'é è¨­å°æ°å·¥ä½éæ®µå²å­å¨ Happier ä¸­ï¼ä¸¦å¨è£ç½®éåæ­¥ã',
-              directSubtitle: 'å¨æä¾èæ¯æ´æï¼ååç¶å®æ©å¨çç´æ¥å·¥ä½éæ®µã',
-              globalSubtitle: ({ label }: { label: string }) => `å¨åé è¨­ï¼${label}`,
-              useGlobalDefault: 'ä½¿ç¨å¨åé è¨­',
-              currently: ({ label }: { label: string }) => `ç®åï¼${label}`,
+              title: '預設工作階段類型',
+              footer: '選擇新工作階段要以 Happier 工作階段，或直接由提供者支援的工作階段啟動。',
+              globalTitle: '全域預設',
+              persistedSubtitle: '預設將新工作階段儲存在 Happier 中，並在裝置間同步。',
+              directSubtitle: '在提供者支援時，啟動綁定機器的直接工作階段。',
+              globalSubtitle: ({ label }: { label: string }) => `全域預設：${label}`,
+              useGlobalDefault: '使用全域預設',
+              currently: ({ label }: { label: string }) => `目前：${label}`,
           },
           replayResume: {
-              title: 'éæ­æ¢å¾©',
-              footer: 'ç¶ä¾æåæ¢å¾©åè½ä¸å¯ç¨æï¼å¯é¸æææè¿çéå­ç¨¿è¨æ¯éæ­å°æ°å·¥ä½éæ®µä½çºå§å®¹ã',
-              enabledTitle: 'åç¨éæ­æ¢å¾©',
-              enabledSubtitleOn: 'ç¶ä¾æåæ¢å¾©åè½ä¸å¯ç¨æï¼æä¾ä»¥éæ­æ¹å¼æ¢å¾©ã',
-              enabledSubtitleOff: 'ä¸è¦æä¾ä»¥éæ­æ¹å¼æ¢å¾©ã',
-              strategyTitle: 'éæ­ç­ç¥',
+              title: '重播恢復',
+              footer: '當供應商恢復功能不可用時，可選擇把最近的逐字稿訊息重播到新工作階段作為內容。',
+              enabledTitle: '啟用重播恢復',
+              enabledSubtitleOn: '當供應商恢復功能不可用時，提供以重播方式恢復。',
+              enabledSubtitleOff: '不要提供以重播方式恢復。',
+              strategyTitle: '重播策略',
               strategy: {
-                  recentTitle: 'æè¿è¨æ¯',
-                  recentSubtitle: 'åªä½¿ç¨æè¿çéå­ç¨¿è¨æ¯ã',
-                  summaryRecentTitle: 'æè¦ + æè¿è¨æ¯ï¼å¯¦é©ï¼',
-                  summaryRecentSubtitle: 'åå«ç°¡ç­æè¦èæè¿è¨æ¯ï¼ç¡åèçºï¼ã',
+                  recentTitle: '最近訊息',
+                  recentSubtitle: '只使用最近的逐字稿訊息。',
+                  summaryRecentTitle: '摘要 + 最近訊息（實驗）',
+                  summaryRecentSubtitle: '包含簡短摘要與最近訊息（盡力而為）。',
               },
               summaryRunner: {
-                  title: 'æè¦å·è¡å¨ï¼æéï¼',
-                  backendTitle: 'å¾ç«¯',
+                  title: '摘要執行器（按需）',
+                  backendTitle: '後端',
                   backendPlaceholder: 'claude',
-                  searchBackendsPlaceholder: 'æå°å¾ç«¯â¦',
-                  modelTitle: 'æ¨¡å',
+                  searchBackendsPlaceholder: '搜尋後端…',
+                  modelTitle: '模型',
                   modelPlaceholder: 'default',
-                  searchModelsPlaceholder: 'æå°æ¨¡åâ¦',
-                  notSet: 'æªè¨­å®',
-                  customTitle: 'èªè¨',
-                  customBackendIdSubtitle: 'è¼¸å¥å¾ç«¯ IDï¼ä¾å¦ claudeï¼ã',
-                  customModelIdSubtitle: 'è¼¸å¥æ¨¡å IDï¼ä¾å¦ defaultï¼ã',
-                  requiresModelNotice: 'è«å¨ä¸æ¹é¸ææè¦æ¨¡åãæªé¸ææï¼éæ­å°åä½¿ç¨æè¿çè¨æ¯ã',
-                  requiresExecutionRunsNotice: 'æè¦éè¦å·è¡éè¡ï¼ä½æ­¤å¸³æ¶å·²ééè©²åè½ãéæ­å°åä½¿ç¨æè¿çè¨æ¯ã',
+                  searchModelsPlaceholder: '搜尋模型…',
+                  notSet: '未設定',
+                  customTitle: '自訂',
+                  customBackendIdSubtitle: '輸入後端 ID（例如 claude）。',
+                  customModelIdSubtitle: '輸入模型 ID（例如 default）。',
+                  requiresModelNotice: '請在下方選擇摘要模型。未選擇時，重播將僅使用最近的訊息。',
+                  requiresExecutionRunsNotice: '摘要需要執行運行，但此帳戶已關閉該功能。重播將僅使用最近的訊息。',
               },
-              recentMessagesTitle: 'è¦åå«çæè¿è¨æ¯',
+              recentMessagesTitle: '要包含的最近訊息',
               recentMessagesPlaceholder: '16',
-              maxSeedCharsTitle: 'éæ­ç¨®å­å¤§å°ä¸éï¼å­åï¼',
+              maxSeedCharsTitle: '重播種子大小上限（字元）',
               maxSeedCharsPlaceholder: '50000',
-              maxSeedCharsRange: ({ min, max }: { min: number; max: number }) => `${min} å° ${max} åå­åãè¶åºæ­¤ç¯åçæ¸å¼æå²å­çºææ¥è¿çéå¼ã`,
+              maxSeedCharsRange: ({ min, max }: { min: number; max: number }) => `${min} 到 ${max} 個字元。超出此範圍的數值會儲存為最接近的限值。`,
           },
           toolDetailLevel: {
-              titleOnlyTitle: 'åæ¨é¡',
-              titleOnlySubtitle: 'å¨æéè»¸ä¸­åªé¡¯ç¤ºå·¥å·åç¨±ï¼é±èå¯æ¨é¡ãçæèå§å®¹ï¼ã',
-                compactTitle: 'ç²¾ç°¡',
-                compactSubtitle: 'å®è¡é¡¯ç¤ºå·¥å·åç¨± + è¡å§å¯æ¨é¡ + çæï¼é±èå§å®¹ï¼ã',
-              summaryTitle: 'æè¦',
-              summarySubtitle: 'å¨æéè»¸ä¸­é¡¯ç¤ºç²¾ç°¡ä¸å®å¨çæè¦ã',
-              fullTitle: 'å®æ´',
-              fullSubtitle: 'å¨æéè»¸ä¸­è¡å§é¡¯ç¤ºå®æ´ç´°ç¯ã',
-            defaultTitle: 'é è¨­',
-            defaultSubtitle: 'ä½¿ç¨å¨åé è¨­ã',
-            styleDefaultTitle: 'é è¨­ï¼å»ºè­°ï¼',
-            styleDefaultSubtitle: 'å¡çï¼æè¦ãå·¥å·æµï¼ç²¾ç°¡ã',
-            expandedStyleDefaultTitle: 'é è¨­ï¼å»ºè­°ï¼',
-            expandedStyleDefaultSubtitle: 'å¡çï¼å®æ´ãå·¥å·æµï¼æè¦ã',
+              titleOnlyTitle: '僅標題',
+              titleOnlySubtitle: '在時間軸中只顯示工具名稱（隱藏副標題、狀態與內容）。',
+                compactTitle: '精簡',
+                compactSubtitle: '單行顯示工具名稱 + 行內副標題 + 狀態（隱藏內容）。',
+              summaryTitle: '摘要',
+              summarySubtitle: '在時間軸中顯示精簡且安全的摘要。',
+              fullTitle: '完整',
+              fullSubtitle: '在時間軸中行內顯示完整細節。',
+            defaultTitle: '預設',
+            defaultSubtitle: '使用全域預設。',
+            styleDefaultTitle: '預設（建議）',
+            styleDefaultSubtitle: '卡片：摘要。工具流：精簡。',
+            expandedStyleDefaultTitle: '預設（建議）',
+            expandedStyleDefaultSubtitle: '卡片：完整。工具流：摘要。',
         },
         terminalConnect: {
-            title: 'çµç«¯é£ç·',
-            legacySecretExportTitle: 'èçç§å¯å¯åºï¼ç¸å®¹æ§ï¼',
+            title: '終端連線',
+            legacySecretExportTitle: '舊版秘密匯出（相容性）',
             legacySecretExportEnabledSubtitle:
-                'å·²åç¨ï¼å°ä½ çèçå¸³æ¶ç§å¯å¯åºå°çµç«¯ï¼è®è¼èççµç«¯ä»å¯é£ç·ãä¸å»ºè­°ä½¿ç¨ã',
+                '已啟用：將你的舊版帳戶秘密匯出到終端，讓較舊的終端仍可連線。不建議使用。',
             legacySecretExportDisabledSubtitle:
-                'å·²åç¨ï¼å»ºè­°ï¼ï¼åªç¨å§å®¹éé°ä½å»ºçµç«¯ï¼Terminal Connect V2ï¼ã',
+                '已停用（建議）：只用內容金鑰佈建終端（Terminal Connect V2）。',
         },
         windows: {
             title: 'Windows',
-            defaultModeTitle: 'é è¨­ Windows é ç«¯å·¥ä½éæ®µæ¨¡å¼',
-            windowNameTitle: 'Windows Terminal è¦çªåç¨±',
+            defaultModeTitle: '預設 Windows 遠端工作階段模式',
+            windowNameTitle: 'Windows Terminal 視窗名稱',
             windowNamePlaceholder: 'happier',
-            windowNameHint: 'å¨ Windows Terminal éåçå·¥ä½éæ®µæä½¿ç¨éåå½åè¦çªï¼è®æ°çå·¥ä½éæ®µå¯ä»¥é¡¯ç¤ºçºåé ã',
+            windowNameHint: '在 Windows Terminal 開啟的工作階段會使用這個命名視窗，讓新的工作階段可以顯示為分頁。',
         },
     },
     windowsRemoteSessionLaunchMode: {
-        hidden: 'é±è',
-        shortHidden: 'é±è',
-        hiddenSubtitle: 'å¨èæ¯ååå·¥ä½éæ®µèä¸éåçµç«¯æ©è¦çªã',
+        hidden: '隱藏',
+        shortHidden: '隱藏',
+        hiddenSubtitle: '在背景啟動工作階段而不開啟終端機視窗。',
         windowsTerminal: 'Windows Terminal',
         shortWindowsTerminal: 'WT',
-        windowsTerminalSubtitle: 'å¨å±äº«ç Windows Terminal è¦çªä¸­ä»¥åé éåå·¥ä½éæ®µã',
-        console: 'ä¸»æ§å°',
-        shortConsole: 'ä¸»æ§å°',
-        consoleSubtitle: 'å¨æ¨æºç Windows ä¸»æ§å°è¦çªä¸­éåå·¥ä½éæ®µã',
+        windowsTerminalSubtitle: '在共享的 Windows Terminal 視窗中以分頁開啟工作階段。',
+        console: '主控台',
+        shortConsole: '主控台',
+        consoleSubtitle: '在標準的 Windows 主控台視窗中開啟工作階段。',
       },
     settingsVoice: {
         // Voice settings screen
-        modeTitle: 'èªé³',
-        modeDescription: 'è¨­å®èªé³åè½ãæ¨å¯ä»¥å®å¨ééèªé³ãä½¿ç¨ Happier Voiceï¼éè¦è¨é±ï¼ï¼æä½¿ç¨æ¨èªå·±ç ElevenLabs å¸³æ¶ã',
+        modeTitle: '語音',
+        modeDescription: '設定語音功能。您可以完全關閉語音、使用 Happier Voice（需要訂閱），或使用您自己的 ElevenLabs 帳戶。',
         mode: {
-            off: 'éé',
-            offSubtitle: 'ééææèªé³åè½',
+            off: '關閉',
+            offSubtitle: '關閉所有語音功能',
             happier: 'Happier Voice',
-            happierSubtitle: 'ä½¿ç¨ Happier Voiceï¼éè¦è¨é±ï¼',
-            local: 'æ¬æ© OSS èªé³',
-            localSubtitle: 'ä½¿ç¨æ¬æ© OpenAI ç¸å®¹ç STT/TTS ç«¯é»',
-            byo: 'ä½¿ç¨æç ElevenLabs',
-            byoSubtitle: 'ä½¿ç¨æ¨èªå·±ç ElevenLabs API éé°èä»£ç',
+            happierSubtitle: '使用 Happier Voice（需要訂閱）',
+            local: '本機 OSS 語音',
+            localSubtitle: '使用本機 OpenAI 相容的 STT/TTS 端點',
+            byo: '使用我的 ElevenLabs',
+            byoSubtitle: '使用您自己的 ElevenLabs API 金鑰與代理',
         },
         ui: {
-            title: 'èªé³ä»é¢',
-            footer: 'å¯é¸çèªé³äºä»¶è¢å¹æ´»åæµï¼ä¸æå¯«å¥æè©±ï¼ã',
-            activityFeedEnabled: 'åç¨èªé³æ´»åæµ',
-            activityFeedEnabledSubtitle: 'ä½¿ç¨èªé³æé¡¯ç¤ºæè¿çèªé³äºä»¶',
-            activityFeedAutoExpandOnStart: 'éå§æèªåå±é',
-            activityFeedAutoExpandOnStartSubtitle: 'èªé³éå§æèªåå±éæ´»åæµ',
-            scopeTitle: 'é è¨­èªé³ç¯å',
-            scopeSubtitle: 'é¸æé è¨­å°èªé³è¦çºå¨åï¼å¸³èï¼ææè©±ç¯åã',
-            scopeGlobal: 'å¨åï¼å¸³èï¼',
-            scopeGlobalSubtitle: 'å°è¦½æä¿æå¯è¦ï¼ä¸¦å¯åæç®æ¨æè©±',
-            scopeSession: 'æè©±',
-            scopeSessionSubtitle: 'å¨ååèªé³çæè©±ä¸­é²è¡æ§å¶',
+            title: '語音介面',
+            footer: '可選的語音事件螢幕活動流（不會寫入會話）。',
+            activityFeedEnabled: '啟用語音活動流',
+            activityFeedEnabledSubtitle: '使用語音時顯示最近的語音事件',
+            activityFeedAutoExpandOnStart: '開始時自動展開',
+            activityFeedAutoExpandOnStartSubtitle: '語音開始時自動展開活動流',
+            scopeTitle: '預設語音範圍',
+            scopeSubtitle: '選擇預設將語音視為全域（帳號）或會話範圍。',
+            scopeGlobal: '全域（帳號）',
+            scopeGlobalSubtitle: '導覽時保持可見，並可切換目標會話',
+            scopeSession: '會話',
+            scopeSessionSubtitle: '在啟動語音的會話中進行控制',
         },
 	            byo: {
-	                title: 'ä½¿ç¨æç ElevenLabs',
+	                title: '使用我的 ElevenLabs',
 	                agentReuseDialog: {
-	                    title: 'Happier ä»£çå·²å­å¨',
+	                    title: 'Happier 代理已存在',
 	                    messageWithId: ({ name, id }: { name: string; id: string }) =>
-	                        `æåæ¾å°ä¸åæ¢æç ElevenLabs ä»£çï¼ã${name}ãï¼idï¼${id}ï¼ã\n\nè¦æ´æ°å®éæ¯å»ºç«æ°çï¼`,
+	                        `我們找到一個既有的 ElevenLabs 代理（「${name}」，id：${id}）。\n\n要更新它還是建立新的？`,
 	                    messageNoId: ({ name }: { name: string }) =>
-	                        `æåæ¾å°ä¸åæ¢æç ElevenLabs ä»£çï¼ã${name}ãï¼ã\n\nè¦æ´æ°å®éæ¯å»ºç«æ°çï¼`,
+	                        `我們找到一個既有的 ElevenLabs 代理（「${name}」）。\n\n要更新它還是建立新的？`,
 	                    actions: {
-	                        createNew: 'æ°å¢',
-	                        updateExisting: 'æ´æ°æ¢æ',
+	                        createNew: '新增',
+	                        updateExisting: '更新既有',
 	                    },
 	                },
-	                configured: 'å·²è¨­å®ãèªé³ä½¿ç¨éå°è¨å¥æ¨ç ElevenLabs å¸³æ¶ã',
-	                notConfigured: 'è¼¸å¥æ¨ç ElevenLabs API éé°èä»£ç IDï¼å³å¯å¨ç¡è¨é±çææ³ä¸ä½¿ç¨èªé³ã',
-                createAccount: 'å»ºç« ElevenLabs å¸³è',
-                createAccountSubtitle: 'å»ºç« API Key åè«åè¨»åï¼æç»å¥ï¼',
-                openApiKeys: 'éå ElevenLabs API éé°',
-                openApiKeysSubtitle: 'ElevenLabs â Developers â API Keys â Create API key',
-                    apiKeyHelp: 'å¦ä½å»ºç« API éé°',
-                    apiKeyHelpSubtitle: 'å»ºç«ä¸¦è¤è£½ ElevenLabs API éé°çéæ­¥èªªæ',
-                    apiKeyHelpDialogTitle: 'å»ºç« ElevenLabs API éé°',
-                    apiKeyHelpDialogBody: 'éå ElevenLabs â Developers â API Keys â Create API key â è¤è£½éé°ã',
-                autoprovCreate: 'å»ºç« Happier ä»£ç',
-                autoprovCreateSubtitle: 'ä½¿ç¨æ¨ç API éé°å¨ ElevenLabs å¸³æ¶ä¸­å»ºç«ä¸¦è¨­å® Happier ä»£ç',
-                autoprovUpdate: 'æ´æ°ä»£ç',
-                autoprovUpdateSubtitle: 'å°æ¨çä»£çæ´æ°å°ææ°ç Happier ç¯æ¬',
-              autoprovCreated: ({ agentId }: { agentId: string }) => `å·²å»ºç«ä»£çï¼${agentId}`,
-            autoprovUpdated: 'ä»£çå·²æ´æ°',
-            autoprovFailed: 'å»ºç«/æ´æ°ä»£çå¤±æãè«åè©¦ä¸æ¬¡ã',
-            agentId: 'ä»£ç ID',
-            agentIdSet: 'å·²è¨­å®',
-            agentIdNotSet: 'æªè¨­å®',
-            agentIdTitle: 'ElevenLabs ä»£ç ID',
-            agentIdDescription: 'è¼¸å¥æ¨å¨ ElevenLabs åè¡¨æ¿ä¸­çä»£ç IDã',
+	                configured: '已設定。語音使用量將記入您的 ElevenLabs 帳戶。',
+	                notConfigured: '輸入您的 ElevenLabs API 金鑰與代理 ID，即可在無訂閱的情況下使用語音。',
+                createAccount: '建立 ElevenLabs 帳號',
+                createAccountSubtitle: '建立 API Key 前請先註冊（或登入）',
+                openApiKeys: '開啟 ElevenLabs API 金鑰',
+                openApiKeysSubtitle: 'ElevenLabs → Developers → API Keys → Create API key',
+                    apiKeyHelp: '如何建立 API 金鑰',
+                    apiKeyHelpSubtitle: '建立並複製 ElevenLabs API 金鑰的逐步說明',
+                    apiKeyHelpDialogTitle: '建立 ElevenLabs API 金鑰',
+                    apiKeyHelpDialogBody: '開啟 ElevenLabs → Developers → API Keys → Create API key → 複製金鑰。',
+                autoprovCreate: '建立 Happier 代理',
+                autoprovCreateSubtitle: '使用您的 API 金鑰在 ElevenLabs 帳戶中建立並設定 Happier 代理',
+                autoprovUpdate: '更新代理',
+                autoprovUpdateSubtitle: '將您的代理更新到最新的 Happier 範本',
+              autoprovCreated: ({ agentId }: { agentId: string }) => `已建立代理：${agentId}`,
+            autoprovUpdated: '代理已更新',
+            autoprovFailed: '建立/更新代理失敗。請再試一次。',
+            agentId: '代理 ID',
+            agentIdSet: '已設定',
+            agentIdNotSet: '未設定',
+            agentIdTitle: 'ElevenLabs 代理 ID',
+            agentIdDescription: '輸入您在 ElevenLabs 儀表板中的代理 ID。',
             agentIdPlaceholder: 'agent_...',
-            apiKey: 'API éé°',
-            apiKeySet: 'å·²è¨­å®',
-            apiKeyNotSet: 'æªè¨­å®',
-            apiKeyTitle: 'ElevenLabs API éé°',
-            apiKeyDescription: 'è¼¸å¥æ¨ç ElevenLabs API éé°ãæ­¤è³ææå¨è£ç½®ä¸å å¯å²å­ã',
+            apiKey: 'API 金鑰',
+            apiKeySet: '已設定',
+            apiKeyNotSet: '未設定',
+            apiKeyTitle: 'ElevenLabs API 金鑰',
+            apiKeyDescription: '輸入您的 ElevenLabs API 金鑰。此資料會在裝置上加密儲存。',
             apiKeyPlaceholder: 'xi-api-key',
-            voiceSearchPlaceholder: 'æå°è²é³',
-            speakerBoostTitle: 'èªªè©±èå¢å¼·',
-            speakerBoostSubtitle: 'æåæ¸æ°åº¦èè¨å ´æï¼é¸å¡«ï¼ã',
-            speakerBoostAuto: 'èªå',
-            speakerBoostAutoSubtitle: 'ä½¿ç¨ ElevenLabs é è¨­å¼ã',
-            speakerBoostOn: 'éå',
-            speakerBoostOnSubtitle: 'å¼·å¶éåèªªè©±èå¢å¼·ã',
-            speakerBoostOff: 'éé',
-            speakerBoostOffSubtitle: 'å¼·å¶ééèªªè©±èå¢å¼·ã',
-            voiceGroupTitle: 'è²é³',
-            voiceGroupFooter: 'é¸æ ElevenLabs ä»£ççèªªè©±æ¹å¼ãè®æ´æå¨æ´æ°ä»£çå¾çæã',
-            provisioningGroupTitle: 'ä»£çéç½®',
-            provisioningGroupFooter: 'å¦æä½ æ´æ¹äºè²é³/èª¿æ ¡ï¼è«é»æãæ´æ°ä»£çãä»¥å¨ ElevenLabs ä¸­å¥ç¨ã',
-            apiKeySaveFailed: 'ç¡æ³å²å­ API éé°ãè«åè©¦ä¸æ¬¡ã',
-            disconnect: 'ä¸­æ·é£ç·',
-            disconnectSubtitle: 'ç§»é¤æ­¤è£ç½®ä¸å²å­ç ElevenLabs æè­',
-            disconnectTitle: 'ä¸­æ· ElevenLabs é£ç·',
-            disconnectDescription: 'éå°å¾æ­¤è£ç½®ç§»é¤æ¨å·²å²å­ç ElevenLabs API éé°èä»£ç IDã',
-            disconnectConfirm: 'ä¸­æ·é£ç·',
+            voiceSearchPlaceholder: '搜尋聲音',
+            speakerBoostTitle: '說話者增強',
+            speakerBoostSubtitle: '提升清晰度與臨場感（選填）。',
+            speakerBoostAuto: '自動',
+            speakerBoostAutoSubtitle: '使用 ElevenLabs 預設值。',
+            speakerBoostOn: '開啟',
+            speakerBoostOnSubtitle: '強制開啟說話者增強。',
+            speakerBoostOff: '關閉',
+            speakerBoostOffSubtitle: '強制關閉說話者增強。',
+            voiceGroupTitle: '聲音',
+            voiceGroupFooter: '選擇 ElevenLabs 代理的說話方式。變更會在更新代理後生效。',
+            provisioningGroupTitle: '代理配置',
+            provisioningGroupFooter: '如果你更改了聲音/調校，請點擊「更新代理」以在 ElevenLabs 中套用。',
+            apiKeySaveFailed: '無法儲存 API 金鑰。請再試一次。',
+            disconnect: '中斷連線',
+            disconnectSubtitle: '移除此裝置上儲存的 ElevenLabs 憑證',
+            disconnectTitle: '中斷 ElevenLabs 連線',
+            disconnectDescription: '這將從此裝置移除您已儲存的 ElevenLabs API 金鑰與代理 ID。',
+            disconnectConfirm: '中斷連線',
         },
         local: {
-            title: 'æ¬æ© OSS èªé³',
-            footer: 'è¨­å® speech-to-text (STT) è text-to-speech (TTS) ç OpenAI ç¸å®¹ç«¯é»ã',
-            localhostWarning: 'æ³¨æï¼"localhost" è "127.0.0.1" éå¸¸ç¡æ³å¨ææ©ä¸ä½¿ç¨ãè«ä½¿ç¨é»è¦ç LAN IP æé§éã',
-            notSet: 'æªè¨­å®',
-            apiKeySet: 'å·²è¨­å®',
-            apiKeyNotSet: 'æªè¨­å®',
+            title: '本機 OSS 語音',
+            footer: '設定 speech-to-text (STT) 與 text-to-speech (TTS) 的 OpenAI 相容端點。',
+            localhostWarning: '注意："localhost" 與 "127.0.0.1" 通常無法在手機上使用。請使用電腦的 LAN IP 或隧道。',
+            notSet: '未設定',
+            apiKeySet: '已設定',
+            apiKeyNotSet: '未設定',
             baseUrlPlaceholder: 'http://192.168.1.10:8000/v1',
-            apiKeyPlaceholder: 'é¸å¡«',
-            apiKeySaveFailed: 'ç¡æ³å²å­ API éé°ãè«åè©¦ä¸æ¬¡ã',
+            apiKeyPlaceholder: '選填',
+            apiKeySaveFailed: '無法儲存 API 金鑰。請再試一次。',
             googleGeminiStt: {
                 provider: {
-                    title: 'Google Geminiï¼é³è¨ï¼',
-                    subtitle: 'ä½¿ç¨ Gemini å¤æ¨¡ææ¨¡åè½éé³è¨ã',
-                    detail: 'è°·æ­ Gemini',
+                    title: 'Google Gemini（音訊）',
+                    subtitle: '使用 Gemini 多模態模型轉錄音訊。',
+                    detail: '谷歌 Gemini',
                 },
                 apiKey: {
-                    title: 'Gemini API éé°',
-                    promptTitle: 'Gemini API éé°',
-                    promptBody: 'å¨ Google AI Studioï¼Gemini APIï¼ä¸­å»ºç« API éé°ã',
+                    title: 'Gemini API 金鑰',
+                    promptTitle: 'Gemini API 金鑰',
+                    promptBody: '在 Google AI Studio（Gemini API）中建立 API 金鑰。',
                 },
                 model: {
-                    title: 'Gemini æ¨¡å',
-                    subtitle: 'é¸æç¨æ¼è½éç Gemini æ¨¡åã',
-                    searchPlaceholder: 'æå°æ¨¡å',
-                    customTitle: 'èªè¨æ¨¡å IDâ¦',
-                    customSubtitle: 'æåè¼¸å¥æ¨¡ååç¨±ã',
-                    loadingModelsTitle: 'æ­£å¨è¼å¥æ¨¡åâ¦',
-                    promptTitle: 'Gemini æ¨¡å',
-                    promptBody: 'ç¯ä¾ï¼gemini-2.5-flash',
+                    title: 'Gemini 模型',
+                    subtitle: '選擇用於轉錄的 Gemini 模型。',
+                    searchPlaceholder: '搜尋模型',
+                    customTitle: '自訂模型 ID…',
+                    customSubtitle: '手動輸入模型名稱。',
+                    loadingModelsTitle: '正在載入模型…',
+                    promptTitle: 'Gemini 模型',
+                    promptBody: '範例：gemini-2.5-flash',
                 },
                 language: {
-                    title: 'èªè¨',
-                    subtitle: 'å¯é¸æç¤ºï¼ç¨æ¼æé«è½éæºç¢ºæ§ã',
-                    searchPlaceholder: 'æå°èªè¨',
-                    autoTitle: 'èªå',
-                    autoSubtitle: 'ä¸æä¾èªè¨æç¤ºã',
+                    title: '語言',
+                    subtitle: '可選提示，用於提高轉錄準確性。',
+                    searchPlaceholder: '搜尋語言',
+                    autoTitle: '自動',
+                    autoSubtitle: '不提供語言提示。',
                 },
             },
             modelPackDownload: {
                 progress: ({ loaded, total }: { loaded: string; total: string }) => `${loaded} / ${total}`,
                 progressWithFiles: ({ loaded, total, filesDone, filesTotal }: { loaded: string; total: string; filesDone: number; filesTotal: number }) =>
-                    `${loaded} / ${total} Â· ${filesDone} / ${filesTotal} åæªæ¡`,
-                progressAccessibilityLabel: "ä¸è¼é²åº¦",
-                verifyingDetail: "æ­£å¨é©è­",
+                    `${loaded} / ${total} · ${filesDone} / ${filesTotal} 個檔案`,
+                progressAccessibilityLabel: "下載進度",
+                verifyingDetail: "正在驗證",
                 verifyingProgress: ({ verified, total, filesDone, filesTotal }: { verified: string; total: string; filesDone: number; filesTotal: number }) =>
-                    `å·²é©è­ ${verified} / ${total} Â· ${filesDone} / ${filesTotal} åæªæ¡`,
-                verifyingAccessibilityLabel: "é©è­é²åº¦",
-                failedDetail: "å¤±æ",
-                failedSubtitle: "ç¡æ³æºåæ¨¡åãè¼é»ä»¥éè©¦ã",
-                failedResumableSubtitle: ({ size }: { size: string }) => `ä¸è¼æªå®æãå·²ä¿ç ${size}ï¼è¼é»å³å¯ç¹¼çºã`,
-                incompleteDetail: "æªå®æ",
-                incompleteSubtitle: ({ size }: { size: string }) => `ç®åå·²ä¸è¼ ${size}ãè¼é»ä»¥ç¹¼çºã`,
-                discardSubtitle: "åªé¤æªå®æçä¸è¼ä»¥éæ¾ç©ºéã",
-                discardConfirmTitle: "è¦æ¾æ£æªå®æçä¸è¼åï¼",
-                discardConfirmBody: ({ size }: { size: string }) => `éæåªé¤ç®åå·²ä¸è¼ç ${size}ãä¹å¾å¯ä»¥éæ°ä¸è¼æ¨¡åã`,
+                    `已驗證 ${verified} / ${total} · ${filesDone} / ${filesTotal} 個檔案`,
+                verifyingAccessibilityLabel: "驗證進度",
+                failedDetail: "失敗",
+                failedSubtitle: "無法準備模型。輕點以重試。",
+                failedResumableSubtitle: ({ size }: { size: string }) => `下載未完成。已保留 ${size}，輕點即可繼續。`,
+                incompleteDetail: "未完成",
+                incompleteSubtitle: ({ size }: { size: string }) => `目前已下載 ${size}。輕點以繼續。`,
+                discardSubtitle: "刪除未完成的下載以釋放空間。",
+                discardConfirmTitle: "要放棄未完成的下載嗎？",
+                discardConfirmBody: ({ size }: { size: string }) => `這會刪除目前已下載的 ${size}。之後可以重新下載模型。`,
                 insufficientStorage: ({ required, available }: { required: string; available: string }) =>
-                    `å¯ç¨ç©ºéä¸è¶³ãæ­¤ä¸è¼éè¦ ${required}ï¼ä½åå© ${available} å¯ç¨ã`,
+                    `可用空間不足。此下載需要 ${required}，但僅剩 ${available} 可用。`,
             },
             localNeuralStt: {
                 modelPack: {
-                    title: 'æ¨¡åå',
-                    subtitle: 'ä¸²æµ STT æ¨¡åå IDã',
+                    title: '模型包',
+                    subtitle: '串流 STT 模型包 ID。',
                 },
                 modelFiles: {
-                    title: 'æ¨¡åæªæ¡',
-                    subtitle: 'ä¸è¼æéæªæ¡ä»¥åç¨è£ç½®ç«¯ä¸²æµ STTã',
+                    title: '模型檔案',
+                    subtitle: '下載所需檔案以啟用裝置端串流 STT。',
                 },
                 removeModelFiles: {
-                    title: 'ç§»é¤æ¨¡åæªæ¡',
-                    subtitle: 'ééç§»é¤å·²ä¸è¼çæ¨¡åæªæ¡éæ¾å²å­ç©ºéã',
-                    confirmTitle: 'ç§»é¤æ¨¡åæªæ¡ï¼',
-                    confirmBody: 'éæå¾æ­¤è£ç½®ç§»é¤å·²ä¸è¼ç STT æ¨¡ååã',
+                    title: '移除模型檔案',
+                    subtitle: '透過移除已下載的模型檔案釋放儲存空間。',
+                    confirmTitle: '移除模型檔案？',
+                    confirmBody: '這會從此裝置移除已下載的 STT 模型包。',
                 },
                 status: {
-                    installed: 'å·²å®è£',
-                    installedWithBuild: ({ build }: { build: string }) => `å·²å®è£ â¢ ${build}`,
-                    notInstalled: 'æªå®è£',
+                    installed: '已安裝',
+                    installedWithBuild: ({ build }: { build: string }) => `已安裝 • ${build}`,
+                    notInstalled: '未安裝',
                 },
                 alerts: {
-                    downloadFailedTitle: 'ä¸è¼å¤±æ',
-                    downloadFailedBody: ({ message }: { message: string }) => `ç¡æ³ä¸è¼æ­¤æ¨¡ååã\n\n${message}`,
-                    notInstalledTitle: 'æªå®è£',
-                    notInstalledBody: 'è«åä¸è¼æ¨¡ååä»¥åç¨æ´æ°æª¢æ¥ã',
-                    upToDateBody: 'æ­¤æ¨¡ååæ²æå¯ç¨æ´æ°ã',
+                    downloadFailedTitle: '下載失敗',
+                    downloadFailedBody: ({ message }: { message: string }) => `無法下載此模型包。\n\n${message}`,
+                    notInstalledTitle: '未安裝',
+                    notInstalledBody: '請先下載模型包以啟用更新檢查。',
+                    upToDateBody: '此模型包沒有可用更新。',
                     updateAvailableBody: ({ remoteBuild }: { remoteBuild: string | null }) => (
-                        'ç¾å¨ä¸è¼æ­¤æ¨¡ååçææ°çæ¬åï¼'
-                        + (remoteBuild ? `\n\né ç«¯æ§å»ºï¼${remoteBuild}` : '')
+                        '現在下載此模型包的最新版本嗎？'
+                        + (remoteBuild ? `\n\n遠端構建：${remoteBuild}` : '')
                     ),
-                    updatedTitle: 'å·²æ´æ°',
-                    updatedBody: 'æ¨¡ååå·²æåæ´æ°ã',
-                    updateFailedTitle: 'æ´æ°å¤±æ',
-                    updateFailedBody: ({ message }: { message: string }) => `ç¡æ³æ´æ°æ­¤æ¨¡ååã\n\n${message}`,
+                    updatedTitle: '已更新',
+                    updatedBody: '模型包已成功更新。',
+                    updateFailedTitle: '更新失敗',
+                    updateFailedBody: ({ message }: { message: string }) => `無法更新此模型包。\n\n${message}`,
                 },
             },
-            conversationMode: 'å°è©±æ¨¡å¼',
-            conversationModeSubtitle: 'ç´æ¥å¯«å¥å·¥ä½éæ®µï¼æä½¿ç¨ä¸­ä»ä¸¦é¡¯å¼æäº¤',
+            conversationMode: '對話模式',
+            conversationModeSubtitle: '直接寫入工作階段，或使用中介並顯式提交',
             conversation: {
                 handsFree: {
-                    pushToTalkTitle: 'æéµèªªè©±',
-                    pushToTalkSubtitle: 'æ­¤æä¾åæè½å¯«å®æçéé³ï¼åæ¬¡é»æéº¥åé¢¨å³å¯å³éãå¦éåææä½ï¼è«é¸æè£ç½®ææ¬æ©ç¥ç¶èªé³è¾¨è­ã',
+                    pushToTalkTitle: '按鍵說話',
+                    pushToTalkSubtitle: '此提供商會轉寫完成的錄音，再次點按麥克風即可傳送。如需免持操作，請選擇裝置或本機神經語音辨識。',
                 },
             },
             neuralStt: {
-                webFallbackSubtitle: 'åå¨è¡åæç¨ç¨å¼ä¸­å¯ç¨ãå¨çè¦½å¨ä¸­ï¼èªé³å°æ¹ç¨çè¦½å¨çèªé³è¾¨è­ã',
+                webFallbackSubtitle: '僅在行動應用程式中可用。在瀏覽器中，語音將改用瀏覽器的語音辨識。',
             },
-            mediatorBackend: 'ä¸­ä»å¾ç«¯',
-            mediatorBackendSubtitle: 'Daemonï¼ä½¿ç¨ Happier å¾ç«¯ï¼æ OpenAI ç¸å®¹ HTTP',
-            mediatorBackendDaemon: 'å®è­·ç¨åº',
-            mediatorBackendOpenAi: 'OpenAI ç¸å®¹ HTTP',
-            mediatorPermissionPolicy: 'ä¸­ä»æ¬é',
-            mediatorPermissionPolicySubtitle: 'å¨ä¸­ä»å°è©±ä¸­éå¶å·¥å·ä½¿ç¨',
-            mediatorPermissionReadOnly: 'å¯è®',
-            mediatorPermissionNoTools: 'ä¸ä½¿ç¨å·¥å·',
-            mediatorIdleTtl: 'ä¸­ä»éç½® TTL',
-            mediatorIdleTtlSubtitle: 'éç½®å¾èªååæ­¢ï¼60â3600 ç§ï¼',
-            mediatorIdleTtlTitle: 'ä¸­ä»éç½® TTLï¼ç§ï¼',
-            mediatorIdleTtlDescription: 'è«è¼¸å¥ 60 å° 3600 ä¹éçæ¸å­ã',
-            mediatorIdleTtlInvalid: 'è«è¼¸å¥ 60 å° 3600 ä¹éçæ¸å­ã',
-            chatBaseUrl: 'èå¤©åºç¤ URL',
-            chatBaseUrlTitle: 'èå¤©åºç¤ URL',
-            chatBaseUrlDescription: 'OpenAI ç¸å®¹ chat completion ç«¯é»ç Base URLï¼éå¸¸ä»¥ /v1 çµå°¾ï¼ã',
-            chatApiKey: 'Chat API éé°',
-            chatApiKeyTitle: 'Chat API éé°',
-            chatApiKeyDescription: 'Chat ä¼ºæå¨çé¸å¡« API éé°ï¼å å¯å²å­ï¼ãçç©ºä»¥æ¸é¤ã',
-            chatModel: 'Chat æ¨¡å',
-            chatModelSubtitle: 'ç¨æ¼å³æèªé³å°è©±çå¿«éæ¨¡å',
-            chatModelTitle: 'Chat æ¨¡å',
-            chatModelDescription: 'éå° chat ä¼ºæå¨çæ¨¡ååç¨±ï¼OpenAI ç¸å®¹æ¬ä½ï¼ã',
-            commitModel: 'Commit æ¨¡å',
-            commitModelSubtitle: 'ç¨æ¼ç¢çæçµæä»¤è¨æ¯çæ¨¡å',
-            commitModelTitle: 'Commit æ¨¡å',
-            commitModelDescription: 'ç¢çæçµ commit è¨æ¯æä½¿ç¨çæ¨¡ååç¨±ã',
-            chatTemperature: 'èå¤©æº«åº¦',
-            chatTemperatureSubtitle: 'æ§å¶é¨æ©æ§ï¼0â2ï¼',
-            chatTemperatureTitle: 'èå¤©æº«åº¦',
-            chatTemperatureDescription: 'è«è¼¸å¥ 0 å° 2 ä¹éçæ¸å­ã',
-            chatTemperatureInvalid: 'è«è¼¸å¥ 0 å° 2 ä¹éçæ¸å­ã',
-            chatMaxTokens: 'èå¤©æå¤§ token æ¸',
-            chatMaxTokensSubtitle: 'éå¶åè¦é·åº¦ï¼çç©º = é è¨­ï¼',
-            chatMaxTokensTitle: 'èå¤©æå¤§ token æ¸',
-            chatMaxTokensDescription: 'è«è¼¸å¥æ­£æ´æ¸ï¼æçç©ºä½¿ç¨é è¨­å¼ã',
-            chatMaxTokensPlaceholder: 'çç©ºä½¿ç¨é è¨­',
-            chatMaxTokensUnlimited: 'é è¨­',
-            chatMaxTokensInvalid: 'è«è¼¸å¥æ­£æ¸æçç©ºã',
-            sttBaseUrl: 'STT åºç¤ URL',
-            sttBaseUrlTitle: 'STT åºç¤ URL',
-            sttBaseUrlDescription: 'OpenAI ç¸å®¹è½å¯«ç«¯é»ç Base URLï¼éå¸¸ä»¥ /v1 çµå°¾ï¼ã',
-            sttApiKey: 'STT API éé°',
-            sttApiKeyTitle: 'STT API éé°',
-            sttApiKeyDescription: 'STT ä¼ºæå¨çé¸å¡« API éé°ï¼å å¯å²å­ï¼ãçç©ºä»¥æ¸é¤ã',
-            sttModel: 'STT æ¨¡å',
-            sttModelSubtitle: 'è½å¯«è«æ±ä¸­éåºçæ¨¡ååç¨±',
-            sttModelTitle: 'STT æ¨¡å',
-            sttModelDescription: 'éå° STT ä¼ºæå¨çæ¨¡ååç¨±ï¼OpenAI ç¸å®¹æ¬ä½ï¼ã',
-            ttsBaseUrl: 'TTS åºç¤ URL',
-            ttsBaseUrlTitle: 'TTS åºç¤ URL',
-            ttsBaseUrlDescription: 'OpenAI ç¸å®¹èªé³ç«¯é»ç Base URLï¼éå¸¸ä»¥ /v1 çµå°¾ï¼ã',
-            ttsApiKey: 'TTS API éé°',
-            ttsApiKeyTitle: 'TTS API éé°',
-            ttsApiKeyDescription: 'TTS ä¼ºæå¨çé¸å¡« API éé°ï¼å å¯å²å­ï¼ãçç©ºä»¥æ¸é¤ã',
-            ttsModel: 'TTS æ¨¡å',
-            ttsModelSubtitle: 'èªé³è«æ±ä¸­éåºçæ¨¡ååç¨±',
-            ttsModelTitle: 'TTS æ¨¡å',
-            ttsModelDescription: 'éå° TTS ä¼ºæå¨çæ¨¡ååç¨±ï¼OpenAI ç¸å®¹æ¬ä½ï¼ã',
-            ttsVoice: 'TTS è²é³',
-            ttsVoiceSubtitle: 'èªé³è«æ±ä¸­éåºçè²é³åç¨±/ID',
-            ttsVoiceTitle: 'TTS è²é³',
-            ttsVoiceDescription: 'éå° TTS ä¼ºæå¨çè²é³åç¨±/IDï¼OpenAI ç¸å®¹æ¬ä½ï¼ã',
-            ttsFormat: 'TTS æ ¼å¼',
-            ttsFormatSubtitle: 'TTS åå³çé³è¨æ ¼å¼',
+            mediatorBackend: '中介後端',
+            mediatorBackendSubtitle: 'Daemon（使用 Happier 後端）或 OpenAI 相容 HTTP',
+            mediatorBackendDaemon: '守護程序',
+            mediatorBackendOpenAi: 'OpenAI 相容 HTTP',
+            mediatorPermissionPolicy: '中介權限',
+            mediatorPermissionPolicySubtitle: '在中介對話中限制工具使用',
+            mediatorPermissionReadOnly: '唯讀',
+            mediatorPermissionNoTools: '不使用工具',
+            mediatorIdleTtl: '中介閒置 TTL',
+            mediatorIdleTtlSubtitle: '閒置後自動停止（60–3600 秒）',
+            mediatorIdleTtlTitle: '中介閒置 TTL（秒）',
+            mediatorIdleTtlDescription: '請輸入 60 到 3600 之間的數字。',
+            mediatorIdleTtlInvalid: '請輸入 60 到 3600 之間的數字。',
+            chatBaseUrl: '聊天基礎 URL',
+            chatBaseUrlTitle: '聊天基礎 URL',
+            chatBaseUrlDescription: 'OpenAI 相容 chat completion 端點的 Base URL（通常以 /v1 結尾）。',
+            chatApiKey: 'Chat API 金鑰',
+            chatApiKeyTitle: 'Chat API 金鑰',
+            chatApiKeyDescription: 'Chat 伺服器的選填 API 金鑰（加密儲存）。留空以清除。',
+            chatModel: 'Chat 模型',
+            chatModelSubtitle: '用於即時語音對話的快速模型',
+            chatModelTitle: 'Chat 模型',
+            chatModelDescription: '送到 chat 伺服器的模型名稱（OpenAI 相容欄位）。',
+            commitModel: 'Commit 模型',
+            commitModelSubtitle: '用於產生最終指令訊息的模型',
+            commitModelTitle: 'Commit 模型',
+            commitModelDescription: '產生最終 commit 訊息時使用的模型名稱。',
+            chatTemperature: '聊天溫度',
+            chatTemperatureSubtitle: '控制隨機性（0–2）',
+            chatTemperatureTitle: '聊天溫度',
+            chatTemperatureDescription: '請輸入 0 到 2 之間的數字。',
+            chatTemperatureInvalid: '請輸入 0 到 2 之間的數字。',
+            chatMaxTokens: '聊天最大 token 數',
+            chatMaxTokensSubtitle: '限制回覆長度（留空 = 預設）',
+            chatMaxTokensTitle: '聊天最大 token 數',
+            chatMaxTokensDescription: '請輸入正整數，或留空使用預設值。',
+            chatMaxTokensPlaceholder: '留空使用預設',
+            chatMaxTokensUnlimited: '預設',
+            chatMaxTokensInvalid: '請輸入正數或留空。',
+            sttBaseUrl: 'STT 基礎 URL',
+            sttBaseUrlTitle: 'STT 基礎 URL',
+            sttBaseUrlDescription: 'OpenAI 相容轉寫端點的 Base URL（通常以 /v1 結尾）。',
+            sttApiKey: 'STT API 金鑰',
+            sttApiKeyTitle: 'STT API 金鑰',
+            sttApiKeyDescription: 'STT 伺服器的選填 API 金鑰（加密儲存）。留空以清除。',
+            sttModel: 'STT 模型',
+            sttModelSubtitle: '轉寫請求中送出的模型名稱',
+            sttModelTitle: 'STT 模型',
+            sttModelDescription: '送到 STT 伺服器的模型名稱（OpenAI 相容欄位）。',
+            ttsBaseUrl: 'TTS 基礎 URL',
+            ttsBaseUrlTitle: 'TTS 基礎 URL',
+            ttsBaseUrlDescription: 'OpenAI 相容語音端點的 Base URL（通常以 /v1 結尾）。',
+            ttsApiKey: 'TTS API 金鑰',
+            ttsApiKeyTitle: 'TTS API 金鑰',
+            ttsApiKeyDescription: 'TTS 伺服器的選填 API 金鑰（加密儲存）。留空以清除。',
+            ttsModel: 'TTS 模型',
+            ttsModelSubtitle: '語音請求中送出的模型名稱',
+            ttsModelTitle: 'TTS 模型',
+            ttsModelDescription: '送到 TTS 伺服器的模型名稱（OpenAI 相容欄位）。',
+            ttsVoice: 'TTS 聲音',
+            ttsVoiceSubtitle: '語音請求中送出的聲音名稱/ID',
+            ttsVoiceTitle: 'TTS 聲音',
+            ttsVoiceDescription: '送到 TTS 伺服器的聲音名稱/ID（OpenAI 相容欄位）。',
+            ttsFormat: 'TTS 格式',
+            ttsFormatSubtitle: 'TTS 回傳的音訊格式',
             ttsFormatOptions: {
-                mp3Subtitle: 'è¼¸åºè¼å°ï¼ç¸å®¹æ§æ´é«ã',
-                wavSubtitle: 'è¼¸åºè¼å¤§ï¼æªå£ç¸®ã',
+                mp3Subtitle: '輸出較小，相容性更高。',
+                wavSubtitle: '輸出較大，未壓縮。',
             },
-            testTts: 'æ¸¬è©¦ TTS',
-            testTtsSubtitle: 'ä½¿ç¨å·²è¨­å®çæ¬æ© TTSï¼è£ç½® TTS æç«¯é»ï¼æ­æ¾ä¸æ®µç­ç¤ºä¾',
-            testTtsSample: 'ä½ å¥½ï¼éè£¡æ¯ Happierãéæ¯ä½ æ¬æ© TTS çæ¸¬è©¦ã',
-            testTtsMissingBaseUrl: 'è«åè¨­å® TTS åºç¤ URLã',
-            testTtsFailed: 'TTS æ¸¬è©¦å¤±æãè«æª¢æ¥ä½ çåºç¤ URLãAPI éé°ãæ¨¡åèè²é³ã',
-            autoSpeak: 'èªåæè®åè¦',
-            autoSpeakSubtitle: 'éåºèªé³è¨æ¯å¾æè®ä¸ä¸åå©çåè¦',
+            testTts: '測試 TTS',
+            testTtsSubtitle: '使用已設定的本機 TTS（裝置 TTS 或端點）播放一段短示例',
+            testTtsSample: '你好，這裡是 Happier。這是你本機 TTS 的測試。',
+            testTtsMissingBaseUrl: '請先設定 TTS 基礎 URL。',
+            testTtsFailed: 'TTS 測試失敗。請檢查你的基礎 URL、API 金鑰、模型與聲音。',
+            autoSpeak: '自動朗讀回覆',
+            autoSpeakSubtitle: '送出語音訊息後朗讀下一則助理回覆',
         },
         privacy: {
-            title: 'é±ç§',
-            footer: 'èªé³ä¾æåææ¥æ¶æé¸çå·¥ä½éæ®µå§å®¹ã',
-            shareSessionSummary: 'åäº«å·¥ä½éæ®µæè¦',
-            shareSessionSummarySubtitle: 'å¨èªé³å§å®¹ä¸­åå«å·¥ä½éæ®µæè¦',
-            shareRecentMessages: 'åäº«æè¿è¨æ¯',
-            shareRecentMessagesSubtitle: 'å¨èªé³å§å®¹ä¸­åå«æè¿è¨æ¯',
-            recentMessagesCount: 'æè¿è¨æ¯æ¸é',
-            recentMessagesCountSubtitle: 'åå«å¤å°åæè¿è¨æ¯ï¼0â50ï¼',
-            recentMessagesCountTitle: 'æè¿è¨æ¯æ¸é',
-            recentMessagesCountDescription: 'è«è¼¸å¥ 0 å° 50 ä¹éçæ¸å­ã',
-            recentMessagesCountInvalid: 'è«è¼¸å¥ 0 å° 50 ä¹éçæ¸å­ã',
-            shareToolNames: 'åäº«å·¥å·åç¨±',
-            shareToolNamesSubtitle: 'å¨èªé³å§å®¹ä¸­åå«å·¥å·åç¨±/æè¿°',
-            shareDeviceInventory: 'åäº«è£ç½®æ¸å®',
-            shareDeviceInventorySubtitle: 'åè¨±èªé³ååºæè¿çå·¥ä½åãè£ç½®èä¼ºæå¨',
-            shareToolArgs: 'åäº«å·¥å·åæ¸',
-            shareToolArgsSubtitle: 'åå«å·¥å·åæ¸ï¼å¯è½åå«è·¯å¾æç§å¯ï¼',
-            sharePermissionRequests: 'åäº«æ¬éè«æ±',
-            sharePermissionRequestsSubtitle: 'è½éæ¬éæç¤ºå°èªé³',
-            shareFilePaths: 'åäº«æ¬æ©æªæ¡è·¯å¾',
-            shareFilePathsSubtitle: 'å¨èªé³å§å®¹ä¸­åå«æ¬æ©è·¯å¾ï¼ä¸å»ºè­°ï¼',
+            title: '隱私',
+            footer: '語音供應商會接收所選的工作階段內容。',
+            shareSessionSummary: '分享工作階段摘要',
+            shareSessionSummarySubtitle: '在語音內容中包含工作階段摘要',
+            shareRecentMessages: '分享最近訊息',
+            shareRecentMessagesSubtitle: '在語音內容中包含最近訊息',
+            recentMessagesCount: '最近訊息數量',
+            recentMessagesCountSubtitle: '包含多少則最近訊息（0–50）',
+            recentMessagesCountTitle: '最近訊息數量',
+            recentMessagesCountDescription: '請輸入 0 到 50 之間的數字。',
+            recentMessagesCountInvalid: '請輸入 0 到 50 之間的數字。',
+            shareToolNames: '分享工具名稱',
+            shareToolNamesSubtitle: '在語音內容中包含工具名稱/描述',
+            shareDeviceInventory: '分享裝置清單',
+            shareDeviceInventorySubtitle: '允許語音列出最近的工作區、裝置與伺服器',
+            shareToolArgs: '分享工具參數',
+            shareToolArgsSubtitle: '包含工具參數（可能包含路徑或秘密）',
+            sharePermissionRequests: '分享權限請求',
+            sharePermissionRequestsSubtitle: '轉送權限提示到語音',
+            shareFilePaths: '分享本機檔案路徑',
+            shareFilePathsSubtitle: '在語音內容中包含本機路徑（不建議）',
         },
-        languageTitle: 'èªè¨',
-        languageDescription: 'é¸ææ¨å¸æèªé³å©çäºåä½¿ç¨çèªè¨ãæ­¤è¨­å®å°å¨æ¨çææè£ç½®éåæ­¥ã',
-        preferredLanguage: 'åå¥½èªè¨',
-        preferredLanguageSubtitle: 'èªé³å©çåæä½¿ç¨çèªè¨',
+        languageTitle: '語言',
+        languageDescription: '選擇您希望語音助理互動使用的語言。此設定將在您的所有裝置間同步。',
+        preferredLanguage: '偏好語言',
+        preferredLanguageSubtitle: '語音助理回應使用的語言',
         language: {
-            searchPlaceholder: 'æå°èªè¨...',
-            title: 'èªè¨',
-            footer: ({ count }: { count: number }) => `${count} ç¨®å¯ç¨èªè¨`,
-            autoDetect: 'èªååµæ¸¬',
-            autoDetectSubtitle: 'è®è¾¨è­å¨èªè¡æ±ºå®ï¼å»ºè­°ï¼ã',
-            customTitle: 'èªè¨â¦',
-            customSubtitle: 'è¼¸å¥ BCP-47 èªè¨æ¨ç±¤ã',
+            searchPlaceholder: '搜尋語言...',
+            title: '語言',
+            footer: ({ count }: { count: number }) => `${count} 種可用語言`,
+            autoDetect: '自動偵測',
+            autoDetectSubtitle: '讓辨識器自行決定（建議）。',
+            customTitle: '自訂…',
+            customSubtitle: '輸入 BCP-47 語言標籤。',
             options: {
-                english: 'è±èª',
-                englishUs: 'è±èªï¼ç¾åï¼',
-                french: 'æ³èª',
-                spanish: 'è¥¿ç­çèª',
+                english: '英語',
+                englishUs: '英語（美國）',
+                french: '法語',
+                spanish: '西班牙語',
             },
         },
     },
 
     settingsAccount: {
         // Account settings screen
-        accountInformation: 'å¸³æ¶è³è¨',
-        status: 'çæ',
-        statusActive: 'æ´»èº',
-        statusNotAuthenticated: 'æªé©è­',
-        anonymousId: 'å¿å ID',
-        publicId: 'å¬å± ID',
-        notAvailable: 'ä¸å¯ç¨',
-        linkNewDevice: 'ææ QR ç¢¼ä»¥é£çµæ°è£ç½®',
-        linkNewDeviceSubtitle: 'æææ°è£ç½®ä¸é¡¯ç¤ºç QR ç¢¼',
-        profile: 'åäººè³æ',
-        name: 'å§å',
+        accountInformation: '帳戶資訊',
+        status: '狀態',
+        statusActive: '活躍',
+        statusNotAuthenticated: '未驗證',
+        anonymousId: '匿名 ID',
+        publicId: '公共 ID',
+        notAvailable: '不可用',
+        linkNewDevice: '掃描 QR 碼以連結新裝置',
+        linkNewDeviceSubtitle: '掃描新裝置上顯示的 QR 碼',
+        profile: '個人資料',
+        name: '姓名',
         github: 'GitHub',
-        showGitHubOnProfile: 'å¨åäººè³æä¸­é¡¯ç¤º',
-        showProviderOnProfile: ({ provider }: { provider: string }) => `å¨åäººè³æä¸­é¡¯ç¤º ${provider}`,
-        tapToDisconnect: 'é»æä¸­æ·é£ç·',
-        server: 'ä¼ºæå¨',
-        backup: 'åä»½',
-        backupDescription: 'æ¨çéé°æ¯æ¢å¾©å¸³æ¶çå¯ä¸æ¹æ³ãè«å°å¶ä¿å­å¨å®å¨çå°æ¹ï¼æ¯å¦å¯ç¢¼ç®¡çå¨ä¸­ã',
-        secretKey: 'éé°',
-        tapToReveal: 'é»æé¡¯ç¤º',
-        tapToHide: 'é»æé±è',
-        secretKeyLabel: 'éé°ï¼é»æè¤è£½ï¼',
-        secretKeyCopied: 'éé°å·²è¤è£½å°åªè²¼ç°¿ãè«å°å¶ä¿å­å¨å®å¨çå°æ¹ï¼',
-        secretKeyCopyFailed: 'è¤è£½éé°å¤±æ',
-        privacy: 'é±ç§',
-        privacyDescription: 'ééåäº«å¿åä½¿ç¨è³æä¾å¹«å©æ¹é²æç¨ç¨å¼ãä¸ææ¶éåäººè³è¨ã',
-        analytics: 'åæ',
-        analyticsDisabled: 'ä¸åäº«è³æ',
-        analyticsEnabled: 'åäº«å¿åä½¿ç¨è³æ',
-        crashReports: 'ç¶æ©åå ±',
-        crashReportsDisabled: 'ä¸åäº«ç¶æ©åå ±',
-        crashReportsEnabled: 'åäº«ç¶æ©åå ±',
-        dangerZone: 'å±éªåå',
-        logout: 'ç»åº',
-        logoutSubtitle: 'ç»åºä¸¦æ¸é¤æ¬æ©è³æ',
-        logoutConfirm: 'æ¨ç¢ºå®è¦ç»åºåï¼è«ç¢ºä¿æ¨å·²åä»½éé°ï¼',
-        encryptionUpdateFailed: 'ç¡æ³æ´æ°å å¯è¨­å®',
-        requireE2ee: 'è¦æ±ç«¯å°ç«¯å å¯',
-        requireE2eeDescription: 'æçµå¨æ­¤è£ç½®åå·²åæ­¥çå®è­·ç¨åºä¸ä½¿ç¨ææå¸³æ¶è¨­å®èå·¥ä½éæ®µã',
-        requireE2eeNeedsEncryptionTitle: 'è«ååç¨å å¯',
-        requireE2eeNeedsEncryptionDescription: 'è«åçºæ­¤å¸³æ¶åç¨ç«¯å°ç«¯å å¯ï¼åå°å¶è¨­çºå¿è¦ã',
-        secretKeyMissing: 'å¯é°ä¸å¯ç¨ãè«åå¾©åä½ çå¸³æ¶ã',
-        restoreRequiredTitle: 'éè¦å¾©å',
+        showGitHubOnProfile: '在個人資料中顯示',
+        showProviderOnProfile: ({ provider }: { provider: string }) => `在個人資料中顯示 ${provider}`,
+        tapToDisconnect: '點擊中斷連線',
+        server: '伺服器',
+        backup: '備份',
+        backupDescription: '您的金鑰是恢復帳戶的唯一方法。請將其保存在安全的地方，比如密碼管理器中。',
+        secretKey: '金鑰',
+        tapToReveal: '點擊顯示',
+        tapToHide: '點擊隱藏',
+        secretKeyLabel: '金鑰（點擊複製）',
+        secretKeyCopied: '金鑰已複製到剪貼簿。請將其保存在安全的地方！',
+        secretKeyCopyFailed: '複製金鑰失敗',
+        privacy: '隱私',
+        privacyDescription: '透過分享匿名使用資料來幫助改進應用程式。不會收集個人資訊。',
+        analytics: '分析',
+        analyticsDisabled: '不分享資料',
+        analyticsEnabled: '分享匿名使用資料',
+        crashReports: '當機回報',
+        crashReportsDisabled: '不分享當機回報',
+        crashReportsEnabled: '分享當機回報',
+        dangerZone: '危險區域',
+        logout: '登出',
+        logoutSubtitle: '登出並清除本機資料',
+        logoutConfirm: '您確定要登出嗎？請確保您已備份金鑰！',
+        encryptionUpdateFailed: '無法更新加密設定',
+        requireE2ee: '要求端對端加密',
+        requireE2eeDescription: '拒絕在此裝置和已同步的守護程序上使用明文帳戶設定與工作階段。',
+        requireE2eeNeedsEncryptionTitle: '請先啟用加密',
+        requireE2eeNeedsEncryptionDescription: '請先為此帳戶啟用端對端加密，再將其設為必要。',
+        secretKeyMissing: '密鑰不可用。請先復原你的帳戶。',
+        restoreRequiredTitle: '需要復原',
         restoreRequiredBody:
-            'æ­¤å¸³æ¶åå«å·²å å¯çæ­·å²è¨éãè¦å¨æ­¤è£ç½®ä¸éæ°åç¨å å¯ï¼è«åå¾©åä½ çå¯é°ãå¦æä½ éºå¤±äºå¯é°ï¼å¯ä»¥éè¨­å¸³æ¶ä»¥éæ°éå§ï¼èçå å¯æ­·å²ç¡æ³å¾©åï¼ã',
+            '此帳戶包含已加密的歷史記錄。要在此裝置上重新啟用加密，請先復原你的密鑰。如果你遺失了密鑰，可以重設帳戶以重新開始（舊的加密歷史無法復原）。',
     },
 
     settingsLanguage: {
         // Language settings screen
-        title: 'èªè¨',
-        description: 'é¸ææ¨å¸ææç¨ç¨å¼ä»é¢ä½¿ç¨çèªè¨ãæ­¤è¨­å®å°å¨æ¨çææè£ç½®éåæ­¥ã',
-        currentLanguage: 'ç®åèªè¨',
-        automatic: 'èªå',
-        automaticSubtitle: 'å¾è£ç½®è¨­å®ä¸­åµæ¸¬',
-        needsRestart: 'èªè¨å·²æ´æ¹',
-        needsRestartMessage: 'æç¨ç¨å¼éè¦éæ°ååä»¥å¥ç¨æ°çèªè¨è¨­å®ã',
-        restartNow: 'ç«å³éæ°åå',
+        title: '語言',
+        description: '選擇您希望應用程式介面使用的語言。此設定將在您的所有裝置間同步。',
+        currentLanguage: '目前語言',
+        automatic: '自動',
+        automaticSubtitle: '從裝置設定中偵測',
+        needsRestart: '語言已更改',
+        needsRestartMessage: '應用程式需要重新啟動以套用新的語言設定。',
+        restartNow: '立即重新啟動',
     },
 
     connectButton: {
-        authenticate: 'é©è­çµç«¯',
-        authenticateWithUrlPaste: 'éé URL è²¼ä¸é©è­çµç«¯',
-        pasteAuthUrl: 'è²¼ä¸ä¾èªæ¨çµç«¯çé©è­ URL',
+        authenticate: '驗證終端',
+        authenticateWithUrlPaste: '透過 URL 貼上驗證終端',
+        pasteAuthUrl: '貼上來自您終端的驗證 URL',
     },
 
     updates: {
-        title: 'æ´æ°',
+        title: '更新',
         thisAppTitle: 'Happier',
         happierCliTitle: 'Happier CLI',
         sections: {
-            thisApp: 'æ­¤æç¨ç¨å¼',
-            thisComputer: 'æ­¤é»è¦',
-            machine: 'æ©å¨',
+            thisApp: '此應用程式',
+            thisComputer: '此電腦',
+            machine: '機器',
         },
-        offline: 'é¢ç·',
+        offline: '離線',
         pill: {
-            updates: ({ count }: { count: number }) => 'æ´æ°',
-            running: 'æ­£å¨æ´æ°â¦',
-            ready: 'éæ°ååä»¥æ´æ°',
-            failed: 'æ´æ°æªå®æ',
-            required: 'éè¦æ´æ°',
-            completed: 'å·²æ´æ°',
+            updates: ({ count }: { count: number }) => '更新',
+            running: '正在更新…',
+            ready: '重新啟動以更新',
+            failed: '更新未完成',
+            required: '需要更新',
+            completed: '已更新',
         },
         a11y: {
-            pillAvailable: ({ count }: { count: number }) => `æ´æ°ï¼${count} åå¯ç¨`,
-            pillRunning: 'æ´æ°ï¼æ­£å¨æ´æ°',
-            pillReady: 'æ´æ°ï¼éæ°ååä»¥å®æ',
-            pillFailed: 'æ´æ°ï¼ææ´æ°æªå®æ',
-            pillRequired: 'æ´æ°ï¼éè¦æ´æ°',
-            pillCompleted: 'æ´æ°ï¼å·²å®æ',
-            rowOn: ({ title, where }: { title: string; where: string }) => `${where} ä¸ç ${title}`,
-            actionOn: ({ action, title, where }: { action: string; title: string; where: string }) => `${action} ${where} ä¸ç ${title}`,
-            progress: ({ percent }: { percent: number }) => `ç¾åä¹ ${percent}`,
+            pillAvailable: ({ count }: { count: number }) => `更新，${count} 個可用`,
+            pillRunning: '更新，正在更新',
+            pillReady: '更新，重新啟動以完成',
+            pillFailed: '更新，有更新未完成',
+            pillRequired: '更新，需要更新',
+            pillCompleted: '更新，已完成',
+            rowOn: ({ title, where }: { title: string; where: string }) => `${where} 上的 ${title}`,
+            actionOn: ({ action, title, where }: { action: string; title: string; where: string }) => `${action} ${where} 上的 ${title}`,
+            progress: ({ percent }: { percent: number }) => `百分之 ${percent}`,
         },
         summary: {
-            checking: 'æ­£å¨æª¢æ¥æ´æ°â¦',
-            available: ({ count }: { count: number }) => `æ ${count} åå¯ç¨æ´æ°`,
-            updatingBatch: ({ done, total }: { done: number; total: number }) => `æ­£å¨æ´æ°ç¬¬ ${Math.min(done + 1, total)} åï¼å± ${total} åâ¦`,
-            updating: 'æ­£å¨æ´æ°â¦',
-            keepWorking: 'ä½ å¯ä»¥ç¹¼çºå·¥ä½ã',
-            ready: 'éæ°ååä»¥å®æ Happier çæ´æ°',
-            failedCount: ({ count }: { count: number }) => `${count} åæ´æ°æªå®æ`,
-            notCheckedYet: 'å°æªæª¢æ¥',
-            required: 'éè¦æ´æ°',
-            upToDate: 'å·²æ¯ææ°çæ¬',
-            unknown: 'é¨åçæ¬ç¡æ³æª¢æ¥',
-            unchecked: 'æ²æå·²ç¥çæ´æ°',
-            uncheckedMeta: 'é¨åå·¥å·å°æªæª¢æ¥ã',
-            offline: 'é¨åæ©å¨ç®åé¢ç·',
-            checkedAt: ({ time }: { time: string }) => `ä¸æ¬¡æª¢æ¥ï¼${time}`,
-            upToDateDescription: 'Happierãå¶å½ä»¤åå·¥å·åä½ çä»£çé½å·²æ¯ææ°çæ¬ã',
-            unknownDescription: "é¨åæ´æ°è³è¨ç¡æ³åå¾æä¾èªå¿«åãè«æ¥çç¸éåä»¥ç­è§£è©³æã",
-            offlineDescription: 'ææå¯é£ç·çé ç®é½å·²æ¯ææ°çæ¬ãé¢ç·çæ©å¨æå¨éæ°ä¸ç·å¾æª¢æ¥ã',
+            checking: '正在檢查更新…',
+            available: ({ count }: { count: number }) => `有 ${count} 個可用更新`,
+            updatingBatch: ({ done, total }: { done: number; total: number }) => `正在更新第 ${Math.min(done + 1, total)} 個，共 ${total} 個…`,
+            updating: '正在更新…',
+            keepWorking: '你可以繼續工作。',
+            ready: '重新啟動以完成 Happier 的更新',
+            failedCount: ({ count }: { count: number }) => `${count} 個更新未完成`,
+            notCheckedYet: '尚未檢查',
+            required: '需要更新',
+            upToDate: '已是最新版本',
+            unknown: '部分版本無法檢查',
+            unchecked: '沒有已知的更新',
+            uncheckedMeta: '部分工具尚未檢查。',
+            offline: '部分機器目前離線',
+            checkedAt: ({ time }: { time: string }) => `上次檢查：${time}`,
+            upToDateDescription: 'Happier、其命令列工具和你的代理都已是最新版本。',
+            unknownDescription: "部分更新資訊無法取得或來自快取。請查看相關列以瞭解詳情。",
+            offlineDescription: '所有可連線的項目都已是最新版本。離線的機器會在重新上線後檢查。',
         },
         settingsSubtitle: {
-            upToDate: 'å·²æ¯ææ°çæ¬',
-            available: ({ count }: { count: number }) => `æ ${count} åå¯ç¨æ´æ°`,
-            running: 'æ­£å¨æ´æ°â¦',
-            ready: 'éæ°ååä»¥å®ææ´æ°',
-            required: 'éè¦æ´æ°',
-            failed: 'ææ´æ°æªå®æ',
-            unknown: 'ç¡æ³æª¢æ¥æææ´æ°',
-            unchecked: 'é¨åå·¥å·æªæª¢æ¥',
-            offline: 'é¨åæ©å¨ç®åé¢ç·',
-            checking: 'æ­£å¨æª¢æ¥æ´æ°â¦',
+            upToDate: '已是最新版本',
+            available: ({ count }: { count: number }) => `有 ${count} 個可用更新`,
+            running: '正在更新…',
+            ready: '重新啟動以完成更新',
+            required: '需要更新',
+            failed: '有更新未完成',
+            unknown: '無法檢查所有更新',
+            unchecked: '部分工具未檢查',
+            offline: '部分機器目前離線',
+            checking: '正在檢查更新…',
         },
         action: {
-            update: 'æ´æ°',
-            updateAll: 'å¨é¨æ´æ°',
-            restart: 'éæ°ååä»¥æ´æ°',
-            reload: 'éæ°è¼å¥',
-            storeIos: 'å¨ App Store ä¸­æ´æ°',
-            storeAndroid: 'å¨ Google Play ä¸­æ´æ°',
-            checkNow: 'æª¢æ¥æ´æ°',
-            stopAfterThis: 'å®æéåå¾åæ­¢',
-            skipVersion: 'ç¥éæ­¤çæ¬',
-            openUpdates: 'éåæ´æ°',
-            whatsNew: 'æ°åè½',
-            viewLog: 'æª¢è¦è¨é',
+            update: '更新',
+            updateAll: '全部更新',
+            restart: '重新啟動以更新',
+            reload: '重新載入',
+            storeIos: '在 App Store 中更新',
+            storeAndroid: '在 Google Play 中更新',
+            checkNow: '檢查更新',
+            stopAfterThis: '完成這個後停止',
+            skipVersion: '略過此版本',
+            openUpdates: '開啟更新',
+            whatsNew: '新功能',
+            viewLog: '檢視記錄',
         },
         row: {
-            versionChange: ({ from, to }: { from: string; to: string }) => `${from} â ${to}`,
-            upToDateVersion: ({ version }: { version: string }) => `å·²æ¯ææ°çæ¬ Â· ${version}`,
-            available: ({ version }: { version: string }) => `${version} å¯ç¨`,
-            downloading: ({ version }: { version: string }) => `æ­£å¨ä¸è¼ ${version}`,
-            downloadingUpdate: 'æ­£å¨ä¸è¼æ´æ°',
-            updatingTo: ({ version }: { version: string }) => `æ­£å¨æ´æ°è³ ${version}â¦`,
-            updating: 'æ­£å¨æ´æ°â¦',
-            restarting: 'æ­£å¨éæ°ååâ¦',
-            restartingService: 'æ­£å¨éæ°ååèæ¯æåâ¦',
-            readyVersion: ({ version }: { version: string }) => `${version} å·²æºåå°±ç·`,
-            ready: 'æ´æ°å·²å°±ç·',
-            webNewBuild: 'Happier çæ°çæ¬å·²æºåå°±ç·',
-            requiredApp: 'æ­¤çæ¬å·²ä¸åæ¯æ´ãè«æ´æ°ä»¥ç¹¼çºä½¿ç¨ Happierã',
-            appCheckFailed: 'ç¡æ³æª¢æ¥æ¯å¦ææ°çæ¬ã',
-            appDownloadFailed: 'ä¸è¼æªå®æã',
-            appInstallFailed: 'ç¡æ³å®è£æ´æ°ã',
-            cachedRelease: "å¿«åçç¼è¡è³è¨ï¼æ­¤èä¸æéæ°æ´ç",
-            cachedReleaseChannel: ({ channel }: { channel: string }) => `å¿«åç ${channel} ç¼è¡è³è¨ï¼æ­¤èä¸æéæ°æ´ç`,
-            manualUpdateInterruptsSessions: "è«å¨æ­¤é»è¦ä¸æ´æ°ãæåå¯è½åæ­¢ï¼å·è¡ä¸­çå·¥ä½éæ®µå¯è½çµæã",
-            latestUnknown: 'ç¡æ³æª¢æ¥æ¯å¦ææ°çæ¬',
-            rolledBack: ({ kept, target }: { kept: string; target: string }) => `${target} æªè½å¨éå°æ©å¨ä¸ååï¼å æ­¤ä»ç¶­æ ${kept}ã`,
-            installedByYou: 'ç±ä½ å®è£',
-            updateItYourWay: 'è«ä¾ç§ä½ å®è£æçæ¹å¼æ´æ°ã',
-            offline: 'é¢ç·æç¡æ³æ´æ°',
-            skipped: ({ version }: { version: string }) => `å·²ç¥é ${version}`,
-            checking: 'æ­£å¨æª¢æ¥â¦',
-            failedGeneric: 'æ´æ°æªå®æï¼è«åè©¦ä¸æ¬¡ã',
-            remoteUnsupported: 'éå°æ©å¨ç¡æ³é ç«¯æ´æ°å¶å½ä»¤åå·¥å·ãè«ç´æ¥å¨è©²æ©å¨ä¸æ´æ°ã',
-            archiveExpandedByteLimit: "ä¸è¼çå·è¡ç°å¢è¶éäºè§£å£ç¸®å¤§å°éå¶ãè«æ´æ° Happier å¾éè©¦ã",
-            updateNotVerified: 'æ´æ°å·²å·è¡ï¼ä½çæ¬æ²æè®æ´ã',
-            rolledBackLocal: 'æ´æ°æªè½ååï¼å æ­¤éå°é»è¦å·²åå¾©å°ååççæ¬ã',
-            smokeFailed: 'æ°çæ¬ç¡æ³å¨éå°é»è¦ä¸å·è¡ï¼å æ­¤æ²æä»»ä½è®æ´ã',
-            waitingReconnect: 'å·²å®è£ï¼æ­£å¨ç­å¾éå°æ©å¨éæ°é£ç·',
-            couldNotStart: ({ message }: { message: string }) => `ç¡æ³éå§æ´æ°ï¼${message}`,
-            restartsService: 'æéæ°ååèæ¯æåï¼å·¥ä½éæ®µå°éæ°é£ç·ã',
-            alreadyCurrent: 'å·²æ¯ææ°çæ¬',
-            anotherUpdateRunning: 'éå°æ©å¨ä¸æ­£å¨é²è¡å¦ä¸åæ´æ°ãå®æå¾è«åè©¦ä¸æ¬¡ã',
-            outcomeUnknown: 'ç¡æ³ç¢ºèªæ´æ°å·²éå§ãè«åè©¦ä¸æ¬¡ä»¥æª¢æ¥ã',
-            othersUpToDate: ({ count }: { count: number }) => `å¦æ ${count} é å·²æ¯ææ°çæ¬`,
-            waitingOffline: ({ count }: { count: number }) => `${count} åæ´æ°æ­£å¨ç­å¾å¶éæ°ä¸ç·`,
+            versionChange: ({ from, to }: { from: string; to: string }) => `${from} → ${to}`,
+            upToDateVersion: ({ version }: { version: string }) => `已是最新版本 · ${version}`,
+            available: ({ version }: { version: string }) => `${version} 可用`,
+            downloading: ({ version }: { version: string }) => `正在下載 ${version}`,
+            downloadingUpdate: '正在下載更新',
+            updatingTo: ({ version }: { version: string }) => `正在更新至 ${version}…`,
+            updating: '正在更新…',
+            restarting: '正在重新啟動…',
+            restartingService: '正在重新啟動背景服務…',
+            readyVersion: ({ version }: { version: string }) => `${version} 已準備就緒`,
+            ready: '更新已就緒',
+            webNewBuild: 'Happier 的新版本已準備就緒',
+            requiredApp: '此版本已不再支援。請更新以繼續使用 Happier。',
+            appCheckFailed: '無法檢查是否有新版本。',
+            appDownloadFailed: '下載未完成。',
+            appInstallFailed: '無法安裝更新。',
+            cachedRelease: "快取的發行資訊；此處不會重新整理",
+            cachedReleaseChannel: ({ channel }: { channel: string }) => `快取的 ${channel} 發行資訊；此處不會重新整理`,
+            manualUpdateInterruptsSessions: "請在此電腦上更新。服務可能停止，執行中的工作階段可能結束。",
+            latestUnknown: '無法檢查是否有新版本',
+            rolledBack: ({ kept, target }: { kept: string; target: string }) => `${target} 未能在這台機器上啟動，因此仍維持 ${kept}。`,
+            installedByYou: '由你安裝',
+            updateItYourWay: '請依照你安裝時的方式更新。',
+            offline: '離線時無法更新',
+            skipped: ({ version }: { version: string }) => `已略過 ${version}`,
+            checking: '正在檢查…',
+            failedGeneric: '更新未完成，請再試一次。',
+            remoteUnsupported: '這台機器無法遠端更新其命令列工具。請直接在該機器上更新。',
+            archiveExpandedByteLimit: "下載的執行環境超過了解壓縮大小限制。請更新 Happier 後重試。",
+            updateNotVerified: '更新已執行，但版本沒有變更。',
+            rolledBackLocal: '更新未能啟動，因此這台電腦已回復到先前的版本。',
+            smokeFailed: '新版本無法在這台電腦上執行，因此沒有任何變更。',
+            waitingReconnect: '已安裝，正在等待這台機器重新連線',
+            couldNotStart: ({ message }: { message: string }) => `無法開始更新：${message}`,
+            restartsService: '會重新啟動背景服務；工作階段將重新連線。',
+            alreadyCurrent: '已是最新版本',
+            anotherUpdateRunning: '這台機器上正在進行另一個更新。完成後請再試一次。',
+            outcomeUnknown: '無法確認更新已開始。請再試一次以檢查。',
+            othersUpToDate: ({ count }: { count: number }) => `另有 ${count} 項已是最新版本`,
+            waitingOffline: ({ count }: { count: number }) => `${count} 個更新正在等待其重新上線`,
         },
-        footer: 'æ´æ°æå¨æ¯å°æ©å¨ä¸åå¥å®è£ãå½ä»¤åå·¥å·æ´æ°å¾ï¼Happier æéæ°ååè©²æ©å¨çèæ¯æåã',
+        footer: '更新會在每台機器上分別安裝。命令列工具更新後，Happier 會重新啟動該機器的背景服務。',
         tray: {
-            available: ({ count }: { count: number }) => `æå¯ç¨æ´æ° (${count})â¦`,
-            running: 'æ­£å¨æ´æ°â¦',
-            ready: 'éæ°ååä»¥æ´æ° Happier',
-            required: 'éè¦æ´æ°â¦',
-            failed: 'ææ´æ°æªå®æâ¦',
+            available: ({ count }: { count: number }) => `有可用更新 (${count})…`,
+            running: '正在更新…',
+            ready: '重新啟動以更新 Happier',
+            required: '需要更新…',
+            failed: '有更新未完成…',
         },
     },
 
     changelog: {
         // Used by the changelog screen
-        version: ({ version }: { version: number }) => `çæ¬ ${version}`,
-        noEntriesAvailable: 'æ²æå¯ç¨çæ´æ°æ¥èªæ¢ç®ã',
+        version: ({ version }: { version: number }) => `版本 ${version}`,
+        noEntriesAvailable: '沒有可用的更新日誌條目。',
     },
 
     releaseNotes: {
-        viewFullChangelog: 'æ¥çå®æ´çæ¬èªªæ',
-        mediaUnavailable: 'åªé«ä¸å¯ç¨',
+        viewFullChangelog: '查看完整版本說明',
+        mediaUnavailable: '媒體不可用',
         storyDeck: {
-          dragToDismiss: 'æåéé',
-          letsGo: 'éå§å§ï¼',
+          dragToDismiss: '拖動關閉',
+          letsGo: '開始吧！',
           slideAnnouncement: ({ title, current, total }: { title: string; current: number; total: number }) => `${title} - ${current} / ${total}`,
         },
-        defaultTitle: 'æ°åè½',
+        defaultTitle: '新功能',
         onboardingShowcase: {
-                "title": "æ­¡è¿ä½¿ç¨ Happier",
-                "subtitle": "ä½ ç AI ä»£çï¼åºç¾å¨æ¯åå·¥ä½å ´æ¯ã",
+                "title": "歡迎使用 Happier",
+                "subtitle": "你的 AI 代理，出現在每個工作場景。",
                 "cards": {
                     "welcome": {
-                        "title": "æ­¡è¿ä½¿ç¨ Happier",
-                        "everywhereTitle": "ä½ ç AI ä»£çï¼åºç¾å¨æ¯åå·¥ä½å ´æ¯",
-                        "everywhereBody": "Claude CodeãCodexãOpenCodeãPiï¼ä»¥åæ´å¤ï¼ææ©ãå¹³æ¿ãçè¦½å¨ææ¡é¢ç«¯é½è½ä½¿ç¨ã",
-                        "cockpitTitle": "ä½ çè¡å cockpit",
-                        "cockpitBody": "èå¤©ãæªæ¡ãGitãç·¨è¼¯å¨ãçµç«¯æ©ãæé ä¸¦ç¼å¸ä¸ä¸åå°æ¡æéçä¸åï¼é½å¨æå°ã",
-                        "existingTitle": "æ¢æå·¥ä½éæ®µï¼å·²ç¶å¨é£è£¡",
-                        "existingBody": "ä»»ä½å¨ä½ æ©å¨ä¸å·è¡ç ClaudeãCodex æ OpenCode å·¥ä½éæ®µï¼é½å¯ä»¥å¨ Happier ä¸­å³æéåã",
-                        "voiceTitle": "å¯ä»¥ä¸èµ·è¦åæ¿çªçèªé³å©ç",
-                        "voiceBody": "è©¢åä»£çæ­£å¨åä»éº¼ï¼æ ¸åæ¬éè«æ±ï¼ä¸¦å³éè¨æ¯ãå¨ç¨åæåã",
-                        "reviewTitle": "æª¢è¦ diff ä¸¦çä¸è©è«",
-                        "reviewBody": "å¨æªæ¡æ diff çç¹å®è¡åæ¨è¨ï¼é¸æè¦å³éçåè¨»ï¼ä¸¦ç´æ¥äº¤çµ¦ä»£çã",
-                        "subagentsTitle": "è·¨ provider ç subagents",
-                        "subagentsBody": "å¾ Claude å·¥ä½éæ®µåå Codex subagentsãæå·¥ä½æçµ¦å¤åä»£çãè®è¨æ¯å¨å·¥ä½éæ®µä¹éæµè½ã",
-                        "tuisTitle": "ä½¿ç¨ä½ åæ­¡ç TUI",
-                        "tuisBody": "å¨åççµç«¯æ© UI ä¸­å·è¡ Claude CodeãCodex æ OpenCodeãHappier ææ·åå®ï¼ä¸¦åæ­¥å°æ¯å°è£ç½®ã",
-                        "inboxTitle": "ä¸å inboxãææå·¥ä½éæ®µã",
-                        "inboxBody": "ææå¾æ ¸åäºé ãæ¬éè«æ±èå¾æª¢é±å·¥ä½éæ®µï¼è·¨æææ©å¨éä¸­å¨ä¸åå°æ¹ã",
-                        "mcpTitle": "ä¸å MCP è¨­å®ãææ providerã",
-                        "mcpBody": "MCP ä¼ºæå¨åªéå®ç¾©ä¸æ¬¡ãå®åå¯ç¨æ¼ææ backendï¼åæ¬ä¸åçæ¯æ´ MCP ç providerã",
-                        "controlTitle": "æéãsteerãforkãrollback",
-                        "controlBody": "ä»£çå¿ç¢æåæéè¨æ¯ãSteer æ­£å¨å·è¡ç turnãå¾ä»»æè¨æ¯ forkãéè¦æåæ»¾ã",
-                        "automationsTitle": "èªåå",
-                        "automationsBody": "å®ææç¨ä»£çå·¥ä½éæ®µï¼ç¨æ¼ç£æ§ PRãæª¢æ¥ issueï¼ææåºå®é »çå·è¡ä»»ä½ä»»åã",
-                        "accountsTitle": "å¤å¸³èèéé¡è¿½è¹¤",
-                        "accountsBody": "é£çµå¤å Claude æ OpenAI å¸³èï¼åäººãå·¥ä½ãåéãç´æ¥å¨æç¨ç¨å¼ä¸­ç£æ§æ¯åå¸³èçä½¿ç¨éã",
-                        "promptsTitle": "Promptsãskills å profiles",
-                        "promptsBody": "å¯éè¤ä½¿ç¨ç promptsãskill bundles å backend profilesï¼å¨æ¯åå·¥ä½éæ®µèè£ç½®ä¹éåæ­¥ã",
-                        "privacyTitle": "éæºãç«¯å°ç«¯å å¯ãå¯èªè¡è¨ç®¡ã",
-                        "privacyBody": "ä½ çå·¥ä½éæ®µä¿æç§å¯ãåå§ç¢¼éæ¾ãä¸åæä»¤å³å¯èªè¡è¨ç®¡ã",
-                        "petsTitle": "èªè­ Pets",
-                        "petsBody": "é·æéå·¥ä½éæ®µè£¡çå°å¤¥ä¼´ãæç¨åï¼ä¹è¨±ãè¿·äººåï¼ç¶ç¶ã"
+                        "title": "歡迎使用 Happier",
+                        "everywhereTitle": "你的 AI 代理，出現在每個工作場景",
+                        "everywhereBody": "Claude Code、Codex、OpenCode、Pi，以及更多：手機、平板、瀏覽器或桌面端都能使用。",
+                        "cockpitTitle": "你的行動 cockpit",
+                        "cockpitBody": "聊天、檔案、Git、編輯器、終端機。打造並發布下一個專案所需的一切，都在指尖。",
+                        "existingTitle": "既有工作階段，已經在那裡",
+                        "existingBody": "任何在你機器上執行的 Claude、Codex 或 OpenCode 工作階段，都可以在 Happier 中即時開啟。",
+                        "voiceTitle": "可以一起腦力激盪的語音助理",
+                        "voiceBody": "詢問代理正在做什麼，核准權限請求，並傳送訊息。全程免手動。",
+                        "reviewTitle": "檢視 diff 並留下評論",
+                        "reviewBody": "在檔案或 diff 的特定行做標記，選擇要傳送的備註，並直接交給代理。",
+                        "subagentsTitle": "跨 provider 的 subagents",
+                        "subagentsBody": "從 Claude 工作階段啟動 Codex subagents。把工作拆給多個代理。讓訊息在工作階段之間流轉。",
+                        "tuisTitle": "使用你喜歡的 TUI",
+                        "tuisBody": "在原生終端機 UI 中執行 Claude Code、Codex 或 OpenCode。Happier 會擷取它，並同步到每台裝置。",
+                        "inboxTitle": "一個 inbox。所有工作階段。",
+                        "inboxBody": "所有待核准事項、權限請求與待檢閱工作階段，跨所有機器集中在一個地方。",
+                        "mcpTitle": "一個 MCP 設定。所有 provider。",
+                        "mcpBody": "MCP 伺服器只需定義一次。它們可用於所有 backend，包括不原生支援 MCP 的 provider。",
+                        "controlTitle": "排隊、steer、fork、rollback",
+                        "controlBody": "代理忙碌時先排隊訊息。Steer 正在執行的 turn。從任意訊息 fork。需要時回滾。",
+                        "automationsTitle": "自動化",
+                        "automationsBody": "定期排程代理工作階段，用於監控 PR、檢查 issue，或按固定頻率執行任何任務。",
+                        "accountsTitle": "多帳號與配額追蹤",
+                        "accountsBody": "連結多個 Claude 或 OpenAI 帳號：個人、工作、團隊。直接在應用程式中監控每個帳號的使用量。",
+                        "promptsTitle": "Prompts、skills 和 profiles",
+                        "promptsBody": "可重複使用的 prompts、skill bundles 和 backend profiles，在每個工作階段與裝置之間同步。",
+                        "privacyTitle": "開源。端對端加密。可自行託管。",
+                        "privacyBody": "你的工作階段保持私密。原始碼開放。一個指令即可自行託管。",
+                        "petsTitle": "認識 Pets",
+                        "petsBody": "長時間工作階段裡的小夥伴。有用嗎？也許。迷人嗎？當然。"
                     },
                     "anywhere": {
-                        "title": "é¨æéå§ãå°èç¹¼çºã",
-                        "wideTitle": "é¨æéå§ã\nå°èç¹¼çºã",
-                        "body": "å¾ä»»ä½å°æ¹ååå·¥ä½éæ®µãééææ©ãçè¦½å¨ææ¡é¢ç«¯å³æè·é²ãå³éè¨æ¯ä¸¦æ ¸åæ¬éã",
-                        "alt": "è·¨è£ç½®ä»£çå·¥ä½éæ®µçæ½è±¡ä½ä½åã"
+                        "title": "隨時開始。到處繼續。",
+                        "wideTitle": "隨時開始。\n到處繼續。",
+                        "body": "從任何地方啟動工作階段。透過手機、瀏覽器或桌面端即時跟進、傳送訊息並核准權限。",
+                        "alt": "跨裝置代理工作階段的抽象佔位圖。"
                     },
                     "terminalTuis": {
-                        "title": "ä½ åæ­¡çµç«¯æ©ï¼æåä¹æ¯ï¼",
-                        "wideTitle": "ä½ åæ­¡çµç«¯æ©ï¼\næåä¹æ¯ï¼",
-                        "body": "å¨åççµç«¯æ© UI ä¸­å·è¡ Claude CodeãCodex æ OpenCodeãééææ©è·é²ãå³éè¨æ¯ä¸¦æ ¸åæ¬éã",
-                        "alt": "çµç«¯æ© TUI åæ­¥çæ½è±¡ä½ä½åã"
+                        "title": "你喜歡終端機？我們也是！",
+                        "wideTitle": "你喜歡終端機？\n我們也是！",
+                        "body": "在原生終端機 UI 中執行 Claude Code、Codex 或 OpenCode。透過手機跟進、傳送訊息並核准權限。",
+                        "alt": "終端機 TUI 同步的抽象佔位圖。"
                     },
                     "cockpit": {
-                        "title": "ä½ éè¦çä¸åãä¸é»å³éã",
-                        "wideTitle": "ä½ éè¦çä¸åã\nä¸é»å³é",
-                        "body": "èå¤©ãæªæ¡ãGitãç·¨è¼¯å¨ãçµç«¯æ©ãåä»£çäºåï¼çè¦½ä¸¦ç·¨è¼¯æªæ¡ï¼æª¢è¦ diffï¼ç®¡ç Git åæ¯ï¼éå PRï¼ä¸¦éåå³æçµç«¯æ©ã",
-                        "alt": "è¡å cockpit çæ½è±¡ä½ä½åã"
+                        "title": "你需要的一切。一點即達。",
+                        "wideTitle": "你需要的一切。\n一點即達",
+                        "body": "聊天、檔案、Git、編輯器、終端機。和代理互動，瀏覽並編輯檔案，檢視 diff，管理 Git 分支，開啟 PR，並開啟即時終端機。",
+                        "alt": "行動 cockpit 的抽象佔位圖。"
                     },
                     "existingSessions": {
-                        "title": "æ¢æ ClaudeãCodexãOpenCode å·¥ä½éæ®µï¼å·²ç¶å¨é£è£¡ã",
-                        "body": "çè¦½ä»»ä½ ClaudeãCodex æ OpenCode å·¥ä½éæ®µï¼ç¡è«ç®åæ¯å¦å·è¡ã",
-                        "alt": "æ¢æ provider å·¥ä½éæ®µçæ½è±¡ä½ä½åã"
+                        "title": "既有 Claude、Codex、OpenCode 工作階段？已經在那裡。",
+                        "body": "瀏覽任何 Claude、Codex 或 OpenCode 工作階段，無論目前是否執行。",
+                        "alt": "既有 provider 工作階段的抽象佔位圖。"
                     },
                     "voiceAssistant": {
-                        "title": "ä¸ä½å¯ä»¥äº¤è«çåäº",
-                        "wideTitle": "èªé³å©æï¼ä¸ä½å¯ä»¥äº¤è«çåäº",
-                        "body": "èªé³å©çæç£æ§æææ­£å¨å·è¡çå·¥ä½éæ®µãä¸èµ·è¦åæ¿çªä¸ä¸æ­¥ä¿®æ¹ãæ ¸åæ¬éï¼éææ´å¤ï¼å¨ç¨åæåã",
-                        "alt": "èªé³å©ççæ½è±¡ä½ä½åã"
+                        "title": "一位可以交談的同事",
+                        "wideTitle": "語音助手：一位可以交談的同事",
+                        "body": "語音助理會監控所有正在執行的工作階段。一起腦力激盪下一步修改、核准權限，還有更多，全程免手動。",
+                        "alt": "語音助理的抽象佔位圖。"
                     },
                     "reviewComments": {
-                        "title": "æª¢è¦ç¨å¼ç¢¼ä¸¦çä¸è©è«",
-                        "body": "çè¦½ä»£ççä¿®æ¹å diffãæ¨è¨ä½ æ³èççç²¾ç¢ºè¡ãæå®åå³éçµ¦ç®åå·¥ä½éæ®µä¸­çä»£çï¼æå³éå°ä¸åæ°å·¥ä½éæ®µã",
-                        "alt": "æª¢è¦è©è«çæ½è±¡ä½ä½åã"
+                        "title": "檢視程式碼並留下評論",
+                        "body": "瀏覽代理的修改和 diff。標記你想處理的精確行。把它們傳送給目前工作階段中的代理，或傳送到一個新工作階段。",
+                        "alt": "檢視評論的抽象佔位圖。"
                     },
                     "subagents": {
-                        "title": "ä¸åå·¥ä½éæ®µï¼å¤ provider subagents",
-                        "body": "å¨ä»»ä½å·¥ä½éæ®µä¸­åå CodexãClaude æå¶ä» subagentsãéç¨æ¯ä¸åçåªå¢ï¼è®å®åä¸èµ·å¨åä¸åå·¥ä½éæ®µä¸­å·¥ä½ã",
-                        "alt": "è·¨ provider subagents çæ½è±¡ä½ä½åã"
+                        "title": "一個工作階段，多 provider subagents",
+                        "body": "在任何工作階段中啟動 Codex、Claude 或其他 subagents。運用每一個的優勢，讓它們一起在同一個工作階段中工作。",
+                        "alt": "跨 provider subagents 的抽象佔位圖。"
                     },
                     "inbox": {
-                        "title": "åä¹ä¸æå¤±å»èçµ¡",
-                        "body": "åæå·è¡ 10 åå·¥ä½éæ®µï¼ä¸ç¥éåªè£¡éè¦ä½ éæ³¨ï¼Inbox æé¡¯ç¤ºææå·¥ä½éæ®µåæ©å¨ä¸çå¨é¨æ´»åã",
-                        "alt": "å¨å inbox çæ½è±¡ä½ä½åã"
+                        "title": "再也不會失去脈絡",
+                        "body": "同時執行 10 個工作階段，不知道哪裡需要你關注？Inbox 會顯示所有工作階段和機器上的全部活動。",
+                        "alt": "全域 inbox 的抽象佔位圖。"
                     },
                     "mcp": {
-                        "title": "ä¸åè¨­å®ãææ providerã",
-                        "wideTitle": "ä¸åè¨­å®ã\nææ providerã",
-                        "body": "å¨ Happier ä¸­å®ç¾©ä¸æ¬¡ MCPï¼å®åå³å¯è·¨ææ backend å·¥ä½ï¼çè³åæ¬ä¸åçæ¯æ´ MCP ç backendãç®¡ç skillsãprompts ç­ç­ï¼",
-                        "alt": "å±äº« MCP è¨­å®çæ½è±¡ä½ä½åã"
+                        "title": "一個設定。所有 provider。",
+                        "wideTitle": "一個設定。\n所有 provider。",
+                        "body": "在 Happier 中定義一次 MCP，它們即可跨所有 backend 工作，甚至包括不原生支援 MCP 的 backend。管理 skills、prompts 等等！",
+                        "alt": "共享 MCP 設定的抽象佔位圖。"
                     },
                     "queue": {
-                        "title": "æéãsteerãforkãrollback",
-                        "body": "ä»£çå¿ç¢æåæéè¨æ¯ãSteer æ­£å¨å·è¡çå·¥ä½éæ®µãå¾ä»»æè¨æ¯ forkãææ³ä¸å°å°± rollbackã",
-                        "alt": "å·¥ä½éæ®µæ§å¶å·¥å·çæ½è±¡ä½ä½åã"
+                        "title": "排隊、steer、fork、rollback",
+                        "body": "代理忙碌時先排隊訊息。Steer 正在執行的工作階段。從任意訊息 fork。情況不對就 rollback。",
+                        "alt": "工作階段控制工具的抽象佔位圖。"
                     },
                     "automations": {
-                        "title": "ä½ çä»£çï¼ææç¨å·è¡",
-                        "body": "æç¨é±ææ§å·¥ä½éæ®µä¾ç£æ§ pull requestãæª¢æ¥ issueï¼æå®æå·è¡ä»»ä½ä»»åã",
-                        "alt": "æç¨ä»£çèªååçæ½è±¡ä½ä½åã"
+                        "title": "你的代理，按排程執行",
+                        "body": "排程週期性工作階段來監控 pull request、檢查 issue，或定期執行任何任務。",
+                        "alt": "排程代理自動化的抽象佔位圖。"
                     },
                     "accounts": {
-                        "title": "å¤å¸³èèéé¡è¿½è¹¤",
-                        "body": "é£çµå¤å OpenAI æ Claude å¸³èãç´æ¥å¨æç¨ç¨å¼ä¸­ç£æ§æ¯åå¸³èçä½¿ç¨éåéé¡ã",
-                        "alt": "å·²é£çµå¸³èèéé¡çæ½è±¡ä½ä½åã"
+                        "title": "多帳號與配額追蹤",
+                        "body": "連結多個 OpenAI 或 Claude 帳號。直接在應用程式中監控每個帳號的使用量和配額。",
+                        "alt": "已連結帳號與配額的抽象佔位圖。"
                     },
                     "privacy": {
-                        "title": "éæºãç«¯å°ç«¯å å¯ã",
-                        "wideTitle": "éæºã\nç«¯å°ç«¯å å¯ã",
-                        "body": "ä½ çç¨å¼ç¢¼ãprompts åå·¥ä½éæ®µå§å®¹æåå¨è£ç½®ä¸å å¯ï¼ææå°éä»»ä½ä¼ºæå¨ãPrivate by design. Open by default.",
-                        "alt": "é±ç§èèªè¡è¨ç®¡çæ½è±¡ä½ä½åã"
+                        "title": "開源。端對端加密。",
+                        "wideTitle": "開源。\n端對端加密。",
+                        "body": "你的程式碼、prompts 和工作階段內容會先在裝置上加密，才會到達任何伺服器。Private by design. Open by default.",
+                        "alt": "隱私與自行託管的抽象佔位圖。"
                     },
                     "pets": {
-                        "title": "å¥åä¸åäººæèãèªè­ Petsã",
-                        "wideTitle": "å¥åä¸åäººæèã\nèªè­ Petsã",
-                        "body": "ä¸åå°å¤¥ä¼´ï¼å¹«å©ä½ å¨å¤åå·¥ä½éæ®µä¹éä¿æç¯å¥ãæç¨åï¼ä¹è¨±ãè¿·äººåï¼ç¶ç¶ã",
-                        "alt": "Pets çæ½è±¡ä½ä½åã"
+                        "title": "別再一個人撐著。認識 Pets。",
+                        "wideTitle": "別再一個人撐著。\n認識 Pets。",
+                        "body": "一個小夥伴，幫助你在多個工作階段之間保持節奏。有用嗎？也許。迷人嗎？當然。",
+                        "alt": "Pets 的抽象佔位圖。"
                     }
                 }
             },
@@ -8438,208 +8438,208 @@ settingsSession: {
 
     terminal: {
         // Used by terminal connection screens
-        webBrowserRequired: 'éè¦ Web çè¦½å¨',
-        webBrowserRequiredDescription: 'åºæ¼å®å¨åå ï¼çµç«¯é£ç·é£çµåªè½å¨ Web çè¦½å¨ä¸­éåãè«ä½¿ç¨ QR Code ææå¨æå¨é»è¦ä¸éåæ­¤é£çµã',
-        processingConnection: 'æ­£å¨èçé£ç·...',
-        invalidConnectionLink: 'ç¡æçé£ç·é£çµ',
-        invalidConnectionLinkDescription: 'é£ç·é£çµç¼ºå¤±æç¡æãè«æª¢æ¥ URL ä¸¦éè©¦ã',
-        connectTerminal: 'é£ç·çµç«¯',
-        terminalRequestDescription: 'æçµç«¯æ­£å¨è«æ±é£ç·å°æ¨ç Happier Coder å¸³æ¶ãéå°åè¨±çµç«¯å®å¨å°å³éåæ¥æ¶è¨æ¯ã',
-        connectionDetails: 'é£ç·è©³æ',
-        publicKey: 'å¬é°',
-        encryption: 'å å¯',
-        endToEndEncrypted: 'ç«¯å°ç«¯å å¯',
-        acceptConnection: 'æ¥åé£ç·',
-        connecting: 'é£ç·ä¸­...',
-        reject: 'æçµ',
-        security: 'å®å¨',
-        securityFooter: 'æ­¤é£ç·é£çµå¨æ¨ççè¦½å¨ä¸­å®å¨èçï¼å¾æªå³éå°ä»»ä½ä¼ºæå¨ãæ¨çç§äººè³æå°ä¿æå®å¨ï¼åªææ¨è½è§£å¯è¨æ¯ã',
-        securityFooterDevice: 'æ­¤é£ç·å¨æ¨çè£ç½®ä¸å®å¨èçï¼å¾æªå³éå°ä»»ä½ä¼ºæå¨ãæ¨çç§äººè³æå°ä¿æå®å¨ï¼åªææ¨è½è§£å¯è¨æ¯ã',
-        clientSideProcessing: 'ç¨æ¶ç«¯èç',
-        linkProcessedLocally: 'é£çµå¨çè¦½å¨ä¸­æ¬æ©èç',
-        linkProcessedOnDevice: 'é£çµå¨è£ç½®ä¸æ¬æ©èç',
+        webBrowserRequired: '需要 Web 瀏覽器',
+        webBrowserRequiredDescription: '出於安全原因，終端連線連結只能在 Web 瀏覽器中開啟。請使用 QR Code 掃描器或在電腦上開啟此連結。',
+        processingConnection: '正在處理連線...',
+        invalidConnectionLink: '無效的連線連結',
+        invalidConnectionLinkDescription: '連線連結缺失或無效。請檢查 URL 並重試。',
+        connectTerminal: '連線終端',
+        terminalRequestDescription: '有終端正在請求連線到您的 Happier Coder 帳戶。這將允許終端安全地傳送和接收訊息。',
+        connectionDetails: '連線詳情',
+        publicKey: '公鑰',
+        encryption: '加密',
+        endToEndEncrypted: '端對端加密',
+        acceptConnection: '接受連線',
+        connecting: '連線中...',
+        reject: '拒絕',
+        security: '安全',
+        securityFooter: '此連線連結在您的瀏覽器中安全處理，從未傳送到任何伺服器。您的私人資料將保持安全，只有您能解密訊息。',
+        securityFooterDevice: '此連線在您的裝置上安全處理，從未傳送到任何伺服器。您的私人資料將保持安全，只有您能解密訊息。',
+        clientSideProcessing: '用戶端處理',
+        linkProcessedLocally: '連結在瀏覽器中本機處理',
+        linkProcessedOnDevice: '連結在裝置上本機處理',
         switchServerToConnectTerminal: ({ serverUrl }: { serverUrl: string }) =>
-            `æ­¤é£ç·å±¬æ¼ ${serverUrl}ãè¦åæä¼ºæå¨ä¸¦ç¹¼çºåï¼`,
+            `此連線屬於 ${serverUrl}。要切換伺服器並繼續嗎？`,
     },
 
     terminalEmbedded: {
-        dockMenuA11y: 'åé çµç«¯',
+        dockMenuA11y: '停靠終端',
         settings: {
-            locationTitle: 'åµå¥å¼çµç«¯ä½ç½®',
+            locationTitle: '嵌入式終端位置',
         },
         quickKeys: {
             esc: 'ESC',
             tab: 'TAB',
             ctrlC: 'Ctrl + C',
             ctrlD: 'Ctrl + D',
-            enter: 'åè»',
+            enter: '回車',
         },
         location: {
-            sidebar: 'å´éæ¬',
-            details: 'è©³ç´°é¢æ¿',
-            bottom: 'åºé¨é¢æ¿',
+            sidebar: '側邊欄',
+            details: '詳細面板',
+            bottom: '底部面板',
         },
         errors: {
-            missingMachineTarget: 'æ­¤å·¥ä½éæ®µç¼ºå°æ©å¨ç®æ¨ã',
-            rpcTargetUnavailable: 'æ­¤æ©å¨ç RPC ä¸å¯ç¨ã',
-            machineUnreachable: 'ç¡æ³é£ç·å°æ©å¨ã',
-            disabled: 'å®è­·ç¨åºè¨­å®å·²åç¨çµç«¯æ¯æ´ãè«åç¨å¾éæ°ååå®è­·ç¨åºã',
-            notFound: 'æ¾ä¸å°çµç«¯å·¥ä½éæ®µãè«åè©¦éæ°ååã',
-            cwdDenied: 'å®è­·ç¨åºæ²ææ¬éä½¿ç¨æ­¤å·¥ä½ç®éã',
-            spawnFailed: 'ç¡æ³ååçµç«¯ç¨åºã',
-            invalidRequest: 'ç¡æççµç«¯è«æ±ã',
-            busy: 'çµç«¯å¿ç¢ä¸­ãè«åè©¦ä¸æ¬¡ã',
+            missingMachineTarget: '此工作階段缺少機器目標。',
+            rpcTargetUnavailable: '此機器的 RPC 不可用。',
+            machineUnreachable: '無法連線到機器。',
+            disabled: '守護程序設定已停用終端支援。請啟用後重新啟動守護程序。',
+            notFound: '找不到終端工作階段。請嘗試重新啟動。',
+            cwdDenied: '守護程序沒有權限使用此工作目錄。',
+            spawnFailed: '無法啟動終端程序。',
+            invalidRequest: '無效的終端請求。',
+            busy: '終端忙碌中。請再試一次。',
         },
     },
 
     modals: {
         // Used across connect flows and settings
-        authenticateTerminal: 'é©è­çµç«¯',
-        pasteUrlFromTerminal: 'è²¼ä¸ä¾èªæ¨çµç«¯çé©è­ URL',
-        deviceLinkedSuccessfully: 'è£ç½®é£çµæå',
-        terminalConnectedSuccessfully: 'çµç«¯é£ç·æå',
-        terminalAlreadyConnected: 'é£ç·å·²ä½¿ç¨',
-        terminalConnectionAlreadyUsedDescription: 'æ­¤é£ç·é£çµå·²è¢«å¶ä»è£ç½®ä½¿ç¨ãè¥è¦å°å¤åè£ç½®é£ç·å°åä¸çµç«¯ï¼è«å¨ææè£ç½®ä¸ç»åºä¸¦ç»å¥åä¸åå¸³æ¶ã',
-        authRequestExpired: 'é£ç·å·²éæ',
-        authRequestExpiredDescription: 'æ­¤é£ç·é£çµå·²éæãè«å¾æ¨ççµç«¯ç¢çæ°é£çµã',
-        pleaseSignInFirst: 'è«åç»å¥ï¼æå»ºç«å¸³æ¶ï¼ã',
-        invalidAuthUrl: 'ç¡æçé©è­ URL',
-        developerMode: 'éç¼èæ¨¡å¼',
-        developerModeEnabled: 'éç¼èæ¨¡å¼å·²åç¨',
-        developerModeDisabled: 'éç¼èæ¨¡å¼å·²åç¨',
-        disconnectGithub: 'ä¸­æ· GitHub é£ç·',
-        disconnectGithubConfirm: 'ä¸­æ·å¾å°åç¨å¥½ååè½èåºæ¼å¥½åçå±äº«ï¼ç´å°æ¨éæ°é£çµã',
+        authenticateTerminal: '驗證終端',
+        pasteUrlFromTerminal: '貼上來自您終端的驗證 URL',
+        deviceLinkedSuccessfully: '裝置連結成功',
+        terminalConnectedSuccessfully: '終端連線成功',
+        terminalAlreadyConnected: '連線已使用',
+        terminalConnectionAlreadyUsedDescription: '此連線連結已被其他裝置使用。若要將多個裝置連線到同一終端，請在所有裝置上登出並登入同一個帳戶。',
+        authRequestExpired: '連線已過期',
+        authRequestExpiredDescription: '此連線連結已過期。請從您的終端產生新連結。',
+        pleaseSignInFirst: '請先登入（或建立帳戶）。',
+        invalidAuthUrl: '無效的驗證 URL',
+        developerMode: '開發者模式',
+        developerModeEnabled: '開發者模式已啟用',
+        developerModeDisabled: '開發者模式已停用',
+        disconnectGithub: '中斷 GitHub 連線',
+        disconnectGithubConfirm: '中斷後將停用好友功能與基於好友的共享，直到您重新連結。',
         disconnectService: ({ service }: { service: string }) =>
-            `ä¸­æ· ${service} é£ç·`,
+            `中斷 ${service} 連線`,
         disconnectServiceConfirm: ({ service }: { service: string }) =>
-            `æ¨ç¢ºå®è¦ä¸­æ· ${service} èæ¨å¸³æ¶çé£ç·åï¼`,
-        disconnect: 'ä¸­æ·é£ç·',
-        failedToConnectTerminal: 'é£ç·çµç«¯å¤±æ',
-        cameraPermissionsRequiredToConnectTerminal: 'é£ç·çµç«¯éè¦ç¸æ©æ¬é',
-        failedToLinkDevice: 'é£çµè£ç½®å¤±æ',
-        deviceLinkRequestNotFound: "æ­¤ä¸­ç¹¼ä¸æ²æå¾èççè£ç½®é£çµè«æ±ãè«ç¢ºèªå©å°è£ç½®ä½¿ç¨ç¸åçä¸­ç¹¼ï¼ç¶å¾ç¢çæ°ç QR ç¢¼ã",
-        cameraPermissionsRequiredToScanQr: 'ææ QR Code éè¦ç¸æ©æ¬é',
-        qrScannerUnavailable: 'ç¡æ³éå QR ææå¨ãè«åè©¦ä¸æ¬¡ææåè¼¸å¥ URLã'
+            `您確定要中斷 ${service} 與您帳戶的連線嗎？`,
+        disconnect: '中斷連線',
+        failedToConnectTerminal: '連線終端失敗',
+        cameraPermissionsRequiredToConnectTerminal: '連線終端需要相機權限',
+        failedToLinkDevice: '連結裝置失敗',
+        deviceLinkRequestNotFound: "此中繼上沒有待處理的裝置連結請求。請確認兩台裝置使用相同的中繼，然後產生新的 QR 碼。",
+        cameraPermissionsRequiredToScanQr: '掃描 QR Code 需要相機權限',
+        qrScannerUnavailable: '無法開啟 QR 掃描器。請再試一次或手動輸入 URL。'
     },
 
     navigation: {
         // Navigation titles and screen headers
-        connectTerminal: 'é£ç·çµç«¯',
-        linkNewDevice: 'é£çµæ°è£ç½®',
-        restoreWithSecretKey: 'éééé°æ¢å¾©',
-        whatsNew: "æ´æ°æ¥èª",
-        friends: 'å¥½å',
+        connectTerminal: '連線終端',
+        linkNewDevice: '連結新裝置',
+        restoreWithSecretKey: '透過金鑰恢復',
+        whatsNew: "更新日誌",
+        friends: '好友',
     },
 
     welcome: {
         // Main welcome screen for unauthenticated users
-        title: 'Codex å Claude Code è¡åç¨æ¶ç«¯',
-        subtitle: 'é è¨­æ¡ç¨ç«¯å°ç«¯å å¯ï¼ä¸¦å¯å¨å¶ä»è£ç½®ä¸éåæ¨çå¸³æ¶ã',
-        createAccount: 'å»ºç«å¸³æ¶',
-        chooseEncryptionTitle: 'é¸æå å¯æ¹å¼',
-        chooseEncryptionBody: 'æ­¤ä¼ºæå¨æ¯æ´å å¯èä¸å å¯å¸³æ¶ãè«é¸æä½ å¸æå¦ä½å²å­å¸³æ¶è³æã',
-        chooseEncryptionEncrypted: 'ç¹¼çºä½¿ç¨ç«¯å°ç«¯å å¯',
-        chooseEncryptionPlain: 'ç¹¼çºä¸å å¯',
-        signUpWithProvider: ({ provider }: { provider: string }) => `ä½¿ç¨ ${provider} ç¹¼çº`,
-        signInWithCertificate: 'ä½¿ç¨æè­ç»å¥',
-        linkOrRestoreAccount: 'é£çµææ¢å¾©å¸³æ¶',
-        loginWithMobileApp: 'ä½¿ç¨è¡åæç¨ç¨å¼ç»å¥',
-        serverUnavailableTitle: 'ç¡æ³é£ç·å° Relay',
+        title: 'Codex 和 Claude Code 行動用戶端',
+        subtitle: '預設採用端對端加密，並可在其他裝置上還原您的帳戶。',
+        createAccount: '建立帳戶',
+        chooseEncryptionTitle: '選擇加密方式',
+        chooseEncryptionBody: '此伺服器支援加密與不加密帳戶。請選擇你希望如何儲存帳戶資料。',
+        chooseEncryptionEncrypted: '繼續使用端對端加密',
+        chooseEncryptionPlain: '繼續不加密',
+        signUpWithProvider: ({ provider }: { provider: string }) => `使用 ${provider} 繼續`,
+        signInWithCertificate: '使用憑證登入',
+        linkOrRestoreAccount: '連結或恢復帳戶',
+        loginWithMobileApp: '使用行動應用程式登入',
+        serverUnavailableTitle: '無法連線到 Relay',
         serverUnavailableBody: ({ serverUrl }: { serverUrl: string }) =>
-            `ç¡æ³é£ç·å° ${serverUrl}ãè«éè©¦æé¸æå¶ä» Relay ä»¥ç¹¼çºã`,
-        serverIncompatibleTitle: 'Relay ä¸åæ¯æ´',
+            `無法連線到 ${serverUrl}。請重試或選擇其他 Relay 以繼續。`,
+        serverIncompatibleTitle: 'Relay 不受支援',
         serverIncompatibleBody: ({ serverUrl }: { serverUrl: string }) =>
-            `${serverUrl} åå³äºæå¤çåæãè«æ´æ°è©² Relay æé¸æå¶ä» Relay ä»¥ç¹¼çºã`,
+            `${serverUrl} 回傳了意外的回應。請更新該 Relay 或選擇其他 Relay 以繼續。`,
 
-        // Unified onboarding redesign â BrandPanel (left pane / mobile hero)
-        brandTaglineLine1: 'é¨èéå§ã',
-        brandTaglineLine2: 'èèç¹¼çºã',
-        brandSubTagline: 'çºæ¯ä¸ä½ç·¨ç¢¼ä»£çæé çæ§å¶ä¸­å¿ â æ¶µèä½ ææçæ¯ä¸å°è£ç½®ã',
-        brandTrustStrip: 'ç«¯å°ç«¯å å¯ Â· éæº Â· å¯èªæ¶',
-        providerMarkRowAccessibilityLabel: 'æ¯æ´ç AI ç·¨ç¢¼ä»£ç',
+        // Unified onboarding redesign — BrandPanel (left pane / mobile hero)
+        brandTaglineLine1: '隨處開始。',
+        brandTaglineLine2: '處處繼續。',
+        brandSubTagline: '為每一位編碼代理打造的控制中心 — 涵蓋你擁有的每一台裝置。',
+        brandTrustStrip: '端對端加密 · 開源 · 可自架',
+        providerMarkRowAccessibilityLabel: '支援的 AI 編碼代理',
 
-        // Unified onboarding redesign â welcome decision (right pane)
-        welcomeQuestionTitle: 'æ­¡è¿ã',
-        welcomeQuestionSubtitle: 'ç¬¬ä¸æ¬¡ä½¿ç¨?',
-        welcomeQuestionBody: 'Happier æ¯ä½  AI ç·¨ç¢¼ä»£ççæ§å¶ä¸­å¿ãç¡éé»å­éµä»¶ãä½ çå¸³æ¶æ¯ä¸æå¨æ¬è£ç½®ä¸ç¢ççç§é°ã',
+        // Unified onboarding redesign — welcome decision (right pane)
+        welcomeQuestionTitle: '歡迎。',
+        welcomeQuestionSubtitle: '第一次使用?',
+        welcomeQuestionBody: 'Happier 是你 AI 編碼代理的控制中心。無需電子郵件。你的帳戶是一把在本裝置上產生的私鑰。',
 
-        welcomePrimaryButton: 'ç¬¬ä¸æ¬¡ä½¿ç¨ â éå§å§',
-        welcomePrimarySubtitle: 'ä¸æ¬¡é»æãç¡éè¡¨å®ãä½ çéé°å°±å¨éè£¡ã',
+        welcomePrimaryButton: '第一次使用 — 開始吧',
+        welcomePrimarySubtitle: '一次點擊。無需表單。你的金鑰就在這裡。',
 
-        welcomeSecondaryButton: 'ç»å¥ â æå·²å¨ä½¿ç¨ Happier',
-        welcomeSecondarySubtitle: 'ææ QR ç¢¼ï¼æè¼¸å¥ä½ çå¯é°',
+        welcomeSecondaryButton: '登入 — 我已在使用 Happier',
+        welcomeSecondarySubtitle: '掃描 QR 碼，或輸入你的密鑰',
 
-        // Unified onboarding redesign â returning-user copy variants.
+        // Unified onboarding redesign — returning-user copy variants.
         // Shown when localSettings.hasCompletedAuthOnce === true, i.e. the
         // user has already created an account or signed in at least once on
         // this device. A returning user gets a warmer, more personal welcome
         // than "First time here?".
         //
         // useReturningGreeting() picks ONE title and ONE subtitle from these
-        // pools at random â per-mount, locked via useRef so it doesn't change
+        // pools at random — per-mount, locked via useRef so it doesn't change
         // mid-render. Titles and subtitles are picked independently, so any
-        // (4 Ã 3) = 12 combinations are possible. The intent is to make the
+        // (4 × 3) = 12 combinations are possible. The intent is to make the
         // returning experience feel alive rather than canned.
         //
         // The title pool is "welcome"-style (greeting). Aim: fits on one
         // line at 44px on a ~370px wide pane. The subtitle pool is
         // "let's go"-style (inviting question or call-to-action). Aim: fits
         // on one or two lines at 44px.
-        welcomeReturningTitle1: 'æ­¡è¿åä¾ã',
-        welcomeReturningTitle2: 'å¾é«èè¦å°ä½ ã',
-        welcomeReturningTitle3: 'å¾é«èä½ ä¾äºã',
-        welcomeReturningTitle4: 'æ­¡è¿åå®¶ã',
-        welcomeReturningSubtitle1: 'ç¹¼çºä¸æ¬¡çå·¥ä½å§ã',
-        welcomeReturningSubtitle2: 'æºåå¥½éå§äºå?',
-        welcomeReturningSubtitle3: 'ä»å¤©æååé»ä»éº¼?',
+        welcomeReturningTitle1: '歡迎回來。',
+        welcomeReturningTitle2: '很高興見到你。',
+        welcomeReturningTitle3: '很高興你來了。',
+        welcomeReturningTitle4: '歡迎回家。',
+        welcomeReturningSubtitle1: '繼續上次的工作吧。',
+        welcomeReturningSubtitle2: '準備好開始了嗎?',
+        welcomeReturningSubtitle3: '今天我們做點什麼?',
 
         // Returning-user buttons. For returning users we invert the visual
         // hierarchy: Login becomes the filled primary action (probability of
         // intent is high), Start fresh becomes the bordered secondary action.
         // "I already use Happier" is dropped from the login button title for
-        // returning users because â they obviously do already use Happier.
-        welcomeReturningLoginButton: 'ç»å¥ â ç¹¼çºä¸æ¬¡çå·¥ä½',
-        welcomeReturningStartFreshButton: 'éæ°éå§ â å»ºç«æ°å¸³æ¶',
-        welcomeReturningStartFreshSubtitle: 'å¨æ¬è£ç½®ä¸ç¢çä¸ææ°éé°ã',
+        // returning users because — they obviously do already use Happier.
+        welcomeReturningLoginButton: '登入 — 繼續上次的工作',
+        welcomeReturningStartFreshButton: '重新開始 — 建立新帳戶',
+        welcomeReturningStartFreshSubtitle: '在本裝置上產生一把新金鑰。',
 
         // Welcome step footer links
-        welcomeFooterRelay: 'èªæ¶?',
-        welcomeFooterRelayAction: 'ä½¿ç¨èªå·±ç Relay',
+        welcomeFooterRelay: '自架?',
+        welcomeFooterRelayAction: '使用自己的 Relay',
         // Shown in place of welcomeFooterRelay when the active server is a
         // custom (non-Happier-Cloud) relay. The action below the label is the
         // relay's host (optionally with :port) followed by a small pencil
         // icon so the user can tap to edit. Long hostnames are truncated with
         // a tail-ellipsis to avoid colliding with the right-side Docs group.
-        welcomeFooterRelayActiveLabel: 'ä½ ç Relay:',
-        welcomeFooterRelayEditAccessibility: 'è®æ´ Relay',
-        welcomeFooterDocs: 'éè¦åå©?',
-        welcomeFooterDocsAction: 'æä»¶',
-        welcomeFooterGithubLabel: 'GitHub å²å­åº«',
-        welcomeFooterDiscordLabel: 'Discord ç¤¾ç¾¤',
+        welcomeFooterRelayActiveLabel: '你的 Relay:',
+        welcomeFooterRelayEditAccessibility: '變更 Relay',
+        welcomeFooterDocs: '需要協助?',
+        welcomeFooterDocsAction: '文件',
+        welcomeFooterGithubLabel: 'GitHub 儲存庫',
+        welcomeFooterDiscordLabel: 'Discord 社群',
 
         // Mobile brand hero CTA
-        brandHeroGetStarted: 'éå§',
+        brandHeroGetStarted: '開始',
     },
 
         sessionGettingStarted: {
 
             title: {
 
-                connectMachine: 'è¨­å®éå°é»è¦',
+                connectMachine: '設定這台電腦',
 
-                startDaemon: 'éæ°é£ç·éå°é»è¦',
+                startDaemon: '重新連線這台電腦',
 
-                createSession: 'å»ºç«å·¥ä½éæ®µ',
+                createSession: '建立工作階段',
 
-                selectSession: 'é¸æå·¥ä½éæ®µ',
+                selectSession: '選擇工作階段',
 
-                loading: 'è¼å¥ä¸­â¦',
+                loading: '載入中…',
 
             },
-        cliFollowUpTitle: 'çµç«¯åç¨è·¯å¾ï¼å¯é¸ï¼',
+        cliFollowUpTitle: '終端備用路徑（可選）',
         manualDisclosure: {
-            show: 'é¡¯ç¤ºæåçµç«¯æ©æ­¥é©',
-            hide: 'é±èæåçµç«¯æ©æ­¥é©',
+            show: '顯示手動終端機步驟',
+            hide: '隱藏手動終端機步驟',
         },
 
             subtitle: {
@@ -8651,14 +8651,14 @@ settingsSession: {
                 startDaemon: ({ targetLabel }: { targetLabel: string }) =>
 
                     `Use the desktop setup flow to reconnect the background service for ${targetLabel}. Open the manual steps only if you are already on that computer.`,
-                connectMachineElsewhere: ({ targetLabel }: { targetLabel: string }) => `å¨ä½ æ³é£ç·å° ${targetLabel} çé»è¦ä¸éå Happierï¼æå¨é£å°é»è¦ä¸å·è¡ä¸æ¹ççµç«¯æ©æ­¥é©ã`,
-                startDaemonElsewhere: ({ targetLabel }: { targetLabel: string }) => `å¨é£å°é»è¦ä¸éå Happierï¼å°å®çèæ¯æåéæ°é£ç·å° ${targetLabel}ï¼æå¨é£å°é»è¦ä¸å·è¡ä¸æ¹ççµç«¯æ©æ­¥é©ã`,
+                connectMachineElsewhere: ({ targetLabel }: { targetLabel: string }) => `在你想連線到 ${targetLabel} 的電腦上開啟 Happier，或在那台電腦上執行下方的終端機步驟。`,
+                startDaemonElsewhere: ({ targetLabel }: { targetLabel: string }) => `在那台電腦上開啟 Happier，將它的背景服務重新連線到 ${targetLabel}，或在那台電腦上執行下方的終端機步驟。`,
 
-                createSession: 'ä½¿ç¨ + æéæå¾çµç«¯æ©ååæ°çå·¥ä½éæ®µã',
+                createSession: '使用 + 按鈕或從終端機啟動新的工作階段。',
 
-                selectSession: 'å¾å´éæ¬é¸æä¸åå·¥ä½éæ®µä¸¦å¨éè£¡æ¥çã',
+                selectSession: '從側邊欄選擇一個工作階段並在這裡查看。',
 
-                loading: 'æ­£å¨åå¾ä½ çæ©å¨èå·¥ä½éæ®µâ¦',
+                loading: '正在取得你的機器與工作階段…',
 
             },
 
@@ -8666,91 +8666,91 @@ settingsSession: {
 
                 openSetup: {
 
-                    title: 'ä½¿ç¨æ¡é¢è¨­å®æµç¨',
+                    title: '使用桌面設定流程',
 
-                    description: 'éæ¯å»ºè­°è·¯å¾ãå®æè¨­å® Relayãå®è£èæ¯æåï¼ä¸¦å°å¶é¤è¨­å®ä¿çå¨ App ä¸­å®æã',
+                    description: '這是建議路徑。它會設定 Relay、安裝背景服務，並將其餘設定保留在 App 中完成。',
 
                 },
 
                 startDaemonOpenSetup: {
 
-                    description: 'å¨éåå°çµç«¯æ©å½ä»¤ä¹åï¼è«åä½¿ç¨æ¡é¢è¨­å®æµç¨éæ°é£ç·æä¿®å¾©éå°é»è¦ä¸çèæ¯æåã',
+                    description: '在退回到終端機命令之前，請先使用桌面設定流程重新連線或修復這台電腦上的背景服務。',
 
                 },
 
                 installCli: {
 
-                    title: 'å®è£ CLI',
+                    title: '安裝 CLI',
 
-                    description: 'å¨ä½ æ³è¦é£ç·çæ©å¨ä¸å·è¡ä¸æ¬¡å³å¯ã',
+                    description: '在你想要連線的機器上執行一次即可。',
 
-                    copyLabel: 'å®è£å½ä»¤',
+                    copyLabel: '安裝命令',
 
                 },
 
                 serverSetup: {
 
-                    title: 'è¨­å®ç®å Relay',
+                    title: '設定目前 Relay',
 
-                    description: 'åªéå·è¡ä¸æ¬¡ï¼å¾çºå½ä»¤å°±ææåæ­£ç¢ºç Relayã',
+                    description: '只需執行一次，後續命令就會指向正確的 Relay。',
 
-                    copyLabel: 'Relay è¨­å®',
+                    copyLabel: 'Relay 設定',
 
                 },
 
                 authLogin: {
 
-                    title: 'ç»å¥',
+                    title: '登入',
 
-                    description: 'éæè¼¸åº QR ç¢¼æé£çµï¼å°ä½ ççµç«¯æ©é£æ¥å°å¸³æ¶ã',
+                    description: '這會輸出 QR 碼或連結，將你的終端機連接到帳戶。',
 
-                    copyLabel: 'é©è­ç»å¥',
+                    copyLabel: '驗證登入',
 
                 },
 
                 daemonInstall: {
 
-                    title: 'å®è£èæ¯æåï¼å»ºè­°ï¼',
+                    title: '安裝背景服務（建議）',
 
-                    description: 'è® Happier å¨èæ¯ä¸­ä¿æå°±ç·ï¼ä»¥ä¾¿é ç«¯ååã',
+                    description: '讓 Happier 在背景中保持就緒，以便遠端啟動。',
 
-                    copyLabel: 'å®è­·ç¨å¼å®è£',
+                    copyLabel: '守護程式安裝',
 
                 },
 
                 startDaemonInstall: {
 
-                    description: 'å®è£ä¸åå§çµå·è¡çä½¿ç¨èæåä¸¦ååå®ã',
+                    description: '安裝一個始終執行的使用者服務並啟動它。',
 
                 },
 
                 daemonStart: {
 
-                    title: 'ååä¸æ¬¡èæ¯æå',
+                    title: '啟動一次背景服務',
 
-                    description: 'å¦æä½ åªéè¦å®ç¾å¨å·è¡ï¼è«ä½¿ç¨éåã',
+                    description: '如果你只需要它現在執行，請使用這個。',
 
-                    copyLabel: 'å®è­·ç¨å¼åå',
+                    copyLabel: '守護程式啟動',
 
                 },
 
                 createSession: {
 
-                    title: 'å»ºç«å·¥ä½éæ®µ',
+                    title: '建立工作階段',
 
-                    description: 'ä½¿ç¨ App ä¸­ç + æéï¼æå¨çµç«¯æ©ä¸­å·è¡ä»¥ä¸å¶ä¸­ä¸åå½ä»¤ã',
+                    description: '使用 App 中的 + 按鈕，或在終端機中執行以下其中一個命令。',
 
-                    copyLabel: 'å»ºç«å·¥ä½éæ®µ',
+                    copyLabel: '建立工作階段',
 
                 },
 
                 startSession: {
 
-                    title: 'å¾ä½ çé»è¦ååå·¥ä½éæ®µ',
+                    title: '從你的電腦啟動工作階段',
 
-                    description: 'æä½¿ç¨ App ä¸­ç + æéã',
+                    description: '或使用 App 中的 + 按鈕。',
 
-                    copyLabel: 'ååå·¥ä½éæ®µ',
+                    copyLabel: '啟動工作階段',
 
                 },
 
@@ -8760,610 +8760,610 @@ settingsSession: {
 
 
     setupSurface: {
-        acquisitionResolvingReleaseStatus: "æ­£å¨å°æ¾ Happier å½ä»¤åçæ¬ã",
-        acquisitionDownloadingStatus: "æ­£å¨ä¸è¼ Happier å½ä»¤åã",
-        acquisitionVerifyingStatus: "æ­£å¨é©è­ä¸è¼å§å®¹ã",
-        acquisitionUnpackingStatus: "æ­£å¨è§£å£ç¸® Happier å½ä»¤åã",
-        acquisitionInstallingStatus: "æ­£å¨å®è£ Happier å½ä»¤åã",
-        acquisitionFinalizingStatus: "æ­£å¨å®æå½ä»¤åå®è£ã",
-        acquisitionCheckingCliStatus: "æ­£å¨æª¢æ¥ Happier å½ä»¤åã",
-        acquisitionCheckingDaemonStatus: "æ­£å¨æª¢æ¥èæ¯æåã",
-        acquisitionReleaseFailed: "Happier æ¾ä¸å°å½ä»¤åçæ¬ãè«éè©¦ã",
-        acquisitionDownloadFailed: "å½ä»¤åä¸è¼æªå®æãè«éè©¦ã",
-        acquisitionVerificationFailed: "Happier ç¡æ³é©è­ä¸è¼å§å®¹ãè«éè©¦ã",
-        acquisitionInstallFailed: "å½ä»¤åå®è£æªå®æãè«éè©¦ã",
-        acquisitionDownloadBytes: ({ received }: { received: string }) => `å·²ä¸è¼ ${received}`,
-        acquisitionDownloadBytesTotal: ({ received, total }: { received: string; total: string }) => `å·²ä¸è¼ ${received}ï¼å± ${total}`,
-        checkingTitle: 'æ­£å¨æª¢æ¥éå°é»è¦',
-        checkingStatus: ({ relay }: { relay: string }) => `æ­£å¨æ¥çéå°é»è¦å·²ç¶çº ${relay} æºåäºä»éº¼ã`,
-        workingTitle: 'æ­£å¨è¨­å®éå°é»è¦',
-        movingTitle: ({ relay }: { relay: string }) => `æ­£å¨æéå°é»è¦ç§»å° ${relay}`,
-        stagePrepareStatus: 'æ­£å¨éå°é»è¦ä¸æºå Happier å½ä»¤åã',
-        stageConnectStatus: ({ relay }: { relay: string }) => `æ­£å¨æéå°é»è¦é£ç·å° ${relay}ãä½ ä¸éè¦åä»»ä½äºã`,
-        stageConnectStatusAs: ({ relay, account }: { relay: string; account: string }) => `æ­£å¨ä»¥ ${account} çèº«åå°éå°é»è¦é£ç·å° ${relay}ãä½ ç¡éé²è¡ä»»ä½æä½ã`,
-        stageServiceStatus: 'æ­£å¨å®è£è®å·¥ä½éæ®µä¿æå¯éçèæ¯æåã',
-        stageServiceStartStatus: 'æ­£å¨ååè®å·¥ä½éæ®µä¿æå¯éçèæ¯æåã',
-        stageServiceRestartStatus: 'æ­£å¨ç¨æ°è¨­å®éæ°ååèæ¯æåã',
-        stageVerifyStatus: ({ relay }: { relay: string }) => `æ­£å¨ç¢ºèªéå°é»è¦è½å¨ ${relay} ä¸åæã`,
-        blockedTitle: 'è¨­å®å·²åæ­¢',
-        blockedStatusFallback: 'è¨­å®æªè½å®æãä½ çå¸³èèå·¥ä½éæ®µæ²æåå°å½±é¿ã',
-        blockedServiceConflictStatus: 'éè¦åèçéå°é»è¦ä¸çå¦ä¸åèæ¯æåãå®ç¶­æåçââæéãè©³ç´°è³æãå¯ä»¥çå°æ¯åªä¸åã',
-        blockedServiceManagerUnavailableStatus: 'Happier ç¡æ³å¨éå°é»è¦ä¸è¨­å®èæ¯æåãæéãè©³ç´°è³æãæ¥çåå©ï¼æç¹¼çºä½¿ç¨å¶ä»æ©å¨ã',
-        blockedConsentDeclinedStatus: 'è¨­å®å·²åæ­¢ãéå°é»è¦ä¸åæçèæ¯æåç¶­æåçã',
-        blockedAccountKeptStatus: 'è¨­å®å·²åæ­¢ãéå°é»è¦ä»é£ç·å°å®ç®åç»å¥çå¸³èã',
-        blockedAccountChangedStatus: 'è¨­å®æééå°é»è¦ç»å¥äºå¦ä¸åå¸³èï¼å æ­¤è¨­å®å¨éå°åå·²åæ­¢ãè«åè©¦ä¸æ¬¡ã',
-        blockedPairingDeclinedStatus: 'éå°é»è¦æ²æç²åé£ç·ãä½ çå¸³èèå·¥ä½éæ®µæ²æåå°å½±é¿ã',
-        blockedPairingIncompleteStatus: 'éå°é»è¦æ²æå®æé£ç·ã',
-        blockedCliOutdatedStatus: 'éå°é»è¦ä¸ç Happier å½ä»¤åçæ¬ä½æ¼è¨­å®æéççæ¬ãè«æ´æ° Happier å¾åè©¦ä¸æ¬¡ã',
-        blockedCliChannelOutdatedStatus: ({ channel }: { channel: string }) => `éå°é»è¦ä½¿ç¨çæ¯ ${channel} CLIï¼çæ¬ä½æ¼æ­¤æç¨ç¨å¼æéã`,
-        blockedCliChannelOutdatedVersionStatus: ({ channel, version }: { channel: string; version: string }) => `éå°é»è¦ä½¿ç¨çæ¯ ${channel} CLIãå®çææ°çæ¬ ${version} ä½æ¼æ­¤æç¨ç¨å¼æéã`,
-        blockedCliUnresponsiveStatus: 'Happier å½ä»¤ååæ­¢åæã',
-        blockedCliUnavailableStatus: "Happier ç¡æ³å¨æ­¤é»è¦ä¸ååå½ä»¤åã",
-        blockedCliFailedStatus: 'Happier æ²è½è®å®éå°é»è¦çè¨­å®ã',
-        blockedStepStatus: ({ step }: { step: string }) => `æªè½å®æï¼${step}`,
-        unreachableStatus: ({ relay }: { relay: string }) => `éå°é»è¦éæ²å¨ ${relay} ä¸åæã`,
-        notConvergedStatus: ({ relay }: { relay: string }) => `éå°é»è¦çèæ¯æåéæ²çº ${relay} å®æååã`,
-        canceledTitle: 'è¨­å®å·²åæ¶',
-        canceledStatus: 'æ²æçä¸æªå®æçé¨åãåæ¬¡å·è¡è¨­å®æå¾éè£¡ç¹¼çºã',
-        stepOfTotal: ({ step, total }: { step: number; total: number }) => `ç¬¬ ${step} æ­¥ï¼å± ${total} æ­¥`,
-        hideDetails: 'é±èè©³ç´°è³æ',
-        consentTitle: 'è¦åä»£éå°é»è¦ä¸çèæ¯æååï¼',
-        consentBodyFallback: 'éå°é»è¦ä¸å·²ç¶æä¸åä¸ç±æ¬æç¨ç¨å¼ç®¡çç Happier èæ¯æåã',
-        consentServicesList: ({ services }: { services: string }) => `åå½±é¿çæåï¼${services}`,
-        consentConfirm: 'åä»£',
-        consentKeep: 'ä¿çç¾ææå',
-        relayMoveTitle: 'å°èæ¯æåè½ç§»è³æ­¤ Relayï¼',
+        acquisitionResolvingReleaseStatus: "正在尋找 Happier 命令列版本。",
+        acquisitionDownloadingStatus: "正在下載 Happier 命令列。",
+        acquisitionVerifyingStatus: "正在驗證下載內容。",
+        acquisitionUnpackingStatus: "正在解壓縮 Happier 命令列。",
+        acquisitionInstallingStatus: "正在安裝 Happier 命令列。",
+        acquisitionFinalizingStatus: "正在完成命令列安裝。",
+        acquisitionCheckingCliStatus: "正在檢查 Happier 命令列。",
+        acquisitionCheckingDaemonStatus: "正在檢查背景服務。",
+        acquisitionReleaseFailed: "Happier 找不到命令列版本。請重試。",
+        acquisitionDownloadFailed: "命令列下載未完成。請重試。",
+        acquisitionVerificationFailed: "Happier 無法驗證下載內容。請重試。",
+        acquisitionInstallFailed: "命令列安裝未完成。請重試。",
+        acquisitionDownloadBytes: ({ received }: { received: string }) => `已下載 ${received}`,
+        acquisitionDownloadBytesTotal: ({ received, total }: { received: string; total: string }) => `已下載 ${received}，共 ${total}`,
+        checkingTitle: '正在檢查這台電腦',
+        checkingStatus: ({ relay }: { relay: string }) => `正在查看這台電腦已經為 ${relay} 準備了什麼。`,
+        workingTitle: '正在設定這台電腦',
+        movingTitle: ({ relay }: { relay: string }) => `正在把這台電腦移到 ${relay}`,
+        stagePrepareStatus: '正在這台電腦上準備 Happier 命令列。',
+        stageConnectStatus: ({ relay }: { relay: string }) => `正在把這台電腦連線到 ${relay}。你不需要做任何事。`,
+        stageConnectStatusAs: ({ relay, account }: { relay: string; account: string }) => `正在以 ${account} 的身分將這台電腦連線到 ${relay}。你無需進行任何操作。`,
+        stageServiceStatus: '正在安裝讓工作階段保持可達的背景服務。',
+        stageServiceStartStatus: '正在啟動讓工作階段保持可達的背景服務。',
+        stageServiceRestartStatus: '正在用新設定重新啟動背景服務。',
+        stageVerifyStatus: ({ relay }: { relay: string }) => `正在確認這台電腦能在 ${relay} 上回應。`,
+        blockedTitle: '設定已停止',
+        blockedStatusFallback: '設定未能完成。你的帳號與工作階段沒有受到影響。',
+        blockedServiceConflictStatus: '需要先處理這台電腦上的另一個背景服務。它維持原狀——打開「詳細資料」可以看到是哪一個。',
+        blockedServiceManagerUnavailableStatus: 'Happier 無法在這台電腦上設定背景服務。打開「詳細資料」查看協助，或繼續使用其他機器。',
+        blockedConsentDeclinedStatus: '設定已停止。這台電腦上原有的背景服務維持原狀。',
+        blockedAccountKeptStatus: '設定已停止。這台電腦仍連線到它目前登入的帳號。',
+        blockedAccountChangedStatus: '設定期間這台電腦登入了另一個帳號，因此設定在配對前已停止。請再試一次。',
+        blockedPairingDeclinedStatus: '這台電腦沒有獲准連線。你的帳號與工作階段沒有受到影響。',
+        blockedPairingIncompleteStatus: '這台電腦沒有完成連線。',
+        blockedCliOutdatedStatus: '這台電腦上的 Happier 命令列版本低於設定所需的版本。請更新 Happier 後再試一次。',
+        blockedCliChannelOutdatedStatus: ({ channel }: { channel: string }) => `這台電腦使用的是 ${channel} CLI，版本低於此應用程式所需。`,
+        blockedCliChannelOutdatedVersionStatus: ({ channel, version }: { channel: string; version: string }) => `這台電腦使用的是 ${channel} CLI。它的最新版本 ${version} 低於此應用程式所需。`,
+        blockedCliUnresponsiveStatus: 'Happier 命令列停止回應。',
+        blockedCliUnavailableStatus: "Happier 無法在此電腦上啟動命令列。",
+        blockedCliFailedStatus: 'Happier 沒能讀完這台電腦的設定。',
+        blockedStepStatus: ({ step }: { step: string }) => `未能完成：${step}`,
+        unreachableStatus: ({ relay }: { relay: string }) => `這台電腦還沒在 ${relay} 上回應。`,
+        notConvergedStatus: ({ relay }: { relay: string }) => `這台電腦的背景服務還沒為 ${relay} 完成啟動。`,
+        canceledTitle: '設定已取消',
+        canceledStatus: '沒有留下未完成的部分。再次執行設定會從這裡繼續。',
+        stepOfTotal: ({ step, total }: { step: number; total: number }) => `第 ${step} 步，共 ${total} 步`,
+        hideDetails: '隱藏詳細資料',
+        consentTitle: '要取代這台電腦上的背景服務嗎？',
+        consentBodyFallback: '這台電腦上已經有一個不由本應用程式管理的 Happier 背景服務。',
+        consentServicesList: ({ services }: { services: string }) => `受影響的服務：${services}`,
+        consentConfirm: '取代',
+        consentKeep: '保留現有服務',
+        relayMoveTitle: '將背景服務轉移至此 Relay？',
         relayMoveBody: ({ relay }: { relay: string }) => `\u6b64\u96fb\u8166\u7684\u80cc\u666f\u670d\u52d9\u6b63\u5728\u53e6\u4e00\u500b Relay \u4e0a\u57f7\u884c\u3002\u8f49\u79fb\u81f3 ${relay}\uff1f`,
-        relayMoveConfirm: 'äº¤çµ¦å®ç®¡ç',
-        relayMoveKeep: 'ç¶­æç¾ç',
-        relayMoveAlways: 'å§çµè½ç§»',
-        relayConnectToo: ({ relay }: { relay: string }) => `åæé£ç·å° ${relay}`,
-        relayMoveBodyFromTo: ({ from, to }: { from: string; to: string }) => `éå°é»è¦çèæ¯æåå·²é£ç·å° ${from}ãè¦è½ç§»å° ${to} åï¼å®å°ä¸åå¨ ${from} ä¸åæã`,
-        accountMoveTitle: ({ account }: { account: string }) => `è¦å°éå°é»è¦åæå° ${account} åï¼`,
-        accountMoveBody: ({ from, to, relay }: { from: string; to: string; relay: string }) => `éå°é»è¦ä»¥ ${from} çèº«åç»å¥äº ${relay}ãåæå° ${to} å¾ï¼${from} å°ç¡æ³åå­åéå°é»è¦ã`,
-        accountMoveBodyAcrossRelays: ({ from, fromRelay, to, toRelay }: { from: string; fromRelay: string; to: string; toRelay: string }) => `éå°é»è¦ä»¥ ${from} çèº«åç»å¥äº ${fromRelay}ãåæå° ${toRelay} ä¸ç ${to} å¾ï¼${from} å°ç¡æ³åå­åéå°é»è¦ã`,
-        accountMoveConfirm: 'åæ',
-        consentTakeoverTitle: 'è¦è® Happier æ¥ç®¡éè£¡çèæ¯æååï¼',
-        consentTakeoverConfirm: 'æ¥ç®¡',
-        continueWithoutAction: 'ä¸ä½¿ç¨éå°é»è¦ç¹¼çº',
-        updateCliAction: 'æ´æ°',
-        cliChoiceTitle: ({ version }: { version: string }) => `å·²å®è£ Happier CLI ${version}`,
-        cliChoiceTitleUnknownVersion: 'å·²å®è£ Happier CLI',
-        cliChoiceBody: ({ path }: { path: string }) => `å®ä½æ¼ ${path}ãHappier å¯ä»¥å®è£èªå·±çå¯æ¬ãä¿ææ´æ°ä¸¦æ¾å¨ PATH æåé¢ï¼ä½ ä¹å¯ä»¥ç¹¼çºä½¿ç¨éåã`,
-        cliChoiceBodyOutdated: ({ path }: { path: string }) => `å®ä½æ¼ ${path}ï¼ä½çæ¬å¤ªèï¼ç¡æ³å®æè¨­å®ãHappier å¯ä»¥å®è£ææ°çå¯æ¬ä¸¦æ¾å¨ PATH æåé¢ï¼ä½ ä¹å¯ä»¥ä¿çèªå·±çä¸¦èªè¡æ´æ°ã`,
-        cliChoiceTitleMissing: 'ä½ ç Happier CLI å·²ä¸åå®è£',
-        cliChoiceBodyMissing: ({ path }: { path: string }) => `ä½ é¸æä¿çä½æ¼ ${path} ç CLIï¼ä½å®å·²ç¶ä¸å¨é£è£¡äºãHappier å¯ä»¥å®è£èªå·±çå¯æ¬ä¸¦ä¿ææ´æ°ï¼ä½ ä¹å¯ä»¥éæ°å®è£ä½ èªå·±çä¸¦ç¹¼çºä½¿ç¨ã`,
-        cliChoiceBodyKeepBlocked: ({ path, link }: { path: string; link: string }) => `å®ä½æ¼ ${path}ï¼ä½æ°çµç«¯æ©æåéé ${link} å·è¡ Happier èªå·±ç CLIï¼èéåä¸æ¯ Happier æ°å¢çãå¯ä»¥äº¤çµ¦ Happier ç®¡çå½ä»¤åï¼æèåªé¤ ${link} å¾éæ°å·è¡è¨­å®ä»¥ä¿çä½ èªå·±çã`,
-        cliChoiceNotNow: 'æ«ä¸',
-        cliChoiceManage: 'äº¤çµ¦ Happier ç®¡ç',
-        cliChoiceKeep: 'ä¿çæèªå·±ç',
-        blockedCliChoiceStatus: 'è¨­å®å·²å¨ååºä»»ä½è®æ´ååæ­¢ãè«é¸æç±èª°ç®¡çå½ä»¤åä»¥ç¹¼çºã',
-        blockedCliOwnOutdatedStatus: ({ command }: { command: string }) => `ä½ çå½ä»¤åçæ¬å¤ªèï¼ç¡æ³å®æè¨­å®ãè«å·è¡ ${command} æ´æ°`,
-        blockedCliOwnOutdatedUnknownStatus: 'ä½ çå½ä»¤åçæ¬å¤ªèï¼ç¡æ³å®æè¨­å®ãè«å¨å®è£å®çå°æ¹æ´æ°ã',
-        blockedCliOwnMissingStatus: 'ä½ ä¿ççå½ä»¤åå·²ä¸åå®è£ãè«éæ°å®è£ï¼æäº¤çµ¦ Happier ç®¡çå½ä»¤åã',
-        cliTrustTitle: 'è¦æ ¸åæ­¤å½ä»¤ååï¼',
-        cliTrustBody: ({ command }: { command: string }) => `${command} èçå½ä»¤åä¸æ¯ Happier å®è£çãæ ¸åå¾å®å¯ä»¥è®å¯«æ­¤å¸³æ¶çå°è©±ãè«åæ ¸åä½ èªå·±æ¾å¨é£è£¡çç¨å¼ã`,
-        cliTrustBodyUnknownCommand: 'æ­¤å½ä»¤åä¸æ¯ Happier å®è£çãæ ¸åå¾å®å¯ä»¥è®å¯«æ­¤å¸³æ¶çå°è©±ãè«åæ ¸åä½ èªå·±æ¾å¨é£è£¡çç¨å¼ã',
-        cliTrustApprove: 'æ ¸å',
+        relayMoveConfirm: '交給它管理',
+        relayMoveKeep: '維持現狀',
+        relayMoveAlways: '始終轉移',
+        relayConnectToo: ({ relay }: { relay: string }) => `同時連線到 ${relay}`,
+        relayMoveBodyFromTo: ({ from, to }: { from: string; to: string }) => `這台電腦的背景服務已連線到 ${from}。要轉移到 ${to} 嗎？它將不再在 ${from} 上回應。`,
+        accountMoveTitle: ({ account }: { account: string }) => `要將這台電腦切換到 ${account} 嗎？`,
+        accountMoveBody: ({ from, to, relay }: { from: string; to: string; relay: string }) => `這台電腦以 ${from} 的身分登入了 ${relay}。切換到 ${to} 後，${from} 將無法再存取這台電腦。`,
+        accountMoveBodyAcrossRelays: ({ from, fromRelay, to, toRelay }: { from: string; fromRelay: string; to: string; toRelay: string }) => `這台電腦以 ${from} 的身分登入了 ${fromRelay}。切換到 ${toRelay} 上的 ${to} 後，${from} 將無法再存取這台電腦。`,
+        accountMoveConfirm: '切換',
+        consentTakeoverTitle: '要讓 Happier 接管這裡的背景服務嗎？',
+        consentTakeoverConfirm: '接管',
+        continueWithoutAction: '不使用這台電腦繼續',
+        updateCliAction: '更新',
+        cliChoiceTitle: ({ version }: { version: string }) => `已安裝 Happier CLI ${version}`,
+        cliChoiceTitleUnknownVersion: '已安裝 Happier CLI',
+        cliChoiceBody: ({ path }: { path: string }) => `它位於 ${path}。Happier 可以安裝自己的副本、保持更新並放在 PATH 最前面，你也可以繼續使用這個。`,
+        cliChoiceBodyOutdated: ({ path }: { path: string }) => `它位於 ${path}，但版本太舊，無法完成設定。Happier 可以安裝最新的副本並放在 PATH 最前面，你也可以保留自己的並自行更新。`,
+        cliChoiceTitleMissing: '你的 Happier CLI 已不再安裝',
+        cliChoiceBodyMissing: ({ path }: { path: string }) => `你選擇保留位於 ${path} 的 CLI，但它已經不在那裡了。Happier 可以安裝自己的副本並保持更新，你也可以重新安裝你自己的並繼續使用。`,
+        cliChoiceBodyKeepBlocked: ({ path, link }: { path: string; link: string }) => `它位於 ${path}，但新終端機會先透過 ${link} 執行 Happier 自己的 CLI，而這個不是 Happier 新增的。可以交給 Happier 管理命令列，或者刪除 ${link} 後重新執行設定以保留你自己的。`,
+        cliChoiceNotNow: '暫不',
+        cliChoiceManage: '交給 Happier 管理',
+        cliChoiceKeep: '保留我自己的',
+        blockedCliChoiceStatus: '設定已在做出任何變更前停止。請選擇由誰管理命令列以繼續。',
+        blockedCliOwnOutdatedStatus: ({ command }: { command: string }) => `你的命令列版本太舊，無法完成設定。請執行 ${command} 更新`,
+        blockedCliOwnOutdatedUnknownStatus: '你的命令列版本太舊，無法完成設定。請在安裝它的地方更新。',
+        blockedCliOwnMissingStatus: '你保留的命令列已不再安裝。請重新安裝，或交給 Happier 管理命令列。',
+        cliTrustTitle: '要核准此命令列嗎？',
+        cliTrustBody: ({ command }: { command: string }) => `${command} 處的命令列不是 Happier 安裝的。核准後它可以讀寫此帳戶的對話。請僅核准你自己放在那裡的程式。`,
+        cliTrustBodyUnknownCommand: '此命令列不是 Happier 安裝的。核准後它可以讀寫此帳戶的對話。請僅核准你自己放在那裡的程式。',
+        cliTrustApprove: '核准',
     },
 
     setupOnboarding: {
-        screenTitle: 'è¨­å®éå°é»è¦',
-        webDesktopOnlyTitle: 'éè¦æ¡é¢æç¨ç¨å¼',
-        webDesktopOnlyBody: 'è«å¨æ¡é¢æç¨ç¨å¼ä¸­è¨­å®æ­¤é»è¦ãç¶²é çå¯ä»¥é¡¯ç¤ºçæï¼ä½ç¡æ³å®è£æè¨­å®èæ¯æåã',
-        preAuthTitle: 'ç»å¥ååé¸æä½ ç Relay',
-        preAuthBody: 'å¨å»ºç«ãéåæç»å¥å¸³æ¶ä¹åï¼åé¸æä½ æ³å¨éå°é»è¦ä¸ä½¿ç¨ç Relayã',
-        preAuthContinueHint: 'ç¹¼çºå¾ï¼Happier æå¸¶ä½ è¿åå°éå°æé¸ Relay çç»å¥æµç¨ï¼ç¶å¾ååå°éè£¡å®æè¨­å®ã',
-        currentRelayTitle: 'å·²é¸æç Relay',
+        screenTitle: '設定這台電腦',
+        webDesktopOnlyTitle: '需要桌面應用程式',
+        webDesktopOnlyBody: '請在桌面應用程式中設定此電腦。網頁版可以顯示狀態，但無法安裝或設定背景服務。',
+        preAuthTitle: '登入前先選擇你的 Relay',
+        preAuthBody: '在建立、還原或登入帳戶之前，先選擇你想在這台電腦上使用的 Relay。',
+        preAuthContinueHint: '繼續後，Happier 會帶你返回到針對所選 Relay 的登入流程，然後再回到這裡完成設定。',
+        currentRelayTitle: '已選擇的 Relay',
         currentRelayDescription: ({ relayUrl }: { relayUrl: string }) => `Selected Relay: ${relayUrl}`,
-        savedRelaysTitle: 'å·²å²å­ç Relay',
-        customRelayUrlLabel: 'Relay ä½å',
-        relayNameLabel: 'Relay åç¨±',
-        addAndUseRelay: 'æ°å¢ Relay',
-        changeRelayAction: 'ä½¿ç¨å¶ä» Relay URL',
-        continueToAuth: 'ä½¿ç¨å·²é¸æç Relay ç¹¼çº',
-        continueWithLocalRelayAction: 'ç¹¼çºä½¿ç¨éåæ¬å° Relay',
-        postAuthTitle: 'å®æéå°é»è¦çè¨­å®',
-        postAuthBody: 'ä½ å·²ç»å¥ãç¹¼çºæ¬å°è¨­å®æµç¨ï¼è®éå°é»è¦çºæé¸ Relay åå¥½æºåã',
-        controlPanelTitle: 'å°±ç·æè¦',
-        activeRelaySummaryTitle: 'ç®å Relay',
-        resumeIntentTitle: 'ç¹¼çºè¨­å®éå°é»è¦',
-        resumeIntentBody: 'ç»å¥æå»ºç«å¸³æ¶ï¼ä»¥ç¹¼çºçºæé¸ Relay è¨­å®éå°é»è¦ã',
-        openSetupAction: 'è¨­å®éå°é»è¦',
+        savedRelaysTitle: '已儲存的 Relay',
+        customRelayUrlLabel: 'Relay 位址',
+        relayNameLabel: 'Relay 名稱',
+        addAndUseRelay: '新增 Relay',
+        changeRelayAction: '使用其他 Relay URL',
+        continueToAuth: '使用已選擇的 Relay 繼續',
+        continueWithLocalRelayAction: '繼續使用這個本地 Relay',
+        postAuthTitle: '完成這台電腦的設定',
+        postAuthBody: '你已登入。繼續本地設定流程，讓這台電腦為所選 Relay 做好準備。',
+        controlPanelTitle: '就緒摘要',
+        activeRelaySummaryTitle: '目前 Relay',
+        resumeIntentTitle: '繼續設定這台電腦',
+        resumeIntentBody: '登入或建立帳戶，以繼續為所選 Relay 設定這台電腦。',
+        openSetupAction: '設定這台電腦',
     },
 
     review: {
         // Used by utils/requestReview.ts
-        enjoyingApp: 'åæ­¡éåæç¨ç¨å¼åï¼',
-        feedbackPrompt: "æåå¾å¸æè½å°æ¨çåé¥ï¼",
-        yesILoveIt: 'æ¯çï¼æåæ­¡ï¼',
-        notReally: 'ä¸å¤ªåæ­¡'
+        enjoyingApp: '喜歡這個應用程式嗎？',
+        feedbackPrompt: "我們很希望聽到您的回饋！",
+        yesILoveIt: '是的，我喜歡！',
+        notReally: '不太喜歡'
     },
 
 	    items: {
 	        // Used by Item component for copy toast
-	        copiedToClipboard: ({ label }: { label: string }) => `${label} å·²è¤è£½å°åªè²¼ç°¿`,
-	        failedToCopyToClipboard: 'è¤è£½å°åªè²¼ç°¿å¤±æ',
+	        copiedToClipboard: ({ label }: { label: string }) => `${label} 已複製到剪貼簿`,
+	        failedToCopyToClipboard: '複製到剪貼簿失敗',
 	    },
 
     machine: {
         tmux: {
-            overrideTitle: 'è¦èå¸³æ¶é è¨­å¼',
-            overrideEnabledSubtitle: 'æ­¤è£ç½®çæ°å·¥ä½éæ®µä½¿ç¨èªå·±ççµç«¯å®¿ä¸»ã',
-            overrideDisabledSubtitle: 'æ°å·¥ä½éæ®µç¹¼æ¿å¸³æ¶ççµç«¯å®¿ä¸»ã',
+            overrideTitle: '覆蓋帳戶預設值',
+            overrideEnabledSubtitle: '此裝置的新工作階段使用自己的終端宿主。',
+            overrideDisabledSubtitle: '新工作階段繼承帳戶的終端宿主。',
         },
-        launchNewSessionInDirectory: 'å¨ç®éä¸­ååæ°å·¥ä½éæ®µ',
-        offlineUnableToSpawn: 'è£ç½®é¢ç·æç¡æ³åå',
-        offlineHelp: 'â¢ ç¢ºä¿æ¨çé»è¦å¨ç·ä¸\nâ¢ å·è¡ `happier daemon status` é²è¡è¨ºæ·\nâ¢ æ¨æ¯å¦å¨å·è¡ææ°ç CLI çæ¬ï¼è«å·è¡ `happier self update`',
-        customPathPlaceholder: 'è¼¸å¥èªè¨è·¯å¾',
+        launchNewSessionInDirectory: '在目錄中啟動新工作階段',
+        offlineUnableToSpawn: '裝置離線時無法啟動',
+        offlineHelp: '• 確保您的電腦在線上\n• 執行 `happier daemon status` 進行診斷\n• 您是否在執行最新的 CLI 版本？請執行 `happier self update`',
+        customPathPlaceholder: '輸入自訂路徑',
         tools: {
-            title: 'å·¥å·',
-            installablesTitle: 'å¯å®è£é ç®',
-            installablesSubtitle: 'ç®¡çæ­¤è£ç½®çå¯å®è£å·¥å·ã',
+            title: '工具',
+            installablesTitle: '可安裝項目',
+            installablesSubtitle: '管理此裝置的可安裝工具。',
         },
         installables: {
-            screenTitle: 'å¯å®è£é ç®',
-            aboutGroupTitle: 'éæ¼',
-            aboutSubtitle: 'ç®¡ç Happier å¯å¨æ­¤è£ç½®ä¸å®è£ä¸¦ä¿æææ°çå·¥å·ã',
-            experimentalGroupTitle: ({ title }: { title: string }) => `${title}ï¼å¯¦é©æ§ï¼`,
-            autoInstallTitle: 'æéèªåå®è£',
-            autoInstallSubtitle: 'ç¶æé¸å¾ç«¯éè¦æå¨èæ¯å®è£ï¼ç¡åèçºï¼ã',
-            autoUpdateTitle: 'èªåæ´æ°',
-            autoUpdatePromptTitle: 'èªåæ´æ°',
-            autoUpdatePromptBody: 'é¸æ Happier æå¦ä½èçæ­¤å¯å®è£é ç®çæ´æ°ã',
+            screenTitle: '可安裝項目',
+            aboutGroupTitle: '關於',
+            aboutSubtitle: '管理 Happier 可在此裝置上安裝並保持最新的工具。',
+            experimentalGroupTitle: ({ title }: { title: string }) => `${title}（實驗性）`,
+            autoInstallTitle: '按需自動安裝',
+            autoInstallSubtitle: '當所選後端需要時在背景安裝（盡力而為）。',
+            autoUpdateTitle: '自動更新',
+            autoUpdatePromptTitle: '自動更新',
+            autoUpdatePromptBody: '選擇 Happier 應如何處理此可安裝項目的更新。',
             autoUpdateModes: {
-                off: 'éé',
-                notify: 'éç¥',
-                auto: 'èªå',
+                off: '關閉',
+                notify: '通知',
+                auto: '自動',
             },
         },
-        daemon: 'å®è­·ç¨åº',
-        status: 'çæ',
+        daemon: '守護程序',
+        status: '狀態',
         daemonStatus: {
-            unknown: 'æªç¥',
-            stopped: 'å·²åæ­¢',
-            likelyAlive: 'å¯è½æ­£å¨å·è¡',
+            unknown: '未知',
+            stopped: '已停止',
+            likelyAlive: '可能正在執行',
         },
         thisComputer: {
-            notSetUp: 'éå°é»è¦å°æªè¨­å®ã',
-            connectedAs: ({ relay, account }: { relay: string; account: string }) => `å·²ä»¥ ${account} çèº«åé£ç·å° ${relay}ã`,
-            cliTitle: 'å½ä»¤å',
-            cliManaged: ({ version }: { version: string }) => `Happier ${version}ï¼ç±æ­¤æç¨ç¨å¼å®è£`,
-            cliManagedOnChannel: ({ channel, version }: { channel: string; version: string }) => `${channel} CLI ${version}ï¼ç±æ­¤æç¨ç¨å¼å®è£`,
-            cliChoiceManaged: 'ç± Happier ç®¡ç',
-            cliChoiceOwn: ({ path }: { path: string }) => `ä½ èªå·±ç â ${path}`,
-            cliChoiceChange: 'è®æ´å½ä»¤åçç®¡çæ¹å¼',
-            cliOldCopyTitle: 'èçå½ä»¤å',
-            cliOldCopyRemove: ({ path, command }: { path: string; command: string }) => `ä»å®è£å¨ ${path}ãå·è¡ ${command} å³å¯ç§»é¤`,
-            cliOldCopyPath: ({ path }: { path: string }) => `ä»å®è£å¨ ${path}ã`,
-            cliChannelStable: 'ç©©å®ç',
-            cliChannelPreview: 'é è¦½ç',
-            cliChannelDev: 'éç¼ç',
-            cliManagedUnknownVersion: 'ç±æ­¤æç¨ç¨å¼å®è£',
-            cliFromPath: ({ version, path }: { version: string; path: string }) => `${version}ï¼ä¾èª ${path}`,
-            updateCliTitle: 'æ´æ°å½ä»¤å',
-            updateCliAvailable: ({ version }: { version: string }) => `Happier ${version} å·²å¯ä½¿ç¨ã`,
-            updateCliKept: ({ version, command }: { version: string; command: string }) => `Happier ${version} å·²å¯ä½¿ç¨ãå·è¡ ${command} å³å¯æ´æ°`,
-            relayAccount: ({ account }: { account: string }) => `å·²ç»å¥çº ${account}`,
-            updatingCli: 'æ­£å¨æ´æ°å½ä»¤å',
-            cliNotManaged: 'æ­¤å½ä»¤åä¸æ¯ Happier å®è£çï¼å æ­¤ Happier ä¸æåä»£å®ã',
-            cliUpdateFailed: 'æ´æ°æªå®æãè«åè©¦ä¸æ¬¡ã',
-            cliUpdateRestartNotConverged: 'å½ä»¤åå·²æ´æ°ï¼ä½èæ¯æåä»å¨å·è¡èçæ¬ãè«åè©¦ä¸æ¬¡ã',
+            notSetUp: '這台電腦尚未設定。',
+            connectedAs: ({ relay, account }: { relay: string; account: string }) => `已以 ${account} 的身分連線到 ${relay}。`,
+            cliTitle: '命令列',
+            cliManaged: ({ version }: { version: string }) => `Happier ${version}，由此應用程式安裝`,
+            cliManagedOnChannel: ({ channel, version }: { channel: string; version: string }) => `${channel} CLI ${version}，由此應用程式安裝`,
+            cliChoiceManaged: '由 Happier 管理',
+            cliChoiceOwn: ({ path }: { path: string }) => `你自己的 — ${path}`,
+            cliChoiceChange: '變更命令列的管理方式',
+            cliOldCopyTitle: '舊的命令列',
+            cliOldCopyRemove: ({ path, command }: { path: string; command: string }) => `仍安裝在 ${path}。執行 ${command} 即可移除`,
+            cliOldCopyPath: ({ path }: { path: string }) => `仍安裝在 ${path}。`,
+            cliChannelStable: '穩定版',
+            cliChannelPreview: '預覽版',
+            cliChannelDev: '開發版',
+            cliManagedUnknownVersion: '由此應用程式安裝',
+            cliFromPath: ({ version, path }: { version: string; path: string }) => `${version}，來自 ${path}`,
+            updateCliTitle: '更新命令列',
+            updateCliAvailable: ({ version }: { version: string }) => `Happier ${version} 已可使用。`,
+            updateCliKept: ({ version, command }: { version: string; command: string }) => `Happier ${version} 已可使用。執行 ${command} 即可更新`,
+            relayAccount: ({ account }: { account: string }) => `已登入為 ${account}`,
+            updatingCli: '正在更新命令列',
+            cliNotManaged: '此命令列不是 Happier 安裝的，因此 Happier 不會取代它。',
+            cliUpdateFailed: '更新未完成。請再試一次。',
+            cliUpdateRestartNotConverged: '命令列已更新，但背景服務仍在執行舊版本。請再試一次。',
         },
         cliPath: {
-            title: 'çµç«¯æ©',
-            footer: "Happier Desktop åªä¿®æ¹å®å»ºç«ç PATH é ç®ï¼Shell å®è£ç¨å¼çé ç®æä¿çã",
-            cleanupTitle: "ç§»é¤ Desktop åä»¶",
-            cleanupSubtitle: "æ¸ç Desktop ææçå½ä»¤ååèæ¯æåï¼ç¶å¾çµæã",
-            cleanupConfirmTitle: "ç§»é¤ Desktop åä»¶ä¸¦çµæï¼",
-            cleanupConfirmBody: "åç¶æ²æå¶ä» Desktop æç¨ç¨å¼éè¦æï¼ææç§»é¤ Desktop ææçå½ä»¤åæªæ¡ãPATH é ç®åèæ¯æåãå±ç¨åä»¶ãä½¿ç¨èèªè¡å®è£çåä»¶ãå·¥ä½éæ®µæ­·ç¨åå¸³æ¶è³æé½æä¿çãè¢«ç§»é¤çæåæåæ­¢ï¼å¯è½ä¸­æ·å·è¡ä¸­çå·¥ä½éæ®µåé ç«¯å­åã\n\næ¸çå®æå¾ Desktop å°çµæãç¶å¾è«ééä½æ¥­ç³»çµ±ç§»é¤æç¨ç¨å¼ï¼å¨ macOS æå¯æç Linux ä¸ï¼è«åªé¤æç¨ç¨å¼å¥ä»¶ææªæ¡ãåæ¬¡éå Desktop å¯è½æéæ°è¨­å®éäºåä»¶ã",
-            cleanupConfirmAction: "ç§»é¤åä»¶ä¸¦çµæ",
-            cleanupBusy: "æ­£å¨ç§»é¤ Desktop åä»¶â¦",
-            cleanupFailed: "æ¸çæªå®æï¼è«éè©¦ã",
-            cleanupQuitFailed: "æ¸çå·²å®æï¼ä½ Desktop ç¡æ³çµæãè«åçµææç¨ç¨å¼ï¼åå°å¶ç§»é¤ã",
-            addTitle: 'å° happier å å¥ PATH',
-            addSubtitle: 'è® happier æä»¤å¯å¨æ°ççµç«¯æ©ä¸­ä½¿ç¨ã',
-            removeTitle: 'å¾ PATH ç§»é¤ happier',
-            removeSubtitle: 'åç§»é¤ Happier Desktop æ°å¢ç PATH é ç®ã',
-            added: 'å·²å å¥ãéåæ°ççµç«¯æ©å³å¯ä½¿ç¨ happierã',
-            alreadyPresent: 'happier å·²å¨ä½ ç PATH ä¸­ã',
-            existingCommand: ({ path }: { path: string }) => `å¦ä¸å happierï¼${path}ï¼å·²å¨ä½ ççµç«¯æ©ä¸­çæï¼å æ­¤æ²ææ°å¢ä»»ä½å§å®¹ã`,
-            removed: 'å·²ç§»é¤ Happier Desktop æ°å¢ç PATH é ç®ã',
-            nothingToRemove: 'Happier Desktop æªæ°å¢ä»»ä½ PATH é ç®ã',
+            title: '終端機',
+            footer: "Happier Desktop 只修改它建立的 PATH 項目；Shell 安裝程式的項目會保留。",
+            cleanupTitle: "移除 Desktop 元件",
+            cleanupSubtitle: "清理 Desktop 擁有的命令列和背景服務，然後結束。",
+            cleanupConfirmTitle: "移除 Desktop 元件並結束？",
+            cleanupConfirmBody: "僅當沒有其他 Desktop 應用程式需要時，才會移除 Desktop 擁有的命令列檔案、PATH 項目和背景服務。共用元件、使用者自行安裝的元件、工作階段歷程和帳戶資料都會保留。被移除的服務會停止，可能中斷執行中的工作階段和遠端存取。\n\n清理完成後 Desktop 將結束。然後請透過作業系統移除應用程式；在 macOS 或可攜版 Linux 上，請刪除應用程式套件或檔案。再次開啟 Desktop 可能會重新設定這些元件。",
+            cleanupConfirmAction: "移除元件並結束",
+            cleanupBusy: "正在移除 Desktop 元件…",
+            cleanupFailed: "清理未完成，請重試。",
+            cleanupQuitFailed: "清理已完成，但 Desktop 無法結束。請先結束應用程式，再將其移除。",
+            addTitle: '將 happier 加入 PATH',
+            addSubtitle: '讓 happier 指令可在新的終端機中使用。',
+            removeTitle: '從 PATH 移除 happier',
+            removeSubtitle: '僅移除 Happier Desktop 新增的 PATH 項目。',
+            added: '已加入。開啟新的終端機即可使用 happier。',
+            alreadyPresent: 'happier 已在你的 PATH 中。',
+            existingCommand: ({ path }: { path: string }) => `另一個 happier（${path}）已在你的終端機中生效，因此沒有新增任何內容。`,
+            removed: '已移除 Happier Desktop 新增的 PATH 項目。',
+            nothingToRemove: 'Happier Desktop 未新增任何 PATH 項目。',
         },
-        stopDaemon: 'åæ­¢å®è­·ç¨åº',
+        stopDaemon: '停止守護程序',
         replacementRepair: {
-            replaceWithMachine: 'æ¨è¨çºå·²åä»£',
-            replaceWithMachineSubtitle: ({ machine }: { machine: string }) => `ä½¿ç¨ ${machine} ä½çºæ­¤è£ç½®çåä»£è£ç½®ã`,
-            chooseReplacementSubtitle: 'é¸æåªåè£ç½®åä»£æ­¤è£ç½®ã',
-            pickerTitle: 'é¸æåä»£è£ç½®',
-            pickerCandidatesTitle: 'ç¬¦åæ¢ä»¶çè£ç½®',
-            confirmTitle: 'å°è£ç½®æ¨è¨çºå·²åä»£ï¼',
-            confirmBody: ({ machine }: { machine: string }) => `æ­¤è£ç½®çæªä¾åååèå·¥ä½éæ®µå°ä½¿ç¨ ${machine}ã`,
-            confirmAction: 'åä»£',
-            undo: 'å¾©ååä»£',
-            undoSubtitle: ({ machine }: { machine: string }) => `æ­¤è£ç½®ç®åå·²ç± ${machine} åä»£ã`,
-            undoConfirmTitle: 'å¾©åè£ç½®åä»£ï¼',
-            undoConfirmBody: 'å¦ææ­¤è£ç½®ä»å¯ç¨ï¼å®æéæ°é¡¯ç¤ºçºååç®æ¨ã',
-            undoAction: 'å¾©å',
-            error: 'ç¡æ³æ´æ°è£ç½®åä»£ã',
+            replaceWithMachine: '標記為已取代',
+            replaceWithMachineSubtitle: ({ machine }: { machine: string }) => `使用 ${machine} 作為此裝置的取代裝置。`,
+            chooseReplacementSubtitle: '選擇哪個裝置取代此裝置。',
+            pickerTitle: '選擇取代裝置',
+            pickerCandidatesTitle: '符合條件的裝置',
+            confirmTitle: '將裝置標記為已取代？',
+            confirmBody: ({ machine }: { machine: string }) => `此裝置的未來啟動和舊工作階段將使用 ${machine}。`,
+            confirmAction: '取代',
+            undo: '復原取代',
+            undoSubtitle: ({ machine }: { machine: string }) => `此裝置目前已由 ${machine} 取代。`,
+            undoConfirmTitle: '復原裝置取代？',
+            undoConfirmBody: '如果此裝置仍可用，它會重新顯示為啟動目標。',
+            undoAction: '復原',
+            error: '無法更新裝置取代。',
         },
-        lastKnownPid: 'æå¾å·²ç¥ PID',
-        lastKnownHttpPort: 'æå¾å·²ç¥ HTTP é£æ¥å ',
-        startedAt: 'ååæé',
-        cliVersion: 'CLI çæ¬',
-        daemonStateVersion: 'å®è­·ç¨åºçæçæ¬',
-        activeSessions: ({ count }: { count: number }) => `æ´»èºå·¥ä½éæ®µ (${count})`,
-        machineGroup: 'è£ç½®',
-        host: 'ä¸»æ©',
-        machineId: 'è£ç½® ID',
-        username: 'ä½¿ç¨èåç¨±',
-        homeDirectory: 'ä¸»ç®é',
-        platform: 'å¹³å°',
-        architecture: 'æ¶æ§',
-        lastSeen: 'æå¾æ´»èº',
-        never: 'å¾æª',
-        metadataVersion: 'ä¸­ç¹¼è³æçæ¬',
-        detectedCliDetected: 'å·²åµæ¸¬å°',
-        untitledSession: 'ç¡æ¨é¡å·¥ä½éæ®µ',
-        back: 'è¿å',
-        previousSessionsTitle: 'ååçå·¥ä½éæ®µï¼æå¤æè¿ 5 åï¼',
+        lastKnownPid: '最後已知 PID',
+        lastKnownHttpPort: '最後已知 HTTP 連接埠',
+        startedAt: '啟動時間',
+        cliVersion: 'CLI 版本',
+        daemonStateVersion: '守護程序狀態版本',
+        activeSessions: ({ count }: { count: number }) => `活躍工作階段 (${count})`,
+        machineGroup: '裝置',
+        host: '主機',
+        machineId: '裝置 ID',
+        username: '使用者名稱',
+        homeDirectory: '主目錄',
+        platform: '平台',
+        architecture: '架構',
+        lastSeen: '最後活躍',
+        never: '從未',
+        metadataVersion: '中繼資料版本',
+        detectedCliDetected: '已偵測到',
+        untitledSession: '無標題工作階段',
+        back: '返回',
+        previousSessionsTitle: '先前的工作階段（最多最近 5 個）',
         windows: {
             title: 'Windows',
-            remoteSessionConsoleTitle: 'çºé ç«¯å·¥ä½éæ®µé¡¯ç¤ºä¸»æ§å°',
-            remoteSessionConsoleVisibleSubtitle: 'é ç«¯å·¥ä½éæ®µæå¨éå°æ©å¨ä¸çå¯è¦ä¸»æ§å°è¦çªä¸­éåã',
-            remoteSessionConsoleHiddenSubtitle: 'é ç«¯å·¥ä½éæ®µæä»¥é±èæ¹å¼ååï¼ä»¥é¿åè¦çªéåæéçã',
-            remoteSessionConsoleUpdateFailed: 'ç¡æ³æ´æ° Windows å·¥ä½éæ®µä¸»æ§å°è¨­å®ã',
-            remoteSessionModeTitle: 'é ç«¯å·¥ä½éæ®µæ¨¡å¼',
-            remoteSessionModeOverrideTitle: 'è¦å¯«å¨å Windows å·¥ä½éæ®µæ¨¡å¼',
-            remoteSessionModeOverrideEnabledSubtitle: 'éå°æ©å¨ä½¿ç¨èªå·±ç Windows é ç«¯å·¥ä½éæ®µæ¨¡å¼ã',
-            remoteSessionModeOverrideDisabledSubtitle: 'éå°æ©å¨æéµå¾ªä½ çå¨å Windows é ç«¯å·¥ä½éæ®µæ¨¡å¼ã',
-            windowsTerminalUnavailableSuffix: 'éå°æ©å¨æªåµæ¸¬å° Windows Terminalã',
+            remoteSessionConsoleTitle: '為遠端工作階段顯示主控台',
+            remoteSessionConsoleVisibleSubtitle: '遠端工作階段會在這台機器上的可見主控台視窗中開啟。',
+            remoteSessionConsoleHiddenSubtitle: '遠端工作階段會以隱藏方式啟動，以避免視窗開啟或閃爍。',
+            remoteSessionConsoleUpdateFailed: '無法更新 Windows 工作階段主控台設定。',
+            remoteSessionModeTitle: '遠端工作階段模式',
+            remoteSessionModeOverrideTitle: '覆寫全域 Windows 工作階段模式',
+            remoteSessionModeOverrideEnabledSubtitle: '這台機器使用自己的 Windows 遠端工作階段模式。',
+            remoteSessionModeOverrideDisabledSubtitle: '這台機器會遵循你的全域 Windows 遠端工作階段模式。',
+            windowsTerminalUnavailableSuffix: '這台機器未偵測到 Windows Terminal。',
         },
     },
 
     message: {
-        provenanceFrom: ({ source }: { source: string }) => `ä¾èª ${source}`,
-        provenanceSession: 'å·¥ä½éæ®µ',
-        sessionReferenceUnavailable: 'ç¡æ³ä½¿ç¨çå·¥ä½éæ®µ',
-        sessionReferenceOpen: ({ name }: { name: string }) => `éåå·¥ä½éæ®µ ${name}`,
-        switchedToMode: ({ mode }: { mode: string }) => `å·²åæå° ${mode} æ¨¡å¼`,
-        readAloudA11y: 'æè®',
-        stopReadAloudA11y: 'åæ­¢æè®',
-        readAloudFailed: 'ç¡æ³æè®æ­¤è¨æ¯ãè«æª¢æ¥èªé³è¨­å®ã',
-        recoveredHistory: 'å·²å¾©åçæ­·å²è¨é',
-        unknownEvent: 'æªç¥äºä»¶',
-        contextCompactionStarted: 'æ­£å¨å£ç¸®ä¸ä¸æ...',
-        contextCompactionCompleted: 'ä¸ä¸æå·²å£ç¸®',
-        contextCompactionFailed: 'ä¸ä¸æå£ç¸®å¤±æ',
-        contextCompactionCancelled: 'ä¸ä¸æå£ç¸®å·²åæ¶',
-        contextCompactionPaused: 'ä¸ä¸æå·²å£ç¸®ï¼å³éè¨æ¯ä»¥ç¹¼çº',
-        usageLimitUntil: ({ time }: { time: string }) => `ä½¿ç¨éå¶å° ${time}`,
+        provenanceFrom: ({ source }: { source: string }) => `來自 ${source}`,
+        provenanceSession: '工作階段',
+        sessionReferenceUnavailable: '無法使用的工作階段',
+        sessionReferenceOpen: ({ name }: { name: string }) => `開啟工作階段 ${name}`,
+        switchedToMode: ({ mode }: { mode: string }) => `已切換到 ${mode} 模式`,
+        readAloudA11y: '朗讀',
+        stopReadAloudA11y: '停止朗讀',
+        readAloudFailed: '無法朗讀此訊息。請檢查語音設定。',
+        recoveredHistory: '已復原的歷史記錄',
+        unknownEvent: '未知事件',
+        contextCompactionStarted: '正在壓縮上下文...',
+        contextCompactionCompleted: '上下文已壓縮',
+        contextCompactionFailed: '上下文壓縮失敗',
+        contextCompactionCancelled: '上下文壓縮已取消',
+        contextCompactionPaused: '上下文已壓縮；傳送訊息以繼續',
+        usageLimitUntil: ({ time }: { time: string }) => `使用限制到 ${time}`,
         connectedServiceDirectAccountSwitch: ({ provider, from, to }: { provider: string; from: string; to: string }) =>
-            `${provider}å¸³æ¶å·²å¾ ${from} åæå° ${to}`,
+            `${provider}帳戶已從 ${from} 切換到 ${to}`,
         connectedServiceGroupAccountSwitch: ({ provider, group, from, to }: { provider: string; group: string; from: string; to: string }) =>
-            `${provider}ç¾¤çµ ${group} å·²å¾ ${from} åæå° ${to}`,
-        providerQuotaWait: ({ time }: { time: string }) => `æ­£å¨ç­å¾æä¾èéé¡æ¼ ${time} éè¨­`,
-        providerQuotaRecovered: 'æä¾èéé¡å·²å¾©å',
-        connectedServiceSwitchDeferred: 'å¸³æ¶åæå·²æ¨é²è³ååéç',
-        connectedServiceSwitchDeferredIdle: 'å¸³æ¶åæå·²æ¨é²è³å·¥ä½éæ®µéç½®',
-        connectedServiceSwitchDeferralCompleted: 'å¸³æ¶åæå·²å°±ç·',
-        connectedServiceSwitchDeferralCancelled: 'å¸³æ¶åæå·²åæ¶',
-        connectedServiceSwitchDeferralSuperseded: 'å¸³æ¶åæå·²è¢«æ´æ°çåæåä»£',
-        providerStateSharingDegraded: 'æä¾èçæå±ç¨å·²é¨åå¥ç¨',
-        connectedServiceRuntimeAuthRecoveryRecovered: 'ä¾æåé©è­å·²å¾©å',
-        connectedServiceRuntimeAuthRecoveryCancelled: 'ä¾æåé©è­å¾©åå·²åæ¶',
-        connectedServiceRuntimeAuthRecoveryStopped: "ä¾æåå¾©åå·²åæ­¢ï¼ä¸æèªåéè©¦",
-        runtimeConfigOutcomeAppliesBeforeNextMessage: 'å°å¨ä½ ä¸ä¸åè¨æ¯åçæ',
-        runtimeConfigOutcomeQueuedUntilReady: 'å·²æéï¼ç­å¾å°±ç·',
-        runtimeConfigOutcomeAlreadySet: 'å·²è¨­å®',
-        runtimeConfigOutcomeSessionMode: 'å·¥ä½éæ®µæ¨¡å¼',
-        runtimeConfigOutcomeKeyModel: 'æ¨¡å',
-        runtimeConfigOutcomeKeyFallbackModel: 'åç¨æ¨¡å',
-        runtimeConfigOutcomeKeyPermissionMode: 'æ¬éæ¨¡å¼',
-        runtimeConfigOutcomeKeyReasoningEffort: 'æ¨çå¼·åº¦',
-        runtimeConfigOutcomeKeyMaxThinkingTokens: 'æèé ç®',
-        runtimeConfigOutcomeKeyLaunchOption: 'ååé¸é ',
-        runtimeConfigOutcomeRequiresRestart: 'éè¦éæ°åå',
-        runtimeConfigOutcomeRequiresInteractiveControl: 'éè¦å¨çµç«¯æ©ä¸­æä½',
-        runtimeConfigOutcomeUnsupported: 'ä¸æ¯æ´',
-        runtimeConfigOutcomeFailed: 'ç¡æ³å¥ç¨',
-        unknownTime: 'æªç¥æé',
+            `${provider}群組 ${group} 已從 ${from} 切換到 ${to}`,
+        providerQuotaWait: ({ time }: { time: string }) => `正在等待提供者配額於 ${time} 重設`,
+        providerQuotaRecovered: '提供者配額已復原',
+        connectedServiceSwitchDeferred: '帳戶切換已推遲至回合邊界',
+        connectedServiceSwitchDeferredIdle: '帳戶切換已推遲至工作階段閒置',
+        connectedServiceSwitchDeferralCompleted: '帳戶切換已就緒',
+        connectedServiceSwitchDeferralCancelled: '帳戶切換已取消',
+        connectedServiceSwitchDeferralSuperseded: '帳戶切換已被更新的切換取代',
+        providerStateSharingDegraded: '提供者狀態共用已部分套用',
+        connectedServiceRuntimeAuthRecoveryRecovered: '供應商驗證已復原',
+        connectedServiceRuntimeAuthRecoveryCancelled: '供應商驗證復原已取消',
+        connectedServiceRuntimeAuthRecoveryStopped: "供應商復原已停止；不會自動重試",
+        runtimeConfigOutcomeAppliesBeforeNextMessage: '將在你下一則訊息前生效',
+        runtimeConfigOutcomeQueuedUntilReady: '已排隊，等待就緒',
+        runtimeConfigOutcomeAlreadySet: '已設定',
+        runtimeConfigOutcomeSessionMode: '工作階段模式',
+        runtimeConfigOutcomeKeyModel: '模型',
+        runtimeConfigOutcomeKeyFallbackModel: '備用模型',
+        runtimeConfigOutcomeKeyPermissionMode: '權限模式',
+        runtimeConfigOutcomeKeyReasoningEffort: '推理強度',
+        runtimeConfigOutcomeKeyMaxThinkingTokens: '思考預算',
+        runtimeConfigOutcomeKeyLaunchOption: '啟動選項',
+        runtimeConfigOutcomeRequiresRestart: '需要重新啟動',
+        runtimeConfigOutcomeRequiresInteractiveControl: '需要在終端機中操作',
+        runtimeConfigOutcomeUnsupported: '不支援',
+        runtimeConfigOutcomeFailed: '無法套用',
+        unknownTime: '未知時間',
     },
 
     chatFooter: {
-        permissionsTerminalOnly: 'æ¬éåªæé¡¯ç¤ºå¨çµç«¯æ©ä¸­ãéè¨­æå³éè¨æ¯å³å¯å¾ app æ§å¶ã',
-        sessionRunningLocally: 'æ­¤å·¥ä½éæ®µæ­£å¨éå°é»è¦ä¸ä»¥æ¬æ©æ¨¡å¼å·è¡ãä½ å¯ä»¥åæå°é ç«¯ï¼å¾ app æ§å¶å®ã',
-        sessionRunningLocallyAndRemotely: 'æ­¤å·¥ä½éæ®µå·²å¨æ¬æ©é£æ¥ï¼ä¸ä»å¯å¾ app æ§å¶ã',
-        switchingToRemote: 'æ­£å¨åæå°é ç«¯æ¨¡å¼â¦',
-        switchToRemote: 'åæå°é ç«¯',
-        detachLocalTerminal: 'ä¸­æ·çµç«¯æ©é£ç·',
-        directSessionTakeoverAvailable: "æ­¤ç´æ¥å·¥ä½éæ®µå¯å¨ä½ çæ©å¨ä¸ä½¿ç¨ãå¯å¨ Happier ä¸­æ¥ç®¡å®ä¸¦å¨æ­¤æ§å¶ã",
-        directSessionMachineOffline: "æ­¤ç´æ¥å·¥ä½éæ®µç®åç¡æ³ä½¿ç¨ï¼å çºæ©å¨å·²é¢ç·ã",
-        switchingToDirectTakeover: "æ­£å¨æ¥ç®¡æ­¤ç´æ¥å·¥ä½éæ®µâ¦",
-        switchingToPersistedTakeover: "æ­£å¨æ¥ç®¡ä¸¦å¯å¥æ­¤å·¥ä½éæ®µâ¦",
-        takeOverDirect: "æ¥ç®¡",
-        takeOverPersist: "æ¥ç®¡ä¸¦å¯å¥",
-        directImportPreparing: "æ­£å¨æºåå¯å¥â¦",
-        directImportReading: "æ­£å¨è®åæ­·å²â¦",
-        directImportImporting: "æ­£å¨å¯å¥æ­·å²â¦",
-        directImportStarting: "æ­£å¨ååå·¥ä½éæ®µâ¦",
-        directImportConverting: "æ­£å¨å®ææ¥ç®¡â¦",
-        directImportCancelling: "æ­£å¨åæ­¢å¯å¥â¦",
-        directImportCancelled: "å¯å¥å·²åæ­¢ãæ­·å²å·²ä¿çï¼å¯ä»¥éè©¦ã",
-        directImportFailed: "å¯å¥å¤±æãæ­·å²å·²ä¿çï¼å¯ä»¥éè©¦ã",
-        directImportStatusUnavailable: "ç¡æ³åå¾å¯å¥é²åº¦ãè«éæ°é£ç·æåæ¬¡æª¢æ¥ã",
-        directImportRequiresDaemonUpgrade: "è«æ´æ°æ­¤æ©å¨ä¸ç Happierï¼ä»¥ä½¿ç¨å¯å¥é²åº¦ååæ­¢åè½ã",
-        directImportStop: "åæ­¢å¯å¥",
-        directImportCount: ({ count }: { count: number }) => `å·²å¯å¥ ${count} åè¨æ¯`,
-        directImportCountWithTotal: ({ count, total }: { count: number; total: number }) => `å·²å¯å¥ ${count} / ${total} åè¨æ¯`,
-        directTakeoverDialogTitle: "è¦å¨ Happier ä¸­ç¹¼çºæ­¤ç´æ¥å·¥ä½éæ®µåï¼",
-        directTakeoverDialogBody: "é¸æ Happier æå¦ä½æ¥ç®¡ãç´æ¥æ¨¡å¼æç¹¼çºä½¿ç¨æä¾èçéå­ç¨¿ãå¯å¥æå°éå­ç¨¿å¸¶å¥ Happierã",
-        directTakeoverDialogDirectTitle: "æ¥ç®¡",
-        directTakeoverDialogDirectBody: "å¨ Happier ä¸­æ§å¶æ­¤å·¥ä½éæ®µï¼èä¸å°éå­ç¨¿å¯å¥ Happierã",
-        directTakeoverDialogPersistTitle: "æ¥ç®¡ä¸¦å¯å¥",
-        directTakeoverDialogPersistBody: "å°éå­ç¨¿å¯å¥ Happierï¼ä¸¦ç¹¼çºä½¿ç¨å®æ´ç Happier å·¥ä½éæ®µåè½ã",
-        directTakeoverDialogForceStopTitle: "ååè©¦åæ­¢æ¬æ©ç¨åº",
-        directTakeoverDialogForceStopBody: "Happier æ¾å°äºæ­¤å·¥ä½éæ®µå°æçå¯ä¿¡æ¬æ©ç¨åºãå¦æä½ å¸æ Happier å¨æ¥ç®¡åååæ­¢å®ï¼è«åç¨æ­¤é¸é ã",
-        directTakeoverForceStopConfirmTitle: "ååæ­¢æ¬æ©ç¨åºï¼",
-        directTakeoverForceStopConfirmBody: "Happier æ¾å°äºæ­¤ç´æ¥å·¥ä½éæ®µå°æçå¯ä¿¡æ¬æ©ç¨åºãè¦å¨éè£¡æ¥ç®¡åååæ­¢å®åï¼",
-        directTakeoverForceStopConfirmAction: "åæ­¢ä¸¦æ¥ç®¡",
+        permissionsTerminalOnly: '權限只會顯示在終端機中。重設或傳送訊息即可從 app 控制。',
+        sessionRunningLocally: '此工作階段正在這台電腦上以本機模式執行。你可以切換到遠端，從 app 控制它。',
+        sessionRunningLocallyAndRemotely: '此工作階段已在本機連接，且仍可從 app 控制。',
+        switchingToRemote: '正在切換到遠端模式…',
+        switchToRemote: '切換到遠端',
+        detachLocalTerminal: '中斷終端機連線',
+        directSessionTakeoverAvailable: "此直接工作階段可在你的機器上使用。可在 Happier 中接管它並在此控制。",
+        directSessionMachineOffline: "此直接工作階段目前無法使用，因為機器已離線。",
+        switchingToDirectTakeover: "正在接管此直接工作階段…",
+        switchingToPersistedTakeover: "正在接管並匯入此工作階段…",
+        takeOverDirect: "接管",
+        takeOverPersist: "接管並匯入",
+        directImportPreparing: "正在準備匯入…",
+        directImportReading: "正在讀取歷史…",
+        directImportImporting: "正在匯入歷史…",
+        directImportStarting: "正在啟動工作階段…",
+        directImportConverting: "正在完成接管…",
+        directImportCancelling: "正在停止匯入…",
+        directImportCancelled: "匯入已停止。歷史已保留，可以重試。",
+        directImportFailed: "匯入失敗。歷史已保留，可以重試。",
+        directImportStatusUnavailable: "無法取得匯入進度。請重新連線或再次檢查。",
+        directImportRequiresDaemonUpgrade: "請更新此機器上的 Happier，以使用匯入進度和停止功能。",
+        directImportStop: "停止匯入",
+        directImportCount: ({ count }: { count: number }) => `已匯入 ${count} 則訊息`,
+        directImportCountWithTotal: ({ count, total }: { count: number; total: number }) => `已匯入 ${count} / ${total} 則訊息`,
+        directTakeoverDialogTitle: "要在 Happier 中繼續此直接工作階段嗎？",
+        directTakeoverDialogBody: "選擇 Happier 應如何接管。直接模式會繼續使用提供者的逐字稿。匯入會將逐字稿帶入 Happier。",
+        directTakeoverDialogDirectTitle: "接管",
+        directTakeoverDialogDirectBody: "在 Happier 中控制此工作階段，而不將逐字稿匯入 Happier。",
+        directTakeoverDialogPersistTitle: "接管並匯入",
+        directTakeoverDialogPersistBody: "將逐字稿匯入 Happier，並繼續使用完整的 Happier 工作階段功能。",
+        directTakeoverDialogForceStopTitle: "先嘗試停止本機程序",
+        directTakeoverDialogForceStopBody: "Happier 找到了此工作階段對應的可信本機程序。如果你希望 Happier 在接管前先停止它，請啟用此選項。",
+        directTakeoverForceStopConfirmTitle: "先停止本機程序？",
+        directTakeoverForceStopConfirmBody: "Happier 找到了此直接工作階段對應的可信本機程序。要在這裡接管前先停止它嗎？",
+        directTakeoverForceStopConfirmAction: "停止並接管",
     },
 
       codex: {
           // Codex permission dialog buttons
           permissions: {
-              yesForSession: 'æ¯ï¼ä¸¦ä¸æ¬æ¬¡å·¥ä½éæ®µä¸åè©¢å',
-              stop: 'åæ­¢',
-              stopAndExplain: 'åæ­¢ï¼ä¸¦èªªæè©²åä»éº¼',
+              yesForSession: '是，並且本次工作階段不再詢問',
+              stop: '停止',
+              stopAndExplain: '停止，並說明該做什麼',
           }
       },
 
       claude: {
           // Claude permission dialog buttons
           permissions: {
-              yesAllowAllEdits: 'æ¯ï¼åè¨±æ¬æ¬¡å·¥ä½éæ®µçææç·¨è¼¯',
-              yesForTool: 'æ¯ï¼ä¸åè©¢åæ­¤å·¥å·',
-              stop: 'åæ­¢',
-              noTellClaude: 'å¦ï¼ä¸¦åè¨´ Claude è©²å¦ä½ä¸åå°æä½',
+              yesAllowAllEdits: '是，允許本次工作階段的所有編輯',
+              yesForTool: '是，不再詢問此工具',
+              stop: '停止',
+              noTellClaude: '否，並告訴 Claude 該如何不同地操作',
           }
       },
 
     textSelection: {
         // Text selection screen
-        selectText: 'é¸ææå­ç¯å',
-        title: 'é¸ææå­',
-        noTextProvided: 'æªæä¾æå­',
-        textNotFound: 'æå­æªæ¾å°æå·²éæ',
-        textCopied: 'æå­å·²è¤è£½å°åªè²¼ç°¿',
-        failedToCopy: 'è¤è£½æå­å°åªè²¼ç°¿å¤±æ',
-        noTextToCopy: 'æ²æå¯è¤è£½çæå­',
+        selectText: '選擇文字範圍',
+        title: '選擇文字',
+        noTextProvided: '未提供文字',
+        textNotFound: '文字未找到或已過期',
+        textCopied: '文字已複製到剪貼簿',
+        failedToCopy: '複製文字到剪貼簿失敗',
+        noTextToCopy: '沒有可複製的文字',
     },
 
     markdown: {
         // Markdown copy functionality
-        codeCopied: 'ç¨å¼ç¢¼å·²è¤è£½',
-        copyFailed: 'è¤è£½å¤±æ',
-        mermaidRenderFailed: 'æ¸²æ mermaid åè¡¨å¤±æ',
+        codeCopied: '程式碼已複製',
+        copyFailed: '複製失敗',
+        mermaidRenderFailed: '渲染 mermaid 圖表失敗',
         table: {
-            open: 'éåè¡¨æ ¼',
-            copyCsv: 'è¤è£½çº CSV',
-            copyMarkdown: 'è¤è£½çº Markdown',
+            open: '開啟表格',
+            copyCsv: '複製為 CSV',
+            copyMarkdown: '複製為 Markdown',
             csvLabel: 'CSV',
-            viewerTitle: 'è¡¨æ ¼',
+            viewerTitle: '表格',
         },
-        diffLabel: 'å·®ç°',
-        codeLabel: 'ç¨å¼ç¢¼',
+        diffLabel: '差異',
+        codeLabel: '程式碼',
 
         // Slash menu commands (Lane G)
         slash: {
-            heading1: { label: 'æ¨é¡ 1', description: 'å¤§æ¨é¡' },
-            heading2: { label: 'æ¨é¡ 2', description: 'ä¸­æ¨é¡' },
-            heading3: { label: 'æ¨é¡ 3', description: 'å°æ¨é¡' },
-            bulletList: { label: 'ç¡åºæ¸å®', description: 'é ç®ç¬¦èæ¸å®' },
-            orderedList: { label: 'æåºæ¸å®', description: 'ç·¨èæ¸å®' },
-            taskList: { label: 'ä»»åæ¸å®', description: 'å¸¶æ ¸åæ¹å¡çæ¸å®' },
-            blockquote: { label: 'å¼ç¨', description: 'å¼ç¨åå¡' },
-            codeBlock: { label: 'ç¨å¼ç¢¼åå¡', description: 'ç¨å¼ç¢¼åå¡' },
-            horizontalRule: { label: 'åéç·', description: 'æ°´å¹³ç·' },
-            groups: { headings: 'æ¨é¡', lists: 'æ¸å®', blocks: 'åå¡' },
+            heading1: { label: '標題 1', description: '大標題' },
+            heading2: { label: '標題 2', description: '中標題' },
+            heading3: { label: '標題 3', description: '小標題' },
+            bulletList: { label: '無序清單', description: '項目符號清單' },
+            orderedList: { label: '有序清單', description: '編號清單' },
+            taskList: { label: '任務清單', description: '帶核取方塊的清單' },
+            blockquote: { label: '引用', description: '引用區塊' },
+            codeBlock: { label: '程式碼區塊', description: '程式碼區塊' },
+            horizontalRule: { label: '分隔線', description: '水平線' },
+            groups: { headings: '標題', lists: '清單', blocks: '區塊' },
         },
 
         // Link bubble (Lane H)
         linkBubble: {
-            open: 'éå',
-            edit: 'ç·¨è¼¯',
-            unlink: 'åæ¶é£çµ',
-            cancel: 'åæ¶',
-            save: 'å²å­',
-            inputPlaceholder: 'è²¼ä¸æè¼¸å¥é£çµâ¦',
+            open: '開啟',
+            edit: '編輯',
+            unlink: '取消連結',
+            cancel: '取消',
+            save: '儲存',
+            inputPlaceholder: '貼上或輸入連結…',
         },
     },
 
     // Accessibility labels for the rich markdown editor formatting toolbar.
     markdownEditorToolbar: {
-        bold: 'ç²é«',
-        italic: 'æé«',
-        strikethrough: 'åªé¤ç·',
-        code: 'è¡å§ç¨å¼ç¢¼',
-        heading1: 'æ¨é¡ 1',
-        heading2: 'æ¨é¡ 2',
-        heading3: 'æ¨é¡ 3',
-        bulletList: 'é ç®ç¬¦èæ¸å®',
-        orderedList: 'ç·¨èæ¸å®',
-        taskList: 'å·¥ä½æ¸å®',
-        blockquote: 'å¼ç¨',
-        codeBlock: 'ç¨å¼ç¢¼åå¡',
-        horizontalRule: 'åéç·',
-        openLink: 'éåé£çµ',
-        unlink: 'ç§»é¤é£çµ',
+        bold: '粗體',
+        italic: '斜體',
+        strikethrough: '刪除線',
+        code: '行內程式碼',
+        heading1: '標題 1',
+        heading2: '標題 2',
+        heading3: '標題 3',
+        bulletList: '項目符號清單',
+        orderedList: '編號清單',
+        taskList: '工作清單',
+        blockquote: '引用',
+        codeBlock: '程式碼區塊',
+        horizontalRule: '分隔線',
+        openLink: '開啟連結',
+        unlink: '移除連結',
     },
 
     artifacts: {
-        title: 'å·¥ä»¶',
-        countSingular: '1 åå·¥ä»¶',
-        countPlural: ({ count }: { count: number }) => `${count} åå·¥ä»¶`,
-        empty: 'æ«ç¡å·¥ä»¶',
-        emptyDescription: 'å»ºç«æ¨çç¬¬ä¸åå·¥ä»¶ä¾å²å­åçµç¹å§å®¹',
-        new: 'æ°å»ºå·¥ä»¶',
-        edit: 'ç·¨è¼¯å·¥ä»¶',
-        delete: 'åªé¤',
-        updateError: 'æ´æ°å·¥ä»¶å¤±æãè«éè©¦ã',
-        notFound: 'æªæ¾å°å·¥ä»¶',
-        discardChanges: 'æ¾æ£æ´æ¹ï¼',
-        discardChangesDescription: 'æ¨ææªå²å­çæ´æ¹ãç¢ºå®è¦æ¾æ£å®ååï¼',
-        deleteConfirm: 'åªé¤å·¥ä»¶ï¼',
-        deleteConfirmDescription: 'æ­¤å·¥ä»¶å°è¢«æ°¸ä¹åªé¤ã',
-        titlePlaceholder: 'å·¥ä»¶æ¨é¡',
-        bodyPlaceholder: 'å¨æ­¤è¼¸å¥å§å®¹...',
-        save: 'å²å­',
-        saving: 'å²å­ä¸­...',
-        loading: 'è¼å¥ä¸­...',
-        error: 'è¼å¥å·¥ä»¶å¤±æ',
-        titleLabel: 'æ¨é¡',
-        bodyLabel: 'å§å®¹',
-        emptyFieldsError: 'è¯·è¾å¥æ¨é¡æå§å®¹',
-        createError: 'å»ºç«å·¥ä»¶å¤±æãè«éè©¦ã',
+        title: '工件',
+        countSingular: '1 個工件',
+        countPlural: ({ count }: { count: number }) => `${count} 個工件`,
+        empty: '暫無工件',
+        emptyDescription: '建立您的第一個工件來儲存和組織內容',
+        new: '新建工件',
+        edit: '編輯工件',
+        delete: '刪除',
+        updateError: '更新工件失敗。請重試。',
+        notFound: '未找到工件',
+        discardChanges: '放棄更改？',
+        discardChangesDescription: '您有未儲存的更改。確定要放棄它們嗎？',
+        deleteConfirm: '刪除工件？',
+        deleteConfirmDescription: '此工件將被永久刪除。',
+        titlePlaceholder: '工件標題',
+        bodyPlaceholder: '在此輸入內容...',
+        save: '儲存',
+        saving: '儲存中...',
+        loading: '載入中...',
+        error: '載入工件失敗',
+        titleLabel: '標題',
+        bodyLabel: '內容',
+        emptyFieldsError: '请输入標題或內容',
+        createError: '建立工件失敗。請重試。',
     },
 
     friends: {
         // Friends feature
-        title: 'å¥½å',
-        manageFriends: 'ç®¡çæ¨çå¥½ååé£çµ',
-        disabled: 'æ­¤ä¼ºæå¨å·²åç¨å¥½ååè½ã',
+        title: '好友',
+        manageFriends: '管理您的好友和連結',
+        disabled: '此伺服器已停用好友功能。',
         username: {
-            required: 'è«é¸æä¸åä½¿ç¨èåç¨±ä»¥ä½¿ç¨å¥½ååè½ã',
-            taken: 'è©²ä½¿ç¨èåç¨±å·²è¢«ä½¿ç¨ã',
-            invalid: 'è©²ä½¿ç¨èåç¨±ä¸å¯ç¨ã',
-            disabled: 'æ­¤ä¼ºæå¨æªåç¨ä»¥ä½¿ç¨èåç¨±çºåºç¤çå¥½ååè½ã',
-            preferredNotAvailable: 'æ¨åå¥½çä½¿ç¨èåç¨±å¨æ­¤ä¼ºæå¨ä¸ä¸å¯ç¨ãè«é¸æå¦ä¸åã',
+            required: '請選擇一個使用者名稱以使用好友功能。',
+            taken: '該使用者名稱已被使用。',
+            invalid: '該使用者名稱不可用。',
+            disabled: '此伺服器未啟用以使用者名稱為基礎的好友功能。',
+            preferredNotAvailable: '您偏好的使用者名稱在此伺服器上不可用。請選擇另一個。',
             preferredNotAvailableWithLogin: ({ login }: { login: string }) =>
-                `æ¨åå¥½çä½¿ç¨èåç¨± @${login} å¨æ­¤ä¼ºæå¨ä¸ä¸å¯ç¨ãè«é¸æå¦ä¸åã`,
+                `您偏好的使用者名稱 @${login} 在此伺服器上不可用。請選擇另一個。`,
         },
         githubGate: {
-            title: 'é£çµ GitHub æè½ä½¿ç¨å¥½å',
-            body: 'å¥½ååè½ä½¿ç¨ GitHub ä½¿ç¨èåç¨±ä¾æå°èåäº«ã',
-            connect: 'é£çµ GitHub',
-            notAvailable: 'ç¡æ³ä½¿ç¨ï¼',
-            notConfigured: 'æ­¤ä¼ºæå¨æªè¨­å® GitHub OAuthã',
+            title: '連結 GitHub 才能使用好友',
+            body: '好友功能使用 GitHub 使用者名稱來搜尋與分享。',
+            connect: '連結 GitHub',
+            notAvailable: '無法使用？',
+            notConfigured: '此伺服器未設定 GitHub OAuth。',
         },
-        searchTitle: 'å°æ¾å¥½å',
-        pendingRequests: 'å¥½åè«æ±',
-        myFriends: 'æçå¥½å',
-        noFriendsYet: 'æ¨éæ²æå¥½å',
-        findFriends: 'å°æ¾å¥½å',
-        remove: 'åªé¤',
-        pendingRequest: 'å¾èç',
-        sentOn: ({ date }: { date: string }) => `å³éæ¼ ${date}`,
-        accept: 'æ¥å',
-        reject: 'æçµ',
-        addFriend: 'æ°å¢å¥½å',
-        alreadyFriends: 'å·²æ¯å¥½å',
-        requestPending: 'è«æ±å¾èç',
-        searchInstructions: 'è¼¸å¥ä½¿ç¨èåç¨±æå°å¥½å',
-        searchPlaceholder: 'è¼¸å¥ä½¿ç¨èåç¨±...',
-        searching: 'æå°ä¸­...',
-        userNotFound: 'æªæ¾å°ä½¿ç¨è',
-        noUserFound: 'æªæ¾å°è©²ä½¿ç¨èåç¨±çä½¿ç¨è',
-        checkUsername: 'è«æª¢æ¥ä½¿ç¨èåç¨±å¾éè©¦',
-        howToFind: 'å¦ä½å°æ¾å¥½å',
-        findInstructions: 'ééä½¿ç¨èåç¨±æå°å¥½åãè¦ä½ çä¼ºæå¨è¨­å®ï¼ä½ å¯è½éè¦é£çµæä¾æ¹æè¨­å®ä½¿ç¨èåç¨±æè½ä½¿ç¨å¥½ååè½ã',
-        emptyTitle: 'æ«ç¡å¥½ååæ',
-        emptyDescription: 'æ°å¢å¥½åä»¥å±äº«å·¥ä½éæ®µï¼ä¸¦å¨éè£¡æ¥çåæã',
-        activity: 'åæ',
-        requestSent: 'å¥½åè«æ±å·²å³éï¼',
-        requestAccepted: 'å¥½åè«æ±å·²æ¥åï¼',
-        requestRejected: 'å¥½åè«æ±å·²æçµ',
-        friendRemoved: 'å¥½åå·²åªé¤',
-        confirmRemove: 'åªé¤å¥½å',
-        confirmRemoveMessage: 'ç¢ºå®è¦åªé¤éä½å¥½ååï¼',
-        cannotAddYourself: 'æ¨ä¸è½åèªå·±å³éå¥½åè«æ±',
-        bothMustHaveGithub: 'éæ¹é½å¿é é£çµæéçæä¾æ¹æè½æçºå¥½å',
+        searchTitle: '尋找好友',
+        pendingRequests: '好友請求',
+        myFriends: '我的好友',
+        noFriendsYet: '您還沒有好友',
+        findFriends: '尋找好友',
+        remove: '刪除',
+        pendingRequest: '待處理',
+        sentOn: ({ date }: { date: string }) => `傳送於 ${date}`,
+        accept: '接受',
+        reject: '拒絕',
+        addFriend: '新增好友',
+        alreadyFriends: '已是好友',
+        requestPending: '請求待處理',
+        searchInstructions: '輸入使用者名稱搜尋好友',
+        searchPlaceholder: '輸入使用者名稱...',
+        searching: '搜尋中...',
+        userNotFound: '未找到使用者',
+        noUserFound: '未找到該使用者名稱的使用者',
+        checkUsername: '請檢查使用者名稱後重試',
+        howToFind: '如何尋找好友',
+        findInstructions: '透過使用者名稱搜尋好友。視你的伺服器設定，你可能需要連結提供方或設定使用者名稱才能使用好友功能。',
+        emptyTitle: '暫無好友動態',
+        emptyDescription: '新增好友以共享工作階段，並在這裡查看動態。',
+        activity: '動態',
+        requestSent: '好友請求已傳送！',
+        requestAccepted: '好友請求已接受！',
+        requestRejected: '好友請求已拒絕',
+        friendRemoved: '好友已刪除',
+        confirmRemove: '刪除好友',
+        confirmRemoveMessage: '確定要刪除這位好友嗎？',
+        cannotAddYourself: '您不能向自己傳送好友請求',
+        bothMustHaveGithub: '雙方都必須連結所需的提供方才能成為好友',
         status: {
-            none: 'æªé£çµ',
-            requested: 'è«æ±å·²å³é',
-            pending: 'è«æ±å¾èç',
-            friend: 'å¥½å',
-            rejected: 'å·²æçµ',
+            none: '未連結',
+            requested: '請求已傳送',
+            pending: '請求待處理',
+            friend: '好友',
+            rejected: '已拒絕',
         },
-        acceptRequest: 'æ¥åè«æ±',
-        removeFriend: 'ç§»é¤å¥½å',
-        removeFriendConfirm: ({ name }: { name: string }) => `ç¢ºå®è¦å° ${name} å¾å¥½åæ¸å®ä¸­ç§»é¤åï¼`,
-        requestSentDescription: ({ name }: { name: string }) => `æ¨çå¥½åè«æ±å·²å³éçµ¦ ${name}`,
-        requestFriendship: 'è«æ±å çºå¥½å',
-        cancelRequest: 'åæ¶å¥½åè«æ±',
-        cancelRequestConfirm: ({ name }: { name: string }) => `åæ¶å³éçµ¦ ${name} çå¥½åè«æ±ï¼`,
-        denyRequest: 'æçµè«æ±',
-        nowFriendsWith: ({ name }: { name: string }) => `æ¨ç¾å¨è ${name} æ¯å¥½åäº`,
+        acceptRequest: '接受請求',
+        removeFriend: '移除好友',
+        removeFriendConfirm: ({ name }: { name: string }) => `確定要將 ${name} 從好友清單中移除嗎？`,
+        requestSentDescription: ({ name }: { name: string }) => `您的好友請求已傳送給 ${name}`,
+        requestFriendship: '請求加為好友',
+        cancelRequest: '取消好友請求',
+        cancelRequestConfirm: ({ name }: { name: string }) => `取消傳送給 ${name} 的好友請求？`,
+        denyRequest: '拒絕請求',
+        nowFriendsWith: ({ name }: { name: string }) => `您現在與 ${name} 是好友了`,
     },
 
     usage: {
         // Usage panel strings
-        today: 'ä»å¤©',
-        last7Days: 'éå» 7 å¤©',
-        last30Days: 'éå» 30 å¤©',
-        totalTokens: 'ç¸½æ¬ææ¸',
-        totalCost: 'ç¸½è²»ç¨',
-        tokens: 'æ¬æ',
-        cost: 'è²»ç¨',
-        usageOverTime: 'ä½¿ç¨è¶¨å¢',
-        byModel: 'ææ¨¡å',
-        noData: 'æ«ç¡ä½¿ç¨è³æ',
+        today: '今天',
+        last7Days: '過去 7 天',
+        last30Days: '過去 30 天',
+        totalTokens: '總權杖數',
+        totalCost: '總費用',
+        tokens: '權杖',
+        cost: '費用',
+        usageOverTime: '使用趨勢',
+        byModel: '按模型',
+        noData: '暫無使用資料',
         errors: {
-            notAuthenticated: 'è«åç»å¥ä»¥æ¥çä½¿ç¨ææ³ã',
-            failedToLoad: 'ç¡æ³è¼å¥ä½¿ç¨ææ³ã',
+            notAuthenticated: '請先登入以查看使用情況。',
+            failedToLoad: '無法載入使用情況。',
         },
     },
 
     feed: {
         // Feed notifications for friend requests and acceptances
-        friendRequestFrom: ({ name }: { name: string }) => `${name} åæ¨å³éäºå¥½åè«æ±`,
-        friendRequestGeneric: 'æ°çå¥½åè«æ±',
-        friendAccepted: ({ name }: { name: string }) => `æ¨ç¾å¨è ${name} æçºäºå¥½å`,
-        friendAcceptedGeneric: 'å¥½åè«æ±å·²æ¥å',
+        friendRequestFrom: ({ name }: { name: string }) => `${name} 向您傳送了好友請求`,
+        friendRequestGeneric: '新的好友請求',
+        friendAccepted: ({ name }: { name: string }) => `您現在與 ${name} 成為了好友`,
+        friendAcceptedGeneric: '好友請求已接受',
     },
 
     profiles: {
         // Profile management feature
-        title: 'è¨­å®æª',
-        subtitle: 'ç®¡çå·¥ä½éæ®µçç°å¢è®æ¸è¨­å®æª',
-        noProfile: 'ç¡è¨­å®æª',
-        noProfileDescription: 'ä½¿ç¨é è¨­ç°å¢è¨­å®',
-        defaultModel: 'é è¨­æ¨¡å',
-        addProfile: 'æ°å¢è¨­å®æª',
-        profileName: 'è¨­å®æªåç¨±',
-        enterName: 'è¼¸å¥è¨­å®æªåç¨±',
-        baseURL: 'åºç¤ URL',
-        authToken: 'èªè­æ¬æ',
-        enterToken: 'è¼¸å¥èªè­æ¬æ',
-        model: 'æ¨¡å',
-        tmuxSession: 'Tmux å·¥ä½éæ®µ',
-        enterTmuxSession: 'è¼¸å¥ tmux å·¥ä½éæ®µåç¨±',
-        tmuxTempDir: 'Tmux æ«å­ç®é',
-        enterTmuxTempDir: 'è¼¸å¥æ«å­ç®éè·¯å¾',
-        tmuxUpdateEnvironment: 'èªåæ´æ°ç°å¢',
-        nameRequired: 'è¨­å®æªåç¨±çºå¿å¡«',
-        invalidProfile: 'å²å­åè«æª¢æ¥è¨­å®æªåç¨±ãç°å¢è®æ¸åé è¨­è¨­å®ã',
-        deleteConfirm: ({ name }: { name: string }) => `ç¢ºå®è¦åªé¤è¨­å®æªã${name}ãåï¼`,
-        editProfile: 'ç·¨è¼¯è¨­å®æª',
-        addProfileTitle: 'æ°å¢è¨­å®æª',
+        title: '設定檔',
+        subtitle: '管理工作階段的環境變數設定檔',
+        noProfile: '無設定檔',
+        noProfileDescription: '使用預設環境設定',
+        defaultModel: '預設模型',
+        addProfile: '新增設定檔',
+        profileName: '設定檔名稱',
+        enterName: '輸入設定檔名稱',
+        baseURL: '基礎 URL',
+        authToken: '認證權杖',
+        enterToken: '輸入認證權杖',
+        model: '模型',
+        tmuxSession: 'Tmux 工作階段',
+        enterTmuxSession: '輸入 tmux 工作階段名稱',
+        tmuxTempDir: 'Tmux 暫存目錄',
+        enterTmuxTempDir: '輸入暫存目錄路徑',
+        tmuxUpdateEnvironment: '自動更新環境',
+        nameRequired: '設定檔名稱為必填',
+        invalidProfile: '儲存前請檢查設定檔名稱、環境變數和預設設定。',
+        deleteConfirm: ({ name }: { name: string }) => `確定要刪除設定檔「${name}」嗎？`,
+        editProfile: '編輯設定檔',
+        addProfileTitle: '新增設定檔',
         delete: {
-            title: 'åªé¤è¨­å®æª',
-            message: ({ name }: { name: string }) => `ç¢ºå®è¦åªé¤ã${name}ãåï¼æ­¤æä½ç¡æ³å¾©åã`,
-            confirm: 'åªé¤',
-            cancel: 'åæ¶',
+            title: '刪除設定檔',
+            message: ({ name }: { name: string }) => `確定要刪除「${name}」嗎？此操作無法復原。`,
+            confirm: '刪除',
+            cancel: '取消',
         },
         defaultBackend: {
-            title: 'é è¨­ AI å¾ç«¯',
-            footer: 'é¸åæ­¤è¨­å®æªä¸æªé¸æå¶ä»å¾ç«¯æï¼æ°å·¥ä½éæ®µå°ä½¿ç¨æ­¤å¾ç«¯ååã',
-            noneTitle: 'ç¡é è¨­å¼',
-            noneSubtitle: 'Happier æå¦å¸¸é¸æå¾ç«¯ã',
-            selectedSubtitle: 'ä½¿ç¨æ­¤è¨­å®æªååå·¥ä½éæ®µæå¥ç¨ã',
+            title: '預設 AI 後端',
+            footer: '選取此設定檔且未選擇其他後端時，新工作階段將使用此後端啟動。',
+            noneTitle: '無預設值',
+            noneSubtitle: 'Happier 會如常選擇後端。',
+            selectedSubtitle: '使用此設定檔啟動工作階段時套用。',
         },
         aiBackend: {
-            copilotSubtitleExperimental: 'GitHub Copilot CLIï¼å¯¦é©ï¼',
-            cursorSubtitleExperimental: 'Cursor Agent CLIï¼å¯¦é©ï¼',
-            grokSubtitleExperimental: "Grok Build CLIï¼å¯¦é©ï¼",
+            copilotSubtitleExperimental: 'GitHub Copilot CLI（實驗）',
+            cursorSubtitleExperimental: 'Cursor Agent CLI（實驗）',
+            grokSubtitleExperimental: "Grok Build CLI（實驗）",
         },
     },
 };

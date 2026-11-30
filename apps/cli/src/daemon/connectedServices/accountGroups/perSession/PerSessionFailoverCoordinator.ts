@@ -108,6 +108,14 @@ function applyModeOf(action: string | undefined): 'hot_apply' | 'restart_resume'
 }
 
 /**
+ * per_session_uniform: hops one turn may make before the coordinator stops and surfaces the failure.
+ * This binds only where the caller passes a turn count (`switchesThisTurn`). The Claude backend passes 0
+ * (surfaceClaudeRuntimeIssues.ts), so Claude sessions hop without a cap, by Eric's ruling of 11-30
+ * ("if it's not easy to track hops, then just don't track hops at all"). No counter is kept for this.
+ */
+export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
+
+/**
  * Classified-failure recovery for one per-session-owned session (spec A.4 "Classified failure",
  * A.5). It chooses that session's own replacement member through the shared reservation resource
  * and applies it to that session only: the group's shared `activeProfileId`/`generation` never move.
@@ -117,9 +125,6 @@ function applyModeOf(action: string | undefined): 'hot_apply' | 'restart_resume'
  * provider-observed account metadata) → applied member. A replayed failure resumes the same
  * decision rather than drawing again.
  */
-/** per_session_uniform: hops one turn may make before the coordinator stops and surfaces the failure. */
-export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
-
 export class PerSessionFailoverCoordinator {
   private readonly switchTimesBySessionKey = new Map<string, number[]>();
 
@@ -181,6 +186,8 @@ export class PerSessionFailoverCoordinator {
     const hourly = typeof input.sessionSwitchesThisHour === 'number' && Number.isFinite(input.sessionSwitchesThisHour)
       ? Math.max(0, Math.trunc(input.sessionSwitchesThisHour))
       : this.recentSwitches(this.sessionKey(input), this.deps.nowMs());
+    // The 64-hop cap binds only where the caller supplies `switchesThisTurn`; Claude passes 0, so Claude
+    // sessions hop uncapped (Eric, 11-30).
     // per_session_uniform hops on failure almost indefinitely: the shared 1-per-turn and 3-per-hour limits
     // do not apply; only a generous per-turn hop count (cheap, caller-supplied) stops a runaway.
     const limitReached = policy.strategy === 'per_session_uniform'
