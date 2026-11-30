@@ -33,6 +33,7 @@ import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
+import { isSessionTurnCompletionProof } from '@/session/shared/sessionTurnLifecycle';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
@@ -12873,5 +12874,34 @@ describe('createCodexAppServerRuntime', () => {
         expect(requestLog.filter((entry: { method: string }) => entry.method === 'thread/rollback')).toEqual([
             expect.objectContaining({ params: { threadId: 'thread-started', numTurns: 1 } }),
         ]);
+    });
+
+    it('emits one task_complete row per completed turn that session send --wait accepts as proof', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-completion-proof-');
+        const sendCodexMessage = vi.fn();
+        const session = {
+            waitForProviderInputAdmission: creationScopeInputAdmission,
+            updateMetadata: vi.fn(),
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage,
+            sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as any,
+            permissionMode: 'default',
+        });
+        await runtime.startOrLoad({});
+        await runtime.sendPrompt('proof');
+        await waitForCondition(() => sendCodexMessage.mock.calls.some(([body]) => body?.type === 'task_complete'), {
+            timeoutMs: 2_000,
+            intervalMs: 10,
+            label: 'task_complete completion row',
+        });
+        const rows = sendCodexMessage.mock.calls.map(([body]) => body).filter((body) => body?.type === 'task_complete');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ type: 'task_complete', id: 'turn-proof' });
+        expect(isSessionTurnCompletionProof({ role: 'agent', content: { type: 'codex', data: rows[0] } })).toBe(true);
     });
 });
