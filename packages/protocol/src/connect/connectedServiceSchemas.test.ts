@@ -1149,3 +1149,10 @@ describe('connectedServiceSchemas', () => {
         });
     });
 });
+
+describe('per_session_softmax service ids', () => {
+  it('allows claude-subscription and openai-codex only', async () => {
+    const { CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS } = await import('./connectedServiceSchemas.js');
+    expect([...CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS]).toEqual(['claude-subscription', 'openai-codex']);
+  });
+});

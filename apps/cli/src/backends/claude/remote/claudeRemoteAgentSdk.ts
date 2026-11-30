@@ -452,7 +452,10 @@ export async function claudeRemoteAgentSdk(opts: {
     const argOverrides = parseClaudeSdkFlagOverridesFromArgs(opts.claudeArgs);
     const customSystemPrompt = argOverrides.customSystemPrompt ?? mode.customSystemPrompt;
     const appendSystemPrompt = argOverrides.appendSystemPrompt ?? mode.appendSystemPrompt;
-    const remoteSystemPrompt = getClaudeRemoteSystemPrompt({ disableTodos: mode.claudeRemoteDisableTodos === true });
+    const remoteSystemPrompt = getClaudeRemoteSystemPrompt({
+        disableTodos: mode.claudeRemoteDisableTodos === true,
+        alreadyPresentIn: [customSystemPrompt, appendSystemPrompt].filter(Boolean).join("\n\n"),
+    });
     const enableFileCheckpointing = mode.claudeRemoteEnableFileCheckpointing === true;
     const debugEnabled = mode.claudeRemoteDebugEnabled === true;
     const verboseEnabled = mode.claudeRemoteVerboseEnabled === true;
