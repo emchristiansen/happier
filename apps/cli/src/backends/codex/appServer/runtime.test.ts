@@ -12904,4 +12904,26 @@ describe('createCodexAppServerRuntime', () => {
         expect(rows[0]).toMatchObject({ type: 'task_complete', id: 'turn-proof' });
         expect(isSessionTurnCompletionProof({ role: 'agent', content: { type: 'codex', data: rows[0] } })).toBe(true);
     });
+
+    it('does not emit task_complete for a failed turn', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-failed-no-proof-');
+        const sendCodexMessage = vi.fn();
+        const session = {
+            waitForProviderInputAdmission: creationScopeInputAdmission,
+            updateMetadata: vi.fn(),
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage,
+            sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as any,
+            permissionMode: 'default',
+        });
+        await runtime.startOrLoad({});
+        await runtime.sendPrompt('usage-limit-structured').catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(sendCodexMessage.mock.calls.map(([body]) => body?.type)).not.toContain('task_complete');
+    });
 });
