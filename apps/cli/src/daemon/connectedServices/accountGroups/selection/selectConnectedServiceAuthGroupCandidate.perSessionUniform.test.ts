@@ -188,3 +188,29 @@ describe('per_session_uniform never draws a credit-backed member', () => {
     expect(onlyCredits.reason).toBe('no_eligible_members');
   });
 });
+
+describe('per_session_uniform first draw with a stale credit-backed reading', () => {
+  const staleCredits: ConnectedServiceAuthGroupMemberRuntimeState = {
+    quotaSnapshot: { capturedAtMs: NOW - 10_000_000, creditsAvailable: true, meters: [meter('five_hour', 0)] },
+  };
+
+  it('keeps a member last seen spent-with-credits out at a first spawn, whatever the reading age', () => {
+    for (const uniformSample of [0, 0.5, 0.99]) {
+      const selection = select({ members: ['credits', 'ok'], states: { credits: staleCredits }, uniformSample });
+      expect(selection.selected?.profileId).toBe('ok');
+      expect(selection.excluded).toEqual([expect.objectContaining({ profileId: 'credits', reason: 'quota_exhausted' })]);
+    }
+  });
+
+  it('admits it again once a fresh reading shows headroom', () => {
+    const fresh = withMeters(meter('five_hour', 70));
+    expect(select({ members: ['credits'], states: { credits: fresh } }).selected?.profileId).toBe('credits');
+  });
+
+  it('still treats a stale spent reading without credits as unknown (eligible)', () => {
+    const staleSpent: ConnectedServiceAuthGroupMemberRuntimeState = {
+      quotaSnapshot: { capturedAtMs: NOW - 10_000_000, meters: [meter('five_hour', 0)] },
+    };
+    expect(select({ members: ['spent'], states: { spent: staleSpent } }).selected?.profileId).toBe('spent');
+  });
+});
