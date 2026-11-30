@@ -846,10 +846,16 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     // per_session_uniform is subscription-only: a spent allowance on any window excludes the member even
     // when provider credits remain, so credits are never spent. Other strategies keep credits_only usable.
     const creditsDoNotCountAsQuota = params.creditsDoNotCountAsQuota === true || params.policy.strategy === 'per_session_uniform';
-    if (quotaSnapshot && (creditsDoNotCountAsQuota
-      ? resolveConnectedServiceAuthGroupQuotaUsability(quotaSnapshot) !== 'included'
-      : isQuotaExhausted(quotaSnapshot))) {
-      const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(quotaSnapshot, effectiveState, params.nowMs);
+    // The credits_only test reads the last known snapshot whatever its age: a member last seen spent-with-credits
+    // stays out until a fresh reading shows otherwise.
+    const lastKnownSnapshot = creditsDoNotCountAsQuota ? state?.quotaSnapshot ?? null : null;
+    const staleCreditBacked = quotaSnapshot === null && lastKnownSnapshot !== null
+      && resolveConnectedServiceAuthGroupQuotaUsability(lastKnownSnapshot) === 'credits_only';
+    const blockingSnapshot = staleCreditBacked ? lastKnownSnapshot : quotaSnapshot;
+    if (blockingSnapshot && (creditsDoNotCountAsQuota
+      ? resolveConnectedServiceAuthGroupQuotaUsability(blockingSnapshot) !== 'included'
+      : isQuotaExhausted(blockingSnapshot))) {
+      const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(blockingSnapshot, effectiveState, params.nowMs);
       excluded.push({
         profileId: member.profileId,
         reason: 'quota_exhausted',
