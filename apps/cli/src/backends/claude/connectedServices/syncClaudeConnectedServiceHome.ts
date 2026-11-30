@@ -25,7 +25,7 @@ import type {
 } from '@/daemon/connectedServices/stateSharing/importConnectedServiceSessionFiles';
 import { importConnectedServiceSessionFiles } from '@/daemon/connectedServices/stateSharing/importConnectedServiceSessionFiles';
 
-import { claudeConnectedServiceStateSharingDescriptor } from './claudeConnectedServiceStateSharingDescriptor';
+import { claudeConnectedServiceStateSharingDescriptor, resolveClaudeConfigEntryNames } from './claudeConnectedServiceStateSharingDescriptor';
 import {
   assertClaudeHomeSourceAgrees,
   claudeNativeSourceRecordEnv,
@@ -584,6 +584,7 @@ export async function syncClaudeConnectedServiceHome(params: Readonly<{
       : await readClaudeSettingsTranscriptRetention(join(sourceDir, 'settings.json'));
     const applyResult = await applyConnectedServiceStateSharingDescriptor({
       descriptor: claudeConnectedServiceStateSharingDescriptor,
+      configEntryNames: resolveClaudeConfigEntryNames(params.sourceEnv),
       nativeSourceContext: {
         sourceRoot: sourceDir,
         sourceEnv: params.sourceEnv as Record<string, string>,

@@ -1,3 +1,5 @@
+import { parseBooleanEnv } from '@happier-dev/protocol';
+
 import type { ConnectedServiceStateSharingDescriptor } from '@/backends/types';
 
 export const claudeConnectedServiceStateSharingDescriptor = {
@@ -44,3 +46,19 @@ export const claudeConnectedServiceStateSharingDescriptor = {
     ],
   },
 } satisfies ConnectedServiceStateSharingDescriptor;
+
+/**
+ * Per-session switch (set with `happier session create --env HAPPIER_CLAUDE_USER_MEMORY__ENABLED=0`).
+ * Off leaves the user's global `CLAUDE.md` out of the materialised config dir; user settings,
+ * hooks and the `user` setting source are untouched. Defaults to on.
+ */
+export const CLAUDE_USER_MEMORY_ENV = 'HAPPIER_CLAUDE_USER_MEMORY__ENABLED';
+
+export const CLAUDE_USER_MEMORY_ENTRY = 'CLAUDE.md';
+
+export function resolveClaudeConfigEntryNames(env: NodeJS.ProcessEnv): readonly string[] {
+  const userMemoryEnabled = parseBooleanEnv(env[CLAUDE_USER_MEMORY_ENV], true);
+  return claudeConnectedServiceStateSharingDescriptor.config.entries
+    .map((entry) => entry.path)
+    .filter((path) => userMemoryEnabled || path !== CLAUDE_USER_MEMORY_ENTRY);
+}
