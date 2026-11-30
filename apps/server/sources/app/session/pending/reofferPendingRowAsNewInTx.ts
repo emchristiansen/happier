@@ -92,6 +92,7 @@ export async function reofferPendingRowAsNewInTx(
         pendingBlockedCountDelta: existing.deliveryState === "blocked" ? -1 : 0,
         activationTarget,
     });
+    // At-least-once re-offer, intended (Eric, 2026-11-30); see the block above reofferRecoverablePendingRowsInTx and docs/pending-delivery.md.
     afterTx(tx, () => logger.info({ module: "session-pending", sessionId, localId, replacementLocalId }, "session.pending.reoffer"));
     return { ...state, ...(activationTarget ? { activationTarget } : {}) };
 }
@@ -103,6 +104,16 @@ function pendingReofferDelayMs(): number {
     return Number.isSafeInteger(value) && value >= 0 ? value : 60_000;
 }
 
+// DELIVERY IS AT LEAST ONCE, BY INTENT (Eric, 2026-11-30).
+// "The rule is every message delivered at least once ... ensuring exactly once delivery has been
+// extremely difficult and always results in deadlocks. And so instead, the semantics are at least once."
+// A message may therefore be delivered more than once: when the first copy did land, a re-offered copy
+// arrives about 60-130 s later. That is intended, not a bug. The re-offer exists so that no message whose
+// outcome is unknown is lost (runner death, relay or daemon restart, account hop, unechoed steer, refused
+// provider). Receivers must tolerate copies. Do NOT "fix" duplicates here by consuming, dropping or
+// skipping a re-offer. Exactly-once was tried (attempt_v1; strict custody, fork PRs 9, 19, 24, 25) and
+// deadlocked (fork PR 32); at-least-once was chosen in fork PRs 59 and 60 (2026-10-24).
+// Full reasoning: docs/pending-delivery.md, "Delivery is at least once, by intent".
 /** Turnover also recovers inherited claims. Ordinary materialization never steals live custody. */
 export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
     tx: Tx;

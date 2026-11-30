@@ -628,6 +628,16 @@ type ConnectedSessionSetup = {
 const STUCK_THINKING_TERMINAL_KEEPALIVE_GUARD_MS = 15_000;
 const SESSION_CLIENT_RECEIVED_MESSAGE_ID_CACHE_MAX_ENTRIES = 1_000;
 const SESSION_CLIENT_TOOL_CALL_CACHE_MAX_ENTRIES = 1_000;
+// DELIVERY IS AT LEAST ONCE, BY INTENT (Eric, 2026-11-30).
+// "The rule is every message delivered at least once ... ensuring exactly once delivery has been
+// extremely difficult and always results in deadlocks. And so instead, the semantics are at least once."
+// A message may therefore be delivered more than once: when the first copy did land, a re-offered copy
+// arrives about 60-130 s later. That is intended, not a bug. The re-offer exists so that no message whose
+// outcome is unknown is lost (runner death, relay or daemon restart, account hop, unechoed steer, refused
+// provider). Receivers must tolerate copies. Do NOT "fix" duplicates here by consuming, dropping or
+// skipping a re-offer. Exactly-once was tried (attempt_v1; strict custody, fork PRs 9, 19, 24, 25) and
+// deadlocked (fork PR 32); at-least-once was chosen in fork PRs 59 and 60 (2026-10-24).
+// Full reasoning: docs/pending-delivery.md, "Delivery is at least once, by intent".
 const PENDING_REOFFER_DELAY_MS = 60_000;
 const PENDING_CUSTODY_OUTCOME_TIMEOUT_MS = 120_000;
 // Keep equal to apps/server/sources/app/session/pending/pendingMessageService.ts
