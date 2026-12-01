@@ -143,9 +143,15 @@ const CLAUDE_STATIC_MODELS = Object.freeze(([
     contextWindowTokens: 1_000_000,
   },
   {
+    id: 'claude-fable-5-2',
+    name: 'Fable 5.2',
+    description: 'Latest Claude model for demanding reasoning and long-running agentic work.',
+    contextWindowTokens: 1_000_000,
+  },
+  {
     id: 'claude-fable-5-1',
     name: 'Fable 5.1',
-    description: 'Latest Claude model for demanding reasoning and long-running agentic work.',
+    description: 'Prior Fable model for demanding reasoning and long-running agentic work.',
     contextWindowTokens: 1_000_000,
   },
   {
@@ -153,6 +159,11 @@ const CLAUDE_STATIC_MODELS = Object.freeze(([
     name: 'Sonnet 5.5',
     description: 'Latest balanced Claude model with the best combination of speed and intelligence.',
     contextWindowTokens: 1_000_000,
+  },
+  {
+    id: 'claude-haiku-5-5',
+    name: 'Haiku 5.5',
+    description: 'Fast Claude model for lighter tasks and lower-latency replies.',
   },
   {
     id: 'claude-opus-5',
