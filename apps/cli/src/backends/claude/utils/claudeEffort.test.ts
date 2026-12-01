@@ -5,6 +5,7 @@ import { reloadConfiguration } from '@/configuration';
 import {
   buildClaudeEffortCliArgs,
   resolveClaudeDefaultEffortForModel,
+  resolveClaudeEffortForModel,
   resolveClaudeUltracodeForModel,
   resolveClaudeUltracodeLaunchSetting,
   resolveModeEffortLevelsForModel,
@@ -192,6 +193,13 @@ describe('HAPPIER_CLAUDE_MODEL_EFFORT_OVERRIDES', () => {
     expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5-5', effort: 'low' })).toEqual(['--effort', 'medium']);
     expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5-5', effort: undefined })).toEqual(['--effort', 'medium']);
     expect(buildClaudeEffortCliArgs({ modelId: 'claude-opus-5-5[1m]', effort: 'high' })).toEqual(['--effort', 'medium']);
+  });
+
+  it('resolves a pin for Fable 5.2 and Haiku 5.5, which the catalog must know', () => {
+    configurePolicy('{"claude-fable-5-2":"medium","claude-haiku-5-5":"medium"}');
+    expect(buildClaudeEffortCliArgs({ modelId: 'claude-fable-5-2', effort: 'high' })).toEqual(['--effort', 'medium']);
+    expect(buildClaudeEffortCliArgs({ modelId: 'claude-haiku-5-5', effort: undefined })).toEqual(['--effort', 'medium']);
+    expect(resolveClaudeEffortForModel({ modelId: 'claude-fable-5-2', effort: undefined })).toBe('medium');
   });
 
   it('leaves other models and unpinned processes unchanged', () => {
