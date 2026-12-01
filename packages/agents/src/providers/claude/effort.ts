@@ -2,6 +2,11 @@ export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as
 
 export type ClaudeEffortLevel = (typeof CLAUDE_EFFORT_LEVELS)[number];
 
+// Every model id the deployment pins in HAPPIER_CLAUDE_MODEL_EFFORT_OVERRIDES (nix-config
+// machines/lealwit-workstation/happier-claude-effort.nix) must have a row here. A pinned id with no row
+// makes enforceClaudeModelEffortPinBeforePrompt refuse every prompt to that model: on 2026-11-30
+// 20:03-20:12 a pin for claude-fable-5-2, then missing, stopped delivery to every Fable 5.2 session.
+// Add a new model id here before (or in the same deploy as) pinning it.
 const CLAUDE_EFFORT_LEVELS_BY_MODEL_ID: ReadonlyMap<string, readonly ClaudeEffortLevel[]> = new Map([
   ['claude-fable-5-2', ['low', 'medium', 'high', 'xhigh', 'max']],
   ['claude-fable-5-1', ['low', 'medium', 'high', 'xhigh', 'max']],

@@ -55,6 +55,12 @@ function adopts(applied: AppliedSettings, effort: ClaudeEffortLevel): boolean {
  * ultracode off. Claude Code acknowledges an `apply_flag_settings` it then ignores, so adoption is
  * proven only by reading the applied settings back. Throws when the pin cannot be verified or
  * adopted; the caller must not send the prompt. Does nothing when no pin is configured.
+ *
+ * Intent (2026-11-30): a refusal here is deliberate (a pin is a requirement, not a preference), but it
+ * stops delivery to that session until the pin or the catalog is fixed, and the user sees the refusal
+ * event instead of a reply. Delivery stays AT LEAST ONCE by design; this path does not change that, and
+ * a fix for a refused pin belongs in the catalog (packages/agents/src/providers/claude/effort.ts) or
+ * the pin, never in the message path.
  */
 export async function enforceClaudeModelEffortPinBeforePrompt(
     control: ClaudeNativeSettingsControl,
