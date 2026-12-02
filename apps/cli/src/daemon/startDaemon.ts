@@ -6679,6 +6679,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         > = createRegisteredRuntimeAuthFailureSourceResolver({
           getTargetBySessionId: (liveSessionId) => connectedServiceRuntimeRegistry.getBySessionId(liveSessionId),
           registerTrackedSession: registerConnectedServiceTrackedSessionTargets,
+          isGroupMember: async (serviceId, groupId, profileId) => {
+            const group = await api.getConnectedServiceAuthGroup({ serviceId, groupId }).catch((error: unknown) => {
+              logger.debug('[DAEMON RUN] Could not verify group membership for binding restoration', error);
+              return null;
+            });
+            return group?.members.some(member => member.profileId === profileId) ?? false;
+          },
           resolveAccountDefaultBindings: async (tracked) => {
             const defaults = await resolveSpawnConnectedServicesDefaultsForAccount({
               credentials,

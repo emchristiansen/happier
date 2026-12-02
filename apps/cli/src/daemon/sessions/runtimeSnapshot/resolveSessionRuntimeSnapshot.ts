@@ -396,7 +396,9 @@ function selectionMatchesBinding(
   if (binding?.source !== 'connected') return false;
   if (binding.selection === 'group') {
     // A per-session member home runs on a profile selection inside its bound group.
-    return selection.kind === 'profile' || selection.groupId === binding.groupId;
+    return selection.kind === 'profile'
+      ? selection.profileId === (binding.member?.profileId ?? binding.materializedAssignment?.profileId)
+      : selection.groupId === binding.groupId;
   }
   return selection.kind === 'profile' && selection.profileId === binding.profileId;
 }

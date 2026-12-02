@@ -55,6 +55,7 @@ function harness(input: Readonly<{
   const resolve = createRegisteredRuntimeAuthFailureSourceResolver({
     getTargetBySessionId: (sessionId) => runtimeRegistry.getBySessionId(sessionId),
     registerTrackedSession: register,
+    isGroupMember: async (_service, group, profile) => group === 'claude-all' && profile === 'member-a',
     resolveAccountDefaultBindings: async () => input.accountDefaults ?? null,
     onBindingRestored: (restoration) => restorations.push(restoration),
   });
@@ -62,6 +63,30 @@ function harness(input: Readonly<{
 }
 
 describe('createRegisteredRuntimeAuthFailureSourceResolver', () => {
+  it('rejects a foreign member reporting the correct group', async () => {
+    const { tracked, resolve } = harness({ spawnOptions: { directory: '/repo', connectedServices: poolBindings } });
+    await expect(resolve({ sessionId: 'session-1', tracked, classification: limitReport({ profileId: 'foreign' }) }))
+      .resolves.toMatchObject({ status: 'absent' });
+  });
+
+  it('keeps registration-only options out of the respawn record', async () => {
+    const { tracked, resolve } = harness({ spawnOptions: undefined, accountDefaults: poolBindings });
+    tracked.happySessionMetadataFromLocalWebhook = {
+      path: '/repo', host: 'test', homeDir: '/home/test', happyHomeDir: '/h', happyLibDir: '/h/lib', happyToolsDir: '/h/tools',
+    };
+    await expect(resolve({ sessionId: 'session-1', tracked, classification: limitReport() }))
+      .resolves.toMatchObject({ status: 'bound' });
+    expect(tracked.spawnOptions).toBeUndefined();
+  });
+
+  it('restores once when two failures race to recover the same binding', async () => {
+    const { tracked, resolve, restorations } = harness({ spawnOptions: { directory: '/repo' }, accountDefaults: poolBindings });
+    const failure = { sessionId: 'session-1', tracked, classification: limitReport() };
+    const results = await Promise.all([resolve(failure), resolve(failure)]);
+    expect(results.map(result => result.status)).toEqual(['bound', 'bound']);
+    expect(restorations).toHaveLength(1);
+  });
+
   it('re-establishes a stale registration from the tracked session selections first', async () => {
     const { tracked, resolve, restorations } = harness({ spawnOptions: {
       directory: '/repo', connectedServices: poolBindings,
