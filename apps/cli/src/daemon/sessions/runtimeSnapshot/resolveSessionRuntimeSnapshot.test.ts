@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY as identityKey } from '@/agent/runtime/sessionConnectedServiceMaterializationIdentityEnv';
+import { ConnectedServiceRuntimeRegistry } from '../../connectedServices/runtimeRegistry/registry';
+import { registerConnectedServiceTrackedSessionTargetsForDaemon } from '../../connectedServices/startup/runtimeTargetRegistration';
 import { resolveSessionRuntimeSnapshot } from './resolveSessionRuntimeSnapshot';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 
@@ -53,6 +56,50 @@ describe('resolveSessionRuntimeSnapshot', () => {
       incomingOptions: baseIncomingOptions(),
       trackedSpawnOptions: baseIncomingOptions({ profileId: 'tracked-profile' }),
     }).spawnOptions.profileId).toBe('tracked-profile');
+  });
+
+  // Incident 2026-12-01: a resume request for an already-running role session carried no
+  // connected-service selections; the rebuilt tracked spawn options dropped the original
+  // spawn's selections, the next registration had no binding, and the session's limit switch
+  // was refused with 503 registered_binding_absent / service_unbound.
+  it.each([
+    ['omitted', false],
+    ['explicit', true],
+  ] as const)('keeps the pool binding through a resume whose selections are %s', (_label, explicit) => {
+    const selectionsJson = (profileId: string) => JSON.stringify([{
+      kind: 'group', serviceId: 'claude-subscription', groupId: 'team',
+      activeProfileId: profileId, fallbackProfileId: profileId,
+      generation: 7, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+    }]);
+    const originalIdentity = JSON.stringify({ ...materializationIdentity, id: 'csm_original' });
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({
+      trackedSpawnOptions: baseIncomingOptions({
+        connectedServices: { v: 1, bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'team' },
+        } },
+        environmentVariables: {
+          HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson('original'),
+          [identityKey]: originalIdentity,
+          UNRELATED: 'original',
+        },
+      }),
+      incomingOptions: baseIncomingOptions(explicit ? {
+        environmentVariables: { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson('replacement') },
+      } : {}),
+    });
+    expect(spawnOptions.environmentVariables).toEqual({
+      HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson(explicit ? 'replacement' : 'original'),
+      [identityKey]: originalIdentity,
+    });
+    const target = registerConnectedServiceTrackedSessionTargetsForDaemon({
+      runtimeRegistry: new ConnectedServiceRuntimeRegistry(),
+      tracked: { pid: 4321, startedBy: 'daemon', happySessionId: 'session-1', spawnOptions },
+    });
+    expect(target?.materializationKey).toBe('csm_original');
+    expect(target?.activeBindings).toEqual([expect.objectContaining({
+      serviceId: 'claude-subscription', groupId: 'team', profileId: explicit ? 'replacement' : 'original',
+      generation: 7, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+    })]);
   });
 
   it('restores native account directories through the runtime snapshot while preserving explicit overrides', () => {

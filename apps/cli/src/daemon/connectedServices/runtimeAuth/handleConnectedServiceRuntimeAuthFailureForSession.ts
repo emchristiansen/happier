@@ -144,7 +144,7 @@ type RegisteredRuntimeAuthFailureSourceBindingResolver = (input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
   classification: ConnectedServiceRuntimeFailureClassification;
-}>) => RegisteredRuntimeAuthFailureSourceResolution;
+}>) => Promise<RegisteredRuntimeAuthFailureSourceResolution> | RegisteredRuntimeAuthFailureSourceResolution;
 
 type ProviderQualifiedRuntimeAuthFailureSourceResolver = (input: Readonly<{
   sessionId: string;
@@ -381,7 +381,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     };
     // The registered resolver reports absence explicitly; only a bound registration routes recovery.
     const registeredResolution = inputHasNoMemberAttribution && !brokerOwnedSourceResolverApplicable
-      ? input.resolveRegisteredRuntimeAuthFailureSource?.(resolverInput) ?? null
+      ? await input.resolveRegisteredRuntimeAuthFailureSource?.(resolverInput) ?? null
       : null;
     const resolvedBinding = inputHasNoMemberAttribution && !brokerOwnedSourceResolverApplicable
       ? registeredResolution?.status === 'bound' ? registeredResolution.binding : null
@@ -460,7 +460,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     if (!tracked) {
       throw new Error('connected-service exact runtime source session temporarily unavailable');
     }
-    const registeredResolution = input.resolveRegisteredRuntimeAuthFailureSource?.({
+    const registeredResolution = await input.resolveRegisteredRuntimeAuthFailureSource?.({
       sessionId: input.sessionId,
       tracked,
       classification,

@@ -574,7 +574,8 @@ import {
   resolveProvedSharedConversion,
   type ProviderObservedAccountProvenance,
 } from './connectedServices/sessionAuthSwitch/providerObservedAccountMetadata';
-import { isPerSessionMemberHomeRegistration } from './connectedServices/runtimeAuth/isPerSessionMemberHomeRegistration';
+import { createRegisteredRuntimeAuthFailureSourceResolver } from './connectedServices/runtimeAuth/registeredRuntimeAuthFailureSourceResolver';
+import { resolveSpawnConnectedServicesDefaultsForAccount } from '@/session/services/resolveSpawnConnectedServicesDefaultsForAccount';
 import { readTrackedLauncherIdentity } from './connectedServices/accountGroups/perSession/readTrackedLauncherIdentity';
 import { resolveProviderObservationProvenance } from './connectedServices/sessionAuthSwitch/resolveProviderObservationProvenance';
 import { readLiveParentProcessSync } from './connectedServices/accountGroups/perSession/readLiveParentProcessSync';
@@ -6670,41 +6671,38 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
         let runtimeAuthRecoveryScheduler: RuntimeAuthRecoveryScheduler | null = null;
+        // Canonical registered-binding resolver, with the lost-binding backstop of the 2026-12-01
+        // incident (resumes unbound running role sessions; their limit switches were refused with
+        // 503 registered_binding_absent / service_unbound). See the resolver for the source order.
         const resolveRegisteredRuntimeAuthFailureSourceForSession: NonNullable<
           Parameters<typeof authorizeConnectedServiceRuntimeAuthFailureSource>[0]['resolveRegisteredRuntimeAuthFailureSource']
-        > = ({ sessionId: liveSessionId, classification: liveClassification }) => {
-          const runtimeTarget = connectedServiceRuntimeRegistry.getBySessionId(liveSessionId);
-          if (!runtimeTarget) {
-            return { status: 'absent', reason: 'session_unregistered', registeredServiceIds: [] };
-          }
-          const serviceId = ConnectedServiceIdSchema.safeParse(liveClassification.serviceId);
-          const binding = serviceId.success
-            ? runtimeTarget.activeBindings.find((candidate) => candidate.serviceId === serviceId.data) ?? null
-            : null;
-          if (!binding) {
-            return {
-              status: 'absent',
-              reason: 'service_unbound',
-              registeredServiceIds: runtimeTarget.activeBindings.map((candidate) => candidate.serviceId),
-            };
-          }
-          const perSessionMemberHome = isPerSessionMemberHomeRegistration({
-            binding,
-            selections: runtimeTarget.connectedServiceSelections,
-            bindingsRaw: runtimeTarget.connectedServicesBindingsRaw,
-          });
-          return {
-            status: 'bound',
-            binding: {
-              serviceId: binding.serviceId,
-              groupId: binding.groupId,
-              profileId: binding.profileId,
-              generation: binding.generation,
-              credentialRevision: binding.credentialRevision,
-            },
-            ...(perSessionMemberHome ? { perSessionMemberHome: true } : {}),
-          };
-        };
+        > = createRegisteredRuntimeAuthFailureSourceResolver({
+          getTargetBySessionId: (liveSessionId) => connectedServiceRuntimeRegistry.getBySessionId(liveSessionId),
+          registerTrackedSession: registerConnectedServiceTrackedSessionTargets,
+          resolveAccountDefaultBindings: async (tracked) => {
+            const defaults = await resolveSpawnConnectedServicesDefaultsForAccount({
+              credentials,
+              backendTarget: tracked.spawnOptions?.backendTarget
+                ?? { kind: 'builtInAgent', agentId: resolveTrackedSessionCatalogAgentId(tracked) },
+            }).catch((error: unknown) => {
+              logger.debug('[DAEMON RUN] Could not read the account default pool to restore a lost binding', error);
+              return null;
+            });
+            return defaults?.connectedServices ?? null;
+          },
+          onBindingRestored: (restoration, tracked) => {
+            logger.warn('[DAEMON RUN] Re-established a lost connected-service binding for a limit switch', restoration);
+            if (tracked.spawnOptions) {
+              void refreshSessionMarkerRespawn({
+                pid: tracked.pid,
+                spawnOptions: tracked.spawnOptions,
+                encryptionMaterial: credentials.encryption ?? undefined,
+              }).catch((error) => {
+                logger.debug('[DAEMON RUN] Failed to refresh session marker after restoring a lost binding', error);
+              });
+            }
+          },
+        });
         const resolveRuntimeAuthApplyForFailureSource = async (input: Readonly<{
           sessionId: string;
           serviceId: ConnectedServiceId;
