@@ -33,6 +33,7 @@ async function runWithDeferral(input: Readonly<{
     sessionId: input.sessionId,
     source: input.deferral.source,
     policy: input.deferral.policy,
+    ...(input.deferral.allowForcedBoundary === false ? { allowForcedBoundary: false } : {}),
     target: input.deferral.target,
     runSwitch: input.runSwitch,
   });

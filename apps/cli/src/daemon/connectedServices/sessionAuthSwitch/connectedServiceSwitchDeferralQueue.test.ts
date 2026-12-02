@@ -467,6 +467,21 @@ describe('connectedServiceSwitchDeferralQueue', () => {
     }));
   });
 
+  it.each([false, true])('keeps an idle-only refresh pending past the forced-boundary timeout (deferral disabled: %s)', async (disableDeferral) => {
+    const runSwitch = vi.fn(async () => {});
+    const queue = createConnectedServiceSwitchDeferralQueue({ timeoutMs: 60_000, disableDeferral });
+    queue.recordTurnLifecycleEvent({ sessionId: 's1', event: 'task_started' });
+    const restart = queue.requestSwitch({
+      sessionId: 's1', policy: 'defer_until_idle', source: 'automatic', target: target(), runSwitch, allowForcedBoundary: false,
+    });
+    vi.advanceTimersByTime(60_001);
+    expect(runSwitch).not.toHaveBeenCalled();
+    expect(queue.isTurnInFlight('s1')).toBe(true);
+    queue.recordTurnLifecycleEvent({ sessionId: 's1', event: 'assistant_message_end' });
+    await restart;
+    expect(runSwitch).toHaveBeenCalledOnce();
+  });
+
   it('defers quota pre-turn switchUntilIdle and runs before the next forwardable turn when idle is reached', async () => {
     const emitSessionEvent = vi.fn();
     const runSwitch = vi.fn(async () => {});

@@ -1,3 +1,5 @@
+import { resolveSessionRunnerReplacementOperand } from '@/daemon/processSupervision/sessionRunnerRespawn';
+import { hasSessionRunnerResumeIdentity } from '@/daemon/sessionRunnerRuntime/resolveRestartEligibility';
 import type { HotApplyRestartRequirement } from '../sessionAuthSwitch/sessionConnectedServiceAuthHotApply';
 import type { CatalogAgentId } from '@/backends/types';
 import type { TrackedSession } from '@/daemon/types';
@@ -49,6 +51,7 @@ export type ConnectedServicesAuthUpdatedRestartBlockedDiagnostic = Readonly<{
     | 'restart_disabled'
     | 'stale_restart_requirement'
     | 'restart_requirement_currentness_unproven'
+    | 'restart_replacement_unavailable'
     | 'restart_requirement_identity_missing'
     | 'restart_not_signaled'
     | 'restart_request_failed';
@@ -134,6 +137,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
     }>;
     processGroupPid?: number | null;
     delayMs: number;
+    deferralPolicy?: 'defer_until_idle';
     shouldSignal?: () => boolean | Promise<boolean>;
     onSignalFailure: (error: unknown) => void;
     restartDiagnostic?: ConnectedServiceDaemonRestartDiagnosticInput;
@@ -230,6 +234,11 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
           emitBlocked(target, tracked ?? null, null, 'stale_restart_requirement');
           return false;
         }
+        if (required.requirement.source === 'refreshed_profile_token'
+          && (!resolveSessionRunnerReplacementOperand(required.tracked).replaceable || !hasSessionRunnerResumeIdentity(required.tracked))) {
+          emitBlocked(target, tracked ?? null, null, 'restart_replacement_unavailable');
+          return false;
+        }
         let current = false;
         try { current = await required.isCurrent(); } catch { /* Leave unavailable currentness unproven. */ }
         if (!capturedOwnerIsCurrent()) {
@@ -245,7 +254,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
       }
       if (required) {
         const requirement = required.requirement;
-        if (requirement.kind !== 'restart_resume' || requirement.source !== 'failed_adapter_hot_apply'
+        if (requirement.kind !== 'restart_resume' || (requirement.source !== 'failed_adapter_hot_apply' && requirement.source !== 'refreshed_profile_token')
           || !required.sessionId || !required.runtimeIdentityKey || !requirement.profileId || !requirement.credentialRevision
           || requirement.serviceId !== event.binding.serviceId || requirement.profileId !== event.binding.profileId
           || (requirement.groupId !== null && (requirement.generation === null || !Number.isSafeInteger(requirement.generation)))
@@ -330,6 +339,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
           },
           processGroupPid,
           delayMs: params.restartSignalDelayMs,
+          ...(required?.requirement.source === 'refreshed_profile_token' ? { deferralPolicy: 'defer_until_idle' as const } : {}),
           shouldSignal: required ? requirementIsCurrent : () => params.pidToTrackedSession.get(target.pid) === tracked,
           restartDiagnostic: {
             trigger,

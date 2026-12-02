@@ -32,6 +32,8 @@ type ConnectedServiceSwitchRequest = Readonly<{
   source: ConnectedServiceSwitchSource;
   target: ConnectedServiceSwitchTarget;
   runSwitch: () => Promise<unknown>;
+  /** A token refresh waits for real idle even when ordinary account switches may force a boundary. */
+  allowForcedBoundary?: false;
 }>;
 
 type ConnectedServiceSwitchDeferralQueueParams = Readonly<{
@@ -307,7 +309,7 @@ export function createConnectedServiceSwitchDeferralQueue(
   };
 
   const shouldRunImmediately = (input: ConnectedServiceSwitchRequest): boolean => {
-    if (params.disableDeferral) return true;
+    if (params.disableDeferral && input.allowForcedBoundary !== false) return true;
     const state = readTurnState(input.sessionId);
     if (input.policy === 'defer_until_idle') {
       return state.inFlight !== true;
@@ -345,7 +347,7 @@ export function createConnectedServiceSwitchDeferralQueue(
         executing: false,
       };
       pendingBySessionId.set(sessionId, created);
-      schedulePendingTimeout(created);
+      if (input.allowForcedBoundary !== false) schedulePendingTimeout(created);
       emit(sessionId, {
         type: 'connected_service_account_switch_deferred',
         policy: input.policy,
@@ -392,7 +394,7 @@ export function createConnectedServiceSwitchDeferralQueue(
       executing: false,
     };
     pendingBySessionId.set(sessionId, replacement);
-    schedulePendingTimeout(replacement);
+    if (input.allowForcedBoundary !== false) schedulePendingTimeout(replacement);
     return await deferred.promise;
   };
 

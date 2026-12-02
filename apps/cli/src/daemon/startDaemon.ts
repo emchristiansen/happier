@@ -5882,6 +5882,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           tracked: TrackedSession;
           source: 'manual' | 'automatic';
           policy: 'defer_until_turn_boundary' | 'defer_until_idle';
+          allowForcedBoundary?: false;
           target: ConnectedServiceSwitchTarget;
           restartSignalDelayMs: number;
           restartDiagnostic: ConnectedServiceDaemonRestartDiagnosticInput;
@@ -5903,6 +5904,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               kind: 'connected_service_switch',
               source: input.source,
               policy: input.policy,
+              ...(input.allowForcedBoundary === false ? { allowForcedBoundary: false } : {}),
               target: input.target,
               turnDeferralQueue: connectedServiceTurnDeferralQueue,
             },
@@ -8583,7 +8585,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 serviceId: signalParams.target.serviceId,
                 groupId: signalParams.target.groupId,
                 generation: signalParams.target.generation,
-                deferralPolicy: 'defer_until_turn_boundary',
+                deferralPolicy: signalParams.deferralPolicy ?? 'defer_until_turn_boundary',
                 routedThroughGatedPrimitive: true,
               });
               // K5:gated_restart refresh/reconnect restart deferred until turn boundary,
@@ -8594,7 +8596,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 sessionId: signalParams.sessionId ?? signalParams.tracked.happySessionId ?? '',
                 tracked: signalParams.tracked,
                 source: 'automatic',
-                policy: 'defer_until_turn_boundary',
+                policy: signalParams.deferralPolicy ?? 'defer_until_turn_boundary',
+                ...(signalParams.deferralPolicy === 'defer_until_idle' ? { allowForcedBoundary: false } : {}),
                 target: normalizeSwitchTarget({
                   serviceId: signalParams.target.serviceId,
                   profileId: signalParams.target.profileId,
