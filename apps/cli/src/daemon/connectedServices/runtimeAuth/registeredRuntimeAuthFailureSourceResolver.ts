@@ -144,54 +144,64 @@ function resolveRegistered(
  *      session), with the member the runner reports it was launched on inside that pool;
  *   3. with no recorded binding for the service, the account's default pool for spawns of this
  *      agent kind, with the runner's reported member inside it.
- * The re-established selection is written back into the tracked spawn options, so later
- * registrations, respawns and the session marker keep it. Only when none of these yields a selection
- * is the absence reported, as before.
+ * A successful restore updates existing spawn options for the next registration and respawn.
+ * Without spawn options, the webhook directory is used only for runtime registration.
  */
 export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<{
   getTargetBySessionId: (sessionId: string) => ConnectedServiceRuntimeTarget | null;
   registerTrackedSession: (tracked: TrackedSession) => ConnectedServiceRuntimeTarget | null;
+  isGroupMember: (serviceId: ConnectedServiceId, groupId: string, profileId: string) => Promise<boolean>;
   resolveAccountDefaultBindings: (tracked: TrackedSession) => Promise<ConnectedServiceBindingsV1 | null>;
   onBindingRestored?: (restoration: RuntimeAuthFailureSourceBindingRestoration, tracked: TrackedSession) => void;
 }>) {
-  return async (input: Readonly<{
+  return async function resolve(input: Readonly<{
     sessionId: string;
     tracked: TrackedSession;
     classification: ConnectedServiceRuntimeFailureClassification;
-  }>): Promise<RegisteredRuntimeAuthFailureSourceResolution> => {
+  }>): Promise<RegisteredRuntimeAuthFailureSourceResolution> {
     const parsedServiceId = ConnectedServiceIdSchema.safeParse(input.classification.serviceId);
     const serviceId = parsedServiceId.success ? parsedServiceId.data : null;
-    const registered = resolveRegistered(deps.getTargetBySessionId(input.sessionId), serviceId);
+    const target = deps.getTargetBySessionId(input.sessionId);
+    const registered = resolveRegistered(target, serviceId);
     if (registered.status === 'bound' || !serviceId) return registered;
 
     const tracked = input.tracked;
+    const originalOptions = tracked.spawnOptions;
     const spawnOptions: NonNullable<TrackedSession['spawnOptions']> | null = tracked.spawnOptions
       ?? (() => {
         const directory = readTrimmed(tracked.happySessionMetadataFromLocalWebhook?.path);
         return directory ? { directory } : null;
       })();
     if (!spawnOptions) return registered;
-    const environment = spawnOptions.environmentVariables ?? {};
-    const recordedBindings = parseBindings(resolveTrackedConnectedServiceBindingsRaw(tracked));
+    const environment = spawnOptions.environmentVariables ?? (!originalOptions && target ? target.connectedServiceSelectionsEnv : {});
+    const trackedBindings = parseBindings(resolveTrackedConnectedServiceBindingsRaw(tracked));
+    const recordedBindings = !originalOptions && target
+      ? { v: 1 as const, bindingsByServiceId: {
+        ...parseBindings(target.connectedServicesBindingsRaw)?.bindingsByServiceId,
+        ...trackedBindings?.bindingsByServiceId,
+      } }
+      : trackedBindings;
 
     const restore = (
       source: RuntimeAuthFailureSourceBindingRestorationSource,
       next: Readonly<{ environmentVariables: Record<string, string>; connectedServices: ConnectedServiceBindingsV1 }>,
     ): RegisteredRuntimeAuthFailureSourceResolution | null => {
-      const previous = tracked.spawnOptions;
-      tracked.spawnOptions = {
+      const candidate = {
         ...spawnOptions,
         connectedServices: next.connectedServices,
         environmentVariables: next.environmentVariables,
       };
-      const resolution = resolveRegistered(deps.registerTrackedSession(tracked), serviceId);
+      const resolution = resolveRegistered(deps.registerTrackedSession({ ...tracked, spawnOptions: candidate }), serviceId);
       if (resolution.status !== 'bound') {
         // Leave the session exactly as it was when the restored selection does not bind.
-        if (previous) tracked.spawnOptions = previous;
-        else delete tracked.spawnOptions;
-        deps.registerTrackedSession(tracked);
+        deps.registerTrackedSession(originalOptions || !target ? tracked : {
+          ...tracked,
+          spawnOptions: { ...spawnOptions, environmentVariables: environment, connectedServices: recordedBindings ?? undefined },
+        });
         return null;
       }
+      // A webhook directory alone cannot reconstruct a session marker.
+      if (originalOptions) tracked.spawnOptions = candidate;
       deps.onBindingRestored?.({ sessionId: input.sessionId, serviceId, source }, tracked);
       return resolution;
     };
@@ -201,23 +211,23 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
       const restored = restore('tracked_selections', { environmentVariables: environment, connectedServices: recordedBindings });
       if (restored) return restored;
     }
-    if (recordedPool && recordedBindings) {
-      const selection = readReportedSelectionInPool(serviceId, input.classification, recordedPool);
-      if (!selection) return registered;
-      return restore('session_pool_binding', {
-        environmentVariables: withSelection(environment, selection),
-        connectedServices: recordedBindings,
-      }) ?? registered;
+    const beforeLookup = deps.getTargetBySessionId(input.sessionId);
+    const pool = recordedPool ?? readConnectedBinding(await deps.resolveAccountDefaultBindings(tracked), serviceId);
+    const selection = pool && readReportedSelectionInPool(serviceId, input.classification, pool);
+    const memberVerified = selection && pool?.selection === 'group'
+      ? await deps.isGroupMember(serviceId, pool.groupId, selection.kind === 'group' ? selection.activeProfileId : selection.profileId)
+      : true;
+
+    // Another restoration or resume may have changed the authoritative inputs during either read.
+    if (tracked.spawnOptions !== originalOptions || deps.getTargetBySessionId(input.sessionId) !== beforeLookup) {
+      return resolve(input);
     }
-    const defaultPool = readConnectedBinding(await deps.resolveAccountDefaultBindings(tracked), serviceId);
-    if (!defaultPool) return registered;
-    const selection = readReportedSelectionInPool(serviceId, input.classification, defaultPool);
-    if (!selection) return registered;
-    return restore('account_default_pool', {
+    if (!pool || !selection || !memberVerified) return registered;
+    return restore(recordedPool ? 'session_pool_binding' : 'account_default_pool', {
       environmentVariables: withSelection(environment, selection),
       connectedServices: {
         v: 1,
-        bindingsByServiceId: { ...recordedBindings?.bindingsByServiceId, [serviceId]: defaultPool },
+        bindingsByServiceId: { ...recordedBindings?.bindingsByServiceId, [serviceId]: pool },
       },
     }) ?? registered;
   };

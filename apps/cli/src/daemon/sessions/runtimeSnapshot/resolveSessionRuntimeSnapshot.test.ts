@@ -102,6 +102,23 @@ describe('resolveSessionRuntimeSnapshot', () => {
     })]);
   });
 
+  it.each(['assigned', 'foreign'])('retains only the assigned profile on group resume (%s)', (profileId) => {
+    const key = 'HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON';
+    const selection = JSON.stringify([{ kind: 'profile', serviceId: 'claude-subscription', profileId,
+      credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }]);
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({
+      incomingOptions: baseIncomingOptions(),
+      trackedSpawnOptions: baseIncomingOptions({
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': {
+          source: 'connected', selection: 'group', groupId: 'team',
+          member: { assignment: 'per_session', profileId: 'assigned', decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
+        } } },
+        environmentVariables: { [key]: selection },
+      }),
+    });
+    expect(spawnOptions.environmentVariables?.[key]).toBe(profileId === 'assigned' ? selection : undefined);
+  });
+
   it('restores native account directories through the runtime snapshot while preserving explicit overrides', () => {
     const metadata = { nativeAgentEnvironmentV1: {
       CLAUDE_CONFIG_DIR: '/accounts/original', CODEX_HOME: '/accounts/codex',
