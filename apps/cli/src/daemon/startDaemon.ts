@@ -8697,6 +8697,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         },
       });
       const refreshStartup = startConnectedServiceRefreshStartup({
+        storedProfiles: () => latestConnectedServiceProjectionSnapshot?.credentials ?? [],
         env: process.env,
         api,
         credentials,

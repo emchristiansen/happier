@@ -3459,11 +3459,8 @@ export class ConnectedServiceQuotasCoordinator {
   }
 
   /**
-   * The quota poll is the only regular reader of an idle profile's credential: the refresh loop
-   * targets only bindings of running sessions, and the auth-failure probe needs consecutive 401s that
-   * provider 429s keep resetting. An OAuth access token that has already expired is renewed here through
-   * the refresh owner (`force: false`, so its own window decides). A token that is still valid is never
-   * rotated by polling.
+   * Recover a token already expired at quota fetch time through the refresh owner.
+   * Scheduled renewal of stored profiles runs independently of quota polling.
    */
   private async renewExpiredCredentialForQuota(
     input: Readonly<{ serviceId: ConnectedServiceId; profileId: string }>,

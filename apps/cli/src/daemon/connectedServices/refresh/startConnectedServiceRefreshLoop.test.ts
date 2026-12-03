@@ -19,7 +19,7 @@ describe('startConnectedServiceRefreshLoop', () => {
                 runtimeRegistry: registry, machineId: 'machine-test', runtimeId: 'runtime-test', activeServerDir: '/unused', baseDir: '/unused',
                 parseBooleanEnv: (_raw, fallback) => fallback, resolvePositiveIntEnv: (_raw, fallback) => fallback,
                 accountSettingsProvider: () => null, onCredentialHealthNotification: () => {}, onTickError: vi.fn(),
-                registerCurrentTargets: () => { throw originalError; },
+                storedProfiles: () => [], registerCurrentTargets: () => { throw originalError; },
             })).toThrow(originalError);
             file.mockClear();
             registry.registerTarget({ pid: 124, agentId: 'codex', materializationKey: 'registered-after-failure',
@@ -72,7 +72,7 @@ describe('startConnectedServiceRefreshLoop', () => {
             runtimeRegistry: registry, machineId: 'machine-test', runtimeId: 'runtime-test', activeServerDir: '/unused', baseDir: '/unused',
             parseBooleanEnv: (raw, fallback) => raw === undefined ? fallback : raw === 'true',
             resolvePositiveIntEnv: (raw, fallback) => raw === undefined ? fallback : Number(raw),
-            accountSettingsProvider: () => null, onCredentialHealthNotification: () => {}, registerCurrentTargets: () => {}, onTickError: vi.fn(),
+            accountSettingsProvider: () => null, onCredentialHealthNotification: () => {}, storedProfiles: () => [], registerCurrentTargets: () => {}, onTickError: vi.fn(),
         });
         try {
             await vi.advanceTimersByTimeAsync(0);
