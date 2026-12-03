@@ -23,7 +23,7 @@ import {
   type VoiceTextTurnPendingPort,
 } from '@/voice/sessionBinding/sendVoiceSessionComposerText';
 
-import { createLocalVoiceTurnStateWriter, resolveLocalVoiceError } from './localVoiceState';
+import { patchLocalVoiceState, resolveLocalVoiceError, setIdleStateUnlessRecording } from './localVoiceState';
 import { resolveLocalVoiceAdapterSettings } from './localVoiceSettings';
 import { runVoiceAgentTurnWithTools, type LocalVoiceAgentToolResultEntry } from './runVoiceAgentTurnWithTools';
 
@@ -62,19 +62,29 @@ export async function sendVoiceTextTurn(params: {
     handoffMode: 'interrupt_and_send';
   }>;
 }): Promise<void> {
+  const { sessionId, playbackController, voiceAgentSessions, ...input } = params;
+  return prepareVoiceTextTurn({ sessionId, playbackController, voiceAgentSessions })(input);
+}
+
+type VoiceTextTurnContext = Pick<Parameters<typeof sendVoiceTextTurn>[0], 'sessionId' | 'playbackController' | 'voiceAgentSessions'>;
+
+/** Capture output ownership before recognition or durable admission, then dispatch the accepted input. */
+export function prepareVoiceTextTurn(
+  params: VoiceTextTurnContext,
+): (input: Omit<Parameters<typeof sendVoiceTextTurn>[0], keyof VoiceTextTurnContext>) => Promise<void> {
+  const playbackEpoch = params.playbackController.captureEpoch();
+  return (input) => dispatchVoiceTextTurn({ ...params, ...input }, playbackEpoch);
+}
+
+async function dispatchVoiceTextTurn(
+  params: Parameters<typeof sendVoiceTextTurn>[0],
+  playbackEpoch: number,
+): Promise<void> {
   const { sessionId, settings, userText } = params;
   const { adapterId, config } = resolveLocalVoiceAdapterSettings(settings);
   const networkTimeoutMs = resolveVoiceNetworkTimeoutMs(config?.networkTimeoutMs, 15_000);
   const conversationMode =
     adapterId === 'local_conversation' ? ((config?.conversationMode ?? 'direct_session') as 'direct_session' | 'agent') : 'direct_session';
-  // An ended call never submits a direct-session turn. Agent turns still enter durable custody so the
-  // aborted dispatch is reported as ambiguous rather than settled as a successful handoff.
-  if (conversationMode !== 'agent' && params.signal?.aborted) return;
-  // Every state write of this turn, including TTS failures, goes through its owned writer: once cancel,
-  // hang-up or a successor turn aborts it, or its engine run completes, the newer interaction owns the
-  // voice state and this turn's continuation stays silent. A caller without a signal (the composer's
-  // detached text turn) keeps its durable custody but never publishes call state.
-  const turnState = createLocalVoiceTurnStateWriter(params.signal);
   const sessionBinding =
     resolveVoiceSessionBindingByControlSessionId({ controlSessionId: sessionId })
     ?? resolveVoiceSessionBindingByConversationSessionId({ conversationSessionId: sessionId })
@@ -96,7 +106,7 @@ export async function sendVoiceTextTurn(params: {
       text: userText,
       pendingPort: params.pendingPort,
       dispatch: async (durableDispatch) => {
-        await sendVoiceTextTurn({ ...params, durableDispatch });
+        await dispatchVoiceTextTurn({ ...params, durableDispatch }, playbackEpoch);
       },
     });
     if (!result.ok) throw new Error(result.message ?? result.reason);
@@ -163,12 +173,11 @@ export async function sendVoiceTextTurn(params: {
       autoSpeak && config?.streaming?.enabled === true && config?.streaming?.ttsEnabled === true;
     const streamingChunkChars = resolveStreamingTtsChunkChars(config?.streaming?.ttsChunkChars);
 
-    turnState.patch({ status: 'sending' });
+    patchLocalVoiceState({ status: 'sending' });
     try {
       throwIfAborted();
       const chunker = streamingSpeechEnabled ? createTtsChunker(streamingChunkChars) : null;
       const streamingSpeechTextContext = chunker ? createSpeechTextContext() : undefined;
-      const playbackEpoch = params.playbackController.captureEpoch();
       let queuedChunkCount = 0;
       let chunkPlaybackQueue: Promise<void> = Promise.resolve();
       // One failure is reported once per turn; the rest of that turn's speech is skipped.
@@ -185,8 +194,7 @@ export async function sendVoiceTextTurn(params: {
           settings,
           networkTimeoutMs,
           registerPlaybackStopper: params.playbackController.registerStopper,
-          onSpeaking: () => turnState.patch({ status: 'speaking' }),
-          onFailed: (failure) => turnState.patch(failure),
+          onSpeaking: () => patchLocalVoiceState({ status: 'speaking' }),
         });
         if (!spoken) speechFailed = true;
       };
@@ -261,35 +269,33 @@ export async function sendVoiceTextTurn(params: {
       // An aborted turn hands state back to whoever aborted it (cancel or hang-up).
       if (isTurnAbortedError(error) || params.signal?.aborted) throw error;
       voiceActivityController.appendError(sessionId, adapterId, 'voice_agent_send_failed', error instanceof Error ? error.message : 'send_failed');
-      turnState.patch({ status: 'idle', sessionId, ...resolveLocalVoiceError(error, 'send_failed') });
+      patchLocalVoiceState({ status: 'idle', sessionId, ...resolveLocalVoiceError(error, 'send_failed') });
       throw error instanceof Error ? error : new Error('send_failed');
     } finally {
-      turnState.setIdleUnlessRecording(sessionId);
+      if (!params.signal?.aborted) setIdleStateUnlessRecording(sessionId);
     }
   }
 
   const baseline = captureSessionTurnBaseline(sessionId);
   let submittedUserLocalId: string | undefined;
 
-  turnState.patch({ status: 'sending' });
+  patchLocalVoiceState({ status: 'sending' });
   try {
     const submission = await sync.submitMessage(sessionId, userText, undefined, undefined, {
       callerSurface: 'voice_turn',
       forceImmediate: true,
     });
-    if (params.signal?.aborted) return;
     submittedUserLocalId = submission?.localId;
     voiceActivityController.appendActionExecuted(sessionId, adapterId, 'unknown', `Sent to session: ${userText.slice(0, 200)}`);
   } catch (error) {
-    if (params.signal?.aborted) return;
     voiceActivityController.appendError(sessionId, adapterId, 'send_failed', error instanceof Error ? error.message : 'send_failed');
-    turnState.patch({ status: 'idle', sessionId, ...resolveLocalVoiceError(error, 'send_failed') });
+    patchLocalVoiceState({ status: 'idle', sessionId, ...resolveLocalVoiceError(error, 'send_failed') });
     throw error;
   }
 
   const autoSpeak = config?.tts?.autoSpeakReplies !== false;
   if (!autoSpeak) {
-    turnState.patch({ status: 'idle', sessionId, error: null });
+    patchLocalVoiceState({ status: 'idle', sessionId, error: null });
     return;
   }
 
@@ -298,18 +304,21 @@ export async function sendVoiceTextTurn(params: {
   const assistantText = await waitForTurnFinalAssistantText({ sessionId, baseline, signal: params.signal, submittedUserLocalId });
   if (params.signal?.aborted) return;
   if (!assistantText) {
-    turnState.patch({ status: 'idle', sessionId, error: null });
+    patchLocalVoiceState({ status: 'idle', sessionId, error: null });
     return;
   }
 
+  if (!params.playbackController.isEpochCurrent(playbackEpoch)) {
+    setIdleStateUnlessRecording(sessionId);
+    return;
+  }
   await speakAssistantText({
     text: assistantText,
     settings,
     networkTimeoutMs,
     registerPlaybackStopper: params.playbackController.registerStopper,
-    onSpeaking: () => turnState.patch({ status: 'speaking' }),
-    onFailed: (failure) => turnState.patch(failure),
+    onSpeaking: () => patchLocalVoiceState({ status: 'speaking' }),
   });
   if (params.signal?.aborted) return;
-  turnState.setIdleUnlessRecording(sessionId);
+  setIdleStateUnlessRecording(sessionId);
 }

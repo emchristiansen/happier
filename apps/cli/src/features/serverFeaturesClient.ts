@@ -147,6 +147,17 @@ export async function observeServerFeaturesSnapshot(
   return await requestServerFeaturesSnapshot(params);
 }
 
+/**
+ * Forgets a cached failure (network, timeout or error status) for this server, so the next read
+ * asks the server again. The daemon calls it when its machine connection reaches the server: the
+ * connection supersedes a failure observed before the server answered. A cached `ready` or
+ * `unsupported` answer is kept.
+ */
+export function forgetServerFeaturesErrorSnapshot(serverUrl: string): void {
+  const key = normalizeBaseUrl(serverUrl);
+  if (cache.get(key)?.snapshot.status === 'error') cache.delete(key);
+}
+
 export function resetServerFeaturesClientForTests(): void {
   cache.clear();
   inFlight.clear();

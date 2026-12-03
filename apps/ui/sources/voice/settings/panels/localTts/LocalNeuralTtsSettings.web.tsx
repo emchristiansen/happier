@@ -114,23 +114,20 @@ export function LocalNeuralTtsSettings(props: {
   const prepareModel = React.useCallback(async () => {
     if (modelStatus === 'downloading') return;
 
-    const abortController = new AbortController();
-    prepareAbortRef.current = abortController;
-    const isCurrentPreparation = () => prepareAbortRef.current === abortController && !abortController.signal.aborted;
     try {
       setModelStatus('downloading');
       setDownloadProgress(null);
+      const abortController = new AbortController();
+      prepareAbortRef.current = abortController;
 
       await prepareKokoroTts({
         assetSetId: effectiveAssetSetId,
         timeoutMs: resolveKokoroOperationTimeoutMs(props.networkTimeoutMs),
         signal: abortController.signal,
         onProgress: (progress) => {
-          if (isCurrentPreparation()) setDownloadProgress(progress);
+          setDownloadProgress(progress);
         },
       });
-
-      if (!isCurrentPreparation()) return;
 
       // Warm up the runtime so "Ready" means "inference works", not just "runtime import succeeded".
       // This also ensures the first user-visible preview isn't the first time we compile WASM and load model assets.
@@ -144,18 +141,10 @@ export function LocalNeuralTtsSettings(props: {
         signal: abortController.signal,
       });
 
-      if (!isCurrentPreparation()) return;
-      const summary = await getKokoroBrowserCacheSummary();
-      if (!isCurrentPreparation()) return;
       setModelStatus('ready');
-      setCacheSummary(summary);
+      setCacheSummary(await getKokoroBrowserCacheSummary());
     } catch (error) {
-      if (prepareAbortRef.current !== abortController) return;
-      if (abortController.signal.aborted) {
-        setModelStatus('idle');
-        setDownloadProgress(null);
-        return;
-      }
+      if (prepareAbortRef.current?.signal?.aborted) return;
       setModelStatus('error');
       fireAndForget((async () => {
         await Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
@@ -163,17 +152,13 @@ export function LocalNeuralTtsSettings(props: {
         tag: 'LocalNeuralTtsSettings.alert.prepareModelFailed',
       });
     } finally {
-      if (prepareAbortRef.current === abortController) prepareAbortRef.current = null;
+      prepareAbortRef.current = null;
     }
-  }, [effectiveAssetSetId, effectiveSpeed, effectiveVoiceId, modelStatus, props.networkTimeoutMs]);
+  }, [effectiveAssetSetId, modelStatus, props.networkTimeoutMs]);
 
   const cancelPrepare = React.useCallback(() => {
     const controller = prepareAbortRef.current;
     if (!controller) return;
-    // The cache-summary read is not abortable; cancellation releases the panel immediately.
-    prepareAbortRef.current = null;
-    setModelStatus('idle');
-    setDownloadProgress(null);
     try {
       controller.abort();
     } catch {

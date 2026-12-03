@@ -71,6 +71,9 @@ function isRenderableInsideRemovalWindow(
     renderable: SessionListRenderableSession,
     window: SessionListRenderableRemovalWindow,
 ): boolean {
+    // An archived row the response omits is never spared as "paged in below the range":
+    // it left the list, so keeping it would show it forever.
+    if (renderable.archivedAt != null) return true;
     return resolveRenderableOrderingActivityAt(renderable) >= window.meaningfulActivityAt;
 }
 

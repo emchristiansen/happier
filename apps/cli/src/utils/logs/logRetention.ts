@@ -27,6 +27,8 @@
  * negative value falls back to the default.
  */
 
+import { DEFAULT_BUG_REPORTS_CAPABILITIES } from '@happier-dev/protocol';
+
 export const DAEMON_LOG_SUFFIX = '-daemon.log';
 export const LOG_FILE_SUFFIX = '.log';
 
@@ -46,6 +48,24 @@ function resolveNonNegativeNumber(rawValue: string | undefined, fallback: number
   const value = Number(rawValue);
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
+
+/** Recent log files the diagnostic surfaces name (doctor listing, bug-report machine diagnostics). */
+export const DIAGNOSTIC_RECENT_DAEMON_LOG_COUNT = 5;
+export const DIAGNOSTIC_RECENT_SESSION_LOG_COUNT = 10;
+
+/**
+ * Newest bytes one log file keeps readable. A bug report reads at most this tail of the
+ * daemon and session logs: it is the default per-artifact upload limit, the most a user can share.
+ */
+export const LOG_FILE_TAIL_WINDOW_BYTES = DEFAULT_BUG_REPORTS_CAPABILITIES.maxArtifactBytes;
+
+/**
+ * Upstream's install-wide log byte budget (upstream owner ruling 2026-11-15). Upstream enforces it
+ * from every logger at load; this fork keeps pruning in the daemon only (see above), and the
+ * daemon pass does not enforce this budget yet. Each file is still bounded by
+ * {@link LOG_FILE_TAIL_WINDOW_BYTES}.
+ */
+export const LOG_TOTAL_BUDGET_BYTES = 1024 * 1024 * 1024;
 
 function resolveKeepCount(rawValue: string | undefined, fallback: number): number {
   return Math.floor(resolveNonNegativeNumber(rawValue, fallback));

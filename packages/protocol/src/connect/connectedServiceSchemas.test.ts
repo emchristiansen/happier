@@ -38,6 +38,13 @@ describe('connectedServiceSchemas', () => {
         expect(schema.safeParse({ ...request, accountSettingsVersionHint: 1 }).success).toBe(false);
     });
 
+    it('keeps the Claude pool continuation opt-out optional and accepts it in policy patches', () => {
+        expect(schemas.ConnectedServiceAuthGroupPolicyV1Schema.parse({})).not.toHaveProperty('claudeCodeAutoContinueAtUsageLimit');
+        expect(schemas.ConnectedServiceAuthGroupPolicyV1Schema.parse({ claudeCodeAutoContinueAtUsageLimit: true }))
+            .toMatchObject({ claudeCodeAutoContinueAtUsageLimit: true });
+        expect(schemas.ConnectedServiceAuthGroupPolicyPatchV1Schema.parse({ claudeCodeAutoContinueAtUsageLimit: false }))
+            .toEqual({ claudeCodeAutoContinueAtUsageLimit: false });
+    });
     it('exports the canonical credential mutation contract from the package barrel', () => {
         for (const name of [
             'ConnectedServiceCredentialRevisionV1Schema',
@@ -673,12 +680,12 @@ describe('connectedServiceSchemas', () => {
             .appendConnectedServiceAuthGroupReaderCapabilities;
         expect(typeof appendReaderCapabilities).toBe('function');
         expect((appendReaderCapabilities as (path: string) => string)('/v3/connect/openai-codex/groups')).toBe(
-            '/v3/connect/openai-codex/groups?happierAutoDisablePlanInvalidAccounts=1&happierPoolQuotaLimitSelection=1&happierPoolExpiryFirst=1&happierPoolPerSessionSoftmax=1',
+            '/v3/connect/openai-codex/groups?happierAutoDisablePlanInvalidAccounts=1&happierPoolQuotaLimitSelection=1&happierPoolExpiryFirst=1&happierPoolPerSessionSoftmax=1&happierClaudeCodeAutoContinueAtUsageLimit=1',
         );
         expect((appendReaderCapabilities as (path: string) => string)(
             '/v3/connect/openai-codex/groups/main/members/work?expectedGeneration=4',
         )).toBe(
-            '/v3/connect/openai-codex/groups/main/members/work?expectedGeneration=4&happierAutoDisablePlanInvalidAccounts=1&happierPoolQuotaLimitSelection=1&happierPoolExpiryFirst=1&happierPoolPerSessionSoftmax=1',
+            '/v3/connect/openai-codex/groups/main/members/work?expectedGeneration=4&happierAutoDisablePlanInvalidAccounts=1&happierPoolQuotaLimitSelection=1&happierPoolExpiryFirst=1&happierPoolPerSessionSoftmax=1&happierClaudeCodeAutoContinueAtUsageLimit=1',
         );
     });
 
@@ -1141,4 +1148,26 @@ describe('connectedServiceSchemas', () => {
             ],
         });
     });
+});
+
+describe('per_session_softmax service ids', () => {
+  it('allows claude-subscription and openai-codex only', async () => {
+    const { CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS } = await import('./connectedServiceSchemas.js');
+    expect([...CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS]).toEqual(['claude-subscription', 'openai-codex']);
+  });
+});
+
+describe('per_session_uniform strategy', () => {
+  it('is a valid strategy for claude-subscription and openai-codex pools and counts as per-session', async () => {
+    const schemas = await import('./connectedServiceSchemas.js');
+    expect(schemas.ConnectedServiceAuthGroupStrategyV1Schema.parse('per_session_uniform')).toBe('per_session_uniform');
+    expect(schemas.ConnectedServiceAuthGroupPolicyPatchV1Schema.safeParse({ strategy: 'per_session_uniform' }).success).toBe(true);
+    expect(schemas.ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' }).strategy).toBe('per_session_uniform');
+    for (const serviceId of ['claude-subscription', 'openai-codex']) {
+      expect(schemas.CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).toContain(serviceId);
+    }
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('per_session_uniform')).toBe(true);
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('per_session_softmax')).toBe(true);
+    expect(schemas.isPerSessionConnectedServiceAuthGroupStrategy('manual')).toBe(false);
+  });
 });

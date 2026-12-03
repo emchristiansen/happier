@@ -166,6 +166,7 @@ function classifyNamedMember(
     members: [member],
     memberStatesByProfileId: input.memberStatesByProfileId,
     memberHolds: input.memberHolds,
+    ...(input.policy.strategy === 'per_session_uniform' ? { creditsDoNotCountAsQuota: true } : {}),
     ...(input.requiredModelIds ? { requiredModelIds: input.requiredModelIds } : {}),
   });
   if (selection.selected?.profileId === profileId) return { kind: 'eligible' };

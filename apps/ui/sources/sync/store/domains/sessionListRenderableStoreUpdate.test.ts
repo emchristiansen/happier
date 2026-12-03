@@ -517,6 +517,19 @@ describe('sessionListRenderableStoreUpdate', () => {
             expect(plan.removedSessionIds).toEqual([]);
         });
 
+        it('evicts an archived retained row below the covered range instead of sparing it', () => {
+            const archivedBelow = makeRenderable('s_archived_below', { meaningfulActivityAt: 50, createdAt: 50, archivedAt: 60 });
+            const plan = planSessionListRenderableReplacement({
+                previousRenderables: { s_head: head, s_paged_in: pagedIn, s_archived_below: archivedBelow },
+                incomingRenderables: [head, archivedInWindow],
+                removalWindow: resolveSessionListRenderableRemovalWindow([head, archivedInWindow]),
+                isSessionListViewDataUninitialized: false,
+            });
+
+            expect(plan.removedSessionIds).toEqual(['s_archived_below']);
+            expect(plan.nextRenderables.s_paged_in).toBe(pagedIn);
+        });
+
         it('still evicts a row the response omits from inside the range it covers', () => {
             const plan = planSessionListRenderableReplacement({
                 previousRenderables: {

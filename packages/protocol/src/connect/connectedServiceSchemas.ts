@@ -557,9 +557,13 @@ export const CONNECTED_SERVICE_POOL_QUOTA_LIMIT_SELECTION_QUERY_KEY = 'happierPo
 export const CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY = 'happierPoolExpiryFirst';
 // Readers that understand the per-session weighted strategy and its softmax fields.
 export const CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY = 'happierPoolPerSessionSoftmax';
+export const CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY = 'happierClaudeCodeAutoContinueAtUsageLimit';
 export const CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE = '1';
 
 export const ConnectedServiceAuthGroupReaderCapabilitiesQueryV1Schema = lazySchema(() => z.object({
+    [CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY]: z
+        .literal(CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE)
+        .optional(),
     [CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY]: z
         .literal(CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE)
         .optional(),
@@ -580,7 +584,7 @@ export type ConnectedServiceAuthGroupReaderCapabilitiesQueryV1 = z.infer<
 
 export function appendConnectedServiceAuthGroupReaderCapabilities(path: string): string {
     const separator = path.includes('?') ? '&' : '?';
-    return `${path}${separator}${CONNECTED_SERVICE_AUTO_DISABLE_PLAN_INVALID_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_QUOTA_LIMIT_SELECTION_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}`;
+    return `${path}${separator}${CONNECTED_SERVICE_AUTO_DISABLE_PLAN_INVALID_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_QUOTA_LIMIT_SELECTION_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}&${CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY}=${CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE}`;
 }
 
 const ConnectedServiceSelectedProviderLimitIdsSchema = lazySchema(() => z
@@ -595,7 +599,12 @@ export const ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema = lazySchema((
 
 export type ConnectedServiceAuthGroupQuotaLimitSelectionV1 = z.infer<typeof ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema>;
 
-export const ConnectedServiceAuthGroupStrategyV1Schema = lazySchema(() => z.enum(['expiry_first', 'priority', 'least_limited', 'manual', 'per_session_softmax']));
+export const ConnectedServiceAuthGroupStrategyV1Schema = lazySchema(() => z.enum(['expiry_first', 'priority', 'least_limited', 'manual', 'per_session_softmax', 'per_session_uniform']));
+
+/** Strategies under which every session draws its own member (shared per-session machinery). */
+export function isPerSessionConnectedServiceAuthGroupStrategy(strategy: string | undefined): strategy is 'per_session_softmax' | 'per_session_uniform' {
+    return strategy === 'per_session_softmax' || strategy === 'per_session_uniform';
+}
 
 /** τ for the per_session_softmax strategy: dimensionless, finite, 0.25..10. */
 export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() => z.number().finite().min(0.25).max(10));
@@ -603,14 +612,16 @@ export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() =
 export const ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema = lazySchema(() => z.number().finite().min(0.1).max(100));
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE = 1.5;
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
-/** Services that may use per_session_softmax in version 1. */
-export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription'] as const);
+/** Services that may use a per-session strategy (per_session_softmax, per_session_uniform) in version 1. */
+export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription', 'openai-codex'] as const);
 
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
     .object({
         v: z.literal(1).default(1),
         strategy: ConnectedServiceAuthGroupStrategyV1Schema.default('expiry_first'),
         autoSwitch: z.boolean().default(false),
+        // Absent means Happier manages Claude pool recovery. Negotiate for older strict readers.
+        claudeCodeAutoContinueAtUsageLimit: z.boolean().optional(),
         // Absence means false. Do not materialize a default in older-reader responses.
         autoUseQuotaResetsWhenExhausted: z.boolean().optional(),
         // Absence means false. Reader negotiation keeps this out of older strict V1 responses.
@@ -660,6 +671,7 @@ export const ConnectedServiceAuthGroupPolicyPatchV1Schema = lazySchema(() => z
         v: z.literal(1).optional(),
         strategy: ConnectedServiceAuthGroupStrategyV1Schema.optional(),
         autoSwitch: z.boolean().optional(),
+        claudeCodeAutoContinueAtUsageLimit: z.boolean().optional(),
         autoUseQuotaResetsWhenExhausted: z.boolean().optional(),
         autoDisablePlanInvalidAccounts: z.boolean().optional(),
         quotaLimitSelection: ConnectedServiceAuthGroupQuotaLimitSelectionV1Schema.optional(),

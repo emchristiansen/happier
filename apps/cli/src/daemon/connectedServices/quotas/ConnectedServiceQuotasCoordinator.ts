@@ -61,7 +61,6 @@ import {
 } from '@/daemon/serverWork';
 
 import {
-  readConnectedServiceChildSelectionsFromEnv,
   type ConnectedServiceChildSelection,
 } from '../connectedServiceChildEnvironment';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
@@ -595,7 +594,7 @@ export class ConnectedServiceQuotasCoordinator {
     if (sessionId && params.runtimeAccountIdentitySelections) {
       this.recordRuntimeAccountIdentitySelections({
         sessionId,
-        bindings: extractActiveBindings(target.connectedServicesBindingsRaw, target.connectedServiceSelectionsEnv),
+        bindings: extractActiveBindings(target),
         selections: params.runtimeAccountIdentitySelections,
       });
     }
@@ -621,7 +620,7 @@ export class ConnectedServiceQuotasCoordinator {
     if (target.runtimeAccountIdentitySelections) {
       this.recordRuntimeAccountIdentitySelections({
         sessionId,
-        bindings: extractActiveBindings(nextTarget.connectedServicesBindingsRaw, nextTarget.connectedServiceSelectionsEnv),
+        bindings: extractActiveBindings(nextTarget),
         selections: target.runtimeAccountIdentitySelections,
       });
     }
@@ -1027,8 +1026,7 @@ export class ConnectedServiceQuotasCoordinator {
       if (!sessionId) continue;
       const binding = target.activeBindings.find((candidate) => (
         candidate.serviceId === input.serviceId && candidate.groupId === input.groupId
-      )) ?? extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv)
-        .find((candidate) => candidate.serviceId === input.serviceId && candidate.groupId === input.groupId);
+      ));
       if (!binding) continue;
       targetsBySessionId.set(sessionId, {
         sessionId,
@@ -1598,6 +1596,7 @@ export class ConnectedServiceQuotasCoordinator {
         groupGeneration: group.generation,
         nowMs: now,
         maxAgeMs: burnHorizonMs,
+        minObservationDurationMs: burnHorizonMs,
         currentQuotaSnapshot: activeQuotaSnapshot,
       }) ?? null
       : null;
@@ -1688,13 +1687,10 @@ export class ConnectedServiceQuotasCoordinator {
     const generations = new Map<string, number | null>();
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
       if (!target.sessionId) continue;
-      const selection = readConnectedServiceChildSelectionsFromEnv(target.connectedServiceSelectionsEnv ?? {})
-        .find((candidate) => (
-          candidate.kind === 'group'
-          && candidate.serviceId === input.serviceId
-          && candidate.groupId === input.groupId
-        )) ?? null;
-      generations.set(target.sessionId, selection?.kind === 'group' ? selection.generation : null);
+      const binding = target.activeBindings.find((candidate) => (
+        candidate.serviceId === input.serviceId && candidate.groupId === input.groupId
+      ));
+      generations.set(target.sessionId, binding?.generation ?? null);
     }
     return generations;
   }
@@ -1702,7 +1698,7 @@ export class ConnectedServiceQuotasCoordinator {
   private hasActiveSpawnTargetForIdentity(entry: RuntimeAccountIdentityEntry): boolean {
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
       if (target.sessionId !== entry.sessionId) continue;
-      const bindings = extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv);
+      const bindings = extractActiveBindings(target);
       return bindings.some((binding) => activeBindingMatchesRuntimeIdentity(binding, entry));
     }
     return false;
@@ -1729,7 +1725,7 @@ export class ConnectedServiceQuotasCoordinator {
       if (!sessionId || !target.runtimeAccountIdentitySelections?.length) continue;
       this.recordRuntimeAccountIdentitySelections({
         sessionId,
-        bindings: extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv),
+        bindings: extractActiveBindings(target),
         selections: target.runtimeAccountIdentitySelections,
       });
     }
@@ -1902,7 +1898,7 @@ export class ConnectedServiceQuotasCoordinator {
       if (!sessionId || sessionId === input.sourceSessionId || input.excludeSessionIds.has(sessionId) || seen.has(sessionId)) {
         continue;
       }
-      const binding = extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv)
+      const binding = extractActiveBindings(target)
         .find((candidate) => (
           candidate.serviceId === input.serviceId
           && candidate.groupId === input.groupId
@@ -2444,6 +2440,7 @@ export class ConnectedServiceQuotasCoordinator {
     persistDurably?: boolean;
     refreshError?: ProviderAccountUsageDiagnosticV1;
     onPersistenceAccepted?: () => void;
+    forceFreshness?: boolean;
   }>): Promise<ProviderAccountUsageSnapshotV1 | null> {
     return await recordFetchedQuotaSnapshotAsAccountUsage({
       accountUsageStore: this.accountUsageStore,
@@ -2621,7 +2618,7 @@ export class ConnectedServiceQuotasCoordinator {
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
       const sessionId = typeof target.sessionId === 'string' ? target.sessionId.trim() : '';
       if (!sessionId || sessionIds.includes(sessionId)) continue;
-      for (const entry of extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv)) {
+      for (const entry of extractActiveBindings(target)) {
         if (entry.serviceId !== serviceId) continue;
         if ((entry.groupId ?? '') !== groupId) continue;
         sessionIds.push(sessionId);
@@ -2671,14 +2668,7 @@ export class ConnectedServiceQuotasCoordinator {
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
       const sessionId = typeof target.sessionId === 'string' ? target.sessionId.trim() : '';
       if (!sessionId) continue;
-      const bindings: ReadonlyArray<ActiveConnectedServiceBinding> = target.activeBindings.length > 0
-        ? target.activeBindings.map((binding) => ({
-          serviceId: binding.serviceId,
-          profileId: binding.profileId,
-          ...(binding.groupId ? { groupId: binding.groupId } : {}),
-          groupGeneration: binding.generation,
-        }))
-        : extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv);
+      const bindings = extractActiveBindings(target);
       for (const entry of bindings) {
         const groupId = typeof entry.groupId === 'string' ? entry.groupId.trim() : '';
         if (
@@ -3048,6 +3038,7 @@ export class ConnectedServiceQuotasCoordinator {
       .map((profileId) => String(profileId ?? '').trim())
       .filter((profileId) => profileId.length > 0)));
     const completedProfileIdSet = new Set<string>();
+    let successfulTargetCount = 0;
     const deferredProfiles = new Map<string, number>();
     let retryAtMs: number | undefined;
     const deadlineAtMs = typeof input.deadlineAtMs === 'number' && Number.isFinite(input.deadlineAtMs)
@@ -3164,6 +3155,7 @@ export class ConnectedServiceQuotasCoordinator {
             });
             if (deadlineExceeded()) return;
             if (observedSnapshot) {
+              successfulTargetCount += 1;
               runtimeQuotaSnapshots.recordSnapshot({
                 serviceId,
                 groupId,
@@ -3196,12 +3188,12 @@ export class ConnectedServiceQuotasCoordinator {
             return;
           }
 
-          const credential = await this.readCredentialForQuota({
+          const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId }, await this.readCredentialForQuota({
             accountMode,
             serviceId,
             profileId,
             signal: deadlineAtMs === null ? undefined : deadlineController.signal,
-          });
+          }));
           expectedCredentialRevision = credential.credentialRevision;
           if (deadlineExceeded()) return;
           if (!credential.record) {
@@ -3222,6 +3214,7 @@ export class ConnectedServiceQuotasCoordinator {
             return;
           }
           const snapshot = raced.snapshot;
+          successfulTargetCount += 1;
           this.failureStateByBindingKey.delete(bindingKey);
           runtimeQuotaSnapshots.recordSnapshot({
             serviceId,
@@ -3315,6 +3308,7 @@ export class ConnectedServiceQuotasCoordinator {
           : {}),
         targetCount: profileIds.length,
         completedTargetCount: outcome.completedProfileCount,
+        successfulTargetCount,
         ...(outcome.status === 'incomplete'
           ? { incompleteProfileIds: profileIds.filter((profileId) => !completedProfileIdSet.has(profileId)) }
           : {}),
@@ -3396,6 +3390,18 @@ export class ConnectedServiceQuotasCoordinator {
       const snapshot = this.openExistingQuotaSnapshot({ ...resolved, serviceId: input.serviceId, profileId: input.profileId });
       const identity = credential.record ? readCredentialAccountIdentity(credential.record) : null;
       const contextMatches = snapshot && isProviderAccountUsageOrganizationContextMatch(snapshot, identity);
+      // Hydrate the selector's canonical runtime projection only after the same credential/org
+      // authority proves the persisted observation belongs to this profile.
+      if (snapshot && contextMatches) {
+        this.runtimeQuotaSnapshots?.recordProfileSnapshot({
+          serviceId: input.serviceId,
+          profileId: input.profileId,
+          snapshot,
+          ...(credential.record?.kind === 'oauth'
+            ? { verifiedCredentialFingerprint: computeConnectedServiceAccessTokenFingerprint(credential.record.oauth.accessToken) }
+            : {}),
+        });
+      }
       // Released plaintext relays omit organization scope. Reuse qualified local
       // observations through the same freshness budget without altering cloud metadata.
       const local = this.accountUsageStore?.resolveBySource({
@@ -3450,6 +3456,38 @@ export class ConnectedServiceQuotasCoordinator {
         signal: input.signal,
       }),
     });
+  }
+
+  /**
+   * Recover a token already expired at quota fetch time through the refresh owner.
+   * Scheduled renewal of stored profiles runs independently of quota polling.
+   */
+  private async renewExpiredCredentialForQuota(
+    input: Readonly<{ serviceId: ConnectedServiceId; profileId: string }>,
+    credential: ResolvedQuotaCredential,
+  ): Promise<ResolvedQuotaCredential> {
+    const record = credential.record;
+    if (!record || record.kind !== 'oauth' || !this.refreshConnectedServiceCredentialForQuota) return credential;
+    const expiresAt = record.expiresAt;
+    if (typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+      && expiresAt > this.now()) {
+      return credential;
+    }
+    try {
+      const refreshed = await this.refreshConnectedServiceCredentialForQuota({
+        serviceId: input.serviceId, profileId: input.profileId, force: false, reason: 'near_expiry',
+      });
+      if (refreshed?.record || refreshed?.reauthRequired) {
+        return { ...credential, record: refreshed.reauthRequired ? null : refreshed.record,
+          credentialRevision: refreshed.credentialRevision ?? null };
+      }
+    } catch (error) {
+      logger.infoFile('[ConnectedServices] Credential renewal before quota fetch unavailable', {
+        serviceId: input.serviceId, profileId: input.profileId,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+    return credential;
   }
 
   private async readCredentialForQuota(input: Readonly<{
@@ -4388,14 +4426,7 @@ export class ConnectedServiceQuotasCoordinator {
     }
 
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
-      const activeBindings: ReadonlyArray<ActiveConnectedServiceBinding> = target.activeBindings.length > 0
-        ? target.activeBindings.map((binding) => ({
-          serviceId: binding.serviceId,
-          profileId: binding.profileId,
-          ...(binding.groupId ? { groupId: binding.groupId } : {}),
-          groupGeneration: binding.generation,
-        }))
-        : extractActiveBindings(target.bindings, target.connectedServiceSelectionsEnv);
+      const activeBindings = extractActiveBindings(target);
       for (const entry of activeBindings) {
         const profileId = String(entry.profileId ?? '').trim();
         if (!profileId) continue;
@@ -4573,11 +4604,12 @@ export class ConnectedServiceQuotasCoordinator {
             continue;
           }
 
-          const credential = existing.credential ?? await this.readCredentialForQuota({
-            accountMode,
-            serviceId,
-            profileId,
-          });
+          const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId },
+            existing.credential ?? await this.readCredentialForQuota({
+              accountMode,
+              serviceId,
+              profileId,
+            }));
           expectedCredentialRevision = credential.credentialRevision;
           const record = credential.record;
           if (!record) continue;
@@ -4635,6 +4667,7 @@ export class ConnectedServiceQuotasCoordinator {
             sourceProviderAccountId: readCredentialAccountIdentity(record)?.providerAccountId ?? null,
             groupContexts,
             groupTargets: directGroupTargets,
+            forceFreshness: forcedRefresh,
             onPersistenceAccepted: completeScheduledRefresh,
           });
           pendingSoftSwitchTargets.push(...directGroupTargets);

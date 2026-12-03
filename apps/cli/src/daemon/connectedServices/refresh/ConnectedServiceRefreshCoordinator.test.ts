@@ -454,7 +454,7 @@ afterEach(() => {
     });
   });
 
-  it('refreshes plaintext credentials through the plaintext credential endpoint', async () => {
+  it.each(['active', 'idle'] as const)('refreshes an %s stored plaintext profile before expiry', async (usage) => {
     const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-plain-'));
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-plain-'));
 
@@ -507,7 +507,9 @@ afterEach(() => {
     }));
     vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 
+    const logRefreshDiagnostic = vi.fn();
     const coordinator = new ConnectedServiceRefreshCoordinator({
+      logRefreshDiagnostic,
       api,
       credentials,
       machineIdProvider: () => 'machine-plain',
@@ -518,18 +520,28 @@ afterEach(() => {
       now: () => now,
     });
 
-    coordinator.registerSpawnTarget({
-      pid: 456,
-      agentId: 'codex',
-      connectedServicesBindingsRaw: {
-        v: 1,
-        bindingsByServiceId: { 'openai-codex': { source: 'connected', profileId: 'work' } },
-      },
-      materializationKey: 'session-plain',
-    });
-    await seedAdmittedCodexHomeSource(activeServerDir);
+    if (usage === 'active') {
+      coordinator.registerSpawnTarget({
+        pid: 456,
+        agentId: 'codex',
+        connectedServicesBindingsRaw: {
+          v: 1,
+          bindingsByServiceId: { 'openai-codex': { source: 'connected', profileId: 'work' } },
+        },
+        materializationKey: 'session-plain',
+      });
+      await seedAdmittedCodexHomeSource(activeServerDir);
+    }
 
-    await coordinator.tickOnce();
+    const profiles = [{ serviceId: 'openai-codex', profileId: 'work' }] as const;
+    await coordinator.tickOnce(profiles);
+    expect(logRefreshDiagnostic).toHaveBeenCalledWith(expect.objectContaining({
+      ...profiles[0], reason: 'scheduled', status: 'refreshed',
+    }));
+    await coordinator.tickOnce(profiles);
+    expect(logRefreshDiagnostic).toHaveBeenLastCalledWith(expect.objectContaining({
+      ...profiles[0], reason: 'scheduled', status: 'not_needed',
+    }));
 
     const typedApi = api as unknown as {
       getConnectedServiceCredentialPlain: ReturnType<typeof vi.fn>;
@@ -544,6 +556,10 @@ afterEach(() => {
     expect(storedRecord.oauth?.accessToken).toBe('new-access');
 
     const codexHome = resolveCodexHomeForMaterialization(activeServerDir);
+    if (usage === 'idle') {
+      await expect(lstat(codexHome)).rejects.toMatchObject({ code: 'ENOENT' });
+      return;
+    }
     const auth = JSON.parse(await readFile(join(codexHome, 'auth.json'), 'utf8'));
     expect(auth.access_token).toBe('new-access');
   });

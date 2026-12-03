@@ -34,6 +34,7 @@ import {
   type ClaudeAdmittedNativeSource,
 } from './claudeHomeNativeSource';
 import { materializeClaudeWorkspaceTrust } from './materializeClaudeWorkspaceTrust';
+import { applyClaudeSessionRetentionSettings, readClaudeSessionRetentionPolicy } from '../settings/claudeSessionRetentionSettings';
 import { isPathWithinDirectory } from './claudeConfigurationSourceScope';
 import { CLAUDE_CREDENTIAL_HOME_ENTRIES } from './claudeConnectedServiceCredentialStorageCleanup';
 import {
@@ -495,6 +496,17 @@ export async function syncClaudeConnectedServiceHome(params: Readonly<{
     }
     await mkdir(params.targetDir, { recursive: true });
 
+    const applyRetention = async (): Promise<void> => {
+      const policy = readClaudeSessionRetentionPolicy(params.accountSettings);
+      if (!policy) return;
+      const result = await applyClaudeSessionRetentionSettings({
+        configDir: params.targetDir,
+        id: 'materialized',
+        policy,
+      });
+      if (result.status === 'error') throw new Error(`Claude session retention could not be configured: ${result.reason}`);
+    };
+
     const existingManifest = await readConnectedServiceStateSharingManifest(params.targetDir);
     // A home materialized as its own source keeps a native source it already records.
     const nativeSourceEnv = params.nativeSource && !(recordedNativeSource && isClaudeSelfSource(params.nativeSource, params.targetDir))
@@ -531,6 +543,7 @@ export async function syncClaudeConnectedServiceHome(params: Readonly<{
           }),
         })),
       );
+      await applyRetention();
       return {
         providerId: 'claude',
         requestedStateMode: settings.stateMode,
@@ -617,6 +630,8 @@ export async function syncClaudeConnectedServiceHome(params: Readonly<{
         nextMappings: applyResult.manifest.sessionFileMappings,
       }),
     }));
+
+    await applyRetention();
 
     return {
       providerId: 'claude',

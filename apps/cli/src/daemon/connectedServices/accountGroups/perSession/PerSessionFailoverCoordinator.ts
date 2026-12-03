@@ -4,6 +4,7 @@ import type {
   ConnectedServiceGroupMemberAssignmentV1,
   ConnectedServiceId,
 } from '@happier-dev/protocol';
+import { isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 
 import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedServices/connectedServiceAssignmentReservationApi';
 
@@ -107,6 +108,14 @@ function applyModeOf(action: string | undefined): 'hot_apply' | 'restart_resume'
 }
 
 /**
+ * per_session_uniform: hops one turn may make before the coordinator stops and surfaces the failure.
+ * This binds only where the caller passes a turn count (`switchesThisTurn`). The Claude backend passes 0
+ * (surfaceClaudeRuntimeIssues.ts), so Claude sessions hop without a cap, by Eric's ruling of 11-30
+ * ("if it's not easy to track hops, then just don't track hops at all"). No counter is kept for this.
+ */
+export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
+
+/**
  * Classified-failure recovery for one per-session-owned session (spec A.4 "Classified failure",
  * A.5). It chooses that session's own replacement member through the shared reservation resource
  * and applies it to that session only: the group's shared `activeProfileId`/`generation` never move.
@@ -177,7 +186,14 @@ export class PerSessionFailoverCoordinator {
     const hourly = typeof input.sessionSwitchesThisHour === 'number' && Number.isFinite(input.sessionSwitchesThisHour)
       ? Math.max(0, Math.trunc(input.sessionSwitchesThisHour))
       : this.recentSwitches(this.sessionKey(input), this.deps.nowMs());
-    if (switchesThisTurn >= policy.maxSwitchesPerTurn || hourly >= policy.maxSwitchesPerSessionHour) {
+    // The 64-hop cap binds only where the caller supplies `switchesThisTurn`; Claude passes 0, so Claude
+    // sessions hop uncapped (Eric, 11-30).
+    // per_session_uniform hops on failure almost indefinitely: the shared 1-per-turn and 3-per-hour limits
+    // do not apply; only a generous per-turn hop count (cheap, caller-supplied) stops a runaway.
+    const limitReached = policy.strategy === 'per_session_uniform'
+      ? switchesThisTurn >= PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN
+      : switchesThisTurn >= policy.maxSwitchesPerTurn || hourly >= policy.maxSwitchesPerSessionHour;
+    if (limitReached) {
       return { status: 'switch_limit_reached', generation: state.generation };
     }
     return null;
@@ -204,7 +220,7 @@ export class PerSessionFailoverCoordinator {
     const binding = this.deps.readSessionBinding({ sessionId: input.sessionId, serviceId, groupId: input.groupId });
     if (binding?.member || binding?.materializedAssignment) return true;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
-    return group?.policy?.strategy === 'per_session_softmax';
+    return isPerSessionConnectedServiceAuthGroupStrategy(group?.policy?.strategy);
   }
 
   async switchAfterClassifiedFailure(input: ClassifiedFailureInput): Promise<ConnectedServiceAuthGroupSwitchResult> {
@@ -241,7 +257,7 @@ export class PerSessionFailoverCoordinator {
       };
     }
 
-    if (state.policy.strategy !== 'per_session_softmax') {
+    if (!isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
       return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId });
     }
 
@@ -255,7 +271,7 @@ export class PerSessionFailoverCoordinator {
     // replaced by a fresh draw that excludes it (spec A.2, A.5 C3/R1; HPI-42). "Not failed in this
     // report" is not eligibility.
     const targetSuperseded = pendingTarget !== null && !targetFailed && pendingTarget.home !== 'group'
-      && !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? []);
+      && !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform');
     if (targetSuperseded) {
       this.deps.log?.('per_session_replay_target_ineligible', { decisionId: pendingTarget.decisionId, profileId: pendingTarget.profileId });
     }
@@ -304,7 +320,7 @@ export class PerSessionFailoverCoordinator {
     for (let attempt = 0; attempt < PER_SESSION_APPLICATION_ATTEMPTS; attempt += 1) {
       const nowMs = this.deps.nowMs();
       const eligible = (profileId: string) => isPerSessionMemberEligible(
-        drawState, profileId, nowMs, this.deps.quotaFreshnessMs, drawState.requiredModelIds ?? [],
+        drawState, profileId, nowMs, this.deps.quotaFreshnessMs, drawState.requiredModelIds ?? [], drawState.policy.strategy === 'per_session_uniform',
       );
       // C3 recheck: a reserved decision whose target is no longer eligible is replaced, not applied.
       const replayUsable = candidateReplay
@@ -445,7 +461,7 @@ export class PerSessionFailoverCoordinator {
     const holdRefusal = resolveConnectedServiceMemberHoldApplicationRefusal({ view: fresh.memberHolds, profileId: params.profileId, nowMs });
     if (holdRefusal) return { refusal: holdRefusal, fresh };
     if (params.eligibility && !isPerSessionMemberEligible(
-      fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [],
+      fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [], fresh.policy.strategy === 'per_session_uniform',
     )) {
       return { refusal: { errorCode: 'per_session_target_ineligible_at_application', diagnostics: { profileId: params.profileId } }, fresh };
     }

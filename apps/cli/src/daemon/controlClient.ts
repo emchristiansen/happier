@@ -70,6 +70,7 @@ import {
   type SessionRunnerRuntimeStateV1,
   type SessionRunnerStatusGetRequestV1,
   type SpawnSessionNonceResolution,
+  type StopSessionRequestSource,
 } from '@happier-dev/protocol';
 import {
   StopSessionResultSchema,
@@ -953,9 +954,10 @@ export async function listDaemonSessions(): Promise<any[]> {
 
 export async function stopDaemonSession(
   sessionId: string,
-  options: DaemonControlRequestOptions = {},
+  options: DaemonControlRequestOptions & { source?: StopSessionRequestSource } = {},
 ): Promise<StopSessionResult> {
-  const result = await daemonPost('/stop-session', { sessionId }, options);
+  const { source, ...requestOptions } = options;
+  const result = await daemonPost('/stop-session', { sessionId, ...(source ? { source } : {}) }, requestOptions);
   return StopSessionResultSchema.parse(result);
 }
 

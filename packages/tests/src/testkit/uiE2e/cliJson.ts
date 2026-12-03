@@ -60,7 +60,6 @@ function resolveCliJsonLaunchSpecFresh(
   return resolveCliTestLaunchSpec(
     { testDir, env: sanitizedEnv },
     {
-      snapshotDir: resolvePath(join(testDir, 'cli-dist')),
       preferSourceEntrypoint: launchOptions?.preferSourceEntrypoint,
       skipSourceFreshnessCheck: launchOptions?.skipSourceFreshnessCheck,
     },

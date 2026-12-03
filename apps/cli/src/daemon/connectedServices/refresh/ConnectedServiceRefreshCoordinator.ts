@@ -502,11 +502,17 @@ export class ConnectedServiceRefreshCoordinator {
     this.runtimeRegistry.transferPid(fromPid, toPid);
   }
 
-  async tickOnce(): Promise<void> {
+  async tickOnce(storedProfiles: readonly BoundProfile[] = []): Promise<void> {
     const now = this.params.now();
     const unique = new Map<string, BoundProfile>();
     const errors: unknown[] = [];
 
+    // On 2026-12-02 four idle Claude logins expired while waiting for a quota check.
+    // Schedule stored logins through the same refresh window and lease as active bindings.
+    for (const { serviceId, profileId } of storedProfiles) {
+      const binding = { serviceId, profileId };
+      unique.set(bindingKey(binding), binding);
+    }
     const targets = this.runtimeRegistry.listRefreshTargets();
     for (const target of targets) {
       for (const binding of target.bindings) {
