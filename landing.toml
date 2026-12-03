@@ -1,0 +1,56 @@
+# landing.toml: how the landing queue (Muninn's landing-queue service, landing/service/README.md there) checks a pull
+# request to this fork before it lands. The service parses it with Muninn's crate `landing_pipeline`
+# (landing/pipeline/README.md), which refuses any key it does not know. The file is the fork's own; upstream has none.
+#
+# The order is the format's: every [[check]] in declared order, then [test]. There is no [[regenerate]]: this
+# repository commits no generated file that a merge must rewrite. Every command starts at the candidate's root in the
+# pinned environment and answers by its exit: 0 passed, 75 interrupted (run again), anything else failed.
+#
+# What is checked is what a change to this fork must keep working: the CLI build that Eric's installed Happier is made
+# from (nix-config packages/happier.nix runs `yarn --cwd apps/cli build` on the fork's revision), the repository's
+# typecheck, and its unit lane. The integration, end-to-end, provider and database lanes need services, browsers,
+# devices or provider accounts, and are left to their owners.
+
+# The toolchain, from the workstation's pinned nixpkgs (the repository has no .envrc or flake of its own): Node and
+# Yarn at the versions the repository names (.node-version 24.22.1; package.json packageManager yarn@1.22.22);
+# node-gyp, Python, make, GCC and pkg-config for the native modules with no linux-x64 prebuild (node-pty); and
+# Prisma's engines, which Prisma does not publish for NixOS. scripts/landing/environment.nu adds the variables that
+# point at them and writes the environment.
+[environment]
+pin = [
+  "nix",
+  "shell",
+  "nixpkgs#nodejs_24",
+  "nixpkgs#yarn",
+  "nixpkgs#node-gyp",
+  "nixpkgs#python3",
+  "nixpkgs#gnumake",
+  "nixpkgs#gcc",
+  "nixpkgs#pkg-config",
+  "nixpkgs#prisma-engines_6",
+  "--command",
+  "nu",
+  "scripts/landing/environment.nu",
+]
+
+# The dependencies at yarn.lock, as the repository's CI installs them (scripts/landing/install.nu says how). It
+# changes no tracked file, and a slot keeps node_modules from one candidate to the next.
+[[check]]
+name = "install"
+run = ["nu", "scripts/landing/install.nu"]
+
+# The CLI build Eric's installed package is made from; its prebuild builds the bundled workspace packages.
+[[check]]
+name = "build-cli"
+run = ["yarn", "workspace", "@happier-dev/cli", "build"]
+
+# The repository's typecheck (scripts/testing/runTypecheck.ts), as package.json's `typecheck` runs it.
+[[check]]
+name = "typecheck"
+run = ["yarn", "-s", "typecheck"]
+
+# The unit lane (`yarn -s test:unit`), with its verdict written to LANDING_VERDICT. A failure runs once more on the
+# same tree before it is red.
+[test]
+run = ["nu", "scripts/landing/test.nu"]
+retried = true
