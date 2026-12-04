@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveSignalExitCode, runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
   classifyVitestShardTermination,
+  runVitestShardPool,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
 import { resolveMaxOldSpaceSizeMb, upsertMaxOldSpaceSize } from './withNodeHeapLimit.mjs';
@@ -118,9 +119,8 @@ export function buildVitestShardRunArgs({ configPath, passthroughArgs, positiona
 }
 
 /**
- * Runs the shard range with at most `concurrency` shards in flight, starting them in shard order. Outcomes come back
- * in shard order whatever order they finish in. A failed or timed-out shard does not stop the others; an operator
- * interrupt (an aborted shard) leaves every shard not yet started unexecuted, exactly as the sequential run did.
+ * Runs the shard range through the shared bounded pool (scripts/testing/vitestShardOutcomes.mjs, runVitestShardPool):
+ * at most `concurrency` shards in flight, started in shard order, outcomes in shard order.
  */
 export async function runVitestShardRuns({
   shardFiles,
@@ -129,42 +129,12 @@ export async function runVitestShardRuns({
   concurrency,
   runShard,
 }) {
-  if (!Number.isInteger(concurrency) || concurrency < 1) {
-    throw new RangeError(`[runVitestShards] concurrency must be a positive integer, got ${concurrency}`);
+  const shards = [];
+  for (let shard = startShard; shard <= endShard; shard += 1) {
+    const files = shardFiles[shard - 1] ?? [];
+    shards.push({ shard, files, fileCount: files.length });
   }
-  const outcomesByShard = new Map();
-  let aborted = false;
-  let nextShard = startShard;
-
-  async function worker() {
-    while (nextShard <= endShard) {
-      const shard = nextShard;
-      nextShard += 1;
-      const files = shardFiles[shard - 1] ?? [];
-      if (files.length === 0) {
-        outcomesByShard.set(shard, { outcome: 'empty', shard, fileCount: 0, exitCode: 0, signal: null });
-        continue;
-      }
-      if (aborted) {
-        outcomesByShard.set(shard, { outcome: 'unexecuted', shard, fileCount: files.length, exitCode: null, signal: null });
-        continue;
-      }
-
-      const result = await runShard({ shard, files });
-      if (!result.ok) throw result.error;
-
-      const termination = classifyVitestShardTermination(result);
-      outcomesByShard.set(shard, { ...termination, shard, fileCount: files.length });
-      if (termination.outcome === 'aborted') aborted = true;
-    }
-  }
-
-  const workerCount = Math.max(1, Math.min(concurrency, endShard - startShard + 1));
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  const outcomes = [];
-  for (let shard = startShard; shard <= endShard; shard += 1) outcomes.push(outcomesByShard.get(shard));
-  return outcomes;
+  return runVitestShardPool({ shards, concurrency, runShard });
 }
 
 export function shouldVitestShardRunProceedWithoutFiles({ fileCount, passthroughArgs }) {

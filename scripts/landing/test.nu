@@ -36,11 +36,22 @@ const LOADED_TEST_TIMEOUT_MS = 60000
 # shard count, the per-shard heap or the workstation's free memory changes.
 const UI_VITEST_SHARD_CONCURRENCY = 8
 
+# How many of the cli package's unit shards run at once (apps/cli/scripts/runVitestShards.mjs reads it from
+# HAPPIER_CLI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The cli lane is 64 shards, about 110 s each
+# under the load of 2026-12-04, so one at a time would hold a slot for about two hours (lane run of 2026-12-04, candidate
+# 4e1f3563: 27 shards in 51 minutes). 8: each shard is one vitest process with at most two forks (runVitestShards.mjs, maxWorkers 2), so eight
+# shards are sixteen forks, fewer than the ui stage's eight full-heap processes that ran beside the other slots tonight;
+# 64 shards finish in eight waves. The isolated runs after the shards stay one at a time (they spawn and kill process
+# trees). Every shard's verdict still counts. Reconsider if the shard count, the per-shard worker bound or the
+# workstation's free memory changes.
+const CLI_VITEST_SHARD_CONCURRENCY = 8
+
 def main [] {
   let exit = (with-env {
     HAPPIER_LANDING_TEST_EXCLUDE: ($LEFT_OUT_TESTS | str join "\n")
     HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS: ($LOADED_TEST_TIMEOUT_MS | into string)
     HAPPIER_UI_VITEST_SHARD_CONCURRENCY: ($UI_VITEST_SHARD_CONCURRENCY | into string)
+    HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: ($CLI_VITEST_SHARD_CONCURRENCY | into string)
   } {
     try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
   })

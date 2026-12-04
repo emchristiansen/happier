@@ -51,7 +51,8 @@ export function summarizeVitestShardOutcomes({ shardCount, outcomes, unitLabel =
   for (const entry of failedShards) {
     lines.push(
       `[vitest]   ${unitLabel} ${entry.shard}/${shardCount} FAILED`
-      + (entry.timedOut ? ' (timed out)' : entry.signal ? ` (signal ${entry.signal})` : ` (exit ${entry.exitCode})`)
+      + (entry.startError !== undefined ? ` (could not run: ${entry.startError instanceof Error ? entry.startError.message : String(entry.startError)})`
+        : entry.timedOut ? ' (timed out)' : entry.signal ? ` (signal ${entry.signal})` : ` (exit ${entry.exitCode})`)
       + ` — ${entry.fileCount} file(s)`,
     );
   }
@@ -67,4 +68,56 @@ export function summarizeVitestShardOutcomes({ shardCount, outcomes, unitLabel =
     unexecutedCount,
     lines,
   };
+}
+
+/**
+ * Runs shards through a pool of at most `concurrency` at once and returns one outcome for each, in the order given.
+ * Each entry is `{ shard, fileCount }`; an entry with no files is recorded as empty and not run. `runShard(entry)`
+ * resolves to a managed child's result. A shard that could not be run (its result is not ok, or `runShard` threw) is a
+ * failed outcome carrying the error as `startError`, so the shards in flight beside it are still awaited and their
+ * processes cleaned up, and the shards after it still run. An interrupt (see classifyVitestShardTermination) leaves
+ * every shard not yet started unexecuted.
+ */
+export async function runVitestShardPool({ shards, concurrency, runShard }) {
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError(`[runVitestShards] concurrency must be a positive integer, got ${concurrency}`);
+  }
+  const entries = Array.from(shards);
+  const outcomes = new Array(entries.length);
+  let aborted = false;
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < entries.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const { shard, fileCount } = entries[index];
+      if (fileCount === 0) {
+        outcomes[index] = { outcome: 'empty', shard, fileCount, exitCode: 0, signal: null };
+        continue;
+      }
+      if (aborted) {
+        outcomes[index] = { outcome: 'unexecuted', shard, fileCount, exitCode: null, signal: null };
+        continue;
+      }
+
+      let result;
+      try {
+        result = await runShard(entries[index]);
+      } catch (error) {
+        result = { ok: false, error };
+      }
+      if (!result.ok) {
+        outcomes[index] = { outcome: 'failed', shard, fileCount, exitCode: 1, signal: null, startError: result.error };
+        continue;
+      }
+
+      const termination = classifyVitestShardTermination(result);
+      outcomes[index] = { ...termination, shard, fileCount };
+      if (termination.outcome === 'aborted') aborted = true;
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, entries.length)) }, () => worker()));
+  return outcomes;
 }

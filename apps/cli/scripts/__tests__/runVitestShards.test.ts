@@ -9,8 +9,10 @@ import {
   resolveVitestIsolationPlan,
   resolveVitestShardRange,
   resolveVitestShardCount,
+  resolveVitestShardConcurrency,
   runCliVitestShardRuns,
 } from '../runVitestShards.mjs';
+import { summarizeVitestShardOutcomes } from '../../../../scripts/testing/vitestShardOutcomes.mjs';
 
 describe('runVitestShards', () => {
   it('bounds inner Vitest concurrency for the process-heavy CLI unit lane', () => {
@@ -152,7 +154,7 @@ describe('runVitestShards', () => {
       .mockResolvedValueOnce({ ok: true, code: 0, signal: null })
       .mockResolvedValueOnce({ ok: true, code: 1, signal: null });
 
-    const outcomes = await runCliVitestShardRuns({ shardCount: 3, runShard });
+    const outcomes = await runCliVitestShardRuns({ shardCount: 3, concurrency: 1, runShard });
 
     expect(runShard.mock.calls.map(([entry]) => entry.shard)).toEqual([1, 2, 3]);
     expect(outcomes.map((entry) => entry.outcome)).toEqual(['failed', 'passed', 'failed']);
@@ -161,9 +163,53 @@ describe('runVitestShards', () => {
   it('runs only the assigned absolute shard range', async () => {
     const runShard = vi.fn().mockResolvedValue({ ok: true, code: 0, signal: null });
 
-    const outcomes = await runCliVitestShardRuns({ shardCount: 8, startShard: 5, endShard: 8, runShard });
+    const outcomes = await runCliVitestShardRuns({ shardCount: 8, startShard: 5, endShard: 8, concurrency: 1, runShard });
 
     expect(runShard.mock.calls.map(([entry]) => entry.shard)).toEqual([5, 6, 7, 8]);
     expect(outcomes.map((entry) => entry.shard)).toEqual([5, 6, 7, 8]);
+  });
+
+  it('runs shards one at a time unless HAPPIER_CLI_VITEST_SHARD_CONCURRENCY asks for more', () => {
+    expect(resolveVitestShardConcurrency({})).toBe(1);
+    expect(resolveVitestShardConcurrency({ HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: '8' })).toBe(8);
+    expect(resolveVitestShardConcurrency({ HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: '0' })).toBe(1);
+    expect(resolveVitestShardConcurrency({ HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: 'nope' })).toBe(1);
+  });
+
+  it('keeps at most the bounded number of shards in flight and reports outcomes in shard order', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const runShard = vi.fn(async ({ shard }: { shard: number }) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, (10 - shard) * 3));
+      inFlight -= 1;
+      return shard === 4 ? { ok: true, code: 1, signal: null } : { ok: true, code: 0, signal: null };
+    });
+
+    const outcomes = await runCliVitestShardRuns({ shardCount: 9, concurrency: 3, runShard });
+
+    expect(peak).toBe(3);
+    expect(outcomes.map((entry) => entry.shard)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(outcomes.filter((entry) => entry.outcome !== 'passed').map((entry) => entry.shard)).toEqual([4]);
+  });
+
+  it('records a shard that throws as failed and still awaits the shards beside it', async () => {
+    const finished: number[] = [];
+    const runShard = vi.fn(async ({ shard }: { shard: number }) => {
+      if (shard === 1) throw new Error('spawn failed');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      finished.push(shard);
+      return { ok: true, code: 0, signal: null };
+    });
+
+    const outcomes = await runCliVitestShardRuns({ shardCount: 4, concurrency: 2, runShard });
+
+    // Every other shard ran to its end before the pool returned: none was left running unawaited.
+    expect(finished.sort()).toEqual([2, 3, 4]);
+    expect(outcomes.map((entry) => entry.outcome)).toEqual(['failed', 'passed', 'passed', 'passed']);
+    const summary = summarizeVitestShardOutcomes({ shardCount: 4, outcomes });
+    expect(summary.exitCode).not.toBe(0);
+    expect(summary.lines.join('\n')).toContain('shard 1/4 FAILED (could not run: spawn failed)');
   });
 });

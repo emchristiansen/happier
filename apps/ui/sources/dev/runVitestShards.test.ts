@@ -339,6 +339,25 @@ describe('apps/ui runVitestShards', () => {
         expect(summarizeVitestShardOutcomes({ shardCount: 6, outcomes }).exitCode).toBe(130);
     });
 
+    it('records a shard that throws as failed and still awaits the shards beside it', async () => {
+        const finished: number[] = [];
+        const runShard = vi.fn(async ({ shard }: { shard: number }) => {
+            if (shard === 1) throw new Error('spawn failed');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            finished.push(shard);
+            return { ok: true, code: 0, signal: null };
+        });
+        const shardFiles = Array.from({ length: 4 }, (_, index) => [`/abs/${index}.test.ts`]);
+        const outcomes = await runVitestShardRuns({ shardFiles, concurrency: 2, runShard });
+
+        // Every other shard ran to its end before the pool returned: none was left running unawaited.
+        expect(finished.sort()).toEqual([2, 3, 4]);
+        expect(outcomes.map((entry) => entry.outcome)).toEqual(['failed', 'passed', 'passed', 'passed']);
+        const summary = summarizeVitestShardOutcomes({ shardCount: 4, outcomes });
+        expect(summary.exitCode).not.toBe(0);
+        expect(summary.lines.join('\n')).toContain('shard 1/4 FAILED (could not run: spawn failed)');
+    });
+
     it('refuses a concurrency that is not a positive integer', async () => {
         await expect(runVitestShardRuns({ shardFiles: [['/abs/a.test.ts']], concurrency: 0, runShard: vi.fn() }))
             .rejects.toThrow(RangeError);

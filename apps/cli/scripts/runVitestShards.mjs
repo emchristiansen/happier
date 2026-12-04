@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 import { runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
-  classifyVitestShardTermination,
+  runVitestShardPool,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
 import { resolveMaxOldSpaceSizeMb, upsertMaxOldSpaceSize } from './withNodeHeapLimit.mjs';
@@ -148,24 +148,24 @@ function spawnVitest({ args, nodeOptions }) {
   });
 }
 
-export async function runCliVitestShardRuns({ shardCount, startShard = 1, endShard = shardCount, runShard }) {
-  const outcomes = [];
-  let aborted = false;
+/**
+ * How many of the unit lane's shards run at once. Unset, it is 1: shards run one after another, as developers have
+ * always run them. The landing queue sets HAPPIER_CLI_VITEST_SHARD_CONCURRENCY (scripts/landing/test.nu); CI already
+ * spreads the shard range across matrix jobs (HAPPIER_CLI_VITEST_PART/PARTS). Every shard is still its own process with
+ * its own worker bound, and every outcome counts.
+ */
+export function resolveVitestShardConcurrency(env) {
+  return parsePositiveInt(env?.HAPPIER_CLI_VITEST_SHARD_CONCURRENCY) ?? 1;
+}
 
-  for (let shard = startShard; shard <= endShard; shard += 1) {
-    if (aborted) {
-      outcomes.push({ outcome: 'unexecuted', shard, fileCount: 1, exitCode: null, signal: null });
-      continue;
-    }
-
-    const result = await runShard({ shard });
-    if (!result.ok) throw result.error;
-    const termination = classifyVitestShardTermination(result);
-    outcomes.push({ ...termination, shard, fileCount: 1 });
-    aborted = termination.outcome === 'aborted';
-  }
-
-  return outcomes;
+/**
+ * Runs the shard range through the shared bounded pool (scripts/testing/vitestShardOutcomes.mjs, runVitestShardPool).
+ * The shards are vitest's own `--shard` slices, so the runner does not know their files; each counts as one.
+ */
+export async function runCliVitestShardRuns({ shardCount, startShard = 1, endShard = shardCount, concurrency, runShard }) {
+  const shards = [];
+  for (let shard = startShard; shard <= endShard; shard += 1) shards.push({ shard, fileCount: 1 });
+  return runVitestShardPool({ shards, concurrency, runShard });
 }
 
 async function main(argv) {
@@ -187,6 +187,7 @@ async function main(argv) {
     shardCount,
     startShard: shardRange.start,
     endShard: shardRange.end,
+    concurrency: resolveVitestShardConcurrency(process.env),
     runShard: ({ shard }) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] shard ${shard}/${shardCount}`);
@@ -214,8 +215,11 @@ async function main(argv) {
     return;
   }
 
+  // The isolated runs stay one at a time: they are isolated because they spawn and kill process trees or reset
+  // shared state, and running them beside each other would undo that.
   const isolatedOutcomes = await runCliVitestShardRuns({
     shardCount: isolationPlan.runs.length,
+    concurrency: 1,
     runShard: ({ shard }) => {
       const isolatedRun = isolationPlan.runs[shard - 1];
       // eslint-disable-next-line no-console
