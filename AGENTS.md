@@ -344,6 +344,19 @@ When touching provider behavior, read `docs/agents-catalog.md`.
 - Ensure no unapproved `*_SUMMARY.md`, `*_ANALYSIS.md`, or similar report file was created.
 - Use Conventional Commits for commits and squash messages: `<type>[optional scope][!]: <description>`.
 
+## Quota is Eric's: never slow down, never ask
+
+Eric alone decides quota, subscriptions and reset credits.
+Work at full speed on usable accounts and choose the right model for each task.
+Never slow, hold, pace, sequence or shrink work for allowance reasons without Eric’s explicit direction, and never ask whether to do so.
+When an account is spent, move its workers to a usable login and leave it out of the draw until it resets.
+Report usage and forecasts as plain facts and end the report there.
+Do not put a question, recommendation, proposal or leading question about consumption or reset credits to Eric, directly or through the Orchestrator.
+Give this rule to every worker you brief.
+
+Eric, December 4, 2026: “You must never slow down without my explicit direction. You must never even ask if you can slow down.”
+He added: “Forecasts are great. Just don't ask me questions about what I want to do. Don't presume to know my mind. You can just give me information.”
+
 ## Critical reminder
 
 Before finalizing:
