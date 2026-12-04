@@ -120,6 +120,8 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     accountReadResultSequence?: ReadonlyArray<unknown>;
     /** The 1-based rate-limit read from which every read fails. */
     rejectRateLimitReadFrom?: number;
+    /** ChatGPT token refresh requests the server sends while the first rate-limit read is in flight. */
+    refreshChatGptTokensDuringRateLimitRead?: number;
     rejectRateLimitRead?: boolean;
     rejectAccountRead?: boolean;
     rejectAccountReadCount?: number;
@@ -363,6 +365,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         `        if (${JSON.stringify(params.rejectRateLimitReadFrom ?? null)} !== null && rateLimitReadCount >= ${JSON.stringify(params.rejectRateLimitReadFrom ?? null)}) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
         '            continue;',
+        '        }',
+        `        for (let refresh = 0; rateLimitReadCount === 1 && refresh < ${JSON.stringify(params.refreshChatGptTokensDuringRateLimitRead ?? 0)}; refresh += 1) {`,
+        '            process.stdout.write(JSON.stringify({ id: `refresh-during-read-${rateLimitReadCount}-${refresh}`, method: "account/chatgptAuthTokens/refresh", params: { chatgptPlanType: "pro" } }) + "\\n");',
         '        }',
         `        if (${JSON.stringify(params.rejectRateLimitRead === true)}) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
@@ -1843,6 +1848,7 @@ describe('createCodexAppServerRuntime', () => {
             accountReadResult?: unknown;
             accountReadResultSequence?: ReadonlyArray<unknown>;
             rejectRateLimitReadFrom?: number;
+            refreshChatGptTokensDuringRateLimitRead?: number;
             rejectRateLimitRead?: boolean;
             rejectAccountRead?: boolean;
             rejectAccountReadCount?: number;
@@ -1919,6 +1925,7 @@ describe('createCodexAppServerRuntime', () => {
             rejectRateLimitRead: options.rejectRateLimitRead,
             accountReadResultSequence: options.accountReadResultSequence,
             rejectRateLimitReadFrom: options.rejectRateLimitReadFrom,
+            refreshChatGptTokensDuringRateLimitRead: options.refreshChatGptTokensDuringRateLimitRead,
             rejectAccountRead: options.rejectAccountRead,
             rejectAccountReadCount: options.rejectAccountReadCount,
             loginStartError: options.loginStartError,
@@ -10386,6 +10393,47 @@ describe('createCodexAppServerRuntime', () => {
             });
             expect(first).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
             expect(second).toMatchObject(reportedWithoutReset);
+        });
+
+        it('an A-to-B-to-A switch while the read is in flight gives no reset, though both ends name A', async () => {
+            // While the failure-time rate-limit read (the first one) is in flight the server refreshes the tokens twice: first onto
+            // account B, then back onto A with the same revision. The live account and the applied
+            // account are A at both ends; only the identity generation shows the round trip.
+            const accounts = ['acct_other', 'acct_live_codex'];
+            let refreshes = 0;
+            const { root, fakeAppServer } = await createRuntimeFixture('happier-codex-reset-round-trip-', {
+                rateLimitReadResult: spentRead,
+                rateLimitReadDelayMs: 150,
+                refreshChatGptTokensDuringRateLimitRead: 2,
+            });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onChatGptAuthTokensRefresh: vi.fn(async () => {
+                    const chatgptAccountId = accounts[Math.min(refreshes, accounts.length - 1)]!;
+                    refreshes += 1;
+                    return { accessToken: `access-${refreshes}`, chatgptAccountId, chatgptPlanType: 'pro', credentialRevision: memberHomeIdentity.credentialRevision };
+                }),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-round-trip',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            try {
+                await runtime.startOrLoad({});
+                const error = await runtime.sendPrompt('usage-limit-no-reset').then(() => null, (failure: unknown) => failure);
+                expect(refreshes).toBeGreaterThanOrEqual(2);
+                expect((error as { runtimeAuthClassification?: unknown } | null)?.runtimeAuthClassification).toMatchObject(reportedWithoutReset);
+            } finally {
+                await runtime.reset();
+            }
         });
 
         it('never attributes a pushed spent notification to the account; only its own proven read counts', async () => {

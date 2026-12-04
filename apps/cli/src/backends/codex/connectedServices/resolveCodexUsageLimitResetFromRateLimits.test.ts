@@ -36,6 +36,8 @@ describe('isCodexRateLimitReadProvenForAccount', () => {
     liveAccountIdAfterRead: 'acct-a',
     appliedAccountIdBeforeRead: 'acct-a',
     appliedAccountIdAfterRead: 'acct-a',
+    identityGenerationBeforeRead: 4,
+    identityGenerationAfterRead: 4,
   };
 
   it('holds only when the live and applied account are the turn account before and after the read', () => {
@@ -49,6 +51,8 @@ describe('isCodexRateLimitReadProvenForAccount', () => {
     ['a switch to B answered after the read', { liveAccountIdAfterRead: 'acct-b' }],
     ['an applied switch before the read', { appliedAccountIdBeforeRead: 'acct-b' }],
     ['an applied switch during the read', { appliedAccountIdAfterRead: null }],
+    ['an A-to-B-to-A round trip during the read (both ends A)', { identityGenerationAfterRead: 6 }],
+    ['a re-apply of the same account during the read', { identityGenerationAfterRead: 5 }],
   ])('fails for %s', (_label, change) => {
     expect(isCodexRateLimitReadProvenForAccount({ ...proven, ...change })).toBe(false);
   });

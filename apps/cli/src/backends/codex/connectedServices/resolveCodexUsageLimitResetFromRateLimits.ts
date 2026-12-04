@@ -12,8 +12,10 @@ export type CodexProviderAccountId = string;
 /**
  * Whether one rate-limit read is proven to describe the failed turn's account: the live account
  * named a nonempty id equal to the turn's account both before the read was requested and after it
- * was answered, and the runtime still applied that account throughout. Anything less (no live id, a
- * different live id, an account switch in between, a failed read) proves nothing.
+ * was answered, the runtime applied that account at both ends, and the runtime's identity generation
+ * did not move in between, so no switch happened at all (an A-to-B-to-A round trip passes both
+ * endpoint checks; only the generation shows it). Anything less (no live id, a different live id,
+ * any switch in between, a failed read) proves nothing.
  */
 export function isCodexRateLimitReadProvenForAccount(input: Readonly<{
   turnAccountId: CodexProviderAccountId;
@@ -21,6 +23,9 @@ export function isCodexRateLimitReadProvenForAccount(input: Readonly<{
   liveAccountIdAfterRead: string | null | undefined;
   appliedAccountIdBeforeRead: CodexProviderAccountId | null;
   appliedAccountIdAfterRead: CodexProviderAccountId | null;
+  /** The runtime's identity generation when the read was requested, and when it was answered. */
+  identityGenerationBeforeRead: number;
+  identityGenerationAfterRead: number;
 }>): boolean {
   const named = (value: string | null | undefined) => (typeof value === 'string' ? value.trim() : '');
   const turn = named(input.turnAccountId);
@@ -28,7 +33,8 @@ export function isCodexRateLimitReadProvenForAccount(input: Readonly<{
     && named(input.liveAccountIdBeforeRead) === turn
     && named(input.liveAccountIdAfterRead) === turn
     && input.appliedAccountIdBeforeRead === input.turnAccountId
-    && input.appliedAccountIdAfterRead === input.turnAccountId;
+    && input.appliedAccountIdAfterRead === input.turnAccountId
+    && input.identityGenerationBeforeRead === input.identityGenerationAfterRead;
 }
 
 /**

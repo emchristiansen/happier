@@ -1328,6 +1328,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
     const activeProviderTurnItemIds = new Set<string>();
     let latestConnectedServiceRuntimeIdentity: CodexConnectedServiceRuntimeAppliedIdentity | null =
         params.initialConnectedServiceRuntimeIdentity ?? null;
+    // Advances on every assignment of the applied identity, a re-apply of the same account included,
+    // so a read can prove no switch happened while it was in flight (an A-to-B-to-A round trip ends
+    // where it started, which endpoint checks alone cannot see).
+    let connectedServiceRuntimeIdentityGeneration = 0;
     const capturePendingTurnRequestIdentity = (turn: PendingTurn): PendingTurn => {
         // Preparation can await persistence or media reads while hot auth applies. Capture only
         // when issuing the provider request, then retain this tuple through its terminal report.
@@ -1364,6 +1368,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             credentialRevision: tokens.credentialRevision ?? seed.credentialRevision ?? null,
             source,
         };
+        connectedServiceRuntimeIdentityGeneration += 1;
     };
     let unavailableConnectedServiceAuthGroup: Readonly<{
         groupId: string;
@@ -1441,6 +1446,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const liveRuntimeIdentity = verifyLiveAccountAgainstAppliedIdentity(liveIdentity, identityBeforeRead);
         if (liveRuntimeIdentity) {
             latestConnectedServiceRuntimeIdentity = liveRuntimeIdentity;
+            connectedServiceRuntimeIdentityGeneration += 1;
         }
         return liveRuntimeIdentity;
     };
@@ -1529,12 +1535,14 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 verifiedRuntimeIdentity = liveRuntimeIdentity;
                 if (liveRuntimeIdentity) {
                     latestConnectedServiceRuntimeIdentity = liveRuntimeIdentity;
+                    connectedServiceRuntimeIdentityGeneration += 1;
                 } else if (
                     operationIdentity
                     && latestConnectedServiceRuntimeIdentity === operationIdentity
                     && liveIdentity.activeAccountId?.trim()
                 ) {
                     latestConnectedServiceRuntimeIdentity = null;
+                    connectedServiceRuntimeIdentityGeneration += 1;
                 }
             } catch (error) {
                 verifiedRuntimeIdentity = null;
@@ -3590,7 +3598,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
     // A usage-limit failure names no reset. Before it is reported, read the provider's rate limits once
     // and keep the reset only if the read is proven to describe the failed turn's account: the live
     // account names that nonempty id before the request and after the answer, and the runtime applied
-    // that account throughout. Nothing earlier is retained. A read that cannot establish the account
+    // that account throughout, with no identity change at all in between (the identity generation is
+    // unchanged). Nothing earlier is retained. A read that cannot establish the account
     // leaves the reset unknown; the failure is reported and the failover runs as before.
     const readProvenUsageLimitResetAtMs = async (
         value: unknown,
@@ -3614,6 +3623,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 : null;
         };
         try {
+            const identityGenerationBeforeRead = connectedServiceRuntimeIdentityGeneration;
             const appliedAccountIdBeforeRead = appliedAccountId();
             const liveBeforeRead = await readLiveAccountIdentity();
             const client = await ensureClient();
@@ -3628,6 +3638,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 liveAccountIdAfterRead: liveAfterRead.activeAccountId,
                 appliedAccountIdBeforeRead,
                 appliedAccountIdAfterRead: appliedAccountId(),
+                identityGenerationBeforeRead,
+                identityGenerationAfterRead: connectedServiceRuntimeIdentityGeneration,
             });
             return proven ? resolveCodexSpentUsageWindowResetAtMs({ rawSnapshot, receivedAtMs, nowMs: Date.now() }) : null;
         } catch (error) {
@@ -5285,6 +5297,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             managedScalarFallback = false;
             nextClientConnectedServiceIdentity = latestConnectedServiceRuntimeIdentity ?? nextClientConnectedServiceIdentity;
             latestConnectedServiceRuntimeIdentity = null;
+            connectedServiceRuntimeIdentityGeneration += 1;
             await disposeClient();
             turnInFlight = false;
             clearActiveTurnSteerability();
@@ -5714,6 +5727,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             if (!applied.applied) {
                 if (applied.appliedVia === 'direct_live_hot_auth' && applied.activeAccountId) {
                     latestConnectedServiceRuntimeIdentity = buildAppliedRuntimeIdentity(applied.activeAccountId, null);
+                    connectedServiceRuntimeIdentityGeneration += 1;
                 }
                 const partialAppliedIdentity = latestConnectedServiceRuntimeIdentity;
                 return {
@@ -5733,6 +5747,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             const appliedRuntimeIdentity = buildAppliedRuntimeIdentity(applied.activeAccountId, null);
             latestConnectedServiceRuntimeIdentity = appliedRuntimeIdentity;
+            connectedServiceRuntimeIdentityGeneration += 1;
             if (applied.durability.persisted === false) {
                 const errorCode = applied.durability.errorCode;
                 return {
@@ -5765,6 +5780,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         accountLabel,
                     };
                     latestConnectedServiceRuntimeIdentity = observationIdentity;
+                    connectedServiceRuntimeIdentityGeneration += 1;
                 } catch (error) {
                     logger.debug('[codex-app-server] Failed to read account diagnostics after connected-service auth apply (non-fatal)', error);
                 }
