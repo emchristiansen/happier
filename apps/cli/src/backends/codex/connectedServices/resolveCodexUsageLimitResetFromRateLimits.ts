@@ -12,31 +12,85 @@ export type CodexRateLimitAccount = Readonly<{
   activeAccountId: string;
 }>;
 
-/**
- * The last provider rate-limit snapshot a Codex runtime received (`account/rateLimits/updated` or
- * `account/rateLimits/read`), when it was received, and the account the runtime was serving then.
- * The provider's relative reset fields are read against `observedAtMs`.
- */
-export type CodexRateLimitObservation = Readonly<{
-  rawSnapshot: unknown;
-  observedAtMs: number;
-  account: CodexRateLimitAccount | null;
+/** One usage window as the provider last reported it for one account; the reset is absolute. */
+export type CodexRateLimitWindowEvidence = Readonly<{
+  remainingPct: number | null;
+  resetAtMs: number | null;
 }>;
 
 /**
- * When the spent allowance of a usage-limit failure resets, from the provider's own rate-limit
- * windows: the latest reset among the usage windows the snapshot shows spent (0% remaining) with a
- * reset still ahead of `nowMs`. The member stays spent until every spent window has reset, so the
- * latest one counts. Null when the snapshot shows no spent window with a future reset.
+ * The provider's own usage windows for exactly one account, built only from rate-limit updates that
+ * account produced. Each update's relative resets were made absolute at the time it was received, so
+ * a later sparse update never re-times them.
+ */
+export type CodexRateLimitResetEvidence = Readonly<{
+  account: CodexRateLimitAccount;
+  windowsByMeterId: ReadonlyMap<string, CodexRateLimitWindowEvidence>;
+}>;
+
+/** Which account produced a rate-limit update, as far as the runtime could prove it. */
+export type CodexRateLimitUpdateProducer =
+  /** The update is attributed to this account (live-account proof, or the runtime's applied identity unchanged since the update arrived). */
+  | Readonly<{ kind: 'verified'; account: CodexRateLimitAccount }>
+  /** A live-account read contradicted the runtime's applied identity: no account may own this update. */
+  | Readonly<{ kind: 'contradicted' }>
+  /** No account identity was applied when the update arrived. */
+  | Readonly<{ kind: 'unattributed' }>;
+
+function sameAccount(left: CodexRateLimitAccount, right: CodexRateLimitAccount): boolean {
+  return left.profileId === right.profileId && left.activeAccountId === right.activeAccountId;
+}
+
+/**
+ * Folds one provider rate-limit update into the reset evidence.
+ * - Only a verified producing account's update is recorded, and only from the update's own fields:
+ *   nothing retained from another account (or from the runtime's merged display snapshot) is ever
+ *   attributed to it.
+ * - An update from another account than the evidence's replaces the evidence entirely.
+ * - A sparse update from the same account overrides only the window fields it carries; a window it
+ *   leaves out, or a field it leaves out, keeps its earlier value and its earlier absolute reset.
+ * - A contradicted update discards the evidence: the runtime no longer knows which account it serves.
+ * - An unattributed update changes nothing.
+ */
+export function recordCodexRateLimitResetEvidence(input: Readonly<{
+  previous: CodexRateLimitResetEvidence | null;
+  rawUpdate: unknown;
+  receivedAtMs: number;
+  producer: CodexRateLimitUpdateProducer;
+}>): CodexRateLimitResetEvidence | null {
+  const { producer } = input;
+  if (producer.kind === 'contradicted') return null;
+  if (producer.kind === 'unattributed') return input.previous;
+  const retained = input.previous && sameAccount(input.previous.account, producer.account)
+    ? input.previous.windowsByMeterId
+    : new Map<string, CodexRateLimitWindowEvidence>();
+  const windowsByMeterId = new Map(retained);
+  for (const meter of mapCodexRateLimitPayloadToQuotaMeters(input.rawUpdate, input.receivedAtMs)
+    .map(normalizeConnectedServiceAuthGroupQuotaMeter)
+    .filter(isConnectedServiceAuthGroupUsageMeter)) {
+    const earlier = windowsByMeterId.get(meter.meterId);
+    windowsByMeterId.set(meter.meterId, {
+      remainingPct: meter.remainingPct ?? earlier?.remainingPct ?? null,
+      resetAtMs: meter.resetAtMs ?? earlier?.resetAtMs ?? null,
+    });
+  }
+  return { account: producer.account, windowsByMeterId };
+}
+
+/**
+ * When the spent allowance resets, from the provider's own usage windows: the latest reset among the
+ * windows shown spent (0% remaining) with a reset still ahead of `nowMs`. The member stays spent until
+ * every spent window has reset, so the latest one counts. Null when no spent window has a future reset.
  */
 export function resolveCodexSpentUsageWindowResetAtMs(
-  observation: CodexRateLimitObservation,
+  evidence: CodexRateLimitResetEvidence,
   nowMs: number,
 ): number | null {
-  const resets = mapCodexRateLimitPayloadToQuotaMeters(observation.rawSnapshot, observation.observedAtMs)
-    .map(normalizeConnectedServiceAuthGroupQuotaMeter)
-    .filter((meter) => isConnectedServiceAuthGroupUsageMeter(meter) && isConnectedServiceAuthGroupMeterExhausted(meter))
-    .map((meter) => meter.resetAtMs)
+  const resets = [...evidence.windowsByMeterId.entries()]
+    .filter(([meterId, window]) => isConnectedServiceAuthGroupMeterExhausted({
+      meterId, limitCategory: 'usage_limit', remainingPct: window.remainingPct, resetAtMs: window.resetAtMs, providerLimitId: null,
+    }))
+    .map(([, window]) => window.resetAtMs)
     .filter((resetAtMs): resetAtMs is number => resetAtMs !== null && resetAtMs > nowMs);
   return resets.length > 0 ? Math.max(...resets) : null;
 }
@@ -44,27 +98,22 @@ export function resolveCodexSpentUsageWindowResetAtMs(
 /**
  * Codex's usage-limit turn error carries no reset time (its app-server error names only
  * `usageLimitExceeded`; the reset appears only in the human message). The provider's structured
- * reset is in the rate-limit snapshot the runtime already holds. A usage-limit classification with no
- * reset takes it from that snapshot, but only when the snapshot was received while the runtime served
- * the same account as the failed turn; any other classification, or a snapshot of another account,
- * is returned unchanged. The daemon records the reset on the member (`quotaExhaustedUntilMs`,
- * `providerResetsAtMs`), and every draw excludes the member until then.
+ * reset is in the rate-limit updates the runtime already receives. A usage-limit classification with
+ * no reset takes it from the reset evidence of the account the failed turn was issued on, and from no
+ * other; any other classification is returned unchanged. The daemon records the reset on the member
+ * (`quotaExhaustedUntilMs`, `providerResetsAtMs`), and every draw excludes the member until then.
  */
 export function withCodexUsageLimitResetFromRateLimits<
   T extends Readonly<{ kind: string; resetsAtMs: number | null }>,
 >(input: Readonly<{
   classification: T | null;
   failedAccount: CodexRateLimitAccount | null;
-  observation: CodexRateLimitObservation | null;
+  evidence: CodexRateLimitResetEvidence | null;
   nowMs: number;
 }>): T | null {
-  const { classification, failedAccount, observation } = input;
+  const { classification, failedAccount, evidence } = input;
   if (!classification || classification.kind !== 'usage_limit' || classification.resetsAtMs !== null) return classification;
-  if (!failedAccount || !observation?.account) return classification;
-  if (observation.account.profileId !== failedAccount.profileId
-    || observation.account.activeAccountId !== failedAccount.activeAccountId) {
-    return classification;
-  }
-  const resetsAtMs = resolveCodexSpentUsageWindowResetAtMs(observation, input.nowMs);
+  if (!failedAccount || !evidence || !sameAccount(evidence.account, failedAccount)) return classification;
+  const resetsAtMs = resolveCodexSpentUsageWindowResetAtMs(evidence, input.nowMs);
   return resetsAtMs === null ? classification : { ...classification, resetsAtMs };
 }

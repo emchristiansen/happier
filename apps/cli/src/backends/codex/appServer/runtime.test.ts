@@ -1298,6 +1298,21 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            }, 8);',
         '            continue;',
         '        }',
+        '        if (text === "usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 8);',
+        '            continue;',
+        '        }',
+        '        if (text === "spent-notification-then-usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1999999999 }, secondary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1999990000 } } } }) + "\\n");',
+        '            }, 4);',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 12);',
+        '            continue;',
+        '        }',
         '        if (text === "rate-limit-update") {',
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", limitName: null, primary: { usedPercent: 88, windowDurationMins: 300, resetsAt: 1779098400 }, secondary: null, credits: null, planType: "pro", rateLimitReachedType: null } } }) + "\\n");',
@@ -10268,6 +10283,73 @@ describe('createCodexAppServerRuntime', () => {
         } finally {
             await runtime.reset();
         }
+    });
+
+    describe('usage-limit reset from the account that produced the rate limits', () => {
+        // Codex's usage-limit turn error names no reset. The runtime reads the rate limits once with
+        // live-account proof and attributes the reset only to the account the failed turn ran on.
+        const WEEKLY_RESET_ISO = '2033-05-18T03:33:20.000Z';
+        const memberHomeIdentity = {
+            serviceId: 'openai-codex' as const, activeAccountId: 'acct_live_codex', accountLabel: null,
+            profileId: 'b', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', credentialFingerprint: 'sha256:account-b',
+            source: 'spawn_selection' as const,
+        };
+
+        async function failWithoutReset(prefix: string, prompt: string, fixture: Parameters<typeof createRuntimeFixture>[1]) {
+            const { root, fakeAppServer } = await createRuntimeFixture(prefix, fixture);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-evidence',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            try {
+                await runtime.startOrLoad({});
+                const error = await runtime.sendPrompt(prompt).then(() => null, (failure: unknown) => failure);
+                return (error as { runtimeAuthClassification?: { kind: string; resetsAtMs: number | null } } | null)?.runtimeAuthClassification ?? null;
+            } finally {
+                await runtime.reset();
+            }
+        }
+
+        it('carries the spent window reset read with live proof of the failed turn account', async () => {
+            const classification = await failWithoutReset('happier-codex-reset-verified-', 'usage-limit-no-reset', {
+                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } },
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+        });
+
+        it('takes no reset when the live account read names another account', async () => {
+            const classification = await failWithoutReset('happier-codex-reset-mismatch-', 'usage-limit-no-reset', {
+                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } },
+                accountReadResult: { account: { id: 'acct_other', email: 'other@example.test' } },
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+        });
+
+        it('never attributes a pushed spent notification to the account; only its own proven read counts', async () => {
+            // The notification shows both windows spent; the account's own proven read shows allowance.
+            const classification = await failWithoutReset('happier-codex-reset-unattributed-', 'spent-notification-then-usage-limit-no-reset', {
+                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 30, resets_at: WEEKLY_RESET_ISO } },
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+        });
+
+        it('takes no reset when the rate-limit read fails', async () => {
+            const classification = await failWithoutReset('happier-codex-reset-read-failed-', 'usage-limit-no-reset', {
+                rejectRateLimitRead: true,
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+        });
     });
 
     it('fails closed instead of joining a mismatched live account to the seeded profile and generation', async () => {

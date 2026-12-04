@@ -118,6 +118,18 @@ describe('a spent or held member is never drawn', () => {
     expect(isPerSessionMemberEligible(state, 'b', RESET_AT_MS + 1, QUOTA_FRESHNESS_MS, [], false)).toBe(true);
   });
 
+  it.each(STRATEGIES)('%s: a capacity limit overlapping the spent interval does not turn it into a hint', (strategy) => {
+    const state = switchState(strategy, RESET_AT_MS);
+    const memberStatesByProfileId = new Map(state.memberStatesByProfileId);
+    // The capacity blocker is the exclusion the selection reports first; the spent interval still holds.
+    memberStatesByProfileId.set('b', { ...memberStatesByProfileId.get('b'), capacityLimitedUntilMs: NOW + 60_000 });
+    const overlapping = { ...state, memberStatesByProfileId } as ConnectedServiceAuthGroupSwitchState;
+    expect(isPerSessionMemberEligible(overlapping, 'b', NOW, QUOTA_FRESHNESS_MS, [], true)).toBe(false);
+    // After the capacity limit ends, the spent interval alone still refuses the member until its reset.
+    expect(isPerSessionMemberEligible(overlapping, 'b', NOW + 120_000, QUOTA_FRESHNESS_MS, [], true)).toBe(false);
+    expect(isPerSessionMemberEligible(overlapping, 'b', RESET_AT_MS + 1, QUOTA_FRESHNESS_MS, [], true)).toBe(true);
+  });
+
   it('a usage-limit failure with no reset keeps only the policy cooldown, which per_session_uniform failover treats as a hint', () => {
     const state = switchState('per_session_uniform', null);
     expect(isPerSessionMemberEligible(state, 'b', NOW, QUOTA_FRESHNESS_MS, [], false)).toBe(false);

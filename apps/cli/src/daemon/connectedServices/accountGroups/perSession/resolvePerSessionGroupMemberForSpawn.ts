@@ -11,6 +11,7 @@ import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBi
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
 import {
   hasRecordedUsageLimitAwaitingReset,
+  reconcileMemberRuntimeStateWithFreshQuotaEvidence,
   hasSpentUsageWindowAwaitingReset,
   selectConnectedServiceAuthGroupCandidate,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
@@ -117,8 +118,17 @@ export function isPerSessionMemberEligible(
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
   // A usage-limit failure that named its reset marks the member spent until then (the provider's own
   // reset, recorded on the member as `quotaExhaustedUntilMs`/`providerResetsAtMs`). That is known
-  // exhaustion, not a transient hint: no strategy may draw the member before the reset.
-  if (reason === 'quota_exhausted' && hasRecordedUsageLimitAwaitingReset(state.memberStatesByProfileId.get(profileId), nowMs)) {
+  // exhaustion, not a transient hint: no strategy may draw the member before the reset, whichever
+  // blocker the selection happened to report first (a capacity limit can overlap it). Only fresh
+  // positive quota evidence clears it, exactly as the selection reconciles it.
+  const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state: state.memberStatesByProfileId.get(profileId) ?? null,
+    quotaSnapshot: snapshot ?? null,
+    quotaFreshnessMs,
+    policy: state.policy,
+    nowMs,
+  });
+  if (hasRecordedUsageLimitAwaitingReset(effectiveState, nowMs)) {
     return false;
   }
   return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
