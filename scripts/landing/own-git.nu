@@ -11,11 +11,16 @@
 # repository of its own instead of being redirected (gitRepoHarness.initBareRemote failed under the exported variables).
 #
 # Exits: 75 (the queue runs it again) when this script's own setup fails, or when the work tree already has a `.git`
-# (never overwritten); otherwise the command's exit code, after the `.git` file and the throwaway are removed, whether
-# the command passed or failed.
+# that is not this script's (never overwritten); otherwise the command's exit code, after the `.git` file and the
+# throwaway are removed, whether the command passed or failed.
+#
+# A run ended by a signal cannot clean up, and its `.git` file would make every later run in that slot exit 75. So a
+# `.git` file naming a throwaway this script made (its directory name starts with THROWAWAY_PREFIX) is the leftover of
+# an ended run, and is removed with that throwaway before setup; a slot runs one command at a time, so no live run owns it.
 
 const SETUP_FAILED = 75
-const GIT_VARIABLES = [GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE]
+# The name every throwaway directory of this script starts with; it marks a leftover `.git` file as this script's own.
+const THROWAWAY_PREFIX = "happier-landing-own-git."
 
 # Runs git with none of the queue's git variables, so it acts only on what its arguments name.
 def --wrapped plain-git [...arguments: string] {
@@ -25,11 +30,22 @@ def --wrapped plain-git [...arguments: string] {
 def --wrapped main [...command: string] {
   let store = $env.GIT_DIR? | default ""
   let candidate = $env.LANDING_CANDIDATE? | default ""
-  let work_tree = $env.GIT_WORK_TREE? | default "" | path expand
-  if ($command | is-empty) or ($store | is-empty) or ($candidate | is-empty) or ($work_tree | is-empty) { exit $SETUP_FAILED }
+  let given_work_tree = $env.GIT_WORK_TREE? | default ""
+  if ($command | is-empty) or ($store | is-empty) or ($candidate | is-empty) or ($given_work_tree | is-empty) { exit $SETUP_FAILED }
+  let work_tree = ($given_work_tree | path expand)
   let dot_git = ($work_tree | path join ".git")
-  if ($dot_git | path exists) { exit $SETUP_FAILED }
-  let dir = try { ^mktemp -d | str trim } catch { exit $SETUP_FAILED }
+  if ($dot_git | path exists) {
+    let leftover = if ($dot_git | path type) == "file" {
+      open --raw $dot_git | parse --regex '^gitdir: (?<gitdir>.+)\n?$' | get gitdir.0?
+    } else { null }
+    let ours = if $leftover == null { false } else {
+      ($leftover | path basename) == "git" and ($leftover | path dirname | path basename | str starts-with $THROWAWAY_PREFIX)
+    }
+    if not $ours { exit $SETUP_FAILED }
+    ^rm -f $dot_git
+    ^rm -rf ($leftover | path dirname)
+  }
+  let dir = try { ^mktemp -d -t $"($THROWAWAY_PREFIX)XXXXXXXX" | str trim } catch { exit $SETUP_FAILED }
   let own = $"($dir)/git"
   let setup = try {
     plain-git init --bare -q $own
