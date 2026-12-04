@@ -21,6 +21,8 @@ def --wrapped main [...command: string] {
       ^env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git init --bare -q $own
       let objects = ($store | path expand | path join objects)
       $objects | save --force $"($own)/objects/info/alternates"
+      # The slot is a jj workspace: its `.jj/` is not the tests' to see as untracked.
+      ".jj/\n" | save --append $"($own)/info/exclude"
       ^env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git --git-dir $own update-ref --no-deref HEAD $candidate
       # The index starts empty; fill it from HEAD so `git status` and `git diff` see only real differences.
       ^env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE $"GIT_INDEX_FILE=($dir)/index" git --git-dir $own --work-tree $work_tree read-tree HEAD
