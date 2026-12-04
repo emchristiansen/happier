@@ -146,6 +146,10 @@ import {
     type CodexConnectedServiceRuntimeFailureClassification,
 } from '../connectedServices/classifyCodexConnectedServiceAuthFailure';
 import {
+    withCodexUsageLimitResetFromRateLimits,
+    type CodexRateLimitObservation,
+} from '../connectedServices/resolveCodexUsageLimitResetFromRateLimits';
+import {
     readCodexLiveAccountIdentityFromClient,
     readCodexLiveAccountIdentity,
     type CodexLiveAccountIdentity,
@@ -1010,14 +1014,16 @@ function isMeaningfulCodexContextWindowRecoveryActivity(update: CodexAppServerSt
 
 function createCodexAppServerTurnFailure(
     value: unknown,
-    sourceAccountIdentity?: Pick<
+    sourceAccountIdentity: Pick<
         CodexConnectedServiceRuntimeAppliedIdentity,
         'activeAccountId' | 'accountLabel' | 'profileId' | 'groupId' | 'generation' | 'credentialFingerprint'
         | 'credentialRevision'
     > | null,
+    /** The runtime's last provider rate-limit snapshot, the source of a usage-limit failure's reset. */
+    rateLimitObservation: CodexRateLimitObservation | null,
 ): Error {
     const payload = readCodexAppServerErrorPayload(value);
-    const runtimeAuthClassification = classifyCodexConnectedServiceAuthFailure({
+    const observedClassification = classifyCodexConnectedServiceAuthFailure({
         providerErrorPath: true,
         error: value,
         serviceId: 'openai-codex',
@@ -1032,6 +1038,14 @@ function createCodexAppServerTurnFailure(
                 credentialFingerprint: sourceAccountIdentity.credentialFingerprint,
             }
             : null,
+    });
+    const runtimeAuthClassification = withCodexUsageLimitResetFromRateLimits({
+        classification: observedClassification,
+        failedAccount: sourceAccountIdentity
+            ? { profileId: sourceAccountIdentity.profileId, activeAccountId: sourceAccountIdentity.activeAccountId }
+            : null,
+        observation: rateLimitObservation,
+        nowMs: Date.now(),
     });
     return new CodexAppServerTurnFailure(
         payload ? formatCodexAppServerErrorPayloadMessage(payload) ?? 'Codex app-server turn failed' : 'Codex app-server turn failed',
@@ -1297,6 +1311,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let permissionSupport: CodexAppServerPermissionSupport = 'unknown';
     let managedScalarFallback = false;
     let lastRateLimitSnapshot: unknown = null;
+    let lastRateLimitObservation: CodexRateLimitObservation | null = null;
     let onPromptAcceptedByProvider: CodexAppServerPromptAcceptedCallback | null = null;
     let onUndeliverablePrompts: CodexAppServerUndeliverablePromptsCallback | null = null;
     let onPromptsEffectMayHaveOccurred: CodexAppServerPromptsEffectMayHaveOccurredCallback | null = null;
@@ -1502,6 +1517,14 @@ export function createCodexAppServerRuntime(params: Readonly<{
             ? mergeSparseCodexSnapshotUpdate(lastRateLimitSnapshot, rawSnapshot)
             : rawSnapshot;
         lastRateLimitSnapshot = snapshot;
+        const observedIdentity = options?.operationIdentityAtStart ?? latestConnectedServiceRuntimeIdentity;
+        lastRateLimitObservation = {
+            rawSnapshot: snapshot,
+            observedAtMs: Date.now(),
+            account: observedIdentity
+                ? { profileId: observedIdentity.profileId, activeAccountId: observedIdentity.activeAccountId }
+                : null,
+        };
         let liveIdentity: CodexLiveAccountIdentity | null = null;
         const operationIdentity = options?.operationIdentityAtStart ?? null;
         let verifiedRuntimeIdentity = operationIdentity
@@ -3602,6 +3625,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             const failure = createCodexAppServerTurnFailure(
                 notificationParams,
                 activeTurn?.connectedServiceRuntimeIdentityAtStart ?? null,
+                lastRateLimitObservation,
             );
             // Context-window compaction retries are still local to the prompt
             // operation. All connected-service failures settle and report here.

@@ -9,7 +9,11 @@ import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedSe
 import type { ConnectedServiceBindingSelection } from '../../parseConnectedServicesBindings';
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
-import { hasSpentUsageWindowAwaitingReset, selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import {
+  hasRecordedUsageLimitAwaitingReset,
+  hasSpentUsageWindowAwaitingReset,
+  selectConnectedServiceAuthGroupCandidate,
+} from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
@@ -111,6 +115,12 @@ export function isPerSessionMemberEligible(
   const snapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
   if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
+  // A usage-limit failure that named its reset marks the member spent until then (the provider's own
+  // reset, recorded on the member as `quotaExhaustedUntilMs`/`providerResetsAtMs`). That is known
+  // exhaustion, not a transient hint: no strategy may draw the member before the reset.
+  if (reason === 'quota_exhausted' && hasRecordedUsageLimitAwaitingReset(state.memberStatesByProfileId.get(profileId), nowMs)) {
+    return false;
+  }
   return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
 }
 
