@@ -33,17 +33,17 @@ for arg in "$@"; do
 done
 owner_file="${join(listenerFixtureRoot, 'listeners')}/$port"
 if [ -n "$port" ] && [ -f "$owner_file" ]; then
-  owner_pid="$(/bin/cat "$owner_file")"
+  IFS= read -r owner_pid < "$owner_file" || exit 2
   if [ "\${TEST_EXPO_LISTENER_MARKERS_ONLY:-0}" = "1" ]; then
     printf '%s\n' "$owner_pid"
     exit 0
   fi
-  owner_state="$(/bin/ps -o stat= -p "$owner_pid" 2>/dev/null)"
-  if [ -n "$owner_state" ] && ! printf '%s' "$owner_state" | /usr/bin/grep -q 'Z'; then
-    printf '%s\n' "$owner_pid"
-    exit 0
-  fi
-  /bin/rm -f "$owner_file"
+  owner_state="$(ps -o stat= -p "$owner_pid" 2>/dev/null)"
+  case "$owner_state" in
+    ''|*Z*) ;;
+    *) printf '%s\\n' "$owner_pid"; exit 0 ;;
+  esac
+  rm -f "$owner_file"
   exit 1
 fi
 if [ "\${TEST_EXPO_LISTENER_MARKERS_ONLY:-0}" = "1" ]; then
@@ -208,13 +208,13 @@ test('ensureDevExpoServer reselects after a foreign Metro collision and publishe
         "const { spawn } = require('node:child_process');",
         "const port = Number(process.env.RCT_METRO_PORT);",
         "if (current === 1) {",
-        "  const source = `const http=require('node:http');const fs=require('node:fs');http.createServer((req,res)=>res.end(req.url==='/status'?'packager-status:running':'foreign')).listen(${port},'127.0.0.1',()=>{fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR+'/${port}',String(process.pid));console.log('ready')});setInterval(()=>{},1000);`;",
+        "  const source = `const http=require('node:http');const fs=require('node:fs');http.createServer((req,res)=>res.end(req.url==='/status'?'packager-status:running':'foreign')).listen(${port},'127.0.0.1',()=>{fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR+'/${port}',String(process.pid) + '\\\\n');console.log('ready')});setInterval(()=>{},1000);`;",
         "  const responder = spawn(process.execPath, ['-e', source], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });",
         "  responder.stdout.once('data', () => console.log('foreign-responder:' + responder.pid));",
         "  setInterval(() => {}, 1000);",
         "} else {",
         "  const http = require('node:http');",
-        "  http.createServer((req,res)=>res.end(req.url === '/status' ? 'packager-status:running' : 'owned')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid)));",
+        "  http.createServer((req,res)=>res.end(req.url === '/status' ? 'packager-status:running' : 'owned')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n'));",
         "}",
       ].join('\n') + '\n',
       'utf-8'
@@ -377,7 +377,7 @@ test('ensureDevExpoServer restarts when running Expo state targets a different A
         "const port = Number(process.env.RCT_METRO_PORT);",
         "http.createServer((req, res) => {",
         "  res.end(req.url === '/status' ? 'packager-status:running' : 'expo-owned');",
-        "}).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid)));",
+        "}).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n'));",
       ].join('\n') + '\n',
       'utf-8'
     );
@@ -455,7 +455,7 @@ test('ensureDevExpoServer restarts mobile dev-client when running Expo state tar
         '#!/usr/bin/env node',
         "const http = require('node:http');",
         "const port = Number(process.env.RCT_METRO_PORT);",
-        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid)));",
+        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n'));",
       ].join('\n') + '\n',
       'utf-8'
     );
@@ -556,7 +556,7 @@ test('ensureDevExpoServer stops prior stack-owned Expo process for automatic Tai
         "const port = Number(process.env.RCT_METRO_PORT);",
         "http.createServer((req, res) => {",
         "  res.end(req.url === '/status' ? 'packager-status:running' : 'expo-owned');",
-        "}).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid)));",
+        "}).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n'));",
       ].join('\n') + '\n',
       'utf-8'
     );
@@ -678,7 +678,7 @@ test('ensureDevExpoServer in stack mode does not adopt port-only fallback as alr
         '#!/usr/bin/env node',
         "const http = require('node:http');",
         "const port = Number(process.env.RCT_METRO_PORT);",
-        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid)));",
+        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n'));",
       ].join('\n') + '\n',
       'utf-8'
     );
@@ -814,7 +814,7 @@ test('ensureDevExpoServer in stable port mode stops stack-owned leftover Expo pr
         "const http = require('node:http');",
         "const fs = require('node:fs');",
         "const port = Number(process.env.RCT_METRO_PORT);",
-        "fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid));",
+        "fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/' + port, String(process.pid) + '\\n');",
         "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1');",
       ].join('\n') + '\n',
       'utf-8',
@@ -846,7 +846,7 @@ test('ensureDevExpoServer in stable port mode stops stack-owned leftover Expo pr
           'const port = Number(process.env.TEST_PORT);',
           "const marker = process.env.TEST_EXPO_LISTENER_DIR + '/' + port;",
           "const srv = net.createServer(() => {});",
-          "srv.listen(port, undefined, () => { fs.writeFileSync(marker, String(process.pid)); process.stdout.write('ready\\n'); });",
+          "srv.listen(port, undefined, () => { fs.writeFileSync(marker, String(process.pid) + '\\n'); process.stdout.write('ready\\n'); });",
           "process.on('SIGTERM', () => { try { fs.unlinkSync(marker); } catch {} srv.close(() => process.exit(0)); });",
           "setInterval(() => {}, 1000);",
         ].join(''),
