@@ -732,7 +732,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             // A replaced publisher is refused. Every path that replaces or retires a publisher moves the
             // session away from this registration's exact (generation, fence) pair: a newer registration
             // bumps `publisherGeneration` and the fence, an explicit close or machine stop clears
-            // `publisherGenerationLastActiveAt`, and a released UI stop rewrites `lastActiveAt`.
+            // `publisherGenerationLastActiveAt`, and so does an accepted released-UI Stop.
             if (
                 session.publisherGeneration !== registration.publisherGeneration
                 || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
