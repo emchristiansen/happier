@@ -1,0 +1,318 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceId } from '@happier-dev/protocol';
+
+import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
+import {
+  resolveConnectedServiceContinuationInterruptionForSwitch,
+  resolveContinuationResumePromptMode,
+} from '@/daemon/startDaemon';
+import type { Credentials } from '@/persistence';
+import type { TrackedSession } from '@/daemon/types';
+
+import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY, type ConnectedServiceChildSelection } from '../connectedServiceChildEnvironment';
+import { createConnectedServiceMemberHoldStore } from '../accountGroups/holds/connectedServiceMemberHolds';
+import { buildObservedFailureMemberRuntimeState } from '../accountGroups/memberRuntimeState';
+import { PerSessionAssignmentLedger } from '../accountGroups/perSession/PerSessionAssignmentLedger';
+import { PerSessionFailoverCoordinator } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
+import { readPerSessionSessionBinding } from '../accountGroups/perSession/readPerSessionSessionBinding';
+import { normalizeConnectedServiceAuthGroupPolicy } from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchState';
+import type { ConnectedServiceAuthGroupSwitchState } from '../accountGroups/switching/pipeline/switchPipeline';
+import { USAGE_LIMIT_CONTINUATION_RESUME_PROMPT } from '../continuation/continuationResumePrompt';
+import { createConnectedServiceContinuationHandler } from '../continuation/createConnectedServiceContinuationMessageDispatcher';
+import type { ConnectedServiceRuntimeAuthApplyCapability } from '../credentials/lifecycleTypes';
+import { switchSessionConnectedServiceAuth } from '../sessionAuthSwitch/switchSessionConnectedServiceAuth';
+import {
+  ConnectedServiceSessionAuthSwitchLockRegistry,
+  createConnectedServiceSessionAuthSwitchCore,
+} from './connectedServiceSessionAuthSwitchCore';
+import { handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
+import { withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
+import type { ConnectedServiceRuntimeFailureClassification } from './types';
+
+/**
+ * After a failure-driven per-session failover, the session is told to go on: the daemon queues the
+ * usage-limit continuation prompt on the session, on its new member, as an ordinary Pending entry that
+ * yields to any user message already queued (`continuation_if_no_queued_user_input`).
+ *
+ * Composed as the daemon composes it (startDaemon.ts, the runtime-auth failure handler): the runner's
+ * member-home report, the real intake, the real per-session coordinator, decision and ledger with
+ * holds and spent members, the daemon's per-session apply mapping onto the real switch FSM, and the
+ * daemon's continuation handler with its own resume-prompt and interruption resolution. Only the
+ * Happier server (session lookup and the Pending queue) and the provider process are synthetic.
+ *
+ * An automatic per-session application persists the new member and returns `metadata_updated`
+ * (`spawn_next_turn`); the recovery owner (the intake) then restarts the runner and queues the
+ * continuation itself. It does not go through the continuation-application correlation, which only
+ * the shared generation consumer settles, so the daemon's unwrapped per-session apply loses nothing.
+ */
+const transport = vi.hoisted(() => ({
+  fetchSessionById: vi.fn(),
+  enqueuePendingQueueV2MessageViaHttp: vi.fn(),
+  callSessionRpc: vi.fn(),
+}));
+vi.mock('@/session/transport/http/sessionsHttp', () => ({ fetchSessionById: transport.fetchSessionById }));
+vi.mock('@/api/session/pendingQueueV2Transport', () => ({ enqueuePendingQueueV2MessageViaHttp: transport.enqueuePendingQueueV2MessageViaHttp }));
+vi.mock('@/session/transport/rpc/sessionRpc', () => ({ callSessionRpc: transport.callSessionRpc }));
+
+const credentials: Credentials = { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32) } };
+const CREDENTIAL_REVISION = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
+const NOW = 7_000_000;
+const FAILED_AT_MS = NOW - 2_000;
+const ARMED_AT_MS = NOW - 1_000;
+const SPENT_UNTIL_MS = NOW + 6 * 24 * 60 * 60 * 1000;
+const FAILED_TURN_ID = 'failed-turn';
+/** Draws across the whole unit interval: no draw may land on the spent or the held member. */
+const DRAW_SAMPLES = [0, 0.25, 0.5, 0.75, 0.999];
+
+type Provider = Readonly<{
+  label: string;
+  serviceId: ConnectedServiceId;
+  groupId: string;
+  agentId: 'codex' | 'claude';
+  /** What the provider's runner classifies on its member home, before the shared member-home marking. */
+  observe: (profileId: string) => ConnectedServiceRuntimeFailureClassification;
+}>;
+
+const CODEX: Provider = {
+  label: 'Codex',
+  serviceId: 'openai-codex',
+  groupId: 'codex-all',
+  agentId: 'codex',
+  observe: (profileId) => {
+    const classification = classifyCodexConnectedServiceAuthFailure({
+      providerErrorPath: true,
+      error: { codexErrorInfo: 'usageLimitExceeded', message: 'You have hit your usage limit.' },
+      serviceId: 'openai-codex',
+      profileId,
+      groupId: null,
+      sourceAccountIdentity: { providerAccountId: `acct-${profileId}`, accountLabel: null, credentialRevision: CREDENTIAL_REVISION },
+    });
+    if (!classification) throw new Error('expected a Codex usage-limit classification');
+    return classification;
+  },
+};
+
+const CLAUDE: Provider = {
+  label: 'Claude',
+  serviceId: 'claude-subscription',
+  groupId: 'pool',
+  agentId: 'claude',
+  observe: (profileId) => ({
+    kind: 'usage_limit', serviceId: 'claude-subscription', profileId, groupId: null, credentialRevision: CREDENTIAL_REVISION,
+    resetsAtMs: null, retryAfterMs: null, planType: null, rateLimits: null, source: 'structured_provider_error',
+  }),
+};
+
+type PendingEntry = Readonly<{ localId: string; text: string; continuation: boolean }>;
+
+/** The Happier server's Pending queue: a continuation is admitted only while no user message is queued. */
+function serveSession(sessionId: string, connectedServices: unknown, queuedBefore: readonly PendingEntry[]) {
+  const pending: PendingEntry[] = [...queuedBefore];
+  const continuationRequests: string[] = [];
+  const rawSession = V2SessionRecordSchema.parse({
+    id: sessionId, seq: 1, createdAt: 0, updatedAt: FAILED_AT_MS, active: true, activeAt: FAILED_AT_MS,
+    encryptionMode: 'plain', metadata: JSON.stringify({ connectedServices }), metadataVersion: 1,
+    agentState: null, agentStateVersion: 0, dataEncryptionKey: null,
+    latestTurnId: FAILED_TURN_ID, latestTurnStatus: 'failed', latestTurnStatusObservedAt: FAILED_AT_MS,
+  });
+  transport.fetchSessionById.mockImplementation(async () => rawSession);
+  transport.callSessionRpc.mockResolvedValue({ ok: true });
+  transport.enqueuePendingQueueV2MessageViaHttp.mockImplementation(async ({ body }: {
+    body: { localId: string; deliveryMode?: string; content: { v: { content: { text: string } } } };
+  }) => {
+    const continuation = body.deliveryMode === 'continuation_if_no_queued_user_input';
+    if (continuation) continuationRequests.push(body.localId);
+    if (continuation && pending.some((entry) => !entry.continuation)) {
+      return { didWrite: false, terminal: false, suppressed: true };
+    }
+    pending.push({ localId: body.localId, text: body.content.v.content.text, continuation });
+    return { didWrite: true, terminal: false, suppressed: false };
+  });
+  return { pending, continuationRequests };
+}
+
+const directories: string[] = [];
+
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number }>) {
+  const { serviceId, groupId } = provider;
+  const sessionId = 'c123456789012345678901234';
+  const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
+  directories.push(dir);
+  const policy = ConnectedServiceAuthGroupPolicyV1Schema.parse({
+    v: 1, strategy: 'per_session_softmax', autoSwitch: true, recoveryMode: 'switch_then_resume',
+  });
+  // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
+  // member a failover may draw. c carries the best score, so only the hold keeps it out.
+  const profiles = ['a', 'b', 'c', 'd'];
+  const group: any = {
+    v: 1, serviceId, groupId, displayName: null, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
+    policy,
+    members: profiles.map((profileId, index) => ({
+      v: 1, serviceId, groupId, profileId, enabled: true, priority: index, state: { v: 1 }, createdAt: index, updatedAt: index,
+    })),
+    createdAt: 1, updatedAt: 1,
+  };
+  const holds = createConnectedServiceMemberHoldStore({ filePath: join(dir, 'holds.json') });
+  await holds.set({ serviceId, profileId: 'c', reason: 'operator hold', source: 'test', heldAtMs: NOW - 1, lifetime: { kind: 'until_released' } });
+  const scored = (score: number) => ({ quotaSnapshot: { capturedAtMs: NOW - 1, effectiveRemainingPercent: score } });
+  const spent = buildObservedFailureMemberRuntimeState({
+    existing: null, policy, reason: 'usage_limit', limitCategory: 'usage_limit',
+    retryAtMs: SPENT_UNTIL_MS, providerResetsAtMs: SPENT_UNTIL_MS, planType: 'pro', observedAtMs: NOW - 5_000,
+  });
+  const memberStatesByProfileId = new Map<string, unknown>([['a', scored(60)], ['b', spent], ['c', scored(95)], ['d', scored(40)]]);
+
+  const member = { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-a', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+  const connectedServices = { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId, member } } };
+  const launchSelection: ConnectedServiceChildSelection = {
+    kind: 'profile', serviceId, profileId: 'a', credentialRevision: CREDENTIAL_REVISION,
+  };
+  const tracked = {
+    startedBy: 'daemon', pid: 4242, happySessionId: sessionId, vendorResumeId: 'native-fixture', activeTurnId: FAILED_TURN_ID,
+    spawnOptions: {
+      existingSessionId: sessionId, resume: 'native-fixture', directory: dir,
+      backendTarget: { kind: 'builtInAgent', agentId: provider.agentId },
+      connectedServices,
+      environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([launchSelection]) },
+    },
+  } as unknown as TrackedSession;
+  const server = serveSession(sessionId, connectedServices, options.queuedBefore);
+  const effects: string[] = [];
+
+  const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
+  const core = createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() });
+  const api: any = {
+    getConnectedServiceAuthGroup: async () => group,
+    readConnectedServiceCredentialHealth: async () => ({ kind: 'found', status: 'connected', health: null }),
+  };
+  const coordinator = new PerSessionFailoverCoordinator({
+    loadGroup: async () => group,
+    buildState: async () => ({
+      serviceId, groupId, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0,
+      lastSwitchAt: null, lastSwitchReason: null,
+      policy: normalizeConnectedServiceAuthGroupPolicy(policy),
+      members: profiles.map((profileId, index) => ({ profileId, priority: index, createdAtMs: index, enabled: true })),
+      memberStatesByProfileId,
+      memberHolds: await holds.readForService(serviceId),
+    }) as unknown as ConnectedServiceAuthGroupSwitchState,
+    recordFailure: async () => {},
+    switchSharedGroup: async () => { throw new Error('unexpected shared switch'); },
+    // The daemon's binding read (startDaemon.ts, readSessionBinding).
+    readSessionBinding: ({ serviceId: bindingServiceId, groupId: bindingGroupId }) => (
+      readPerSessionSessionBinding(tracked, bindingServiceId, bindingGroupId)
+    ),
+    // The daemon's per-session apply argument mapping (switchReason automatic_runtime_failure,
+    // the session's own binding) onto the real switch FSM.
+    applyAssignment: async (assignment) => await switchSessionConnectedServiceAuth({
+      core,
+      getChildren: () => [tracked],
+      api,
+      switchReason: 'automatic_runtime_failure',
+      groupSwitchTriggerReason: assignment.reason,
+      executionPolicy: { allowRestartResume: true, allowContinuation: true, source: 'runtime' },
+      postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'no vendor child in this fixture' },
+      resolveContinuity: async () => ({ mode: 'restart_rematerialize' }),
+      restartSession: async () => { effects.push('restart'); },
+      persistSessionBindings: async () => { effects.push('persist'); },
+      hotApply: async () => ({ ok: true }),
+      registerHotApplyTargets: () => {},
+      emitSessionEvent: () => {},
+      emitFromProfileIdByServiceId: new Map([[serviceId, assignment.fromProfileId]]),
+      request: { sessionId: assignment.sessionId, agentId: provider.agentId, bindings: { v: 1, bindingsByServiceId: { [serviceId]: assignment.binding } } },
+    } as any),
+    ledger,
+    releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
+    ownerMachineId: 'machine-1',
+    reservationApi: null,
+    nowMs: () => NOW,
+    deadlineMs: 30_000,
+    quotaFreshnessMs: 300_000,
+    uniformSample: () => options.uniformSample,
+  });
+
+  // The daemon's continuation handler for this failure (startDaemon.ts, continueAfterRuntimeAuthSwitch).
+  const interruptedOriginId = `runtime-auth-attempt:${sessionId}`;
+  const resumePromptMode = await resolveContinuationResumePromptMode({
+    explicit: undefined, readAccountSettings: () => null, loadGroupPolicy: () => group.policy,
+  });
+  const continueAfterRuntimeAuthSwitch = createConnectedServiceContinuationHandler({
+    credentials,
+    interruptedOriginId,
+    resumePromptMode,
+    customResumePrompt: null,
+    recoveryKind: 'usage_limit',
+    runtimeAuthRecovery: { armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
+    resolveInterruption: ({ sessionId: continuedSessionId, action, switchReason }) =>
+      resolveConnectedServiceContinuationInterruptionForSwitch({
+        sessionId: continuedSessionId,
+        interruptedSessionId: sessionId,
+        action,
+        switchReason,
+        failureDriven: true,
+        turnDeferralQueue: { getTurnLifecycleState: () => { throw new Error('a failure-driven switch never reads turn deferral'); } } as never,
+      }),
+  });
+  const continuationTargets: unknown[] = [];
+
+  const report = withPerSessionMemberHomeReport({
+    session: { getMetadataSnapshot: () => ({ connectedServices }) },
+    launchSelection,
+    classification: provider.observe('a'),
+  });
+  const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+    getChildren: () => [tracked],
+    sessionId,
+    switchesThisTurn: 0,
+    classification: report,
+    resolveRegisteredRuntimeAuthFailureSource: () => ({
+      status: 'bound',
+      binding: { serviceId, groupId, profileId: 'a', generation: null, credentialRevision: CREDENTIAL_REVISION },
+      perSessionMemberHome: true,
+    }),
+    runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
+    switchCoordinator: coordinator,
+    restartSession: async () => { effects.push('outer-restart'); },
+    continueAfterRuntimeAuthSwitch: async (value: Parameters<typeof continueAfterRuntimeAuthSwitch>[0] & Readonly<{ target?: unknown }>) => {
+      continuationTargets.push(value.target);
+      await continueAfterRuntimeAuthSwitch(value);
+    },
+    emitSessionEvent: () => {},
+  } as any);
+  return { result, effects, ledger, server, continuationTargets, resumePromptMode };
+}
+
+describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+  afterEach(async () => {
+    vi.resetAllMocks();
+    for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each(DRAW_SAMPLES)('fails over past the spent and the held member and queues the continuation on the session (draw sample %s)', async (uniformSample) => {
+    const { result, effects, ledger, server, continuationTargets, resumePromptMode } = await failOver(provider, { queuedBefore: [], uniformSample });
+    expect(result).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
+    expect(ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['d']);
+    // The new member is persisted, then the recovery owner restarts the runner onto it.
+    expect(effects).toEqual(['persist', 'outer-restart']);
+    expect(continuationTargets).toEqual([{ serviceId: provider.serviceId, groupId: provider.groupId, profileId: 'd', generation: 1 }]);
+    expect(resumePromptMode).toBe('standard');
+    expect(server.continuationRequests).toHaveLength(1);
+    expect(server.pending).toEqual([
+      { localId: server.continuationRequests[0], text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
+    ]);
+  });
+
+  it('leaves a user message queued before the continuation to win: no continuation is queued', async () => {
+    const userMessage = { localId: 'user-message-1', text: 'Actually, do this instead.', continuation: false };
+    const { result, server } = await failOver(provider, { queuedBefore: [userMessage], uniformSample: 0 });
+    expect(result).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
+    // The continuation was offered once, as continuation_if_no_queued_user_input, and refused.
+    expect(server.continuationRequests).toHaveLength(1);
+    expect(server.pending).toEqual([userMessage]);
+  });
+});
