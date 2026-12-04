@@ -36,6 +36,7 @@ import { readMachineTransferFeatureEnv } from "@/app/features/catalog/readFeatur
 import { readSessionScopedSocketBinding, resolveSessionScopedSocketBinding } from "./socket/sessionScopedBinding";
 import { createMachineSocketOwnershipRegistry } from "./socket/machineSocketOwnershipRegistry";
 import { createSessionPublisherPresence } from "@/app/presence/sessionPublisherPresence";
+import type { LiveSessionPublishers } from "@/app/presence/timeout";
 import { publishMachinePresenceSnapshot } from "@/app/presence/publishMachinePresenceSnapshot";
 import { describeLoggableError } from "@/utils/logging/describeLoggableError";
 import {
@@ -91,7 +92,7 @@ export function emitSocketPlannedRestart(
     io.emit('server:restarting', { retryAfterMs: normalizedRetryAfterMs });
 }
 
-export function startSocket(app: Fastify) {
+export function startSocket(app: Fastify): LiveSessionPublishers {
     const socketAdapter = getSocketAdapterFromEnv(process.env, "memory");
     const shouldEnableRedisAdapter = isRedisStreamsEnabled(process.env, socketAdapter);
     const serverRoutedTransferEnabled = isServerFeatureEnabledForRequest(
@@ -563,4 +564,7 @@ export function startSocket(app: Fastify) {
         }
         await io.close();
     });
+
+    // The presence timeout consults these connections before it trusts a stale database fence.
+    return sessionPublisherPresence;
 }
