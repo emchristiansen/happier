@@ -11,6 +11,7 @@ import { connectRoutes } from "./routes/connect/connectRoutes";
 import { accountRoutes } from "./routes/account/accountRoutes";
 import { changesRoutes } from "./routes/changes/changesRoutes";
 import { startSocket } from "./socket";
+import type { LiveSessionPublishers } from "@/app/presence/timeout";
 import { machinesRoutes } from "./routes/machines/machinesRoutes";
 import { devRoutes } from "./routes/dev/devRoutes";
 import { versionRoutes } from "./routes/version/versionRoutes";
@@ -94,7 +95,7 @@ export function enableContentTypeParsers(
     app.addContentTypeParser('*', { parseAs: 'string' }, parseUnsupportedBody);
 }
 
-export async function startApi() {
+export async function startApi(): Promise<LiveSessionPublishers> {
 
     // Configure
     log('Starting API...');
@@ -155,8 +156,9 @@ export async function startApi() {
     });
 
     // Start Socket
-    startSocket(typed);
+    const livePublishers = startSocket(typed);
 
     // End
     log('API ready on port http://localhost:' + port);
+    return livePublishers;
 }
