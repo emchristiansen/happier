@@ -116,6 +116,10 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     rateLimitReadError?: Readonly<{ code: number; message: string }>;
     rateLimitReadDelayMs?: number;
     accountReadResult?: unknown;
+    /** Successive account/read results, the last repeating; overrides accountReadResult. */
+    accountReadResultSequence?: ReadonlyArray<unknown>;
+    /** The 1-based rate-limit read from which every read fails. */
+    rejectRateLimitReadFrom?: number;
     rejectRateLimitRead?: boolean;
     rejectAccountRead?: boolean;
     rejectAccountReadCount?: number;
@@ -197,6 +201,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         'let staleTerminalTurnId = null;',
         'let loginStartCount = 0;',
         'let accountReadCount = 0;',
+        'let rateLimitReadCount = 0;',
         'let interruptCount = 0;',
         'let reviewStartCount = 0;',
         `let nativeGoal = ${JSON.stringify(params.nativeGoal ?? null)};`,
@@ -354,6 +359,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         `            setTimeout(() => process.stdout.write(JSON.stringify({ id: msg.id, error: ${JSON.stringify(params.rateLimitReadError ?? null)} }) + "\\n"), ${JSON.stringify(params.rateLimitReadDelayMs ?? 0)});`,
         '            continue;',
         '        }',
+        '        rateLimitReadCount += 1;',
+        `        if (${JSON.stringify(params.rejectRateLimitReadFrom ?? null)} !== null && rateLimitReadCount >= ${JSON.stringify(params.rejectRateLimitReadFrom ?? null)}) {`,
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
+        '            continue;',
+        '        }',
         `        if (${JSON.stringify(params.rejectRateLimitRead === true)}) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
         '            continue;',
@@ -371,7 +381,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "account/read diagnostics unavailable" } }) + "\\n");',
         '            continue;',
         '        }',
-        `        process.stdout.write(JSON.stringify({ id: msg.id, result: ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })} }) + "\\n");`,
+        `        const accountReadSequence = ${JSON.stringify(params.accountReadResultSequence ?? null)};`,
+        `        const accountReadResult = accountReadSequence ? accountReadSequence[Math.min(accountReadSequence.length - 1, accountReadCount - 1)] : ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })};`,
+        '        process.stdout.write(JSON.stringify({ id: msg.id, result: accountReadResult }) + "\\n");',
         '        continue;',
         '    }',
         '    if (msg.method === "account/login/start") {',
@@ -1829,6 +1841,8 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadError?: Readonly<{ code: number; message: string }>;
             rateLimitReadDelayMs?: number;
             accountReadResult?: unknown;
+            accountReadResultSequence?: ReadonlyArray<unknown>;
+            rejectRateLimitReadFrom?: number;
             rejectRateLimitRead?: boolean;
             rejectAccountRead?: boolean;
             rejectAccountReadCount?: number;
@@ -1903,6 +1917,8 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadDelayMs: options.rateLimitReadDelayMs,
             accountReadResult: options.accountReadResult,
             rejectRateLimitRead: options.rejectRateLimitRead,
+            accountReadResultSequence: options.accountReadResultSequence,
+            rejectRateLimitReadFrom: options.rejectRateLimitReadFrom,
             rejectAccountRead: options.rejectAccountRead,
             rejectAccountReadCount: options.rejectAccountReadCount,
             loginStartError: options.loginStartError,
@@ -10286,16 +10302,20 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     describe('usage-limit reset from the account that produced the rate limits', () => {
-        // Codex's usage-limit turn error names no reset. The runtime reads the rate limits once with
-        // live-account proof and attributes the reset only to the account the failed turn ran on.
+        // Codex's usage-limit turn error names no reset. At the failure the runtime reads the rate
+        // limits once and keeps the reset only if the live account names the failed turn's nonempty
+        // account id before the request and after the answer. Nothing earlier is retained.
         const WEEKLY_RESET_ISO = '2033-05-18T03:33:20.000Z';
+        const spentRead = { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } };
+        const liveA = { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } };
+        const liveB = { account: { id: 'acct_other', email: 'other@example.test' } };
         const memberHomeIdentity = {
             serviceId: 'openai-codex' as const, activeAccountId: 'acct_live_codex', accountLabel: null,
             profileId: 'b', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', credentialFingerprint: 'sha256:account-b',
             source: 'spawn_selection' as const,
         };
 
-        async function failWithoutReset(prefix: string, prompt: string, fixture: Parameters<typeof createRuntimeFixture>[1]) {
+        async function failuresFor(prefix: string, prompts: ReadonlyArray<string>, fixture: Parameters<typeof createRuntimeFixture>[1]) {
             const { root, fakeAppServer } = await createRuntimeFixture(prefix, fixture);
             const runtime = createCodexAppServerRuntime({
                 directory: root,
@@ -10312,43 +10332,74 @@ describe('createCodexAppServerRuntime', () => {
                     sendSessionEvent: vi.fn(),
                 } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
             });
+            const classifications: Array<{ kind: string; resetsAtMs: number | null } | null> = [];
             try {
                 await runtime.startOrLoad({});
-                const error = await runtime.sendPrompt(prompt).then(() => null, (failure: unknown) => failure);
-                return (error as { runtimeAuthClassification?: { kind: string; resetsAtMs: number | null } } | null)?.runtimeAuthClassification ?? null;
+                for (const prompt of prompts) {
+                    const error = await runtime.sendPrompt(prompt).then(() => null, (failure: unknown) => failure);
+                    classifications.push((error as { runtimeAuthClassification?: { kind: string; resetsAtMs: number | null } } | null)?.runtimeAuthClassification ?? null);
+                }
+                return classifications;
             } finally {
                 await runtime.reset();
             }
         }
 
+        const reportedWithoutReset = { kind: 'usage_limit', resetsAtMs: null };
+
         it('carries the spent window reset read with live proof of the failed turn account', async () => {
-            const classification = await failWithoutReset('happier-codex-reset-verified-', 'usage-limit-no-reset', {
-                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } },
+            const [classification] = await failuresFor('happier-codex-reset-verified-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
             });
             expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
         });
 
-        it('takes no reset when the live account read names another account', async () => {
-            const classification = await failWithoutReset('happier-codex-reset-mismatch-', 'usage-limit-no-reset', {
-                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } },
-                accountReadResult: { account: { id: 'acct_other', email: 'other@example.test' } },
+        it('applied A, live B: reports the failure with no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-mismatch-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: liveB,
             });
-            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a live account that changes between the request and the answer gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-switch-mid-read-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResultSequence: [liveA, liveB],
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a spent read whose live response has no account id gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-no-live-id-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: { account: { email: 'codex-user@example.test' } },
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a failed failure-time refresh never consumes an earlier proven reset', async () => {
+            // The first failure's read is proven and spent; the second failure's read fails.
+            const [first, second] = await failuresFor('happier-codex-reset-failed-refresh-', ['usage-limit-no-reset', 'usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                rejectRateLimitReadFrom: 2,
+            });
+            expect(first).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+            expect(second).toMatchObject(reportedWithoutReset);
         });
 
         it('never attributes a pushed spent notification to the account; only its own proven read counts', async () => {
-            // The notification shows both windows spent; the account's own proven read shows allowance.
-            const classification = await failWithoutReset('happier-codex-reset-unattributed-', 'spent-notification-then-usage-limit-no-reset', {
+            const [classification] = await failuresFor('happier-codex-reset-unattributed-', ['spent-notification-then-usage-limit-no-reset'], {
                 rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 30, resets_at: WEEKLY_RESET_ISO } },
             });
-            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+            expect(classification).toMatchObject(reportedWithoutReset);
         });
 
         it('takes no reset when the rate-limit read fails', async () => {
-            const classification = await failWithoutReset('happier-codex-reset-read-failed-', 'usage-limit-no-reset', {
+            const [classification] = await failuresFor('happier-codex-reset-read-failed-', ['usage-limit-no-reset'], {
                 rejectRateLimitRead: true,
             });
-            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: null });
+            expect(classification).toMatchObject(reportedWithoutReset);
         });
     });
 

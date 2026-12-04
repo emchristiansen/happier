@@ -146,10 +146,9 @@ import {
     type CodexConnectedServiceRuntimeFailureClassification,
 } from '../connectedServices/classifyCodexConnectedServiceAuthFailure';
 import {
+    isCodexRateLimitReadProvenForAccount,
+    resolveCodexSpentUsageWindowResetAtMs,
     withCodexUsageLimitResetFromRateLimits,
-    recordCodexRateLimitResetEvidence,
-    type CodexRateLimitResetEvidence,
-    type CodexRateLimitUpdateProducer,
 } from '../connectedServices/resolveCodexUsageLimitResetFromRateLimits';
 import {
     readCodexLiveAccountIdentityFromClient,
@@ -1021,8 +1020,8 @@ function createCodexAppServerTurnFailure(
         'activeAccountId' | 'accountLabel' | 'profileId' | 'groupId' | 'generation' | 'credentialFingerprint'
         | 'credentialRevision'
     > | null,
-    /** The provider's usage windows for the account that produced them, the source of a usage-limit failure's reset. */
-    rateLimitResetEvidence: CodexRateLimitResetEvidence | null,
+    /** The reset of a rate-limit read proven to describe this turn's account, read at the failure. */
+    provenUsageLimitResetAtMs: number | null,
 ): Error {
     const payload = readCodexAppServerErrorPayload(value);
     const observedClassification = classifyCodexConnectedServiceAuthFailure({
@@ -1043,11 +1042,7 @@ function createCodexAppServerTurnFailure(
     });
     const runtimeAuthClassification = withCodexUsageLimitResetFromRateLimits({
         classification: observedClassification,
-        failedAccount: sourceAccountIdentity
-            ? { profileId: sourceAccountIdentity.profileId, activeAccountId: sourceAccountIdentity.activeAccountId }
-            : null,
-        evidence: rateLimitResetEvidence,
-        nowMs: Date.now(),
+        provenResetAtMs: provenUsageLimitResetAtMs,
     });
     return new CodexAppServerTurnFailure(
         payload ? formatCodexAppServerErrorPayloadMessage(payload) ?? 'Codex app-server turn failed' : 'Codex app-server turn failed',
@@ -1313,7 +1308,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let permissionSupport: CodexAppServerPermissionSupport = 'unknown';
     let managedScalarFallback = false;
     let lastRateLimitSnapshot: unknown = null;
-    let rateLimitResetEvidence: CodexRateLimitResetEvidence | null = null;
     let onPromptAcceptedByProvider: CodexAppServerPromptAcceptedCallback | null = null;
     let onUndeliverablePrompts: CodexAppServerUndeliverablePromptsCallback | null = null;
     let onPromptsEffectMayHaveOccurred: CodexAppServerPromptsEffectMayHaveOccurredCallback | null = null;
@@ -1519,9 +1513,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
             ? mergeSparseCodexSnapshotUpdate(lastRateLimitSnapshot, rawSnapshot)
             : rawSnapshot;
         lastRateLimitSnapshot = snapshot;
-        // Relative resets in this update are read against the time it arrived, never a later time.
-        const receivedAtMs = Date.now();
-        let liveReadContradicted = false;
         let liveIdentity: CodexLiveAccountIdentity | null = null;
         const operationIdentity = options?.operationIdentityAtStart ?? null;
         let verifiedRuntimeIdentity = operationIdentity
@@ -1536,7 +1527,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     ? verifyLiveAccountAgainstAppliedIdentity(liveIdentity, operationIdentity)
                     : null;
                 verifiedRuntimeIdentity = liveRuntimeIdentity;
-                liveReadContradicted = liveRuntimeIdentity === null && Boolean(liveIdentity.activeAccountId?.trim());
                 if (liveRuntimeIdentity) {
                     latestConnectedServiceRuntimeIdentity = liveRuntimeIdentity;
                 } else if (
@@ -1552,19 +1542,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
         }
         const runtimeIdentity = verifiedRuntimeIdentity;
-        // Reset evidence comes only from this update's own fields (never the merged display snapshot)
-        // and belongs only to the account proven to have produced it: the operation's applied identity,
-        // unchanged and (where read) confirmed by the live account. A contradicting live read discards
-        // it; an update with no proven producer (a pushed notification) records nothing.
-        const producer: CodexRateLimitUpdateProducer = runtimeIdentity
-            ? { kind: 'verified', account: { profileId: runtimeIdentity.profileId, activeAccountId: runtimeIdentity.activeAccountId } }
-            : liveReadContradicted ? { kind: 'contradicted' } : { kind: 'unattributed' };
-        rateLimitResetEvidence = recordCodexRateLimitResetEvidence({
-            previous: rateLimitResetEvidence,
-            rawUpdate: rawSnapshot,
-            receivedAtMs,
-            producer,
-        });
         if (
             runtimeIdentity
             || options?.rawResetCredits !== undefined
@@ -3610,28 +3587,16 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
     };
 
-    // Settle the tracked primary pending turn from a terminal (`turn/completed` /
-    // `turn/interrupted`) notification. Both the terminal-status write
-    // (`turnBoundaryTracker.completeActiveTurn`) and the `thinking` reset live inside
-    // `finishPendingTurn`, which this schedules — so a terminal notification that reaches
-    // the pending turn MUST route here, never get dropped, or the session latches
-    // `thinking=true` with no terminal status (stuck "working" forever, republished by the
-    // 2s keepalive).
-    // A usage-limit failure names no reset. Before it is reported, read the provider's rate limits
-    // once with live-account proof, attributed to the account the failed turn was issued on, so the
-    // report can carry that account's reset. Only when that account is still the applied one; a read
-    // that fails or is contradicted leaves the reset unknown, and the failure is reported as before.
-    const readUsageLimitResetEvidence = async (
+    // A usage-limit failure names no reset. Before it is reported, read the provider's rate limits once
+    // and keep the reset only if the read is proven to describe the failed turn's account: the live
+    // account names that nonempty id before the request and after the answer, and the runtime applied
+    // that account throughout. Nothing earlier is retained. A read that cannot establish the account
+    // leaves the reset unknown; the failure is reported and the failover runs as before.
+    const readProvenUsageLimitResetAtMs = async (
         value: unknown,
         identityAtStart: CodexConnectedServiceRuntimeAppliedIdentity | null,
-    ): Promise<void> => {
-        const operationIdentity = latestConnectedServiceRuntimeIdentity;
-        if (!identityAtStart || !operationIdentity
-            || operationIdentity.profileId !== identityAtStart.profileId
-            || operationIdentity.activeAccountId !== identityAtStart.activeAccountId
-            || (operationIdentity.credentialRevision ?? null) !== (identityAtStart.credentialRevision ?? null)) {
-            return;
-        }
+    ): Promise<number | null> => {
+        if (!identityAtStart) return null;
         const classification = classifyCodexConnectedServiceAuthFailure({
             providerErrorPath: true,
             error: value,
@@ -3639,22 +3604,45 @@ export function createCodexAppServerRuntime(params: Readonly<{
             profileId: identityAtStart.profileId,
             groupId: null,
         });
-        if (classification?.kind !== 'usage_limit' || classification.resetsAtMs !== null) return;
+        if (classification?.kind !== 'usage_limit' || classification.resetsAtMs !== null) return null;
+        const appliedAccountId = (): string | null => {
+            const applied = latestConnectedServiceRuntimeIdentity;
+            return applied
+                && applied.profileId === identityAtStart.profileId
+                && (applied.credentialRevision ?? null) === (identityAtStart.credentialRevision ?? null)
+                ? applied.activeAccountId
+                : null;
+        };
         try {
+            const appliedAccountIdBeforeRead = appliedAccountId();
+            const liveBeforeRead = await readLiveAccountIdentity();
             const client = await ensureClient();
             const rawSnapshot = await readCodexRateLimitsSnapshot({
                 request: async (_method, requestParams) => await client.request('account/rateLimits/read', requestParams),
             });
-            await publishRateLimitSnapshot(rawSnapshot, {
-                includeLiveAccountIdentity: true,
-                operationIdentityAtStart: operationIdentity,
-                policyDisposition: 'evidence_only',
+            const receivedAtMs = Date.now();
+            const liveAfterRead = await readLiveAccountIdentity();
+            const proven = isCodexRateLimitReadProvenForAccount({
+                turnAccountId: identityAtStart.activeAccountId,
+                liveAccountIdBeforeRead: liveBeforeRead.activeAccountId,
+                liveAccountIdAfterRead: liveAfterRead.activeAccountId,
+                appliedAccountIdBeforeRead,
+                appliedAccountIdAfterRead: appliedAccountId(),
             });
+            return proven ? resolveCodexSpentUsageWindowResetAtMs({ rawSnapshot, receivedAtMs, nowMs: Date.now() }) : null;
         } catch (error) {
             logger.debug('[codex-app-server] Failed to read rate limits for a usage-limit reset (non-fatal)', error);
+            return null;
         }
     };
 
+    // Settle the tracked primary pending turn from a terminal (`turn/completed` /
+    // `turn/interrupted`) notification. Both the terminal-status write
+    // (`turnBoundaryTracker.completeActiveTurn`) and the `thinking` reset live inside
+    // `finishPendingTurn`, which this schedules — so a terminal notification that reaches
+    // the pending turn MUST route here, never get dropped, or the session latches
+    // `thinking=true` with no terminal status (stuck "working" forever, republished by the
+    // 2s keepalive).
     const settleTerminalPendingTurn = async (
         method: string,
         notificationParams: unknown,
@@ -3672,11 +3660,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const terminalOutcome = readCodexTerminalOutcome(method, notificationParams);
         if (terminalOutcome === 'failed') {
             const identityAtStart = activeTurn?.connectedServiceRuntimeIdentityAtStart ?? null;
-            await readUsageLimitResetEvidence(notificationParams, identityAtStart);
+            const provenUsageLimitResetAtMs = await readProvenUsageLimitResetAtMs(notificationParams, identityAtStart);
             const failure = createCodexAppServerTurnFailure(
                 notificationParams,
                 identityAtStart,
-                rateLimitResetEvidence,
+                provenUsageLimitResetAtMs,
             );
             // Context-window compaction retries are still local to the prompt
             // operation. All connected-service failures settle and report here.
