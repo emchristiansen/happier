@@ -86,12 +86,15 @@ export async function runVitestShardPool({ shards, concurrency, runShard }) {
   const entries = Array.from(shards);
   const outcomes = new Array(entries.length);
   let aborted = false;
-  let nextIndex = 0;
+  const pending = entries.map((_, index) => index);
+  let serialInFlight = false;
 
   async function worker() {
-    while (nextIndex < entries.length) {
-      const index = nextIndex;
-      nextIndex += 1;
+    while (pending.length > 0) {
+      // CLI fresh-process fixtures marked serial may overlap regular shards but never each other.
+      const next = serialInFlight ? pending.findIndex((index) => !entries[index].serial) : 0;
+      if (next === -1) return; // The worker holding the serial slot will drain the remaining jobs.
+      const [index] = pending.splice(next, 1);
       const { shard, fileCount } = entries[index];
       if (fileCount === 0) {
         outcomes[index] = { outcome: 'empty', shard, fileCount, exitCode: 0, signal: null };
@@ -102,11 +105,15 @@ export async function runVitestShardPool({ shards, concurrency, runShard }) {
         continue;
       }
 
+      const serial = entries[index].serial === true;
+      if (serial) serialInFlight = true;
       let result;
       try {
         result = await runShard(entries[index]);
       } catch (error) {
         result = { ok: false, error };
+      } finally {
+        if (serial) serialInFlight = false;
       }
       if (!result.ok) {
         outcomes[index] = { outcome: 'failed', shard, fileCount, exitCode: 1, signal: null, startError: result.error };

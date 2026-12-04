@@ -11,6 +11,7 @@ import {
   resolveVitestShardCount,
   resolveVitestShardConcurrency,
   runCliVitestShardRuns,
+  runCliVitestSchedule,
 } from '../runVitestShards.mjs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -157,6 +158,48 @@ describe('runVitestShards', () => {
 
   it('returns null when --config is missing', () => {
     expect(resolveVitestConfigPath(['node', 'run'])).toBe(null);
+  });
+
+  it('overlaps the private outbox process with regular shards and drains both before exclusive runs', async () => {
+    const safe = 'src/api/session/sessionClient.durableMutationOutbox.test.ts';
+    const transcript = 'src/backends/claude/unifiedTerminal/createClaudeUnifiedTranscriptBridge.test.ts';
+    const exclusive = 'src/agent/runtime/process/killProcessTree.test.ts';
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const result = runCliVitestSchedule({
+      start: 3, end: 3, concurrency: 2,
+      runs: [exclusive, safe, transcript].map((file) => ({ file, testNamePattern: '.*' })),
+      runRegular: async (shard: number) => {
+        events.push('regular ' + shard);
+        await gate;
+        return { ok: true, code: 0 };
+      },
+      runIsolated: async ({ file }: { file: string }) => {
+        events.push(file);
+        if (file === safe) await gate;
+        return { ok: true, code: file === safe ? 1 : 0 };
+      },
+    });
+    expect(events).toEqual([safe, 'regular 3']);
+    release();
+    const { regularResults, isolatedResults } = await result;
+    expect(events).toEqual([safe, 'regular 3', transcript, exclusive]);
+    expect(regularResults.map((row) => row.shard)).toEqual([3]);
+    expect(isolatedResults.map((row) => [row.shard, row.outcome])).toEqual([[1, 'passed'], [2, 'failed'], [3, 'passed']]);
+  });
+
+  it('an interrupted shared run never starts an exclusive run', async () => {
+    const runIsolated = vi.fn();
+    const result = await runCliVitestSchedule({
+      start: 1, end: 1, concurrency: 2,
+      runs: [{ file: 'exclusive', testNamePattern: '.*' }],
+      runRegular: async () => ({ ok: true, signal: 'SIGTERM' }),
+      runIsolated,
+    });
+    expect(runIsolated).not.toHaveBeenCalled();
+    expect(result.regularResults[0].outcome).toBe('aborted');
+    expect(result.isolatedResults[0].outcome).toBe('unexecuted');
   });
 
   it('runs every later shard after an earlier shard fails', async () => {

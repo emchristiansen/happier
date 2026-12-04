@@ -163,10 +163,42 @@ export function resolveVitestShardConcurrency(env) {
  * Runs the shard range through the shared bounded pool (scripts/testing/vitestShardOutcomes.mjs, runVitestShardPool).
  * The shards are vitest's own `--shard` slices, so the runner does not know their files; each counts as one.
  */
-export async function runCliVitestShardRuns({ shardCount, startShard = 1, endShard = shardCount, concurrency, runShard }) {
-  const shards = [];
+export async function runCliVitestShardRuns({ shardCount, startShard = 1, endShard = shardCount, concurrency, runShard, leadingShards = [] }) {
+  const shards = [...leadingShards];
   for (let shard = startShard; shard <= endShard; shard += 1) shards.push({ shard, fileCount: 1 });
   return runVitestShardPool({ shards, concurrency, runShard });
+}
+
+// Each listed file still runs in a fresh process. Outbox cases create a private
+// HAPPIER_HOME_DIR and stub both sockets; transcript cases watch mkdtemp paths.
+// Process-tree, daemon, signal and other unclassified runs keep the exclusive phase.
+const overlapFiles = new Set([
+  'src/api/session/sessionClient.durableMutationOutbox.test.ts',
+  'src/backends/claude/unifiedTerminal/createClaudeUnifiedTranscriptBridge.test.ts',
+]);
+
+export async function runCliVitestSchedule({ start, end, concurrency, runs, runRegular, runIsolated }) {
+  const isolated = runs.map((run, index) => ({ shard: index + 1, fileCount: 1, run, serial: true }));
+  const overlaps = (job) => concurrency > 1 && overlapFiles.has(job.run.file);
+  const shared = isolated.filter(overlaps);
+  const exclusive = isolated.filter((job) => !overlaps(job));
+
+  const first = await runCliVitestShardRuns({
+    shardCount: end, startShard: start, leadingShards: shared,
+    concurrency,
+    runShard: (job) => job.run ? runIsolated(job.run) : runRegular(job.shard),
+  });
+  const sharedResults = first.slice(0, shared.length);
+  const regularResults = first.slice(shared.length);
+  const exclusiveResults = first.some((result) => result.outcome === 'aborted')
+    ? exclusive.map(({ shard, fileCount }) => ({ shard, fileCount, outcome: 'unexecuted', exitCode: null, signal: null }))
+    : await runVitestShardPool({
+      shards: exclusive, concurrency: 1, runShard: (job) => runIsolated(job.run),
+    });
+  return {
+    regularResults,
+    isolatedResults: [...sharedResults, ...exclusiveResults].sort((a, b) => a.shard - b.shard),
+  };
 }
 
 async function main(argv) {
@@ -184,12 +216,11 @@ async function main(argv) {
   const sizeMb = resolveMaxOldSpaceSizeMb(process.env);
   const nodeOptions = upsertMaxOldSpaceSize(process.env.NODE_OPTIONS, sizeMb);
 
-  const shardOutcomes = await runCliVitestShardRuns({
-    shardCount,
-    startShard: shardRange.start,
-    endShard: shardRange.end,
+  const { regularResults: shardOutcomes, isolatedResults: isolatedOutcomes } = await runCliVitestSchedule({
+    ...shardRange,
     concurrency: resolveVitestShardConcurrency(process.env),
-    runShard: ({ shard }) => {
+    runs: isolationPlan.runs,
+    runRegular: (shard) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] shard ${shard}/${shardCount}`);
       return spawnVitest({
@@ -205,25 +236,7 @@ async function main(argv) {
         nodeOptions,
       });
     },
-  });
-  const shardSummary = summarizeVitestShardOutcomes({ shardCount, outcomes: shardOutcomes });
-  recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount, outcomes: shardOutcomes });
-  for (const line of shardSummary.lines) {
-    // eslint-disable-next-line no-console
-    console.log(line);
-  }
-  if (shardSummary.abortedShard) {
-    process.exit(shardSummary.exitCode);
-    return;
-  }
-
-  // The isolated runs stay one at a time: they are isolated because they spawn and kill process trees or reset
-  // shared state, and running them beside each other would undo that.
-  const isolatedOutcomes = await runCliVitestShardRuns({
-    shardCount: isolationPlan.runs.length,
-    concurrency: 1,
-    runShard: ({ shard }) => {
-      const isolatedRun = isolationPlan.runs[shard - 1];
+    runIsolated: (isolatedRun) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] isolated ${isolatedRun.file} (${isolatedRun.testNamePattern})`);
       return spawnVitest({
@@ -240,6 +253,12 @@ async function main(argv) {
       });
     },
   });
+  const shardSummary = summarizeVitestShardOutcomes({ shardCount, outcomes: shardOutcomes });
+  recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount, outcomes: shardOutcomes });
+  for (const line of shardSummary.lines) {
+    // eslint-disable-next-line no-console
+    console.log(line);
+  }
   const isolatedSummary = summarizeVitestShardOutcomes({
     shardCount: isolationPlan.runs.length,
     outcomes: isolatedOutcomes,
@@ -251,7 +270,8 @@ async function main(argv) {
     console.log(line);
   }
 
-  const exitCode = shardSummary.exitCode || isolatedSummary.exitCode;
+  const exitCode = shardSummary.abortedShard?.exitCode ?? isolatedSummary.abortedShard?.exitCode
+    ?? (shardSummary.exitCode || isolatedSummary.exitCode);
   if (exitCode !== 0) process.exit(exitCode);
 }
 

@@ -51,8 +51,8 @@ const UI_VITEST_SHARD_CONCURRENCY = 8
 # under the load of 2026-12-04, so one at a time would hold a slot for about two hours (lane run of 2026-12-04, candidate
 # 4e1f3563: 27 shards in 51 minutes). 8: each shard is one vitest process with at most two forks (runVitestShards.mjs, maxWorkers 2), so eight
 # shards are sixteen forks, fewer than the ui stage's eight full-heap processes that ran beside the other slots tonight;
-# 64 shards finish in eight waves. The isolated runs after the shards stay one at a time (they spawn and kill process
-# trees). Every shard's verdict still counts. Reconsider if the shard count, the per-shard worker bound or the
+# 64 shards finish in eight waves. The outbox and transcript fixtures may share those slots with regular shards.
+# The remaining isolated runs execute singly after that pool drains. Every shard's verdict still counts. Reconsider if the shard count, the per-shard worker bound or the
 # workstation's free memory changes.
 const CLI_VITEST_SHARD_CONCURRENCY = 8
 
