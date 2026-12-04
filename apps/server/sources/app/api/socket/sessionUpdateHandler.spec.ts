@@ -435,7 +435,7 @@ describe("sessionUpdateHandler", () => {
             new Error("Transaction API error: Unable to start a transaction in the given time."),
             { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
         );
-        const transactionAcquisitionError = new TransactionAcquisitionUnavailableError(transactionBodyError);
+        const transactionAcquisitionError = new TransactionAcquisitionUnavailableError(transactionBodyError, { kind: "retries-exhausted" });
         expect(isTransactionAcquisitionUnavailableError(transactionAcquisitionError)).toBe(true);
         expect(isTransactionAcquisitionUnavailableError(transactionBodyError)).toBe(false);
         const socket = createFakeSocket();
