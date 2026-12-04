@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs';
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
 
 import viteConfig from './vite.config';
@@ -23,6 +24,7 @@ function landingTestExcludes(): string[] {
 export default defineConfig((configEnv) =>
     mergeConfig(viteConfig(configEnv), {
         test: {
+            ...landingVitestReporterConfig(),
             exclude: [...configDefaults.exclude, ...landingTestExcludes()],
         },
     }),

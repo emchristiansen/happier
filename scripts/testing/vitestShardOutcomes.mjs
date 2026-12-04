@@ -1,4 +1,5 @@
 import { resolveSignalExitCode } from './process/managedChildLifecycle.mjs';
+import { recordLandingTestShard } from './landingTestReport.mjs';
 
 /**
  * A crashed or non-zero shard is recorded so later shards still run. Only an operator
@@ -120,4 +121,20 @@ export async function runVitestShardPool({ shards, concurrency, runShard }) {
 
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, entries.length)) }, () => worker()));
   return outcomes;
+}
+
+/**
+ * Under the landing test (scripts/testing/landingTestReport.mjs), records each shard that failed without a vitest report
+ * of its own: it timed out, was killed by a signal, or could not be run. A shard that exited non-zero wrote its report,
+ * which names its failing tests.
+ */
+export function recordVitestShardsWithoutReport({ label, shardCount, outcomes }) {
+  for (const entry of outcomes) {
+    if (entry.outcome !== 'failed') continue;
+    const ending = entry.startError !== undefined ? 'could not run'
+      : entry.timedOut ? 'timed out'
+        : entry.signal ? `ended by ${entry.signal}`
+          : null;
+    if (ending !== null) recordLandingTestShard({ label, shard: entry.shard, shardCount, ending });
+  }
 }

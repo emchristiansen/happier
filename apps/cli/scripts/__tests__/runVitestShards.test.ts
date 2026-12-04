@@ -12,7 +12,18 @@ import {
   resolveVitestShardConcurrency,
   runCliVitestShardRuns,
 } from '../runVitestShards.mjs';
-import { summarizeVitestShardOutcomes } from '../../../../scripts/testing/vitestShardOutcomes.mjs';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  recordVitestShardsWithoutReport,
+  summarizeVitestShardOutcomes,
+} from '../../../../scripts/testing/vitestShardOutcomes.mjs';
+import {
+  landingTestChildCommand,
+  landingVitestReporterConfig,
+  recordLandingTestCommand,
+} from '../../../../scripts/testing/landingTestReport.mjs';
 
 describe('runVitestShards', () => {
   it('bounds inner Vitest concurrency for the process-heavy CLI unit lane', () => {
@@ -211,5 +222,51 @@ describe('runVitestShards', () => {
     const summary = summarizeVitestShardOutcomes({ shardCount: 4, outcomes });
     expect(summary.exitCode).not.toBe(0);
     expect(summary.lines.join('\n')).toContain('shard 1/4 FAILED (could not run: spawn failed)');
+  });
+
+  it('records under the landing test only the shards that ended without a report of their own', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'happier-landing-report-'));
+    try {
+      const env = { HAPPIER_LANDING_TEST_REPORT_DIR: dir, HAPPIER_LANDING_TEST_COMMAND: 'cli' };
+      const outcomes = [
+        { outcome: 'passed', shard: 1, fileCount: 1, exitCode: 0, signal: null },
+        { outcome: 'failed', shard: 2, fileCount: 1, exitCode: 1, signal: null },
+        { outcome: 'failed', shard: 3, fileCount: 1, exitCode: 124, signal: 'SIGTERM', timedOut: true },
+        { outcome: 'failed', shard: 4, fileCount: 1, exitCode: 1, signal: null, startError: new Error('spawn failed') },
+      ];
+      const saved = { ...process.env };
+      Object.assign(process.env, env);
+      try {
+        recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount: 4, outcomes });
+      } finally {
+        for (const key of Object.keys(env)) delete process.env[key];
+        Object.assign(process.env, saved);
+      }
+      const files = (await readdir(dir)).sort();
+      expect(files.every((name) => name.startsWith('shard--cli--'))).toBe(true);
+      const ids = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(dir, name), 'utf8')).id));
+      expect(ids.sort()).toEqual(['apps/cli shard 3/4 timed out', 'apps/cli shard 4/4 could not run']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adds the json reporter and records commands only under the landing test', async () => {
+    expect(landingVitestReporterConfig({})).toEqual({});
+    expect(landingTestChildCommand('agents', {})).toBe('agents');
+    expect(landingTestChildCommand('agents', { HAPPIER_LANDING_TEST_COMMAND: 'shared-packages' })).toBe('shared-packages/agents');
+    const dir = await mkdtemp(join(tmpdir(), 'happier-landing-report-'));
+    try {
+      const env = { HAPPIER_LANDING_TEST_REPORT_DIR: dir, HAPPIER_LANDING_TEST_COMMAND: 'shared-packages/agents' };
+      const reporters = landingVitestReporterConfig(env).reporters;
+      expect(reporters?.[0]).toBe('default');
+      expect(reporters?.[1]?.[1].outputFile.startsWith(join(dir, 'vitest--shared-packages%2Fagents--'))).toBe(true);
+      recordLandingTestCommand({ command: 'shared-packages/agents', passed: false }, env);
+      const [file] = await readdir(dir);
+      expect(file.startsWith('command--shared-packages%2Fagents--')).toBe(true);
+      expect(JSON.parse(await readFile(join(dir, file), 'utf8'))).toEqual({ passed: false });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

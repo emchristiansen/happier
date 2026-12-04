@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 import { runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
+  recordVitestShardsWithoutReport,
   runVitestShardPool,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
@@ -206,6 +207,7 @@ async function main(argv) {
     },
   });
   const shardSummary = summarizeVitestShardOutcomes({ shardCount, outcomes: shardOutcomes });
+  recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount, outcomes: shardOutcomes });
   for (const line of shardSummary.lines) {
     // eslint-disable-next-line no-console
     console.log(line);
@@ -243,6 +245,7 @@ async function main(argv) {
     outcomes: isolatedOutcomes,
     unitLabel: 'isolated run',
   });
+  recordVitestShardsWithoutReport({ label: 'apps/cli isolated run', shardCount: isolationPlan.runs.length, outcomes: isolatedOutcomes });
   for (const line of isolatedSummary.lines) {
     // eslint-disable-next-line no-console
     console.log(line);

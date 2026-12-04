@@ -1,10 +1,16 @@
 # The landing queue's test command for this fork (landing.toml, [test]). It runs the repository's own unit lane,
-# `yarn -s test:unit` (scripts/testing/runRootTests.ts: shared packages, ui, cli, server, stack), and answers by the
-# queue's exit contract (Muninn landing/pipeline/README.md, "The exit contract"):
-#   0   the lane passed;
-#   1   the lane failed, and the file LANDING_VERDICT names says `failed = ["test:unit"]`;
-#   75  the lane was ended from outside (a signal), so there is no verdict and the queue runs it again.
-# The lane is named as one test: listing its five suites here would copy runRootTests.ts and drift from it.
+# `yarn -s test:unit` (scripts/testing/runRootTests.ts: shared packages, ui, cli, server, stack), and judges it against
+# its base (Orchestrator ruling n652, 2026-12-04): a change must not make the lane worse.
+#
+# A failure is one row {suite, id}: a vitest test case, a vitest file that failed to run, a shard that ended without a
+# report, or a command that failed with no failing test of its own (scripts/testing/landingTestReport.mjs writes what
+# each one records). KNOWN_BASE_FAILURES lists the rows that fail on the base head in this same lane. The verdict:
+#   0   every failing row is listed (a listed row that now passes is printed, so its row can be deleted);
+#   1   some failing row is not listed, and the file LANDING_VERDICT names says `failed = ["test:unit"]`;
+#   75  the lane was ended from outside (a signal), so there is no verdict and the queue runs it again
+#       (Muninn landing/pipeline/README.md, "The exit contract").
+# `nu scripts/landing/test.nu record-base-failures`, run on the base head in the queue's environment, writes
+# KNOWN_BASE_FAILURES from that run instead of judging it. No test is left out of the run because it is listed.
 
 const INTERRUPTED = 75
 const LANE = "test:unit"
@@ -46,18 +52,107 @@ const UI_VITEST_SHARD_CONCURRENCY = 8
 # workstation's free memory changes.
 const CLI_VITEST_SHARD_CONCURRENCY = 8
 
-def main [] {
+# The rows that fail on the base head in this lane, written only by `record-base-failures` (its header says how).
+const KNOWN_BASE_FAILURES = "scripts/landing/known-base-failures.toml"
+
+# Runs the lane with every failure recorded under a fresh report directory; returns its exit and its failing rows.
+def run-lane [] {
+  let reports = (^mktemp -d -t "happier-landing-test-report.XXXXXXXX" | str trim)
   let exit = (with-env {
     HAPPIER_LANDING_TEST_EXCLUDE: ($LEFT_OUT_TESTS | str join "\n")
     HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS: ($LOADED_TEST_TIMEOUT_MS | into string)
     HAPPIER_UI_VITEST_SHARD_CONCURRENCY: ($UI_VITEST_SHARD_CONCURRENCY | into string)
     HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: ($CLI_VITEST_SHARD_CONCURRENCY | into string)
+    HAPPIER_LANDING_TEST_REPORT_DIR: $reports
   } {
     try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
   })
-  if $exit in $ENDED { exit $INTERRUPTED }
-  if ($env.LANDING_VERDICT? != null) {
-    {failed: (if $exit == 0 { [] } else { [$LANE] })} | to toml | save --force $env.LANDING_VERDICT
+  let rows = (failing-rows $reports $exit)
+  ^rm -rf $reports
+  {exit: $exit, rows: $rows}
+}
+
+# A report file's kind and command path, from its name: <kind>--<url-encoded command path>--<uuid>.json.
+def report-name [file: string] {
+  let parts = ($file | path basename | parse "{kind}--{command}--{uuid}.json" | get 0)
+  {kind: $parts.kind, command: ($parts.command | url decode)}
+}
+
+# The suite of a command path is its first command: shared-packages, ui, cli, server or stack.
+def suite-of [command: string] {
+  if ($command | is-empty) { $LANE } else { $command | split row "/" | first }
+}
+
+def failing-rows [reports: string, exit: int] {
+  let root = $"($env.PWD)/"
+  let files = (glob $"($reports)/*.json" | each {|file| (report-name $file) | insert file $file })
+  let vitest = ($files | where kind == "vitest" | each {|report|
+    let result = (open --raw $report.file | from json)
+    let cases = ($result.testResults | each {|file|
+      let name = ($file.name | str replace $root "")
+      let failed = ($file.assertionResults | where status == "failed")
+      if ($failed | is-empty) {
+        if $file.status == "failed" { [{command: $report.command, id: $name}] } else { [] }
+      } else {
+        $failed | each {|case| {command: $report.command, id: ([$name ...$case.ancestorTitles $case.title] | str join " > ")} }
+      }
+    } | flatten)
+    if ($cases | is-empty) and (not $result.success) {
+      [{command: $report.command, id: $"($report.command): a vitest run failed with no failing test"}]
+    } else { $cases }
+  } | flatten)
+  let shards = ($files | where kind == "shard" | each {|report| {command: $report.command, id: (open --raw $report.file | from json | get id)} })
+  let tests = ($vitest | append $shards)
+  let commands = ($files | where kind == "command" | where {|report| not (open --raw $report.file | from json | get passed) }
+    | where {|report| not ($tests | any {|row| $row.command == $report.command or ($row.command | str starts-with $"($report.command)/") }) }
+    | each {|report| {command: $report.command, id: $"($report.command): failed with no failing test of its own"} })
+  let rows = ($tests | append $commands)
+  let found = ($rows | each {|row| {suite: (suite-of $row.command), id: $row.id} } | uniq | sort-by suite id)
+  if $exit != 0 and ($found | is-empty) {
+    [{suite: $LANE, id: $"the lane exited ($exit) with no failure recorded"}]
+  } else { $found }
+}
+
+# Prints the verdict on the failing rows against KNOWN_BASE_FAILURES and returns the rows not listed there.
+def judge [rows: list<record<suite: string, id: string>>] {
+  let known = (open $KNOWN_BASE_FAILURES | get failure | select suite id)
+  let new = ($rows | where {|row| not ($row in $known) })
+  let passing = ($known | where {|row| not ($row in $rows) })
+  print $"[landing] ($rows | length) failing, ($new | length) not on the base \(($KNOWN_BASE_FAILURES)\)"
+  for row in $new { print $"[landing]   NEW ($row.suite): ($row.id)" }
+  if not ($passing | is-empty) {
+    print $"[landing] ($passing | length) listed base failure\(s\) passed here; their rows can be deleted:"
+    for row in $passing { print $"[landing]   PASSES ($row.suite): ($row.id)" }
   }
-  exit (if $exit == 0 { 0 } else { 1 })
+  $new
+}
+
+def main [] {
+  let lane = (run-lane)
+  if $lane.exit in $ENDED { exit $INTERRUPTED }
+  # Every failing row is printed first, so the run can be judged again from its log.
+  for row in $lane.rows { print $"[landing] FAILING ($row.suite): ($row.id)" }
+  let new = (judge $lane.rows)
+  if ($env.LANDING_VERDICT? != null) {
+    {failed: (if ($new | is-empty) { [] } else { [$LANE] })} | to toml | save --force $env.LANDING_VERDICT
+  }
+  exit (if ($new | is-empty) { 0 } else { 1 })
+}
+
+# Writes KNOWN_BASE_FAILURES from one run of the lane on the base head (the HEAD own-git.nu checked out).
+def "main record-base-failures" [] {
+  let lane = (run-lane)
+  if $lane.exit in $ENDED { exit $INTERRUPTED }
+  let base = (^git rev-parse HEAD | str trim)
+  let header = [
+    "# Generated; never edit by hand, and never edit to make a pull request pass. Regenerate at each upstream merge."
+    "# The rows that fail on the base head in the landing lane; scripts/landing/test.nu fails a change only on a row"
+    "# not listed here. Written by, from the repository root, in the queue's environment (landing.toml [environment]"
+    "# and pin) with the base head checked out:"
+    "#   nu scripts/landing/own-git.nu nu scripts/landing/test.nu record-base-failures"
+    ""
+  ]
+  let body = ({failure: ($lane.rows | each {|row| {suite: $row.suite, id: $row.id, base: $base} })} | to toml)
+  ($header | str join "\n") + $body | save --force $KNOWN_BASE_FAILURES
+  print $"[landing] wrote ($lane.rows | length) base failure row\(s\) at ($base) to ($KNOWN_BASE_FAILURES)"
 }

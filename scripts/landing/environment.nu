@@ -4,6 +4,11 @@
 #   nixpkgs' prisma-engines_6 on PATH, as Prisma's own variables name them (https://pris.ly/d/custom-engines).
 #   PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING: no checksum is published for engines Prisma did not build.
 #   ONNXRUNTIME_NODE_INSTALL_CUDA=skip: as the repository's CI sets it; the CUDA download of onnxruntime-node answers 404.
+#   __NIXOS_SET_ENVIRONMENT_DONE=1: tests that run a login shell (`/bin/sh -lc "command -v bun || command -v node"`,
+#   apps/cli src/testkit/fs/executableShim.test.ts and others) would otherwise have NixOS's /etc/profile reset PATH to
+#   the system profile, which drops this pinned toolchain, so they found neither bun nor node (lane run of 2026-12-04,
+#   19 cli tests). This is the variable /etc/profile itself sets once the environment is set; with it, a login shell
+#   keeps the PATH it was given.
 
 def main [] {
   let engines = (which schema-engine | get 0.path | path dirname | path dirname)
@@ -14,5 +19,6 @@ def main [] {
     PRISMA_FMT_BINARY: $"($engines)/bin/prisma-fmt"
     PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING: "1"
     ONNXRUNTIME_NODE_INSTALL_CUDA: "skip"
+    __NIXOS_SET_ENVIRONMENT_DONE: "1"
   } { ^env -0 }
 }

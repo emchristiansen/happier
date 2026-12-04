@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveSignalExitCode, runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
   classifyVitestShardTermination,
+  recordVitestShardsWithoutReport,
   runVitestShardPool,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
@@ -268,6 +269,7 @@ async function main(argv) {
   });
 
   const summary = summarizeVitestShardOutcomes({ shardCount, outcomes });
+  recordVitestShardsWithoutReport({ label: 'apps/ui', shardCount, outcomes });
   for (const line of summary.lines) {
     // eslint-disable-next-line no-console
     console.log(line);
