@@ -2,9 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDbMocks, installDbModuleMock } from "../api/testkit/dbMocks";
 
-const { emitEphemeral } = vi.hoisted(() => ({
+const { emitEphemeral, expireSessionPublisherCandidates } = vi.hoisted(() => ({
     emitEphemeral: vi.fn(),
+    expireSessionPublisherCandidates: vi.fn(),
 }));
+
+vi.mock("./sessionPublisherPresenceTimeout", () => ({ expireSessionPublisherCandidates }));
+
+/** A timeout process that holds no publisher connection: the fence decides for every session. */
+const NO_CONNECTIONS = { holdsCurrentPublisherConnection: () => false };
 const dbMocks = createDbMocks({
     session: ["findMany", "updateMany", "updateManyAndReturn"],
     machine: ["findMany", "updateMany", "updateManyAndReturn"],
@@ -36,6 +42,7 @@ beforeEach(() => {
     dbMocks.db.machine.updateMany.mockResolvedValue({ count: 0 });
     dbMocks.db.session.updateManyAndReturn.mockResolvedValue([]);
     dbMocks.db.machine.updateManyAndReturn.mockResolvedValue([]);
+    expireSessionPublisherCandidates.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -123,7 +130,7 @@ describe("runPresenceTimeoutTick", () => {
             { id: "m2", accountId: "u2", lastActiveAt: oldActiveAt },
         ]);
 
-        await runPresenceTimeoutTick(config);
+        await runPresenceTimeoutTick(config, NO_CONNECTIONS);
 
         expect(dbMocks.db.machine.updateManyAndReturn).toHaveBeenCalledTimes(1);
         expect(dbMocks.db.machine.updateManyAndReturn).toHaveBeenCalledWith({
@@ -157,9 +164,45 @@ describe("runPresenceTimeoutTick", () => {
                 : [{ id: "m1", accountId: "u1", lastActiveAt: new Date("2026-01-01T00:19:00.000Z") }];
         });
 
-        await runPresenceTimeoutTick(config);
+        await runPresenceTimeoutTick(config, NO_CONNECTIONS);
 
         expect(emitEphemeral).not.toHaveBeenCalled();
+    });
+
+    it("never expires a session whose current publisher is connected here, and expires the rest by their fence", async () => {
+        const { runPresenceTimeoutTick } = await importTimeoutModule();
+        const staleFence = new Date("2026-01-01T00:05:00.000Z");
+        const connected = {
+            id: "connected",
+            lastActiveAt: staleFence,
+            publisherGeneration: 7n,
+            publisherGenerationLastActiveAt: staleFence,
+        };
+        const unconnected = {
+            id: "unconnected",
+            lastActiveAt: staleFence,
+            publisherGeneration: 3n,
+            publisherGenerationLastActiveAt: staleFence,
+        };
+        dbMocks.db.session.findMany.mockResolvedValue([connected, unconnected]);
+        const holdsCurrentPublisherConnection = vi.fn((candidate: { sessionId: string }) => candidate.sessionId === "connected");
+
+        await runPresenceTimeoutTick(config, { holdsCurrentPublisherConnection });
+
+        expect(dbMocks.db.session.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            select: { id: true, lastActiveAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
+        }));
+        expect(holdsCurrentPublisherConnection).toHaveBeenCalledWith({
+            sessionId: "connected",
+            lastActiveAt: staleFence,
+            publisherGeneration: 7n,
+            publisherGenerationLastActiveAt: staleFence,
+        });
+        expect(expireSessionPublisherCandidates).toHaveBeenCalledTimes(1);
+        expect(expireSessionPublisherCandidates).toHaveBeenCalledWith({
+            candidates: [{ sessionId: "unconnected", observedFence: staleFence }],
+            observedBefore: new Date("2026-01-01T00:10:00.000Z"),
+        });
     });
 
 });
