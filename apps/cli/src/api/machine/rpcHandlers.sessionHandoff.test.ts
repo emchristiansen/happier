@@ -1,3 +1,5 @@
+import { on } from 'node:events';
+import { existsSync, watch as watchDirectory } from 'node:fs';
 import { access, copyFile, mkdir, mkdtemp, readFile, rm, stat, watch, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -61,6 +63,25 @@ function createDeferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+// Subscribe before the first read so a write during that read still wakes the waiter.
+async function waitForDirectoryState(directory: string, signal: AbortSignal, reached: () => boolean | Promise<boolean>) {
+  const watcher = watchDirectory(directory);
+  try {
+    const changes = on(watcher, 'change', { signal, close: ['close'] });
+    while (!(await reached())) await changes.next();
+  } finally {
+    watcher.close();
+  }
+}
+
+async function waitForPrepareJobToSettle(activeServerDir: string, jobId: string, signal: AbortSignal) {
+  const store = createSessionHandoffPrepareTargetJobStore({ activeServerDir });
+  await waitForDirectoryState(join(activeServerDir, 'session-handoff', 'prepare-target-jobs'), signal, async () => {
+    const job = await store.read(jobId);
+    return !!job && job.status.status !== 'pending' && job.status.status !== 'in_progress';
+  });
 }
 
 type IsolatedProcessHome = Readonly<{
@@ -5872,7 +5893,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('keeps deferred direct-peer prepare-target on direct-peer when server-routed fallback exists', async () => {
+  it('keeps deferred direct-peer prepare-target on direct-peer when server-routed fallback exists', async ({ signal }) => {
     vi.resetModules();
 
     const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-direct-peer-deferred-workspace-'));
@@ -6022,8 +6043,7 @@ function createLoopbackMachineTransferChannels() {
       expect(targetPrepare).toBeDefined();
       expect(resultGet).toBeDefined();
 
-      let started: any = null;
-      sourceStart!({
+      const started = await sourceStart!({
         sessionId: 'sess_direct_peer_replication_prepare_deferred',
         sourceMachineId: 'machine_source',
         targetMachineId: 'machine_target',
@@ -6031,24 +6051,19 @@ function createLoopbackMachineTransferChannels() {
         preferredTransportStrategies: ['direct_peer', 'server_routed_stream'],
         negotiatedTransportStrategy: 'direct_peer',
         workspaceTransfer,
-      }).then((result) => {
-        started = result;
-        return result;
       });
 
-      await vi.waitFor(() => {
-        expect(started).toMatchObject({
-          handoffId: expect.stringMatching(/^handoff_/),
-          status: expect.objectContaining({
-            status: 'pending',
-            phase: 'preparing',
-          }),
-          targetPath: sourcePath,
-        });
-        expect(started.endpointCandidates.length).toBeGreaterThan(0);
-        expect(started.handoffMetadataV2?.providerBundleTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
-        expect(started.handoffMetadataV2?.workspaceReplicationManifestTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
+      expect(started).toMatchObject({
+        handoffId: expect.stringMatching(/^handoff_/),
+        status: expect.objectContaining({
+          status: 'pending',
+          phase: 'preparing',
+        }),
+        targetPath: sourcePath,
       });
+      expect(started.endpointCandidates.length).toBeGreaterThan(0);
+      expect(started.handoffMetadataV2?.providerBundleTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
+      expect(started.handoffMetadataV2?.workspaceReplicationManifestTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
 
       const prepareAck = await targetPrepare!({
         handoffId: started.handoffId,
@@ -6078,15 +6093,10 @@ function createLoopbackMachineTransferChannels() {
         targetPath: sourcePath,
       });
 
-      let ready = prepareAck;
-      await vi.waitFor(async () => {
-        const next = await resultGet!({ handoffId: started.handoffId });
-        if (next && typeof next === 'object' && 'ok' in next && next.ok === false) {
-          throw new Error(`prepare-target result not ready (${String((next as any).errorCode ?? 'unknown')})`);
-        }
-        ready = next;
-        expect(ready.status.status).toBe('ready_for_cutover');
-      }, { timeout: 10_000 });
+      await waitForPrepareJobToSettle(targetActiveServerDir, prepareAck.status.jobId, signal);
+      const ready = await resultGet!({ handoffId: started.handoffId });
+      expect(ready).not.toMatchObject({ ok: false });
+      expect(ready.status.status).toBe('ready_for_cutover');
 
       expect(ready.status.transportStrategy).toBe('direct_peer');
       expect(ready.resume.directory).toBe(join(isolatedHome.homeDir, 'repo-target'));
@@ -7404,7 +7414,7 @@ function createLoopbackMachineTransferChannels() {
     expect(publishTransfer).not.toHaveBeenCalled();
   });
 
-  it('fails closed when the direct-peer provider bundle payload is malformed', async () => {
+  it('fails closed when the direct-peer provider bundle payload is malformed', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const handoffId = `handoff_invalid_direct_peer_payload_${randomUUID()}`;
     const transferId = `session-handoff:${handoffId}:provider-bundle-file`;
@@ -7495,10 +7505,9 @@ function createLoopbackMachineTransferChannels() {
       const prepared = await preparePromise;
       expect(prepared?.status?.status).toBe('pending');
       releasePayloadRequest();
-      await vi.waitFor(async () => {
-        const latest = await statusGet!({ handoffId });
-        expect(latest?.status?.status).toBe('awaiting_recovery');
-      }, { timeout: 2000 });
+      await waitForPrepareJobToSettle(configuration.activeServerDir, prepared.status.jobId, signal);
+      const latest = await statusGet!({ handoffId });
+      expect(latest?.status?.status).toBe('awaiting_recovery');
 
       expect(importSessionBundle).not.toHaveBeenCalled();
     } finally {
@@ -7506,7 +7515,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('keeps a received binary provider bundle available until the target importer consumes its file slices', async () => {
+  it('keeps a received binary provider bundle available until the target importer consumes its file slices', async ({ signal }) => {
     vi.resetModules();
 
     const targetActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-binary-target-'));
@@ -7580,7 +7589,7 @@ function createLoopbackMachineTransferChannels() {
 
       const prepare = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_PREPARE_TARGET);
       expect(prepare).toBeDefined();
-      await prepare!({
+      const prepared = await prepare!({
         handoffId: 'handoff_binary_provider_bundle',
         sourceMachineId: 'machine_source',
         targetMachineId: 'machine_target',
@@ -7597,24 +7606,23 @@ function createLoopbackMachineTransferChannels() {
         },
       });
 
-      await vi.waitFor(() => expect(importSessionBundle).toHaveBeenCalledTimes(1));
+      await waitForPrepareJobToSettle(targetActiveServerDir, prepared.status.jobId, signal);
+      expect(importSessionBundle).toHaveBeenCalledTimes(1);
       const resultGet = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_PREPARE_TARGET_RESULT_GET);
       expect(resultGet).toBeDefined();
-      await vi.waitFor(async () => {
-        expect(await resultGet!({ handoffId: 'handoff_binary_provider_bundle' })).toMatchObject({
-          remoteSessionId: 'claude_session_binary',
-          status: { status: 'ready_for_cutover' },
-        });
+      expect(await resultGet!({ handoffId: 'handoff_binary_provider_bundle' })).toMatchObject({
+        remoteSessionId: 'claude_session_binary',
+        status: { status: 'ready_for_cutover' },
       });
       // The importer invocation precedes completion of durable prepare writes.
       // Retire the actual writer lease before removing its fixture directory.
       const job = await createSessionHandoffPrepareTargetJobStore({ activeServerDir: targetActiveServerDir })
         .findByHandoffId('handoff_binary_provider_bundle');
       expect(job).not.toBeNull();
-      await vi.waitFor(async () => {
-        await expect(readFile(join(targetActiveServerDir, 'session-handoff', 'prepare-target-jobs-staging',
-          job!.jobId, 'lease', 'lease.json'))).rejects.toMatchObject({ code: 'ENOENT' });
-      });
+      const stagingDir = join(targetActiveServerDir, 'session-handoff', 'prepare-target-jobs-staging', job!.jobId);
+      const leasePath = join(stagingDir, 'lease', 'lease.json');
+      await waitForDirectoryState(stagingDir, signal, () => !existsSync(leasePath));
+      await expect(readFile(leasePath)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       vi.doUnmock('@/configuration');
       vi.resetModules();
