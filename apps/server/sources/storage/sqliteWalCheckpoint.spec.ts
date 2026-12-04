@@ -162,7 +162,7 @@ describe("maintainSqliteWal", () => {
         const queryRawUnsafe = vi.fn(async () => [{ busy: 0, log: 12, checkpointed: 12 }]);
         const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
 
-        await expect(maintainSqliteWal(fakeClient, { kind: "calm" })).resolves.toEqual({
+        await expect(maintainSqliteWal(fakeClient, () => ({ kind: "calm" }))).resolves.toEqual({
             busy: 0,
             logFrames: 12,
             checkpointedFrames: 12,
@@ -177,7 +177,7 @@ describe("maintainSqliteWal", () => {
             .mockResolvedValueOnce([{ busy: 1, log: 12, checkpointed: 9 }]);
         const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
 
-        await expect(maintainSqliteWal(fakeClient, { kind: "calm" })).resolves.toEqual({
+        await expect(maintainSqliteWal(fakeClient, () => ({ kind: "calm" }))).resolves.toEqual({
             busy: 1,
             logFrames: 12,
             checkpointedFrames: 9,
@@ -186,17 +186,33 @@ describe("maintainSqliteWal", () => {
         expect(queryRawUnsafe).toHaveBeenNthCalledWith(2, "PRAGMA wal_checkpoint(TRUNCATE);");
     });
 
-    it("runs only PASSIVE, never the writer-blocking TRUNCATE, while writes are contended", async () => {
-        const queryRawUnsafe = vi.fn().mockResolvedValueOnce([{ busy: 0, log: 12, checkpointed: 5 }]);
+    it("skips the writer-blocking TRUNCATE when writes became contended while PASSIVE ran", async () => {
+        const { createWriteConnectionActivity } = await import("./writeConnectionActivity");
+        const activity = createWriteConnectionActivity({ nowMs: () => 0 });
+        // Calm when maintenance starts; a transaction misses its acquisition window during PASSIVE.
+        expect(activity.readPressure()).toEqual({ kind: "calm" });
+        const queryRawUnsafe = vi.fn().mockImplementationOnce(async () => {
+            activity.recordAcquisitionTimeout();
+            return [{ busy: 0, log: 12, checkpointed: 5 }];
+        });
         const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
 
-        await expect(maintainSqliteWal(fakeClient, {
-            kind: "contended",
-            acquisitionTimeoutsSinceLastReading: 3,
-            longestCurrentWaitMs: 4_000,
-        })).resolves.toEqual({ busy: 0, logFrames: 12, checkpointedFrames: 5 });
+        await expect(maintainSqliteWal(fakeClient, () => activity.readPressure()))
+            .resolves.toEqual({ busy: 0, logFrames: 12, checkpointedFrames: 5 });
         expect(queryRawUnsafe).toHaveBeenCalledTimes(1);
         expect(queryRawUnsafe).toHaveBeenCalledWith("PRAGMA wal_checkpoint(PASSIVE);");
+    });
+
+    it("reads write pressure only after PASSIVE, and not at all when PASSIVE leaves no backlog", async () => {
+        const readWritePressure = vi.fn(() => ({ kind: "calm" as const }));
+        const queryRawUnsafe = vi.fn(async () => {
+            expect(readWritePressure).not.toHaveBeenCalled();
+            return [{ busy: 0, log: 12, checkpointed: 12 }];
+        });
+        const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
+
+        await maintainSqliteWal(fakeClient, readWritePressure);
+        expect(readWritePressure).not.toHaveBeenCalled();
     });
 });
 

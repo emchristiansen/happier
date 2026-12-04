@@ -6,8 +6,8 @@
  * connection) or settling (commit or rollback released it). A slow database still makes progress;
  * a stuck one makes none. Prisma ends any interactive transaction at its `timeout`, so no holder
  * that `inTx` started can keep the connection longer than `timeout`, and a waiter that has seen no
- * hand-over for longer than `timeout + maxWait` is behind something that is not merely slow. That
- * bound is the hold limit the transactions already run under, not a separate failure timer.
+ * hand-over for longer than `timeout + maxWait` reports it (`WriteConnectionStall`) as a diagnostic.
+ * It keeps waiting: elapsed time alone never fails a wait.
  *
  * Writes made outside `inTx` (single statements on the write client) are not observed here; they
  * are short and they queue for the same connection, so a stall they cause still shows as no
@@ -34,7 +34,10 @@ export type WriteConnectionHolder = Readonly<{
     heldForMs: number;
 }>;
 
-/** Why a waiting transaction stopped waiting for the write connection. */
+/**
+ * The diagnostic a waiting transaction reports, once, when the write connection has not changed
+ * hands for longer than any `inTx` holder may keep it. It keeps waiting; nothing fails on it.
+ */
 export type WriteConnectionStall = Readonly<{
     kind: "no-progress";
     /** Since the connection last changed hands. */

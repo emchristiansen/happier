@@ -174,12 +174,14 @@ export async function checkpointSqliteWal(client: PrismaClientType): Promise<Sql
  */
 export async function maintainSqliteWal(
     client: PrismaClientType,
-    writePressure: WriteConnectionPressure,
+    readWritePressure: () => WriteConnectionPressure,
 ): Promise<SqliteWalCheckpointResult> {
     const passive = await runSqliteWalCheckpoint(client, "PASSIVE");
     if (passive.logFrames <= passive.checkpointedFrames) {
         return passive;
     }
+    // Read at the decision, after PASSIVE: contention that began while PASSIVE ran counts.
+    const writePressure = readWritePressure();
     if (writePressure.kind === "contended") {
         // A TRUNCATE checkpoint blocks new writers for up to its busy timeout. While transactions are
         // already waiting for the write connection, that block lands on them; PASSIVE has advanced
@@ -221,7 +223,7 @@ export function startSqliteWalCheckpointWorker(
         return null;
     }
     const runCheckpoint = options.runCheckpoint
-        ?? (async (client: PrismaClientType) => await maintainSqliteWal(client, writeConnectionActivity.readPressure()));
+        ?? (async (client: PrismaClientType) => await maintainSqliteWal(client, () => writeConnectionActivity.readPressure()));
 
     let stopped = false;
     let inFlight: Promise<void> | null = null;

@@ -18,14 +18,11 @@ export type InTxOptions = Readonly<{
 }>;
 
 /**
- * Why `inTx` stopped waiting for a connection. On SQLite without a caller deadline, a waiter keeps
- * waiting while the write connection keeps changing hands, and stops only when it has not changed
- * hands for longer than any `inTx` holder may keep it (`no-progress`, see `writeConnectionActivity`).
- * Elsewhere the retry count or budget ran out.
+ * Why `inTx` stopped waiting for a connection. On SQLite a caller with no deadline never stops
+ * waiting for the write connection (it acquires it or its caller gives up), so this reason arises
+ * only where a retry count or budget applies: a caller deadline on SQLite, or Postgres and MySQL.
  */
-export type TransactionAcquisitionUnavailableReason =
-    | WriteConnectionStall
-    | Readonly<{ kind: "retries-exhausted" }>;
+export type TransactionAcquisitionUnavailableReason = Readonly<{ kind: "retries-exhausted" }>;
 
 export class TransactionAcquisitionUnavailableError extends Error {
     readonly code = "P2028";
@@ -275,6 +272,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
     const registration = sqliteTransactionConfig ? new Error("inTx call site") : null;
     if (registration) Error.captureStackTrace(registration, inTx);
     let writeToken: WriteConnectionToken | null = null;
+    let noProgressReported = false;
     let wrapped = async (tx: Tx) => {
         transactionCallbackEntered = true;
         if (writeToken) writeConnectionActivity.acquired(writeToken);
@@ -285,24 +283,6 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
     }
     while (true) {
         transactionCallbackEntered = false;
-        const attemptToken = registration ? writeConnectionActivity.beginWait(registration) : null;
-        writeToken = attemptToken;
-        const slowWaitLog = attemptToken ? setTimeout(() => {
-            if (!writeConnectionActivity.isWaiting(attemptToken)) return;
-            // Information only: the next stall names the transaction that holds the connection.
-            warn(
-                {
-                    module: "storage",
-                    event: "sqlite-write-connection-slow-wait",
-                    waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
-                    waiterCallSite: writeConnectionActivity.callSiteOf(attemptToken),
-                    holders: writeConnectionActivity.holders(),
-                    quietForMs: writeConnectionActivity.quietForMs(),
-                },
-                "A transaction has waited for the SQLite write connection past the slow-wait threshold",
-            );
-        }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS) : null;
-        slowWaitLog?.unref?.();
         try {
             const bounded = options.deadlineAtMs === undefined
                 ? null
@@ -321,6 +301,26 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                     timeout: bounded?.timeout ?? 10_000,
                     ...(bounded ? { maxWait: bounded.maxWait } : {}),
                 };
+            // Registered only now, with nothing that can throw before the `try` that settles it, so
+            // a call that never reaches the connection (an expired deadline) leaves no waiter behind.
+            const attemptToken = registration ? writeConnectionActivity.beginWait(registration) : null;
+            writeToken = attemptToken;
+            const slowWaitLog = attemptToken ? setTimeout(() => {
+                if (!writeConnectionActivity.isWaiting(attemptToken)) return;
+                // Information only: the next stall names the transaction that holds the connection.
+                warn(
+                    {
+                        module: "storage",
+                        event: "sqlite-write-connection-slow-wait",
+                        waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
+                        waiterCallSite: writeConnectionActivity.callSiteOf(attemptToken),
+                        holders: writeConnectionActivity.holders(),
+                        quietForMs: writeConnectionActivity.quietForMs(),
+                    },
+                    "A transaction has waited for the SQLite write connection past the slow-wait threshold",
+                );
+            }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS) : null;
+            slowWaitLog?.unref?.();
             let result: Awaited<ReturnType<typeof wrapped>>;
             try {
                 result = await db.$transaction(wrapped, txOpts);
@@ -359,23 +359,29 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                 writeConnectionActivity.recordAcquisitionTimeout();
             }
             if (acquisitionTimeout && sqliteTransactionConfig && options.deadlineAtMs === undefined) {
-                // Waiting for the write connection is a wait, not a failure: while the connection keeps
-                // changing hands the database is slow, not stuck, so ask again without spending a retry.
-                // Stop only when it has not changed hands for longer than any `inTx` holder may keep it.
+                // Waiting for the write connection is a wait, not a failure: nothing fails on elapsed time.
+                // Ask again without spending a retry, until the connection is acquired or the caller gives
+                // up. When the connection has not changed hands for longer than any `inTx` holder may keep
+                // it, report that once for this call as a typed diagnostic, and keep waiting.
                 const holdBoundMs = sqliteTransactionConfig.timeoutMs + sqliteTransactionConfig.maxWaitMs;
                 const quietForMs = writeConnectionActivity.quietForMs();
-                if (quietForMs < holdBoundMs) {
-                    // Prisma answers P2028 only after a full `maxWait`; the short pause keeps an engine that
-                    // answered early from turning this into a hot loop.
-                    await delay(sqliteTransactionConfig.retryBaseDelayMs);
-                    continue;
+                if (quietForMs >= holdBoundMs && !noProgressReported) {
+                    noProgressReported = true;
+                    const stall: WriteConnectionStall = {
+                        kind: "no-progress",
+                        quietForMs,
+                        holdBoundMs,
+                        holders: writeConnectionActivity.holders(),
+                    };
+                    warn(
+                        { module: "storage", event: "sqlite-write-connection-no-progress", stall, waitedMs: Date.now() - startedAtMs },
+                        "The SQLite write connection has not changed hands for longer than any transaction may hold it; still waiting",
+                    );
                 }
-                throw new TransactionAcquisitionUnavailableError(e, {
-                    kind: "no-progress",
-                    quietForMs,
-                    holdBoundMs,
-                    holders: writeConnectionActivity.holders(),
-                });
+                // Prisma answers P2028 only after a full `maxWait`; the short pause keeps an engine that
+                // answered early from turning this into a hot loop.
+                await delay(sqliteTransactionConfig.retryBaseDelayMs);
+                continue;
             }
             if (retryable && counter < maxRetries) {
                 const nextAttempt = counter + 1;

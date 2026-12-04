@@ -17,6 +17,22 @@ import { publishSessionPublisherLifecycleUpdate } from './publishPublisherLifecy
 
 type Handler = (value: unknown, acknowledge?: (value: unknown) => void) => void | Promise<void>;
 
+/**
+ * Test-only fault injection at the real database boundary: every interactive transaction fails with
+ * a retryable SQLite socket timeout (P1008), which `inTx` rethrows once its retries (0 here) are spent.
+ * Returns the restore function.
+ */
+function failEveryTransaction(): () => void {
+    const mutableDb = db as unknown as { $transaction: (...args: unknown[]) => Promise<unknown> };
+    const originalTransaction = mutableDb.$transaction;
+    mutableDb.$transaction = async () => {
+        throw Object.assign(new Error('Socket timeout'), { code: 'P1008' });
+    };
+    return () => {
+        mutableDb.$transaction = originalTransaction;
+    };
+}
+
 describe('Runtime Activity snapshot socket event on SQLite', () => {
     let harness: LightSqliteHarness;
 
@@ -810,7 +826,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
         }
     });
 
-    it('recovers on the next released alive heartbeat after SQLite transaction acquisition is exhausted', async () => {
+    it('recovers on the next released alive heartbeat after a SQLite transaction fails', async () => {
         process.env.HAPPIER_DB_TX_MAX_RETRIES = '0';
         // Values below the transaction owner's 1000ms minimum fall back to 5000ms.
         process.env.HAPPIER_DB_TX_MAX_WAIT_MS = '1000';
@@ -833,21 +849,9 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             select: { active: true, lastActiveAt: true },
         });
 
-        let resolveHolderEntered!: () => void;
-        const holderEntered = new Promise<void>((resolve) => { resolveHolderEntered = resolve; });
-        let releaseHolder!: () => void;
-        const holderRelease = new Promise<void>((resolve) => { releaseHolder = resolve; });
-        const holderReleased = new Error('release acquisition holder');
-        const holder = inTx(async () => {
-            resolveHolderEntered();
-            await holderRelease;
-            throw holderReleased;
-        });
-        await holderEntered;
-        // Waiters keep waiting while the connection changes hands, and stop once it has not for
-        // longer than their own hold bound (timeout + maxWait = 2s). The holder keeps it past that,
-        // so the heartbeat sees a stuck writer: acquisition is exhausted.
-        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '1000';
+        // Every transaction fails while this holds. A deadline-free waiter no longer gives up on the write
+        // connection, so the failure is injected at the database boundary instead of by holding it.
+        const restoreTransactions = failEveryTransaction();
 
         try {
             await alive({
@@ -861,8 +865,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 select: { active: true, lastActiveAt: true },
             })).resolves.toEqual(initial);
         } finally {
-            releaseHolder();
-            await expect(holder).rejects.toBe(holderReleased);
+            restoreTransactions();
         }
 
         await alive({
@@ -925,20 +928,9 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             select: { active: true, lastActiveAt: true },
         });
 
-        let resolveHolderEntered!: () => void;
-        const holderEntered = new Promise<void>((resolve) => { resolveHolderEntered = resolve; });
-        let releaseHolder!: () => void;
-        const holderRelease = new Promise<void>((resolve) => { releaseHolder = resolve; });
-        const holderReleased = new Error('release acquisition holder');
-        const holder = inTx(async () => {
-            resolveHolderEntered();
-            await holderRelease;
-            throw holderReleased;
-        });
-        await holderEntered;
-        // The waiters' hold bound (timeout + maxWait = 2s) is shorter than this holder's hold, so every
-        // heartbeat below sees no progress on the write connection and fails, as before.
-        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '1000';
+        // Every transaction fails while this holds. A deadline-free waiter no longer gives up on the write
+        // connection, so the failure is injected at the database boundary instead of by holding it.
+        const restoreTransactions = failEveryTransaction();
 
         try {
             // A first failure still retries on the very next heartbeat: a one-off transient error
@@ -948,8 +940,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 await heartbeat();
             }
         } finally {
-            releaseHolder();
-            await expect(holder).rejects.toBe(holderReleased);
+            restoreTransactions();
         }
         await expect(db.session.findUniqueOrThrow({
             where: { id: seeded.sessionId },

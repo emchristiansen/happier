@@ -215,7 +215,7 @@ describe("pendingMessageService transaction acquisition", () => {
         await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
 
-    it("returns retryable transaction-unavailable when the write connection makes no progress", async () => {
+    it("keeps waiting when the write connection makes no progress, and writes the message once when it frees", async () => {
         const owner = await db.account.create({
             data: { publicKey: `pk-pending-enqueue-busy-${randomUUID()}` },
             select: { id: true },
@@ -236,10 +236,11 @@ describe("pendingMessageService transaction acquisition", () => {
         process.env.HAPPIER_DB_PROVIDER = "sqlite";
         process.env.HAPPIER_DB_TX_MAX_RETRIES = "0";
         // The smallest settings: no holder may keep the connection past 1 s, and each acquisition window
-        // is 1 s, so 2 s with no hand-over is no progress.
+        // is 1 s, so three windows with no hand-over pass the no-progress bound. Nothing fails on that.
         process.env.HAPPIER_DB_TX_TIMEOUT_MS = "1000";
         process.env.HAPPIER_DB_TX_MAX_WAIT_MS = "1000";
-        const transactionBoundary = installAcquisitionFailures(Number.MAX_SAFE_INTEGER, 1_000);
+        const windowsWithoutHandOver = 3;
+        const transactionBoundary = installAcquisitionFailures(windowsWithoutHandOver, 1_000);
         try {
             await expect(enqueuePendingMessage({
                 actorUserId: owner.id,
@@ -247,18 +248,13 @@ describe("pendingMessageService transaction acquisition", () => {
                 localId,
                 ciphertext: "cipher-pending-enqueue-busy",
                 diagnosticCorrelationId: "req-pending-enqueue-busy",
-            })).resolves.toEqual({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: 1_000,
-                correlationId: "req-pending-enqueue-busy",
-            });
-            expect(transactionBoundary.attempts()).toBeGreaterThanOrEqual(2);
-            expect(transactionBoundary.callbackEntries()).toBe(0);
+            })).resolves.toMatchObject({ ok: true, didWrite: true });
+            expect(transactionBoundary.attempts()).toBe(windowsWithoutHandOver + 1);
+            expect(transactionBoundary.callbackEntries()).toBe(1);
         } finally {
             transactionBoundary.restore();
         }
-        await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
+        await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
 
 });

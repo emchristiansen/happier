@@ -76,35 +76,77 @@ describe("inTx waits for the SQLite write connection by progress, not by a clock
         expect(slowAttempts * MAX_WAIT_MS).toBeGreaterThan(25_000);
     });
 
-    it("reports a stuck writer as a typed no-progress state naming the holder", async () => {
-        const { inTx, TransactionAcquisitionUnavailableError } = await import("./inTx");
+    it("never fails a deadline-free waiter on quiet time: after a long idle and repeated windows with no hand-over it reports no progress once, keeps waiting, and commits once", async () => {
+        const { inTx } = await import("./inTx");
         const { writeConnectionActivity } = await import("./writeConnectionActivity");
-        // A holder takes the connection and never gives it back.
+        // A holder takes the connection, then nothing changes hands for an hour.
         const stuck = writeConnectionActivity.beginWait(new Error("stuck writer"));
         writeConnectionActivity.acquired(stuck);
         const stuckSinceMs = clockMs;
+        clockMs += 60 * 60 * 1000;
+        const windowsWithoutHandOver = 6;
         let attempts = 0;
-        transaction.mockImplementation(async () => {
+        let callbackEntries = 0;
+        transaction.mockImplementation(async (fn: any) => {
             attempts += 1;
-            clockMs += MAX_WAIT_MS;
-            throw acquisitionTimeout();
+            if (attempts <= windowsWithoutHandOver) {
+                clockMs += MAX_WAIT_MS;
+                throw acquisitionTimeout();
+            }
+            return await fn({} as any);
         });
 
         try {
-            const rejection = await inTx(async () => "never").catch((error: unknown) => error);
-            expect(rejection).toBeInstanceOf(TransactionAcquisitionUnavailableError);
-            if (!(rejection instanceof TransactionAcquisitionUnavailableError)) throw new Error("expected a typed rejection");
-            expect(rejection.reason).toEqual({
-                kind: "no-progress",
-                quietForMs: TIMEOUT_MS + MAX_WAIT_MS,
-                holdBoundMs: TIMEOUT_MS + MAX_WAIT_MS,
-                holders: [expect.objectContaining({ startedAtMs: stuckSinceMs, heldForMs: TIMEOUT_MS + MAX_WAIT_MS })],
+            await expect(inTx(async () => {
+                callbackEntries += 1;
+                return "committed";
+            })).resolves.toBe("committed");
+            expect(attempts).toBe(windowsWithoutHandOver + 1);
+            expect(callbackEntries).toBe(1);
+            const noProgress = warnMock.mock.calls.filter(([fields]) => fields?.event === "sqlite-write-connection-no-progress");
+            expect(noProgress).toHaveLength(1);
+            expect(noProgress[0]![0]).toMatchObject({
+                stall: {
+                    kind: "no-progress",
+                    quietForMs: 60 * 60 * 1000 + MAX_WAIT_MS,
+                    holdBoundMs: TIMEOUT_MS + MAX_WAIT_MS,
+                    holders: [expect.objectContaining({ startedAtMs: stuckSinceMs })],
+                },
             });
-            // It waited exactly until the connection had been quiet for the hold bound.
-            expect(attempts).toBe((TIMEOUT_MS + MAX_WAIT_MS) / MAX_WAIT_MS);
         } finally {
             writeConnectionActivity.settled(stuck);
         }
+    });
+
+    it("leaves no waiter behind for a call whose deadline had already expired", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const { inTx, TransactionDeadlineExceededError } = await import("./inTx");
+        const { writeConnectionActivity, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS } = await import("./writeConnectionActivity");
+        writeConnectionActivity.readPressure();
+
+        await expect(inTx(async () => "never", { deadlineAtMs: clockMs - 1 }))
+            .rejects.toBeInstanceOf(TransactionDeadlineExceededError);
+        expect(transaction).not.toHaveBeenCalled();
+
+        clockMs += WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS;
+        await vi.advanceTimersByTimeAsync(WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
+        expect(warnMock).not.toHaveBeenCalled();
+        expect(writeConnectionActivity.readPressure()).toEqual({ kind: "calm" });
+    });
+
+    it("removes a waiter whose deadline ends its wait, so it is neither counted nor named", async () => {
+        const { inTx, TransactionDeadlineExceededError } = await import("./inTx");
+        const { writeConnectionActivity, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS } = await import("./writeConnectionActivity");
+        transaction.mockImplementation(async () => {
+            clockMs += 7_000;
+            throw acquisitionTimeout();
+        });
+
+        await expect(inTx(async () => "never", { deadlineAtMs: clockMs + 6_000 }))
+            .rejects.toBeInstanceOf(TransactionDeadlineExceededError);
+        writeConnectionActivity.readPressure();
+        clockMs += WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS * 10;
+        expect(writeConnectionActivity.readPressure()).toEqual({ kind: "calm" });
     });
 
     it("keeps a caller's own deadline", async () => {
