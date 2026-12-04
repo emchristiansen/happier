@@ -1,9 +1,9 @@
-import { on } from 'node:events';
+import { EventEmitter, on, once } from 'node:events';
 import { existsSync, watch as watchDirectory } from 'node:fs';
-import { access, copyFile, mkdir, mkdtemp, readFile, rm, stat, watch, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, watch, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
@@ -42,6 +42,11 @@ import { registerMachineSessionHandoffRpcHandlers } from './rpcHandlers.sessionH
 import { withJsonOwnerFileLock } from '../../utils/fs/jsonOwnerFileLock';
 import { configuration } from '@/configuration';
 
+// The real workspace-replication cases run under the landing lane's whole-test budget.
+const landingTestTimeout = process.env.HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS
+  ? Number(process.env.HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS)
+  : undefined;
+
 type ExportSessionBundle = NonNullable<Parameters<typeof registerMachineSessionHandoffRpcHandlers>[0]['exportSessionBundle']>;
 type DirectPeerRequestPayloadFile = NonNullable<
   NonNullable<Parameters<typeof registerMachineSessionHandoffRpcHandlers>[0]['directPeerTransfer']>['requestPayloadFile']
@@ -76,9 +81,25 @@ async function waitForDirectoryState(directory: string, signal: AbortSignal, rea
   }
 }
 
+async function waitForLockAttempt(directory: string, prefix: string, signal: AbortSignal) {
+  for await (const event of watch(directory, { signal })) {
+    if (event.filename?.startsWith(prefix)) return;
+  }
+  throw new Error(`Lock watcher closed before observing ${prefix}`);
+}
+
+async function waitForWorkspaceManifest(activeServerDir: string, handoffId: string, signal: AbortSignal) {
+  const directory = join(activeServerDir, 'session-handoff', handoffId);
+  await mkdir(directory, { recursive: true });
+  const store = createSessionHandoffSourceExportStore({ activeServerDir });
+  await waitForDirectoryState(directory, signal, async () => Boolean((await store.load(handoffId))?.workspaceManifest));
+}
+
 async function waitForPrepareJobToSettle(activeServerDir: string, jobId: string, signal: AbortSignal) {
   const store = createSessionHandoffPrepareTargetJobStore({ activeServerDir });
-  await waitForDirectoryState(join(activeServerDir, 'session-handoff', 'prepare-target-jobs'), signal, async () => {
+  const directory = join(activeServerDir, 'session-handoff', 'prepare-target-jobs');
+  await mkdir(directory, { recursive: true });
+  await waitForDirectoryState(directory, signal, async () => {
     const job = await store.read(jobId);
     return !!job && job.status.status !== 'pending' && job.status.status !== 'in_progress';
   });
@@ -119,6 +140,7 @@ async function createIsolatedProcessHome(prefix: string): Promise<IsolatedProces
 function createLoopbackMachineTransferChannels() {
   const listenersByMachine = new Map<string, Set<LoopbackListener>>();
   const sentEnvelopes: MachineTransferSendEnvelope[] = [];
+  const sent = new EventEmitter();
 
   function createChannel(machineId: string) {
     return {
@@ -132,6 +154,7 @@ function createLoopbackMachineTransferChannels() {
       },
       sendEnvelope(payload: MachineTransferSendEnvelope) {
         sentEnvelopes.push(payload);
+        sent.emit('sent');
         for (const listener of listenersByMachine.get(payload.targetMachineId) ?? []) {
           listener({
             sourceMachineId: machineId,
@@ -147,6 +170,7 @@ function createLoopbackMachineTransferChannels() {
     source: createChannel('machine_source'),
     target: createChannel('machine_target'),
     sentEnvelopes,
+    sent,
   };
 }
 
@@ -182,10 +206,14 @@ function createLoopbackMachineTransferChannels() {
 
   async function expectOpenEnvelopeWithRecipient(
     sendEnvelope: ReturnType<typeof vi.fn>,
+    sent: EventEmitter,
     transferId: string,
   ): Promise<string> {
-    await vi.waitFor(() => {
-      expect(sendEnvelope).toHaveBeenCalledWith({
+    while (!sendEnvelope.mock.calls.some(([message]) =>
+      message.envelope.kind === 'open' && message.envelope.transferId === transferId)) {
+      await once(sent, 'sent');
+    }
+    expect(sendEnvelope).toHaveBeenCalledWith({
         targetMachineId: 'machine_source',
         envelope: expect.objectContaining({
           transferId,
@@ -196,7 +224,6 @@ function createLoopbackMachineTransferChannels() {
           recipientPublicKeyBase64: expect.any(String),
         }),
       });
-    });
     const openEnvelope = sendEnvelope.mock.calls
       .map((call) => call?.[0]?.envelope)
       .find((envelope) => envelope?.kind === 'open' && envelope.transferId === transferId);
@@ -377,7 +404,7 @@ function createLoopbackMachineTransferChannels() {
     expect(registered.has(RPC_METHODS.DAEMON_SESSION_HANDOFF_ABORT_V2)).toBe(true);
   });
 
-  it('fails closed when the persisted prepare-target job record is missing (resultGet uses job store only)', async () => {
+  it('fails closed when the persisted prepare-target job record is missing (resultGet uses job store only)', async ({ signal }) => {
     vi.resetModules();
 
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-prepare-job-missing-'));
@@ -472,10 +499,9 @@ function createLoopbackMachineTransferChannels() {
         targetPath: '/repo',
       });
       if (ready.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          ready = await resultGet!({ handoffId: started.handoffId });
-          expect(ready.status.status).toBe('ready_for_cutover');
-        });
+        await waitForPrepareJobToSettle(activeServerDir, `prepare_${started.handoffId}`, signal);
+        ready = await resultGet!({ handoffId: started.handoffId });
+        expect(ready.status.status).toBe('ready_for_cutover');
       }
 
       const prepareJobId = ready.status.jobId;
@@ -1458,7 +1484,7 @@ function createLoopbackMachineTransferChannels() {
 	    });
 	  });
 
-  it('publishes provider bundle + workspace replication transfers without a transferred-bundles handshake transfer when workspace replication metadata is present (V2 handoff start)', async () => {
+  it('publishes provider bundle + workspace replication transfers without a transferred-bundles handshake transfer when workspace replication metadata is present (V2 handoff start)', async ({ signal }) => {
     vi.resetModules();
 
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-start-v2-header-only-'));
@@ -1581,19 +1607,12 @@ function createLoopbackMachineTransferChannels() {
       try {
         const destinationPath = join(tempDir, 'workspace-manifest.txt');
         // Allow the deferred prepare to populate the on-demand scope, then request the manifest.
-        for (let attempt = 0; attempt < 50; attempt += 1) {
-          try {
-            await published.requestPayloadFileWithOpenBody({
-              transferId: manifestTransferPublication!.transferId,
-              endpointCandidates: manifestTransferPublication!.endpointCandidates!,
-              destinationPath,
-            });
-            break;
-          } catch (error) {
-            if (attempt === 49) throw error;
-            await new Promise<void>((resolve) => setTimeout(resolve, 5));
-          }
-        }
+        await waitForWorkspaceManifest(activeServerDir, result.handoffId, signal);
+        await published.requestPayloadFileWithOpenBody({
+          transferId: manifestTransferPublication!.transferId,
+          endpointCandidates: manifestTransferPublication!.endpointCandidates!,
+          destinationPath,
+        });
         await expect(readFile(destinationPath, 'utf8')).resolves.toContain('HAPPIER_WORKSPACE_REPLICATION_MANIFEST_V1');
       } finally {
         await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -1854,7 +1873,11 @@ function createLoopbackMachineTransferChannels() {
 	      return await deferredExport.promise;
 	    });
 	    const deferredStop = createDeferred<'already_inactive' | 'stopped'>();
-	    const stopSessionForHandoff = vi.fn(async () => await deferredStop.promise);
+	    const stopEntered = createDeferred<void>();
+    const stopSessionForHandoff = vi.fn(async () => {
+      stopEntered.resolve();
+      return await deferredStop.promise;
+    });
 	    const rpcHandlerManager = {
 	      registerHandler: (method: string, handler: (params: unknown) => Promise<any>) => {
 	        registered.set(method, handler);
@@ -1883,7 +1906,6 @@ function createLoopbackMachineTransferChannels() {
 	    const statusGet = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_STATUS_GET);
 	    expect(statusGet).toBeDefined();
 
-	    let started: any = null;
 	    const startPromise = start!({
 	      sessionId: 'sess_1',
 	      sourceMachineId: 'machine_source',
@@ -1898,21 +1920,17 @@ function createLoopbackMachineTransferChannels() {
         ignoredIncludeGlobs: [],
       },
       // NOTE: negotiatedTransportStrategy intentionally omitted.
-    }).then((value) => {
-      started = value;
-      return value;
     });
 
 	    try {
-	      await vi.waitFor(() => {
-	        expect(started).toMatchObject({
+	      const started = await startPromise;
+	      expect(started).toMatchObject({
 	          handoffId: expect.stringMatching(/^handoff_/),
 	          status: expect.objectContaining({
 	            status: 'pending',
 	            phase: 'preparing',
 	          }),
 	        });
-	      }, { timeout: 1000 });
 
 	      // `status.get` must never report "not_found" for an in-flight deferred handoff.
 	      await expect(statusGet!({ handoffId: started.handoffId })).resolves.toMatchObject({
@@ -1936,9 +1954,8 @@ function createLoopbackMachineTransferChannels() {
       await startPromise;
     }
 
-	    await vi.waitFor(() => {
-	      expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
-	    });
+	    await stopEntered.promise;
+      expect(stopSessionForHandoff).toHaveBeenCalledWith('sess_1');
 	    } finally {
       vi.doUnmock('@/configuration');
       vi.resetModules();
@@ -1988,8 +2005,7 @@ function createLoopbackMachineTransferChannels() {
 			      const start = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_START);
 			      expect(start).toBeDefined();
 
-		      let started: any = null;
-		      start!({
+		      const started = await start!({
 		        sessionId: 'sess_direct_peer_only_deferred_scan',
 		        sourceMachineId: 'machine_source',
 		        targetMachineId: 'machine_target',
@@ -2003,15 +2019,9 @@ function createLoopbackMachineTransferChannels() {
 		          includeIgnoredMode: 'exclude',
 		          ignoredIncludeGlobs: [],
 		        },
-		      }).then((value) => {
-		        started = value;
-		        return value;
 		      });
 
-	      let waitError: unknown;
-	      try {
-	        await vi.waitFor(() => {
-	          expect(started).toMatchObject({
+	      expect(started).toMatchObject({
 	            handoffId: expect.stringMatching(/^handoff_/),
 	            status: expect.objectContaining({
 	              status: 'pending',
@@ -2020,15 +2030,7 @@ function createLoopbackMachineTransferChannels() {
 	          });
 	          expect(started.handoffMetadataV2?.providerBundleTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
 	          expect(started.handoffMetadataV2?.workspaceReplicationManifestTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
-	        }, { timeout: 200 });
-	      } catch (error) {
-	        waitError = error;
-	      }
-
-	      if (waitError) {
-	        throw waitError;
-	      }
-		    } finally {
+        } finally {
 		      await dispose();
 		    }
 		  });
@@ -2079,8 +2081,7 @@ function createLoopbackMachineTransferChannels() {
 		      const start = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_START);
 		      expect(start).toBeDefined();
 
-		      let started: any = null;
-		      start!({
+		      const started = await start!({
 		        sessionId: 'sess_direct_peer_deferred_scan_with_server_routed_max_bytes_configured',
 		        sourceMachineId: 'machine_source',
 		        targetMachineId: 'machine_target',
@@ -2094,13 +2095,9 @@ function createLoopbackMachineTransferChannels() {
 		          includeIgnoredMode: 'exclude',
 		          ignoredIncludeGlobs: [],
 		        },
-		      }).then((value) => {
-		        started = value;
-		        return value;
 		      });
 
-		      await vi.waitFor(() => {
-		        expect(started).toMatchObject({
+		      expect(started).toMatchObject({
 		          handoffId: expect.stringMatching(/^handoff_/),
 		          status: expect.objectContaining({
 		            status: 'pending',
@@ -2110,14 +2107,13 @@ function createLoopbackMachineTransferChannels() {
 		        expect(started.endpointCandidates.length).toBeGreaterThan(0);
 		        expect(started.handoffMetadataV2?.providerBundleTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
 		        expect(started.handoffMetadataV2?.workspaceReplicationManifestTransferPublication?.endpointCandidates?.length).toBeGreaterThan(0);
-		      }, { timeout: 200 });
 		    } finally {
 		      await dispose();
           await rm(sourcePath, { recursive: true, force: true });
 		    }
 		  });
 
-      it('persists published direct-peer endpoint candidates into the durable source-export record during deferred start', async () => {
+      it('persists published direct-peer endpoint candidates into the durable source-export record during deferred start', async ({ signal }) => {
         vi.resetModules();
 
         const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-source-export-diagnostics-workspace-'));
@@ -2204,11 +2200,10 @@ function createLoopbackMachineTransferChannels() {
 
           const sourceExportStore = createSessionHandoffSourceExportStore({ activeServerDir: sourceActiveServerDir });
 
-          await vi.waitFor(async () => {
-            const record = await sourceExportStore.load(started.handoffId);
-            expect(record?.providerBundle?.endpointCandidates?.length).toBeGreaterThan(0);
-            expect(record?.workspaceManifest?.endpointCandidates?.length).toBeGreaterThan(0);
-          });
+          await waitForWorkspaceManifest(sourceActiveServerDir, started.handoffId, signal);
+          const record = await sourceExportStore.load(started.handoffId);
+          expect(record?.providerBundle?.endpointCandidates?.length).toBeGreaterThan(0);
+          expect(record?.workspaceManifest?.endpointCandidates?.length).toBeGreaterThan(0);
       } finally {
         vi.doUnmock('@/configuration');
         vi.resetModules();
@@ -2218,7 +2213,7 @@ function createLoopbackMachineTransferChannels() {
       }
       });
 
-  it('keeps direct-peer prepare-target on the direct-peer path when the source export already persisted endpoint candidates', async () => {
+  it('keeps direct-peer prepare-target on the direct-peer path when the source export already persisted endpoint candidates', async ({ signal }) => {
     vi.resetModules();
 
     const targetActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-direct-peer-source-export-target-'));
@@ -2412,10 +2407,9 @@ function createLoopbackMachineTransferChannels() {
 
       const prepareJobStore = createSessionHandoffPrepareTargetJobStore({ activeServerDir: targetActiveServerDir });
       let latest = prepareResult;
-      await vi.waitFor(async () => {
-        latest = await targetStatusGet!({ handoffId });
-        expect(latest.status.status).not.toBe('pending');
-      }, { timeout: 15_000 });
+      await waitForPrepareJobToSettle(targetActiveServerDir, `prepare_${handoffId}`, signal);
+      latest = await targetStatusGet!({ handoffId });
+      expect(latest.status.status).not.toBe('pending');
 
       expect(latest.status.transportStrategy).toBe('direct_peer');
       expect(requestPayloadFile).toHaveBeenCalledTimes(1);
@@ -2482,7 +2476,7 @@ function createLoopbackMachineTransferChannels() {
     expect(exportSessionBundle).not.toHaveBeenCalled();
   });
 
-  it('durably preserves exact late source-start failure codes on both sides of the fast-path result shape', async () => {
+  it('durably preserves exact late source-start failure codes on both sides of the fast-path result shape', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-late-start-failure-'));
     vi.resetModules();
     vi.doMock('@/configuration', async () => ({
@@ -2563,12 +2557,11 @@ function createLoopbackMachineTransferChannels() {
       const lateStopStarted = await start(request('sess_late_stop_failure'));
       expect(lateStopStarted.status.status).toBe('pending');
       stopFailure.resolve('failed');
-      await vi.waitFor(async () => {
-        await expect(resultGet({ handoffId: lateStopStarted.handoffId })).resolves.toMatchObject({
-          ok: false,
-          errorCode: 'source_stop_failed',
-          error: 'Failed to stop the active source session before handoff cutover',
-        });
+      await waitForPrepareJobToSettle(activeServerDir, `start_${lateStopStarted.handoffId}`, signal);
+      await expect(resultGet({ handoffId: lateStopStarted.handoffId })).resolves.toMatchObject({
+        ok: false,
+        errorCode: 'source_stop_failed',
+        error: 'Failed to stop the active source session before handoff cutover',
       });
       await expect(statusGet({ handoffId: lateStopStarted.handoffId })).resolves.toMatchObject({
         status: { status: 'awaiting_recovery' },
@@ -2577,16 +2570,19 @@ function createLoopbackMachineTransferChannels() {
       const lateExportStarted = await start(request('sess_late_export_failure'));
       expect(lateExportStarted.status.status).toBe('pending');
       exportFailure.resolve('already_inactive');
-      await vi.waitFor(async () => {
-        await expect(resultGet({ handoffId: lateExportStarted.handoffId })).resolves.toMatchObject({
-          ok: false,
-          errorCode: 'source_export_failed',
-          error: 'late export exploded',
-        });
+      await waitForPrepareJobToSettle(activeServerDir, `start_${lateExportStarted.handoffId}`, signal);
+      await expect(resultGet({ handoffId: lateExportStarted.handoffId })).resolves.toMatchObject({
+        ok: false,
+        errorCode: 'source_export_failed',
+        error: 'late export exploded',
       });
       await expect(statusGet({ handoffId: lateExportStarted.handoffId })).resolves.toMatchObject({
         status: { status: 'awaiting_recovery' },
       });
+      const directory = join(activeServerDir, 'session-handoff', 'prepare-target-jobs');
+      await waitForDirectoryState(directory, signal, () => [lateStopStarted, lateExportStarted].every(({ handoffId }) =>
+        !existsSync(join(directory, `start_${handoffId}.json.lock`)) && !existsSync(join(directory, `start_${handoffId}.json.lock.reclaim`))));
+
     } finally {
       vi.doUnmock('@/configuration');
       vi.resetModules();
@@ -2647,7 +2643,7 @@ function createLoopbackMachineTransferChannels() {
     );
   });
 
-  it('tracks handoff lifecycle state durably across handlers (status_get survives a daemon restart)', async () => {
+  it('tracks handoff lifecycle state durably across handlers (status_get survives a daemon restart)', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-durable-status-'));
 
     try {
@@ -2742,10 +2738,9 @@ function createLoopbackMachineTransferChannels() {
 
       let ready = prepared;
       if (ready.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          ready = await resultGet!({ handoffId });
-          expect(ready.status.status).toBe('ready_for_cutover');
-        });
+        await waitForPrepareJobToSettle(activeServerDir, `prepare_${handoffId}`, signal);
+        ready = await resultGet!({ handoffId });
+        expect(ready.status.status).toBe('ready_for_cutover');
       }
       expect(ready.status.transportStrategy).toBe('direct_peer');
       expect(ready.remoteSessionId).toBe('claude_session_1');
@@ -2891,7 +2886,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('fails closed when commit is called before the target is ready for cutover (no premature completion/disposal while prepare is pending)', async () => {
+  it('fails closed when commit is called before the target is ready for cutover (no premature completion/disposal while prepare is pending)', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-commit-not-ready-'));
 
     try {
@@ -3004,10 +2999,9 @@ function createLoopbackMachineTransferChannels() {
 
       deferredImport.resolve();
 
-      await vi.waitFor(async () => {
-        const ready = await resultGet!({ handoffId });
-        expect(ready.status.status).toBe('ready_for_cutover');
-      });
+      await waitForPrepareJobToSettle(activeServerDir, `prepare_${handoffId}`, signal);
+      const ready = await resultGet!({ handoffId });
+      expect(ready.status.status).toBe('ready_for_cutover');
       expect(importSessionBundle).toHaveBeenCalledTimes(1);
     } finally {
       vi.resetModules();
@@ -3015,7 +3009,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('persists a reverse-direction workspace replication baseline on source_cleanup commit (enables handoff back sync_changes)', async () => {
+  it('persists a reverse-direction workspace replication baseline on source_cleanup commit (enables handoff back sync_changes)', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-source-cleanup-reverse-baseline-'));
     const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-source-cleanup-reverse-baseline-source-'));
     const reverseSourceRootPath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-source-cleanup-reverse-baseline-target-root-'));
@@ -3085,12 +3079,11 @@ function createLoopbackMachineTransferChannels() {
       // start() can legitimately acknowledge before the durable source-export record includes the
       // workspace manifest. `source_cleanup` baseline persistence depends on that persisted record,
       // not just on the manifest file existing on disk.
-      await vi.waitFor(async () => {
-        const sourceExportStore = createSessionHandoffSourceExportStore({ activeServerDir });
-        const persisted = await sourceExportStore.load(started.handoffId);
-        expect(persisted?.providerBundle).toBeDefined();
-        expect(persisted?.workspaceManifest).toBeDefined();
-      }, { timeout: 10_000 });
+      await waitForWorkspaceManifest(activeServerDir, started.handoffId, signal);
+      const sourceExportStore = createSessionHandoffSourceExportStore({ activeServerDir });
+      const persisted = await sourceExportStore.load(started.handoffId);
+      expect(persisted?.providerBundle).toBeDefined();
+      expect(persisted?.workspaceManifest).toBeDefined();
 
       await commit!({
         handoffId: started.handoffId,
@@ -3204,7 +3197,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('does not leave prepare-target stuck when another instance held the lease and later releases it', async () => {
+  it('does not leave prepare-target stuck when another instance held the lease and later releases it', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-lease-release-'));
 
     try {
@@ -3333,10 +3326,9 @@ function createLoopbackMachineTransferChannels() {
         targetPath: '/repo',
       });
 
-      await vi.waitFor(async () => {
-        const ready = await resultGet!({ handoffId });
-        expect((ready as any).status?.status).toBe('ready_for_cutover');
-      }, { timeout: 2000 });
+      await waitForPrepareJobToSettle(activeServerDir, `prepare_${handoffId}`, signal);
+      const ready = await resultGet!({ handoffId });
+      expect((ready as any).status?.status).toBe('ready_for_cutover');
 
       expect(importSessionBundle).toHaveBeenCalled();
     } finally {
@@ -3683,7 +3675,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('keeps polling missing-runner proof through the v1 recovery transition', async () => {
+  it('keeps polling missing-runner proof through the v1 recovery transition', async ({ signal }) => {
     const activeServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-status-recovery-race-'));
     const handoffId = 'handoff_status_recovery_race';
     const prepareJobId = 'prepare_status_recovery_race';
@@ -3745,23 +3737,7 @@ function createLoopbackMachineTransferChannels() {
 
       const prepareJobsDirectory = join(activeServerDir, 'session-handoff', 'prepare-target-jobs');
       const recoveryRecordLockPreparationPrefix = `${prepareJobId}.json.lock.owner-`;
-      const recordLockPreparationObserved = (async () => {
-        try {
-          for await (const event of watch(prepareJobsDirectory, { signal: AbortSignal.timeout(5_000) })) {
-            if (
-              typeof event.filename === 'string'
-              && event.filename.startsWith(recoveryRecordLockPreparationPrefix)
-            ) {
-              return;
-            }
-          }
-        } catch (error) {
-          throw new Error('Timed out waiting for recovery to contend on the prepare-target job record lock', {
-            cause: error,
-          });
-        }
-        throw new Error('Prepare-target job record lock watcher ended before recovery contention');
-      })();
+      const recordLockPreparationObserved = waitForLockAttempt(prepareJobsDirectory, recoveryRecordLockPreparationPrefix, signal);
       const statusPromise = statusGet!({ handoffId });
       backgroundStatusPromise = statusPromise;
       const leaseOperationLockPath = join(
@@ -3775,14 +3751,13 @@ function createLoopbackMachineTransferChannels() {
       // Waiting for its job-record lock attempt identifies the later recovery critical
       // section, where proof validation has completed and the operation lock stays held.
       await recordLockPreparationObserved;
-      await vi.waitFor(async () => {
-        const recoveryOwner = JSON.parse(await readFile(leaseOperationLockPath, 'utf8')) as Record<string, unknown>;
-        expect(recoveryOwner).toMatchObject({ pid: process.pid, ownerToken: expect.any(String) });
-      }, { timeout: 5_000 });
+      const recoveryOwner = JSON.parse(await readFile(leaseOperationLockPath, 'utf8')) as Record<string, unknown>;
+      expect(recoveryOwner).toMatchObject({ pid: process.pid, ownerToken: expect.any(String) });
       await rm(
         join(activeServerDir, 'session-handoff', 'prepare-target-jobs-staging', prepareJobId, 'lease'),
         { recursive: true, force: true },
       );
+      const runnerAttempt = waitForLockAttempt(dirname(leaseOperationLockPath), 'lease-operation.lock.owner-', signal);
       let realRunnerSettled = false;
       const realRunnerLeasePromise = tryAcquireSessionHandoffPrepareTargetJobLease({
         activeServerDir,
@@ -3794,24 +3769,22 @@ function createLoopbackMachineTransferChannels() {
         realRunnerSettled = true;
         return lease;
       });
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await runnerAttempt;
       expect(realRunnerSettled).toBe(false);
       releaseMutationLock.resolve();
       await mutationLock;
       const result = await statusPromise;
       let realRunnerLease = await realRunnerLeasePromise;
-      await vi.waitFor(async () => {
-        if (!realRunnerLease.acquired) {
-          realRunnerLease = await tryAcquireSessionHandoffPrepareTargetJobLease({
-            activeServerDir,
-            jobId: prepareJobId,
-            ownerId: realRunnerOwnerId,
-            nowMs: Date.now(),
-            ttlMs: 60_000,
-          });
-        }
-        expect(realRunnerLease.acquired).toBe(true);
-      }, { timeout: 5_000 });
+      if (!realRunnerLease.acquired) {
+        realRunnerLease = await tryAcquireSessionHandoffPrepareTargetJobLease({
+          activeServerDir,
+          jobId: prepareJobId,
+          ownerId: realRunnerOwnerId,
+          nowMs: Date.now(),
+          ttlMs: 60_000,
+        });
+      }
+      expect(realRunnerLease.acquired).toBe(true);
       if (!realRunnerLease.acquired) {
         throw new Error('Real prepare-target runner did not acquire its lease after recovery completed');
       }
@@ -3834,7 +3807,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('reuses stored source-export payload sources when preparing on the same daemon (no inline payloads)', async () => {
+  it('reuses stored source-export payload sources when preparing on the same daemon (no inline payloads)', async ({ signal }) => {
     const exportDirectory = await mkdtemp(`${os.tmpdir()}/happier-handoff-export-`);
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const importSessionBundle = vi.fn(async (_bundle: any, directory: string) => ({
@@ -3921,10 +3894,9 @@ function createLoopbackMachineTransferChannels() {
 
       let ready = prepared;
       if (ready.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          ready = await resultGet!({ handoffId: started.handoffId });
-          expect(ready.status.status).toBe('ready_for_cutover');
-        });
+        await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${started.handoffId}`, signal);
+        ready = await resultGet!({ handoffId: started.handoffId });
+        expect(ready.status.status).toBe('ready_for_cutover');
 	      }
 	      expect(ready.status.transportStrategy).toBe('server_routed_stream');
 	      expect(importSessionBundle).toHaveBeenCalledWith(
@@ -4076,7 +4048,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('delegates target-side workspace preparation to the adapter seam during prepare-target', async () => {
+  it('delegates target-side workspace preparation to the adapter seam during prepare-target', async ({ signal }) => {
     const sourcePath = '/Users/tester/projects/demo';
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const createState = vi.fn(async () => ({
@@ -4216,6 +4188,7 @@ function createLoopbackMachineTransferChannels() {
         workspaceTransfer,
       });
 
+      const { configuration } = await import('@/configuration');
       let prepared = await prepare!({
         handoffId: started.handoffId,
         sourceMachineId: 'machine_source',
@@ -4228,10 +4201,9 @@ function createLoopbackMachineTransferChannels() {
       });
 
       if (prepared.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          prepared = await resultGet!({ handoffId: started.handoffId });
-          expect(prepared.status.status).toBe('ready_for_cutover');
-        });
+        await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${started.handoffId}`, signal);
+        prepared = await resultGet!({ handoffId: started.handoffId });
+        expect(prepared.status.status).toBe('ready_for_cutover');
       }
 
 	      expect(prepareTargetWorkspace).toHaveBeenCalledWith(expect.objectContaining({
@@ -4259,7 +4231,6 @@ function createLoopbackMachineTransferChannels() {
         'persisted',
       );
 
-      const { configuration } = await import('@/configuration');
       const { createSessionHandoffPrepareTargetJobStore } = await import('@/session/handoff/prepare/sessionHandoffPrepareTargetJobStore');
       const prepareJobStore = createSessionHandoffPrepareTargetJobStore({
         activeServerDir: configuration.activeServerDir,
@@ -4272,7 +4243,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('normalizes prepare-target targetPath onto the local machine home when the request carries an absolute /.happier/ path from another machine', async () => {
+  it('normalizes prepare-target targetPath onto the local machine home when the request carries an absolute /.happier/ path from another machine', async ({ signal }) => {
     const localHomeDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-local-home-'));
     const activeServerDir = join(localHomeDir, '.happier', 'wsrepl-qa', 'servers', 'stack_wsrepl__id_default');
     const sourcePath = '/Users/tester/projects/demo';
@@ -4418,10 +4389,9 @@ function createLoopbackMachineTransferChannels() {
       });
 
       if (prepared.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          prepared = await resultGet!({ handoffId: started.handoffId });
-          expect(prepared.status.status).toBe('ready_for_cutover');
-        });
+        await waitForPrepareJobToSettle(activeServerDir, `prepare_${started.handoffId}`, signal);
+        prepared = await resultGet!({ handoffId: started.handoffId });
+        expect(prepared.status.status).toBe('ready_for_cutover');
       }
 
       const expectedTargetPath = join(localHomeDir, '.happier', 'wsrepl-qa-fixtures', 'large-repo');
@@ -5043,7 +5013,7 @@ function createLoopbackMachineTransferChannels() {
     expect(exportSessionBundle).not.toHaveBeenCalled();
   });
 
-	  it('publishes provider bundle + workspace replication transfers without inline workspace blobs when workspace transfer is enabled (V2 start)', async () => {
+	  it('publishes provider bundle + workspace replication transfers without inline workspace blobs when workspace transfer is enabled (V2 start)', async ({ signal }) => {
 	    vi.resetModules();
 
 	    const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-direct-peer-header-only-workspace-'));
@@ -5178,13 +5148,12 @@ function createLoopbackMachineTransferChannels() {
       // a manifest request so the background prepare completes before we tear down the temp dirs.
       const manifestTransferId = `session-handoff:${started.handoffId}:workspace-manifest`;
       const manifestDestinationPath = join(workspaceBlobDir, 'workspace-manifest.txt');
-      await vi.waitFor(async () => {
-        await requestPayloadFile({
-          transferId: manifestTransferId,
-          endpointCandidates: started.handoffMetadataV2.providerBundleTransferPublication?.endpointCandidates ?? [],
-          destinationPath: manifestDestinationPath,
-        });
-      }, { timeout: 10_000 });
+      await waitForWorkspaceManifest(sourceActiveServerDir, started.handoffId, signal);
+      await requestPayloadFile({
+        transferId: manifestTransferId,
+        endpointCandidates: started.handoffMetadataV2.providerBundleTransferPublication?.endpointCandidates ?? [],
+        destinationPath: manifestDestinationPath,
+      });
       const manifestText = await readFile(manifestDestinationPath, 'utf8');
       expect(manifestText).toContain('HAPPIER_WORKSPACE_REPLICATION_MANIFEST_V1');
 	    } finally {
@@ -5197,7 +5166,7 @@ function createLoopbackMachineTransferChannels() {
 	    }
 	  });
 
-  it('applies server-routed workspace sync through the replication engine when workspace transfer is enabled', async () => {
+  it('applies server-routed workspace sync through the replication engine when workspace transfer is enabled', async ({ signal }) => {
     vi.resetModules();
 
     const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-server-routed-source-workspace-'));
@@ -5369,14 +5338,13 @@ function createLoopbackMachineTransferChannels() {
       }
       let ready = prepared;
       if (ready.status.status !== 'ready_for_cutover') {
-        await vi.waitFor(async () => {
-          const next = await resultGet!({ handoffId: started.handoffId });
-          if (next && typeof next === 'object' && 'ok' in next && next.ok === false) {
-            throw new Error(`prepare-target result not ready (${String((next as any).errorCode ?? 'unknown')})`);
-          }
-          ready = next;
-          expect(ready.status.status).toBe('ready_for_cutover');
-        }, { timeout: 10_000 });
+        await waitForPrepareJobToSettle(targetActiveServerDir, `prepare_${started.handoffId}`, signal);
+        const next = await resultGet!({ handoffId: started.handoffId });
+        if (next && typeof next === 'object' && 'ok' in next && next.ok === false) {
+          throw new Error(`prepare-target result not ready (${String((next as any).errorCode ?? 'unknown')})`);
+        }
+        ready = next;
+        expect(ready.status.status).toBe('ready_for_cutover');
       }
       expect(ready.status.transportStrategy).toBe('server_routed_stream');
       expect(ready.status.workspacePreflightSummary).toEqual({
@@ -5460,9 +5428,9 @@ function createLoopbackMachineTransferChannels() {
         await rm(targetActiveServerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
-  });
+  }, landingTestTimeout);
 
-  it('serves server-routed workspace blob packs after a daemon restart (no in-memory source state)', async () => {
+  it('serves server-routed workspace blob packs after a daemon restart (no in-memory source state)', async ({ signal }) => {
     vi.resetModules();
 
     const sourcePath = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-server-routed-restart-source-workspace-'));
@@ -5539,11 +5507,10 @@ function createLoopbackMachineTransferChannels() {
 
       // Wait for the durable source export artifacts. The restart path must be able to serve
       // provider bundle + manifest + blob packs without relying on in-memory state.
-      await vi.waitFor(async () => {
-        await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'provider-bundle.bin'));
-        await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'workspace-manifest.txt'));
-        await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'source-export.json'));
-      });
+      await waitForWorkspaceManifest(sourceActiveServerDir, started.handoffId, signal);
+      await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'provider-bundle.bin'));
+      await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'workspace-manifest.txt'));
+      await access(join(sourceActiveServerDir, 'session-handoff', started.handoffId, 'source-export.json'));
 
       // Simulate a daemon restart by creating a fresh machine-transfer channel and re-registering
       // handlers against the same activeServerDir.
@@ -5600,7 +5567,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('acknowledges server-routed workspace handoff start before a large workspace export finishes and lets prepare wait for it', async () => {
+  it('acknowledges server-routed workspace handoff start before a large workspace export finishes and lets prepare wait for it', async ({ signal }) => {
     vi.resetModules();
 
     const previousTransferTimeoutMs = process.env.HAPPIER_MACHINE_TRANSFER_SERVER_ROUTED_TIMEOUT_MS;
@@ -5737,7 +5704,6 @@ function createLoopbackMachineTransferChannels() {
       expect(targetPrepare).toBeDefined();
       expect(resultGet).toBeDefined();
 
-      let started: any = null;
       const startedPromise = sourceStart!({
         sessionId: 'sess_server_routed_replication_prepare_deferred',
         sourceMachineId: 'machine_source',
@@ -5746,13 +5712,11 @@ function createLoopbackMachineTransferChannels() {
         preferredTransportStrategies: ['server_routed_stream'],
         negotiatedTransportStrategy: 'server_routed_stream',
         workspaceTransfer,
-      }).then((result) => {
-        started = result;
-        return result;
       });
 
-      await vi.waitFor(() => {
-        expect(started).toMatchObject({
+      const started = await startedPromise;
+
+      expect(started).toMatchObject({
           handoffId: expect.stringMatching(/^handoff_/),
           status: expect.objectContaining({
             status: 'pending',
@@ -5760,7 +5724,6 @@ function createLoopbackMachineTransferChannels() {
           }),
           targetPath: sourcePath,
         });
-      });
 
       const prepareAck = await targetPrepare!({
         handoffId: started.handoffId,
@@ -5815,9 +5778,8 @@ function createLoopbackMachineTransferChannels() {
       // the source export. This proves prepare can wait for an in-flight export without relying on
       // wall-clock sleeps that become flaky under a full-suite runner load.
       const providerBundleTransferId = buildSessionHandoffProviderBundleTransferId(started.handoffId);
-      await vi.waitFor(() => {
-        expectPrepareOpenTimeout(providerBundleTransferId);
-      });
+      while (!findSourceOpenEnvelope(providerBundleTransferId)) await once(channels.sent, 'sent', { signal });
+      expectPrepareOpenTimeout(providerBundleTransferId);
 
       exportDeferred.resolve({
         providerBundle: {
@@ -5829,26 +5791,24 @@ function createLoopbackMachineTransferChannels() {
       });
 
       const workspaceManifestTransferId = `session-handoff:${started.handoffId}:workspace-manifest`;
-      await vi.waitFor(() => {
-        expectPrepareOpenTimeout(workspaceManifestTransferId);
-      });
+      while (!findSourceOpenEnvelope(workspaceManifestTransferId)) await once(channels.sent, 'sent', { signal });
+      expectPrepareOpenTimeout(workspaceManifestTransferId);
 
       let ready = prepareAck;
       const { createSessionHandoffPrepareTargetJobStore } = await import('@/session/handoff/prepare/sessionHandoffPrepareTargetJobStore');
       const prepareTargetJobStore = createSessionHandoffPrepareTargetJobStore({ activeServerDir: targetActiveServerDir });
-      await vi.waitFor(async () => {
-        const next = await resultGet!({ handoffId: started.handoffId });
-        if (next && typeof next === 'object' && 'ok' in next && next.ok === false) {
-          const record = await prepareTargetJobStore.read(prepareAck.status.jobId ?? 'missing_job_id');
-          if (record?.status.status === 'awaiting_recovery' && record.lastErrorMessage) {
-            throw new Error(`prepare-target failed: ${record.lastErrorMessage}`);
-          }
-          // Result-get is allowed to fail closed as not_found until the async prepare job persists a result.
-          throw new Error(`prepare-target result not ready (${String((next as any).errorCode ?? 'unknown')})`);
+      await waitForPrepareJobToSettle(targetActiveServerDir, `prepare_${started.handoffId}`, signal);
+      const next = await resultGet!({ handoffId: started.handoffId });
+      if (next && typeof next === 'object' && 'ok' in next && next.ok === false) {
+        const record = await prepareTargetJobStore.read(prepareAck.status.jobId ?? 'missing_job_id');
+        if (record?.status.status === 'awaiting_recovery' && record.lastErrorMessage) {
+          throw new Error(`prepare-target failed: ${record.lastErrorMessage}`);
         }
-        ready = next;
-        expect(ready.status.status).toBe('ready_for_cutover');
-      }, { timeout: 10_000 });
+        // Result-get is allowed to fail closed as not_found until the async prepare job persists a result.
+        throw new Error(`prepare-target result not ready (${String((next as any).errorCode ?? 'unknown')})`);
+      }
+      ready = next;
+      expect(ready.status.status).toBe('ready_for_cutover');
 
       expect(ready.status.transportStrategy).toBe('server_routed_stream');
       const { createWorkspaceReplicationJobStore } = await import('@/workspaces/replication/jobs/workspaceReplicationJobStore');
@@ -5941,6 +5901,7 @@ function createLoopbackMachineTransferChannels() {
       fingerprint: `sha256:${'0'.repeat(64)}`,
     }));
 
+    const providerOpen = createDeferred<void>();
     const channels = createLoopbackMachineTransferChannels();
     const published = await createPublishedDirectPeerPayloadRouter();
     const sourceRpcHandlerManager = {
@@ -6031,7 +5992,10 @@ function createLoopbackMachineTransferChannels() {
         machineTransferChannel: channels.target,
         directPeerTransfer: {
           publishTransfer: vi.fn(() => []),
-          requestPayloadFile: published.requestPayloadFile,
+          requestPayloadFile: (...args: Parameters<typeof published.requestPayloadFile>) => {
+            if (args[0].transferId === buildSessionHandoffProviderBundleTransferId(started.handoffId)) providerOpen.resolve();
+            return published.requestPayloadFile(...args);
+          },
           clearPublishedTransfer: vi.fn(),
         } as any,
       });
@@ -6084,6 +6048,7 @@ function createLoopbackMachineTransferChannels() {
         }),
       });
 
+      await providerOpen.promise;
       exportDeferred.resolve({
         providerBundle: {
           providerId: 'claude',
@@ -6122,6 +6087,8 @@ function createLoopbackMachineTransferChannels() {
         ready.resume.directory,
         'persisted',
       );
+      const stagingDir = join(targetActiveServerDir, 'session-handoff', 'prepare-target-jobs-staging', prepareAck.status.jobId);
+      await waitForDirectoryState(stagingDir, signal, async () => (await readdir(stagingDir)).length === 0);
     } finally {
       vi.doUnmock('@/configuration');
       vi.resetModules();
@@ -6136,7 +6103,7 @@ function createLoopbackMachineTransferChannels() {
         await rm(isolatedHome.homeDir, cleanupOptions);
       }
     }
-  });
+  }, landingTestTimeout);
 
   it('passes the prepare-time transfer timeout through direct-peer provider-bundle and manifest requests', async () => {
     vi.resetModules();
@@ -6281,7 +6248,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('does not wait for a target-local source-export record before issuing direct-peer prepare requests when request metadata already includes endpoint candidates', async () => {
+  it('does not wait for a target-local source-export record before issuing direct-peer prepare requests when request metadata already includes endpoint candidates', async ({ signal }) => {
     vi.resetModules();
 
     const previousTransferTimeoutMs = process.env.HAPPIER_MACHINE_TRANSFER_SERVER_ROUTED_TIMEOUT_MS;
@@ -6420,9 +6387,7 @@ function createLoopbackMachineTransferChannels() {
         },
       });
 
-      await new Promise((resolve) => {
-        setTimeout(resolve, 250);
-      });
+      await waitForPrepareJobToSettle(targetActiveServerDir, 'prepare_handoff_direct_peer_remote_target', signal);
 
       expect(requestPayloadFile).toHaveBeenCalledTimes(2);
       expect(
@@ -6430,10 +6395,8 @@ function createLoopbackMachineTransferChannels() {
       ).toEqual([manifestTransferId, providerBundleTransferId].sort());
 
       let latest = prepared;
-      await vi.waitFor(async () => {
-        latest = await statusGet!({ handoffId: 'handoff_direct_peer_remote_target' });
-        expect(latest.status.status).not.toBe('pending');
-      }, { timeout: 5_000 });
+      latest = await statusGet!({ handoffId: 'handoff_direct_peer_remote_target' });
+      expect(latest.status.status).not.toBe('pending');
       expect(latest.status.status).not.toBe('pending');
     } finally {
       vi.doUnmock('@/configuration');
@@ -6448,7 +6411,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('returns pending and then awaiting_recovery when the server-routed transfer is unavailable during prepare', async () => {
+  it('returns pending and then awaiting_recovery when the server-routed transfer is unavailable during prepare', async ({ signal }) => {
     process.env.HAPPIER_MACHINE_TRANSFER_SERVER_ROUTED_TIMEOUT_MS = '5';
     const sourceActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-server-routed-unavailable-source-'));
     const targetActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-server-routed-unavailable-target-'));
@@ -6581,16 +6544,15 @@ function createLoopbackMachineTransferChannels() {
         },
       });
 
-      await vi.waitFor(async () => {
-        await expect(statusGet!({ handoffId: started.handoffId })).resolves.toMatchObject({
+      await waitForPrepareJobToSettle(targetActiveServerDir, `prepare_${started.handoffId}`, signal);
+      await expect(statusGet!({ handoffId: started.handoffId })).resolves.toMatchObject({
+        handoffId: started.handoffId,
+        status: {
           handoffId: started.handoffId,
-          status: {
-            handoffId: started.handoffId,
-            status: 'awaiting_recovery',
-            phase: 'staging_target',
-            jobId: expect.any(String),
-          },
-        });
+          status: 'awaiting_recovery',
+          phase: 'staging_target',
+          jobId: expect.any(String),
+        },
       });
 	      expect(importSessionBundle).not.toHaveBeenCalled();
     } finally {
@@ -6602,7 +6564,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('returns pending and then awaiting_recovery when the provider bundle fetch stalls during server-routed prepare', async () => {
+  it('returns pending and then awaiting_recovery when the provider bundle fetch stalls during server-routed prepare', async ({ signal }) => {
     process.env.HAPPIER_MACHINE_TRANSFER_SERVER_ROUTED_TIMEOUT_MS = '5';
     const sourceActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-provider-timeout-source-'));
     const targetActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-provider-timeout-target-'));
@@ -6749,16 +6711,15 @@ function createLoopbackMachineTransferChannels() {
         },
       });
 
-      await vi.waitFor(async () => {
-        await expect(statusGet!({ handoffId: started.handoffId })).resolves.toMatchObject({
+      await waitForPrepareJobToSettle(targetActiveServerDir, `prepare_${started.handoffId}`, signal);
+      await expect(statusGet!({ handoffId: started.handoffId })).resolves.toMatchObject({
+        handoffId: started.handoffId,
+        status: {
           handoffId: started.handoffId,
-          status: {
-            handoffId: started.handoffId,
-            status: 'awaiting_recovery',
-            phase: 'staging_target',
-            jobId: expect.any(String),
-          },
-        });
+          status: 'awaiting_recovery',
+          phase: 'staging_target',
+          jobId: expect.any(String),
+        },
       });
 	      expect(importSessionBundle).not.toHaveBeenCalled();
     } finally {
@@ -6832,7 +6793,7 @@ function createLoopbackMachineTransferChannels() {
 	    expect(importSessionBundle).not.toHaveBeenCalled();
 	  });
 
-  it('fails closed when server-routed prepare receives a malformed transfer payload', async () => {
+  it('fails closed when server-routed prepare receives a malformed transfer payload', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const importSessionBundle = vi.fn(async () => ({
       remoteSessionId: 'claude_session_target',
@@ -6847,7 +6808,8 @@ function createLoopbackMachineTransferChannels() {
 	        transcriptStorage: 'persisted',
 	      }),
 	    }));
-	    const sendEnvelope = vi.fn();
+	    const sent = new EventEmitter();
+    const sendEnvelope = vi.fn((_message: MachineTransferSendEnvelope) => { sent.emit('sent'); });
     const listeners = new Set<(payload: MachineTransferReceiveEnvelope) => void>();
     const rpcHandlerManager = {
       registerHandler: (method: string, handler: (params: unknown) => Promise<any>) => {
@@ -6885,6 +6847,7 @@ function createLoopbackMachineTransferChannels() {
 
     const recipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(
       sendEnvelope,
+      sent,
       providerBundleTransferId,
     );
 
@@ -6926,15 +6889,14 @@ function createLoopbackMachineTransferChannels() {
       expect(prepared.status.status).toBe('pending');
     }
 
-    await vi.waitFor(async () => {
-      const latest = await statusGet!({ handoffId });
-      expect(latest?.status?.status).toBe('awaiting_recovery');
-    }, { timeout: 2000 });
+    await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${handoffId}`, signal);
+    const latest = await statusGet!({ handoffId });
+    expect(latest?.status?.status).toBe('awaiting_recovery');
 
     expect(importSessionBundle).not.toHaveBeenCalled();
   });
 
-  it('fails closed when the server-routed transfer payload does not satisfy the canonical handoff schemas', async () => {
+  it('fails closed when the server-routed transfer payload does not satisfy the canonical handoff schemas', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const importSessionBundle = vi.fn(async () => ({
       remoteSessionId: 'claude_session_target',
@@ -6949,7 +6911,8 @@ function createLoopbackMachineTransferChannels() {
 	        transcriptStorage: 'persisted',
 	      }),
 	    }));
-	    const sendEnvelope = vi.fn();
+	    const sent = new EventEmitter();
+    const sendEnvelope = vi.fn((_message: MachineTransferSendEnvelope) => { sent.emit('sent'); });
     const listeners = new Set<(payload: MachineTransferReceiveEnvelope) => void>();
     const rpcHandlerManager = {
       registerHandler: (method: string, handler: (params: unknown) => Promise<any>) => {
@@ -6989,6 +6952,7 @@ function createLoopbackMachineTransferChannels() {
 
     const recipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(
       sendEnvelope,
+      sent,
       providerBundleTransferId,
     );
 
@@ -7043,15 +7007,14 @@ function createLoopbackMachineTransferChannels() {
 	      expect(prepared?.status?.status).toBe('pending');
 	    }
 
-	    await vi.waitFor(async () => {
-	      const latest = await statusGet!({ handoffId });
-	      expect(latest?.status?.status).toBe('awaiting_recovery');
-	    }, { timeout: 2000 });
+	    await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${handoffId}`, signal);
+	    const latest = await statusGet!({ handoffId });
+	    expect(latest?.status?.status).toBe('awaiting_recovery');
 
 	    expect(importSessionBundle).not.toHaveBeenCalled();
 	  });
 
-  it('fails closed when the server-routed workspace replication manifest payload uses the legacy non-streaming format', async () => {
+  it('fails closed when the server-routed workspace replication manifest payload uses the legacy non-streaming format', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const importSessionBundle = vi.fn(async () => ({
       remoteSessionId: 'claude_session_target',
@@ -7066,7 +7029,8 @@ function createLoopbackMachineTransferChannels() {
         transcriptStorage: 'persisted',
       }),
     }));
-	    const sendEnvelope = vi.fn();
+	    const sent = new EventEmitter();
+    const sendEnvelope = vi.fn((_message: MachineTransferSendEnvelope) => { sent.emit('sent'); });
     const listeners = new Set<(payload: MachineTransferReceiveEnvelope) => void>();
     const rpcHandlerManager = {
       registerHandler: (method: string, handler: (params: unknown) => Promise<any>) => {
@@ -7115,7 +7079,7 @@ function createLoopbackMachineTransferChannels() {
       },
     });
 
-    const providerRecipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(sendEnvelope, providerBundleTransferId);
+    const providerRecipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(sendEnvelope, sent, providerBundleTransferId);
 
     // Provide a valid provider bundle so the prepare flow reaches manifest fetch.
     const providerBundlePayload = Buffer.from(JSON.stringify({
@@ -7156,7 +7120,7 @@ function createLoopbackMachineTransferChannels() {
     });
 
     // Now respond to the workspace manifest request with legacy whole-buffer JSON.
-    const manifestRecipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(sendEnvelope, manifestTransferId);
+    const manifestRecipientPublicKeyBase64 = await expectOpenEnvelopeWithRecipient(sendEnvelope, sent, manifestTransferId);
     const legacyManifestPayload = Buffer.from(JSON.stringify({
       entries: [],
       fingerprint: 'sha256:manifest_legacy',
@@ -7208,15 +7172,14 @@ function createLoopbackMachineTransferChannels() {
 	      expect(prepared?.status?.status).toBe('pending');
 	    }
 
-	    await vi.waitFor(async () => {
-	      const latest = await statusGet!({ handoffId });
-	      expect(latest?.status?.status).toBe('awaiting_recovery');
-	    }, { timeout: 2000 });
+	    await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${handoffId}`, signal);
+	    const latest = await statusGet!({ handoffId });
+	    expect(latest?.status?.status).toBe('awaiting_recovery');
 
 	    expect(importSessionBundle).not.toHaveBeenCalled();
 	  });
 
-  it('publishes direct-peer endpoint candidates on start and reuses same-daemon payload sources before re-requesting them', async () => {
+  it('publishes direct-peer endpoint candidates on start and reuses same-daemon payload sources before re-requesting them', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const requestPayloadFile = vi.fn(async () => {
       throw new Error('same-daemon prepare should reuse stored payload source');
@@ -7331,17 +7294,16 @@ function createLoopbackMachineTransferChannels() {
     });
 
 	    expect(prepared.status.transportStrategy).toBe('direct_peer');
-      await vi.waitFor(() => {
+      await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${started.handoffId}`, signal);
 	      expect(importSessionBundle).toHaveBeenCalledWith(
-        {
-          providerId: 'claude',
-        remoteSessionId: 'claude_session_source',
-        transcriptBase64: 'e30K',
+      {
+        providerId: 'claude',
+      remoteSessionId: 'claude_session_source',
+      transcriptBase64: 'e30K',
       },
-        '/repo',
-        'persisted',
+      '/repo',
+      'persisted',
       );
-      });
 	    expect(requestPayloadFile).not.toHaveBeenCalled();
 
 	    const commit = registered.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_COMMIT);
@@ -7621,7 +7583,8 @@ function createLoopbackMachineTransferChannels() {
       expect(job).not.toBeNull();
       const stagingDir = join(targetActiveServerDir, 'session-handoff', 'prepare-target-jobs-staging', job!.jobId);
       const leasePath = join(stagingDir, 'lease', 'lease.json');
-      await waitForDirectoryState(stagingDir, signal, () => !existsSync(leasePath));
+      // Release removes the lease first and retires its operation lock and reclaim guard last.
+      await waitForDirectoryState(stagingDir, signal, async () => (await readdir(stagingDir)).length === 0);
       await expect(readFile(leasePath)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       vi.doUnmock('@/configuration');
@@ -7633,7 +7596,7 @@ function createLoopbackMachineTransferChannels() {
     }
   });
 
-  it('fails closed when the direct-peer provider bundle payload fails schema validation', async () => {
+  it('fails closed when the direct-peer provider bundle payload fails schema validation', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const handoffId = `handoff_invalid_direct_peer_workspace_artifacts_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const transferId = `session-handoff:${handoffId}:provider-bundle-file`;
@@ -7662,13 +7625,17 @@ function createLoopbackMachineTransferChannels() {
       },
     } as any;
 
+    const releasePayload = createDeferred<void>();
     try {
       registerMachineSessionHandoffRpcHandlers({
         rpcHandlerManager,
         importSessionBundle,
         directPeerTransfer: {
           publishTransfer: vi.fn(() => []),
-          requestPayloadFile,
+          requestPayloadFile: async (...args: Parameters<typeof requestPayloadFile>) => {
+            await releasePayload.promise;
+            return requestPayloadFile(...args);
+          },
           clearPublishedTransfer: vi.fn(),
         },
       });
@@ -7678,7 +7645,7 @@ function createLoopbackMachineTransferChannels() {
       expect(prepare).toBeDefined();
       expect(statusGet).toBeDefined();
 
-      await prepare!({
+      const ack = await prepare!({
         handoffId,
         sourceMachineId: 'machine_source',
         targetMachineId: 'machine_target',
@@ -7709,18 +7676,19 @@ function createLoopbackMachineTransferChannels() {
           },
         ],
       });
-      await vi.waitFor(async () => {
-        const latest = await statusGet!({ handoffId });
-        expect(latest?.status?.status).toBe('awaiting_recovery');
-      }, { timeout: 2000 });
+      releasePayload.resolve();
+      await waitForPrepareJobToSettle(configuration.activeServerDir, ack.status.jobId, signal);
+      const latest = await statusGet!({ handoffId });
+      expect(latest?.status?.status).toBe('awaiting_recovery');
 
       expect(importSessionBundle).not.toHaveBeenCalled();
     } finally {
+      releasePayload.resolve();
       await dispose();
     }
   });
 
-  it('fails closed when direct-peer transfer fails and fallback is forbidden', async () => {
+  it('fails closed when direct-peer transfer fails and fallback is forbidden', async ({ signal }) => {
     const registered = new Map<string, (params: unknown) => Promise<any>>();
     const requestPayloadFile = vi.fn(async () => {
       throw new Error('direct peer unavailable');
@@ -7788,10 +7756,9 @@ function createLoopbackMachineTransferChannels() {
     } else {
       expect(prepared.status.status).toBe('pending');
     }
-    await vi.waitFor(async () => {
-      const latest = await statusGet!({ handoffId });
-      expect(latest?.status?.status).toBe('awaiting_recovery');
-    }, { timeout: 2000 });
+    await waitForPrepareJobToSettle(configuration.activeServerDir, `prepare_${handoffId}`, signal);
+    const latest = await statusGet!({ handoffId });
+    expect(latest?.status?.status).toBe('awaiting_recovery');
 
 	    expect(requestPayloadFile).toHaveBeenCalledTimes(1);
 	  });
@@ -8163,7 +8130,7 @@ function createLoopbackMachineTransferChannels() {
         }
       }, 30_000);
 
-	  it('waits for a deferred source-export record before serving the server-routed provider-bundle transfer (avoids transfer_not_found)', async () => {
+	  it('waits for a deferred source-export record before serving the server-routed provider-bundle transfer (avoids transfer_not_found)', async ({ signal }) => {
 	    const sourceActiveServerDir = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-wait-source-export-'));
 	    const handoffId = 'handoff_wait_source_export';
 
@@ -8182,7 +8149,7 @@ function createLoopbackMachineTransferChannels() {
       }));
 
       try {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
 
         const { createSessionHandoffSourceExportStore } = await import('../../session/handoff/state/sessionHandoffSourceExportStore');
@@ -8200,29 +8167,8 @@ function createLoopbackMachineTransferChannels() {
         // still complete within the server-routed transfer timeout budget without returning
         // `transfer_not_found` prematurely.
         const scheduledWriteDelayMs = 80_000;
-        const writeDeferred = createDeferred<void>();
-        setTimeout(() => {
-          void (async () => {
-            const persistedProviderBundle = await sourceExportStore.writeProviderBundleFile({
-              handoffId,
-              providerBundle: {
-                providerId: 'claude',
-                remoteSessionId: 'remote_session_1',
-                transcriptBase64: Buffer.from('hello', 'utf8').toString('base64'),
-              },
-            });
-            await sourceExportStore.save({
-              handoffId,
-              sessionId: 'session_1',
-              sourceMachineId: 'machine_source',
-              targetMachineId: 'machine_target',
-              exportedAtMs: Date.now(),
-              workspaceSourceRootPath: '/repo',
-              providerBundle: persistedProviderBundle,
-            });
-          })().then(writeDeferred.resolve, writeDeferred.reject);
-        }, scheduledWriteDelayMs);
-
+        const handoffDirectory = join(sourceActiveServerDir, 'session-handoff');
+        await mkdir(handoffDirectory, { recursive: true });
         const transferId = buildSessionHandoffProviderBundleTransferId(handoffId);
         const temporaryDirectory = await mkdtemp(join(os.tmpdir(), 'happier-session-handoff-wait-source-export-dest-'));
         const destinationPath = join(temporaryDirectory, 'provider-bundle.json');
@@ -8238,25 +8184,26 @@ function createLoopbackMachineTransferChannels() {
           // Prevent unhandled rejections if the transfer fails before we reach the `await` below.
           transferPromise.catch(() => undefined);
 
-	          const targetAdvanceMs = scheduledWriteDelayMs + 3_000;
-	          // Avoid a single giant advance, which can starve async filesystem work inside timer
-	          // callbacks and cause wall-clock test timeouts.
-	          for (let advancedMs = 0; advancedMs < targetAdvanceMs; ) {
-	            await Promise.resolve();
-	            const stepMs = Math.min(5_000, targetAdvanceMs - advancedMs);
-	            await vi.advanceTimersByTimeAsync(stepMs);
-	            advancedMs += stepMs;
-	          }
-	          await writeDeferred.promise;
-	          // Give the transfer pipeline time to observe the persisted record and complete the
-	          // open/ack/chunk handshake deterministically under fake timers.
-	          for (let advancedMs = 0; advancedMs < 15_000; ) {
-	            await Promise.resolve();
-	            const stepMs = Math.min(5_000, 15_000 - advancedMs);
-	            await vi.advanceTimersByTimeAsync(stepMs);
-	            advancedMs += stepMs;
-	          }
-
+          // After its first missing export read, the responder checks the durable job store.
+          await waitForDirectoryState(handoffDirectory, signal, () => existsSync(join(handoffDirectory, 'prepare-target-jobs')));
+          vi.setSystemTime(Date.now() + scheduledWriteDelayMs);
+          const persistedProviderBundle = await sourceExportStore.writeProviderBundleFile({
+            handoffId,
+            providerBundle: {
+              providerId: 'claude',
+              remoteSessionId: 'remote_session_1',
+              transcriptBase64: Buffer.from('hello', 'utf8').toString('base64'),
+            },
+          });
+          await sourceExportStore.save({
+            handoffId,
+            sessionId: 'session_1',
+            sourceMachineId: 'machine_source',
+            targetMachineId: 'machine_target',
+            exportedAtMs: Date.now(),
+            workspaceSourceRootPath: '/repo',
+            providerBundle: persistedProviderBundle,
+          });
 	          const received = await transferPromise;
           expect(received.destinationPath).toEqual(destinationPath);
           expect(received.sizeBytes).toBeGreaterThan(0);
