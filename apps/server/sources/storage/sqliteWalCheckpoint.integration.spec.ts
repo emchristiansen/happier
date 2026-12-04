@@ -84,7 +84,7 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
             await reader.$executeRawUnsafe("BEGIN DEFERRED;");
             await reader.account.findUnique({ where: { id: account.id }, select: { id: true } });
 
-            const passive = await maintainSqliteWal(checkpointer);
+            const passive = await maintainSqliteWal(checkpointer, () => ({ kind: "calm" }));
             expect(passive.busy).toBe(0);
             expect(passive.logFrames).toBeGreaterThan(0);
             expect(passive.checkpointedFrames).toBe(passive.logFrames);
