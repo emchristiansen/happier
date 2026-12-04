@@ -3,7 +3,9 @@
 // session/daemon transports are scripted. Optional SDK_EXTRA_WITNESS_PATH records the witnesses.
 vi.mock("@/daemon/connectedServices/quotas/deliverConnectedServiceQuotaSnapshotToDaemon", () => ({deliverConnectedServiceQuotaSnapshotToDaemon: vi.fn(async () => ({ok: true}))}));
 import { writeFileSync } from "node:fs";
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -19,6 +21,14 @@ import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
 import { makeMode } from './claudeRemoteAgentSdk.testkit';
 import { surfaceClaudeRateLimitRuntimeIssue, surfaceClaudeRuntimeAuthFailure } from "../connectedServices/surfaceClaudeRuntimeIssues";
 import { surfaceClaudeAgentSdkResultFailure } from './surfaceClaudeAgentSdkResultFailure';
+
+let workDir: string;
+
+beforeEach(async ({ onTestFinished }) => {
+    const dir = await createTempDir('happier-claude-interrupt-');
+    workDir = dir;
+    onTestFinished(() => removeTempDir(dir));
+});
 
 type CreateQuery = NonNullable<Parameters<typeof claudeRemoteAgentSdk>[0]['createQuery']>;
 type LifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled';
@@ -87,9 +97,9 @@ function createComposedHarness() {
         off: vi.fn(),
     } as unknown as SessionClientPort;
     const session = new Session({
-        client, path: '/tmp', logPath: '/tmp/log', sessionId: null,
+        client, path: workDir, logPath: join(workDir, 'log'), sessionId: null,
         messageQueue: new MessageQueue2<EnhancedMode>(() => 'mode'),
-        onModeChange: () => {}, hookSettingsPath: '/tmp/hooks.json',
+        onModeChange: () => {}, hookSettingsPath: join(workDir, 'hooks.json'),
     });
     const onResultBoundCompletion = vi.fn();
     return {
@@ -118,7 +128,7 @@ function startRunner(params: Readonly<{
     const gates = prompts.map((_, index) => index === 0 ? Promise.resolve() : new Promise<void>((resolve) => { allowNext.push(resolve); }));
     let index = 0;
     const runner = claudeRemoteAgentSdk({
-        sessionId: null, transcriptPath: null, path: '/tmp', claudeArgs: [], claudeExecutablePath: '/tmp/claude',
+        sessionId: null, transcriptPath: null, path: workDir, claudeArgs: [], claudeExecutablePath: '/tmp/claude',
         canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
         nextMessage: async () => {
             const current = index++;
@@ -148,13 +158,13 @@ describe('independent c6 composed neighboring boundaries',()=>{
     yield {type:'result',subtype:'error_during_execution',session_id:'owned-session',errors:['interrupted by user'],user_message_uuid:a.value.uuid};processed.resolve();await finish.promise;
    },async interrupt(){interrupted.resolve();await processed.promise},close(){finish.resolve();interrupted.resolve();processed.resolve()}
   })) as unknown as CreateQuery;
-  const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:process.env.TMPDIR!,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{if(!sent){sent=true;return {message:'A',mode:makeMode({claudeRemoteAgentSdkEnabled:true})}}await finish.promise;return null},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},setTurnInterrupt:x=>{handler=x},createQuery,...h.runnerCallbacks});void runner.catch(()=>{});
+  const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:workDir,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{if(!sent){sent=true;return {message:'A',mode:makeMode({claudeRemoteAgentSdkEnabled:true})}}await finish.promise;return null},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},setTurnInterrupt:x=>{handler=x},createQuery,...h.runnerCallbacks});void runner.catch(()=>{});
   try{await vi.waitFor(()=>{expect(consumed).toBe(true);expect(h.lifecycle.hasActiveTurn()).toBe(true)});const turnId=h.lifecycle.getActiveTurnId();await handler();h.session.abortCurrentTaskTurn();await h.settleDaemon();extraWitnesses.push({label:'interrupt-result-before-ack',turnId,terminals:[...h.terminals],admissions:[...h.admissions],marks:h.onResultBoundCompletion.mock.calls});if (process.env.SDK_EXTRA_WITNESS_PATH) writeFileSync(process.env.SDK_EXTRA_WITNESS_PATH,JSON.stringify(extraWitnesses,null,2));expect(h.terminals.filter(t=>t.terminalStatus==='completed')).toEqual([]);expect(h.admissions.some(a=>a.event==='turn_cancelled'&&a.turnId===turnId)).toBe(true)}finally{finish.resolve();interrupted.resolve();processed.resolve();await runner.catch(()=>{});h.session.cleanup();h.lifecycle.dispose()}
  });
  it.each([true,false])('current attributed auth result willRetry=%s preserves actual return/retry flow',async(willRetry)=>{
   const h=createComposedHarness();const finish=gate(),retry=gate();let sent=false,consumed=false;const seen:unknown[]=[];
   const createQuery=(({prompt}:Parameters<CreateQuery>[0])=>({async *[Symbol.asyncIterator](){const a=await (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next();if(a.done)throw Error('no prompt');yield {type:'system',subtype:'init',session_id:'owned-session'};consumed=true;yield {type:'result',subtype:'success',is_error:true,api_error_status:401,result:'authentication_error',session_id:'owned-session',user_message_uuid:a.value.uuid,willRetry};await retry.promise;yield {type:'result',subtype:'success',result:'retry succeeded',session_id:'owned-session',user_message_uuid:a.value.uuid};await finish.promise},close(){finish.resolve();retry.resolve()}})) as unknown as CreateQuery;
-  const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:process.env.TMPDIR!,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{if(!sent){sent=true;return {message:'A',mode:makeMode({claudeRemoteAgentSdkEnabled:true})}}await finish.promise;return null},onReady:()=>{},onSessionFound:()=>{},onMessage:m=>{seen.push(m)},createQuery,...h.runnerCallbacks});void runner.catch(()=>{});
+  const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:workDir,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{if(!sent){sent=true;return {message:'A',mode:makeMode({claudeRemoteAgentSdkEnabled:true})}}await finish.promise;return null},onReady:()=>{},onSessionFound:()=>{},onMessage:m=>{seen.push(m)},createQuery,...h.runnerCallbacks});void runner.catch(()=>{});
   try{await vi.waitFor(()=>expect(consumed).toBe(true));if(willRetry){await vi.waitFor(()=>expect(seen.some((m:any)=>m.willRetry===true)).toBe(true));expect(h.lifecycle.hasActiveTurn()).toBe(true);expect(h.terminals).toEqual([]);retry.resolve();await vi.waitFor(()=>expect(h.terminals).toHaveLength(1));expect(h.terminals[0].terminalStatus).toBe('completed');expect(h.onResultBoundCompletion).toHaveBeenCalledTimes(1)}else{await runner;await h.settleDaemon();expect(h.terminals[0]?.terminalStatus).toBe('failed');expect(h.onResultBoundCompletion).not.toHaveBeenCalled()}extraWitnesses.push({label:'auth-flow-'+willRetry,terminals:[...h.terminals],admissions:[...h.admissions],marks:h.onResultBoundCompletion.mock.calls});if (process.env.SDK_EXTRA_WITNESS_PATH) writeFileSync(process.env.SDK_EXTRA_WITNESS_PATH,JSON.stringify(extraWitnesses,null,2))}finally{finish.resolve();retry.resolve();await runner.catch(()=>{});h.session.cleanup();h.lifecycle.dispose()}
  });
 });

@@ -70,51 +70,6 @@ base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
 
 [[failure]]
 suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > earlier A result cannot consume the requested interrupt for active B"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > interrupt ack after result, subsequent own prompt remains usable"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > interrupt ack before result, subsequent own prompt remains usable"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > late A stopTask reject after B began issues no interrupt against B"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > late A stopTask resolve after B began issues no interrupt against B"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > stopTask failure while A still runs falls back to interrupt() for A"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > current attributed auth result willRetry=false preserves actual return/retry flow"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > current attributed auth result willRetry=true preserves actual return/retry flow"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > interrupt error result delivered before interrupt acknowledgment is cancelled, never completed"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
 id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.streamEvents.test.ts > claudeRemoteAgentSdk stream events > does not let stream_event-only next-turn output keep the result-finalize guard stuck after compaction (queued prompts keep flowing)"
 base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
 

@@ -8,7 +8,9 @@ vi.mock('@/daemon/controlClient',async(original)=>({...await original<any>(),not
 import { ApiSessionClient } from '@/api/session/sessionClient';
 vi.mock("@/daemon/connectedServices/quotas/deliverConnectedServiceQuotaSnapshotToDaemon", () => ({deliverConnectedServiceQuotaSnapshotToDaemon: vi.fn(async () => ({ok: true}))}));
 import { writeFileSync } from "node:fs";
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -24,6 +26,14 @@ import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
 import { makeMode } from './claudeRemoteAgentSdk.testkit';
 import { surfaceClaudeRateLimitRuntimeIssue, surfaceClaudeRuntimeAuthFailure } from "../connectedServices/surfaceClaudeRuntimeIssues";
 import { surfaceClaudeAgentSdkResultFailure } from './surfaceClaudeAgentSdkResultFailure';
+
+let workDir: string;
+
+beforeEach(async ({ onTestFinished }) => {
+    const dir = await createTempDir('happier-claude-interrupt-');
+    workDir = dir;
+    onTestFinished(() => removeTempDir(dir));
+});
 
 type CreateQuery = NonNullable<Parameters<typeof claudeRemoteAgentSdk>[0]['createQuery']>;
 type LifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled';
@@ -87,9 +97,9 @@ function createComposedHarness() {
         off: vi.fn(),
     } as unknown as SessionClientPort;
     const session = new Session({
-        client, path: process.env.TMPDIR!, logPath: process.env.TMPDIR!+'/log', sessionId: null,
+        client, path: workDir, logPath: join(workDir, 'log'), sessionId: null,
         messageQueue: new MessageQueue2<EnhancedMode>(() => 'mode'),
-        onModeChange: () => {}, hookSettingsPath: process.env.TMPDIR!+'/hooks.json',
+        onModeChange: () => {}, hookSettingsPath: join(workDir, 'hooks.json'),
     });
     const onResultBoundCompletion = vi.fn(()=>ApiSessionClient.prototype.markResultBoundTurnCompletion.call(client as any,'claude_sdk_result_bound_v1'));
     return {
@@ -118,7 +128,7 @@ function save(label:string,h:ReturnType<typeof createComposedHarness>,extra:unkn
 function launch(h:ReturnType<typeof createComposedHarness>,createQuery:CreateQuery,prompts:string[],finish:ReturnType<typeof gate>,extra:Record<string,unknown>={}){
  let index=0;const gates=prompts.map((_,i)=>i===0?{promise:Promise.resolve(),resolve:()=>{}}:gate());
  let interrupt:(()=>Promise<void>)|null=null;
- const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:process.env.TMPDIR!,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{const i=index++;if(i>=prompts.length){await finish.promise;return null}await Promise.race([gates[i].promise,finish.promise]);return{message:prompts[i],mode:makeMode({claudeRemoteAgentSdkEnabled:true})}},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},createQuery,...h.runnerCallbacks,setTurnInterrupt:(f:(()=>Promise<void>)|null)=>{interrupt=f},...extra} as any);
+ const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:workDir,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{const i=index++;if(i>=prompts.length){await finish.promise;return null}await Promise.race([gates[i].promise,finish.promise]);return{message:prompts[i],mode:makeMode({claudeRemoteAgentSdkEnabled:true})}},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},createQuery,...h.runnerCallbacks,setTurnInterrupt:(f:(()=>Promise<void>)|null)=>{interrupt=f},...extra} as any);
  void runner.catch(()=>{});
  return{runner,send:(i:number)=>gates[i]?.resolve(),interrupt:()=>{if(!interrupt)throw Error('missing interrupt');return interrupt()},cleanup:async()=>{gates.forEach(g=>g.resolve());finish.resolve();await runner.catch(()=>{});await h.settleDaemon();h.session.cleanup();h.lifecycle.dispose()}};
 }
