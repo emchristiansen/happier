@@ -357,6 +357,17 @@ Give this rule to every worker you brief.
 Eric, December 4, 2026: “You must never slow down without my explicit direction. You must never even ask if you can slow down.”
 He added: “Forecasts are great. Just don't ask me questions about what I want to do. Don't presume to know my mind. You can just give me information.”
 
+## Push authority down when messages consistently arrive late
+
+At every layer, compare each message’s send time with the time you read it.
+If messages consistently reach you more than three minutes after they were sent, treat the delay as a strong sign that too many sessions depend on you.
+One message delayed by a long tool call does not establish that pattern.
+
+Tell senders which decisions they own, which matters they should settle directly with peers, and which updates they should batch into one line.
+Keep only decisions that need your authority.
+Give workers authority to obtain review, hand in approved work and repair their own send-backs without asking you at each step.
+Eric, December 4, 2026: “Push the load out and down.”
+
 ## Critical reminder
 
 Before finalizing:
