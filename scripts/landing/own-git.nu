@@ -22,6 +22,8 @@ def --wrapped main [...command: string] {
       let objects = ($store | path expand | path join objects)
       $objects | save --force $"($own)/objects/info/alternates"
       ^env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git --git-dir $own update-ref --no-deref HEAD $candidate
+      # The index starts empty; fill it from HEAD so `git status` and `git diff` see only real differences.
+      ^env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE $"GIT_INDEX_FILE=($dir)/index" git --git-dir $own --work-tree $work_tree read-tree HEAD
     }
     true
   } catch { false }
@@ -29,8 +31,7 @@ def --wrapped main [...command: string] {
   $env.GIT_DIR = $own
   $env.GIT_WORK_TREE = $work_tree
   $env.GIT_INDEX_FILE = $"($dir)/index"
-  ^$command.0 ...($command | skip 1)
-  let exit = $env.LAST_EXIT_CODE
+  let exit = (try { ^$command.0 ...($command | skip 1); 0 } catch { $env.LAST_EXIT_CODE })
   ^rm -rf $dir
   exit $exit
 }
