@@ -13,7 +13,7 @@ import {
   runCliVitestShardRuns,
   runCliVitestSchedule,
 } from '../runVitestShards.mjs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -187,6 +187,32 @@ describe('runVitestShards', () => {
     expect(events).toEqual([safe, 'regular 3', transcript, exclusive]);
     expect(regularResults.map((row) => row.shard)).toEqual([3]);
     expect(isolatedResults.map((row) => [row.shard, row.outcome])).toEqual([[1, 'passed'], [2, 'failed'], [3, 'passed']]);
+  });
+
+  it('keeps the exclusive CLI phase behind the other landing suites', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cli-exclusive-phase-'));
+    try {
+      const marker = join(dir, 'peers-running');
+      await writeFile(marker, '');
+      const exclusive = vi.fn(async () => {
+        expect(existsSync(marker)).toBe(false);
+        return { ok: true, code: 0 };
+      });
+      const result = runCliVitestSchedule({
+        start: 1, end: 1, concurrency: 2, peersRunning: marker,
+        runs: [{ file: 'exclusive', testNamePattern: '.*' }],
+        runRegular: async () => ({ ok: true, code: 0 }),
+        runIsolated: exclusive,
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const ranBeforeDrain = exclusive.mock.calls.length;
+      await rm(marker);
+      await result;
+      expect(ranBeforeDrain).toBe(0);
+      expect(exclusive).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('an interrupted shared run never starts an exclusive run', async () => {

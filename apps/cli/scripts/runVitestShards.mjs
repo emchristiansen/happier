@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { basename } from 'node:path';
+import { existsSync, watch } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
@@ -177,7 +178,23 @@ const overlapFiles = new Set([
   'src/backends/claude/unifiedTerminal/createClaudeUnifiedTranscriptBridge.test.ts',
 ]);
 
-export async function runCliVitestSchedule({ start, end, concurrency, runs, runRegular, runIsolated }) {
+// The root removes its marker from the lane's fresh report directory after all its other suites exit.
+async function waitForOtherSuites(marker) {
+  if (!marker || !existsSync(marker)) return;
+  await new Promise((resolve, reject) => {
+    const check = () => {
+      if (!existsSync(marker)) {
+        watcher.close();
+        resolve();
+      }
+    };
+    const watcher = watch(dirname(marker), check);
+    watcher.once('error', reject);
+    check();
+  });
+}
+
+export async function runCliVitestSchedule({ start, end, concurrency, runs, runRegular, runIsolated, peersRunning = '' }) {
   const isolated = runs.map((run, index) => ({ shard: index + 1, fileCount: 1, run, serial: true }));
   const overlaps = (job) => concurrency > 1 && overlapFiles.has(job.run.file);
   const shared = isolated.filter(overlaps);
@@ -190,7 +207,9 @@ export async function runCliVitestSchedule({ start, end, concurrency, runs, runR
   });
   const sharedResults = first.slice(0, shared.length);
   const regularResults = first.slice(shared.length);
-  const exclusiveResults = first.some((result) => result.outcome === 'aborted')
+  const aborted = first.some((result) => result.outcome === 'aborted');
+  if (!aborted && exclusive.length > 0) await waitForOtherSuites(peersRunning);
+  const exclusiveResults = aborted
     ? exclusive.map(({ shard, fileCount }) => ({ shard, fileCount, outcome: 'unexecuted', exitCode: null, signal: null }))
     : await runVitestShardPool({
       shards: exclusive, concurrency: 1, runShard: (job) => runIsolated(job.run),
@@ -220,6 +239,7 @@ async function main(argv) {
     ...shardRange,
     concurrency: resolveVitestShardConcurrency(process.env),
     runs: isolationPlan.runs,
+    peersRunning: process.env.HAPPIER_LANDING_PEERS_RUNNING,
     runRegular: (shard) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] shard ${shard}/${shardCount}`);

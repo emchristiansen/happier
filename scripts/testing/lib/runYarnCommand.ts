@@ -8,7 +8,7 @@ import {
 } from '../landingTestReport.mjs';
 import type { CommandSuiteEntry } from './runCommandSuite.ts';
 
-export async function runYarnCommand(command: CommandSuiteEntry, rootDir: string): Promise<void> {
+export async function runYarnCommand(command: CommandSuiteEntry, rootDir: string, extraEnv?: NodeJS.ProcessEnv): Promise<void> {
   const yarn = resolveYarnCommandInvocation([...command.args], { npmExecPath: process.env.npm_execpath });
   // The command path names this command under the landing test (scripts/testing/landingTestReport.mjs); unused elsewhere.
   const commandPath = landingTestChildCommand(command.id);
@@ -17,7 +17,7 @@ export async function runYarnCommand(command: CommandSuiteEntry, rootDir: string
       const child = spawn(yarn.command, [...yarn.args], {
         cwd: rootDir,
         stdio: 'inherit',
-        env: { ...process.env, [LANDING_TEST_COMMAND_ENV]: commandPath },
+        env: { ...process.env, ...extraEnv, [LANDING_TEST_COMMAND_ENV]: commandPath },
         ...(yarn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       });
       child.once('error', rejectRun);
