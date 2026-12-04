@@ -36,6 +36,7 @@ import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/session
 import { isSessionTurnCompletionProof } from '@/session/shared/sessionTurnLifecycle';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
+import { createDeferred } from '@/testkit/async/deferred';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { runScmCommand } from '@/scm/runtime';
 import {
@@ -155,7 +156,8 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     rejectStructuredSteerInput?: boolean;
     rejectSteerExpectedTurnId?: boolean;
     threadStartServiceTier?: string | null;
-    steerUserMessageEchoDelayMs?: number;
+    steerEchoReleasePath?: string;
+    turnCompletionReleasePath?: string;
     omitSteerUserMessageEcho?: boolean;
     emitResumeContinuationUserInputRequest?: boolean;
     emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -192,6 +194,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '    await writeFile(startupFailureMarkerPath, "failed");',
         '    process.stderr.write(startupFailureMessage + "\\n");',
         '    process.exit(1);',
+        '}',
+        'async function waitForRelease(path) {',
+        '    while (!(await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; }))) {',
+        '        await new Promise((resolve) => setTimeout(resolve, 5));',
+        '    }',
         '}',
         'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
         'let staleTerminalTurnId = null;',
@@ -722,12 +729,10 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: "thread-child-terminal", turn: { id: "turn-child-terminal" } } }) + "\\n");',
         '            }, 5);',
-        '            setTimeout(() => {',
+        '            void waitForRelease(requestLogPath + ".primary-release").then(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/started", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 300);',
-        '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 320);',
+        '            });',
         '        } else if (text === "no-id-response-unknown-before-owned-start" || text === "no-id-response-owned-terminal-before-owned-start") {',
         '            const unknownFirst = text === "no-id-response-unknown-before-owned-start";',
         '            setTimeout(() => {',
@@ -1620,7 +1625,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
             '            continue;',
         '        }',
         `        if (text === ${JSON.stringify(params.omitTurnCompletedForPrompt ?? null)}) continue;`,
-        '        setTimeout(() => {',
+        `        const completionRelease = ${JSON.stringify(params.turnCompletionReleasePath ?? null)};`,
+        '        setTimeout(async () => {',
+        '            if (completionRelease) await waitForRelease(completionRelease);',
         '            process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
         '        }, respondDelayMs + completionDelayMs);',
         '        continue;',
@@ -1691,9 +1698,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, result: { turnId: selected } }) + "\\n");',
         '        }, steerResponseDelayMs);',
         `        if (!${JSON.stringify(params.omitSteerUserMessageEcho === true)} && typeof msg.params?.clientUserMessageId === "string" && msg.params.clientUserMessageId.length > 0) {`,
-        '            setTimeout(() => {',
+        `            const echoRelease = ${JSON.stringify(params.steerEchoReleasePath ?? null)};`,
+        '            setTimeout(async () => {',
+        '                if (echoRelease) await waitForRelease(echoRelease);',
         '                process.stdout.write(JSON.stringify({ method: "item/started", params: { threadId: msg.params?.threadId ?? null, turnId: selected, item: { id: "steer-user-" + msg.params.clientUserMessageId, type: "userMessage", clientId: msg.params.clientUserMessageId, content: msg.params?.input ?? [] } } }) + "\\n");',
-        `            }, ${JSON.stringify(params.steerUserMessageEchoDelayMs ?? 0)});`,
+        '            }, 0);',
         '        }',
         '        continue;',
         '    }',
@@ -1738,6 +1747,8 @@ describe('createCodexAppServerRuntime', () => {
     function createCodexAppServerRuntime(
         ...args: Parameters<typeof createCodexAppServerRuntimeProduction>
     ): ReturnType<typeof createCodexAppServerRuntimeProduction> {
+        // A successful turn sends its completion row before sendPrompt settles.
+        args[0].session.sendCodexMessage ??= vi.fn<ApiSessionClient['sendCodexMessage']>();
         const runtime = createCodexAppServerRuntimeProduction(...args);
         activeRuntimes.add(runtime);
         return runtime;
@@ -1798,7 +1809,8 @@ describe('createCodexAppServerRuntime', () => {
             rejectStructuredSteerInput?: boolean;
             rejectSteerExpectedTurnId?: boolean;
             threadStartServiceTier?: string | null;
-            steerUserMessageEchoDelayMs?: number;
+            steerEchoReleasePath?: string;
+            turnCompletionReleasePath?: string;
             omitSteerUserMessageEcho?: boolean;
             emitResumeContinuationUserInputRequest?: boolean;
             emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -1871,7 +1883,8 @@ describe('createCodexAppServerRuntime', () => {
             rejectStructuredSteerInput: options.rejectStructuredSteerInput,
             rejectSteerExpectedTurnId: options.rejectSteerExpectedTurnId,
             threadStartServiceTier: options.threadStartServiceTier,
-            steerUserMessageEchoDelayMs: options.steerUserMessageEchoDelayMs,
+            steerEchoReleasePath: options.steerEchoReleasePath,
+            turnCompletionReleasePath: options.turnCompletionReleasePath,
             omitSteerUserMessageEcho: options.omitSteerUserMessageEcho,
             emitResumeContinuationUserInputRequest: options.emitResumeContinuationUserInputRequest,
             emitHistoricalResumeUserInputRequestBeforeResponse: options.emitHistoricalResumeUserInputRequestBeforeResponse,
@@ -4438,9 +4451,15 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('places a correlated steer at the provider user-message boundary before accepting Pending custody', async () => {
+        const controls = await createTempDir('happier-steer-echo-');
+        tempRoots.add(controls);
+        const steerEchoReleasePath = join(controls, 'release-echo');
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const started = createDeferred();
+        const echoed = createDeferred();
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-steer-user-boundary-',
-            { steerUserMessageEchoDelayMs: 80 },
+            { steerEchoReleasePath, turnCompletionReleasePath },
         );
         const sendUserTextMessageCommitted = vi.fn(async () => {});
         const acceptedPrompts: Array<Readonly<{
@@ -4459,15 +4478,14 @@ describe('createCodexAppServerRuntime', () => {
         });
         runtime.setOnPromptAcceptedByProvider((prompt) => {
             acceptedPrompts.push(prompt);
+            if (prompt.localIds?.includes('start')) started.resolve();
+            if (prompt.localIds?.includes('pending-steer-287')) echoed.resolve();
         });
 
         await runtime.startOrLoad({});
-        const activeTurn = runtime.sendPrompt('overlap-start');
-        await waitForCondition(() => runtime.canSteerPrompt(), {
-            timeoutMs: 1_000,
-            intervalMs: 10,
-            label: 'active Codex turn to become steerable',
-        });
+        const activeTurn = runtime.sendPrompt('overlap-start', { localId: 'start' });
+        await started.promise;
+        expect(runtime.canSteerPrompt()).toBe(true);
 
         await runtime.steerPrompt('correlated steer', {
             localId: 'pending-steer-287',
@@ -4487,15 +4505,11 @@ describe('createCodexAppServerRuntime', () => {
             localIds: ['pending-steer-287'],
         }));
 
-        await waitForCondition(
-            () => acceptedPrompts.some((prompt) => prompt.localIds?.includes('pending-steer-287') === true),
-            {
-                timeoutMs: 1_000,
-                intervalMs: 10,
-                label: 'provider user-message echo to settle Pending custody',
-            },
-        );
+        await writeFile(steerEchoReleasePath, 'release');
+        await echoed.promise;
+        expect(acceptedPrompts).toContainEqual(expect.objectContaining({ localIds: ['pending-steer-287'] }));
         expect(sendUserTextMessageCommitted).not.toHaveBeenCalled();
+        await writeFile(turnCompletionReleasePath, 'release');
         await activeTurn;
     });
 
@@ -4735,7 +4749,12 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('does not let a delayed turn/start response confirm an overlapping steer prompt', async () => {
-        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-');
+        const controls = await createTempDir('happier-steer-overlap-');
+        tempRoots.add(controls);
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-', {
+            turnCompletionReleasePath,
+        });
         const acceptedPrompts: Array<{ userMessageSeq: number | null; providerTurnId: string }> = [];
 
         const runtime = createCodexAppServerRuntime({
@@ -4781,6 +4800,7 @@ describe('createCodexAppServerRuntime', () => {
             { userMessageSeq: 10, providerTurnId: 'turn-overlap-start' },
             { userMessageSeq: 11, providerTurnId: 'turn-overlap-start' },
         ]);
+        await writeFile(turnCompletionReleasePath, 'release');
         await sendPromptPromise;
     });
 
@@ -7384,11 +7404,16 @@ describe('createCodexAppServerRuntime', () => {
         'child-terminal-before-primary-identity-no-activity',
         'child-terminal-after-primary-idless-activity',
     ])('finalizes a child terminal without binding or buffering it against an unidentified primary (%s)', async (prompt) => {
-        const { root } = await createRuntimeFixture(
+        const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-child-terminal-primary-correlation-',
         );
         const sessionTurnLifecycle = createSessionTurnLifecycleTestDouble();
-        const sendAgentMessage = vi.fn();
+        const childFinalized = createDeferred();
+        const sendAgentMessage = vi.fn<ApiSessionClient['sendAgentMessage']>((_provider, message) => {
+            if (message.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])) {
+                childFinalized.resolve();
+            }
+        });
         const runtime = createCodexAppServerRuntime({
             directory: root,
             onThinkingChange: vi.fn(),
@@ -7405,13 +7430,7 @@ describe('createCodexAppServerRuntime', () => {
         const completion = runtime.sendPrompt(prompt).then(() => {
             resolved = true;
         });
-        await waitForCondition(() => sendAgentMessage.mock.calls.some(([, message]) => (
-            message?.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])
-        )), {
-            timeoutMs: 200,
-            intervalMs: 2,
-            label: 'child terminal finalization before primary identity',
-        });
+        await childFinalized.promise;
 
         expect(resolved).toBe(false);
         expect(runtime.isTurnInFlight()).toBe(true);
@@ -7427,6 +7446,7 @@ describe('createCodexAppServerRuntime', () => {
             })],
         ]));
 
+        await writeFile(requestLogPath + '.primary-release', 'release');
         await Promise.race([
             completion,
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out waiting for the primary terminal')), 1_000)),
