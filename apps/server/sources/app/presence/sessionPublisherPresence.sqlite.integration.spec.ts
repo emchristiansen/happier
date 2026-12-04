@@ -9,8 +9,9 @@ import { eventRouter } from "@/app/events/eventRouter";
 
 import { createSessionPublisherPresence } from "./sessionPublisherPresence";
 import { expireSessionPublisherCandidates } from "./sessionPublisherPresenceTimeout";
-import { runPresenceTimeoutTick } from "./timeout";
+import { NO_LIVE_SESSION_PUBLISHERS, runPresenceTimeoutTick } from "./timeout";
 import { materializeNextPendingMessageForCurrentPublisher } from "@/app/session/pending/materializeNextPendingMessage";
+import { applyReleasedUiV021SessionEnd } from "@/app/session/compatibility/applyReleasedUiV021SessionEnd";
 
 describe("session publisher presence on SQLite", () => {
     let harness: LightSqliteHarness;
@@ -750,7 +751,7 @@ describe("session publisher presence on SQLite", () => {
             sessionTimeoutMs: 1,
             machineTimeoutMs: 10 * 60 * 1000,
             tickMs: 1,
-        });
+        }, NO_LIVE_SESSION_PUBLISHERS);
 
         await expect(presence.finalizeExplicitMachineStop({ target: captured.target })).resolves.toEqual({
             status: "already_inactive",
@@ -903,7 +904,7 @@ describe("session publisher presence on SQLite", () => {
             sessionTimeoutMs: 1,
             machineTimeoutMs: 10 * 60 * 1000,
             tickMs: 1,
-        });
+        }, NO_LIVE_SESSION_PUBLISHERS);
 
         await expect(db.session.findUniqueOrThrow({
             where: { id: seeded.binding.sessionId },
@@ -952,7 +953,7 @@ describe("session publisher presence on SQLite", () => {
         });
         const emitUpdate = vi.spyOn(eventRouter, "emitUpdate").mockImplementation(() => {});
 
-        await runPresenceTimeoutTick({ sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 });
+        await runPresenceTimeoutTick({ sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 }, NO_LIVE_SESSION_PUBLISHERS);
 
         expect(emitUpdate).toHaveBeenCalledWith(expect.objectContaining({
             userId: seeded.binding.accountId,
@@ -1370,4 +1371,286 @@ describe("session publisher presence on SQLite", () => {
         })).resolves.toEqual({ active: true });
     });
 
+    it("never times out a session whose current publisher is connected here, and times it out once that socket disconnects", async () => {
+        const seeded = await seed();
+        const presence = createSessionPublisherPresence({ now: () => new Date(seeded.fence.getTime() + 10) });
+        const socket = {};
+        const registered = await presence.registerPublisher({
+            socket,
+            binding: seeded.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (registered.status !== "registered") throw new Error("expected registration");
+        const timeoutConfig = { sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 };
+
+        // The fence is far older than the timeout, as when the database could not take heartbeats.
+        await runPresenceTimeoutTick(timeoutConfig, presence);
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: seeded.binding.sessionId },
+            select: { active: true, lastActiveAt: true },
+        })).resolves.toEqual({ active: true, lastActiveAt: registered.committedFence });
+
+        await presence.forgetDisconnectedPublisher({ socket });
+        await runPresenceTimeoutTick(timeoutConfig, presence);
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: seeded.binding.sessionId },
+            select: { active: true },
+        })).resolves.toEqual({ active: false });
+    });
+
+    it("lets the fence decide when the publisher connected here was replaced on another server", async () => {
+        const seeded = await seed();
+        let now = new Date(seeded.fence.getTime() + 10);
+        const thisServer = createSessionPublisherPresence({ now: () => now });
+        const otherServer = createSessionPublisherPresence({ now: () => now });
+        const replaced = await thisServer.registerPublisher({
+            socket: {},
+            binding: seeded.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (replaced.status !== "registered") throw new Error("expected registration");
+        now = new Date(replaced.committedFence.getTime() + 10);
+        const successor = await otherServer.registerPublisher({
+            socket: {},
+            binding: seeded.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (successor.status !== "registered") throw new Error("expected successor registration");
+
+        await runPresenceTimeoutTick({ sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 }, thisServer);
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: seeded.binding.sessionId },
+            select: { active: true },
+        })).resolves.toEqual({ active: false });
+    });
+
+    it("reactivates a timed-out session for its still-current connected publisher instead of refusing it", async () => {
+        const seeded = await seed();
+        const presence = createSessionPublisherPresence({ now: () => new Date(seeded.fence.getTime() + 10) });
+        const socket = {};
+        const registered = await presence.registerPublisher({
+            socket,
+            binding: seeded.binding,
+            completeActivitySnapshot: { state: "active", activeCount: 1 },
+        });
+        if (registered.status !== "registered") throw new Error("expected registration");
+        const [expired] = await expireSessionPublisherCandidates({
+            candidates: [{ sessionId: seeded.binding.sessionId, observedFence: registered.committedFence }],
+            observedBefore: new Date(registered.committedFence.getTime() + 1),
+        });
+        expect(expired?.status).toBe("expired");
+        const before = await db.account.findMany({
+            where: { id: { in: seeded.participantIds } },
+            select: { id: true, seq: true },
+            orderBy: { id: "asc" },
+        });
+        const emitUpdate = vi.spyOn(eventRouter, "emitUpdate").mockImplementation(() => {});
+
+        try {
+            const current = await presence.runAsCurrentPublisher({
+                socket,
+                binding: seeded.binding,
+                action: async () => "wrote",
+            });
+            expect(current).toEqual({ status: "current", value: "wrote" });
+            await expect(db.session.findUniqueOrThrow({
+                where: { id: seeded.binding.sessionId },
+                select: { active: true, lastActiveAt: true, publisherGenerationLastActiveAt: true },
+            })).resolves.toEqual({
+                active: true,
+                lastActiveAt: registered.committedFence,
+                publisherGenerationLastActiveAt: registered.committedFence,
+            });
+            const after = await db.account.findMany({
+                where: { id: { in: seeded.participantIds } },
+                select: { id: true, seq: true },
+                orderBy: { id: "asc" },
+            });
+            expect(after).toEqual(before.map((account) => ({ ...account, seq: account.seq + 1 })));
+            expect(emitUpdate).toHaveBeenCalledTimes(seeded.participantIds.length);
+            expect(emitUpdate).toHaveBeenCalledWith(expect.objectContaining({
+                payload: expect.objectContaining({
+                    body: expect.objectContaining({ active: true, activeAt: registered.committedFence.getTime() }),
+                }),
+            }));
+
+            // The reactivated publisher keeps working: heartbeats take the fast path again.
+            await expect(presence.touchPublisher({ socket })).resolves.toMatchObject({ status: "touched" });
+        } finally {
+            emitUpdate.mockRestore();
+        }
+    });
+
+    it("reactivates inside the caller's transaction and rolls the reactivation back with it", async () => {
+        const seeded = await seed();
+        const presence = createSessionPublisherPresence({ now: () => new Date(seeded.fence.getTime() + 10) });
+        const socket = {};
+        const registered = await presence.registerPublisher({
+            socket,
+            binding: seeded.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (registered.status !== "registered") throw new Error("expected registration");
+        await expireSessionPublisherCandidates({
+            candidates: [{ sessionId: seeded.binding.sessionId, observedFence: registered.committedFence }],
+            observedBefore: new Date(registered.committedFence.getTime() + 1),
+        });
+        class ActionFailed extends Error {}
+
+        await expect(presence.runAsCurrentPublisherInTx({
+            socket,
+            binding: seeded.binding,
+            deadlineAtMs: Date.now() + 30_000,
+            action: async () => { throw new ActionFailed(); },
+        })).rejects.toBeInstanceOf(ActionFailed);
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: seeded.binding.sessionId },
+            select: { active: true },
+        })).resolves.toEqual({ active: false });
+
+        await expect(presence.runAsCurrentPublisherInTx({
+            socket,
+            binding: seeded.binding,
+            deadlineAtMs: Date.now() + 30_000,
+            action: async (_publisher, tx) => (await tx.session.findUniqueOrThrow({
+                where: { id: seeded.binding.sessionId },
+                select: { active: true },
+            })).active,
+        })).resolves.toEqual({ status: "current", value: true });
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: seeded.binding.sessionId },
+            select: { active: true },
+        })).resolves.toEqual({ active: true });
+    });
+
+    it.each(["at the committed heartbeat's millisecond", "after the timeout made the session inactive"] as const)(
+        "never reactivates for a publisher the released UI stopped %s",
+        async (when) => {
+            const seeded = await seed();
+            const presence = createSessionPublisherPresence({ now: () => new Date(seeded.fence.getTime() + 10) });
+            const socket = {};
+            const registered = await presence.registerPublisher({
+                socket,
+                binding: seeded.binding,
+                completeActivitySnapshot: { state: "active", activeCount: 1 },
+            });
+            if (registered.status !== "registered") throw new Error("expected registration");
+            let stopAtMs = registered.committedFence.getTime();
+            if (when === "after the timeout made the session inactive") {
+                const [expired] = await expireSessionPublisherCandidates({
+                    candidates: [{ sessionId: seeded.binding.sessionId, observedFence: registered.committedFence }],
+                    observedBefore: new Date(registered.committedFence.getTime() + 1),
+                });
+                expect(expired?.status).toBe("expired");
+                stopAtMs = registered.committedFence.getTime() + 60_000;
+            }
+
+            await expect(applyReleasedUiV021SessionEnd({
+                accountId: seeded.binding.accountId,
+                sessionId: seeded.binding.sessionId,
+                observedAt: stopAtMs,
+            })).resolves.toEqual({ status: "applied" });
+
+            const action = vi.fn(async () => "must not run");
+            await expect(presence.runAsCurrentPublisher({ socket, binding: seeded.binding, action }))
+                .resolves.toEqual({ status: "superseded" });
+            await expect(presence.runAsCurrentPublisherInTx({
+                socket,
+                binding: seeded.binding,
+                deadlineAtMs: Date.now() + 30_000,
+                action,
+            })).resolves.toEqual({ status: "superseded" });
+            expect(action).not.toHaveBeenCalled();
+            await expect(presence.touchPublisher({ socket })).resolves.toEqual({ status: "superseded" });
+            await expect(runPresenceTimeoutTick({ sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 }, presence))
+                .resolves.toBeUndefined();
+            await expect(db.session.findUniqueOrThrow({
+                where: { id: seeded.binding.sessionId },
+                select: { active: true, lastActiveAt: true, publisherGenerationLastActiveAt: true },
+            })).resolves.toEqual({
+                active: false,
+                lastActiveAt: when === "after the timeout made the session inactive"
+                    ? registered.committedFence
+                    : new Date(stopAtMs),
+                publisherGenerationLastActiveAt: null,
+            });
+        },
+    );
+
+
+    it("still refuses a replaced, closed or stopped publisher after a timeout, and never reactivates for it", async () => {
+        // Replaced: a newer runner registered for the same session, then the session timed out.
+        const replacedSeed = await seed();
+        let now = new Date(replacedSeed.fence.getTime() + 10);
+        const presence = createSessionPublisherPresence({ now: () => now });
+        const predecessor = {};
+        const first = await presence.registerPublisher({
+            socket: predecessor,
+            binding: replacedSeed.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (first.status !== "registered") throw new Error("expected registration");
+        now = new Date(first.committedFence.getTime() + 10);
+        const successor = await presence.registerPublisher({
+            socket: {},
+            binding: replacedSeed.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (successor.status !== "registered") throw new Error("expected successor registration");
+        await expireSessionPublisherCandidates({
+            candidates: [{ sessionId: replacedSeed.binding.sessionId, observedFence: successor.committedFence }],
+            observedBefore: new Date(successor.committedFence.getTime() + 1),
+        });
+        const predecessorAction = vi.fn(async () => "must not run");
+        await expect(presence.runAsCurrentPublisher({
+            socket: predecessor,
+            binding: replacedSeed.binding,
+            action: predecessorAction,
+        })).resolves.toEqual({ status: "superseded" });
+        await expect(presence.resolveCurrentPublisher({ socket: predecessor, binding: replacedSeed.binding }))
+            .resolves.toEqual({ status: "superseded" });
+        expect(predecessorAction).not.toHaveBeenCalled();
+        await expect(db.session.findUniqueOrThrow({
+            where: { id: replacedSeed.binding.sessionId },
+            select: { active: true, publisherGeneration: true },
+        })).resolves.toEqual({ active: false, publisherGeneration: successor.publisherGeneration });
+
+        // Closed: the publisher closed its own fence while still connected.
+        const closedSeed = await seed();
+        const closedSocket = {};
+        const closing = await presence.registerPublisher({
+            socket: closedSocket,
+            binding: closedSeed.binding,
+            completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (closing.status !== "registered") throw new Error("expected registration");
+        await expect(presence.closePublisher({ socket: closedSocket })).resolves.toMatchObject({ status: "closed" });
+        await expect(presence.resolveCurrentPublisher({ socket: closedSocket, binding: closedSeed.binding }))
+            .resolves.toEqual({ status: "superseded" });
+
+        // Stopped: an explicit machine stop retired the publisher after the timeout.
+        const stoppedSeed = await seed();
+        const stoppedSocket = {};
+        const stopping = await presence.registerPublisher({
+            socket: stoppedSocket,
+            binding: stoppedSeed.binding,
+            completeActivitySnapshot: { state: "active", activeCount: 1 },
+        });
+        if (stopping.status !== "registered") throw new Error("expected registration");
+        const captured = await presence.captureExplicitMachineStop({ binding: stoppedSeed.binding });
+        if (captured.status !== "captured") throw new Error("expected explicit-stop capture");
+        await expireSessionPublisherCandidates({
+            candidates: [{ sessionId: stoppedSeed.binding.sessionId, observedFence: stopping.committedFence }],
+            observedBefore: new Date(stopping.committedFence.getTime() + 1),
+        });
+        await expect(presence.finalizeExplicitMachineStop({ target: captured.target }))
+            .resolves.toEqual({ status: "already_inactive" });
+        await expect(presence.resolveCurrentPublisher({ socket: stoppedSocket, binding: stoppedSeed.binding }))
+            .resolves.toEqual({ status: "superseded" });
+
+        for (const sessionId of [closedSeed.binding.sessionId, stoppedSeed.binding.sessionId]) {
+            await expect(db.session.findUniqueOrThrow({ where: { id: sessionId }, select: { active: true } }))
+                .resolves.toEqual({ active: false });
+        }
+    });
 });

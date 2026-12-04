@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createSessionPublisherPresence } from '@/app/presence/sessionPublisherPresence';
 import { computeAccountActivityBadgeCounts } from '@/app/activity/accountActivityBadge';
 import { expireSessionPublisherCandidates } from '@/app/presence/sessionPublisherPresenceTimeout';
-import { resolvePresenceTimeoutConfig, runPresenceTimeoutTick } from '@/app/presence/timeout';
+import { NO_LIVE_SESSION_PUBLISHERS, resolvePresenceTimeoutConfig, runPresenceTimeoutTick } from '@/app/presence/timeout';
 import { applySessionTurnMutation } from '@/app/session/sessionWriteService';
 import { db } from '@/storage/db';
 import { inTx } from '@/storage/inTx';
@@ -114,7 +114,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 } else if (closeKind === 'legacy end with an open turn') {
                     await handlers.get('session-end')?.({ sid: seeded.sessionId, time: Date.now() });
                 } else if (closeKind === 'timeout') {
-                    await runPresenceTimeoutTick({ sessionTimeoutMs: 1_000, machineTimeoutMs: 600_000, tickMs: 1_000 });
+                    await runPresenceTimeoutTick({ sessionTimeoutMs: 1_000, machineTimeoutMs: 600_000, tickMs: 1_000 }, NO_LIVE_SESSION_PUBLISHERS);
                 }
                 await expect(db.session.findUniqueOrThrow({
                     where: { id: seeded.sessionId },
@@ -657,7 +657,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 clockMs = startedAt + elapsedMs;
                 // Check the expiry owner before a coincident heartbeat, so ordering cannot hide
                 // a stale durable fence that already permits an active publisher to be expired.
-                await runPresenceTimeoutTick(timeoutConfig);
+                await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
                 await expect(db.session.findUniqueOrThrow({
                     where: { id: seeded.sessionId },
                     select: { active: true },
@@ -679,12 +679,12 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 expect(persisted.lastActiveAt.getTime()).toBe(lastHeartbeatAtMs);
             });
             clockMs = lastHeartbeatAtMs + sessionTimeoutMs - 1;
-            await runPresenceTimeoutTick(timeoutConfig);
+            await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
             await expect(db.session.findUniqueOrThrow({
                 where: { id: seeded.sessionId }, select: { active: true },
             })).resolves.toEqual({ active: true });
             clockMs += 1;
-            await runPresenceTimeoutTick(timeoutConfig);
+            await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
             await expect(db.session.findUniqueOrThrow({
                 where: { id: seeded.sessionId },
                 select: { active: true },

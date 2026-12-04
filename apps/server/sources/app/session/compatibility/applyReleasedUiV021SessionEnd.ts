@@ -59,6 +59,7 @@ export async function applyReleasedUiV021SessionEnd(params: Readonly<{
                 archivedAt: true,
                 active: true,
                 lastActiveAt: true,
+                publisherGenerationLastActiveAt: true,
                 seq: true,
                 pendingCount: true,
                 pendingBlockedCount: true,
@@ -108,15 +109,27 @@ export async function applyReleasedUiV021SessionEnd(params: Readonly<{
             throw new Error(`Released UI Stop could not clear Runtime Activity: ${activity.reason}`);
         }
 
+        // An accepted Stop retires the publisher fence, as an explicit close or machine stop does, so
+        // the stopped publisher is superseded from now on and can never look like a session the
+        // presence timeout expired by mistake (which a current publisher may reactivate). Clearing
+        // it rather than relying on the `lastActiveAt` rewrite covers a Stop at the committed
+        // heartbeat's own millisecond and a Stop that arrives after the timeout already made the
+        // session inactive.
         if (session.active) {
             await tx.session.update({
                 where: { id: params.sessionId },
                 data: {
                     active: false,
                     lastActiveAt: new Date(params.observedAt),
+                    publisherGenerationLastActiveAt: null,
                     thinking: false,
                     thinkingAt: new Date(params.observedAt),
                 },
+            });
+        } else if (session.publisherGenerationLastActiveAt !== null) {
+            await tx.session.update({
+                where: { id: params.sessionId },
+                data: { publisherGenerationLastActiveAt: null },
             });
         }
 
