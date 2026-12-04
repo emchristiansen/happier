@@ -1,0 +1,534 @@
+# Generated; never edit by hand, and never edit to make a pull request pass. Regenerate at each upstream merge.
+# The rows that fail on the base head in the landing lane; scripts/landing/test.nu fails a change only on a row
+# not listed here. Written by, from the repository root, in the queue's environment (landing.toml [environment]
+# and pin) with the base head checked out:
+#   nu scripts/landing/own-git.nu nu scripts/landing/test.nu record-base-failures
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/agent/acp/__tests__/AcpBackend.providerTurns.test.ts > bounds a stalled cancellation reload with the existing session startup deadline"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/agent/acp/__tests__/AcpBackend.providerTurns.test.ts > tears down native work when source disposal throws during source failure"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/createClaudeConnectedServiceRuntimeAuthAdapter.test.ts > createClaudeConnectedServiceRuntimeAuthAdapter > hot-applies Claude subscription group credentials by rewriting the shared runtime config dir"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/createClaudeConnectedServiceRuntimeAuthAdapter.test.ts > createClaudeConnectedServiceRuntimeAuthAdapter > weakly verifies a probe-backed Claude group runtime config rewrite through the shared auth surface"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > binds a task-notification request to the account and generation live at its dispatch"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > enriches passive quota evidence with the live account identity → source-linked PAU (soft-switch eligible)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > keeps near-limit runnable without publishing quota (attributed=true)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > keeps the request-bound identity when the fence is stable across its read"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > preserves burn history when repeated native Claude observations attest the same user and organization"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > retains the issued request account and generation after a shared home and selection switch"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > routes a live wrap-up without a 429 to usage recovery attributed to the issued request"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/surfaceClaudeRuntimeIssues.test.ts > R3-4: Claude in-band evidence becomes source-backed → predictive soft-switch eligible > stamps the live identity onto the rejected usage-limit snapshot too"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/connectedServices/verifyClaudeSharedGroupGenerationApplication.test.ts > verifyClaudeSharedGroupGenerationApplication > proves the provider-owned stable group surface only for its materialized group member"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > earlier A result cannot consume the requested interrupt for active B"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > interrupt ack after result, subsequent own prompt remains usable"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > interrupt ack before result, subsequent own prompt remains usable"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > late A stopTask reject after B began issues no interrupt against B"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > late A stopTask resolve after B began issues no interrupt against B"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptCustody.test.ts > requested interrupt custody across turns > stopTask failure while A still runs falls back to interrupt() for A"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > current attributed auth result willRetry=false preserves actual return/retry flow"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > current attributed auth result willRetry=true preserves actual return/retry flow"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.interruptResultOrder.test.ts > independent c6 composed neighboring boundaries > interrupt error result delivered before interrupt acknowledgment is cancelled, never completed"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/remote/claudeRemoteAgentSdk.streamEvents.test.ts > claudeRemoteAgentSdk stream events > does not let stream_event-only next-turn output keep the result-finalize guard stuck after compaction (queued prompts keep flowing)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/claude/sessionControls/probeClaudeInstalledRuntimeCapabilities.test.ts > installed runtime real-process lifecycle > settles denied process signals with caller-owned lifecycle=true"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > [bound-lifetime] refuses revoked binding during asynchronous structured input before native effect"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > [bound-lifetime] steers the captured native turn using a mandatory current binding"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > advertises in-flight steer support and can call turn/steer while a turn is in flight"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > applies reasoning summary auto on native thread starts, resumes, and each subsequent turn"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > applies reasoning summary none on native thread starts, resumes, and each subsequent turn"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > applies reasoning summary undefined on native thread starts, resumes, and each subsequent turn"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > applies session mode, model, reasoning, and Fast overrides through app-server requests and republishes metadata"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > binds normalized native input identities before dispatching start and steer"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > blocks turn/start and turn/steer on unavailable group truth until a valid generation is applied"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > clears Fast service tier by sending serviceTier: null when switching back to Standard"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > clears native review pending state after invalid request failures"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not dispatch a steer after its canonical admission outlives the active native turn"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not fail completed prompts when primary turn status persistence fails"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not let a delayed turn/start response confirm an overlapping steer prompt"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not let an unknown terminal id claim a pending turn before its provider id is observed"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not retry a structured steer after the active turn owner terminates (bound=false)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not retry a structured steer after the active turn owner terminates (bound=true)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not steer a turn whose ownership changes while structured input is resolving (bound=false)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > does not steer a turn whose ownership changes while structured input is resolving (bound=true)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > fails closed when an exact steer targets a turn that is no longer active"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > falls back to legacy app-server permission fields after older Codex rejects permission profiles"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > finalizes a child terminal without binding or buffering it against an unidentified primary (child-terminal-after-primary-idless-activity)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > finalizes a child terminal without binding or buffering it against an unidentified primary (child-terminal-before-primary-identity-no-activity)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > finalizes a known child whose terminal arrives after the primary turn has cleared"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > ignores an unknown mismatched terminal id until the owned provider turn completes"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps Fast service tier for the first turn even when thread/start responds with serviceTier: null"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps Fast service tier when thread/start responds with the current priority tier id"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps a new app-server thread provisional until the first provider turn is accepted"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps an active app-server turn steerable when the selected session mode changes"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps native read-only permissions when Codex 0.166 expects a string profile id"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps workspace policy through the managed scalar fallback at resume without disabling native profiles"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps workspace policy through the managed scalar fallback at start without disabling native profiles"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > keeps workspace policy through the managed scalar fallback at turn without disabling native profiles"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > marks a completed turn as non-steerable while completion is still settling"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > materializes a woken head steer during a genuinely active turn and leaves its FIFO neighbor queued"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > places a correlated steer at the provider user-message boundary before accepting Pending custody"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > preserves child failed outcome from turn/completed while primary remains pending"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > preserves child interrupted outcome from turn/completed while primary remains pending"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > preserves workspace network access and Auto review when native profiles have narrower permissions"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > publishes connected-service direct-session metadata when activeServerDir owns CODEX_HOME"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('blocked', undefined, 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('budgetLimited', undefined, 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('complete', undefined, 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('paused', undefined, 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('usageLimited', 'complete', 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('usageLimited', 'paused', 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reactivates only a still usageLimited native goal after successful new work ('usageLimited', undefined, 'hello-world')"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reattaches the retained thread before the next explicit turn after the provider process exits"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > rejects prompts while a native review turn is pending"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > rejects unsupported structured turn input without accepting a text-only replacement"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > replays an owned terminal notification after the delayed turn start response identifies it"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > reports an unconfirmed steer as uncertain when its provider turn ends without a user-message echo"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > retains the owned early terminal when competing unknown terminals arrive before start acknowledgement (owned-then-unknown-terminal-before-turn-start-response)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > retains the owned early terminal when competing unknown terminals arrive before start acknowledgement (unknown-then-owned-terminal-before-turn-start-response)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > sends native reviews over review/start and waits for completion"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > sends prompts over the persistent client and waits for turn completion notifications"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > settles an older quota wait through the shared Session lifecycle when new work starts"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > uses the structured turn input builder for text, mentions, skills, and image attachments"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > waits for authoritative provider identity before accepting a concrete terminal after an id-less start response (no-id-response-owned-terminal-before-owned-start)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > waits for authoritative provider identity before accepting a concrete terminal after an id-less start response (no-id-response-unknown-before-owned-start)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/appServer/runtime.test.ts > createCodexAppServerRuntime > waits for the active turn id before calling turn/steer"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/runtime/createCodexRemoteTerminalUi.test.ts > createCodexRemoteTerminalUi > does not render Ink when unmounted before the first load finishes"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/codex/runtime/createCodexRemoteTerminalUi.test.ts > createCodexRemoteTerminalUi > loads Ink only when the ink surface is first mounted"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/backends/pi/rpc/PiRpcBackend.promptFailure.test.ts > PiRpcBackend prompt error handling > keeps neutral raw stdout and stderr as neutral terminal output"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/cli/commands/relay.host.archMapping.test.ts > happier relay host arch resolution > treats remote aarch64 as arm64 when preparing the server payload"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/cli/commands/session/status.actionExecutor.test.ts > happier session status (action executor) > routes through ActionExecutor with the expected action id and args"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/cli/commands/session/status.actionExecutor.test.ts > session status recovery snapshot through authenticated HTTP > refuses to bind another session record to the requested session"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/daemon/connectedServices/accountGroups/holds/holdAdmissionAndProbePopulation.test.ts > member holds in the quota-probe prerequisite population (HOLD-02) > still probes an unheld stale candidate (positive control), and its deferral is honoured"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/daemon/connectedServices/materialize/cleanup/ConnectedServiceMaterializedHomeCleanupScheduler.test.ts > ConnectedServiceMaterializedHomeCleanupScheduler > reads the account Session listing only when a stale home needs a retention decision"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/daemon/controlClient.httpErrors.test.ts > daemon control client (HTTP error responses) > rejects session listing when daemon control returns an HTTP failure"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/daemon/lifecycle/providerAccountSettings.test.ts > provider account settings lifecycle > applies the account intent through the real provider and refreshes changed native settings without republishing equal facts"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/daemon/service/cli.test.ts > runDaemonServiceCliCommand > releases only the requested Desktop consumer across rings and reports surviving CLI dependencies"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/rpc/handlers/capabilities.probeCatalogs.test.ts > capabilities.invoke pre-session catalogs > cancels a native catalog waiter and preserves a shared healthy waiter: false"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/rpc/handlers/capabilities.probeCatalogs.test.ts > capabilities.invoke pre-session catalogs > cancels a native catalog waiter and preserves a shared healthy waiter: true"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/session/transport/socket/sessionSocketAgentState.test.ts > waitForIdleViaSocket > rechecks a blocked queue signal and waits until the snapshot proves no provider effect"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/terminal/runtime/ownedTerminalProcess.test.ts > launchOwnedTerminalProcess > handles controller loss with controller='/nix/store/zv7jk9knz9g176az3rcm8wyxc6…' launcher='/nix/store/zv7jk9knz9g176az3rcm8wyxc6…' lifetime=true, preserving unrelated shell"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "cli"
+id = "apps/cli/src/workspaces/replication/orchestration/executeWorkspaceReplicationJobWithLocalRuntime.test.ts > executeWorkspaceReplicationJobWithLocalRuntime > runs a job using real blob-pack receive + apply helpers (end-to-end)"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "shared-packages"
+id = "shared-packages/docs:content: failed with no failing test of its own"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "shared-packages"
+id = "shared-packages: failed with no failing test of its own"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "stack"
+id = "stack: failed with no failing test of its own"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "ui"
+id = "apps/ui/sources/components/settings/connectedServices/pools/PoolDetailView.test.tsx > PoolDetailView > offers per-session weighted selection only for Claude subscription pools on supporting servers"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
+
+[[failure]]
+suite = "ui"
+id = "apps/ui/sources/sync/sync.sessionMissingServerScope.test.ts > sync.fetchMessages server-scoped known-session checks > starts a fresh Pending read when its active generation retires"
+base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"

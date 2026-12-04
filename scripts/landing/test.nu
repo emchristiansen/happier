@@ -130,8 +130,12 @@ def failing-rows [reports: string, exit: int] {
   let shards = ($files | where kind == "shard"
     | each {|report| {command: $report.command, id: (open --raw $report.file | from json | get id), rerun: null} })
   let tests = ($vitest | append $shards)
-  let commands = ($files | where kind == "command" | where {|report| not (open --raw $report.file | from json | get passed) }
-    | where {|report| not ($tests | any {|row| $row.command == $report.command or ($row.command | str starts-with $"($report.command)/") }) }
+  let failed_commands = ($files | where kind == "command" | where {|report| not (open --raw $report.file | from json | get passed) })
+  # A failed command is a row only if nothing under it, a test or a failed command it ran, is a row already.
+  let below = ($tests | get command | append ($failed_commands | get command))
+  let commands = ($failed_commands
+    | where {|report| not ($tests | any {|row| $row.command == $report.command }) }
+    | where {|report| not ($below | any {|command| $command | str starts-with $"($report.command)/" }) }
     | each {|report| {command: $report.command, id: $"($report.command): failed with no failing test of its own", rerun: null} })
   let found = ($tests | append $commands
     | each {|row| {suite: (suite-of $row.command), id: $row.id, rerun: $row.rerun} } | uniq-by suite id | sort-by suite id)
@@ -267,4 +271,9 @@ def "main record-base-failures" [] {
   let body = ({failure: ($lane.rows | each {|row| {suite: $row.suite, id: $row.id, base: $base} })} | to toml)
   ($header | str join "\n") + $body | save --force $KNOWN_BASE_FAILURES
   print $"[landing] wrote ($lane.rows | length) base failure row\(s\) at ($base) to ($KNOWN_BASE_FAILURES)"
+}
+
+# Prints, as TOML, the failing rows a report directory holds; for checking the row rules by hand.
+def "main failing-rows" [reports: path, exit: int] {
+  print ({failure: (failing-rows $reports $exit | select suite id)} | to toml)
 }
