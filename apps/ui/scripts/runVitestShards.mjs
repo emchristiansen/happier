@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { resolveSignalExitCode, runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
   classifyVitestShardTermination,
+  recordVitestShardsWithoutReport,
+  runVitestShardPool,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
 import { resolveMaxOldSpaceSizeMb, upsertMaxOldSpaceSize } from './withNodeHeapLimit.mjs';
@@ -35,6 +37,16 @@ export function resolveVitestShardRange(env, shardCount) {
   const start = Math.floor(((part - 1) * shardCount) / parts) + 1;
   const end = Math.floor((part * shardCount) / parts);
   return { start, end, part, parts };
+}
+
+/**
+ * How many shards run at once. Unset, it is 1: shards run one after another, as developers have always run them.
+ * Callers that own a large machine set HAPPIER_UI_VITEST_SHARD_CONCURRENCY (the landing queue does, in
+ * scripts/landing/test.nu); the repository's CI already runs the shard range in parallel across matrix jobs
+ * (HAPPIER_UI_VITEST_PART/PARTS). Every shard is still its own process with its own limits, and every outcome counts.
+ */
+export function resolveVitestShardConcurrency(env) {
+  return parsePositiveInt(env?.HAPPIER_UI_VITEST_SHARD_CONCURRENCY) ?? 1;
 }
 
 export function resolveVitestShardTimeoutMs(env) {
@@ -107,35 +119,23 @@ export function buildVitestShardRunArgs({ configPath, passthroughArgs, positiona
   ];
 }
 
+/**
+ * Runs the shard range through the shared bounded pool (scripts/testing/vitestShardOutcomes.mjs, runVitestShardPool):
+ * at most `concurrency` shards in flight, started in shard order, outcomes in shard order.
+ */
 export async function runVitestShardRuns({
   shardFiles,
   startShard = 1,
   endShard = shardFiles.length,
+  concurrency,
   runShard,
 }) {
-  const outcomes = [];
-  let aborted = false;
-
+  const shards = [];
   for (let shard = startShard; shard <= endShard; shard += 1) {
     const files = shardFiles[shard - 1] ?? [];
-    if (files.length === 0) {
-      outcomes.push({ outcome: 'empty', shard, fileCount: 0, exitCode: 0, signal: null });
-      continue;
-    }
-    if (aborted) {
-      outcomes.push({ outcome: 'unexecuted', shard, fileCount: files.length, exitCode: null, signal: null });
-      continue;
-    }
-
-    const result = await runShard({ shard, files });
-    if (!result.ok) throw result.error;
-
-    const termination = classifyVitestShardTermination(result);
-    outcomes.push({ ...termination, shard, fileCount: files.length });
-    aborted = termination.outcome === 'aborted';
+    shards.push({ shard, files, fileCount: files.length });
   }
-
-  return outcomes;
+  return runVitestShardPool({ shards, concurrency, runShard });
 }
 
 export function shouldVitestShardRunProceedWithoutFiles({ fileCount, passthroughArgs }) {
@@ -238,6 +238,7 @@ async function main(argv) {
   const shardCount = resolveVitestShardCount(process.env);
   const shardRange = resolveVitestShardRange(process.env, shardCount);
   const shardTimeoutMs = resolveVitestShardTimeoutMs(process.env);
+  const shardConcurrency = resolveVitestShardConcurrency(process.env);
   const sizeMb = resolveMaxOldSpaceSizeMb(process.env);
   const nodeOptions = upsertMaxOldSpaceSize(process.env.NODE_OPTIONS, sizeMb);
   const passthroughArgs = resolveVitestPassthroughArgs(argv);
@@ -259,6 +260,7 @@ async function main(argv) {
     shardFiles,
     startShard: shardRange.start,
     endShard: shardRange.end,
+    concurrency: shardConcurrency,
     runShard: async ({ shard, files }) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] shard ${shard}/${shardCount}`);
@@ -267,6 +269,7 @@ async function main(argv) {
   });
 
   const summary = summarizeVitestShardOutcomes({ shardCount, outcomes });
+  recordVitestShardsWithoutReport({ label: 'apps/ui', shardCount, outcomes });
   for (const line of summary.lines) {
     // eslint-disable-next-line no-console
     console.log(line);

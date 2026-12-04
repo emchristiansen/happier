@@ -17,6 +17,12 @@
 # Prisma's engines, which Prisma does not publish for NixOS. scripts/landing/environment.nu adds the variables that
 # point at them and writes the environment.
 #
+# Bun: the unit lane's `privacy-kit:bun` suite and cli-common's buildCliBinaryArtifactPayload tests compile with bun
+# ("bun is required to compile binary artifacts", entry 6336). The repository's CI pins bun 1.4.4 (.github/workflows,
+# oven-sh/setup-bun `bun-version: 1.4.4`); the workstation's pinned nixpkgs has 1.3.13, so bun alone comes from
+# nixpkgs-unstable pinned by revision (478c8314, 2026-12-01), whose bun is 1.4.4. When the workstation's nixpkgs
+# reaches the CI's version, use `nixpkgs#bun` instead; when the CI's pin moves, move this one with it.
+#
 # `receives` names the only variables of the landing queue's own environment the pin is started with; nothing else of
 # the service's environment reaches the pin, a command or a digest (Muninn's declared pin environment; Blackboard PR
 # 7107 and Muninn PR 4892 added theirs the same way, 2026-12-03). PATH finds nix, nu and git; HOME, USER and LOGNAME
@@ -53,6 +59,7 @@ pin = [
   "nixpkgs#gcc",
   "nixpkgs#pkg-config",
   "nixpkgs#prisma-engines_6",
+  "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#bun",
   "--command",
   "nu",
   "scripts/landing/environment.nu",

@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
+/**
+ * The landing queue runs this lane on a shared workstation whose load reached about 460 (2026-12-03), where the first
+ * test's cold dynamic import of the built module took longer than vitest's 5 s default. scripts/landing/test.nu sets
+ * HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS (its LOADED_TEST_TIMEOUT_MS) for that run only; anywhere else the variable is
+ * absent and vitest's default limit holds.
+ */
+function landingLoadedTestTimeoutMs(): number | undefined {
+  const raw = process.env.HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS;
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new RangeError(`HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS must be a positive integer of milliseconds, got ${raw}`);
+  }
+  return value;
+}
+
 describe('pet protocol contract', () => {
   it('defines the Codex-compatible atlas constants and row timings', async () => {
     const modulePath = './index.js';
@@ -29,7 +45,7 @@ describe('pet protocol contract', () => {
       'review',
     ]);
     expect(pets.PET_ANIMATION_ROWS_V1[0].durationsMs).toEqual([280, 110, 110, 140, 140, 320]);
-  });
+  }, landingLoadedTestTimeoutMs());
 
   it('declares every V1 built-in pet id shared by protocol consumers', async () => {
     const modulePath = './index.js';
