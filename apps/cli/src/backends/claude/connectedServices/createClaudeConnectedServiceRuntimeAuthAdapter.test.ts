@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { resolveTestProcessTempDir } from '@/testkit/fs/testProcessTempDirs';
 
 import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
@@ -99,7 +100,7 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('does not treat healthy Claude subscription native credentials as runtime account adoption proof', async () => {
-    const claudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-native-auth-test-'));
+    const claudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-native-auth-test-'));
     const record = buildConnectedServiceCredentialRecord({
       now: 1000,
       serviceId: 'claude-subscription',
@@ -147,7 +148,7 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('fails closed when the materialized Claude native credential file is already expired', async () => {
-    const claudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-native-auth-test-'));
+    const claudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-native-auth-test-'));
     const record = buildConnectedServiceCredentialRecord({
       now: 1000,
       serviceId: 'claude-subscription',
@@ -195,7 +196,7 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('fails closed when the materialized Claude native credential file is missing', async () => {
-    const claudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-native-auth-test-'));
+    const claudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-native-auth-test-'));
     const record = buildConnectedServiceCredentialRecord({
       now: 1000,
       serviceId: 'claude-subscription',
@@ -265,7 +266,7 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('hot-applies Claude subscription group credentials by rewriting the shared runtime config dir', async () => {
-    const runtimeClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-hot-group-config-'));
+    const runtimeClaudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-hot-group-config-'));
     const rootConfigBefore = JSON.stringify({
       oauthAccount: { accountUuid: 'must-not-be-rewritten-during-live-auth-adoption' },
       unrelatedRuntimeState: { preserved: true },
@@ -384,7 +385,7 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('fails closed when Claude shared-group hot apply is missing a group generation', async () => {
-    const runtimeClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-hot-group-config-'));
+    const runtimeClaudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-hot-group-config-'));
     const record = buildConnectedServiceCredentialRecord({
       now: 1000,
       serviceId: 'claude-subscription',
@@ -430,8 +431,8 @@ describe('createClaudeConnectedServiceRuntimeAuthAdapter', () => {
   });
 
   it('weakly verifies a probe-backed Claude group runtime config rewrite through the shared auth surface', async () => {
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-hot-source-'));
-    const runtimeClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-hot-group-config-'));
+    const sourceClaudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-hot-source-'));
+    const runtimeClaudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-hot-group-config-'));
     const record = buildConnectedServiceCredentialRecord({
       now: 1000,
       serviceId: 'claude-subscription',
