@@ -37,6 +37,16 @@ export function resolveVitestShardRange(env, shardCount) {
   return { start, end, part, parts };
 }
 
+/**
+ * How many shards run at once. Unset, it is 1: shards run one after another, as developers have always run them.
+ * Callers that own a large machine set HAPPIER_UI_VITEST_SHARD_CONCURRENCY (the landing queue does, in
+ * scripts/landing/test.nu); the repository's CI already runs the shard range in parallel across matrix jobs
+ * (HAPPIER_UI_VITEST_PART/PARTS). Every shard is still its own process with its own limits, and every outcome counts.
+ */
+export function resolveVitestShardConcurrency(env) {
+  return parsePositiveInt(env?.HAPPIER_UI_VITEST_SHARD_CONCURRENCY) ?? 1;
+}
+
 export function resolveVitestShardTimeoutMs(env) {
   return parsePositiveInt(env?.HAPPIER_UI_VITEST_SHARD_TIMEOUT_MS) ?? 900_000;
 }
@@ -107,34 +117,53 @@ export function buildVitestShardRunArgs({ configPath, passthroughArgs, positiona
   ];
 }
 
+/**
+ * Runs the shard range with at most `concurrency` shards in flight, starting them in shard order. Outcomes come back
+ * in shard order whatever order they finish in. A failed or timed-out shard does not stop the others; an operator
+ * interrupt (an aborted shard) leaves every shard not yet started unexecuted, exactly as the sequential run did.
+ */
 export async function runVitestShardRuns({
   shardFiles,
   startShard = 1,
   endShard = shardFiles.length,
+  concurrency,
   runShard,
 }) {
-  const outcomes = [];
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError(`[runVitestShards] concurrency must be a positive integer, got ${concurrency}`);
+  }
+  const outcomesByShard = new Map();
   let aborted = false;
+  let nextShard = startShard;
 
-  for (let shard = startShard; shard <= endShard; shard += 1) {
-    const files = shardFiles[shard - 1] ?? [];
-    if (files.length === 0) {
-      outcomes.push({ outcome: 'empty', shard, fileCount: 0, exitCode: 0, signal: null });
-      continue;
+  async function worker() {
+    while (nextShard <= endShard) {
+      const shard = nextShard;
+      nextShard += 1;
+      const files = shardFiles[shard - 1] ?? [];
+      if (files.length === 0) {
+        outcomesByShard.set(shard, { outcome: 'empty', shard, fileCount: 0, exitCode: 0, signal: null });
+        continue;
+      }
+      if (aborted) {
+        outcomesByShard.set(shard, { outcome: 'unexecuted', shard, fileCount: files.length, exitCode: null, signal: null });
+        continue;
+      }
+
+      const result = await runShard({ shard, files });
+      if (!result.ok) throw result.error;
+
+      const termination = classifyVitestShardTermination(result);
+      outcomesByShard.set(shard, { ...termination, shard, fileCount: files.length });
+      if (termination.outcome === 'aborted') aborted = true;
     }
-    if (aborted) {
-      outcomes.push({ outcome: 'unexecuted', shard, fileCount: files.length, exitCode: null, signal: null });
-      continue;
-    }
-
-    const result = await runShard({ shard, files });
-    if (!result.ok) throw result.error;
-
-    const termination = classifyVitestShardTermination(result);
-    outcomes.push({ ...termination, shard, fileCount: files.length });
-    aborted = termination.outcome === 'aborted';
   }
 
+  const workerCount = Math.max(1, Math.min(concurrency, endShard - startShard + 1));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  const outcomes = [];
+  for (let shard = startShard; shard <= endShard; shard += 1) outcomes.push(outcomesByShard.get(shard));
   return outcomes;
 }
 
@@ -238,6 +267,7 @@ async function main(argv) {
   const shardCount = resolveVitestShardCount(process.env);
   const shardRange = resolveVitestShardRange(process.env, shardCount);
   const shardTimeoutMs = resolveVitestShardTimeoutMs(process.env);
+  const shardConcurrency = resolveVitestShardConcurrency(process.env);
   const sizeMb = resolveMaxOldSpaceSizeMb(process.env);
   const nodeOptions = upsertMaxOldSpaceSize(process.env.NODE_OPTIONS, sizeMb);
   const passthroughArgs = resolveVitestPassthroughArgs(argv);
@@ -259,6 +289,7 @@ async function main(argv) {
     shardFiles,
     startShard: shardRange.start,
     endShard: shardRange.end,
+    concurrency: shardConcurrency,
     runShard: async ({ shard, files }) => {
       // eslint-disable-next-line no-console
       console.log(`[vitest] shard ${shard}/${shardCount}`);

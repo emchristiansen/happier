@@ -27,10 +27,20 @@ const LEFT_OUT_TESTS = [
 # small enough that a real hang still ends the run. Reconsider if the load or the test changes.
 const LOADED_TEST_TIMEOUT_MS = 60000
 
+# How many of the ui package's vitest shards run at once (apps/ui/scripts/runVitestShards.mjs reads it from
+# HAPPIER_UI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The ui lane is 32 shards, each 5 to 9
+# minutes under the load of 2026-12-03, so one at a time held a slot for over three hours (queue owner, 2026-12-04).
+# 8: each shard is one vitest process with one fork (vitest.config.ts maxForks) and a heap of at most a third of
+# memory; the workstation has 256 cores and 754 GiB with about 120 GiB free tonight, so eight such processes fit
+# beside the other slots, and 32 shards finish in four waves. Every shard's verdict still counts. Reconsider if the
+# shard count, the per-shard heap or the workstation's free memory changes.
+const UI_VITEST_SHARD_CONCURRENCY = 8
+
 def main [] {
   let exit = (with-env {
     HAPPIER_LANDING_TEST_EXCLUDE: ($LEFT_OUT_TESTS | str join "\n")
     HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS: ($LOADED_TEST_TIMEOUT_MS | into string)
+    HAPPIER_UI_VITEST_SHARD_CONCURRENCY: ($UI_VITEST_SHARD_CONCURRENCY | into string)
   } {
     try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
   })
