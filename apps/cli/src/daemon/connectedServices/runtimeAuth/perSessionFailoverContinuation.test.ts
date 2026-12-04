@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceId } from '@happier-dev/protocol';
+import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
 import {
@@ -107,6 +107,24 @@ const CLAUDE: Provider = {
   }),
 };
 
+type Deferred = Readonly<{ promise: Promise<void>; resolve: () => void }>;
+
+function deferred(): Deferred {
+  let resolve: () => void = () => { throw new Error('deferred resolved before construction'); };
+  const promise = new Promise<void>((settle) => { resolve = settle; });
+  return { promise, resolve };
+}
+
+/** The recovery owner's restart of the runner: `begun` when it is requested, `completed` when the test says. */
+type RestartControl = Readonly<{ begun: Deferred; completed: Deferred }>;
+
+/** A restart that completes as soon as it is requested. */
+function immediateRestart(): RestartControl {
+  const completed = deferred();
+  completed.resolve();
+  return { begun: deferred(), completed };
+}
+
 type PendingEntry = Readonly<{ localId: string; text: string; continuation: boolean }>;
 
 /** The Happier server's Pending queue: a continuation is admitted only while no user message is queued. */
@@ -137,7 +155,7 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number }>) {
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl }>) {
   const { serviceId, groupId } = provider;
   const sessionId = 'c123456789012345678901234';
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
@@ -181,6 +199,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   } as unknown as TrackedSession;
   const server = serveSession(sessionId, connectedServices, options.queuedBefore);
   const effects: string[] = [];
+  const persisted: ConnectedServiceBindingsV1[] = [];
 
   const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
   const core = createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() });
@@ -216,7 +235,10 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'no vendor child in this fixture' },
       resolveContinuity: async () => ({ mode: 'restart_rematerialize' }),
       restartSession: async () => { effects.push('restart'); },
-      persistSessionBindings: async () => { effects.push('persist'); },
+      persistSessionBindings: async ({ normalizedBindings }: Readonly<{ normalizedBindings: ConnectedServiceBindingsV1 }>) => {
+        effects.push('persist');
+        persisted.push(normalizedBindings);
+      },
       hotApply: async () => ({ ok: true }),
       registerHotApplyTargets: () => {},
       emitSessionEvent: () => {},
@@ -262,7 +284,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     launchSelection,
     classification: provider.observe('a'),
   });
-  const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+  const recovery = handleConnectedServiceRuntimeAuthFailureForSession({
     getChildren: () => [tracked],
     sessionId,
     switchesThisTurn: 0,
@@ -274,14 +296,19 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     }),
     runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
     switchCoordinator: coordinator,
-    restartSession: async () => { effects.push('outer-restart'); },
+    restartSession: async () => {
+      effects.push('outer-restart-begun');
+      options.restart.begun.resolve();
+      await options.restart.completed.promise;
+      effects.push('outer-restart-completed');
+    },
     continueAfterRuntimeAuthSwitch: async (value: Parameters<typeof continueAfterRuntimeAuthSwitch>[0] & Readonly<{ target?: unknown }>) => {
       continuationTargets.push(value.target);
       await continueAfterRuntimeAuthSwitch(value);
     },
     emitSessionEvent: () => {},
   } as any);
-  return { result, effects, ledger, server, continuationTargets, resumePromptMode };
+  return { recovery, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
 }
 
 describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
@@ -294,25 +321,59 @@ describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session m
   });
 
   it.each(DRAW_SAMPLES)('fails over past the spent and the held member and queues the continuation on the session (draw sample %s)', async (uniformSample) => {
-    const { result, effects, ledger, server, continuationTargets, resumePromptMode } = await failOver(provider, { queuedBefore: [], uniformSample });
+    const run = await failOver(provider, { queuedBefore: [], uniformSample, restart: immediateRestart() });
+    const result = await run.recovery;
     expect(result).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
-    expect(ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['d']);
+    expect(run.ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['d']);
+    // What the switch FSM persisted for the session: its applied member stays a until the runner adopts
+    // the new target, and the target it persisted is d.
+    expect(run.persisted).toHaveLength(1);
+    const persistedBinding = run.persisted[0]!.bindingsByServiceId[provider.serviceId];
+    expect(persistedBinding).toMatchObject({
+      source: 'connected', selection: 'group', groupId: provider.groupId,
+      member: { assignment: 'per_session', profileId: 'a' },
+      materializedAssignment: { profileId: 'd', fromProfileId: 'a' },
+    });
     // The new member is persisted, then the recovery owner restarts the runner onto it.
-    expect(effects).toEqual(['persist', 'outer-restart']);
-    expect(continuationTargets).toEqual([{ serviceId: provider.serviceId, groupId: provider.groupId, profileId: 'd', generation: 1 }]);
-    expect(resumePromptMode).toBe('standard');
-    expect(server.continuationRequests).toHaveLength(1);
-    expect(server.pending).toEqual([
-      { localId: server.continuationRequests[0], text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun', 'outer-restart-completed']);
+    expect(run.continuationTargets).toEqual([{ serviceId: provider.serviceId, groupId: provider.groupId, profileId: 'd', generation: 1 }]);
+    expect(run.resumePromptMode).toBe('standard');
+    expect(run.server.continuationRequests).toHaveLength(1);
+    expect(run.server.pending).toEqual([
+      { localId: run.server.continuationRequests[0], text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
+    ]);
+  });
+
+  it('queues the continuation only after the restart onto the new member has completed', async () => {
+    const restart: RestartControl = { begun: deferred(), completed: deferred() };
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart });
+    let recoverySettled = false;
+    const recovery = run.recovery.finally(() => { recoverySettled = true; });
+    await restart.begun.promise;
+    // Let every step that does not wait on the restart run to its end.
+    for (let turn = 0; turn < 50; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun']);
+    expect(recoverySettled).toBe(false);
+    expect(run.continuationTargets).toEqual([]);
+    expect(transport.enqueuePendingQueueV2MessageViaHttp).not.toHaveBeenCalled();
+    expect(run.server.pending).toEqual([]);
+
+    restart.completed.resolve();
+    await recovery;
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun', 'outer-restart-completed']);
+    expect(transport.enqueuePendingQueueV2MessageViaHttp).toHaveBeenCalledTimes(1);
+    expect(run.server.continuationRequests).toHaveLength(1);
+    expect(run.server.pending).toEqual([
+      { localId: run.server.continuationRequests[0], text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
     ]);
   });
 
   it('leaves a user message queued before the continuation to win: no continuation is queued', async () => {
     const userMessage = { localId: 'user-message-1', text: 'Actually, do this instead.', continuation: false };
-    const { result, server } = await failOver(provider, { queuedBefore: [userMessage], uniformSample: 0 });
-    expect(result).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
+    const run = await failOver(provider, { queuedBefore: [userMessage], uniformSample: 0, restart: immediateRestart() });
+    expect(await run.recovery).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
     // The continuation was offered once, as continuation_if_no_queued_user_input, and refused.
-    expect(server.continuationRequests).toHaveLength(1);
-    expect(server.pending).toEqual([userMessage]);
+    expect(run.server.continuationRequests).toHaveLength(1);
+    expect(run.server.pending).toEqual([userMessage]);
   });
 });
