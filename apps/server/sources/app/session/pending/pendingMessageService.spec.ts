@@ -572,7 +572,7 @@ describe("pendingMessageService", () => {
             new Error("Transaction API error: Unable to start a transaction in the given time."),
             { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
         );
-        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error));
+        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error, { kind: "retries-exhausted" }));
 
         await expect(invoke()).resolves.toEqual({
             ok: false,
@@ -602,7 +602,7 @@ describe("pendingMessageService", () => {
             new Error("Transaction API error: Unable to start a transaction in the given time."),
             { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
         );
-        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error));
+        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error, { kind: "retries-exhausted" }));
 
         await expect(resolveAcceptedPendingDelivery({
             actorUserId: "u1",

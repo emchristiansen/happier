@@ -27,7 +27,7 @@ type InteractiveTransactionBoundary = <T>(
     options?: unknown,
 ) => Promise<T>;
 
-function installAcquisitionFailures(failureCount: number): Readonly<{
+function installAcquisitionFailures(failureCount: number, waitBeforeEachFailureMs: number): Readonly<{
     attempts: () => number;
     callbackEntries: () => number;
     restore: () => void;
@@ -43,6 +43,8 @@ function installAcquisitionFailures(failureCount: number): Readonly<{
         attempts += 1;
         if (remainingFailures > 0) {
             remainingFailures -= 1;
+            // Prisma answers P2028 only after its acquisition window has passed.
+            if (waitBeforeEachFailureMs > 0) await new Promise((resolve) => setTimeout(resolve, waitBeforeEachFailureMs));
             throw new Prisma.PrismaClientKnownRequestError(
                 "Transaction API error: Unable to start a transaction in the given time.",
                 {
@@ -139,7 +141,7 @@ describe("pendingMessageService transaction acquisition", () => {
         })).resolves.toMatchObject({ ok: true, didMaterialize: true });
 
         process.env.HAPPIER_DB_PROVIDER = "sqlite";
-        const transactionBoundary = installAcquisitionFailures(1);
+        const transactionBoundary = installAcquisitionFailures(1, 0);
         try {
             await expect(resolveAcceptedPendingDelivery({
                 actorUserId: owner.id,
@@ -175,7 +177,45 @@ describe("pendingMessageService transaction acquisition", () => {
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
 
-    it("returns retryable transaction-unavailable when enqueue cannot acquire a transaction", async () => {
+    it("waits through an acquisition timeout while the write connection is making progress, writing the message once", async () => {
+        const owner = await db.account.create({
+            data: { publicKey: `pk-pending-enqueue-slow-${randomUUID()}` },
+            select: { id: true },
+        });
+        const session = await db.session.create({
+            data: {
+                tag: `tag-pending-enqueue-slow-${randomUUID()}`,
+                accountId: owner.id,
+                metadata: "meta",
+                metadataVersion: 0,
+                agentState: null,
+                agentStateVersion: 0,
+            },
+            select: { id: true },
+        });
+        const localId = `pending-enqueue-slow-${randomUUID()}`;
+
+        process.env.HAPPIER_DB_PROVIDER = "sqlite";
+        process.env.HAPPIER_DB_TX_MAX_RETRIES = "0";
+        const transactionBoundary = installAcquisitionFailures(1, 0);
+        try {
+            await expect(enqueuePendingMessage({
+                actorUserId: owner.id,
+                sessionId: session.id,
+                localId,
+                ciphertext: "cipher-pending-enqueue-slow",
+                diagnosticCorrelationId: "req-pending-enqueue-slow",
+            })).resolves.toMatchObject({ ok: true, didWrite: true });
+            // The wait spent no retry: HAPPIER_DB_TX_MAX_RETRIES is 0.
+            expect(transactionBoundary.attempts()).toBe(2);
+            expect(transactionBoundary.callbackEntries()).toBe(1);
+        } finally {
+            transactionBoundary.restore();
+        }
+        await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
+    });
+
+    it("keeps waiting when the write connection makes no progress, and writes the message once when it frees", async () => {
         const owner = await db.account.create({
             data: { publicKey: `pk-pending-enqueue-busy-${randomUUID()}` },
             select: { id: true },
@@ -195,7 +235,12 @@ describe("pendingMessageService transaction acquisition", () => {
 
         process.env.HAPPIER_DB_PROVIDER = "sqlite";
         process.env.HAPPIER_DB_TX_MAX_RETRIES = "0";
-        const transactionBoundary = installAcquisitionFailures(1);
+        // The smallest settings: no holder may keep the connection past 1 s, and each acquisition window
+        // is 1 s, so three windows with no hand-over pass the no-progress bound. Nothing fails on that.
+        process.env.HAPPIER_DB_TX_TIMEOUT_MS = "1000";
+        process.env.HAPPIER_DB_TX_MAX_WAIT_MS = "1000";
+        const windowsWithoutHandOver = 3;
+        const transactionBoundary = installAcquisitionFailures(windowsWithoutHandOver, 1_000);
         try {
             await expect(enqueuePendingMessage({
                 actorUserId: owner.id,
@@ -203,18 +248,13 @@ describe("pendingMessageService transaction acquisition", () => {
                 localId,
                 ciphertext: "cipher-pending-enqueue-busy",
                 diagnosticCorrelationId: "req-pending-enqueue-busy",
-            })).resolves.toEqual({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: 1_000,
-                correlationId: "req-pending-enqueue-busy",
-            });
-            expect(transactionBoundary.attempts()).toBe(1);
-            expect(transactionBoundary.callbackEntries()).toBe(0);
+            })).resolves.toMatchObject({ ok: true, didWrite: true });
+            expect(transactionBoundary.attempts()).toBe(windowsWithoutHandOver + 1);
+            expect(transactionBoundary.callbackEntries()).toBe(1);
         } finally {
             transactionBoundary.restore();
         }
-        await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
+        await expect(db.sessionPendingMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
 
 });
