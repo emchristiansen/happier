@@ -54,6 +54,7 @@ pin = [
   "shell",
   "nixpkgs#nodejs_24",
   "nixpkgs#yarn",
+  "nixpkgs#lsof",
   "nixpkgs#node-gyp",
   "nixpkgs#python3",
   "nixpkgs#gnumake",
