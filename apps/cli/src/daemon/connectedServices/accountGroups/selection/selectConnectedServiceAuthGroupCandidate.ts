@@ -350,6 +350,22 @@ export function hasSpentUsageWindowAwaitingReset(snapshot: ConnectedServiceAuthG
     && meter.resetAtMs !== null && meter.resetAtMs > nowMs);
 }
 
+/**
+ * Whether the member's recorded runtime state holds a usage-limit failure whose provider-declared
+ * reset is still ahead: the failure recorded `providerResetsAtMs` and set `quotaExhaustedUntilMs` from
+ * it (`buildObservedFailureMemberRuntimeState`), and both are in the future. A failure with no
+ * declared reset never satisfies this; it keeps only the policy cooldown.
+ */
+export function hasRecordedUsageLimitAwaitingReset(
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null | undefined,
+  nowMs: number,
+): boolean {
+  const providerResetsAtMs = numberOrNull(state?.providerResetsAtMs);
+  const quotaExhaustedUntilMs = numberOrNull(state?.quotaExhaustedUntilMs);
+  return providerResetsAtMs !== null && providerResetsAtMs > nowMs
+    && quotaExhaustedUntilMs !== null && quotaExhaustedUntilMs > nowMs;
+}
+
 /** A reset is a quota remedy, not a fallback for every reason a pool cannot select. */
 /** A selection that can serve work from included quota; a credits-only pick is only the paid fallback. */
 export function hasConnectedServiceAuthGroupIncludedQuotaSelection(selection: ConnectedServiceAuthGroupCandidateSelection): boolean {

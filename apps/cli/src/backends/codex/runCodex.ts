@@ -17,6 +17,8 @@ import {
     type OpenAiCodexDaemonRefreshSelection,
 } from '@/daemon/controlClient';
 import { reportConnectedServiceRuntimeAuthFailureToDaemon } from '@/daemon/connectedServices/runtimeAuth/reportConnectedServiceRuntimeAuthFailureToDaemon';
+import { withPerSessionMemberHomeReport } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
+import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { projectConnectedServiceRuntimeAuthRecoveryReport } from '@/daemon/connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoverySessionEvent';
 import type { ConnectedServiceRuntimeFailureClassification } from '@/daemon/connectedServices/runtimeAuth/types';
 import {
@@ -2101,9 +2103,17 @@ export async function runCodex(opts: {
     }
 
     const reportRuntimeAuthFailure = async (
-        classification: ConnectedServiceRuntimeFailureClassification,
+        observedClassification: ConnectedServiceRuntimeFailureClassification,
         failure?: Readonly<{ error: unknown }>,
     ) => {
+        // A runner on a per-session member home reports in that home's exact form, exactly as the
+        // Claude runner does; otherwise the daemon cannot match the report to the registered binding
+        // and the per-session failover never starts.
+        const classification = withPerSessionMemberHomeReport({
+            session,
+            launchSelection: findConnectedServiceChildSelection(codexProviderProcessEnv, 'openai-codex'),
+            classification: observedClassification,
+        });
         const report = await reportConnectedServiceRuntimeAuthFailureToDaemon({
             sessionId: session.sessionId,
             switchesThisTurn: 0,
