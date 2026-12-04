@@ -34,6 +34,7 @@ import {
   ConnectedServiceAuthGroupGenerationConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   createConnectedServiceCredentialApi,
+  throwConnectedServiceGroupGenerationConflictIfPresent,
   getConfirmedAccountEncryptionMode,
   type ConnectedServiceAuthGroupApi,
   type ConnectedServiceCredentialHealthApi,
@@ -67,6 +68,7 @@ import {
   CONNECTED_SERVICE_AUTH_GROUP_SWITCH_REASON_HEADER,
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
   appendConnectedServiceAuthGroupReaderCapabilities,
+  ConnectedServiceAuthGroupPatchRequestV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,
   ConnectedServiceAuthGroupResponseV1Schema,
   ConnectedServiceCredentialHealthV1Schema,
@@ -1067,6 +1069,38 @@ export class ApiClient {
     serviceId: ConnectedServiceId;
   }): Promise<readonly ConnectedServiceAuthGroupV1[]> {
     return await this.connectedServiceCredentialApi.listConnectedServiceAuthGroups(params);
+  }
+
+  async updateConnectedServiceAuthGroupPolicy(params: {
+    serviceId: ConnectedServiceId;
+    groupId: string;
+    expectedGeneration: number;
+    softSwitchRemainingPercent: number;
+  }): Promise<ConnectedServiceAuthGroupV1> {
+    const serverUrl = resolveServerHttpBaseUrl();
+    const serviceId = encodeURIComponent(params.serviceId);
+    const groupId = encodeURIComponent(params.groupId);
+    const body = ConnectedServiceAuthGroupPatchRequestV1Schema.parse({
+      expectedGeneration: params.expectedGeneration,
+      policy: { softSwitchRemainingPercent: params.softSwitchRemainingPercent },
+    });
+    try {
+      const response = await axios.patch(
+        appendConnectedServiceAuthGroupReaderCapabilities(`${serverUrl}/v3/connect/${serviceId}/groups/${groupId}`),
+        body,
+        {
+          headers: {
+            Authorization: `Bearer ${this.credential.token}`,
+            [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
+          },
+          timeout: resolveConnectedServicesServerApiTimeoutMs(),
+        },
+      );
+      return ConnectedServiceAuthGroupResponseV1Schema.parse(response.data).group;
+    } catch (error) {
+      throwConnectedServiceGroupGenerationConflictIfPresent(error);
+      throw error;
+    }
   }
 
   async updateConnectedServiceAuthGroupActiveProfile(params: {

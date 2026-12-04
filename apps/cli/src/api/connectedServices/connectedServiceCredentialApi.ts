@@ -180,7 +180,7 @@ function readAxiosErrorCode(error: unknown): string | undefined {
   return typeof rec.error === 'string' ? rec.error : undefined;
 }
 
-function throwConnectedServiceGroupGenerationConflictIfPresent(error: unknown): void {
+export function throwConnectedServiceGroupGenerationConflictIfPresent(error: unknown): void {
   if (!axios.isAxiosError(error) || error.response?.status !== 409) return;
   const parsed = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(error.response.data);
   if (parsed.success && parsed.data.error === 'connect_group_generation_conflict' && parsed.data.generation !== undefined) {
