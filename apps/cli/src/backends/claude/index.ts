@@ -35,6 +35,8 @@ const claudeConnectedServiceCredentialLifecycleDescriptor: ConnectedServiceCrede
     // Group account switches also apply mid-turn through the shared generation writer/verifier:
     // the in-flight request finishes on the old account, and the next request uses the new one.
     noRestartRequiredServiceIds: ['claude-subscription'],
+    // In the 2026-12-02 incident the member home had the new token, but the running Claude process kept the expired one.
+    restartOnProfileTokenRefreshServiceIds: ['claude-subscription'],
   },
   predictiveSoftSwitch: {
     mode: 'supported',

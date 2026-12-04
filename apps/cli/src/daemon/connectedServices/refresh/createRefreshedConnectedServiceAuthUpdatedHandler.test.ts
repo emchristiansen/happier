@@ -145,10 +145,13 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
     async function restartsFor(input: Readonly<{
       agentId: CatalogAgentId;
       serviceId: ConnectedServiceId;
+      credentialRevision?: AuthUpdatedEvent['credentialRevision'];
+      trigger?: AuthUpdatedEvent['trigger'];
+      resumeId?: string;
     }>): Promise<ReadonlyArray<RestartSignalParams>> {
       const { resolveConnectedServiceCredentialLifecycleDescriptor } = await import('@/backends/catalog');
       const requestRestartSignal = vi.fn(async (_params: RestartSignalParams) => ({ signaled: true }));
-      const tracked: TrackedSession = { pid: 1, startedBy: 'daemon', happySessionId: 's1' };
+      const tracked: TrackedSession = { pid: 1, startedBy: 'daemon', happySessionId: 's1', vendorResumeId: input.resumeId ?? 'conversation', spawnOptions: { directory: '/project' } };
       const restartAfterAuthUpdated = createConnectedServicesAuthUpdatedRestartHandler({
         pidToTrackedSession: new Map([[1, tracked]]),
         resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
@@ -159,15 +162,31 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
         applyRefreshedAuth: applyResults({ s1: { ok: false, errorCode: 'hot_apply_restart_required' } }),
         restartAfterAuthUpdated,
+        captureRestartTarget: () => ({ tracked, isCurrent: () => true }),
         onRestartRequired: () => {},
         ...unlockedSessions(),
       });
 
-      await handler(refreshEvent(input.serviceId, 'work', [
-        spawnTarget({ pid: 1, sessionId: 's1', agentId: input.agentId, serviceId: input.serviceId, profileId: 'work' }),
-      ]));
+      await handler({
+        ...refreshEvent(input.serviceId, 'work', [
+          spawnTarget({ pid: 1, sessionId: 's1', agentId: input.agentId, serviceId: input.serviceId, profileId: 'work' }),
+        ]),
+        credentialRevision: input.credentialRevision ?? null,
+        trigger: input.trigger ?? 'refresh_triggered_restart',
+      });
       return requestRestartSignal.mock.calls.map(([params]) => params);
     }
+
+    it('hands a refreshed Claude profile token to the gated restart owner', async () => {
+      const input = { agentId: 'claude', serviceId: 'claude-subscription', credentialRevision: 'csr_abcdefghijklmnopqrstuv' } as const;
+      const requests = await restartsFor(input);
+      expect(requests[0]?.deferralPolicy).toBe('defer_until_idle');
+      expect(requests.map(({ target }) => target)).toEqual([{
+        serviceId: input.serviceId, profileId: 'work', groupId: '', generation: null, credentialRevision: input.credentialRevision,
+      }]);
+      expect(await restartsFor({ ...input, trigger: 'reconnect_propagation' })).toEqual([]);
+      expect(await restartsFor({ ...input, resumeId: '' })).toEqual([]);
+    });
 
     it.each([
       { agentId: 'claude' as const, serviceId: 'claude-subscription' as const },

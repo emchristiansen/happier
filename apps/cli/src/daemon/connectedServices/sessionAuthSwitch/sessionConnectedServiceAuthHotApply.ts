@@ -24,10 +24,10 @@ type HotApplyServiceResult = Readonly<{
   errorCode?: string;
 }>;
 
-/** A failed adapter explicitly requires restart/resume; policy refusals never produce this. */
+/** A provider requirement for the exact credential revision a replacement runner must consume. */
 export type HotApplyRestartRequirement = Readonly<{
   kind: 'restart_resume';
-  source: 'failed_adapter_hot_apply';
+  source: 'failed_adapter_hot_apply' | 'refreshed_profile_token';
   serviceId: ConnectedServiceId;
   profileId: string | null;
   groupId: string | null;

@@ -176,6 +176,8 @@ export type ConnectedServiceCredentialLifecycleDescriptor = Readonly<{
     * stable marker and asks the daemon for access tokens at request time.
     */
     noRestartRequiredServiceIds?: ReadonlyArray<ConnectedServiceId>;
+    /** A refreshed profile token that the running provider cannot adopt requires an idle runner restart. */
+    restartOnProfileTokenRefreshServiceIds?: ReadonlyArray<ConnectedServiceId>;
     /**
      * Service ids whose refreshed OAuth credential is consumed through a daemon access-token callback
      * only when the resolved provider/runtime capability reports that callback as active. Unlike

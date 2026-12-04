@@ -1,3 +1,4 @@
+import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends/catalog';
 import type { TrackedSession } from '@/daemon/types';
 import type { HotApplyRestartRequirement } from '../sessionAuthSwitch/sessionConnectedServiceAuthHotApply';
 import type { RequiredAuthRestart } from './createConnectedServicesAuthUpdatedRestartHandler';
@@ -66,8 +67,8 @@ function isSameSessionSelection(
 /**
  * Applies refreshes without waiting for another auth-lock owner. Immediate and deferred
  * application completion hand actual adapter requirements to the existing restart owner.
- * Pre-side-effect policy refusals never become restart requirements. Held acquisitions remain
- * FIFO, cancellable by Stop, and unbounded only while nobody awaits their completion.
+ * A provider can require an idle restart for a rematerialized profile token it cannot adopt.
+ * Held acquisitions remain FIFO and cancellable by Stop.
  */
 export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readonly<{
   applyRefreshedAuth: RefreshedConnectedServiceAuthApplication;
@@ -132,6 +133,23 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
     });
   };
 
+  const apply = async ({ application, target, selection, event }: ApplicationContext): Promise<RefreshedConnectedServiceAuthApplicationResult> => {
+    const result = await params.applyRefreshedAuth(application);
+    const revision = event.credentialRevision;
+    if (result.ok || result.restartRequirement || result.errorCode !== 'hot_apply_restart_required'
+      || event.trigger !== 'refresh_triggered_restart' || selection.kind !== 'profile'
+      || !revision || revision === selection.credentialRevision) return result;
+    const descriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(target.agentId);
+    if (!descriptor.refreshedCredentialApplication.restartOnProfileTokenRefreshServiceIds?.includes(event.binding.serviceId)) return result;
+    return {
+      ...result,
+      restartRequirement: {
+        kind: 'restart_resume', source: 'refreshed_profile_token', serviceId: event.binding.serviceId,
+        profileId: selection.profileId, groupId: null, generation: null, credentialRevision: revision,
+      },
+    };
+  };
+
   const deferApplication = (context: ApplicationContext): void => {
     const { event, target, selection, application } = context;
     const logContext = {
@@ -145,7 +163,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
         logger.infoFile('[ConnectedServiceRefresh] Deferred refreshed credential application dropped: session selection changed', logContext);
         return null;
       }
-      return await params.applyRefreshedAuth(application);
+      return await apply(context);
     }).then(async (result) => {
       // The acquired operation has unwound. A later queued owner may already be running;
       // the captured requirement therefore still needs its final currentness gate.
@@ -214,7 +232,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
         // owner's own acquisition (a re-entry for this context).
         const result = await params.sessionLocks.runExclusive(
           sessionId,
-          async () => await params.applyRefreshedAuth(application),
+          async () => await apply(context),
         );
         if (!result.ok) {
           if (result.restartRequirement) {

@@ -67,6 +67,7 @@ export type PlannedRunnerRestartDeferralQueue = Readonly<{
   requestSwitch: (input: Readonly<{
     sessionId: string;
     policy: PlannedRunnerRestartPolicy;
+    allowForcedBoundary?: false;
     source: PlannedRunnerRestartSource;
     target: ConnectedServiceSwitchTarget;
     runSwitch: () => Promise<unknown>;
@@ -79,6 +80,7 @@ export type PlannedRunnerRestartDeferral =
     kind: 'connected_service_switch';
     source: PlannedRunnerRestartSource;
     policy: PlannedRunnerRestartPolicy;
+    allowForcedBoundary?: false;
     target: ConnectedServiceSwitchTarget;
     turnDeferralQueue: PlannedRunnerRestartDeferralQueue;
   }>;
