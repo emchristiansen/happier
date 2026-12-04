@@ -65,6 +65,9 @@ const FAILED_AT_MS = NOW - 2_000;
 const ARMED_AT_MS = NOW - 1_000;
 const SPENT_UNTIL_MS = NOW + 6 * 24 * 60 * 60 * 1000;
 const FAILED_TURN_ID = 'failed-turn';
+/** The session whose member failed, and a session of the same group that did not fail. */
+const FAILED_SESSION_ID = 'c123456789012345678901234';
+const BYSTANDER_SESSION_ID = 'c999999999999999999999999';
 /** Draws across the whole unit interval: no draw may land on the spent or the held member. */
 const DRAW_SAMPLES = [0, 0.25, 0.5, 0.75, 0.999];
 
@@ -157,7 +160,7 @@ const directories: string[] = [];
 
 async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl }>) {
   const { serviceId, groupId } = provider;
-  const sessionId = 'c123456789012345678901234';
+  const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
   directories.push(dir);
   const policy = ConnectedServiceAuthGroupPolicyV1Schema.parse({
@@ -197,9 +200,23 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([launchSelection]) },
     },
   } as unknown as TrackedSession;
+  // Another session of the same group, served by member d, listed beside the failed one.
+  const bystanderMember = { assignment: 'per_session', profileId: 'd', decisionId: 'spawn-d', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+  const bystanderConnectedServices = {
+    v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId, member: bystanderMember } },
+  };
+  const bystander = {
+    startedBy: 'daemon', pid: 4343, happySessionId: BYSTANDER_SESSION_ID, vendorResumeId: 'native-bystander', activeTurnId: 'bystander-turn',
+    spawnOptions: {
+      existingSessionId: BYSTANDER_SESSION_ID, resume: 'native-bystander', directory: dir,
+      backendTarget: { kind: 'builtInAgent', agentId: provider.agentId },
+      connectedServices: bystanderConnectedServices,
+      environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ ...launchSelection, profileId: 'd' }]) },
+    },
+  } as unknown as TrackedSession;
   const server = serveSession(sessionId, connectedServices, options.queuedBefore);
   const effects: string[] = [];
-  const persisted: ConnectedServiceBindingsV1[] = [];
+  const persisted: Array<Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>> = [];
 
   const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
   const core = createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() });
@@ -227,7 +244,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     // the session's own binding) onto the real switch FSM.
     applyAssignment: async (assignment) => await switchSessionConnectedServiceAuth({
       core,
-      getChildren: () => [tracked],
+      getChildren: () => [tracked, bystander],
       api,
       switchReason: 'automatic_runtime_failure',
       groupSwitchTriggerReason: assignment.reason,
@@ -235,9 +252,9 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'no vendor child in this fixture' },
       resolveContinuity: async () => ({ mode: 'restart_rematerialize' }),
       restartSession: async () => { effects.push('restart'); },
-      persistSessionBindings: async ({ normalizedBindings }: Readonly<{ normalizedBindings: ConnectedServiceBindingsV1 }>) => {
+      persistSessionBindings: async ({ sessionId: persistedSessionId, normalizedBindings }: Readonly<{ sessionId: string; normalizedBindings: ConnectedServiceBindingsV1 }>) => {
         effects.push('persist');
-        persisted.push(normalizedBindings);
+        persisted.push({ sessionId: persistedSessionId, bindings: normalizedBindings });
       },
       hotApply: async () => ({ ok: true }),
       registerHotApplyTargets: () => {},
@@ -285,7 +302,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     classification: provider.observe('a'),
   });
   const recovery = handleConnectedServiceRuntimeAuthFailureForSession({
-    getChildren: () => [tracked],
+    getChildren: () => [tracked, bystander],
     sessionId,
     switchesThisTurn: 0,
     classification: report,
@@ -328,7 +345,10 @@ describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session m
     // What the switch FSM persisted for the session: its applied member stays a until the runner adopts
     // the new target, and the target it persisted is d.
     expect(run.persisted).toHaveLength(1);
-    const persistedBinding = run.persisted[0]!.bindingsByServiceId[provider.serviceId];
+    // Written for the failed session, never for the other session of the group.
+    expect(run.persisted[0]!.sessionId).toBe(FAILED_SESSION_ID);
+    expect(run.persisted.map((write) => write.sessionId)).not.toContain(BYSTANDER_SESSION_ID);
+    const persistedBinding = run.persisted[0]!.bindings.bindingsByServiceId[provider.serviceId];
     expect(persistedBinding).toMatchObject({
       source: 'connected', selection: 'group', groupId: provider.groupId,
       member: { assignment: 'per_session', profileId: 'a' },
