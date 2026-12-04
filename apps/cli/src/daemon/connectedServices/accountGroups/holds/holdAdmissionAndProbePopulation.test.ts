@@ -309,7 +309,7 @@ describe('member holds in the quota-probe prerequisite population (HOLD-02)', ()
     expect(commits).toEqual([]);
   });
 
-  it('still probes an unheld stale candidate (positive control), and its deferral is honoured', async () => {
+  it.each(['auth_expired', 'usage_limit'] as const)('still probes an unheld stale candidate after %s and applies the corresponding deferral policy', async (reason) => {
     const { store } = await tempStore();
     await store.set(hold('B'));
     const state = {
@@ -322,11 +322,16 @@ describe('member holds in the quota-probe prerequisite population (HOLD-02)', ()
     const probes: string[][] = [];
     const commits: string[] = [];
     const result = await coordinatorFor(state, probes, commits).switchAfterClassifiedFailure({
-      serviceId: SERVICE_ID, groupId: 'g', observedProfileId: 'A', reason: 'usage_limit',
+      serviceId: SERVICE_ID, groupId: 'g', observedProfileId: 'A', reason,
     });
     expect(probes.flat()).toContain('C');
     expect(probes.flat()).not.toContain('B');
-    expect(result).toMatchObject({ status: 'quota_proof_unavailable' });
-    expect(commits).toEqual([]);
+    if (reason === 'usage_limit') {
+      expect(result).toMatchObject({ status: 'switched' });
+      expect(commits).toEqual(['C']);
+    } else {
+      expect(result).toMatchObject({ status: 'quota_proof_unavailable' });
+      expect(commits).toEqual([]);
+    }
   });
 });

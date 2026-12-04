@@ -368,6 +368,8 @@ export async function waitForIdleViaSocket(params: Readonly<{
 
       if (update.body.t === 'pending-changed') {
         if (update.body.sid !== params.sessionId) return;
+        // A queue change is fresh evidence. Back off only while polling an unchanged queue.
+        projectionRecheckDelayMs = resolveSessionControlWaitIdleConfirmMs();
         observePendingInputCount(update.body);
         return;
       }

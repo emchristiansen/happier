@@ -663,8 +663,15 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             expect(storage.getState().sessionPending[sessionId]?.messages.map((message) => message.text)).toEqual(['current read']);
         } finally {
             gate.resolve();
-            await oldRead;
-            sync.encryption = originalEncryption;
+            try {
+                if (retiredOwner === 'active generation') {
+                    await expect(oldRead).rejects.toThrow('Pending queue owner scope changed');
+                } else {
+                    await oldRead;
+                }
+            } finally {
+                sync.encryption = originalEncryption;
+            }
         }
         expect(storage.getState().sessionPending[sessionId]?.messages.map((message) => message.text)).toEqual(['current read']);
     });

@@ -12,6 +12,13 @@ import {
 import { createProviderAccountSettingsController } from './providerAccountSettings';
 import packageJson from '../../../package.json';
 
+// Isolate the OS-managed policy location while exercising the actual policy reader and provider.
+vi.mock('@/backends/claude/settings/readClaudeManagedRetention', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/backends/claude/settings/readClaudeManagedRetention')>(),
+  resolveClaudeManagedSettingsDir: vi.fn(),
+}));
+import { resolveClaudeManagedSettingsDir } from '@/backends/claude/settings/readClaudeManagedRetention';
+
 const roots: string[] = [];
 afterEach(async () => {
   resetActiveAccountSettingsSnapshotForTests();
@@ -22,6 +29,7 @@ describe('provider account settings lifecycle', () => {
   it('applies the account intent through the real provider and refreshes changed native settings without republishing equal facts', async () => {
     const root = await mkdtemp(join(tmpdir(), 'provider-account-settings-'));
     roots.push(root);
+    vi.mocked(resolveClaudeManagedSettingsDir).mockReturnValue(join(root, 'machine-policy'));
     const configDir = join(root, 'claude');
     await mkdir(configDir);
     const settingsPath = join(configDir, 'settings.json');

@@ -4262,13 +4262,28 @@ describe('runDaemonServiceCliCommand', () => {
     });
   });
 
+  function isolateSystemUnits(systemDir: string) {
+    // Redirect only the OS system-unit filesystem boundary; discovery and identity logic stay real.
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('node:fs')>();
+      const redirect = (path: unknown) => typeof path === 'string' && path.startsWith('/etc/systemd/system') ? path.replace('/etc/systemd/system', systemDir) : path;
+      return { ...actual,
+        readdirSync: (...args: Parameters<typeof actual.readdirSync>) => Reflect.apply(actual.readdirSync, actual, [redirect(args[0]), ...args.slice(1)]),
+        readFileSync: (...args: Parameters<typeof actual.readFileSync>) => Reflect.apply(actual.readFileSync, actual, [redirect(args[0]), ...args.slice(1)]),
+      };
+    });
+  }
+
   it('releases only the requested Desktop consumer across rings and reports surviving CLI dependencies', async () => {
     await withConfiguredDaemonTestHome({ prefix: 'happier-uninstall-desktop-' }, async ({ homeDir }) => {
       const happierHomeDir = join(homeDir, '.happier');
       const binDir = join(homeDir, 'bin');
       mkdirSync(binDir);
       writeFileSync(join(binDir, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-      envScope.patch({ HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir, HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir, PATH: `${binDir}:${process.env.PATH}` });
+      envScope.patch({ HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir, HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir, PATH: binDir });
+      const systemDir = join(homeDir, 'system-units');
+      mkdirSync(systemDir);
+      isolateSystemUnits(systemDir);
       doMockChildProcessSpawnSync(() => ({ status: 0, stdout: Buffer.from(''), stderr: Buffer.from('') }));
       const { runDaemonServiceCliCommand, recordDesktopDaemonServiceUse } = await loadCliModule();
       const { recordDesktopResourceUse } = await import('@happier-dev/cli-common/firstPartyRuntime');
@@ -4305,7 +4320,7 @@ describe('runDaemonServiceCliCommand', () => {
         expect(output.json().remainingServiceLaunchers.map((launcher) => JSON.stringify(launcher)).sort()).toEqual([
           ['/Users/tester/.happier/cli/current/happier'], ['/foreign/cli/current/happier'], ['/Users/tester/.happier/cli/current/happier'],
         ].map((launcher) => JSON.stringify(launcher)).sort());
-      } finally { output.restore(); }
+      } finally { output.restore(); vi.doUnmock('node:fs'); }
     });
   });
 
@@ -4317,15 +4332,7 @@ describe('runDaemonServiceCliCommand', () => {
       envScope.patch({ HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir, HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir });
       mkdirSync(systemDir, { recursive: true });
       writeValidInstalledDaemonServiceFile(join(systemDir, 'happier-daemon.company.service'), { activeServerId: 'company', targetMode: 'pinned', execStart: [join(installRoot, 'current/happier'), 'daemon', 'start-sync'] });
-      // Redirect only the OS system-unit filesystem boundary; discovery and identity logic stay real.
-      vi.doMock('node:fs', async (importOriginal) => {
-        const actual = await importOriginal<typeof import('node:fs')>();
-        const redirect = (path: unknown) => typeof path === 'string' && path.startsWith('/etc/systemd/system') ? path.replace('/etc/systemd/system', systemDir) : path;
-        return { ...actual,
-          readdirSync: (...args: Parameters<typeof actual.readdirSync>) => Reflect.apply(actual.readdirSync, actual, [redirect(args[0]), ...args.slice(1)]),
-          readFileSync: (...args: Parameters<typeof actual.readFileSync>) => Reflect.apply(actual.readFileSync, actual, [redirect(args[0]), ...args.slice(1)]),
-        };
-      });
+      isolateSystemUnits(systemDir);
       const { runDaemonServiceCliCommand } = await loadCliModule();
       const output = captureStdoutJsonOutput<{ removed: number }>();
       try {

@@ -280,7 +280,9 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
       await touchOld(staleOrphanHome, nowMs, 60_000);
       await expect(scheduler.reconcileMaterializedHomes()).resolves.toEqual([
         expect.objectContaining({ cleaned: true, path: staleOrphanHome }),
+        expect.objectContaining({ cleaned: true, path: staleAttempt }),
       ]);
+      await expect(stat(staleAttempt)).resolves.toBeTruthy();
       expect(listings).toBe(1);
       await expect(stat(staleRetainedHome)).resolves.toBeTruthy();
     } finally {
