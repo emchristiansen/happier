@@ -77,5 +77,7 @@ run = ["yarn", "-s", "typecheck"]
 # The unit lane (`yarn -s test:unit`), with its verdict written to LANDING_VERDICT. A failure runs once more on the
 # same tree before it is red.
 [test]
-run = ["nu", "scripts/landing/test.nu"]
+# The queue gives slot commands the shared store's git; the unit tests' git fixtures must never act on it, so own-git.nu gives
+# them a throwaway git of their own (2026-12-03 20:06 incident, Orchestrator n517).
+run = ["nu", "scripts/landing/own-git.nu", "nu", "scripts/landing/test.nu"]
 retried = true
