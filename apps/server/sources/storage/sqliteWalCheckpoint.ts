@@ -1,6 +1,7 @@
 import type { PrismaClientType } from "@/storage/prisma";
 import { sqliteMaintenanceDurationHistogram } from "@/app/monitoring/metrics2";
 import { log } from "@/utils/logging/log";
+import { writeConnectionActivity, type WriteConnectionPressure } from "@/storage/writeConnectionActivity";
 
 // Active WAL checkpoint cadence for the light/sqlite server.
 //
@@ -11,7 +12,8 @@ import { log } from "@/utils/logging/log";
 // errors. The maintenance loop first advances the WAL with a non-blocking PASSIVE
 // checkpoint. It requests a bounded TRUNCATE wait only when PASSIVE leaves a real
 // uncheckpointed backlog; a reset-only wait can otherwise block the sole primary
-// SQLite connection without making any additional frame progress.
+// SQLite connection without making any additional frame progress. The TRUNCATE step is also
+// skipped while transactions are already waiting for the write connection (see maintainSqliteWal).
 const DEFAULT_WAL_CHECKPOINT_INTERVAL_MS = 60_000;
 const DEFAULT_WAL_CHECKPOINT_BUSY_TIMEOUT_MS = 5_000;
 const DEFAULT_INCREMENTAL_VACUUM_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -170,9 +172,26 @@ export async function checkpointSqliteWal(client: PrismaClientType): Promise<Sql
  * is useful only when PASSIVE could not checkpoint every frame; when all frames are
  * already checkpointed, SQLite can recycle the WAL after the reader gap on its own.
  */
-export async function maintainSqliteWal(client: PrismaClientType): Promise<SqliteWalCheckpointResult> {
+export async function maintainSqliteWal(
+    client: PrismaClientType,
+    writePressure: WriteConnectionPressure,
+): Promise<SqliteWalCheckpointResult> {
     const passive = await runSqliteWalCheckpoint(client, "PASSIVE");
     if (passive.logFrames <= passive.checkpointedFrames) {
+        return passive;
+    }
+    if (writePressure.kind === "contended") {
+        // A TRUNCATE checkpoint blocks new writers for up to its busy timeout. While transactions are
+        // already waiting for the write connection, that block lands on them; PASSIVE has advanced
+        // what it can, and the next calm run truncates the backlog.
+        log(
+            {
+                module: "storage",
+                event: "sqlite-wal-truncate-skipped-writes-contended",
+                sqliteWalCheckpoint: { ...passive, writePressure },
+            },
+            "SQLite WAL TRUNCATE checkpoint skipped because writes are contended; PASSIVE ran",
+        );
         return passive;
     }
     return checkpointSqliteWal(client);
@@ -201,7 +220,8 @@ export function startSqliteWalCheckpointWorker(
     if (options.intervalMs <= 0) {
         return null;
     }
-    const runCheckpoint = options.runCheckpoint ?? maintainSqliteWal;
+    const runCheckpoint = options.runCheckpoint
+        ?? (async (client: PrismaClientType) => await maintainSqliteWal(client, writeConnectionActivity.readPressure()));
 
     let stopped = false;
     let inFlight: Promise<void> | null = null;

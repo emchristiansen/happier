@@ -814,7 +814,8 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
         process.env.HAPPIER_DB_TX_MAX_RETRIES = '0';
         // Values below the transaction owner's 1000ms minimum fall back to 5000ms.
         process.env.HAPPIER_DB_TX_MAX_WAIT_MS = '1000';
-        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '2000';
+        // The holder runs under a 30s timeout; see below for the waiters' settings.
+        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '30000';
 
         const seeded = await seed();
         const handlers = new Map<string, Handler>();
@@ -843,6 +844,10 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             throw holderReleased;
         });
         await holderEntered;
+        // Waiters keep waiting while the connection changes hands, and stop once it has not for
+        // longer than their own hold bound (timeout + maxWait = 2s). The holder keeps it past that,
+        // so the heartbeat sees a stuck writer: acquisition is exhausted.
+        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '1000';
 
         try {
             await alive({
@@ -931,6 +936,9 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             throw holderReleased;
         });
         await holderEntered;
+        // The waiters' hold bound (timeout + maxWait = 2s) is shorter than this holder's hold, so every
+        // heartbeat below sees no progress on the write connection and fails, as before.
+        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '1000';
 
         try {
             // A first failure still retries on the very next heartbeat: a one-off transient error

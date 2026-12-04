@@ -4,6 +4,12 @@ import { db } from "@/storage/db";
 import { getDbProviderFromEnv, isPrismaErrorCode, type TransactionClient } from "@/storage/prisma";
 import { isRetryableSqliteWriteError } from "@/storage/sqliteRetryClassifier";
 import { warn } from "@/utils/logging/log";
+import {
+    WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
+    writeConnectionActivity,
+    type WriteConnectionStall,
+    type WriteConnectionToken,
+} from "@/storage/writeConnectionActivity";
 
 export type Tx = TransactionClient;
 
@@ -11,14 +17,26 @@ export type InTxOptions = Readonly<{
     deadlineAtMs?: number;
 }>;
 
+/**
+ * Why `inTx` stopped waiting for a connection. On SQLite without a caller deadline, a waiter keeps
+ * waiting while the write connection keeps changing hands, and stops only when it has not changed
+ * hands for longer than any `inTx` holder may keep it (`no-progress`, see `writeConnectionActivity`).
+ * Elsewhere the retry count or budget ran out.
+ */
+export type TransactionAcquisitionUnavailableReason =
+    | WriteConnectionStall
+    | Readonly<{ kind: "retries-exhausted" }>;
+
 export class TransactionAcquisitionUnavailableError extends Error {
     readonly code = "P2028";
     readonly cause: unknown;
+    readonly reason: TransactionAcquisitionUnavailableReason;
 
-    constructor(cause: unknown) {
+    constructor(cause: unknown, reason: TransactionAcquisitionUnavailableReason) {
         super("Database transaction acquisition is temporarily unavailable");
         this.name = "TransactionAcquisitionUnavailableError";
         this.cause = cause;
+        this.reason = reason;
     }
 }
 
@@ -251,8 +269,15 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
     const startedAtMs = Date.now();
     let counter = 0;
     let transactionCallbackEntered = false;
+    // The SQLite write connection is one connection: record who waits for it and who holds it, so
+    // that a waiter can tell a slow database (the connection keeps changing hands) from a stuck one,
+    // and so that a long wait names its holder. V8 formats this stack only if it is ever read.
+    const registration = sqliteTransactionConfig ? new Error("inTx call site") : null;
+    if (registration) Error.captureStackTrace(registration, inTx);
+    let writeToken: WriteConnectionToken | null = null;
     let wrapped = async (tx: Tx) => {
         transactionCallbackEntered = true;
+        if (writeToken) writeConnectionActivity.acquired(writeToken);
         (tx as any)[symbol] = [];
         let result = await fn(tx);
         let callbacks = (tx as any)[symbol] as ScheduledAfterTxCallback[];
@@ -260,6 +285,24 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
     }
     while (true) {
         transactionCallbackEntered = false;
+        const attemptToken = registration ? writeConnectionActivity.beginWait(registration) : null;
+        writeToken = attemptToken;
+        const slowWaitLog = attemptToken ? setTimeout(() => {
+            if (!writeConnectionActivity.isWaiting(attemptToken)) return;
+            // Information only: the next stall names the transaction that holds the connection.
+            warn(
+                {
+                    module: "storage",
+                    event: "sqlite-write-connection-slow-wait",
+                    waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
+                    waiterCallSite: writeConnectionActivity.callSiteOf(attemptToken),
+                    holders: writeConnectionActivity.holders(),
+                    quietForMs: writeConnectionActivity.quietForMs(),
+                },
+                "A transaction has waited for the SQLite write connection past the slow-wait threshold",
+            );
+        }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS) : null;
+        slowWaitLog?.unref?.();
         try {
             const bounded = options.deadlineAtMs === undefined
                 ? null
@@ -278,7 +321,13 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                     timeout: bounded?.timeout ?? 10_000,
                     ...(bounded ? { maxWait: bounded.maxWait } : {}),
                 };
-            let result = await db.$transaction(wrapped, txOpts);
+            let result: Awaited<ReturnType<typeof wrapped>>;
+            try {
+                result = await db.$transaction(wrapped, txOpts);
+            } finally {
+                if (slowWaitLog) clearTimeout(slowWaitLog);
+                if (attemptToken) writeConnectionActivity.settled(attemptToken);
+            }
             for (let scheduled of result.callbacks) {
                 try {
                     const returned = scheduled.callback();
@@ -306,6 +355,28 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
             ) {
                 throw new TransactionDeadlineExceededError(e);
             }
+            if (acquisitionTimeout && sqliteTransactionConfig) {
+                writeConnectionActivity.recordAcquisitionTimeout();
+            }
+            if (acquisitionTimeout && sqliteTransactionConfig && options.deadlineAtMs === undefined) {
+                // Waiting for the write connection is a wait, not a failure: while the connection keeps
+                // changing hands the database is slow, not stuck, so ask again without spending a retry.
+                // Stop only when it has not changed hands for longer than any `inTx` holder may keep it.
+                const holdBoundMs = sqliteTransactionConfig.timeoutMs + sqliteTransactionConfig.maxWaitMs;
+                const quietForMs = writeConnectionActivity.quietForMs();
+                if (quietForMs < holdBoundMs) {
+                    // Prisma answers P2028 only after a full `maxWait`; the short pause keeps an engine that
+                    // answered early from turning this into a hot loop.
+                    await delay(sqliteTransactionConfig.retryBaseDelayMs);
+                    continue;
+                }
+                throw new TransactionAcquisitionUnavailableError(e, {
+                    kind: "no-progress",
+                    quietForMs,
+                    holdBoundMs,
+                    holders: writeConnectionActivity.holders(),
+                });
+            }
             if (retryable && counter < maxRetries) {
                 const nextAttempt = counter + 1;
                 const retryDelayMs = sqliteTransactionConfig
@@ -322,7 +393,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                     })
                 ) {
                     if (acquisitionTimeout) {
-                        throw new TransactionAcquisitionUnavailableError(e);
+                        throw new TransactionAcquisitionUnavailableError(e, { kind: "retries-exhausted" });
                     }
                     throw e;
                 }
@@ -340,7 +411,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                 if (options.deadlineAtMs !== undefined) {
                     throw new TransactionDeadlineExceededError(e);
                 }
-                throw new TransactionAcquisitionUnavailableError(e);
+                throw new TransactionAcquisitionUnavailableError(e, { kind: "retries-exhausted" });
             }
             throw e;
         }

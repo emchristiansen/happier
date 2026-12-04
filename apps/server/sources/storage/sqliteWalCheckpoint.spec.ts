@@ -162,7 +162,7 @@ describe("maintainSqliteWal", () => {
         const queryRawUnsafe = vi.fn(async () => [{ busy: 0, log: 12, checkpointed: 12 }]);
         const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
 
-        await expect(maintainSqliteWal(fakeClient)).resolves.toEqual({
+        await expect(maintainSqliteWal(fakeClient, { kind: "calm" })).resolves.toEqual({
             busy: 0,
             logFrames: 12,
             checkpointedFrames: 12,
@@ -177,13 +177,26 @@ describe("maintainSqliteWal", () => {
             .mockResolvedValueOnce([{ busy: 1, log: 12, checkpointed: 9 }]);
         const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
 
-        await expect(maintainSqliteWal(fakeClient)).resolves.toEqual({
+        await expect(maintainSqliteWal(fakeClient, { kind: "calm" })).resolves.toEqual({
             busy: 1,
             logFrames: 12,
             checkpointedFrames: 9,
         });
         expect(queryRawUnsafe).toHaveBeenNthCalledWith(1, "PRAGMA wal_checkpoint(PASSIVE);");
         expect(queryRawUnsafe).toHaveBeenNthCalledWith(2, "PRAGMA wal_checkpoint(TRUNCATE);");
+    });
+
+    it("runs only PASSIVE, never the writer-blocking TRUNCATE, while writes are contended", async () => {
+        const queryRawUnsafe = vi.fn().mockResolvedValueOnce([{ busy: 0, log: 12, checkpointed: 5 }]);
+        const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
+
+        await expect(maintainSqliteWal(fakeClient, {
+            kind: "contended",
+            acquisitionTimeoutsSinceLastReading: 3,
+            longestCurrentWaitMs: 4_000,
+        })).resolves.toEqual({ busy: 0, logFrames: 12, checkpointedFrames: 5 });
+        expect(queryRawUnsafe).toHaveBeenCalledTimes(1);
+        expect(queryRawUnsafe).toHaveBeenCalledWith("PRAGMA wal_checkpoint(PASSIVE);");
     });
 });
 

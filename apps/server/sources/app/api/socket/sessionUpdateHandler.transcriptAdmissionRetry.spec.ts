@@ -50,8 +50,23 @@ describe("transcript transaction admission through the socket ACK", () => {
     }
 
     it("preserves a proven before-callback failure and reconciles the same ID on replay", async () => {
-        transaction.mockRejectedValueOnce(acquisitionError());
-        expect(await send()).toEqual({ ok: false, error: "transaction-unavailable" });
+        // The write connection makes no progress: every acquisition window passes with no hand-over,
+        // until it has been quiet longer than any holder may keep it (timeout + maxWait = 2 s).
+        vi.stubEnv("HAPPIER_DB_TX_MAX_WAIT_MS", "1000");
+        vi.stubEnv("HAPPIER_DB_TX_TIMEOUT_MS", "1000");
+        let clockMs = Date.now();
+        const now = vi.spyOn(Date, "now").mockImplementation(() => clockMs);
+        const healthy = transaction.getMockImplementation();
+        transaction.mockImplementation(async () => {
+            clockMs += 1_000;
+            throw acquisitionError();
+        });
+        try {
+            expect(await send()).toEqual({ ok: false, error: "transaction-unavailable" });
+        } finally {
+            transaction.mockImplementation(healthy ?? (async () => { throw new Error("expected a transaction mock"); }));
+            now.mockRestore();
+        }
         expect(tx.db.session.findUnique).not.toHaveBeenCalled();
 
         expect(await send()).toEqual({
@@ -59,6 +74,21 @@ describe("transcript transaction admission through the socket ACK", () => {
         });
         expect(tx.db.sessionMessage.create).not.toHaveBeenCalled();
         expect(tx.db.sessionMessage.update).not.toHaveBeenCalled();
+    });
+
+    it("waits through a before-callback acquisition timeout while the write connection is moving", async () => {
+        const { writeConnectionActivity } = await import("@/storage/writeConnectionActivity");
+        // Another writer just took and released the connection: the database is slow, not stuck.
+        const other = writeConnectionActivity.beginWait(new Error("another writer"));
+        writeConnectionActivity.acquired(other);
+        writeConnectionActivity.settled(other);
+        transaction.mockRejectedValueOnce(acquisitionError());
+
+        expect(await send()).toEqual({
+            ok: true, id: "already-committed", seq: 7, localId: "original-id", didWrite: false,
+        });
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(tx.db.sessionMessage.create).not.toHaveBeenCalled();
     });
 
     it("does not classify acquisition-shaped P2028 after callback entry as no-effect", async () => {
