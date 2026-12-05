@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCodexAgentRuntimeDescriptorV1 } from '@happier-dev/protocol';
 import * as nativeClient from '../appServer/client/withCodexAppServerClient';
@@ -1213,6 +1213,18 @@ describe('listCodexSessionCandidates', () => {
     const codexHome = join(root, 'codex-home');
     await mkdir(codexHome, { recursive: true });
     const gate = await holdProviderRequest();
+    let cleanupPid: number | undefined;
+    let expireRefresh: (() => void) | undefined;
+    onTestFinished(async () => {
+      try {
+        expireRefresh?.();
+        if (cleanupPid !== undefined) {
+          try { process.kill(cleanupPid, 'SIGTERM'); } catch { /* Already exited. */ }
+        }
+      } finally {
+        await gate.close();
+      }
+    });
     const fakeAppServer = await writeFakeCodexAppServerScript({
       dir: root,
       importLines: ['import { get } from "node:http";'],
@@ -1234,9 +1246,8 @@ describe('listCodexSessionCandidates', () => {
     // Control only the refresh clock boundary; filesystem, protocol and process lifecycle stay real.
     const refreshTimeoutMs = 211;
     const schedule = globalThis.setTimeout;
-    let expireRefresh: (() => void) | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
       const timer = schedule(callback, delay, ...args);
       if (delay === refreshTimeoutMs) {
         clearTimeout(timer);
@@ -1247,42 +1258,41 @@ describe('listCodexSessionCandidates', () => {
     });
     const refreshFinished = createDeferred();
     const clear = globalThis.clearTimeout;
-    const observeClear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
       clear(timer);
       if (refreshTimer !== undefined && timer === refreshTimer) refreshFinished.resolve();
     });
-    let pid = Number.NaN;
-    try {
-      const result = await listCodexSessionCandidates({
-        source: { kind: 'codexHome', home: 'user' },
-        env: createDirectSessionsEnv(codexHome, {
-          HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '100',
-          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_REFRESH_TIMEOUT_MS: String(refreshTimeoutMs),
-        }),
-        activeServerDir: join(root, 'servers', 'cloud'),
-        limit: 10,
-      });
-      expect(result.candidates).toEqual([]);
-      const ready = await gate.firstRequest;
-      pid = Number(ready.searchParams.get('pid'));
-      expect(Number.isSafeInteger(pid)).toBe(true);
-      expect(ready.searchParams.get('method')).toBe(stalledMethod);
-      expect(() => process.kill(pid, 0)).not.toThrow();
-      expect(expireRefresh).toBeTypeOf('function');
-      expireRefresh!();
-      await refreshFinished.promise;
-      expect(() => process.kill(pid, 0)).toThrow();
-    } finally {
-      observeClear.mockRestore();
-      timeout.mockRestore();
-      await gate.close();
-      expireRefresh?.();
-      // A failing lifecycle assertion must still release this fixture's subprocess.
-      if (Number.isSafeInteger(pid)) {
-        try { process.kill(pid, 'SIGTERM'); } catch { /* Already exited. */ }
-      }
+    const requestOrEnd = Promise.race([
+      gate.firstRequest,
+      refreshFinished.promise.then(() => undefined),
+    ]);
+    const result = await listCodexSessionCandidates({
+      source: { kind: 'codexHome', home: 'user' },
+      env: createDirectSessionsEnv(codexHome, {
+        HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
+        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '100',
+        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_REFRESH_TIMEOUT_MS: String(refreshTimeoutMs),
+      }),
+      activeServerDir: join(root, 'servers', 'cloud'),
+      limit: 10,
+    });
+    expect(result.candidates).toEqual([]);
+    const ready = await requestOrEnd;
+    if (!ready) throw new Error(`Refresh finished before the fixture reported ${stalledMethod}`);
+    expect(ready.searchParams.get('method')).toBe(stalledMethod);
+    const rawPid = ready.searchParams.get('pid');
+    const pid = Number(rawPid);
+    if (rawPid === null || !Number.isSafeInteger(pid) || pid <= 0) {
+      throw new Error(`Invalid fixture PID: ${rawPid}`);
     }
+    cleanupPid = pid;
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    expect(expireRefresh).toBeTypeOf('function');
+    expireRefresh!();
+    expireRefresh = undefined;
+    await refreshFinished.promise;
+    expect(() => process.kill(pid, 0)).toThrow();
+    cleanupPid = undefined;
   });
 });
 
