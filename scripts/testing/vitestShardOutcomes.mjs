@@ -1,11 +1,13 @@
-import { resolveSignalExitCode } from './process/managedChildLifecycle.mjs';
-import { recordLandingTestShard } from './landingTestReport.mjs';
+import { existsSync } from 'node:fs';
+import { landingTestWorker } from './landingTestWorker.mjs';
+import { runManagedChildCommand, resolveSignalExitCode } from './process/managedChildLifecycle.mjs';
+import { landingShardReportPath, recordLandingTestShard } from './landingTestReport.mjs';
 
 /**
  * A crashed or non-zero shard is recorded so later shards still run. Only an operator
  * interrupt stops the remaining work, which would otherwise be spawned into the same signal.
  */
-export function classifyVitestShardTermination({ code, signal, timedOut = false }) {
+export function classifyVitestShardTermination({ code, signal, timedOut = false, missingReport = false }) {
   if (timedOut === true) {
     return { outcome: 'failed', exitCode: 124, signal: signal ?? null, timedOut: true };
   }
@@ -17,6 +19,7 @@ export function classifyVitestShardTermination({ code, signal, timedOut = false 
       signal,
     };
   }
+  if (missingReport) return { outcome: 'failed', exitCode: code || 1, signal: null, missingReport: true };
   if (typeof code === 'number' && code !== 0) {
     return { outcome: 'failed', exitCode: code, signal: null };
   }
@@ -53,7 +56,7 @@ export function summarizeVitestShardOutcomes({ shardCount, outcomes, unitLabel =
     lines.push(
       `[vitest]   ${unitLabel} ${entry.shard}/${shardCount} FAILED`
       + (entry.startError !== undefined ? ` (could not run: ${entry.startError instanceof Error ? entry.startError.message : String(entry.startError)})`
-        : entry.timedOut ? ' (timed out)' : entry.signal ? ` (signal ${entry.signal})` : ` (exit ${entry.exitCode})`)
+        : entry.missingReport ? ' (missing Vitest report)' : entry.timedOut ? ' (timed out)' : entry.signal ? ` (signal ${entry.signal})` : ` (exit ${entry.exitCode})`)
       + ` — ${entry.fileCount} file(s)`,
     );
   }
@@ -132,9 +135,20 @@ export function recordVitestShardsWithoutReport({ label, shardCount, outcomes })
   for (const entry of outcomes) {
     if (entry.outcome !== 'failed') continue;
     const ending = entry.startError !== undefined ? 'could not run'
-      : entry.timedOut ? 'timed out'
+      : entry.missingReport ? 'ended without a Vitest report' : entry.timedOut ? 'timed out'
         : entry.signal ? `ended by ${entry.signal}`
           : null;
     if (ending !== null) recordLandingTestShard({ label, shard: entry.shard, shardCount, ending });
   }
+}
+
+export async function runVitestWorker(args, options) {
+  const report = landingShardReportPath(options.spawnOptions.env);
+  const env = report ? { ...options.spawnOptions.env, HAPPIER_LANDING_SHARD_REPORT: report } : options.spawnOptions.env;
+  const result = await runManagedChildCommand({
+    ...options,
+    ...landingTestWorker('vitest', args, env),
+    spawnOptions: { ...options.spawnOptions, env },
+  });
+  return report && result.ok && !existsSync(report) ? { ...result, missingReport: true } : result;
 }

@@ -56,6 +56,9 @@ pin = [
   "nixpkgs#node-gyp",
   "nixpkgs#python3",
   "nixpkgs#gnumake",
+  "nixpkgs#bubblewrap",
+  "nixpkgs#coreutils",
+  "nixpkgs#systemd",
   "nixpkgs#gcc",
   "nixpkgs#pkg-config",
   "nixpkgs#prisma-engines_6",
@@ -81,10 +84,8 @@ run = ["yarn", "workspace", "@happier-dev/cli", "build"]
 name = "typecheck"
 run = ["yarn", "-s", "typecheck"]
 
-# The unit lane (`yarn -s test:unit`), with its verdict written to LANDING_VERDICT. A failure runs once more on the
-# same tree before it is red.
+# The queue starts this command in its own named scope and slice (landing-test-<slot>-<n>), which carries the slot's
+# CPU weighting and is what the queue ends on a cancel; the stage stays inside it.
 [test]
-# The queue gives slot commands the shared store's git; the unit tests' git fixtures must never act on it, so own-git.nu gives
-# them a throwaway git of their own (2026-12-03 20:06 incident, Orchestrator n517).
 run = ["nu", "scripts/landing/own-git.nu", "nu", "scripts/landing/test.nu"]
-retried = true
+retried = false

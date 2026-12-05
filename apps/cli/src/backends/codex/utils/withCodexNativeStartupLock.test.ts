@@ -216,13 +216,14 @@ describe.skipIf(process.platform !== 'linux')('readCodexNativeStartupVersion', (
     const onUncaught = (error: unknown) => { uncaught.push(error); };
     process.on('uncaughtException', onUncaught);
     try {
-      const startedAt = Date.now();
       await expect(readCodexNativeStartupVersion(
         { command: executable, args: ['app-server'] },
         { PATH: process.env.PATH, CODEX_SQLITE_HOME: join(state.homedir, 'sqlite') },
         state.homedir,
       )).resolves.toBe('');
-      expect(Date.now() - startedAt).toBeLessThan(9_000);
+      expect(state.infoFile).toHaveBeenCalledWith(
+        expect.stringContaining('Version discovery timed out'),
+      );
       const probePid = Number.parseInt(await readFile(pidPath, 'utf8'), 10);
       expect(await waitForProcessExit(probePid)).toBe(true);
       expect(state.infoFile).toHaveBeenCalled();

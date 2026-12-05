@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs'
+import { landingVitestConfig } from '../../scripts/testing/landingTestReport.mjs'
 import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 
@@ -106,7 +106,6 @@ export default defineConfig({
         exclude: ['@happier-dev/protocol', '@happier-dev/agents', '@happier-dev/connection-supervisor'],
     },
     test: {
-        ...landingVitestReporterConfig(),
         // Ensure per-file module isolation so test-local `vi.mock(...)` does not leak
         // across unrelated test files (especially important for our React Native stubs).
         isolate: true,
@@ -160,6 +159,8 @@ export default defineConfig({
                 '**/mockData/**',
             ],
         },
+        // Last, so that under the landing test its fields replace the ones above (landingTestReport.mjs).
+        ...landingVitestConfig(),
     },
     resolve: {
         // IMPORTANT: keep `@` after more specific `@/...` aliases (Vite resolves aliases in-order).

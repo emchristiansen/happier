@@ -1027,6 +1027,19 @@ describe('createCodexAppServerClient', () => {
                 onTestFinished(wrapper.killVersionProbe);
                 const spawn = vi.mocked(childProcess.spawn);
                 spawn.mockClear();
+                const originalSpawn = spawn.getMockImplementation();
+                if (!originalSpawn) throw new Error('Expected the OS spawn observer');
+                const ready = createDeferred<void>();
+                spawn.mockImplementation((...args) => {
+                    const child = originalSpawn(...args);
+                    if (Array.isArray(args[1]) && args[1].includes('--version')) {
+                        child.stdout?.once('data', () => ready.resolve());
+                    }
+                    return child;
+                });
+                onTestFinished(() => { spawn.mockImplementation(originalSpawn); vi.useRealTimers(); });
+                // The real descendant announces that it holds the pipe while the expiry clock is stopped.
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
                 const controller = new AbortController();
                 const creating = createCodexAppServerClient({
                     cwd: root,
@@ -1035,15 +1048,16 @@ describe('createCodexAppServerClient', () => {
                 });
                 const outcome = creating.catch((error: unknown) => error);
                 try {
-                    await vi.waitFor(async () => expect(await wrapper.readVersionProbePids()).toHaveLength(2), { timeout: 10_000 });
-                    const abortedAt = Date.now();
+                    await Promise.race([ready.promise, creating.then(() => { throw new Error('Client started before cancellation'); })]);
+                    expect(await wrapper.readVersionProbePids()).toHaveLength(2);
+                    // Leave the fake expiry pending and allow real timers for OS teardown.
+                    vi.useRealTimers();
                     controller.abort();
                     expect(await outcome).toMatchObject({ name: 'AbortError' });
-                    // Well inside the probe's own deadline: cancellation, not expiry, settled it.
-                    expect(Date.now() - abortedAt).toBeLessThan(4_000);
                     expect(spawn.mock.calls.filter(isAppServerLaunch)).toEqual([]);
                     await expectVersionProbeGone(wrapper);
                 } finally {
+                    vi.useRealTimers();
                     controller.abort();
                     await outcome;
                 }

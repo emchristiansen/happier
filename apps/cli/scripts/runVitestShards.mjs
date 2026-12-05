@@ -2,10 +2,10 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
   recordVitestShardsWithoutReport,
   runVitestShardPool,
+  runVitestWorker,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
 import { resolveMaxOldSpaceSizeMb, upsertMaxOldSpaceSize } from './withNodeHeapLimit.mjs';
@@ -131,9 +131,7 @@ export function resolveVitestConfigPath(argv) {
 }
 
 function spawnVitest({ args, nodeOptions }) {
-  return runManagedChildCommand({
-    command: 'vitest',
-    args,
+  return runVitestWorker(args, {
     spawnOptions: {
       env: {
         ...process.env,
@@ -259,3 +257,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // eslint-disable-next-line no-void
   void main(process.argv);
 }
+

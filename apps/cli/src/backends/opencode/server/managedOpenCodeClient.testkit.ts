@@ -5,7 +5,7 @@ import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/proc
 
 import { configuration } from '@/configuration';
 import { prepareIsolatedDaemonTestHome } from '@/daemon/testkit/realIntegration.testkit';
-import { spawnDetachedInlineNodeTestProcess, waitForProcessExit } from '@/testkit/process/spawn';
+import { spawnRunningDetachedInlineNodeTestProcess, waitForProcessExit } from '@/testkit/process/spawn';
 
 import { createOpenCodeServerRuntimeClient } from './client';
 import { resolveOpenCodeManagedServerLaunchFingerprint } from './openCodeManagedServerEnv';
@@ -55,7 +55,8 @@ export async function createManagedOpenCodeClientFixture() {
     // Replacement recovery uses the real launch owner with a fake provider executable.
     await writeFile(providerPath, `#!${process.execPath}\nsetInterval(() => {}, 1 << 30);\n`, { mode: 0o755 });
     process.env.HAPPIER_OPENCODE_PATH = providerPath;
-    providerPid = spawnDetachedInlineNodeTestProcess('setInterval(() => {}, 1 << 30)').pid;
+    // The identity below is read from /proc, so wait until the provider is running, not merely spawned.
+    providerPid = (await spawnRunningDetachedInlineNodeTestProcess('setInterval(() => {}, 1 << 30)')).pid;
     if (!providerPid) throw new Error('OpenCode provider fixture did not start');
     const pid = providerPid;
     const statePath = resolveSharedManagedOpenCodeServerStatePathForEnv(process.env);

@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs';
+import { landingVitestConfig } from '../../scripts/testing/landingTestReport.mjs';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -10,7 +10,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   test: {
-    ...landingVitestReporterConfig(),
     globals: true,
     environment: 'node',
     testTimeout: 20_000,
@@ -35,7 +34,9 @@ export default defineConfig({
       S3_ACCESS_KEY: 'test',
       S3_SECRET_KEY: 'test',
       S3_BUCKET: 'test'
-    }
+    },
+    // Last, so that under the landing test its fields replace the ones above (landingTestReport.mjs).
+    ...landingVitestConfig(),
   },
   // Restrict tsconfig resolution to server only.
   // Otherwise vite-tsconfig-paths may scan the repo and attempt to parse Expo tsconfigs.

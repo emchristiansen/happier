@@ -1,9 +1,10 @@
 import { defineConfig } from 'vitest/config';
-import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs';
+import { landingVitestConfig } from '../../scripts/testing/landingTestReport.mjs';
 
 export default defineConfig({
   test: {
-    ...landingVitestReporterConfig(),
     include: ['src/**/*.test.ts'],
+    // Last, so that under the landing test its fields replace the ones above (landingTestReport.mjs).
+    ...landingVitestConfig(),
   },
 });
