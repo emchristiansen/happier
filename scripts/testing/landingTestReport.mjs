@@ -3,7 +3,7 @@
 // scripts/landing/test.nu does; anywhere else the lane runs exactly as before.
 //
 // Three writers put files in that directory, each one file per process, so that no two writers share a file:
-//   vitest   every vitest run's json reporter (landingVitestReporterConfig, spread into each vitest config's `test`);
+//   vitest   every vitest run's json reporter (landingVitestConfig, spread last into each vitest config's `test`);
 //   command  every command a test suite runs, and whether it passed (recordLandingTestCommand, from runYarnCommand);
 //   shard    every vitest shard that ended without a report: timed out, killed or never started (recordLandingTestShard).
 // Every file name carries the command path it ran under (HAPPIER_LANDING_TEST_COMMAND, "ui", "shared-packages/agents"),
@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LANDING_TEST_TIMEOUT_MS } from './landingConstants.mjs';
 
 export const LANDING_TEST_REPORT_DIR_ENV = 'HAPPIER_LANDING_TEST_REPORT_DIR';
 export const LANDING_TEST_COMMAND_ENV = 'HAPPIER_LANDING_TEST_COMMAND';
@@ -30,11 +31,19 @@ export function landingShardReportPath(env) {
   return dir === null ? null : reportFile(dir, 'vitest', env);
 }
 
-/** The `test` fields that add the json reporter under the landing test; none anywhere else. */
-export function landingVitestReporterConfig(env = process.env) {
+/**
+ * The `test` fields of the landing test, none anywhere else: the json reporter, and the lane's per-test bound
+ * (LANDING_TEST_TIMEOUT_MS) in place of the config's own test and hook timeouts. Each config spreads it last in its
+ * `test`, so the bound replaces the config's values only under the landing test.
+ */
+export function landingVitestConfig(env = process.env) {
   const dir = reportDir(env);
   if (dir === null) return {};
-  return { reporters: ['default', ['json', { outputFile: env.HAPPIER_LANDING_SHARD_REPORT || reportFile(dir, 'vitest', env) }]] };
+  return {
+    reporters: ['default', ['json', { outputFile: env.HAPPIER_LANDING_SHARD_REPORT || reportFile(dir, 'vitest', env) }]],
+    testTimeout: LANDING_TEST_TIMEOUT_MS,
+    hookTimeout: LANDING_TEST_TIMEOUT_MS,
+  };
 }
 
 /** The command path a child command runs under: its parent's path, then its own id. */

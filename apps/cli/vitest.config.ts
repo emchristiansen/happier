@@ -1,5 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config'
-import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs'
+import { landingVitestConfig } from '../../scripts/testing/landingTestReport.mjs'
 import { resolve } from 'node:path'
 
 import dotenv from 'dotenv'
@@ -32,7 +32,6 @@ export default defineConfig({
         exclude: workspacePackageOptimizationExcludes,
     },
     test: {
-        ...landingVitestReporterConfig(),
         // Keep per-file module isolation so cross-file mocks/env mutations cannot leak.
         // This matches our integration suite configuration and prevents order-dependent failures.
         isolate: true,
@@ -70,7 +69,9 @@ export default defineConfig({
         },
         env: {
             ...mergedTestEnv,
-        }
+        },
+        // Last, so that under the landing test its fields replace the ones above (landingTestReport.mjs).
+        ...landingVitestConfig(),
     },
     resolve: {
         alias: [...workspacePackageAliases, { find: '@', replacement: resolve('./src') }],

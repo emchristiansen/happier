@@ -14,3 +14,12 @@ if (process.env.HAPPIER_LANDING_WORKER_ROOT && process.env.NODE_TEST_CONTEXT && 
     process.env[key] = dir;
   }
 }
+
+// node:test has no per-test timeout by default, and --test-timeout is refused in NODE_OPTIONS. A `node --test` runner
+// passes its own execArgv to the file workers it starts, so the runner gets the lane's per-test bound here; each file
+// worker then applies it to every test. A runner given its own --test-timeout keeps it.
+if (!process.env.NODE_TEST_CONTEXT && process.execArgv.includes('--test')
+  && !process.execArgv.some(argument => argument.startsWith('--test-timeout'))) {
+  const { LANDING_TEST_TIMEOUT_MS } = require('./landingConstants.mjs');
+  process.execArgv.push(`--test-timeout=${LANDING_TEST_TIMEOUT_MS}`);
+}

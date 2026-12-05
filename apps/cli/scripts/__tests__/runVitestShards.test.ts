@@ -21,9 +21,10 @@ import {
 } from '../../../../scripts/testing/vitestShardOutcomes.mjs';
 import {
   landingTestChildCommand,
-  landingVitestReporterConfig,
+  landingVitestConfig,
   recordLandingTestCommand,
 } from '../../../../scripts/testing/landingTestReport.mjs';
+import { LANDING_TEST_TIMEOUT_MS } from '../../../../scripts/testing/landingConstants.mjs';
 
 describe('runVitestShards', () => {
   it('bounds inner Vitest concurrency for the process-heavy CLI unit lane', () => {
@@ -261,14 +262,17 @@ describe('runVitestShards', () => {
     }
   });
 
-  it('adds the json reporter and records commands only under the landing test', async () => {
-    expect(landingVitestReporterConfig({})).toEqual({});
+  it('adds the json reporter and the per-test bound, and records commands, only under the landing test', async () => {
+    expect(landingVitestConfig({})).toEqual({});
     expect(landingTestChildCommand('agents', {})).toBe('agents');
     expect(landingTestChildCommand('agents', { HAPPIER_LANDING_TEST_COMMAND: 'shared-packages' })).toBe('shared-packages/agents');
     const dir = await mkdtemp(join(tmpdir(), 'happier-landing-report-'));
     try {
       const env = { HAPPIER_LANDING_TEST_REPORT_DIR: dir, HAPPIER_LANDING_TEST_COMMAND: 'shared-packages/agents' };
-      const reporters = landingVitestReporterConfig(env).reporters;
+      const config = landingVitestConfig(env);
+      expect(config.testTimeout).toBe(LANDING_TEST_TIMEOUT_MS);
+      expect(config.hookTimeout).toBe(LANDING_TEST_TIMEOUT_MS);
+      const reporters = config.reporters;
       expect(reporters?.[0]).toBe('default');
       expect(reporters?.[1]?.[1].outputFile.startsWith(join(dir, 'vitest--shared-packages%2Fagents--'))).toBe(true);
       recordLandingTestCommand({ command: 'shared-packages/agents', passed: false }, env);
