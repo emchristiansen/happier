@@ -2,8 +2,16 @@
 # `yarn -s test:unit` (scripts/testing/runRootTests.ts: shared packages, ui, cli, server, stack), and judges it against
 # its base (Orchestrator ruling n652, 2026-12-04): a change must not make the lane worse.
 #
-# Judge the first outcome of each recorded identity against the base ledger.
-# Exit 75 preserves the queue's existing interruption contract.
+# A failure is one row {suite, id}: a vitest test case, a vitest file that failed to run, a shard that ended without a
+# report, or a command that failed with no failing test of its own (scripts/testing/landingTestReport.mjs writes what
+# each one records). KNOWN_BASE_FAILURES lists the rows that fail on the base head in this same lane. Each row is judged
+# on its first outcome; nothing is rerun. The verdict:
+#   0   every failing row is listed (a listed row that now passes is printed, so its row can be deleted);
+#   1   some failing row is not listed; the file LANDING_VERDICT names says `failed = ["test:unit"]`;
+#   75  the lane was ended from outside (a signal), so there is no verdict and the queue runs it again
+#       (Muninn landing/pipeline/README.md, "The exit contract").
+# `nu scripts/landing/test.nu record-base-failures`, run on the base head in the queue's environment, writes
+# KNOWN_BASE_FAILURES from that run instead of judging it. No test is left out of the run because it is listed.
 
 const INTERRUPTED = 75
 const LANE = "test:unit"
@@ -26,24 +34,36 @@ const LEFT_OUT_TESTS = [
 # small enough that a real hang still ends the run. Reconsider if the load or the test changes.
 const LOADED_TEST_TIMEOUT_MS = 60000
 
+# How many of the ui package's vitest shards run at once (apps/ui/scripts/runVitestShards.mjs reads it from
+# HAPPIER_UI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The ui lane is 32 shards, each 5 to 9
+# minutes under the load of 2026-12-03, so one at a time held a slot for over three hours (queue owner, 2026-12-04).
+# 8: each shard is one vitest process with one fork (vitest.config.ts maxForks) and a heap of at most a third of
+# memory; the workstation has 256 cores and 754 GiB with about 120 GiB free tonight, so eight such processes fit
+# beside the other slots, and 32 shards finish in four waves. Every shard's verdict still counts. Reconsider if the
+# shard count, the per-shard heap or the workstation's free memory changes.
+const UI_VITEST_SHARD_CONCURRENCY = 8
+
+# How many of the cli package's unit shards run at once (apps/cli/scripts/runVitestShards.mjs reads it from
+# HAPPIER_CLI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The cli lane is 64 shards, about 110 s each
+# under the load of 2026-12-04, so one at a time would hold a slot for about two hours (lane run of 2026-12-04, candidate
+# 4e1f3563: 27 shards in 51 minutes). 8: each shard is one vitest process with at most two forks (runVitestShards.mjs,
+# maxWorkers 2, its default, which the lane keeps), so eight shards are sixteen forks, fewer than the ui stage's eight
+# full-heap processes that ran beside the other slots tonight; 64 shards finish in eight waves. The isolated runs after
+# the shards stay one at a time (they spawn and kill process trees). Every shard's verdict still counts. Reconsider if
+# the shard count, the per-shard worker bound or the workstation's free memory changes.
+const CLI_VITEST_SHARD_CONCURRENCY = 8
+
 # The rows that fail on the base head in this lane, written only by `record-base-failures` (its header says how).
 const KNOWN_BASE_FAILURES = "scripts/landing/known-base-failures.toml"
 
 
-# Coreutils nproc observes affinity and the cgroup v2 CPU quota inside the stage scope.
+# The environment of the lane; `reports` is where landingTestReport.mjs writes, `workers` holds the worker roots.
 def lane-env [reports: string, workers: string] {
-  # Keep the established eight-shard ceiling when the inherited allocation is larger.
-  let width = ([8 (^nproc | str trim | into int)] | math min | into string)
   {
     HAPPIER_LANDING_TEST_EXCLUDE: ($LEFT_OUT_TESTS | str join "\n")
     HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS: ($LOADED_TEST_TIMEOUT_MS | into string)
-    HAPPIER_UI_VITEST_SHARD_CONCURRENCY: $width
-    HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: $width
-    HAPPIER_CLI_VITEST_MAX_WORKERS: "1"
-    VITEST_MAX_FORKS: "1"
-    VITEST_MIN_FORKS: "1"
-    VITEST_MAX_THREADS: "1"
-    VITEST_MIN_THREADS: "1"
+    HAPPIER_UI_VITEST_SHARD_CONCURRENCY: ($UI_VITEST_SHARD_CONCURRENCY | into string)
+    HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: ($CLI_VITEST_SHARD_CONCURRENCY | into string)
     HAPPIER_LANDING_WORKERS: $workers
     HAPPIER_LANDING_TEST_REPORT_DIR: $reports
   }

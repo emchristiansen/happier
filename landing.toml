@@ -84,7 +84,8 @@ run = ["yarn", "workspace", "@happier-dev/cli", "build"]
 name = "typecheck"
 run = ["yarn", "-s", "typecheck"]
 
-# Run the first-pass judge in its own CPU accounting scope.
+# The queue starts this command in its own named scope and slice (landing-test-<slot>-<n>), which carries the slot's
+# CPU weighting and is what the queue ends on a cancel; the stage stays inside it.
 [test]
-run = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "nu", "scripts/landing/own-git.nu", "nu", "scripts/landing/test.nu"]
+run = ["nu", "scripts/landing/own-git.nu", "nu", "scripts/landing/test.nu"]
 retried = false
