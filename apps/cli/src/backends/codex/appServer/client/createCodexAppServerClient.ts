@@ -15,7 +15,7 @@ import { appendCodexCliConfigOverridesArgs } from '../../utils/appendCodexCliCon
 import { resolveConfiguredCodexConfigTomlPath } from '../../utils/resolveConfiguredCodexHome';
 import { createCodexAppServerJsonLineReader } from './codexAppServerJsonLineReader';
 import { createCodexWebSocket, type CodexWebSocket } from './createCodexWebSocket';
-import { readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
+import { codexAppServerRpcClock, readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
 import {
     sanitizeCodexAppServerRpcDiagnosticString,
     sanitizeCodexAppServerRpcLogValue,
@@ -1116,9 +1116,9 @@ async function createOwnedCodexAppServerClient(
             const cleanup = () => {
                 if (onAbort) signal?.removeEventListener('abort', onAbort);
             };
-            const timer = timeoutMs === null
-                ? null
-                : setTimeout(() => {
+            const cancelDeadline = timeoutMs === null
+                ? undefined
+                : codexAppServerRpcClock.schedule(() => {
                     pendingRequests.delete(requestKey);
                     cleanup();
                     reject(new Error(`Codex app-server request ${method} timed out after ${timeoutMs}ms`));
@@ -1126,12 +1126,12 @@ async function createOwnedCodexAppServerClient(
             pendingRequests.set(requestKey, {
                 method,
                 resolve: (value) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     resolve(value);
                 },
                 reject: (error) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     reject(error);
                 },

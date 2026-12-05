@@ -11,8 +11,11 @@ if (process.argv.includes('--version')) {
 
 if (process.env.HAPPIER_TEST_CATALOG_START_FILE) appendFileSync(process.env.HAPPIER_TEST_CATALOG_START_FILE, `${process.pid}\n`);
 if (process.env.HAPPIER_TEST_CATALOG_ENV_FILE) writeFileSync(process.env.HAPPIER_TEST_CATALOG_ENV_FILE, JSON.stringify({ HAPPIER_HOME_DIR: process.env.HAPPIER_HOME_DIR }));
-if (process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS) {
-  process.on('SIGTERM', () => setTimeout(() => process.exit(0), Number(process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS)));
+if (process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_GATE) {
+  process.once('SIGTERM', () => get(process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_GATE, res => {
+    res.resume();
+    res.on('end', () => process.exit(0));
+  }));
 }
 
 const delayMs = Number.parseInt(process.env.HAPPIER_FAKE_CODEX_APP_SERVER_DELAY_MS ?? '', 10) || 600;
@@ -112,9 +115,7 @@ rl.on('line', (line) => {
       });
       return;
     }
-    const catalogDelayMs = Number(process.env.HAPPIER_TEST_CATALOG_DELAY_MS ?? 0);
-    if (catalogDelayMs > 0) setTimeout(respond, catalogDelayMs);
-    else respond();
+    respond();
     return;
   }
 

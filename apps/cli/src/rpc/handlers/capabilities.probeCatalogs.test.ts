@@ -1,8 +1,10 @@
+import { controlCodexRpcClock } from '@/backends/codex/appServer/testkit/controlCodexRpcClock';
 import { catalogRequestClock, withCatalogProbeLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
 import * as catalogSharing from '@/capabilities/probes/shareCatalogProbe';
 import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
-import { onTestFinished, afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { onTestFinished, afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { type AxiosAdapter } from 'axios';
+import childProcess, { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +37,7 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
+beforeEach(() => { controlCodexRpcClock(); });
 beforeAll(async () => { startupHome.path = await fsPromises.mkdtemp(join(tmpdir(), 'catalog-startup-')); });
 afterAll(async () => { await fsPromises.rm(startupHome.path, { recursive: true, force: true }); });
 
@@ -110,6 +113,48 @@ describe('capabilities.invoke pre-session catalogs', () => {
       reply.resolve();
       first.abort();
       second.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([120_000, 130_000])('keeps managed startup alive for a later waiter (first budget %i)', async (firstBudget) => {
+    vi.useFakeTimers();
+    const spawn = vi.spyOn(childProcess, 'spawn').mockImplementation(() => new ChildProcess());
+    syncBuiltinESMExports();
+    const polling = createDeferred<void>();
+    const readyAt = Date.now() + 125_000;
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/global/health') {
+        polling.resolve();
+        return Response.json({ healthy: Date.now() >= readyAt, version: '1.18.33' });
+      }
+      if (path === '/command') return Response.json([{ name: 'review' }]);
+      if (path === '/skill') return Response.json([]);
+      return new Response(null, { status: 404 });
+    });
+    const request = (timeoutMs: number) => withCatalogProbeLifecycle({ timeoutMs }, waiter =>
+      catalogSharing.shareCatalogProbe('opencode-staggered-start', waiter, async lifecycle => ({
+        ok: true, result: await openCodePreflightSessionControlsProbeAdapter.probeCatalogsRaw!({
+          ...lifecycle, cwd: startupHome.path, processEnv: { ...process.env, HAPPIER_OPENCODE_PATH: process.execPath },
+          accountSettings: { opencodeBackendMode: 'server' },
+        }),
+      }))).catch((error: unknown) => error);
+    try {
+      const first = request(firstBudget);
+      await Promise.race([polling.promise, first.then(result => { throw new Error(String(result)); })]);
+      await vi.advanceTimersByTimeAsync(90_000);
+      const second = request(120_000);
+      await vi.advanceTimersByTimeAsync(35_000);
+      const expected = { ok: true, result: { commands: [{ name: 'review' }] } };
+      expect(await second).toMatchObject(expected);
+      if (firstBudget === 120_000) expect(await first).toMatchObject({ message: 'Native catalog probe timed out' });
+      else expect(await first).toMatchObject(expected);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockRestore();
+      spawn.mockRestore();
+      syncBuiltinESMExports();
       vi.useRealTimers();
     }
   });
@@ -388,8 +433,9 @@ describe('capabilities.invoke pre-session catalogs', () => {
 
   it.each([false, true])('cancels a native catalog waiter and preserves a shared healthy waiter: %s', async (shared) => {
     controlRequestClock();
-    const joined = observeWaiters(shared ? 2 : 1);
+    const bothJoined = observeWaiters(2);
     await withTempDir('catalog-cancellation-', async (cwd) => {
+      const shutdown = await holdProviderRequest();
       const credentialKeys = ['privateKeyFile', 'legacyPrivateKeyFile'] as const;
       const credentialDescriptors = credentialKeys.map((key) => Object.getOwnPropertyDescriptor(configuration, key)!);
       credentialKeys.forEach((key) => Object.defineProperty(configuration, key, { value: join(cwd, key), configurable: true }));
@@ -404,7 +450,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
             HAPPIER_CODEX_APP_SERVER_BIN: fileURLToPath(new URL('../../backends/codex/preflight/__fixtures__/fakeCodexAppServer.mjs', import.meta.url)),
             HAPPIER_TEST_CATALOG_START_FILE: startupPath,
             HAPPIER_TEST_CATALOG_GATE: gate.url,
-            HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS: '250',
+            HAPPIER_TEST_CATALOG_SHUTDOWN_GATE: shutdown.url,
           },
         },
       };
@@ -413,7 +459,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
       try {
         pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request, { signal: controller.signal });
         if (shared) other = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request);
-        await Promise.race([Promise.all([gate.firstRequest, joined]), pending.then(result => {
+        await Promise.race([Promise.all([gate.firstRequest, ...(shared ? [bothJoined] : [])]), pending.then(result => {
           throw new Error(`Catalog settled before the provider received skills/list: ${JSON.stringify(result)}`);
         })]);
         expect(existsSync(startupPath)).toBe(true);
@@ -421,6 +467,8 @@ describe('capabilities.invoke pre-session catalogs', () => {
         controller.abort();
         // A new request arriving during the old launch's shutdown needs a fresh launch.
         if (!shared) other = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request);
+        await bothJoined;
+        shutdown.release();
         await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
         if (shared) expect(() => process.kill(startedPids[0], 0)).not.toThrow();
         else expect(() => process.kill(startedPids[0], 0)).toThrow();
@@ -432,7 +480,9 @@ describe('capabilities.invoke pre-session catalogs', () => {
       } finally {
         controller.abort();
         gate.release();
+        shutdown.release();
         await Promise.allSettled([pending, other]);
+        await shutdown.close();
         await gate.close();
         credentialKeys.forEach((key, index) => Object.defineProperty(configuration, key, credentialDescriptors[index]));
       }
@@ -525,6 +575,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
   }, 30_000);
 
   it('rejects a malformed selected-account scope before launching with ambient authentication', async () => {
+    controlRequestClock();
     await withTempDir('catalog-invalid-account-', async (cwd) => {
       const credentialKeys = ['privateKeyFile', 'legacyPrivateKeyFile'] as const;
       const credentialDescriptors = credentialKeys.map((key) => Object.getOwnPropertyDescriptor(configuration, key)!);

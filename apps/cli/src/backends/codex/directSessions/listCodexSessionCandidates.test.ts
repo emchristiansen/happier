@@ -1,3 +1,4 @@
+import { controlCodexRpcClock } from '@/backends/codex/appServer/testkit/controlCodexRpcClock';
 import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
@@ -7,7 +8,7 @@ import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { beforeAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeAll, beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCodexAgentRuntimeDescriptorV1 } from '@happier-dev/protocol';
 import * as nativeClient from '../appServer/client/withCodexAppServerClient';
@@ -29,6 +30,8 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
+let advanceRpcClock: ReturnType<typeof controlCodexRpcClock>;
+beforeEach(() => { advanceRpcClock = controlCodexRpcClock(); });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-list-startup-test-')); });
 
 function sessionMetaLine(payload: Record<string, unknown>): string {
@@ -50,11 +53,14 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
   );
 }
 
-function pauseForegroundBudget(listBudgetMs: number) {
+function controlForegroundBudget(listBudgetMs: number, expire = false) {
   const schedule = globalThis.setTimeout;
   vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
     const timer = schedule(callback, delay, ...args);
-    if (delay === listBudgetMs) clearTimeout(timer);
+    if (delay === listBudgetMs) {
+      clearTimeout(timer);
+      if (expire) queueMicrotask(() => callback(...args));
+    }
     return timer;
   });
 }
@@ -62,7 +68,7 @@ function pauseForegroundBudget(listBudgetMs: number) {
 function nativeMetadataEnv(codexHome: string, binary: string) {
   // Hold only the listing's foreground timer while the native fixture answers.
   const budgetMs = 509;
-  pauseForegroundBudget(budgetMs);
+  controlForegroundBudget(budgetMs);
   return createDirectSessionsEnv(codexHome, {
     HAPPIER_CODEX_APP_SERVER_BIN: binary,
     HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(budgetMs),
@@ -610,6 +616,7 @@ describe('listCodexSessionCandidates', () => {
     );
     const requestsPath = join(root, 'requests.jsonl');
     const gate = await holdProviderRequest();
+    controlForegroundBudget(1, true);
     const launch = vi.spyOn(nativeClient, 'withCodexAppServerClient');
     try {
       const fakeAppServer = await writeFakeCodexAppServerThreadListScript({
@@ -661,6 +668,7 @@ describe('listCodexSessionCandidates', () => {
       };
       await gate.firstRequest;
       expect(await countRequests('thread/list')).toBeGreaterThan(0);
+      advanceRpcClock(1_999);
       vi.spyOn(Date, 'now').mockReturnValue(Date.now());
       gate.release();
       await launch.mock.results[0].value;
@@ -677,7 +685,7 @@ describe('listCodexSessionCandidates', () => {
 
   it('ages native-only snapshot activity using the canonical recent-activity window', async () => {
     const listBudgetMs = 509;
-    pauseForegroundBudget(listBudgetMs);
+    controlForegroundBudget(listBudgetMs);
     const recordedAt = Math.floor(Date.now() / 1000);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(recordedAt * 1000);
     const fixture = await createMutableAppServerListing(listBudgetMs, recordedAt);
@@ -694,7 +702,7 @@ describe('listCodexSessionCandidates', () => {
     // Keep only this fixture's foreground clock stopped so the fallback awaits the failed refresh,
     // including disposal and removal from the in-flight map, before the fixture switches to success.
     const listBudgetMs = 509;
-    pauseForegroundBudget(listBudgetMs);
+    controlForegroundBudget(listBudgetMs);
     const invalidated = createDeferred<void>();
     const warn = logger.warnFile.bind(logger);
     vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
@@ -704,8 +712,7 @@ describe('listCodexSessionCandidates', () => {
     const fixture = await createMutableAppServerListing(listBudgetMs);
     expect((await fixture.list()).candidates[0]?.title).toBe('Native title');
     await writeFile(fixture.statePath, JSON.stringify({ fail: true }));
-    const now = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => now() + 6000);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
 
     // This call starts the refresh while returning the previous successful snapshot.
     await fixture.list();
@@ -1251,6 +1258,7 @@ describe('listCodexSessionCandidates', () => {
     });
 
     // Control only the refresh clock boundary; filesystem, protocol and process lifecycle stay real.
+    controlForegroundBudget(100, true);
     const refreshTimeoutMs = 211;
     const schedule = globalThis.setTimeout;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;

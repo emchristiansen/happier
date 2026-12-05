@@ -29,7 +29,8 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
     return await withDiscoveryLifecycle(params, async (lifecycle) => {
         // This short-lived native server uses the existing process owner and creates no Happier session.
         server = await startManagedOpenCodeServer({ env: processEnv, cwd: params.cwd,
-          timeoutMs: discoveryBudgetMs(lifecycle), signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
+          // Shared startup follows the live waiters through their aggregate abort signal.
+          timeoutMs: discoveryBudgetMs(lifecycle) ?? null, signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
         if (lifecycle.signal.aborted) {
           await server.close();
           lifecycle.signal.throwIfAborted();
