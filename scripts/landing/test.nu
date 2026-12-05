@@ -49,17 +49,50 @@ def lane-env [reports: string, workers: string] {
   }
 }
 
-# Runs the lane with every failure recorded under a fresh report directory; returns its exit and its failing rows.
+# Everything the lane writes outside the work tree goes under one run directory: its TMPDIR, the worker roots and the
+# report files. Without it the lane's own processes, which run outside the worker sandbox, left their happier-*
+# directories in /tmp: about 108,000 of them and 35 GiB in a day (n934, 2026-12-05). The directory is named after the
+# work tree, where one stage runs at a time, and its name stays short because tests put Unix sockets under TMPDIR.
+const RUN_DIR_PREFIX = "hl."
+
+# The run directory of this work tree, under the TMPDIR the stage was given.
+def run-dir [] {
+  let base = ($env.TMPDIR? | default "/tmp")
+  $base | path join $"($RUN_DIR_PREFIX)($env.PWD | hash sha256 | str substring 0..11)"
+}
+
+# Removes the run directory, including directories a test left without write permission. A failure is reported, never
+# raised: it cannot change the verdict, and the next run in this work tree removes the leftover first.
+def remove-run-dir [run: string] {
+  if not ($run | path exists) { return }
+  let opened = (^chmod -R u+rwX $run | complete)
+  let removed = (^rm -rf $run | complete)
+  if $removed.exit_code != 0 {
+    print --stderr $"[landing] could not remove ($run): ($opened.stderr)($removed.stderr)"
+  }
+}
+
+# Runs the lane with every failure recorded in the run directory; returns its exit and its failing rows. The run
+# directory is removed when the lane ends, pass or fail. Nushell cannot trap a signal, so a stage that is killed
+# cannot remove it; the next run in the same work tree removes that leftover before it starts.
 def run-lane [] {
-  let reports = (^mktemp -d -t "happier-landing-test-report.XXXXXXXX" | str trim)
-  let workers = (^mktemp -d -t "hw.XXXXXXXX" | str trim)
-  let exit = (with-env (lane-env $reports $workers) {
-    try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
-  })
-  ^rm -rf $workers
-  let rows = (failing-rows $reports $exit)
-  ^rm -rf $reports
-  {exit: $exit, rows: $rows}
+  let run = (run-dir)
+  remove-run-dir $run
+  let tmp = ($run | path join "t")
+  let reports = ($run | path join "r")
+  let workers = ($run | path join "w")
+  ^mkdir -m 700 $run $tmp $reports $workers
+  let lane = try {
+    let exit = (with-env ((lane-env $reports $workers) | insert TMPDIR $tmp) {
+      try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
+    })
+    {exit: $exit, rows: (failing-rows $reports $exit)}
+  } catch {|error|
+    remove-run-dir $run
+    error make {msg: $"[landing] the lane could not be judged: ($error.msg)"}
+  }
+  remove-run-dir $run
+  $lane
 }
 
 # A report file's kind and command path, from its name: <kind>--<url-encoded command path>--<uuid>.json.
