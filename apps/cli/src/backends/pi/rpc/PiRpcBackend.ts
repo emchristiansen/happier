@@ -20,6 +20,7 @@ import {
 } from '@/agent/acp/AcpBackend';
 import { abortPendingAcpPermissionRequests } from '@/agent/acp/backend/permissions/acpPermissionFinalization';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
+import { discoveryLifetimeEnded, withDiscoveryLifecycle, type CatalogDiscoveryLifecycle, type DiscoveryLifetime } from '@/capabilities/probes/catalogProbeLifecycle';
 import { materializeProtectedTempTextArtifact, type ProtectedTempTextArtifact } from '@/utils/fs/protectedTempTextArtifact';
 import { PI_BRIDGE_CONFIG_PATH_FLAG } from '@/backends/pi/bridgeExtension/piBridgeExtensionEnv';
 import { logger } from '@/ui/logger';
@@ -91,7 +92,8 @@ import {
 type PendingRpcRequest = {
   resolve: (response: PiRpcResponse) => void;
   reject: (error: Error) => void;
-  timeout: NodeJS.Timeout;
+  /** Absent while a discovery lifetime, not a timer of the command's own, bounds the reply. */
+  timeout: NodeJS.Timeout | undefined;
   commandType: PiRpcCommandWithoutId['type'];
   removeAbortListener: () => void;
 };
@@ -763,16 +765,14 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   /** Read Pi's native command catalog without opening a persisted session or sending a turn. */
-  async discoverCommands(params: Readonly<{ timeoutMs?: number; deadlineAt?: number; signal?: AbortSignal }>): Promise<unknown[] | null> {
-    const lifecycle: PiRpcSessionOpenLifecycle = params.timeoutMs === undefined
-      ? this.createSessionOpenLifecycle(params.signal)
-      : { deadlineMs: params.deadlineAt ?? Date.now() + params.timeoutMs, signal: params.signal };
-    await this.ensureProcess(lifecycle);
-    const catalog = await this.getCommands(
-      this.createSessionOpenCommandOptions(lifecycle),
-      this.resolveSessionOpenRemainingMs(lifecycle, 'command discovery'),
-    );
-    return Array.isArray(catalog.commands) ? [...catalog.commands] : null;
+  async discoverCommands(params: CatalogDiscoveryLifecycle): Promise<unknown[] | null> {
+    // Discovery has no session-open budget and no command timer: its lifetime is the only deadline.
+    return await withDiscoveryLifecycle(params, async (lifetime) => {
+      await this.ensureProcess();
+      lifetime.signal.throwIfAborted();
+      const catalog = await this.getCommands({ processAlreadyEnsured: true }, lifetime);
+      return Array.isArray(catalog.commands) ? [...catalog.commands] : null;
+    });
   }
 
   async startSession(
@@ -2473,11 +2473,17 @@ export class PiRpcBackend implements AgentBackend {
     }
   }
 
+  /** `deadline` is the reply's own timer in milliseconds, or a discovery lifetime that alone bounds the reply. */
   private async sendCommand(
     command: PiRpcCommandWithoutId,
-    timeoutMs = 30_000,
+    deadline: number | DiscoveryLifetime = 30_000,
     options: PiRpcCommandOptions = {},
   ): Promise<PiRpcResponse> {
+    const lifetime = typeof deadline === 'number' ? null : deadline;
+    const signal = lifetime?.signal ?? options.signal;
+    const createCancellationError = lifetime
+      ? () => discoveryLifetimeEnded(lifetime)
+      : options.createCancellationError;
     if (options.processAlreadyEnsured !== true) {
       await this.ensureProcess();
     }
@@ -2491,7 +2497,7 @@ export class PiRpcBackend implements AgentBackend {
     const encoded = JSON.stringify(payload);
 
     const response = await new Promise<PiRpcResponse>((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      const timeout = typeof deadline !== 'number' ? undefined : setTimeout(() => {
         const pending = this.pendingRequests.get(id);
         if (!pending || !this.clearPendingRpcRequest(id, pending)) return;
         if (command.type === 'prompt') {
@@ -2500,8 +2506,8 @@ export class PiRpcBackend implements AgentBackend {
           this.openPromptRequestIds.delete(id);
         }
         pending.reject(new PiRpcCommandResponseTimeoutError(command.type));
-      }, timeoutMs);
-      timeout.unref?.();
+      }, deadline);
+      timeout?.unref?.();
 
       const pending: PendingRpcRequest = {
         resolve,
@@ -2512,15 +2518,15 @@ export class PiRpcBackend implements AgentBackend {
       };
       this.pendingRequests.set(id, pending);
 
-      if (options.signal) {
+      if (signal) {
         const onAbort = () => {
           if (!this.clearPendingRpcRequest(id, pending)) return;
           this.openPromptRequestIds.delete(id);
-          pending.reject(options.createCancellationError?.() ?? new Error(`Pi RPC command cancelled (${command.type})`));
+          pending.reject(createCancellationError?.() ?? new Error(`Pi RPC command cancelled (${command.type})`));
         };
-        options.signal.addEventListener('abort', onAbort, { once: true });
-        pending.removeAbortListener = () => options.signal?.removeEventListener('abort', onAbort);
-        if (options.signal.aborted) onAbort();
+        signal.addEventListener('abort', onAbort, { once: true });
+        pending.removeAbortListener = () => signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) onAbort();
       }
 
       if (!this.pendingRequests.has(id)) return;
@@ -3278,8 +3284,8 @@ export class PiRpcBackend implements AgentBackend {
     return (asRecord(response.data) ?? {}) as PiRpcSessionStatsData;
   }
 
-  private async getCommands(options: PiRpcCommandOptions = {}, timeoutMs = 30_000): Promise<PiRpcCommandsData> {
-    const response = await this.sendCommand({ type: 'get_commands' }, timeoutMs, options);
+  private async getCommands(options: PiRpcCommandOptions = {}, deadline: number | DiscoveryLifetime = 30_000): Promise<PiRpcCommandsData> {
+    const response = await this.sendCommand({ type: 'get_commands' }, deadline, options);
     return (asRecord(response.data) ?? {}) as PiRpcCommandsData;
   }
 

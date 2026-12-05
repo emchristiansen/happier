@@ -15,7 +15,7 @@ import { ensureJavaScriptRuntimeExecutable } from '@/runtime/js/ensureJavaScript
 import { PushableAsyncIterable } from '@/utils/PushableAsyncIterable';
 import { resolveClaudeSessionEnvOverlay } from '../spawn/resolveClaudeSessionEnvOverlay';
 import { isBun } from '@/utils/runtime';
-import { discoveryBudgetMs, withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
+import { withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 
 /** Native initialization advertises slash commands; it does not advertise a typed skill-mention catalog. */
@@ -47,14 +47,14 @@ export async function probeClaudeCatalogs(params: CatalogDiscoveryParams): Promi
   return await withDiscoveryLifecycle(params, async (probeLifecycle): Promise<PreflightSessionCatalogsRaw> => {
     signal = probeLifecycle.signal;
     signal.addEventListener('abort', onAbort, { once: true });
-    discoveryBudgetMs(probeLifecycle);
+    probeLifecycle.signal.throwIfAborted();
     const executable = getDefaultClaudeCodePathForAgentSdk(processEnv);
     const isJavaScriptEntrypoint = isClaudeAgentSdkJavaScriptEntrypoint(executable);
     const runtimeExecutable = isJavaScriptEntrypoint
       ? await ensureJavaScriptRuntimeExecutable({ isBunRuntime: isBun(), processEnv })
       : null;
     if (isJavaScriptEntrypoint && !runtimeExecutable) throw new Error('Claude catalog probe requires a JavaScript runtime');
-    discoveryBudgetMs(probeLifecycle);
+    probeLifecycle.signal.throwIfAborted();
     const settings = resolveClaudeLaunchSettingsOverlayArg({
       env: { ...processEnv, ...subprocessEnv }, settingsPath: undefined, launchSettings: {},
       cwd: params.cwd,

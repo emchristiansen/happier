@@ -473,8 +473,10 @@ export async function createCodexAppServerClient(params: CodexAppServerClientPar
             targetLabel: 'Codex app-server',
         });
         const versionOutput = await readCodexNativeStartupVersion(baseInvocation, processEnv, params.cwd, params.initializeRequestOptions?.signal);
-        const timeoutMs = params.initializeRequestOptions?.timeoutMs
-            ?? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env);
+        // `null` is a lifetime-owned initialize: the startup lock waits on its signal alone.
+        const timeoutMs = params.initializeRequestOptions?.timeoutMs === undefined
+            ? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env)
+            : params.initializeRequestOptions.timeoutMs;
         return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async configOverrides => (
             await createOwnedCodexAppServerClient({ ...params, configOverrides }, privateOwner, baseInvocation)
         ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput });

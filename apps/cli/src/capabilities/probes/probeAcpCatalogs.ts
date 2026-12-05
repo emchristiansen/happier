@@ -7,7 +7,7 @@ import type { CatalogAgentId } from '@/backends/types';
 import { createConfiguredAcpProbeBackend } from './createConfiguredAcpProbeBackend';
 import type { PreflightSessionCatalogsRaw, CatalogDiscoveryParams } from './preflightSessionControlsProbeAdapterTypes';
 import { validateCatalogAcpProbeSpawn } from './validateCatalogAcpProbeSpawn';
-import { discoveryBudgetMs, withDiscoveryLifecycle } from './catalogProbeLifecycle';
+import { withDiscoveryLifecycle } from './catalogProbeLifecycle';
 
 export async function probeAcpCatalogs(
   params: CatalogDiscoveryParams & Readonly<{ agentId: CatalogAgentId }>,
@@ -29,19 +29,19 @@ export async function probeAcpCatalogs(
         await created.dispose();
         lifecycle.signal.throwIfAborted();
       }
-      discoveryBudgetMs(lifecycle);
+      lifecycle.signal.throwIfAborted();
     };
-    discoveryBudgetMs(lifecycle);
+    lifecycle.signal.throwIfAborted();
     backend = await createConfiguredAcpProbeBackend(params);
     if (backend) await admitBackend(backend);
-    discoveryBudgetMs(lifecycle);
+    lifecycle.signal.throwIfAborted();
     if (!backend) {
       if (params.backendTarget?.kind === 'configuredAcpBackend') {
         throw new Error('Configured ACP backend is unavailable');
       }
       if (!requireCatalogEntry(params.agentId).getAcpBackendFactory) return unsupported;
       const validation = await validateCatalogAcpProbeSpawn(params.agentId, { processEnv: params.processEnv, cwd: params.cwd });
-      discoveryBudgetMs(lifecycle);
+      lifecycle.signal.throwIfAborted();
       if (!validation.ok) {
         throw new Error(validation.errorMessage);
       }
@@ -74,7 +74,7 @@ export async function probeAcpCatalogs(
     });
     // Subscribe before session/new: agents may advertise commands while the request is in flight.
     // A resolved session alone is not an observation, and no prompt is sent to obtain the catalog.
-    const [, commands] = await Promise.all([backend!.startSession(), commandsUpdate]);
+    const [, commands] = await Promise.all([backend!.startSession(undefined, { lifetime: lifecycle }), commandsUpdate]);
     return { commands, skills: null };
   }, cleanup);
 }

@@ -4,7 +4,7 @@ import { resolveOpenCodeSessionBackendMode } from '@happier-dev/agents';
 import type { PreflightSessionControlsProbeAdapter } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import { probeAcpCatalogs } from '@/capabilities/probes/probeAcpCatalogs';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
-import { discoveryBudgetMs, withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
+import { withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
 
 import { createOpenCodeServerRuntimeClient } from '../server/client';
 import { startManagedOpenCodeServer } from '../server/openCodeManagedServer';
@@ -29,13 +29,12 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
     return await withDiscoveryLifecycle(params, async (lifecycle) => {
         // This short-lived native server uses the existing process owner and creates no Happier session.
         server = await startManagedOpenCodeServer({ env: processEnv, cwd: params.cwd,
-          // Shared startup follows the live waiters through their aggregate abort signal.
-          timeoutMs: discoveryBudgetMs(lifecycle) ?? null, signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
+          // Startup has no timer of its own: the discovery lifetime is its deadline.
+          timeoutMs: null, signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
         if (lifecycle.signal.aborted) {
           await server.close();
           lifecycle.signal.throwIfAborted();
         }
-        const httpTimeoutMs = discoveryBudgetMs(lifecycle);
         client = await createOpenCodeServerRuntimeClient({
           directory: params.cwd,
           baseUrlOverride: server.baseUrl,
@@ -43,7 +42,6 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
           env: {
             ...processEnv,
             ...(server.authPassword ? resolveOpenCodeManagedServerCredentialChildEnv({ username: 'opencode', password: server.authPassword }) : {}),
-            ...(httpTimeoutMs === undefined ? {} : { HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS: String(httpTimeoutMs) }),
           },
         });
         params.onNativeCleanup?.(cleanup);
@@ -51,7 +49,7 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
           await client.dispose();
           lifecycle.signal.throwIfAborted();
         }
-        discoveryBudgetMs(lifecycle);
+        lifecycle.signal.throwIfAborted();
         const [commands, skills] = await Promise.all([client.appCommands(lifecycle.signal), client.appSkills(lifecycle.signal)]);
         return { commands, skills: normalizeOpenCodeAppSkills(skills) };
     }, cleanup);

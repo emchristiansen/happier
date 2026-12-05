@@ -489,6 +489,58 @@ describe('capabilities.invoke pre-session catalogs', () => {
     });
   }, 30_000);
 
+  it.each(['reply', 'leave'] as const)('carries a 120-second waiter through Codex initialize and skills/list: %s', async (ending) => {
+    const advanceRequest = controlRequestClock();
+    const advanceNative = controlCodexRpcClock();
+    await withTempDir('catalog-codex-lifetime-', async (cwd) => {
+      const credentialKeys = ['privateKeyFile', 'legacyPrivateKeyFile'] as const;
+      const credentialDescriptors = credentialKeys.map((key) => Object.getOwnPropertyDescriptor(configuration, key)!);
+      credentialKeys.forEach((key) => Object.defineProperty(configuration, key, { value: join(cwd, key), configurable: true }));
+      const gate = await holdProviderRequest();
+      const controller = new AbortController();
+      const startupPath = join(cwd, 'native-startups');
+      const { manager } = createEncryptedRpcTestClient({ scopePrefix: 'catalog-codex-lifetime', registerHandlers: registerCapabilitiesHandlers });
+      const request = {
+        id: 'cli.codex', method: 'probeCatalogs', params: {
+          cwd, timeoutMs: 120_000, runtimeKindOverride: 'appServer',
+          environmentVariables: {
+            HAPPIER_CODEX_APP_SERVER_BIN: fileURLToPath(new URL('../../backends/codex/preflight/__fixtures__/fakeCodexAppServer.mjs', import.meta.url)),
+            HAPPIER_TEST_CATALOG_START_FILE: startupPath,
+            HAPPIER_TEST_CATALOG_GATE: gate.url,
+          },
+        },
+      };
+      const pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request, { signal: controller.signal });
+      try {
+        await Promise.race([gate.firstRequest, pending.then(result => {
+          throw new Error(`Catalog settled before the provider received skills/list: ${JSON.stringify(result)}`);
+        })]);
+        // Seventy seconds pass on both clocks: past Codex's 60-second RPC default, inside the waiter's 120.
+        advanceRequest(70_000);
+        advanceNative(70_000);
+        if (ending === 'reply') {
+          gate.release();
+          await expect(pending).resolves.toMatchObject({ ok: true, result: {
+            skills: { supported: true, items: [{ name: 'review', path: `${cwd}/SKILL.md` }] },
+          } });
+        } else {
+          const [pid] = (await readFile(startupPath, 'utf8')).trim().split('\n').map(Number);
+          expect(() => process.kill(pid, 0)).not.toThrow();
+          // The last waiter leaves: the lifetime ends, and with it the held skills/list and its provider.
+          controller.abort();
+          await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
+          expect(() => process.kill(pid, 0)).toThrow();
+        }
+      } finally {
+        controller.abort();
+        gate.release();
+        await Promise.allSettled([pending]);
+        await gate.close();
+        credentialKeys.forEach((key, index) => Object.defineProperty(configuration, key, credentialDescriptors[index]));
+      }
+    });
+  }, 30_000);
+
   it('bounds account-settings preparation by the catalog request budget', async () => {
     const advance = controlRequestClock();
     await withTempDir('catalog-settings-budget-', async (cwd) => {

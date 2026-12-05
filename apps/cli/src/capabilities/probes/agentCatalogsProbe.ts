@@ -6,14 +6,14 @@ import type { CatalogAgentId } from '@/backends/types';
 
 import type { CatalogDiscoveryParams } from './preflightSessionControlsProbeAdapterTypes';
 import { probeAcpCatalogs } from './probeAcpCatalogs';
-import { discoveryBudgetMs } from './catalogProbeLifecycle';
+import { assertDiscoveryLive } from './catalogProbeLifecycle';
 
 export async function probeAgentCatalogs(
   params: CatalogDiscoveryParams & Readonly<{ agentId: CatalogAgentId }>,
 ): Promise<PreflightSessionCatalogsV1> {
   const entry = requireCatalogEntry(params.agentId);
   const adapter = await entry.getPreflightSessionControlsProbeAdapter?.();
-  discoveryBudgetMs(params);
+  assertDiscoveryLive(params);
   const raw = adapter?.probeCatalogsRaw
     ? await adapter.probeCatalogsRaw(params)
     : await probeAcpCatalogs(params);

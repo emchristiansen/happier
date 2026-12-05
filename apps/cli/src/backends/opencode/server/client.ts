@@ -828,7 +828,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     }
   };
 
-  const ensureApiGeneration = async (): Promise<OpenCodeApiGeneration> => {
+  /** A discovery passes its lifetime signal, which then replaces the probes' own short timer. */
+  const ensureApiGeneration = async (budgetSignal?: AbortSignal): Promise<OpenCodeApiGeneration> => {
     const key = `${baseUrl}:${managedServerIdentity?.generationKey ?? ''}`;
     if (apiGeneration?.key === key) return apiGeneration;
     const rememberDetectedGeneration = (detected: OpenCodeApiGeneration): OpenCodeApiGeneration & { key: string } => {
@@ -845,7 +846,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       try {
         return await fetchJson<unknown>({
           url: buildUrl(baseUrl, path), method: 'GET', headers,
-          timeoutMs: Math.min(2_000, httpTimeoutMs ?? 2_000),
+          ...(budgetSignal ? { signal: budgetSignal } : { timeoutMs: Math.min(2_000, httpTimeoutMs ?? 2_000) }),
         });
       } catch {
         return null;
@@ -989,7 +990,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
   }
 
   const readAppCatalog = async (path: '/command' | '/skill', budgetSignal?: AbortSignal): Promise<unknown[]> => {
-    const api = await ensureApiGeneration();
+    const api = await ensureApiGeneration(budgetSignal);
     const directory = resolveDirectory();
     // Activation and inventory must use the same server and credential despite managed refresh.
     const catalogBaseUrl = baseUrl;
@@ -997,8 +998,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     const query = api.kind === 'v2' ? { 'location[directory]': directory } : { directory };
     const read = (route: string) => fetchJson<unknown>({
       url: buildUrl(catalogBaseUrl, route, query), method: 'GET', headers: catalogHeaders,
-      // The probe signal expires when its last live waiter leaves.
-      timeoutMs: budgetSignal && !env.HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS ? undefined : httpTimeoutMs,
+      // A discovery's lifetime signal is its only deadline.
+      timeoutMs: budgetSignal ? undefined : httpTimeoutMs,
       signal: budgetSignal,
     });
     if (api.kind === 'v2') {

@@ -1,6 +1,6 @@
 import type { BackendTargetRefV1, ConnectedServiceBindingsV1 } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
-import type { CatalogDiscoveryLifecycle, RegisterNativeCatalogCleanup } from './catalogProbeLifecycle';
+import type { CatalogDiscoveryLifecycle, CatalogProbeLifecycle, RegisterNativeCatalogCleanup } from './catalogProbeLifecycle';
 
 export type PreflightSessionControlsProbeFailureCacheStrategy = 'cooldown' | 'retry';
 export type PreflightModelsProbeCachePolicy = 'generic' | 'provider-owned';
@@ -31,7 +31,7 @@ export type PreflightSessionControlsProbeParams = Readonly<{
   processEnv?: NodeJS.ProcessEnv;
 }>;
 
-export type CatalogDiscoveryParams = Omit<PreflightSessionControlsProbeParams, keyof CatalogDiscoveryLifecycle>
+export type CatalogDiscoveryParams = Omit<PreflightSessionControlsProbeParams, keyof CatalogProbeLifecycle>
   & CatalogDiscoveryLifecycle;
 
 /**

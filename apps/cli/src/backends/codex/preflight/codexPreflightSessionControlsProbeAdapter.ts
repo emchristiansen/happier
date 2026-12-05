@@ -5,6 +5,7 @@ import { readCodexEnvironmentAuthState } from '@/backends/codex/cli/auth/readCod
 import { listCodexAppServerSkills } from '@/backends/codex/appServer/pluginAndSkillCatalog';
 import { resolveCodexSessionBackendMode } from '@happier-dev/agents';
 import { probeAcpCatalogs } from '@/capabilities/probes/probeAcpCatalogs';
+import { withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
 
 async function readControls(params: Readonly<{
     cwd: string;
@@ -38,15 +39,15 @@ export const codexPreflightSessionControlsProbeAdapter: PreflightSessionControls
     probeCatalogsRaw: async (params) => {
         const backendMode = resolveCodexSessionBackendMode({ metadata: null, accountSettings: params.accountSettings ?? null });
         if (backendMode === 'acp') return await probeAcpCatalogs({ ...params, agentId: 'codex' });
-        const result = await withCodexAppServerControlClient({
+        // Initialize and skills/list take their deadline from the discovery lifetime, never from the RPC default.
+        const result = await withDiscoveryLifecycle(params, (lifetime) => withCodexAppServerControlClient({
             cwd: params.cwd,
             accountSettings: params.accountSettings ?? null,
             processEnv: params.processEnv,
-            timeoutMs: params.timeoutMs,
-            signal: params.signal,
+            lifetime,
             onCleanup: params.onNativeCleanup,
             run: (client) => listCodexAppServerSkills({ client, cwd: params.cwd }),
-        });
+        }));
         if (!result.ok) {
             if (result.errorCode === 'unsupported_codex_app_server_control') {
                 return { commands: null, skills: null, diagnostic: result.error };

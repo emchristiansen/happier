@@ -4,29 +4,57 @@ export type CatalogProbeLifecycle = Readonly<{
   signal?: AbortSignal;
 }>;
 
-/** A coalesced discovery is cancelled by its last waiter. */
-export type CatalogDiscoveryLifecycle = CatalogProbeLifecycle | Readonly<{
+/**
+ * What a discovery is handed: one caller's own budget, or the lifetime of a shared discovery
+ * (`shareCatalogProbe`), whose signal ends at the latest deadline among its live waiters or when
+ * the last of them leaves.
+ */
+export type CatalogDiscoveryLifecycle = CatalogProbeLifecycle | DiscoveryLifetime;
+
+/**
+ * The one deadline of a running discovery. Every operation the discovery drives (server or
+ * session start, initialization, HTTP and native RPC calls, skills/list, command discovery)
+ * stops when this signal aborts and applies no timer of its own.
+ */
+export type DiscoveryLifetime = Readonly<{
   signal: AbortSignal;
   timeoutMs?: undefined;
   deadlineAt?: undefined;
 }>;
 
-export function discoveryBudgetMs(params: CatalogDiscoveryLifecycle): number | undefined {
-  params.signal?.throwIfAborted();
-  return params.timeoutMs === undefined ? undefined : remainingCatalogProbeMs(params);
+/** Throw if the discovery may no longer run: its lifetime ended or its own budget is spent. */
+export function assertDiscoveryLive(params: CatalogDiscoveryLifecycle): void {
+  if (params.timeoutMs === undefined) params.signal.throwIfAborted();
+  else remainingCatalogProbeMs(params);
 }
 
+/** The error a discovery ends with when its lifetime ends before the provider replies. */
+export function discoveryLifetimeEnded(lifetime: DiscoveryLifetime): Error {
+  const reason: unknown = lifetime.signal.reason;
+  return reason instanceof Error ? reason : new Error('Native catalog discovery was cancelled');
+}
+
+/** Turn either kind of lifecycle into one lifetime, run the discovery under it and clean up after. */
 export async function withDiscoveryLifecycle<T>(
   params: CatalogDiscoveryLifecycle,
-  run: (lifecycle: CatalogDiscoveryLifecycle & { signal: AbortSignal }) => Promise<T>,
-  cleanup: NativeCatalogCleanup,
+  run: (lifetime: DiscoveryLifetime) => Promise<T>,
+  cleanup?: NativeCatalogCleanup,
 ): Promise<T> {
-  if (params.timeoutMs !== undefined) return withCatalogProbeLifecycle(params, run, cleanup);
+  if (params.timeoutMs !== undefined) {
+    return withCatalogProbeLifecycle(params, ({ signal }) => run({ signal }), cleanup);
+  }
+  const lifetime: DiscoveryLifetime = { signal: params.signal };
+  let stop: (() => void) | undefined;
   try {
-    params.signal.throwIfAborted();
-    return await run(params);
+    lifetime.signal.throwIfAborted();
+    const ended = new Promise<never>((_, reject) => {
+      stop = () => reject(discoveryLifetimeEnded(lifetime));
+      lifetime.signal.addEventListener('abort', stop, { once: true });
+    });
+    return await Promise.race([run(lifetime), ended]);
   } finally {
-    await cleanup();
+    if (stop) lifetime.signal.removeEventListener('abort', stop);
+    await cleanup?.();
   }
 }
 

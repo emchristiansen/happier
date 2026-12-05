@@ -30,7 +30,7 @@ async function probePiCatalogs(params: CatalogDiscoveryParams): Promise<Prefligh
   });
   params.onNativeCleanup?.(() => backend.dispose());
   try {
-    const commands = await backend.discoverCommands({ timeoutMs: params.timeoutMs, deadlineAt: params.deadlineAt, signal: params.signal });
+    const commands = await backend.discoverCommands(params);
     // Native slash skills belong to get_commands. Pi exposes no distinct typed skill-mention channel.
     if (commands === null) {
       throw new Error('Pi did not return a valid native command catalog');

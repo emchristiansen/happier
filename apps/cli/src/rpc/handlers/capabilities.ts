@@ -22,9 +22,9 @@ import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { probeAgentModelsBestEffort } from '@/capabilities/probes/agentModelsProbe';
 import { probeAgentModesBestEffort } from '@/capabilities/probes/agentModesProbe';
 import { probeAgentConfigOptionsBestEffort } from '@/capabilities/probes/agentConfigOptionsProbe';
-import { shareCatalogProbe } from '@/capabilities/probes/shareCatalogProbe';
+import { runPrivateCatalogProbe, shareCatalogProbe } from '@/capabilities/probes/shareCatalogProbe';
 import { probeAgentCatalogs } from '@/capabilities/probes/agentCatalogsProbe';
-import { remainingCatalogProbeMs, withCatalogProbeLifecycle, type CatalogDiscoveryLifecycle, type CatalogProbeLifecycle, type NativeCatalogCleanup, type RegisterNativeCatalogCleanup } from '@/capabilities/probes/catalogProbeLifecycle';
+import { remainingCatalogProbeMs, withCatalogProbeLifecycle, type CatalogProbeLifecycle, type DiscoveryLifetime, type NativeCatalogCleanup, type RegisterNativeCatalogCleanup } from '@/capabilities/probes/catalogProbeLifecycle';
 import { buildAgentProbeCacheKey } from '@/capabilities/probes/buildAgentProbeCacheKey';
 import { resolveAgentProbeVariant } from '@/capabilities/probes/resolveAgentProbeVariant';
 import { createHash } from 'node:crypto';
@@ -419,7 +419,7 @@ async function prepareAndInvokeCliProbeMethod(
             ...Object.keys(selectedEnvOverlay),
         ]))),
     };
-    const runProbe = async (probeLifecycle: CatalogDiscoveryLifecycle = lifecycle, registerNativeCleanup = registerCleanup): Promise<CapabilitiesInvokeResponse> => {
+    const runProbe = async (probeLifetime: DiscoveryLifetime, registerNativeCleanup?: RegisterNativeCatalogCleanup): Promise<CapabilitiesInvokeResponse> => {
         let connectedServiceProbeEnvironment: ConnectedServiceProbeEnvironment;
         try {
             connectedServiceProbeEnvironment = await resolveConnectedServiceProbeEnvironment({
@@ -430,11 +430,11 @@ async function prepareAndInvokeCliProbeMethod(
                 accountSettings: probeContext.accountSettings,
                 requiresMaterializedAuth,
                 processEnv: profileProcessEnv,
-                signal: probeLifecycle.signal,
+                signal: probeLifetime.signal,
                 onCleanup: registerNativeCleanup,
             });
         } catch {
-            probeLifecycle.signal?.throwIfAborted();
+            probeLifetime.signal.throwIfAborted();
             return {
                 ok: false,
                 error: {
@@ -448,7 +448,7 @@ async function prepareAndInvokeCliProbeMethod(
         const cleanupConnected = () => connectedCleanup ??= Promise.resolve().then(() => connectedServiceProbeEnvironment.cleanup?.());
         try {
             if (connectedServiceProbeEnvironment.cleanup) registerNativeCleanup?.(cleanupConnected);
-            probeLifecycle.signal?.throwIfAborted();
+            probeLifetime.signal.throwIfAborted();
             const commonParams = {
                 agentId,
                 backendTarget: probeContext.backendTarget,
@@ -470,9 +470,8 @@ async function prepareAndInvokeCliProbeMethod(
             };
 
             if (method === 'probeCatalogs') {
-                const budget = probeLifecycle.timeoutMs === undefined ? probeLifecycle
-                    : { ...probeLifecycle, timeoutMs: remainingCatalogProbeMs(probeLifecycle) };
-                return { ok: true, result: await probeAgentCatalogs({ ...commonParams, ...budget, bypassCache: params?.bypassCache === true }) };
+                // The discovery's lifetime is its only deadline; see shareCatalogProbe.
+                return { ok: true, result: await probeAgentCatalogs({ ...commonParams, signal: probeLifetime.signal, bypassCache: params?.bypassCache === true }) };
             }
             const timedParams = { ...commonParams, ...lifecycle, timeoutMs: remainingCatalogProbeMs(lifecycle) };
             if (method === 'probeModels') {
@@ -490,7 +489,8 @@ async function prepareAndInvokeCliProbeMethod(
             await cleanupConnected();
         }
     };
-    if (method !== 'probeCatalogs' || params?.bypassCache === true) return await runProbe();
+    if (method !== 'probeCatalogs') return await runProbe({ signal: lifecycle.signal }, registerCleanup);
+    if (params?.bypassCache === true) return await runPrivateCatalogProbe(lifecycle, runProbe, registerCleanup);
     const scopeFingerprint = createHash('sha256').update(JSON.stringify({
         environment: Object.entries(profileProcessEnv).sort(([left], [right]) => left.localeCompare(right)),
         accountSettings: probeContext.accountSettings,
