@@ -4,6 +4,32 @@ export type CatalogProbeLifecycle = Readonly<{
   signal?: AbortSignal;
 }>;
 
+/** A coalesced discovery is cancelled by its last waiter. */
+export type CatalogDiscoveryLifecycle = CatalogProbeLifecycle | Readonly<{
+  signal: AbortSignal;
+  timeoutMs?: undefined;
+  deadlineAt?: undefined;
+}>;
+
+export function discoveryBudgetMs(params: CatalogDiscoveryLifecycle): number | undefined {
+  params.signal?.throwIfAborted();
+  return params.timeoutMs === undefined ? undefined : remainingCatalogProbeMs(params);
+}
+
+export async function withDiscoveryLifecycle<T>(
+  params: CatalogDiscoveryLifecycle,
+  run: (lifecycle: CatalogDiscoveryLifecycle & { signal: AbortSignal }) => Promise<T>,
+  cleanup: NativeCatalogCleanup,
+): Promise<T> {
+  if (params.timeoutMs !== undefined) return withCatalogProbeLifecycle(params, run, cleanup);
+  try {
+    params.signal.throwIfAborted();
+    return await run(params);
+  } finally {
+    await cleanup();
+  }
+}
+
 export type NativeCatalogCleanup = () => Promise<void> | void;
 export type RegisterNativeCatalogCleanup = (cleanup: NativeCatalogCleanup) => void;
 

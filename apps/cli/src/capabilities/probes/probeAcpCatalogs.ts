@@ -5,12 +5,12 @@ import { requireCatalogEntry } from '@/backends/catalog';
 import type { CatalogAgentId } from '@/backends/types';
 
 import { createConfiguredAcpProbeBackend } from './createConfiguredAcpProbeBackend';
-import type { PreflightSessionCatalogsRaw, PreflightSessionControlsProbeParams } from './preflightSessionControlsProbeAdapterTypes';
+import type { PreflightSessionCatalogsRaw, CatalogDiscoveryParams } from './preflightSessionControlsProbeAdapterTypes';
 import { validateCatalogAcpProbeSpawn } from './validateCatalogAcpProbeSpawn';
-import { remainingCatalogProbeMs, withCatalogProbeLifecycle } from './catalogProbeLifecycle';
+import { discoveryBudgetMs, withDiscoveryLifecycle } from './catalogProbeLifecycle';
 
 export async function probeAcpCatalogs(
-  params: PreflightSessionControlsProbeParams & Readonly<{ agentId: CatalogAgentId }>,
+  params: CatalogDiscoveryParams & Readonly<{ agentId: CatalogAgentId }>,
 ): Promise<PreflightSessionCatalogsRaw> {
   let backend: AgentBackend | null = null;
   const unsupported: PreflightSessionCatalogsRaw = { commands: null, skills: null };
@@ -21,7 +21,7 @@ export async function probeAcpCatalogs(
       await backend.dispose();
     }
   };
-  return await withCatalogProbeLifecycle(params, async (lifecycle) => {
+  return await withDiscoveryLifecycle(params, async (lifecycle) => {
     const admitBackend = async (created: AgentBackend) => {
       backend = created;
       params.onNativeCleanup?.(cleanup);
@@ -29,19 +29,19 @@ export async function probeAcpCatalogs(
         await created.dispose();
         lifecycle.signal.throwIfAborted();
       }
-      remainingCatalogProbeMs(lifecycle);
+      discoveryBudgetMs(lifecycle);
     };
-    remainingCatalogProbeMs(lifecycle);
+    discoveryBudgetMs(lifecycle);
     backend = await createConfiguredAcpProbeBackend(params);
     if (backend) await admitBackend(backend);
-    remainingCatalogProbeMs(lifecycle);
+    discoveryBudgetMs(lifecycle);
     if (!backend) {
       if (params.backendTarget?.kind === 'configuredAcpBackend') {
         throw new Error('Configured ACP backend is unavailable');
       }
       if (!requireCatalogEntry(params.agentId).getAcpBackendFactory) return unsupported;
       const validation = await validateCatalogAcpProbeSpawn(params.agentId, { processEnv: params.processEnv, cwd: params.cwd });
-      remainingCatalogProbeMs(lifecycle);
+      discoveryBudgetMs(lifecycle);
       if (!validation.ok) {
         throw new Error(validation.errorMessage);
       }

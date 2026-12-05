@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 
+import type { CatalogDiscoveryParams } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import type { PreflightSessionCatalogsRaw, PreflightSessionControlsProbeAdapter, PreflightSessionControlsProbeParams } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import { requireProviderCliLaunchSpec } from '@/runtime/managedTools/requireProviderCliLaunchSpec';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
@@ -17,7 +18,7 @@ type PiModelsProbeResult = PiModelCatalogEntry[] | {
   refreshError: true;
 } | null;
 
-async function probePiCatalogs(params: PreflightSessionControlsProbeParams): Promise<PreflightSessionCatalogsRaw> {
+async function probePiCatalogs(params: CatalogDiscoveryParams): Promise<PreflightSessionCatalogsRaw> {
   const processEnv = params.processEnv ?? process.env;
   const launch = requireProviderCliLaunchSpec('pi', { processEnv });
   const backend = new PiRpcBackend({

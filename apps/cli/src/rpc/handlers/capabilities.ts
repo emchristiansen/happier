@@ -23,7 +23,7 @@ import { probeAgentModelsBestEffort } from '@/capabilities/probes/agentModelsPro
 import { probeAgentModesBestEffort } from '@/capabilities/probes/agentModesProbe';
 import { probeAgentConfigOptionsBestEffort } from '@/capabilities/probes/agentConfigOptionsProbe';
 import { probeAgentCatalogs } from '@/capabilities/probes/agentCatalogsProbe';
-import { remainingCatalogProbeMs, withCatalogProbeLifecycle, type CatalogProbeLifecycle, type NativeCatalogCleanup, type RegisterNativeCatalogCleanup } from '@/capabilities/probes/catalogProbeLifecycle';
+import { remainingCatalogProbeMs, withCatalogProbeLifecycle, type CatalogDiscoveryLifecycle, type CatalogProbeLifecycle, type NativeCatalogCleanup, type RegisterNativeCatalogCleanup } from '@/capabilities/probes/catalogProbeLifecycle';
 import { buildAgentProbeCacheKey } from '@/capabilities/probes/buildAgentProbeCacheKey';
 import { resolveAgentProbeVariant } from '@/capabilities/probes/resolveAgentProbeVariant';
 import { createHash } from 'node:crypto';
@@ -70,7 +70,7 @@ const catalogProbeRequests = new Map<string, CatalogProbeOperation>();
 async function shareCatalogProbe(
     key: string,
     lifecycle: Required<CatalogProbeLifecycle>,
-    run: (lifecycle: Required<CatalogProbeLifecycle>, registerCleanup?: RegisterNativeCatalogCleanup) => Promise<CapabilitiesInvokeResponse>,
+    run: (lifecycle: CatalogDiscoveryLifecycle, registerCleanup?: RegisterNativeCatalogCleanup) => Promise<CapabilitiesInvokeResponse>,
     registerCleanup?: RegisterNativeCatalogCleanup,
 ): Promise<CapabilitiesInvokeResponse> {
     lifecycle.signal.throwIfAborted();
@@ -82,10 +82,9 @@ async function shareCatalogProbe(
             controller,
             waiters: 0,
             cleanup: null,
-            promise: Promise.resolve().then(() => withCatalogProbeLifecycle(
-                { ...lifecycle, signal: controller.signal },
-                (sharedLifecycle) => run(sharedLifecycle, (cleanup) => { created.cleanup = cleanup; }),
-                () => created.cleanup?.(),
+            promise: Promise.resolve().then(() => run(
+                { signal: controller.signal },
+                (cleanup) => { created.cleanup = cleanup; },
             )),
         };
         operation = created;
@@ -477,7 +476,7 @@ async function prepareAndInvokeCliProbeMethod(
             ...Object.keys(selectedEnvOverlay),
         ]))),
     };
-    const runProbe = async (probeLifecycle = lifecycle, registerNativeCleanup = registerCleanup): Promise<CapabilitiesInvokeResponse> => {
+    const runProbe = async (probeLifecycle: CatalogDiscoveryLifecycle | undefined = lifecycle, registerNativeCleanup = registerCleanup): Promise<CapabilitiesInvokeResponse> => {
         let connectedServiceProbeEnvironment: ConnectedServiceProbeEnvironment;
         try {
             connectedServiceProbeEnvironment = await resolveConnectedServiceProbeEnvironment({
@@ -492,7 +491,7 @@ async function prepareAndInvokeCliProbeMethod(
                 onCleanup: registerNativeCleanup,
             });
         } catch {
-            probeLifecycle?.signal.throwIfAborted();
+            probeLifecycle?.signal?.throwIfAborted();
             return {
                 ok: false,
                 error: {
@@ -506,12 +505,12 @@ async function prepareAndInvokeCliProbeMethod(
         const cleanupConnected = () => connectedCleanup ??= Promise.resolve().then(() => connectedServiceProbeEnvironment.cleanup?.());
         try {
             if (connectedServiceProbeEnvironment.cleanup) registerNativeCleanup?.(cleanupConnected);
-            const remainingMs = probeLifecycle ? remainingCatalogProbeMs(probeLifecycle) : timeoutMs;
+            probeLifecycle?.signal?.throwIfAborted();
             const commonParams = {
                 agentId,
                 backendTarget: probeContext.backendTarget,
                 cwd,
-                timeoutMs: remainingMs,
+
                 ...(probeLifecycle ? { deadlineAt: probeLifecycle.deadlineAt, signal: probeLifecycle.signal } : {}),
                 ...(registerNativeCleanup ? { onNativeCleanup: (nativeCleanup: NativeCatalogCleanup) => registerNativeCleanup(async () => {
                     try {
@@ -529,19 +528,21 @@ async function prepareAndInvokeCliProbeMethod(
                     connectedServiceProbeEnvironment.connectedServiceSelectionCacheKey,
             };
 
+            if (method === 'probeCatalogs') {
+                const budget = probeLifecycle ?? { timeoutMs };
+                return { ok: true, result: await probeAgentCatalogs({ ...commonParams, ...budget, bypassCache: params?.bypassCache === true }) };
+            }
+            const timedParams = { ...commonParams, timeoutMs: lifecycle ? remainingCatalogProbeMs(lifecycle) : timeoutMs };
             if (method === 'probeModels') {
-                const result = await probeAgentModelsBestEffort({ ...commonParams, bypassCache: params?.bypassCache === true });
+                const result = await probeAgentModelsBestEffort({ ...timedParams, bypassCache: params?.bypassCache === true });
                 return { ok: true, result };
             }
             if (method === 'probeModes') {
-                const result = await probeAgentModesBestEffort(commonParams);
+                const result = await probeAgentModesBestEffort(timedParams);
                 return { ok: true, result };
             }
-            if (method === 'probeCatalogs') {
-                return { ok: true, result: await probeAgentCatalogs({ ...commonParams, bypassCache: params?.bypassCache === true }) };
-            }
 
-            const result = await probeAgentConfigOptionsBestEffort(commonParams);
+            const result = await probeAgentConfigOptionsBestEffort(timedParams);
             return { ok: true, result };
         } finally {
             await cleanupConnected();
@@ -553,7 +554,6 @@ async function prepareAndInvokeCliProbeMethod(
         accountSettings: probeContext.accountSettings,
         connectedServices,
         profileId,
-        timeoutMs,
     })).digest('hex');
     const scopeKey = buildAgentProbeCacheKey({
         agentId, cwd, backendTarget: probeContext.backendTarget,

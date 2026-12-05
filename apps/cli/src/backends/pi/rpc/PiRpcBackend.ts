@@ -763,8 +763,10 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   /** Read Pi's native command catalog without opening a persisted session or sending a turn. */
-  async discoverCommands(params: Readonly<{ timeoutMs: number; deadlineAt?: number; signal?: AbortSignal }>): Promise<unknown[] | null> {
-    const lifecycle: PiRpcSessionOpenLifecycle = { deadlineMs: params.deadlineAt ?? Date.now() + params.timeoutMs, signal: params.signal };
+  async discoverCommands(params: Readonly<{ timeoutMs?: number; deadlineAt?: number; signal?: AbortSignal }>): Promise<unknown[] | null> {
+    const lifecycle: PiRpcSessionOpenLifecycle = params.timeoutMs === undefined
+      ? this.createSessionOpenLifecycle(params.signal)
+      : { deadlineMs: params.deadlineAt ?? Date.now() + params.timeoutMs, signal: params.signal };
     await this.ensureProcess(lifecycle);
     const catalog = await this.getCommands(
       this.createSessionOpenCommandOptions(lifecycle),
