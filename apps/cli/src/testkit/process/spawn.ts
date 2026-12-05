@@ -38,6 +38,29 @@ export function spawnDetachedInlineNodeTestProcess(source: string, options: Spaw
   return spawnDetachedTestProcess(process.execPath, ['-e', source], options)
 }
 
+/**
+ * Spawns a detached inline Node process and resolves once its script is running.
+ * `spawn` can return while the child is still inside execve, when `/proc/<pid>/cmdline` is empty;
+ * a caller that reads the child's identity must wait for this event, never for elapsed time.
+ */
+export async function spawnRunningDetachedInlineNodeTestProcess(source: string): Promise<ChildProcess> {
+  const child = spawnDetachedTestProcess(process.execPath, ['-e', `process.stdout.write('running\\n');\n${source}`], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  await new Promise<void>((resolve, reject) => {
+    const onData = () => { cleanup(); resolve() }
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      cleanup()
+      reject(new Error(`Inline test process exited before running (code ${code}, signal ${signal})`))
+    }
+    const cleanup = () => { child.stdout!.off('data', onData); child.off('exit', onExit) }
+    child.stdout!.once('data', onData)
+    child.once('exit', onExit)
+  })
+  child.stdout!.destroy()
+  return child
+}
+
 export async function spawnInlineNodeParentWithChild(
   childSource = 'setInterval(() => {}, 1000)',
   opts: { timeoutMs?: number } = {},

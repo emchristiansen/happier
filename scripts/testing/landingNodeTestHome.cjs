@@ -1,7 +1,9 @@
 // Node's test runner forks file workers inside a package command.
 // Only the file worker allocates directories; its fixture children inherit those same directories.
-import { mkdirSync, mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
+// This preload is CommonJS and loaded with --require: an --import preload would send every Node entry point through
+// the ESM loader, which refuses executable fixtures whose names have no JavaScript extension (cmd.exe, *.par).
+const { mkdirSync, mkdtempSync } = require('node:fs');
+const { join } = require('node:path');
 
 if (process.env.HAPPIER_LANDING_WORKER_ROOT && process.env.NODE_TEST_CONTEXT && !process.env.HAPPIER_LANDING_NODE_WORKER) {
   const root = mkdtempSync(join(process.env.HAPPIER_LANDING_WORKER_ROOT, 'n'));

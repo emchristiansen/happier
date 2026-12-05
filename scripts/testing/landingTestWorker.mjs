@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Package commands and their parallel shards use the same worker boundary in the landing lane.
 export function landingTestWorker(command, args, env = process.env) {
@@ -33,9 +34,10 @@ export function landingTestWorker(command, args, env = process.env) {
     const dir = `${root}/${name}`;
     sandbox.push('--perms', '0700', '--dir', dir, '--setenv', variable, dir);
   }
-  const preload = new URL('./landingNodeTestHome.mjs', import.meta.url).href;
+  // CommonJS through --require, so Node entry points keep their own loader (landingNodeTestHome.cjs says why).
+  const preload = fileURLToPath(new URL('./landingNodeTestHome.cjs', import.meta.url));
   const options = env.NODE_OPTIONS ?? '';
-  const flag = '--import=' + preload;
+  const flag = '--require=' + preload;
   sandbox.push('--unsetenv', 'HAPPIER_LANDING_NODE_WORKER', '--setenv', 'NODE_OPTIONS',
     options.split(/\s+/).includes(flag) ? options : [options, flag].filter(Boolean).join(' '));
   // Bubblewrap's PID 1 reaps orphans until the command exits.
