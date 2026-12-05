@@ -149,7 +149,7 @@ export function shouldVitestShardRunProceedWithoutFiles({ fileCount, passthrough
 
 export function partitionVitestFilesIntoShards(files, shardCount) {
   const count = Number.isFinite(shardCount) && shardCount > 0 ? Math.floor(shardCount) : 1;
-  const buckets = Array.from({ length: count }, () => []);
+  const buckets = Array.from({ length: count }, () => /** @type {string[]} */ ([]));
   const uiRoot = fileURLToPath(new URL('../', import.meta.url));
   const filesByCost = Array.from(files ?? []).filter(Boolean).sort().map((file) => {
     const relative = path.isAbsolute(file) ? path.relative(uiRoot, file) : file;
