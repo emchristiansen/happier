@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
+import { landingTestWorker } from '../../../scripts/testing/landingTestWorker.mjs';
 import {
   recordVitestShardsWithoutReport,
   runVitestShardPool,
@@ -132,8 +133,7 @@ export function resolveVitestConfigPath(argv) {
 
 function spawnVitest({ args, nodeOptions }) {
   return runManagedChildCommand({
-    command: 'vitest',
-    args,
+    ...landingTestWorker('vitest', args, { ...process.env, NODE_OPTIONS: nodeOptions }),
     spawnOptions: {
       env: {
         ...process.env,

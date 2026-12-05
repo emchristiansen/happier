@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import os from 'node:os';
+import { landingTestWorker } from '../../../scripts/testing/landingTestWorker.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -208,8 +209,7 @@ async function resolveVitestTestFiles({ configPath, nodeOptions, passthroughArgs
 
 function spawnVitestRun({ configPath, nodeOptions, passthroughArgs, positionalFilters, files, timeoutMs }) {
   return runManagedChildCommand({
-    command: 'vitest',
-    args: buildVitestShardRunArgs({ configPath, passthroughArgs, positionalFilters, files }),
+    ...landingTestWorker('vitest', buildVitestShardRunArgs({ configPath, passthroughArgs, positionalFilters, files }), { ...process.env, NODE_OPTIONS: nodeOptions }),
     spawnOptions: {
       env: {
         ...process.env,

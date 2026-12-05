@@ -2,19 +2,8 @@
 # `yarn -s test:unit` (scripts/testing/runRootTests.ts: shared packages, ui, cli, server, stack), and judges it against
 # its base (Orchestrator ruling n652, 2026-12-04): a change must not make the lane worse.
 #
-# A failure is one row {suite, id}: a vitest test case, a vitest file that failed to run, a shard that ended without a
-# report, or a command that failed with no failing test of its own (scripts/testing/landingTestReport.mjs writes what
-# each one records). KNOWN_BASE_FAILURES lists the rows that fail on the base head in this same lane. The verdict:
-#   0   every failing row is listed, or passed when rerun once alone (a listed row that now passes is printed, so its
-#       row can be deleted);
-#   1   some failing row is not listed and failed again alone, or cannot be rerun alone; the file LANDING_VERDICT names
-#       says `failed = ["test:unit"]`;
-#   75  the lane was ended from outside (a signal), so there is no verdict and the queue runs it again
-#       (Muninn landing/pipeline/README.md, "The exit contract").
-# The rerun is the Orchestrator's ruling n680 (2026-12-04), not Eric's: a failure that appears only under load passes
-# this judge. Each rerun is printed and appended to FLAKE_RERUNS, so a test that keeps needing it is visible.
-# `nu scripts/landing/test.nu record-base-failures`, run on the base head in the queue's environment, writes
-# KNOWN_BASE_FAILURES from that run instead of judging it. No test is left out of the run because it is listed.
+# Judge the first outcome of each recorded identity against the base ledger.
+# Exit 75 preserves the queue's existing interruption contract.
 
 const INTERRUPTED = 75
 const LANE = "test:unit"
@@ -37,41 +26,25 @@ const LEFT_OUT_TESTS = [
 # small enough that a real hang still ends the run. Reconsider if the load or the test changes.
 const LOADED_TEST_TIMEOUT_MS = 60000
 
-# How many of the ui package's vitest shards run at once (apps/ui/scripts/runVitestShards.mjs reads it from
-# HAPPIER_UI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The ui lane is 32 shards, each 5 to 9
-# minutes under the load of 2026-12-03, so one at a time held a slot for over three hours (queue owner, 2026-12-04).
-# 8: each shard is one vitest process with one fork (vitest.config.ts maxForks) and a heap of at most a third of
-# memory; the workstation has 256 cores and 754 GiB with about 120 GiB free tonight, so eight such processes fit
-# beside the other slots, and 32 shards finish in four waves. Every shard's verdict still counts. Reconsider if the
-# shard count, the per-shard heap or the workstation's free memory changes.
-const UI_VITEST_SHARD_CONCURRENCY = 8
-
-# How many of the cli package's unit shards run at once (apps/cli/scripts/runVitestShards.mjs reads it from
-# HAPPIER_CLI_VITEST_SHARD_CONCURRENCY; unset, developers keep one at a time). The cli lane is 64 shards, about 110 s each
-# under the load of 2026-12-04, so one at a time would hold a slot for about two hours (lane run of 2026-12-04, candidate
-# 4e1f3563: 27 shards in 51 minutes). 8: each shard is one vitest process with at most two forks (runVitestShards.mjs, maxWorkers 2), so eight
-# shards are sixteen forks, fewer than the ui stage's eight full-heap processes that ran beside the other slots tonight;
-# 64 shards finish in eight waves. The isolated runs after the shards stay one at a time (they spawn and kill process
-# trees). Every shard's verdict still counts. Reconsider if the shard count, the per-shard worker bound or the
-# workstation's free memory changes.
-const CLI_VITEST_SHARD_CONCURRENCY = 8
-
 # The rows that fail on the base head in this lane, written only by `record-base-failures` (its header says how).
 const KNOWN_BASE_FAILURES = "scripts/landing/known-base-failures.toml"
 
 
-# Every rerun of a failure not on the base, kept in the candidate's tree (committed by whoever carries it) and, so that
-# it survives the slot, under the queue's state directory as well (Orchestrator ruling n680, 2026-12-04).
-const FLAKE_RERUNS = "scripts/landing/flake-reruns.toml"
-const FLAKE_RERUNS_KEPT = "happier-landing/flake-reruns.toml"
-
-# The environment of the lane and of every rerun; `reports` is where landingTestReport.mjs writes.
-def lane-env [reports: string] {
+# Coreutils nproc observes affinity and the cgroup v2 CPU quota inside the stage scope.
+def lane-env [reports: string, workers: string] {
+  # Keep the established eight-shard ceiling when the inherited allocation is larger.
+  let width = ([8 (^nproc | str trim | into int)] | math min | into string)
   {
     HAPPIER_LANDING_TEST_EXCLUDE: ($LEFT_OUT_TESTS | str join "\n")
     HAPPIER_LANDING_LOADED_TEST_TIMEOUT_MS: ($LOADED_TEST_TIMEOUT_MS | into string)
-    HAPPIER_UI_VITEST_SHARD_CONCURRENCY: ($UI_VITEST_SHARD_CONCURRENCY | into string)
-    HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: ($CLI_VITEST_SHARD_CONCURRENCY | into string)
+    HAPPIER_UI_VITEST_SHARD_CONCURRENCY: $width
+    HAPPIER_CLI_VITEST_SHARD_CONCURRENCY: $width
+    HAPPIER_CLI_VITEST_MAX_WORKERS: "1"
+    VITEST_MAX_FORKS: "1"
+    VITEST_MIN_FORKS: "1"
+    VITEST_MAX_THREADS: "1"
+    VITEST_MIN_THREADS: "1"
+    HAPPIER_LANDING_WORKERS: $workers
     HAPPIER_LANDING_TEST_REPORT_DIR: $reports
   }
 }
@@ -79,9 +52,11 @@ def lane-env [reports: string] {
 # Runs the lane with every failure recorded under a fresh report directory; returns its exit and its failing rows.
 def run-lane [] {
   let reports = (^mktemp -d -t "happier-landing-test-report.XXXXXXXX" | str trim)
-  let exit = (with-env (lane-env $reports) {
+  let workers = (^mktemp -d -t "hw.XXXXXXXX" | str trim)
+  let exit = (with-env (lane-env $reports $workers) {
     try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
   })
+  ^rm -rf $workers
   let rows = (failing-rows $reports $exit)
   ^rm -rf $reports
   {exit: $exit, rows: $rows}
@@ -98,25 +73,23 @@ def suite-of [command: string] {
   if ($command | is-empty) { $LANE } else { $command | split row "/" | first }
 }
 
-# The failing vitest cases and files in one json report; each carries what a rerun of it alone needs: its
-# repository-relative file and, for a case, its describe titles then its own title.
+# Preserve each failing case or file as its base-ledger identity.
 def vitest-failures [result: record, root: string] {
   $result.testResults | each {|file|
     let name = ($file.name | str replace $root "")
     let failed = ($file.assertionResults | where status == "failed")
     if ($failed | is-empty) {
-      if $file.status == "failed" { [{id: $name, rerun: {file: $name, names: []}}] } else { [] }
+      if $file.status == "failed" { [{id: $name}] } else { [] }
     } else {
       $failed | each {|case|
         let names = ($case.ancestorTitles | append $case.title)
-        {id: ([$name ...$names] | str join " > "), rerun: {file: $name, names: $names}}
+        {id: ([$name ...$names] | str join " > ")}
       }
     }
   } | flatten
 }
 
-# Every failing row of the lane: {suite, id, rerun}, where rerun is null for a row no single vitest run can repeat
-# (a report-less shard, a failed command, a vitest run that failed with no failing test).
+# Attribute failures to their innermost command.
 def failing-rows [reports: string, exit: int] {
   let root = $"($env.PWD)/"
   let files = (glob $"($reports)/*.json" | each {|file| (report-name $file) | insert file $file })
@@ -124,11 +97,11 @@ def failing-rows [reports: string, exit: int] {
     let result = (open --raw $report.file | from json)
     let cases = (vitest-failures $result $root | each {|row| $row | insert command $report.command })
     if ($cases | is-empty) and (not $result.success) {
-      [{command: $report.command, id: $"($report.command): a vitest run failed with no failing test", rerun: null}]
+      [{command: $report.command, id: $"($report.command): a vitest run failed with no failing test"}]
     } else { $cases }
   } | flatten)
   let shards = ($files | where kind == "shard"
-    | each {|report| {command: $report.command, id: (open --raw $report.file | from json | get id), rerun: null} })
+    | each {|report| {command: $report.command, id: (open --raw $report.file | from json | get id)} })
   let tests = ($vitest | append $shards)
   let failed_commands = ($files | where kind == "command" | where {|report| not (open --raw $report.file | from json | get passed) })
   # A failed command is a row only if nothing under it, a test or a failed command it ran, is a row already.
@@ -136,11 +109,11 @@ def failing-rows [reports: string, exit: int] {
   let commands = ($failed_commands
     | where {|report| not ($tests | any {|row| $row.command == $report.command }) }
     | where {|report| not ($below | any {|command| $command | str starts-with $"($report.command)/" }) }
-    | each {|report| {command: $report.command, id: $"($report.command): failed with no failing test of its own", rerun: null} })
+    | each {|report| {command: $report.command, id: $"($report.command): failed with no failing test of its own"} })
   let found = ($tests | append $commands
-    | each {|row| {suite: (suite-of $row.command), id: $row.id, rerun: $row.rerun} } | uniq-by suite id | sort-by suite id)
+    | each {|row| {suite: (suite-of $row.command), id: $row.id} } | uniq-by suite id | sort-by suite id)
   if $exit != 0 and ($found | is-empty) {
-    [{suite: $LANE, id: $"the lane exited ($exit) with no failure recorded", rerun: null}]
+    [{suite: $LANE, id: $"the lane exited ($exit) with no failure recorded"}]
   } else { $found }
 }
 
@@ -158,76 +131,10 @@ def judge [rows: list] {
   $new
 }
 
-# The directory of the package that owns a repository-relative file: its nearest ancestor with a package.json.
-def package-of [file: string] {
-  mut dir = ($file | path dirname)
-  while not ($dir | is-empty) and not ($"($dir)/package.json" | path exists) { $dir = ($dir | path dirname) }
-  $dir
-}
-
-# Reruns one failing row alone, once, through the vitest config its package's tests run under (its own
-# vitest.config.ts, or the repository's for the packages that name it): its file, and for a case a -t filter that
-# matches its full name exactly. Returns "passed", "failed", "not found" (the rerun ran no such test) or
-# "not rerunnable" (the row is not one vitest test or file).
-def rerun-alone [row: record] {
-  if $row.rerun == null { return "not rerunnable" }
-  let root = $env.PWD
-  let package = (package-of $row.rerun.file)
-  let package_dir = (if ($package | is-empty) { $root } else { $"($root)/($package)" })
-  let own_config = $"($package_dir)/vitest.config.ts"
-  let config = (if ($own_config | path exists) { $own_config } else { $"($root)/vitest.config.ts" })
-  let file = $"($root)/($row.rerun.file)"
-  let filter = (if ($row.rerun.names | is-empty) { [] } else {
-    let full = ($row.rerun.names | str join " ")
-    ["-t" $"^($full | str replace --all --regex '([\\^$.|?*+()\[\]{}/])' '\$1')$"]
-  })
-  let reports = (^mktemp -d -t "happier-landing-rerun.XXXXXXXX" | str trim)
-  with-env ((lane-env $reports) | insert HAPPIER_LANDING_TEST_COMMAND "rerun") {
-    do {
-      cd $package_dir
-      try { ^node $"($root)/node_modules/vitest/vitest.mjs" run --config $config $file ...$filter } catch { }
-    }
-  }
-  let results = (glob $"($reports)/vitest--*.json" | each {|report| open --raw $report | from json | get testResults } | flatten
-    | where {|file| ($file.name | str replace $"($root)/" "") == $row.rerun.file })
-  ^rm -rf $reports
-  let ran = (if ($row.rerun.names | is-empty) { $results } else {
-    $results | get assertionResults | flatten
-      | where {|case| ($case.ancestorTitles | append $case.title) == $row.rerun.names and $case.status != "skipped" and $case.status != "pending" }
-  })
-  if ($ran | is-empty) { "not found" } else if ($ran | all {|entry| $entry.status == "passed" }) { "passed" } else { "failed" }
-}
-
-# Appends the reruns to FLAKE_RERUNS in this tree and to the kept copy under the state directory.
-def record-reruns [reruns: list] {
-  let header = [
-    "# Every failure not on the base that the landing test reran alone (scripts/landing/test.nu, Orchestrator ruling"
-    "# n680): outcome \"passed\" means it failed in the lane but passed alone, so the run was not red for it. A test"
-    "# that keeps appearing here is a flake its owner fixes. Appended by the landing test; the queue keeps a copy at"
-    "# $XDG_STATE_HOME/happier-landing/flake-reruns.toml, from which this file is refreshed when committed."
-    ""
-  ]
-  let state = ($env.XDG_STATE_HOME? | default $"($env.HOME)/.local/state")
-  for target in [$FLAKE_RERUNS $"($state)/($FLAKE_RERUNS_KEPT)"] {
-    mkdir ($target | path dirname)
-    let earlier = (if ($target | path exists) { open $target | get rerun? | default [] } else { [] })
-    ($header | str join "\n") + ({rerun: ($earlier | append $reruns)} | to toml) | save --force $target
-  }
-}
-
-# Judges the failing rows: those not on the base are rerun alone, printed and recorded; exits with the verdict.
+# An unexpected first-pass failure is the verdict.
 def verdict [rows: list] {
-  let new = (judge $rows)
-  let run = (^git rev-parse HEAD | str trim)
-  let date = (date now | format date "%Y-%m-%dT%H:%M:%S%:z")
-  let reruns = ($new | each {|row|
-    let outcome = (rerun-alone $row)
-    print $"[landing] RERUN ($outcome) ($row.suite): ($row.id)"
-    {suite: $row.suite, id: $row.id, run: $run, date: $date, outcome: $outcome}
-  })
-  if not ($reruns | is-empty) { record-reruns $reruns }
-  let red = ($reruns | where outcome != "passed")
-  print $"[landing] verdict: (if ($red | is-empty) { 'green' } else { 'red' }); ($reruns | where outcome == 'passed' | length) passed alone, ($red | length) did not"
+  let red = (judge $rows)
+  print $"[landing] verdict: (if ($red | is-empty) { 'green' } else { 'red' }); ($red | length) unexpected failure\(s\)"
   if ($env.LANDING_VERDICT? != null) {
     {failed: (if ($red | is-empty) { [] } else { [$LANE] })} | to toml | save --force $env.LANDING_VERDICT
   }
@@ -242,16 +149,9 @@ def main [] {
   verdict $lane.rows
 }
 
-# Judges a finished run again from the FAILING lines its log printed, with the reruns, in this checkout. A case row's
-# rerun is read back from its id (file, then titles, joined by " > "), so a title that itself holds " > " is not found
-# and stays red.
+# Re-evaluate the recorded identities against the current ledger without executing tests.
 def "main judge-log" [log: path] {
-  let rows = (open --raw $log | lines | parse --regex '^\[landing\] FAILING (?<suite>[^:]+): (?<id>.*)$' | each {|row|
-    let parts = ($row.id | split row " > ")
-    let file = ($parts | first)
-    let rerun = (if ($file | path exists) { {file: $file, names: ($parts | skip 1)} } else { null })
-    {suite: $row.suite, id: $row.id, rerun: $rerun}
-  })
+  let rows = (open --raw $log | lines | parse --regex '^\[landing\] FAILING (?<suite>[^:]+): (?<id>.*)$')
   verdict $rows
 }
 

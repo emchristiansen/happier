@@ -98,7 +98,7 @@ export async function writeStalledVersionCodexWrapper(params: Readonly<{
     const versionWrapperPidPath = join(params.dir, 'version-wrapper.pid');
     const versionDescendantPidPath = join(params.dir, 'version-descendant.pid');
     const node = JSON.stringify(process.execPath);
-    const stall = 'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);';
+    const stall = 'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); process.stdout.write("ready"); setInterval(() => {}, 1000);';
     const background = params.versionRoot === 'exits' ? ' &' : '';
     await writeFile(path, [
         '#!/bin/sh',

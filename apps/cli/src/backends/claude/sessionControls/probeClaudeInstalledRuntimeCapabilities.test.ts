@@ -351,15 +351,13 @@ describe('installed runtime real-process lifecycle', () => {
       return realKill(pid, signal);
     });
     const controller = new AbortController();
-    let result: unknown;
-    let settled = false;
     const operation = probeClaudeInstalledRuntimeCapabilities({
       cwd: runtime.directory, timeoutMs: 1_000, processEnv: runtime.processEnv,
       ...(callerOwned ? { signal: controller.signal } : {}),
-    }).then(value => { result = { status: 'fulfilled', value }; settled = true; },
-      (reason: unknown) => { result = { status: 'rejected', reason }; settled = true; });
+    }).then(value => ({ status: 'fulfilled', value }),
+      (reason: unknown) => ({ status: 'rejected', reason }));
     try {
-      await vi.waitFor(() => expect(settled).toBe(true), { timeout: 5_000 });
+      const result = await operation;
       expect(runtime.pids().map(isAlive)).toEqual([true]);
       if (callerOwned) {
         expect(result).toMatchObject({ status: 'rejected', reason: { code: 'process_tree_termination_incomplete' } });

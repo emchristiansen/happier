@@ -257,7 +257,7 @@ describe('claude sdk query exit handling', () => {
     const returning = response.return();
     void returning.catch(() => undefined);
     try {
-      await expect(withTimeout(returning, 5000, 'owned query termination failure')).rejects.toMatchObject({
+      await expect(returning).rejects.toMatchObject({
         code: 'process_tree_termination_incomplete',
       });
       expect(processExited).toBe(false);
