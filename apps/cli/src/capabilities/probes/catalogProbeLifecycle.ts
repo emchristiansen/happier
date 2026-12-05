@@ -33,9 +33,18 @@ export async function withDiscoveryLifecycle<T>(
 export type NativeCatalogCleanup = () => Promise<void> | void;
 export type RegisterNativeCatalogCleanup = (cleanup: NativeCatalogCleanup) => void;
 
+// RPC deadlines use their own clock, independent of provider startup and shutdown.
+export const catalogRequestClock = {
+  now: () => Date.now(),
+  schedule: (expire: () => void, delay: number) => {
+    const timer = setTimeout(expire, delay);
+    return () => clearTimeout(timer);
+  },
+};
+
 export function remainingCatalogProbeMs(params: CatalogProbeLifecycle): number {
   params.signal?.throwIfAborted();
-  const remainingMs = params.deadlineAt === undefined ? params.timeoutMs : params.deadlineAt - Date.now();
+  const remainingMs = params.deadlineAt === undefined ? params.timeoutMs : params.deadlineAt - catalogRequestClock.now();
   if (!Number.isFinite(remainingMs) || remainingMs <= 0) throw new Error('Native catalog probe timed out');
   return remainingMs;
 }
@@ -47,22 +56,22 @@ export async function withCatalogProbeLifecycle<T>(
   cleanup?: () => Promise<void> | void,
 ): Promise<T> {
   const controller = new AbortController();
-  const deadlineAt = params.deadlineAt ?? Date.now() + params.timeoutMs;
+  const deadlineAt = params.deadlineAt ?? catalogRequestClock.now() + params.timeoutMs;
   const onAbort = () => controller.abort(params.signal?.reason);
   params.signal?.addEventListener('abort', onAbort, { once: true });
   if (params.signal?.aborted) onAbort();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
   let stop: (() => void) | undefined;
   try {
     const timeoutMs = remainingCatalogProbeMs({ ...params, deadlineAt, signal: controller.signal });
     const stopped = new Promise<never>((_, reject) => {
       stop = () => reject(controller.signal.reason);
       controller.signal.addEventListener('abort', stop, { once: true });
-      timer = setTimeout(() => controller.abort(new Error('Native catalog probe timed out')), timeoutMs);
+      cancelDeadline = catalogRequestClock.schedule(() => controller.abort(new Error('Native catalog probe timed out')), timeoutMs);
     });
     return await Promise.race([run({ timeoutMs, deadlineAt, signal: controller.signal }), stopped]);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    cancelDeadline?.();
     if (stop) controller.signal.removeEventListener('abort', stop);
     params.signal?.removeEventListener('abort', onAbort);
     controller.abort();

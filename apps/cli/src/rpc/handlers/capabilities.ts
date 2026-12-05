@@ -22,6 +22,7 @@ import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { probeAgentModelsBestEffort } from '@/capabilities/probes/agentModelsProbe';
 import { probeAgentModesBestEffort } from '@/capabilities/probes/agentModesProbe';
 import { probeAgentConfigOptionsBestEffort } from '@/capabilities/probes/agentConfigOptionsProbe';
+import { shareCatalogProbe } from '@/capabilities/probes/shareCatalogProbe';
 import { probeAgentCatalogs } from '@/capabilities/probes/agentCatalogsProbe';
 import { remainingCatalogProbeMs, withCatalogProbeLifecycle, type CatalogDiscoveryLifecycle, type CatalogProbeLifecycle, type NativeCatalogCleanup, type RegisterNativeCatalogCleanup } from '@/capabilities/probes/catalogProbeLifecycle';
 import { buildAgentProbeCacheKey } from '@/capabilities/probes/buildAgentProbeCacheKey';
@@ -58,62 +59,6 @@ import { resolveProfileForAgent } from '@/settings/profiles/resolveProfileForAge
 import type { PreflightSessionControlsProbeMethod as CliProbeMethod } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 
 const DEFAULT_PROBE_MODELS_TIMEOUT_MS = 30_000;
-// Only share an active launch. The composer lifecycle owns its settled catalog snapshot.
-type CatalogProbeOperation = {
-    controller: AbortController;
-    promise: Promise<CapabilitiesInvokeResponse>;
-    waiters: number;
-    cleanup: NativeCatalogCleanup | null;
-};
-const catalogProbeRequests = new Map<string, CatalogProbeOperation>();
-
-async function shareCatalogProbe(
-    key: string,
-    lifecycle: Required<CatalogProbeLifecycle>,
-    run: (lifecycle: CatalogDiscoveryLifecycle, registerCleanup?: RegisterNativeCatalogCleanup) => Promise<CapabilitiesInvokeResponse>,
-    registerCleanup?: RegisterNativeCatalogCleanup,
-): Promise<CapabilitiesInvokeResponse> {
-    lifecycle.signal.throwIfAborted();
-    let operation = catalogProbeRequests.get(key);
-    if (operation?.controller.signal.aborted) operation = undefined;
-    if (!operation) {
-        const controller = new AbortController();
-        const created: CatalogProbeOperation = {
-            controller,
-            waiters: 0,
-            cleanup: null,
-            promise: Promise.resolve().then(() => run(
-                { signal: controller.signal },
-                (cleanup) => { created.cleanup = cleanup; },
-            )),
-        };
-        operation = created;
-        catalogProbeRequests.set(key, created);
-        void created.promise.finally(() => {
-            if (catalogProbeRequests.get(key) === created) catalogProbeRequests.delete(key);
-        }).catch(() => undefined);
-    }
-    const shared = operation;
-    registerCleanup?.(() => shared.controller.signal.aborted ? shared.cleanup?.() : undefined);
-    shared.waiters += 1;
-    let released = false;
-    const release = () => {
-        if (released) return;
-        released = true;
-        shared.waiters -= 1;
-        if (shared.waiters === 0) {
-            shared.controller.abort(lifecycle.signal.reason);
-        }
-    };
-    lifecycle.signal.addEventListener('abort', release, { once: true });
-    try {
-        return await shared.promise;
-    } finally {
-        lifecycle.signal.removeEventListener('abort', release);
-        release();
-    }
-}
-
 function titleCase(value: string): string {
     if (!value) return value;
     return `${value[0].toUpperCase()}${value.slice(1)}`;
@@ -407,8 +352,8 @@ async function invokeCliProbeMethod(
 async function prepareAndInvokeCliProbeMethod(
     agentId: AgentCatalogEntry['id'],
     method: CliProbeMethod,
-    params?: Record<string, unknown>,
-    lifecycle?: Required<CatalogProbeLifecycle>,
+    params: Record<string, unknown> | undefined,
+    lifecycle: Required<CatalogProbeLifecycle>,
     registerCleanup?: RegisterNativeCatalogCleanup,
 ): Promise<CapabilitiesInvokeResponse> {
     const connectedServices = parseProbeConnectedServices(params);
@@ -416,7 +361,7 @@ async function prepareAndInvokeCliProbeMethod(
     const preflightAdapter = entry?.getPreflightSessionControlsProbeAdapter
         ? await entry.getPreflightSessionControlsProbeAdapter().catch(() => null)
         : null;
-    if (lifecycle) remainingCatalogProbeMs(lifecycle);
+    remainingCatalogProbeMs(lifecycle);
     const hasSelectedConnectedAccount = Boolean(connectedServices && Object.values(connectedServices.bindingsByServiceId)
         .some((binding) => binding.source === 'connected'));
     const connectedServiceAuthStrategy = preflightAdapter?.connectedServiceAuth === 'materialized-env'
@@ -436,9 +381,7 @@ async function prepareAndInvokeCliProbeMethod(
         { ...params, agentId },
         { requireCredentials: hasSelectedConnectedAccount && connectedServiceAuthStrategy !== 'not-required' },
     );
-    if (lifecycle) remainingCatalogProbeMs(lifecycle);
-    const timeoutMsRaw = (params ?? {}).timeoutMs;
-    const timeoutMs = typeof timeoutMsRaw === 'number' ? timeoutMsRaw : DEFAULT_PROBE_MODELS_TIMEOUT_MS;
+    remainingCatalogProbeMs(lifecycle);
     const cwd = resolveProbeCwd((params ?? {}).cwd);
     const profileId = parseProbeProfileId(params);
     let profileProcessEnv: NodeJS.ProcessEnv;
@@ -464,7 +407,7 @@ async function prepareAndInvokeCliProbeMethod(
             },
         };
     }
-    if (lifecycle) remainingCatalogProbeMs(lifecycle);
+    remainingCatalogProbeMs(lifecycle);
     const selectedEnv = validateEnvVarRecordStrict(params?.environmentVariables);
     if (!selectedEnv.ok) return { ok: false, error: { code: 'invalid-request', message: selectedEnv.error } };
     const selectedEnvOverlay = stripDaemonOwnedChildEnvOverrides(selectedEnv.env);
@@ -476,7 +419,7 @@ async function prepareAndInvokeCliProbeMethod(
             ...Object.keys(selectedEnvOverlay),
         ]))),
     };
-    const runProbe = async (probeLifecycle: CatalogDiscoveryLifecycle | undefined = lifecycle, registerNativeCleanup = registerCleanup): Promise<CapabilitiesInvokeResponse> => {
+    const runProbe = async (probeLifecycle: CatalogDiscoveryLifecycle = lifecycle, registerNativeCleanup = registerCleanup): Promise<CapabilitiesInvokeResponse> => {
         let connectedServiceProbeEnvironment: ConnectedServiceProbeEnvironment;
         try {
             connectedServiceProbeEnvironment = await resolveConnectedServiceProbeEnvironment({
@@ -487,11 +430,11 @@ async function prepareAndInvokeCliProbeMethod(
                 accountSettings: probeContext.accountSettings,
                 requiresMaterializedAuth,
                 processEnv: profileProcessEnv,
-                signal: probeLifecycle?.signal,
+                signal: probeLifecycle.signal,
                 onCleanup: registerNativeCleanup,
             });
         } catch {
-            probeLifecycle?.signal?.throwIfAborted();
+            probeLifecycle.signal?.throwIfAborted();
             return {
                 ok: false,
                 error: {
@@ -505,13 +448,11 @@ async function prepareAndInvokeCliProbeMethod(
         const cleanupConnected = () => connectedCleanup ??= Promise.resolve().then(() => connectedServiceProbeEnvironment.cleanup?.());
         try {
             if (connectedServiceProbeEnvironment.cleanup) registerNativeCleanup?.(cleanupConnected);
-            probeLifecycle?.signal?.throwIfAborted();
+            probeLifecycle.signal?.throwIfAborted();
             const commonParams = {
                 agentId,
                 backendTarget: probeContext.backendTarget,
                 cwd,
-
-                ...(probeLifecycle ? { deadlineAt: probeLifecycle.deadlineAt, signal: probeLifecycle.signal } : {}),
                 ...(registerNativeCleanup ? { onNativeCleanup: (nativeCleanup: NativeCatalogCleanup) => registerNativeCleanup(async () => {
                     try {
                         await nativeCleanup();
@@ -529,10 +470,11 @@ async function prepareAndInvokeCliProbeMethod(
             };
 
             if (method === 'probeCatalogs') {
-                const budget = probeLifecycle ?? { timeoutMs };
+                const budget = probeLifecycle.timeoutMs === undefined ? probeLifecycle
+                    : { ...probeLifecycle, timeoutMs: remainingCatalogProbeMs(probeLifecycle) };
                 return { ok: true, result: await probeAgentCatalogs({ ...commonParams, ...budget, bypassCache: params?.bypassCache === true }) };
             }
-            const timedParams = { ...commonParams, timeoutMs: lifecycle ? remainingCatalogProbeMs(lifecycle) : timeoutMs };
+            const timedParams = { ...commonParams, ...lifecycle, timeoutMs: remainingCatalogProbeMs(lifecycle) };
             if (method === 'probeModels') {
                 const result = await probeAgentModelsBestEffort({ ...timedParams, bypassCache: params?.bypassCache === true });
                 return { ok: true, result };
@@ -560,7 +502,7 @@ async function prepareAndInvokeCliProbeMethod(
         variant: `${resolveAgentProbeVariant({ agentId, backendTarget: probeContext.backendTarget,
             accountSettings: probeContext.accountSettings, connectedServices, processEnv: profileProcessEnv })}:${scopeFingerprint}`,
     });
-    return await shareCatalogProbe(scopeKey, lifecycle!, runProbe, registerCleanup);
+    return await shareCatalogProbe(scopeKey, lifecycle, runProbe, registerCleanup);
 }
 
 async function getConnectedServiceAuthSupport(agentId: AgentCatalogEntry['id']): Promise<CapabilitiesInvokeResponse> {

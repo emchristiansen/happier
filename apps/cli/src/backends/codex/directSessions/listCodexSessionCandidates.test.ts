@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildCodexAgentRuntimeDescriptorV1 } from '@happier-dev/protocol';
-import { waitForCondition } from '@/testkit/async/waitFor';
+import * as nativeClient from '../appServer/client/withCodexAppServerClient';
 import {
   createCodexAppServerProcessEnv,
   writeFakeCodexAppServerScript,
@@ -56,7 +56,16 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
   );
 }
 
-async function createMutableAppServerListing(listBudgetMs = 5000) {
+function pauseForegroundBudget(listBudgetMs: number) {
+  const schedule = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    const timer = schedule(callback, delay, ...args);
+    if (delay === listBudgetMs) clearTimeout(timer);
+    return timer;
+  });
+}
+
+async function createMutableAppServerListing(listBudgetMs: number, updatedAt = Math.floor(Date.now() / 1000)) {
   const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-snapshot-'));
   const codexHome = join(root, 'codex-home');
   await mkdir(codexHome, { recursive: true });
@@ -76,7 +85,7 @@ async function createMutableAppServerListing(listBudgetMs = 5000) {
       '    process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + "\\n");',
       '  } else if (msg.method === "thread/list") {',
       '    const state = JSON.parse(await readFile(statePath, "utf8"));',
-      '    const updatedAt = Math.floor(Date.now() / 1000);',
+      `    const updatedAt = ${updatedAt};`,
       '    const data = msg.params.archived ? [] : [{ id: "native-only-thread", name: "Native title", createdAt: updatedAt, updatedAt }];',
       '    process.stdout.write(JSON.stringify(state.fail',
       '      ? { id: msg.id, error: { code: -32000, message: "Listing unavailable" } }',
@@ -596,79 +605,80 @@ describe('listCodexSessionCandidates', () => {
       'utf8',
     );
     const requestsPath = join(root, 'requests.jsonl');
-    const fakeAppServer = await writeFakeCodexAppServerThreadListScript({
-      dir: root,
-      requestsPath,
-      nonArchivedThreads: [{
-        id: sessionId,
-        preview: 'Thread from app-server',
-        ephemeral: false,
-        modelProvider: 'openai',
-        createdAt: 1_736_000_000,
-        updatedAt: 1_736_000_100,
-        status: 'notLoaded',
-        path: rollout,
-        cwd: '/repo/from-app-server',
-        cliVersion: '0.0.0',
-        source: 'vscode',
-        agentNickname: null,
-        agentRole: null,
-        gitInfo: null,
-        name: 'App-server title',
-        turns: [],
-      }],
-    });
-    const list = () => listCodexSessionCandidates({
-      source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, {
-        HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-        // Starting any subprocess takes longer than this, so the first listing cannot wait for it.
-        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '1',
-      }),
-      activeServerDir: join(root, 'servers', 'cloud'),
-      limit: 10,
-    });
+    const gate = await holdProviderRequest();
+    const launch = vi.spyOn(nativeClient, 'withCodexAppServerClient');
+    try {
+      const fakeAppServer = await writeFakeCodexAppServerThreadListScript({
+        dir: root,
+        requestsPath,
+        threadListGateUrl: gate.url,
+        nonArchivedThreads: [{
+          id: sessionId,
+          preview: 'Thread from app-server',
+          ephemeral: false,
+          modelProvider: 'openai',
+          createdAt: 1_736_000_000,
+          updatedAt: 1_736_000_100,
+          status: 'notLoaded',
+          path: rollout,
+          cwd: '/repo/from-app-server',
+          cliVersion: '0.0.0',
+          source: 'vscode',
+          agentNickname: null,
+          agentRole: null,
+          gitInfo: null,
+          name: 'App-server title',
+          turns: [],
+        }],
+      });
+      const list = () => listCodexSessionCandidates({
+        source: { kind: 'codexHome', home: 'user' },
+        env: createDirectSessionsEnv(codexHome, {
+          HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
+          // The provider cannot reply until both foreground listings have returned.
+          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '1',
+        }),
+        activeServerDir: join(root, 'servers', 'cloud'),
+        limit: 10,
+      });
 
-    const [first, concurrent] = await Promise.all([list(), list()]);
-    for (const listing of [first, concurrent]) {
-      expect(listing.candidates.map((candidate) => candidate.title)).toEqual(['Rollout title']);
-      expect(listing.searchIncomplete).toBe(true);
-    }
-
-    const countRequests = async (method: string) => {
-      try {
-        return (await readFile(requestsPath, 'utf8')).split('\n').filter((line) => line.includes(`"method":"${method}"`)).length;
-      } catch {
-        return 0;
+      const [first, concurrent] = await Promise.all([list(), list()]);
+      for (const listing of [first, concurrent]) {
+        expect(listing.candidates.map((candidate) => candidate.title)).toEqual(['Rollout title']);
+        expect(listing.searchIncomplete).toBe(true);
       }
-    };
-    await waitForCondition(async () => (await countRequests('thread/list')) > 0, {
-      timeoutMs: 5_000,
-      intervalMs: 25,
-      label: 'timed-out Codex app-server listing to keep running in the background',
-    });
 
-    let later: Awaited<ReturnType<typeof list>> | null = null;
-    await waitForCondition(async () => {
-      later = await list();
-      return later.candidates[0]?.title === 'App-server title';
-    }, {
-      timeoutMs: 5_000,
-      intervalMs: 25,
-      label: 'background app-server titles to reach a later listing',
-    });
-    expect(later!.searchIncomplete).toBeUndefined();
-    // Concurrent listings shared one app-server, and the fresh snapshot did not start another.
-    expect(await countRequests('initialize')).toBe(1);
+      const countRequests = async (method: string) => {
+        try {
+          return (await readFile(requestsPath, 'utf8')).split('\n').filter((line) => line.includes(`"method":"${method}"`)).length;
+        } catch {
+          return 0;
+        }
+      };
+      await gate.firstRequest;
+      expect(await countRequests('thread/list')).toBeGreaterThan(0);
+      gate.release();
+      await launch.mock.results[0].value;
+      const later = await list();
+      expect(later.candidates[0]?.title).toBe('App-server title');
+      expect(later.searchIncomplete).toBeUndefined();
+      // Concurrent listings shared one app-server, and the fresh snapshot did not start another.
+      expect(await countRequests('initialize')).toBe(1);
+    } finally {
+      await gate.close();
+    }
   });
 
   it('ages native-only snapshot activity using the canonical recent-activity window', async () => {
-    const fixture = await createMutableAppServerListing();
+    const listBudgetMs = 509;
+    pauseForegroundBudget(listBudgetMs);
+    const recordedAt = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(recordedAt * 1000);
+    const fixture = await createMutableAppServerListing(listBudgetMs, recordedAt);
     const first = await fixture.list();
     expect(first.candidates[0]?.activity).toBe('active_recently');
 
-    const now = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => now() + 6000);
+    clock.mockReturnValue(recordedAt * 1000 + 6000);
     const later = await fixture.list();
     expect(later.candidates[0]?.activity).toBe('idle');
     expect(later.candidates[0]?.title).toBe('Native title');
@@ -678,12 +688,7 @@ describe('listCodexSessionCandidates', () => {
     // Keep only this fixture's foreground clock stopped so the fallback awaits the failed refresh,
     // including disposal and removal from the in-flight map, before the fixture switches to success.
     const listBudgetMs = 509;
-    const schedule = globalThis.setTimeout;
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
-      const timer = schedule(callback, delay, ...args);
-      if (delay === listBudgetMs) clearTimeout(timer);
-      return timer;
-    });
+    pauseForegroundBudget(listBudgetMs);
     const invalidated = createDeferred<void>();
     const warn = logger.warnFile.bind(logger);
     vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
