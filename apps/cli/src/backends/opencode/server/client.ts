@@ -319,8 +319,8 @@ export type OpenCodeServerRuntimeClient = Readonly<{
   sessionStatusList: () => Promise<Record<string, { type?: string }>>;
   globalConfigGet: () => Promise<{ model?: string }>;
   agentsList: () => Promise<ReadonlyArray<{ id?: string; name: string; description?: string }>>;
-  appCommands: () => Promise<unknown[]>;
-  appSkills: () => Promise<unknown[]>;
+  appCommands: (budgetSignal?: AbortSignal) => Promise<unknown[]>;
+  appSkills: (budgetSignal?: AbortSignal) => Promise<unknown[]>;
   providersList: () => Promise<ReadonlyArray<{ id: string; env?: readonly string[]; models?: Record<string, unknown> }>>;
   mcpAdd: (opts: { directory?: string; name: string; config: unknown }) => Promise<OpenCodeMcpStatus>;
   mcpDisconnect: (opts: { directory: string; name: string }) => Promise<void>;
@@ -988,7 +988,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     });
   }
 
-  const readAppCatalog = async (path: '/command' | '/skill'): Promise<unknown[]> => {
+  const readAppCatalog = async (path: '/command' | '/skill', budgetSignal?: AbortSignal): Promise<unknown[]> => {
     const api = await ensureApiGeneration();
     const directory = resolveDirectory();
     // Activation and inventory must use the same server and credential despite managed refresh.
@@ -997,7 +997,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     const query = api.kind === 'v2' ? { 'location[directory]': directory } : { directory };
     const read = (route: string) => fetchJson<unknown>({
       url: buildUrl(catalogBaseUrl, route, query), method: 'GET', headers: catalogHeaders,
-      timeoutMs: httpTimeoutMs, signal: commandAbort.signal,
+      // The probe signal expires when its last live waiter leaves.
+      timeoutMs: budgetSignal && !env.HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS ? undefined : httpTimeoutMs,
+      signal: budgetSignal,
     });
     if (api.kind === 'v2') {
       // OpenCode 2.0.15/2.0.20 integration.list awaits Plugin.awaitActivation;
@@ -1222,8 +1224,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       const agents = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
       return Array.isArray(agents) ? agents as Array<{ id?: string; name: string; description?: string }> : [];
     },
-    appCommands: () => readAppCatalog('/command'),
-    appSkills: () => readAppCatalog('/skill'),
+    appCommands: (budgetSignal) => readAppCatalog('/command', budgetSignal),
+    appSkills: (budgetSignal) => readAppCatalog('/skill', budgetSignal),
     providersList: async () => {
       const api = await ensureApiGeneration();
       if (api.kind !== 'v2') {

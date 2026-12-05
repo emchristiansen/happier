@@ -51,7 +51,7 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
           lifecycle.signal.throwIfAborted();
         }
         discoveryBudgetMs(lifecycle);
-        const [commands, skills] = await Promise.all([client.appCommands(), client.appSkills()]);
+        const [commands, skills] = await Promise.all([client.appCommands(lifecycle.signal), client.appSkills(lifecycle.signal)]);
         return { commands, skills: normalizeOpenCodeAppSkills(skills) };
     }, cleanup);
   },

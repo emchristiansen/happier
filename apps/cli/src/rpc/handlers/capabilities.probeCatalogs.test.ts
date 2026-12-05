@@ -17,6 +17,8 @@ import { createEncryptedRpcTestClient } from './encryptedRpc.testkit';
 import { registerCapabilitiesHandlers } from './capabilities';
 // Load the real lazy RPC dependencies before starting the credential fixture's request clock.
 import '@/api/api';
+import * as openCodeServer from '@/backends/opencode/server/openCodeManagedServer';
+import { openCodePreflightSessionControlsProbeAdapter } from '@/backends/opencode/preflight/openCodePreflightSessionControlsProbeAdapter';
 import '@/backends/codex/preflight/codexPreflightSessionControlsProbeAdapter';
 import { createDeferred } from '@/testkit/async/deferred';
 import { withTempDir } from '@/testkit/fs/tempDir';
@@ -108,6 +110,45 @@ describe('capabilities.invoke pre-session catalogs', () => {
       reply.resolve();
       first.abort();
       second.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps OpenCode catalog HTTP alive for a live 120-second shared waiter', async () => {
+    vi.useFakeTimers();
+    const server = vi.spyOn(openCodeServer, 'startManagedOpenCodeServer').mockResolvedValue({
+      baseUrl: 'http://127.0.0.1:9999', pid: 42, close: async () => {}, logPath: '', apiGeneration: 'auto',
+    });
+    const started = createDeferred<void>();
+    const response = createDeferred<Response>();
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/global/health') return Response.json({ healthy: true, version: '1.18.33' });
+      if (path === '/skill') return Response.json([]);
+      if (path === '/command') {
+        const signal = init!.signal!;
+        started.resolve();
+        signal.addEventListener('abort', () => response.reject(signal.reason), { once: true });
+        return response.promise;
+      }
+      return new Response(null, { status: 404 });
+    });
+    try {
+      const pending = withCatalogProbeLifecycle({ timeoutMs: 120_000 }, waiter =>
+        catalogSharing.shareCatalogProbe('opencode-long-request', waiter, async lifecycle => ({
+          ok: true, result: await openCodePreflightSessionControlsProbeAdapter.probeCatalogsRaw!({
+            ...lifecycle, cwd: '/repo', processEnv: {}, accountSettings: { opencodeBackendMode: 'server' },
+          }),
+        })));
+      const completion = pending.catch((error: unknown) => error);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(70_000);
+      response.resolve(Response.json([{ name: 'review' }]));
+      expect(await completion).toMatchObject({ ok: true, result: { commands: [{ name: 'review' }] } });
+      expect(server).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockRestore();
+      server.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -510,6 +551,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
   }, 30_000);
 
   it('does not probe Gemini with ambient auth when its selected connected account is unavailable', async () => {
+    controlRequestClock();
     await withTempDir('gemini-preflight-catalogs-', async (cwd) => {
       const { call } = createEncryptedRpcTestClient({ scopePrefix: 'gemini-catalog-test', registerHandlers: registerCapabilitiesHandlers });
       const response = await call(RPC_METHODS.CAPABILITIES_INVOKE, {

@@ -19,7 +19,6 @@ import {
 
 import { listCodexSessionCandidates } from './listCodexSessionCandidates';
 import { listCodexDirectSessionCandidatesViaRollouts } from './listCodexDirectSessionCandidatesViaRollouts';
-import { readCodexAppServerStartupRpcTimeoutMs } from '@/backends/codex/appServer/client/codexAppServerRpcTimeout';
 
 // The fixture executables serve their own RPCs and do not spawn descendants.
 vi.mock('ps-list', () => ({ default: async () => [] }));
@@ -45,12 +44,7 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
     overrides.HAPPIER_CODEX_APP_SERVER_BIN ?? join(codexHome, 'missing-codex-app-server-binary'),
     {
       CODEX_HOME: codexHome,
-      // Complete fake-provider listings include the real startup lock and subprocess lifecycle.
-      // Use the canonical startup budget; individual RPCs retain the fixture RPC budget.
-      // Metadata assertions await the fixture; foreground-budget tests override this explicitly.
-      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: overrides.HAPPIER_CODEX_APP_SERVER_BIN
-        ? String(readCodexAppServerStartupRpcTimeoutMs(overrides))
-        : '5000',
+      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '5000',
       ...overrides,
     },
   );
@@ -62,6 +56,16 @@ function pauseForegroundBudget(listBudgetMs: number) {
     const timer = schedule(callback, delay, ...args);
     if (delay === listBudgetMs) clearTimeout(timer);
     return timer;
+  });
+}
+
+function nativeMetadataEnv(codexHome: string, binary: string) {
+  // Hold only the listing's foreground timer while the native fixture answers.
+  const budgetMs = 509;
+  pauseForegroundBudget(budgetMs);
+  return createDirectSessionsEnv(codexHome, {
+    HAPPIER_CODEX_APP_SERVER_BIN: binary,
+    HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(budgetMs),
   });
 }
 
@@ -176,7 +180,7 @@ describe('listCodexSessionCandidates', () => {
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
       activeServerDir: join(root, 'servers', 'cloud'),
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       limit: 10,
     });
     expect(result.candidates.map((candidate) => candidate.remoteSessionId)).toEqual(['user-session']);
@@ -572,7 +576,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -657,12 +661,14 @@ describe('listCodexSessionCandidates', () => {
       };
       await gate.firstRequest;
       expect(await countRequests('thread/list')).toBeGreaterThan(0);
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now());
       gate.release();
       await launch.mock.results[0].value;
       const later = await list();
       expect(later.candidates[0]?.title).toBe('App-server title');
       expect(later.searchIncomplete).toBeUndefined();
       // Concurrent listings shared one app-server, and the fresh snapshot did not start another.
+      expect(launch).toHaveBeenCalledTimes(1);
       expect(await countRequests('initialize')).toBe(1);
     } finally {
       await gate.close();
@@ -738,7 +744,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -771,7 +777,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -910,7 +916,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'connectedService', connectedServiceId: 'svc_1' },
-      env: createDirectSessionsEnv(firstHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(firstHome, fakeAppServer),
       activeServerDir,
       limit: 10,
     });
@@ -1185,9 +1191,10 @@ describe('listCodexSessionCandidates', () => {
       }],
     });
 
+    const env = nativeMetadataEnv(codexHome, fakeAppServer);
     const first = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env,
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 1,
     });
@@ -1196,7 +1203,7 @@ describe('listCodexSessionCandidates', () => {
 
     const second = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env,
       activeServerDir: join(root, 'servers', 'cloud'),
       cursor: first.nextCursor ?? undefined,
       limit: 1,
