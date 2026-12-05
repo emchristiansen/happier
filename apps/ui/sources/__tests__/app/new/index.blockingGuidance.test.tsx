@@ -244,6 +244,8 @@ vi.mock('@/components/ui/popover', async (importOriginal) => {
     };
 });
 
+const Screen = (await import('@/app/(app)/new')).default;
+
 afterEach(() => {
     mockState.platform = 'web';
     mockState.enhancedWizard = false;
@@ -276,7 +278,6 @@ afterEach(() => {
 describe('/new (blocking guidance)', () => {
     it.each(['ios', 'android'])('lets users close blocking guidance on %s without creating a session', async (platform) => {
         mockState.platform = platform;
-        const Screen = (await import('@/app/(app)/new')).default;
         const screen = await renderScreen(React.createElement(Screen));
 
         expect(screen.findByType('SessionGettingStartedGuidance')).toBeTruthy();
@@ -290,7 +291,6 @@ describe('/new (blocking guidance)', () => {
     it('returns a directly opened native guidance page to home when there is no back stack', async () => {
         mockState.platform = 'ios';
         mockState.canGoBack = false;
-        const Screen = (await import('@/app/(app)/new')).default;
         const screen = await renderScreen(React.createElement(Screen));
 
         await pressTestInstanceAsync(screen.findByTestId('new-session-cancel'));
@@ -301,7 +301,6 @@ describe('/new (blocking guidance)', () => {
     it('leaves dismissal to the navigator for the native wizard presentation', async () => {
         mockState.platform = 'ios';
         mockState.enhancedWizard = true;
-        const Screen = (await import('@/app/(app)/new')).default;
         const screen = await renderScreen(React.createElement(Screen));
 
         expect(screen.findByType('SessionGettingStartedGuidance')).toBeTruthy();
@@ -312,7 +311,6 @@ describe('/new (blocking guidance)', () => {
         mockState.localSearchParams = {};
         mockState.shouldBlockNewSession = true;
 
-        const Screen = (await import('@/app/(app)/new')).default;
         await renderScreen(React.createElement(Screen));
 
         expect(mockState.routerSetParams).toHaveBeenCalledWith({
@@ -327,7 +325,6 @@ describe('/new (blocking guidance)', () => {
         mockState.tempData = null;
         mockState.shouldBlockNewSession = true;
 
-        const Screen = (await import('@/app/(app)/new')).default;
 
         const screen = await renderScreen(React.createElement(Screen));
 
@@ -343,7 +340,6 @@ describe('/new (blocking guidance)', () => {
         mockState.guidanceKind = 'select_session';
         mockState.shouldBlockNewSession = false;
 
-        const Screen = (await import('@/app/(app)/new')).default;
 
         const screen = await renderScreen(React.createElement(Screen));
 
@@ -373,7 +369,6 @@ describe('/new (blocking guidance)', () => {
             },
         };
 
-        const Screen = (await import('@/app/(app)/new')).default;
 
         const screen = await renderScreen(React.createElement(Screen));
 
@@ -388,7 +383,6 @@ describe('/new (blocking guidance)', () => {
             machineId: 'machine-1',
         };
 
-        const Screen = (await import('@/app/(app)/new')).default;
 
         await renderScreen(React.createElement(Screen));
 
@@ -424,7 +418,6 @@ describe('/new (blocking guidance)', () => {
             localSupplement: {},
         };
 
-        const Screen = (await import('@/app/(app)/new')).default;
         const screen = await renderScreen(React.createElement(Screen));
 
         expect(() => screen.findByType('NewSessionWizard')).not.toThrow();
@@ -469,7 +462,6 @@ describe('/new (blocking guidance)', () => {
             localSupplement: {},
         };
 
-        const Screen = (await import('@/app/(app)/new')).default;
         const screen = await renderScreen(React.createElement(Screen));
 
         expect(screen.findByProps({ testID: 'new-session-draft-delete' }).props.disabled).toBe(true);
@@ -511,7 +503,6 @@ describe('/new (blocking guidance)', () => {
             localSupplement: {},
         };
 
-        const Screen = (await import('@/app/(app)/new')).default;
         await renderScreen(React.createElement(Screen));
 
         expect(mockState.ordinaryPointerSet).toHaveBeenCalledWith(
@@ -520,3 +511,4 @@ describe('/new (blocking guidance)', () => {
         );
     });
 });
+

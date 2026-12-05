@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 import os from 'node:os';
-import { landingTestWorker } from '../../../scripts/testing/landingTestWorker.mjs';
+import { slowFileMs } from './vitestFileCosts.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { resolveSignalExitCode, runManagedChildCommand } from '../../../scripts/testing/process/managedChildLifecycle.mjs';
 import {
   classifyVitestShardTermination,
   recordVitestShardsWithoutReport,
   runVitestShardPool,
+  runVitestWorker,
   summarizeVitestShardOutcomes,
 } from '../../../scripts/testing/vitestShardOutcomes.mjs';
 import { resolveMaxOldSpaceSizeMb, upsertMaxOldSpaceSize } from './withNodeHeapLimit.mjs';
@@ -149,11 +150,25 @@ export function shouldVitestShardRunProceedWithoutFiles({ fileCount, passthrough
 export function partitionVitestFilesIntoShards(files, shardCount) {
   const count = Number.isFinite(shardCount) && shardCount > 0 ? Math.floor(shardCount) : 1;
   const buckets = Array.from({ length: count }, () => []);
-  const sortedFiles = Array.from(files ?? []).filter(Boolean).sort();
-  for (let index = 0; index < sortedFiles.length; index += 1) {
-    buckets[index % count].push(sortedFiles[index]);
+  const uiRoot = fileURLToPath(new URL('../', import.meta.url));
+  const filesByCost = Array.from(files ?? []).filter(Boolean).sort().map((file) => {
+    const relative = path.isAbsolute(file) ? path.relative(uiRoot, file) : file;
+    const cost = slowFileMs.get(relative.split(path.sep).join('/')) ?? 0;
+    return { file, cost };
+  }).sort((a, b) => b.cost - a.cost);
+  const loads = buckets.map((_, index) => ({ index, cost: 0 }));
+  // Each round assigns one file per bucket, preserving the original file-count bound.
+  // Give the longest file in the round to the lightest bucket first.
+  for (let start = 0; start < filesByCost.length; start += count) {
+    loads.sort((a, b) => a.cost - b.cost || a.index - b.index);
+    for (const [offset, { file, cost }] of filesByCost.slice(start, start + count).entries()) {
+      const load = loads[offset];
+      buckets[load.index].push(file);
+      load.cost += cost;
+    }
   }
-  return buckets;
+  // Start the costliest buckets first so their tails overlap the rest of the pool.
+  return loads.sort((a, b) => b.cost - a.cost || a.index - b.index).map(({ index }) => buckets[index]);
 }
 
 async function resolveVitestTestFiles({ configPath, nodeOptions, passthroughArgs }) {
@@ -208,8 +223,7 @@ async function resolveVitestTestFiles({ configPath, nodeOptions, passthroughArgs
 }
 
 function spawnVitestRun({ configPath, nodeOptions, passthroughArgs, positionalFilters, files, timeoutMs }) {
-  return runManagedChildCommand({
-    ...landingTestWorker('vitest', buildVitestShardRunArgs({ configPath, passthroughArgs, positionalFilters, files }), { ...process.env, NODE_OPTIONS: nodeOptions }),
+  return runVitestWorker(buildVitestShardRunArgs({ configPath, passthroughArgs, positionalFilters, files }), {
     spawnOptions: {
       env: {
         ...process.env,
@@ -283,3 +297,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // eslint-disable-next-line no-void
   void main(process.argv);
 }
+
+

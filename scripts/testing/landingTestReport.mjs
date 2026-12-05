@@ -25,11 +25,16 @@ function reportFile(dir, kind, env) {
   return join(dir, `${kind}--${command}--${randomUUID()}.json`);
 }
 
+export function landingShardReportPath(env) {
+  const dir = reportDir(env);
+  return dir === null ? null : reportFile(dir, 'vitest', env);
+}
+
 /** The `test` fields that add the json reporter under the landing test; none anywhere else. */
 export function landingVitestReporterConfig(env = process.env) {
   const dir = reportDir(env);
   if (dir === null) return {};
-  return { reporters: ['default', ['json', { outputFile: reportFile(dir, 'vitest', env) }]] };
+  return { reporters: ['default', ['json', { outputFile: env.HAPPIER_LANDING_SHARD_REPORT || reportFile(dir, 'vitest', env) }]] };
 }
 
 /** The command path a child command runs under: its parent's path, then its own id. */
@@ -51,3 +56,4 @@ export function recordLandingTestShard({ label, shard, shardCount, ending }, env
   if (dir === null) return;
   writeFileSync(reportFile(dir, 'shard', env), JSON.stringify({ id: `${label} shard ${shard}/${shardCount} ${ending}` }));
 }
+
