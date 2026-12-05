@@ -15,7 +15,7 @@ import { appendCodexCliConfigOverridesArgs } from '../../utils/appendCodexCliCon
 import { resolveConfiguredCodexConfigTomlPath } from '../../utils/resolveConfiguredCodexHome';
 import { createCodexAppServerJsonLineReader } from './codexAppServerJsonLineReader';
 import { createCodexWebSocket, type CodexWebSocket } from './createCodexWebSocket';
-import { readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
+import { codexAppServerRpcClock, readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
 import {
     sanitizeCodexAppServerRpcDiagnosticString,
     sanitizeCodexAppServerRpcLogValue,
@@ -473,8 +473,10 @@ export async function createCodexAppServerClient(params: CodexAppServerClientPar
             targetLabel: 'Codex app-server',
         });
         const versionOutput = await readCodexNativeStartupVersion(baseInvocation, processEnv, params.cwd, params.initializeRequestOptions?.signal);
-        const timeoutMs = params.initializeRequestOptions?.timeoutMs
-            ?? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env);
+        // `null` is a lifetime-owned initialize: the startup lock waits on its signal alone.
+        const timeoutMs = params.initializeRequestOptions?.timeoutMs === undefined
+            ? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env)
+            : params.initializeRequestOptions.timeoutMs;
         return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async configOverrides => (
             await createOwnedCodexAppServerClient({ ...params, configOverrides }, privateOwner, baseInvocation)
         ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput });
@@ -1116,9 +1118,9 @@ async function createOwnedCodexAppServerClient(
             const cleanup = () => {
                 if (onAbort) signal?.removeEventListener('abort', onAbort);
             };
-            const timer = timeoutMs === null
-                ? null
-                : setTimeout(() => {
+            const cancelDeadline = timeoutMs === null
+                ? undefined
+                : codexAppServerRpcClock.schedule(() => {
                     pendingRequests.delete(requestKey);
                     cleanup();
                     reject(new Error(`Codex app-server request ${method} timed out after ${timeoutMs}ms`));
@@ -1126,12 +1128,12 @@ async function createOwnedCodexAppServerClient(
             pendingRequests.set(requestKey, {
                 method,
                 resolve: (value) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     resolve(value);
                 },
                 reject: (error) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     reject(error);
                 },

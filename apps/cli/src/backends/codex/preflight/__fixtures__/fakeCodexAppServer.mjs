@@ -1,11 +1,21 @@
+import { get } from 'node:http';
 import readline from 'node:readline';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Version discovery launches this executable separately from the server.
+if (process.argv.includes('--version')) {
+  process.stdout.write('fake-codex\n');
+  process.exit(0);
+}
+
 if (process.env.HAPPIER_TEST_CATALOG_START_FILE) appendFileSync(process.env.HAPPIER_TEST_CATALOG_START_FILE, `${process.pid}\n`);
 if (process.env.HAPPIER_TEST_CATALOG_ENV_FILE) writeFileSync(process.env.HAPPIER_TEST_CATALOG_ENV_FILE, JSON.stringify({ HAPPIER_HOME_DIR: process.env.HAPPIER_HOME_DIR }));
-if (process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS) {
-  process.on('SIGTERM', () => setTimeout(() => process.exit(0), Number(process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS)));
+if (process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_GATE) {
+  process.once('SIGTERM', () => get(process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_GATE, res => {
+    res.resume();
+    res.on('end', () => process.exit(0));
+  }));
 }
 
 const delayMs = Number.parseInt(process.env.HAPPIER_FAKE_CODEX_APP_SERVER_DELAY_MS ?? '', 10) || 600;
@@ -98,9 +108,14 @@ rl.on('line', (line) => {
     const respond = () => write({ id: msg.id, result: { data: [{ cwd: msg.params.cwds[0], skills: [{
       name: 'review', path: `${msg.params.cwds[0]}/SKILL.md`, description: 'Review code', enabled: true,
     }], errors: [] }] } });
-    const catalogDelayMs = Number(process.env.HAPPIER_TEST_CATALOG_DELAY_MS ?? 0);
-    if (catalogDelayMs > 0) setTimeout(respond, catalogDelayMs);
-    else respond();
+    if (process.env.HAPPIER_TEST_CATALOG_GATE) {
+      get(process.env.HAPPIER_TEST_CATALOG_GATE, (response) => {
+        response.resume();
+        response.once('end', respond);
+      });
+      return;
+    }
+    respond();
     return;
   }
 
