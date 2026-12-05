@@ -1,3 +1,5 @@
+import { createDeferred } from '@/testkit/async/deferred';
+import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
@@ -23,6 +25,12 @@ const startupHome = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
+});
+// Each provider executable in the mixed-home and stalled-list fixtures has no descendants.
+const fixtureProcesses = vi.hoisted(() => ({ standalone: false }));
+vi.mock('ps-list', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('ps-list')>();
+  return { ...actual, default: () => fixtureProcesses.standalone ? Promise.resolve([]) : actual.default() };
 });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-list-startup-test-')); });
 
@@ -94,6 +102,7 @@ async function createMutableAppServerListing() {
 
 describe('listCodexSessionCandidates', () => {
   afterEach(() => {
+    fixtureProcesses.standalone = false;
     vi.resetModules();
     vi.restoreAllMocks();
     vi.unmock('node:fs/promises');
@@ -851,6 +860,7 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('lists mixed connected-service homes from rollout files regardless of app-server authority', async () => {
+    fixtureProcesses.standalone = true;
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-partial-app-server-'));
     const activeServerDir = join(root, 'servers', 'cloud');
     const homesRoot = join(activeServerDir, 'daemon', 'connected-services', 'homes', 'svc_1');
@@ -1186,17 +1196,17 @@ describe('listCodexSessionCandidates', () => {
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-timeout-dispose-'));
     const codexHome = join(root, 'codex-home');
     await mkdir(codexHome, { recursive: true });
-    const readyFile = join(root, 'ready.json');
+    fixtureProcesses.standalone = true;
+    const gate = await holdProviderRequest();
     const fakeAppServer = await writeFakeCodexAppServerScript({
       dir: root,
-      importLines: ['import { rename, writeFile } from "node:fs/promises";'],
+      importLines: ['import { get } from "node:http";'],
       bodyLines: [
         'for await (const line of rl) {',
         '  if (!line.trim()) continue;',
         '  const msg = JSON.parse(line);',
         `  if (msg.method === ${JSON.stringify(stalledMethod)}) {`,
-        `    await writeFile(${JSON.stringify(`${readyFile}.tmp`)}, JSON.stringify({ pid: process.pid, method: msg.method }));`,
-        `    await rename(${JSON.stringify(`${readyFile}.tmp`)}, ${JSON.stringify(readyFile)});`,
+        `    get(${JSON.stringify(gate.url)} + '/?pid=' + process.pid + '&method=' + msg.method);`,
         '    await new Promise(() => {});',
         '  }',
         '  if (msg.method === "initialize") {',
@@ -1210,13 +1220,21 @@ describe('listCodexSessionCandidates', () => {
     const refreshTimeoutMs = 211;
     const schedule = globalThis.setTimeout;
     let expireRefresh: (() => void) | undefined;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const timeout = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
       const timer = schedule(callback, delay, ...args);
       if (delay === refreshTimeoutMs) {
         clearTimeout(timer);
+        refreshTimer = timer;
         expireRefresh = () => { callback(...args); };
       }
       return timer;
+    });
+    const refreshFinished = createDeferred();
+    const clear = globalThis.clearTimeout;
+    const observeClear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
+      clear(timer);
+      if (refreshTimer !== undefined && timer === refreshTimer) refreshFinished.resolve();
     });
     let pid = Number.NaN;
     try {
@@ -1231,37 +1249,19 @@ describe('listCodexSessionCandidates', () => {
         limit: 10,
       });
       expect(result.candidates).toEqual([]);
-      await waitForCondition(async () => {
-        try {
-          const ready = JSON.parse(await readFile(readyFile, 'utf8'));
-          pid = ready.pid;
-          return Number.isSafeInteger(pid) && ready.method === stalledMethod;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-          throw error;
-        }
-      }, {
-        timeoutMs: 5_000,
-        intervalMs: 25,
-        label: `Codex app-server to enter ${stalledMethod}`,
-      });
+      const ready = await gate.firstRequest;
+      pid = Number(ready.searchParams.get('pid'));
+      expect(Number.isSafeInteger(pid)).toBe(true);
+      expect(ready.searchParams.get('method')).toBe(stalledMethod);
       expect(() => process.kill(pid, 0)).not.toThrow();
       expect(expireRefresh).toBeTypeOf('function');
       expireRefresh!();
-      await waitForCondition(() => {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch {
-          return true;
-        }
-      }, {
-        timeoutMs: 5_000,
-        intervalMs: 25,
-        label: 'timed-out Codex app-server subprocess to exit',
-      });
+      await refreshFinished.promise;
+      expect(() => process.kill(pid, 0)).toThrow();
     } finally {
+      observeClear.mockRestore();
       timeout.mockRestore();
+      await gate.close();
       expireRefresh?.();
       // A failing lifecycle assertion must still release this fixture's subprocess.
       if (Number.isSafeInteger(pid)) {

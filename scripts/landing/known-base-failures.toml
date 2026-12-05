@@ -180,16 +180,6 @@ base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
 
 [[failure]]
 suite = "cli"
-id = "apps/cli/src/rpc/handlers/capabilities.probeCatalogs.test.ts > capabilities.invoke pre-session catalogs > cancels a native catalog waiter and preserves a shared healthy waiter: false"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
-id = "apps/cli/src/rpc/handlers/capabilities.probeCatalogs.test.ts > capabilities.invoke pre-session catalogs > cancels a native catalog waiter and preserves a shared healthy waiter: true"
-base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
-
-[[failure]]
-suite = "cli"
 id = "apps/cli/src/session/transport/socket/sessionSocketAgentState.test.ts > waitForIdleViaSocket > rechecks a blocked queue signal and waits until the snapshot proves no provider effect"
 base = "ec390a2868dceb6ecb0d05fdd8674f20139e00eb"
 
