@@ -4355,6 +4355,12 @@ describe('runDaemonServiceCliCommand', () => {
         process.env.HAPPIER_DAEMON_SERVICE_USER_HOME_DIR = homeDir;
         process.env.HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR = join(homeDir, '.happier');
         process.env.HAPPIER_DAEMON_SERVICE_CHANNEL = 'stable';
+        // The service manager is the OS boundary: a private systemctl answers, so the test never reaches the
+        // host's user manager (which a private runtime directory does not even expose).
+        const binDir = join(homeDir, 'bin');
+        mkdirSync(binDir);
+        writeFileSync(join(binDir, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        envScope.patch({ PATH: `${binDir}:${process.env.PATH}` });
         await writeDaemonSettingsFixture(homeDir);
 
         const stableRuntime = resolveDaemonServiceCliRuntimeFromEnv({

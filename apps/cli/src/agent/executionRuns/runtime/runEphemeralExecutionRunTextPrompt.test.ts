@@ -23,15 +23,17 @@ vi.mock('@/configuration', async (importOriginal) => {
   };
 });
 
+// Imported once while the file is collected: a cold import of this module graph inside a test body spent the
+// test's own 30 s limit under host load (landing lane, 2026-12-05). The configuration is read at call time.
+const { runEphemeralExecutionRunTextPrompt } = await import('./runEphemeralExecutionRunTextPrompt');
+
 describe('runEphemeralExecutionRunTextPrompt', () => {
   afterEach(() => {
     mockedConfiguration.executionRunsBoundedTimeoutMs = null;
-    vi.resetModules();
   });
 
   it('runs a single-turn ephemeral execution run and returns collected model output', async () => {
     mockedConfiguration.executionRunsBoundedTimeoutMs = 9_999;
-    const { runEphemeralExecutionRunTextPrompt } = await import('./runEphemeralExecutionRunTextPrompt');
 
     const handlers = new Set<AgentMessageHandler>();
     let observedIntent: string | null = null;
@@ -84,7 +86,6 @@ describe('runEphemeralExecutionRunTextPrompt', () => {
   });
 
   it('applies session configuration before sending the prompt', async () => {
-    const { runEphemeralExecutionRunTextPrompt } = await import('./runEphemeralExecutionRunTextPrompt');
 
     const handlers = new Set<AgentMessageHandler>();
     const events: string[] = [];
@@ -127,7 +128,6 @@ describe('runEphemeralExecutionRunTextPrompt', () => {
 
   it('falls back to the configured execution-run timeout when timeoutMs is omitted', async () => {
     mockedConfiguration.executionRunsBoundedTimeoutMs = 4_321;
-    const { runEphemeralExecutionRunTextPrompt } = await import('./runEphemeralExecutionRunTextPrompt');
 
     const handlers = new Set<AgentMessageHandler>();
     const waitTimeouts: Array<number | null | undefined> = [];

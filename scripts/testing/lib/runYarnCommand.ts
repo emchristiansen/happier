@@ -1,3 +1,4 @@
+import { landingTestWorker } from '../landingTestWorker.mjs';
 import { spawn } from 'node:child_process';
 
 import { resolveYarnCommandInvocation } from '../../workspaces/execYarnCommand.mjs';
@@ -14,7 +15,8 @@ export async function runYarnCommand(command: CommandSuiteEntry, rootDir: string
   const commandPath = landingTestChildCommand(command.id);
   try {
     await new Promise<void>((resolveRun, rejectRun) => {
-      const child = spawn(yarn.command, [...yarn.args], {
+      const worker = landingTestWorker(yarn.command, yarn.args);
+      const child = spawn(worker.command, worker.args, {
         cwd: rootDir,
         stdio: 'inherit',
         env: { ...process.env, [LANDING_TEST_COMMAND_ENV]: commandPath },

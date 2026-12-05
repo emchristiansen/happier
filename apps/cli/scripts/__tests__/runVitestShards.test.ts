@@ -171,6 +171,15 @@ describe('runVitestShards', () => {
     expect(outcomes.map((entry) => entry.outcome)).toEqual(['failed', 'passed', 'failed']);
   });
 
+  it('rejects a clean exit without the shard report and continues the next shard', async () => {
+    const runShard = vi.fn()
+      .mockResolvedValueOnce({ ok: true, code: 0, signal: null, missingReport: true })
+      .mockResolvedValueOnce({ ok: true, code: 0, signal: null });
+    const outcomes = await runCliVitestShardRuns({ shardCount: 2, concurrency: 1, runShard });
+    expect(outcomes.map(entry => entry.outcome)).toEqual(['failed', 'passed']);
+    expect(outcomes[0]).toMatchObject({ exitCode: 1, missingReport: true });
+  });
+
   it('runs only the assigned absolute shard range', async () => {
     const runShard = vi.fn().mockResolvedValue({ ok: true, code: 0, signal: null });
 
@@ -233,11 +242,12 @@ describe('runVitestShards', () => {
         { outcome: 'failed', shard: 2, fileCount: 1, exitCode: 1, signal: null },
         { outcome: 'failed', shard: 3, fileCount: 1, exitCode: 124, signal: 'SIGTERM', timedOut: true },
         { outcome: 'failed', shard: 4, fileCount: 1, exitCode: 1, signal: null, startError: new Error('spawn failed') },
+        { outcome: 'failed', shard: 5, fileCount: 1, exitCode: 1, signal: null, missingReport: true },
       ];
       const saved = { ...process.env };
       Object.assign(process.env, env);
       try {
-        recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount: 4, outcomes });
+        recordVitestShardsWithoutReport({ label: 'apps/cli', shardCount: 5, outcomes });
       } finally {
         for (const key of Object.keys(env)) delete process.env[key];
         Object.assign(process.env, saved);
@@ -245,7 +255,7 @@ describe('runVitestShards', () => {
       const files = (await readdir(dir)).sort();
       expect(files.every((name) => name.startsWith('shard--cli--'))).toBe(true);
       const ids = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(dir, name), 'utf8')).id));
-      expect(ids.sort()).toEqual(['apps/cli shard 3/4 timed out', 'apps/cli shard 4/4 could not run']);
+      expect(ids.sort()).toEqual(['apps/cli shard 3/5 timed out', 'apps/cli shard 4/5 could not run', 'apps/cli shard 5/5 ended without a Vitest report']);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -270,3 +280,4 @@ describe('runVitestShards', () => {
     }
   });
 });
+

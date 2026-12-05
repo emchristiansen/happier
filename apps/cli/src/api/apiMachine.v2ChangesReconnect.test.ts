@@ -657,6 +657,8 @@ describe('ApiMachineClient /v2/changes reconnect', () => {
     });
 
     it('retries after transient account-id failure without requiring another projection hint', async () => {
+        // Captured before the fake clock is installed: turning the real event loop lets I/O settle without moving fake time.
+        const realSetImmediate = globalThis.setImmediate;
         vi.useFakeTimers();
         const previousV2Changes = process.env.HAPPY_ENABLE_V2_CHANGES;
         process.env.HAPPY_ENABLE_V2_CHANGES = 'true';
@@ -682,16 +684,31 @@ describe('ApiMachineClient /v2/changes reconnect', () => {
             });
             axiosGet.mockClear();
             writeAccountChangesCursor.mockClear();
-            const reconcile = vi.fn(async () => {});
+            let reconciled = 0;
+            const reconcile = vi.fn(async () => { reconciled += 1; });
+            // Runs only the timers already due and turns the real event loop until the condition holds.
+            // vi.waitFor would instead advance the fake clock on every poll of host time, so a slow host could
+            // move the clock past the retry delay or run out of real time before the retry ran.
+            const settleUntil = async (condition: () => boolean) => {
+                while (!condition()) {
+                    await vi.advanceTimersByTimeAsync(0);
+                    await new Promise<void>((resolve) => realSetImmediate(resolve));
+                }
+            };
             const client = new ApiMachineClient('token', machine);
             client.onConnectedServicesProjectionChange(reconcile);
 
             (client as any).startChangesSyncWithRetry({ reason: 'connect' });
-            await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(1));
-            await vi.advanceTimersByTimeAsync(999);
+            // The retry delay counts from the failed account-id lookup, so the clock moves only once it is armed.
+            await settleUntil(() => reconciled === 1 && profileRequests === 2 && vi.getTimerCount() === 1);
+            // The scheduler's first retry waits baseDelayMs * 2 ** attempt = 1_000 * 2 ** 1 ms after the failure
+            // (connectedServicesProjectionRetryScheduler.test.ts holds the same contract at a 100 ms base). The fake
+            // clock is moved only here; vi.waitFor used to supply the missing second by advancing it on each poll.
+            await vi.advanceTimersByTimeAsync(1_999);
             expect(reconcile).toHaveBeenCalledTimes(1);
             await vi.advanceTimersByTimeAsync(1);
-            await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(2));
+            await settleUntil(() => reconciled === 2);
+            expect(reconcile).toHaveBeenCalledTimes(2);
             await (client as any).connectedServicesProjectionRetry.waitForIdle();
 
             expect(writeAccountChangesCursor).toHaveBeenCalledWith('acc-1', 9);

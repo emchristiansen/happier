@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { isPidAlive, spawnInlineNodeTestProcess, spawnTestProcess, waitForProcessExit } from '@/testkit/process/spawn';
 
 it.skipIf(process.platform === 'win32').each(['claude-cmd', 'claude-forced', 'terminal', 'claude-native', 'terminal-native'] as const)(
@@ -35,12 +35,19 @@ it.skipIf(process.platform === 'win32').each(['claude-cmd', 'claude-forced', 'te
       ? spawnTestProcess(process.execPath, [runner, specPath], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
       : spawnInlineNodeTestProcess(source, { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     const channelClosed = child.connected ? once(child, 'disconnect') : Promise.resolve();
+    // Ordering, not elapsed time, decides the outcome: the launcher's exit event is awaited, and its stderr
+    // explains an unexpected exit code.
+    const exited = once(child, 'exit');
+    let stderr = '';
+    child.stderr?.on('data', chunk => { stderr += String(chunk); });
     const messages: unknown[] = [];
     child.on('message', message => messages.push(message));
     let providerPid: number | undefined;
     try {
-      if (!direct) await vi.waitFor(async () => { providerPid = Number(await readFile(pidPath, 'utf8')); expect(providerPid).toBeGreaterThan(0); });
-      await vi.waitFor(() => expect(child.exitCode).toBe(0), { timeout: 3_000 });
+      // The shell writes the pid file before it exits, so the launcher's exit orders after it.
+      await exited;
+      expect(child.exitCode, stderr).toBe(0);
+      if (!direct) { providerPid = Number(await readFile(pidPath, 'utf8')); expect(providerPid).toBeGreaterThan(0); }
       await channelClosed;
       if (direct) expect(messages).toContainEqual({ type: 'terminal-native-exited', code: 0, signal: null });
       else {

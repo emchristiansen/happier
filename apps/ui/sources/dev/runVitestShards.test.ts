@@ -99,6 +99,14 @@ describe('apps/ui runVitestShards', () => {
         ]);
     });
 
+    it('places expensive measured files on different shards without increasing the file cap', () => {
+        const account = 'sources/auth/context/AuthContext.accountChange.test.tsx';
+        const locales = 'tools/i18n/localeLiterals.test.ts';
+        const buckets = partitionVitestFilesIntoShards([account, 'sources/middle.ts', locales, 'tools/other.ts'], 2);
+        expect(buckets.map((files) => files.length)).toEqual([2, 2]);
+        expect(buckets.find((files) => files.includes(account))).not.toContain(locales);
+    });
+
     it('partitions every file exactly once even when shards outnumber files', () => {
         const files = ['e', 'a', 'd', 'b', 'c'];
         const executed = partitionVitestFilesIntoShards(files, 8).flat();

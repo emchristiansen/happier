@@ -63,6 +63,9 @@ vi.mock('@legendapp/list/react-native', async () => {
     return mock.module;
 });
 
+const { Platform } = await import('react-native');
+const { ChainTranscriptList } = await import('./ChainTranscriptList');
+
 describe('ChainTranscriptList web keyboard ownership', () => {
     afterEach(() => {
         standardCleanup();
@@ -78,8 +81,6 @@ describe('ChainTranscriptList web keyboard ownership', () => {
     });
 
     it('selects the sole sidechain from BODY PageUp without prior transcript interaction', async () => {
-        const { Platform } = await import('react-native');
-        const { ChainTranscriptList } = await import('./ChainTranscriptList');
         const originalPlatform = Platform.OS;
         Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
         const scroller = document.createElement('div');
@@ -134,8 +135,6 @@ describe('ChainTranscriptList web keyboard ownership', () => {
     });
 
     it('keeps sidechain held-end maintenance through bottom-clamped PageDown and later growth', async () => {
-        const { Platform } = await import('react-native');
-        const { ChainTranscriptList } = await import('./ChainTranscriptList');
         const originalPlatform = Platform.OS;
         Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
         const scroller = document.createElement('div');
@@ -194,3 +193,4 @@ describe('ChainTranscriptList web keyboard ownership', () => {
         }
     });
 });
+
