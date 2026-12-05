@@ -2,6 +2,12 @@ import readline from 'node:readline';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Version discovery is a separate invocation and never starts the RPC server.
+if (process.argv.includes('--version')) {
+  process.stdout.write('fake-codex\n');
+  process.exit(0);
+}
+
 if (process.env.HAPPIER_TEST_CATALOG_START_FILE) appendFileSync(process.env.HAPPIER_TEST_CATALOG_START_FILE, `${process.pid}\n`);
 if (process.env.HAPPIER_TEST_CATALOG_ENV_FILE) writeFileSync(process.env.HAPPIER_TEST_CATALOG_ENV_FILE, JSON.stringify({ HAPPIER_HOME_DIR: process.env.HAPPIER_HOME_DIR }));
 if (process.env.HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS) {

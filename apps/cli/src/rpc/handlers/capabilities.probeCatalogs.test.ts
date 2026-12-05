@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import axios, { type AxiosAdapter } from 'axios';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { readFile, writeFile } from 'node:fs/promises';
 import fsPromises from 'node:fs/promises';
@@ -11,26 +12,26 @@ import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
 import { createEncryptedRpcTestClient } from './encryptedRpc.testkit';
 import { registerCapabilitiesHandlers } from './capabilities';
+// Load the real lazy RPC dependencies before starting the credential fixture's request clock.
+import '@/api/api';
+import '@/backends/codex/preflight/codexPreflightSessionControlsProbeAdapter';
+import { createDeferred } from '@/testkit/async/deferred';
 import { withTempDir } from '@/testkit/fs/tempDir';
 import { configuration } from '@/configuration';
 import { resetInMemoryAccountSettingsContextForTests } from '@/settings/accountSettings/bootstrapAccountSettingsContext';
 import { resolveAccountSettingsCachePath } from '@/settings/accountSettings/accountSettingsCache';
 import { writeExecutableShim } from '@/testkit/fs/executableShim';
 
-const processListBoundary = vi.hoisted(() => ({ startupPath: null as string | null }));
-vi.mock('ps-list', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('ps-list')>();
-  return {
-    ...actual,
-    default: async () => {
-      if (!processListBoundary.startupPath) return await actual.default();
-      // The standalone fixture has no descendants. Scope its OS snapshot so unrelated
-      // host processes cannot exhaust the short catalog request budget in teardown.
-      return [{ pid: Number(await readFile(processListBoundary.startupPath, 'utf8')),
-        ppid: process.pid, name: 'fake-codex-app-server' }];
-    },
-  };
+// Each fake executable runs its RPC server directly and has no descendants.
+vi.mock('ps-list', () => ({ default: async () => [] }));
+
+const startupHome = vi.hoisted(() => ({ path: '' }));
+vi.mock('node:os', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
+beforeAll(async () => { startupHome.path = await fsPromises.mkdtemp(join(tmpdir(), 'catalog-startup-')); });
+afterAll(async () => { await fsPromises.rm(startupHome.path, { recursive: true, force: true }); });
 
 describe('capabilities.invoke pre-session catalogs', () => {
   it('reports connected-service launch support from the registered materializer and lifecycle', async () => {
@@ -69,8 +70,13 @@ describe('capabilities.invoke pre-session catalogs', () => {
           scope: null, tokenType: null, providerAccountId: 'fixture-account', providerEmail: null },
       });
       const originalAdapter = axios.defaults.adapter;
-      let releaseFilesystem!: () => void;
-      const heldFilesystem = new Promise<void>((resolve) => { releaseFilesystem = resolve; });
+      const acquired = createDeferred<void>();
+      const release = createDeferred<void>();
+      const hold = async () => {
+        held = true;
+        acquired.resolve();
+        await release.promise;
+      };
       let acquiredAttempt: string | undefined;
       let held = false;
       let armed = false;
@@ -79,8 +85,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
         const path = new URL(config.url!).pathname;
         requests.push(path);
         if (armed && boundary === 'credential-http' && path === '/v3/connect/openai-codex/profiles/work/credential') {
-          held = true;
-          await heldFilesystem;
+          await hold();
         }
         const data = path === '/v2/account/settings'
           ? { content: { t: 'plain', v: { schemaVersion: 6, codexBackendMode: 'appServer' } }, version: 1 }
@@ -101,8 +106,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
         if (armed && !held && boundary === 'mkdir' && location.includes(`${join('materialized', '.attempts')}${sep}`)) {
           acquiredAttempt = location;
           await fsPromises.writeFile(join(acquiredAttempt, 'probe-artifact.txt'), `synthetic ${boundary} artifact`);
-          held = true;
-          await heldFilesystem;
+          await hold();
         }
         return result;
       });
@@ -113,8 +117,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
         if (armed && !held && boundary === 'write' && location.includes(`${join('materialized', '.attempts')}${sep}`) && String(data).includes('fixture-access')) {
           acquiredAttempt = dirname(dirname(location));
           await originalWriteFile(join(acquiredAttempt, 'probe-artifact.txt'), `synthetic ${boundary} artifact`);
-          held = true;
-          await heldFilesystem;
+          await hold();
         }
       });
       const originalRename = fsPromises.rename;
@@ -124,8 +127,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
           && !String(target).includes(`${join('materialized', '.attempts')}${sep}`)) {
           acquiredAttempt = String(target);
           await originalWriteFile(join(acquiredAttempt, 'probe-artifact.txt'), `synthetic ${boundary} artifact`);
-          held = true;
-          await heldFilesystem;
+          await hold();
         }
       });
       syncBuiltinESMExports();
@@ -146,6 +148,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
         expect(warm, JSON.stringify({ warm, requests })).toMatchObject({ ok: true });
         expect(requests).not.toContain('/v2/connect/openai-codex/profiles');
         armed = true;
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         pending = call(RPC_METHODS.CAPABILITIES_INVOKE, { id: 'cli.codex', method: 'probeCatalogs', params: {
           cwd, timeoutMs: 1_000, runtimeKindOverride: 'appServer',
           connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'profile', profileId: 'work' } } },
@@ -154,13 +157,17 @@ describe('capabilities.invoke pre-session catalogs', () => {
             HAPPIER_TEST_CATALOG_START_FILE: startupPath,
           },
         } }).then((value) => { response = value; return value; });
-        await vi.waitFor(() => expect(held).toBe(true), { timeout: 5_000 });
+        await Promise.race([
+          acquired.promise,
+          pending.then(() => { throw new Error('Catalog returned before it reached the selected boundary'); }),
+        ]);
+        expect(held).toBe(true);
         if (acquiredAttempt) expect(existsSync(acquiredAttempt)).toBe(true);
-        await new Promise<void>((resolve) => setTimeout(resolve, 1_250));
+        await vi.advanceTimersByTimeAsync(1_000);
         // Only acquired OS work delays the response; unknown credential HTTP does not.
-        if (boundary === 'credential-http') expect(response).toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
+        if (boundary === 'credential-http') expect(await pending).toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
         else expect(response).toBeUndefined();
-        releaseFilesystem();
+        release.resolve();
         await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
         if (acquiredAttempt) {
           if (boundary === 'promote') {
@@ -174,6 +181,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
           expect(existsSync(join(acquiredAttempt, 'codex-home', 'auth.json'))).toBe(false);
         }
         expect(existsSync(startupPath)).toBe(false);
+        vi.useRealTimers();
         armed = false;
         await expect(call(RPC_METHODS.CAPABILITIES_INVOKE, { id: 'cli.codex', method: 'probeCatalogs', params: {
           cwd, timeoutMs: 5_000, runtimeKindOverride: 'appServer',
@@ -184,10 +192,12 @@ describe('capabilities.invoke pre-session catalogs', () => {
           },
         } })).resolves.toMatchObject({ ok: true });
         const pid = Number((await readFile(startupPath, 'utf8')).trim());
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+        expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
         if (acquiredAttempt) expect(await readFile(join(acquiredAttempt, 'probe-artifact.txt'), 'utf8')).toBe(`synthetic ${boundary} artifact`);
       } finally {
-        releaseFilesystem();
+        release.resolve();
+        vi.useRealTimers();
         await pending;
         mkdir.mockRestore();
         write.mockRestore();
@@ -364,13 +374,11 @@ describe('capabilities.invoke pre-session catalogs', () => {
         await settingsWrite;
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(existsSync(startupPath)).toBe(false);
-        processListBoundary.startupPath = startupPath;
         const retry = await call(RPC_METHODS.CAPABILITIES_INVOKE, request);
         expect(retry, JSON.stringify({ retry, nativeStarted: existsSync(startupPath),
           rpcLog: await readFile(rpcLogPath, 'utf8').catch(() => null) })).toMatchObject({ ok: true });
         expect((await readFile(startupPath, 'utf8')).trim().split('\n')).toHaveLength(1);
       } finally {
-        processListBoundary.startupPath = null;
         releaseHttp();
         await pending;
         if (httpEntered) await settingsWrite;
