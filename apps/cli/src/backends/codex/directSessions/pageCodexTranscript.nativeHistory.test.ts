@@ -15,6 +15,10 @@ import { createCodexAppServerProcessEnv, writeFakeCodexAppServerThreadListScript
 import { pageCodexTranscript } from './pageCodexTranscript';
 import { readAfterCodexTranscript } from './readAfterCodexTranscript';
 
+// The fake app-server handles every RPC itself and has no child processes.
+// Disposal still signals the real server and observes its exit on every page.
+vi.mock('ps-list', () => ({ default: async () => [] }));
+
 // Native startup locks are per OS user; keep fixture processes separate from live Agents.
 const startupHome = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:os', async importOriginal => {

@@ -1,6 +1,8 @@
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
+import { createDeferred } from '@/testkit/async/deferred';
+import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +19,9 @@ import {
 import { listCodexSessionCandidates } from './listCodexSessionCandidates';
 import { listCodexDirectSessionCandidatesViaRollouts } from './listCodexDirectSessionCandidatesViaRollouts';
 import { readCodexAppServerStartupRpcTimeoutMs } from '@/backends/codex/appServer/client/codexAppServerRpcTimeout';
+
+// The fixture executables serve their own RPCs and do not spawn descendants.
+vi.mock('ps-list', () => ({ default: async () => [] }));
 
 // As in native-history tests, keep fixture startup locks out of the live OS user's home.
 const startupHome = vi.hoisted(() => ({ path: '' }));
@@ -669,6 +674,12 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('drops a failed refresh snapshot, reports incomplete fallback, and recovers on retry', async () => {
+    const invalidated = createDeferred<void>();
+    const warn = logger.warnFile.bind(logger);
+    vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
+      warn(message, ...args);
+      if (message === '[directSessions.codex] App-server listing refresh failed; using incomplete rollout discovery') invalidated.resolve();
+    });
     const fixture = await createMutableAppServerListing();
     expect((await fixture.list()).candidates[0]?.title).toBe('Native title');
     await writeFile(fixture.statePath, JSON.stringify({ fail: true }));
@@ -677,10 +688,10 @@ describe('listCodexSessionCandidates', () => {
 
     // This call starts the refresh while returning the previous successful snapshot.
     await fixture.list();
-    await waitForCondition(async () => {
-      const result = await fixture.list();
-      return result.candidates.length === 0 && result.searchIncomplete === true;
-    }, { timeoutMs: 5000, intervalMs: 25, label: 'failed native refresh to invalidate its snapshot' });
+    await invalidated.promise;
+    const fallback = await fixture.list();
+    expect(fallback.candidates).toHaveLength(0);
+    expect(fallback.searchIncomplete).toBe(true);
 
     await writeFile(fixture.statePath, JSON.stringify({ fail: false }));
     const recovered = await fixture.list();
