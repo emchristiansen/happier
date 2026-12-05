@@ -55,7 +55,7 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
   );
 }
 
-async function createMutableAppServerListing() {
+async function createMutableAppServerListing(listBudgetMs = 5000) {
   const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-snapshot-'));
   const codexHome = join(root, 'codex-home');
   await mkdir(codexHome, { recursive: true });
@@ -88,7 +88,7 @@ async function createMutableAppServerListing() {
     source: { kind: 'codexHome', home: 'user' },
     env: createDirectSessionsEnv(codexHome, {
       HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '5000',
+      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(listBudgetMs),
       HAPPIER_DIRECT_SESSIONS_RECENT_ACTIVITY_WINDOW_MS: '5000',
     }),
     activeServerDir: join(root, 'servers', 'cloud'),
@@ -674,13 +674,22 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('drops a failed refresh snapshot, reports incomplete fallback, and recovers on retry', async () => {
+    // Keep only this fixture's foreground clock stopped so the fallback awaits the failed refresh,
+    // including disposal and removal from the in-flight map, before the fixture switches to success.
+    const listBudgetMs = 509;
+    const schedule = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      const timer = schedule(callback, delay, ...args);
+      if (delay === listBudgetMs) clearTimeout(timer);
+      return timer;
+    });
     const invalidated = createDeferred<void>();
     const warn = logger.warnFile.bind(logger);
     vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
       warn(message, ...args);
       if (message === '[directSessions.codex] App-server listing refresh failed; using incomplete rollout discovery') invalidated.resolve();
     });
-    const fixture = await createMutableAppServerListing();
+    const fixture = await createMutableAppServerListing(listBudgetMs);
     expect((await fixture.list()).candidates[0]?.title).toBe('Native title');
     await writeFile(fixture.statePath, JSON.stringify({ fail: true }));
     const now = Date.now.bind(Date);
