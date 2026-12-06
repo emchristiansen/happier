@@ -1,3 +1,4 @@
+import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../quotas/projection';
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemberHolds';
 import { describe, expect, it } from 'vitest';
 
@@ -1388,5 +1389,58 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
 
     expect(result.selected).toBeNull();
     expect(result.reason).toBe('manual_strategy');
+  });
+});
+
+describe('Claude subscription placement', () => {
+  const group = { serviceId: 'claude-subscription', groupId: 'claude-all' };
+  const meter = (meterId: string, remainingPct: number | null, resetAtMs: number | null, reliable?: boolean) => ({
+    meterId, remainingPct, resetAtMs, reliable, providerLimitId: meterId, limitCategory: 'usage_limit' as const,
+  });
+  const weekly = (remaining: number, reset: number) => meter('seven_day', remaining, reset);
+  const choose = (meters: (ReturnType<typeof meter>[] | null)[], model: string) => {
+    const members = meters.map((_, i) => member(String(i), i, 0));
+    const selected = selectConnectedServiceAuthGroupCandidate({
+      group, nowMs: 1_000, quotaFreshnessMs: 60_000, activeProfileId: null, policy: basePolicy,
+      members, requiredModelIds: [model], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map(meters.map((rows, i) => [String(i), rows === null ? {} : {
+        quotaSnapshot: { capturedAtMs: 999, meters: rows, effectiveRemainingPercent: 75 },
+      }])),
+    });
+    return selected.selected?.profileId;
+  };
+  const opus = 'claude-opus-5-5';
+  const fable = 'claude-fable-5-2';
+  it('requires five points in each applicable window, including exactly five', () => {
+    expect(choose([[weekly(4, 2000)], [weekly(5, 3000)]], opus)).toBe('1');
+    expect(choose([[weekly(80, 2000), meter('five_hour', 4, 1900)]], opus)).toBeUndefined();
+    expect(choose([[weekly(80, 2000), meter('five_hour', 5, 1900)]], opus)).toBe('0');
+    expect(choose([[weekly(80, 2000), meter('five_hour', null, null, false)]], opus)).toBe('0');
+  });
+  it.each(['seven_day_fable', 'seven_day_overage_included'])('applies %s only to Fable', id => {
+    const windows = [[weekly(70, 2000), meter(id, 0, 2000)]];
+    expect(choose(windows, opus)).toBe('0');
+    expect(choose(windows, fable)).toBeUndefined();
+    expect(choose([[weekly(70, 2000)]], fable)).toBeUndefined();
+  });
+  it('checks the five-hour window even when only weekly usage was selected for group telemetry', () => {
+    const state = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+      group, capturedAtMs: 999, selection: { mode: 'selected', providerLimitIds: ['seven_day'] },
+      meters: [weekly(80, 3000), meter('five_hour', 2, 2000)].map(row => ({
+        ...row, label: row.meterId, status: 'ok', unit: 'unknown', utilizationPct: 100 - row.remainingPct!,
+        used: null, limit: null, resetsAt: row.resetAtMs, details: {},
+      })),
+    });
+    expect(state.quotaSnapshot?.meters?.map(row => row.meterId)).toEqual(['seven_day']);
+    const result = selectConnectedServiceAuthGroupCandidate({
+      group, nowMs: 1000, quotaFreshnessMs: 60000, activeProfileId: null, policy: basePolicy,
+      members: [member('measured', 1, 0)], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map([['measured', state]]),
+    });
+    expect(result.excluded).toEqual([{ profileId: 'measured', reason: 'insufficient_quota_room' }]);
+  });
+  it('prefers read members, then weekly reset, then usable room', () => {
+    expect(choose([null, [weekly(70, 4000)], [weekly(20, 3000)], [weekly(40, 3000)]], opus)).toBe('3');
+    expect(choose([[weekly(3, 2000)], null], opus)).toBe('1');
   });
 });

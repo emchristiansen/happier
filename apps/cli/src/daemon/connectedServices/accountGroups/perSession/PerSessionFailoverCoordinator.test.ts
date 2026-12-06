@@ -58,6 +58,8 @@ function stateFor(
 
 async function fixture(options: Readonly<{
   policy?: Record<string, unknown>;
+  groupId?: string;
+  metersByProfile?: ReadonlyMap<string, ConnectedServiceAuthGroupMemberRuntimeState>;
   scores?: Record<string, number | null>;
   binding?: PerSessionSessionBinding;
   modelsBySessionId?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -68,7 +70,7 @@ async function fixture(options: Readonly<{
 }> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-'));
   const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
-  const source = { ...group(options.policy), ...(options.activeProfileId ? { activeProfileId: options.activeProfileId } : {}) };
+  const source = { ...group(options.policy), ...(options.groupId ? { groupId: options.groupId } : {}), ...(options.activeProfileId ? { activeProfileId: options.activeProfileId } : {}) };
   let binding: PerSessionSessionBinding = options.binding ?? {
     subjectId: 'csm_1',
     member: { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 },
@@ -84,6 +86,7 @@ async function fixture(options: Readonly<{
     loadGroup: async () => source,
     buildState: async (loaded, sessionId) => ({
       ...stateFor(loaded, options.scores ?? { a: 0, b: 80, c: 40 }, options.modelsBySessionId?.[sessionId], options.modelBlocked),
+      ...(options.metersByProfile ? { memberStatesByProfileId: options.metersByProfile } : {}),
       ...(options.heldProfileIds ? {
         memberHolds: {
           status: 'readable' as const,
@@ -118,6 +121,21 @@ describe('PerSessionFailoverCoordinator', () => {
     // A shared (never-assigned) session in a non-per-session group belongs to the shared pipeline.
     expect(await (await fixture({ policy: { strategy: 'priority' }, binding: { subjectId: 'csm_1', currentProfileId: 'a' } })).coordinator.owns(failure)).toBe(false);
     expect(await (await fixture()).coordinator.owns({ ...failure, sessionId: undefined })).toBe(false);
+  });
+
+  it('chooses the later weekly reset when the earlier replacement has insufficient room', async () => {
+    const weekly = (remainingPct: number, resetAtMs: number) => ({
+      quotaSnapshot: { capturedAtMs: NOW, meters: [{
+        meterId: 'seven_day', providerLimitId: 'seven_day', limitCategory: 'usage_limit' as const, remainingPct, resetAtMs,
+      }] },
+    });
+    const groupId = 'claude-all';
+    const f = await fixture({ groupId, metersByProfile: new Map([
+      ['a', weekly(0, NOW + 100)], ['b', weekly(4, NOW + 200)], ['c', weekly(12, NOW + 300)],
+    ]) });
+    const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
+    expect(result.status).toBe('switched');
+    expect(f.applyAssignment.mock.calls[0]?.[0].profileId).toBe('c');
   });
 
   it('moves only the failing session onto its own replacement, keeping the applied member until adoption', async () => {

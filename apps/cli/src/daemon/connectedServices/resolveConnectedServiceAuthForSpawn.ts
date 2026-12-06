@@ -1,3 +1,4 @@
+import { usesClaudePlacement } from './accountGroups/selection/claudePlacement';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
   type AccountSettings,
@@ -94,6 +95,7 @@ type ConnectedServiceAuthGroupApi = Readonly<{
 
 type ConnectedServiceAuthGroupPreTurnSwitchCoordinator = Readonly<{
   switchBeforeTurn(params: Readonly<{
+    requiredModelIds?: readonly string[];
     sessionId?: string;
     serviceId: string;
     groupId: string;
@@ -648,6 +650,7 @@ async function resolveAuthoritativeGroupAfterSpawnSwitchResult(params: Readonly<
 }
 
 async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
+  requiredModelIds: readonly string[];
   group: ConnectedServiceAuthGroupResponse;
   serviceId: ConnectedServiceId;
   groupId: string;
@@ -706,6 +709,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
     }).length > 0
   ) {
     const switched = await params.authGroupSwitchCoordinator.switchBeforeTurn({
+      ...(params.requiredModelIds.length ? { requiredModelIds: params.requiredModelIds } : {}),
       ...(params.sessionId ? { sessionId: params.sessionId } : {}),
       serviceId: params.serviceId,
       groupId: params.groupId,
@@ -729,6 +733,8 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
   }
 
   const selected = selectConnectedServiceAuthGroupCandidate({
+    group: state,
+    requiredModelIds: params.requiredModelIds,
     lastSwitchReason: state.lastSwitchReason,
     lastSwitchAt: state.lastSwitchAt,
     nowMs: params.nowMs,
@@ -744,6 +750,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
   if (!selectedProfileId || selectedProfileId === readProfileId(state.activeProfileId)) return params.group;
 
   const switched = await params.authGroupSwitchCoordinator.switchBeforeTurn({
+    ...(params.requiredModelIds.length ? { requiredModelIds: params.requiredModelIds } : {}),
     ...(params.sessionId ? { sessionId: params.sessionId } : {}),
     serviceId: params.serviceId,
     groupId: params.groupId,
@@ -768,6 +775,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
 }
 
 async function maybeResolveAuthoritativeGroupForPreTurnUnavailableSwitch(params: Readonly<{
+  requiredModelIds: readonly string[];
   group: ConnectedServiceAuthGroupResponse;
   serviceId: ConnectedServiceId;
   groupId: string;
@@ -787,6 +795,7 @@ async function maybeResolveAuthoritativeGroupForPreTurnUnavailableSwitch(params:
   const activeProfileId = readProfileId(currentGroup.activeProfileId);
   if (!activeProfileId || activeProfileId === readProfileId(params.group.activeProfileId)) return null;
   if (!isAuthoritativeGroupActiveProfileEligible({
+    requiredModelIds: params.requiredModelIds,
     group: currentGroup,
     activeProfileId,
     accountUsageStore: params.accountUsageStore,
@@ -950,6 +959,7 @@ async function resolveCredentialBindings(params: Readonly<{
         `initialProfileId applies only to per_session_softmax groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
+      requiredModelIds: usesClaudePlacement(selection) ? params.perSessionRequiredModelIds : [],
       group,
       serviceId: selection.serviceId,
       groupId: selection.groupId,
@@ -1034,6 +1044,7 @@ type ConnectedServiceResolvedGroupSelection = Readonly<{
 }>;
 
 function isAuthoritativeGroupActiveProfileEligible(params: Readonly<{
+  requiredModelIds: readonly string[];
   group: ConnectedServiceAuthGroupResponse;
   activeProfileId: string;
   accountUsageStore: AccountUsageStoreForAuthGroupSwitchState | null;
@@ -1054,6 +1065,8 @@ function isAuthoritativeGroupActiveProfileEligible(params: Readonly<{
   const activeMembers = state.members.filter((member) => member.profileId === params.activeProfileId);
   if (activeMembers.length === 0) return false;
   const selected = selectConnectedServiceAuthGroupCandidate({
+    group: state,
+    requiredModelIds: params.requiredModelIds,
     lastSwitchReason: state.lastSwitchReason,
     lastSwitchAt: state.lastSwitchAt,
     nowMs: params.nowMs,

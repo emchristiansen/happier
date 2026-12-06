@@ -425,6 +425,8 @@ export function canRetryObservedProfileDuringPreTurnSelection(reason: string): b
 }
 
 export function isProfileEligibleForObservedGeneration(input: Readonly<{
+  group?: Readonly<{ serviceId: string; groupId: string }>;
+  requiredModelIds?: readonly string[];
   profileId: string;
   reason: string;
   nowMs: number;
@@ -434,6 +436,7 @@ export function isProfileEligibleForObservedGeneration(input: Readonly<{
 }>): boolean {
   return input.selected.selected?.profileId === input.profileId
     && hasConnectedServiceAuthGroupCandidateEvidenceForSwitchReason({
+      group: input.group, requiredModelIds: input.requiredModelIds,
       reason: input.reason,
       profileId: input.profileId,
       nowMs: input.nowMs,
@@ -617,6 +620,7 @@ export type RecordObservedFailureStateOutcome =
 export type ConnectedServiceAuthGroupSwitchPipelineTrigger = 'classified_failure' | 'pre_turn';
 
 export type ConnectedServiceAuthGroupSwitchPipelineRequest = Readonly<{
+  requiredModelIds?: readonly string[];
   sessionId?: string;
   serviceId: string;
   groupId: string;

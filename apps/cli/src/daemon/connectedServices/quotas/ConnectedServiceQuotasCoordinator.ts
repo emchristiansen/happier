@@ -1622,6 +1622,7 @@ export class ConnectedServiceQuotasCoordinator {
       };
     }
     const selection = selectConnectedServiceAuthGroupCandidate({
+      group: switchState,
       ...switchState,
       nowMs: now,
       quotaFreshnessMs: this.quotaLifecycleFreshnessMs,

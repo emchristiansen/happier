@@ -1,3 +1,4 @@
+import { usesClaudePlacement, type ClaudePlacementGroup } from '../selection/claudePlacement';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceQuotaMeterV1,
@@ -53,6 +54,18 @@ export function normalizeConnectedServiceAuthGroupQuotaMeter(
   });
 }
 
+function snapshotMeter(meter: NormalizedQuotaMeter, source: ConnectedServiceQuotaMeterV1) {
+  return {
+    meterId: meter.meterId,
+    limitCategory: meter.limitCategory,
+    remainingPct: meter.remainingPct,
+    resetAtMs: meter.resetAtMs,
+    providerLimitId: meter.providerLimitId,
+    windowDurationMs: source.windowDurationMs ?? null,
+    reliable: meter.reliable && meter.applicable,
+  };
+}
+
 function readProviderResetsAtMs(snapshot: Readonly<{ meters: readonly ConnectedServiceQuotaMeterV1[] }>): number | null {
   const resetValues = snapshot.meters
     .map((meter) => meter.resetAtMs ?? meter.resetsAt)
@@ -71,13 +84,14 @@ function isExhausted(meters: ReadonlyArray<NormalizedQuotaMeter>): boolean {
 export function projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(
   snapshot: ProviderAccountUsageSnapshotV1,
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
+  group?: ClaudePlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState | null {
   if (snapshot.state !== 'loaded_data' || snapshot.meters.length === 0) return null;
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: snapshot.fetchedAtMs,
     meters: snapshot.meters,
     subscription: snapshot.subscription,
-    selection,
+    selection, group,
   });
 }
 
@@ -86,6 +100,7 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   meters: readonly ConnectedServiceQuotaMeterV1[];
   subscription?: ProviderAccountSubscriptionV1;
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1;
+  group?: ClaudePlacementGroup;
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
   const selectedMeters = selectConnectedServiceAuthGroupQuotaMeters(input.meters, input.selection);
   const normalizedMeters = selectedMeters.map(normalizeConnectedServiceAuthGroupQuotaMeter);
@@ -97,15 +112,10 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
       capturedAtMs: input.capturedAtMs,
       effectiveMeterId: effectiveMeter?.meterId ?? null,
       effectiveRemainingPercent: effectiveMeter?.remainingPct ?? null,
-      meters: normalizedMeters.map((meter, index) => ({
-        meterId: meter.meterId,
-        limitCategory: meter.limitCategory,
-        remainingPct: meter.remainingPct,
-        resetAtMs: meter.resetAtMs,
-        providerLimitId: meter.providerLimitId,
-        windowDurationMs: selectedMeters[index]?.windowDurationMs ?? null,
-        reliable: meter.reliable && meter.applicable,
-      })),
+      meters: normalizedMeters.map((meter, index) => snapshotMeter(meter, selectedMeters[index]!)),
+      ...(usesClaudePlacement(input.group) && selectedMeters.length !== input.meters.length ? {
+        placementMeters: input.meters.map(source => snapshotMeter(normalizeConnectedServiceAuthGroupQuotaMeter(source), source)),
+      } : {}),
       ...(selectedMeters.length > 0 ? {
         exhausted: isExhausted(normalizedMeters),
         planUnavailable: selectedMeters.every((meter) => meter.status === 'unavailable'),
