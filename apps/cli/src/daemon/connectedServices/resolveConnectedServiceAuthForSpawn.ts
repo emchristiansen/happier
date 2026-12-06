@@ -859,6 +859,11 @@ async function resolveCredentialBindings(params: Readonly<{
     const readCredentialHealth = async () => await readConnectedServiceProfileCredentialHealth({
       serviceId: selection.serviceId,
       listConnectedServiceProfiles: async (input) => await params.api.listConnectedServiceProfiles(input),
+      logUnreadable: (cause) => {
+        logger.warn('[ConnectedServices] Profile credential health unreadable; the per-session spawn draw proceeds without it', {
+          serviceId: selection.serviceId, error: cause instanceof Error ? cause.name : typeof cause,
+        });
+      },
     });
     const credentialHealth = await readCredentialHealth();
     const groupPolicy = (group as { policy?: { strategy?: unknown } }).policy;

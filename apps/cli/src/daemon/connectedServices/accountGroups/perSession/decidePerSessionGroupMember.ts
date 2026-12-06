@@ -106,6 +106,8 @@ export type DecidePerSessionGroupMemberInput = Readonly<{
   /** Recorded reason for a replacement draw when it is more specific than `failover` (e.g. `member_revoked`). */
   replacementReason?: ConnectedServiceGroupMemberAssignmentReasonV1;
   requiredModelIds?: ReadonlyArray<string>;
+  /** This session's recent failed attempts per member; empty for a session with none (a spawn). */
+  recentFailedAttemptCountsByProfileId: ReadonlyMap<string, number>;
   /** Members the caller already found ineligible for this decision (e.g. a pending target). */
   additionallyExcludedProfileIds?: ReadonlySet<string>;
   reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -194,6 +196,7 @@ function drawMember(
     ...(input.switchReason ? { switchReason: input.switchReason } : {}),
     perSession: {
       reservationCountsByProfileId: params.counts,
+      recentFailedAttemptCountsByProfileId: input.recentFailedAttemptCountsByProfileId,
       uniformSample: input.uniformSample(),
       degraded: params.degraded,
     },

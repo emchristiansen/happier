@@ -328,7 +328,15 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
         memberStatesByProfileId: applyProfileCredentialHealthToMemberStates({
           profileIds: state.members.map((member) => member.profileId),
           memberStatesByProfileId: state.memberStatesByProfileId,
-          credentialHealth: await readConnectedServiceProfileCredentialHealth({ serviceId, listConnectedServiceProfiles }),
+          credentialHealth: await readConnectedServiceProfileCredentialHealth({
+            serviceId,
+            listConnectedServiceProfiles,
+            logUnreadable: (cause) => {
+              logger.warn('[ConnectedServices] Profile credential health unreadable; the group switch proceeds without it', {
+                serviceId, error: cause instanceof Error ? cause.name : typeof cause,
+              });
+            },
+          }),
         }),
       };
     },

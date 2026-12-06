@@ -34,7 +34,10 @@ import {
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
   resolveConnectedServiceAuthGroupQuotaUsability,
 } from '../quotas/quotaUsability';
-import { scopeConnectedServiceAuthGroupMemberStatesToModels } from '../quotas/modelScopedQuota';
+import {
+  connectedServiceModelUnavailabilityApplies,
+  scopeConnectedServiceAuthGroupMemberStatesToModels,
+} from '../quotas/modelScopedQuota';
 
 export {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
@@ -129,6 +132,12 @@ export type ConnectedServiceAuthGroupCandidateSelection = Readonly<{
 export type ConnectedServiceAuthGroupPerSessionSelectionInput = Readonly<{
   /** Live pending/applied reservation counts, excluding the decision being made. */
   reservationCountsByProfileId: ReadonlyMap<string, number>;
+  /**
+   * This session's recent failed attempts on each member. A member that fails every session it gets
+   * never holds a reservation, so reservations alone would make it the least loaded member and the
+   * favourite of every redraw; its failures count as load instead (#130 read, follow-up 1).
+   */
+  recentFailedAttemptCountsByProfileId: ReadonlyMap<string, number>;
   /** Uniform sample in [0, 1): CSPRNG in production, injected in tests. */
   uniformSample: number;
   /** Reservation coordination unavailable: local counts only and τ_degraded = 2τ. */
@@ -833,11 +842,13 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       });
       continue;
     }
-    const requiredModelIds = [...(params.requiredModelIds ?? []), params.providerLimitId ?? ''];
-    const modelUnavailableUntilMs = requiredModelIds.reduce<number | null>((latest, modelId) => {
-      const untilMs = numberOrNull(effectiveState?.modelUnavailableUntilMsByModelId?.[modelId.trim()]);
-      return untilMs !== null && untilMs > params.nowMs ? Math.max(latest ?? untilMs, untilMs) : latest;
-    }, null);
+    const modelUnavailableUntilMs = Object.entries(effectiveState?.modelUnavailableUntilMsByModelId ?? {})
+      .reduce<number | null>((latest, [key, until]) => {
+        const untilMs = numberOrNull(until);
+        if (untilMs === null || untilMs <= params.nowMs) return latest;
+        if (!connectedServiceModelUnavailabilityApplies(key, params.requiredModelIds ?? [], params.providerLimitId ?? null)) return latest;
+        return Math.max(latest ?? untilMs, untilMs);
+      }, null);
     if (modelUnavailableUntilMs !== null && modelUnavailableUntilMs > params.nowMs) {
       excluded.push({ profileId: member.profileId, reason: 'plan_unavailable', retryAtMs: modelUnavailableUntilMs });
       decisionTraceCandidates.push({
@@ -1154,10 +1165,11 @@ const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown
 /**
  * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
  * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
- * fewest live sessions are equally likely. Unknown or stale quota is eligible; no score or threshold
- * weights the draw, because quota readings lag. The live reservation count does not lag, so the draw
- * spreads sessions instead of piling them on one member: on 2026-12-05 about ten sessions landed on
- * one member and filled its 5-hour window.
+ * least load are equally likely. Load is live sessions plus this session's recent failed attempts on
+ * the member. Unknown or stale quota is eligible; no score or threshold weights the draw, because
+ * quota readings lag. Load does not lag, so the draw spreads sessions instead of piling them on one
+ * member (2026-12-05: about ten sessions landed on one member and filled its 5-hour window), and a
+ * member that fails every session is not the favourite of every redraw.
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
@@ -1189,7 +1201,8 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
-    const loadOf = (profileId: string) => perSession.reservationCountsByProfileId.get(profileId) ?? 0;
+    const loadOf = (profileId: string) => (perSession.reservationCountsByProfileId.get(profileId) ?? 0)
+      + (perSession.recentFailedAttemptCountsByProfileId.get(profileId) ?? 0);
     const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
     candidates = candidates.filter((candidate) => loadOf(candidate.profileId) === leastLoad);
     if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {

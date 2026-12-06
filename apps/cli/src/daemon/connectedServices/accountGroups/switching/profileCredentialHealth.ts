@@ -45,6 +45,8 @@ export type ConnectedServiceProfileListReader = (input: Readonly<{ serviceId: Co
 export async function readConnectedServiceProfileCredentialHealth(input: Readonly<{
   serviceId: ConnectedServiceId;
   listConnectedServiceProfiles: ConnectedServiceProfileListReader;
+  /** Called with the cause when the list cannot be read; selection then proceeds without it. */
+  logUnreadable: (cause: unknown) => void;
 }>): Promise<ConnectedServiceProfileCredentialHealthView> {
   try {
     const listed = await input.listConnectedServiceProfiles({ serviceId: input.serviceId });
@@ -56,28 +58,40 @@ export async function readConnectedServiceProfileCredentialHealth(input: Readonl
       ])),
     };
   } catch (cause) {
+    input.logUnreadable(cause);
     return { status: 'unreadable', cause };
   }
 }
 
 /**
- * A credential is fresh since a moment when it is usable now and nothing failed on it after a
- * success that came later than that moment: either it has no stored health at all (a new sign-in
- * writes none) or its last refresh succeeded after the moment.
+ * Whether the profile list proves the member's recorded authentication failure is over: the
+ * credential is usable now and its last successful refresh came after the failure was observed.
+ *
+ * Only evidence newer than the failure counts (#130 read, follow-up 0). A credential with no stored
+ * health proves nothing: health is written only by refresh and quota-probe code, so a failure seen
+ * only at runtime (a 401/403 on a token that never needed refreshing) leaves the profile "usable, no
+ * health", and clearing on that would lift the block at every draw. The profile list carries no
+ * sign-in time, so a re-sign-in clears the block at the credential's next successful refresh or at
+ * the policy's retry time, whichever comes first. A disabled account is never cleared by a refresh:
+ * a refresh proves the credential works, not that the account is enabled.
  */
-function isCredentialFreshSince(entry: ConnectedServiceProfileCredentialHealthEntry, sinceMs: number | null): boolean {
+function profileListProvesAuthFailureOver(
+  entry: ConnectedServiceProfileCredentialHealthEntry,
+  state: ConnectedServiceAuthGroupMemberRuntimeState,
+): boolean {
   if (!isConnectedServiceCredentialHealthStatusUsable(entry.status)) return false;
-  if (entry.health === null) return true;
-  const lastSuccessAt = entry.health.lastRefreshSuccessAt;
-  return lastSuccessAt !== undefined && (sinceMs === null || lastSuccessAt > sinceMs);
+  if (state.lastFailureKind === 'account_disabled') return false;
+  const failureObservedAtMs = state.lastObservedAtMs;
+  const lastSuccessAt = entry.health?.lastRefreshSuccessAt;
+  return typeof failureObservedAtMs === 'number' && lastSuccessAt !== undefined && lastSuccessAt > failureObservedAtMs;
 }
 
 /**
  * The profile list is the canonical owner of credential health. Where it names a member, its status
- * replaces whatever member state carried, and a credential fresh since the member's last observed
- * failure (a re-sign-in, a later successful refresh) clears the member's authentication-failure
- * state: on 2026-12-05 a member kept its `auth_invalid` block after it was signed in again. A member
- * the list does not name keeps its own state.
+ * replaces whatever member state carried, and a refresh that succeeded after the member's observed
+ * failure clears the member's authentication-failure state (on 2026-12-05 a member kept its
+ * `auth_invalid` block after it was signed in again). A member the list does not name keeps its own
+ * state.
  */
 export function applyProfileCredentialHealthToMemberStates(input: Readonly<{
   profileIds: ReadonlyArray<string>;
@@ -90,7 +104,7 @@ export function applyProfileCredentialHealthToMemberStates(input: Readonly<{
     const entry = input.credentialHealth.entriesByProfileId.get(profileId);
     if (!entry) continue;
     const existing = memberStatesByProfileId.get(profileId) ?? {};
-    const current = isCredentialFreshSince(entry, existing.lastObservedAtMs ?? null)
+    const current = profileListProvesAuthFailureOver(entry, existing)
       ? clearConnectedServiceAuthGroupMemberAuthenticationFailure(existing)
       : existing;
     memberStatesByProfileId.set(profileId, { ...current, credentialHealthStatus: entry.status });

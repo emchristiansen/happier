@@ -47,6 +47,7 @@ function select(input: Readonly<{
     ...(input.switchReason ? { switchReason: input.switchReason } : {}),
     perSession: {
       reservationCountsByProfileId: new Map(Object.entries(input.counts ?? {})),
+      recentFailedAttemptCountsByProfileId: new Map(),
       uniformSample: input.uniformSample ?? 0,
       degraded: input.degraded ?? false,
     },

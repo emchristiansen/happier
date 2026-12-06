@@ -1,5 +1,6 @@
 import { isClaudeSidechainRuntimeEvidence } from '../utils/sessionHookAttribution';
 import type { ConnectedServiceLimitCategoryV1 } from '@happier-dev/protocol';
+import { resolveKnownModelFamily } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 
 import { parseProviderResetAt, parseProviderTimestampMs } from '@/daemon/connectedServices/quotas/normalization';
 
@@ -174,8 +175,6 @@ function containsRateLimitEvidence(value: unknown): boolean {
  * "You've hit your limit". The word before "limit" names the window.
  */
 const CLAUDE_LIMIT_NOTICE_PATTERN = /hit\s+your\s+(?:([a-z0-9][a-z0-9.-]*)\s+)?limit\b/iu;
-/** Windows that limit the whole account; any other named window is one model's (the Fable weekly). */
-const CLAUDE_ACCOUNT_LIMIT_WINDOWS: ReadonlySet<string> = new Set(['5-hour', 'session', 'weekly', 'usage']);
 
 type ClaudeLimitNotice =
   | Readonly<{ kind: 'account_window' }>
@@ -184,10 +183,10 @@ type ClaudeLimitNotice =
 function parseClaudeLimitNotice(text: string): ClaudeLimitNotice | null {
   const match = CLAUDE_LIMIT_NOTICE_PATTERN.exec(text);
   if (!match) return null;
-  const window = match[1]?.toLowerCase() ?? null;
-  return window === null || CLAUDE_ACCOUNT_LIMIT_WINDOWS.has(window)
-    ? { kind: 'account_window' }
-    : { kind: 'model_window', model: window };
+  // A window is one model's only when its word is a model family the catalog knows ("Fable");
+  // every other word (5-hour, session, weekly, or one never seen before) limits the whole account.
+  const model = match[1] ? resolveKnownModelFamily(match[1]) : null;
+  return model === null ? { kind: 'account_window' } : { kind: 'model_window', model };
 }
 
 function readClaudeLimitNotice(value: unknown): ClaudeLimitNotice | null {

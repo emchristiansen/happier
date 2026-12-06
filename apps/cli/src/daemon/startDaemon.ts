@@ -600,7 +600,7 @@ import {
 } from './connectedServices/accountGroups/perSession/PerSessionFailoverCoordinator';
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
 import { readConnectedServiceProfileCredentialHealth } from './connectedServices/accountGroups/switching/profileCredentialHealth';
-import { refreshStaleMemberQuotaBeforePerSessionDraw } from './connectedServices/accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
+import { createPerSessionStaleQuotaRefresher } from './connectedServices/accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
 import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import { restoreConnectedServicePerSessionAssignmentFromPersisted } from './connectedServices/perSessionInput/connectedServiceAssignmentInputGuards';
 import {
@@ -2091,6 +2091,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         if (event === 'per_session_decision_trace') logger.infoFile(`[ConnectedServices] ${event}`, detail);
         else logger.debug(`[ConnectedServices] ${event}`, detail);
       };
+      // One stale-quota refresher for every per-session failover draw in this daemon (dedupes probes).
+      const perSessionStaleQuotaRefresher = createPerSessionStaleQuotaRefresher({
+        probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
+        logProbeFailure: (detail) => {
+          logger.warn('[ConnectedServices] Per-session quota probe failed; drawing on the evidence it had', {
+            serviceId: detail.serviceId, groupId: detail.groupId, profileIds: detail.profileIds,
+            error: serializeAxiosErrorForLog(detail.cause),
+          });
+        },
+      });
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
@@ -7092,6 +7102,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 credentialHealth: await readConnectedServiceProfileCredentialHealth({
                   serviceId: group.serviceId,
                   listConnectedServiceProfiles: api.listConnectedServiceProfiles.bind(api),
+                  logUnreadable: (cause) => {
+                  logger.warn('[ConnectedServices] Profile credential health unreadable; per-session failover proceeds without it', {
+                    serviceId: group.serviceId, error: serializeAxiosErrorForLog(cause),
+                  });
+                },
                 }),
               }),
               // This session's own model only (spec A.2): other sessions' models never exclude its destination.
@@ -7110,12 +7125,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             loadGroup: async (groupInput) => await api.getConnectedServiceAuthGroup(groupInput),
             // Stale members are probed before every per-session draw, as the shared switch does, so a
             // provider reset, plan change or re-sign-in is seen on the next draw (2026-12-05).
-            buildState: async (group, stateSessionId) => await refreshStaleMemberQuotaBeforePerSessionDraw({
+            buildState: async (group, stateSessionId) => await perSessionStaleQuotaRefresher({
+              serviceId: group.serviceId,
               state: await buildPerSessionFailoverState(group, stateSessionId),
               nowMs: Date.now(),
               quotaFreshnessMs: perSessionQuotaFreshnessMs,
               reason: 'per_session_failover',
-              probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
               rebuildState: async () => await buildPerSessionFailoverState(group, stateSessionId),
             }),
             switchSharedGroup: async (sharedInput) => await switchCoordinator.switchAfterClassifiedFailure(sharedInput),
@@ -7431,7 +7446,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               },
             });
           }
-          if (event.event === 'runtime_auth_recovery_dead_letter' || event.event === 'runtime_auth_recovery_terminal') {
+          if (
+            event.event === 'runtime_auth_recovery_dead_letter'
+            || event.event === 'runtime_auth_recovery_terminal'
+            || event.event === 'runtime_auth_recovery_account_attempt_failed'
+          ) {
             logger.warn('[DAEMON RUN] Connected-service runtime-auth recovery diagnostic', logPayload);
             return;
           }

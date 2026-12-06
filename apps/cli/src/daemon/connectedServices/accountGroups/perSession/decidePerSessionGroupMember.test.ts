@@ -99,6 +99,7 @@ function baseInput(overrides: Partial<Parameters<typeof decidePerSessionGroupMem
     nowMs: () => NOW,
     currentProfileId: null,
     reservationApi: null,
+    recentFailedAttemptCountsByProfileId: new Map<string, number>(),
     localReservationCountsByProfileId: () => new Map<string, number>(),
     uniformSample: () => 0,
     persistProposal: async (proposal: PerSessionAssignmentProposal) => { persisted.push(proposal); },
