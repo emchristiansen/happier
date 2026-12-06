@@ -10,6 +10,7 @@ import { registerConnectedServiceTrackedSessionTargetsForDaemon } from '../start
 import {
   createRegisteredRuntimeAuthFailureSourceResolver,
   type RuntimeAuthFailureSourceBindingRestoration,
+  type RuntimeAuthFailureSourceBindingRestorationFailure,
 } from './registeredRuntimeAuthFailureSourceResolver';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
@@ -52,21 +53,24 @@ function harness(input: Readonly<{
   // The registration as the resume left it: the registry holds the session without a binding.
   register({ ...tracked, spawnOptions: { ...tracked.spawnOptions!, environmentVariables: {} } });
   const restorations: RuntimeAuthFailureSourceBindingRestoration[] = [];
+  const failures: RuntimeAuthFailureSourceBindingRestorationFailure[] = [];
   const resolve = createRegisteredRuntimeAuthFailureSourceResolver({
     getTargetBySessionId: (sessionId) => runtimeRegistry.getBySessionId(sessionId),
     registerTrackedSession: register,
-    isGroupMember: async (_service, group, profile) => group === 'claude-all' && profile === 'member-a',
+    isGroupMember: async (_service, group, profile) => group === 'claude-all' && ['member-a', 'member-b'].includes(profile),
     resolveAccountDefaultBindings: async () => input.accountDefaults ?? null,
     onBindingRestored: (restoration) => restorations.push(restoration),
+    onBindingRestorationFailed: (failure) => failures.push(failure),
   });
-  return { tracked, resolve, restorations, runtimeRegistry };
+  return { tracked, resolve, restorations, failures, runtimeRegistry };
 }
 
 describe('createRegisteredRuntimeAuthFailureSourceResolver', () => {
   it('rejects a foreign member reporting the correct group', async () => {
-    const { tracked, resolve } = harness({ spawnOptions: { directory: '/repo', connectedServices: poolBindings } });
+    const { tracked, resolve, failures } = harness({ spawnOptions: { directory: '/repo', connectedServices: poolBindings } });
     await expect(resolve({ sessionId: 'session-1', tracked, classification: limitReport({ profileId: 'foreign' }) }))
       .resolves.toMatchObject({ status: 'absent' });
+    expect(failures).toEqual([{ sessionId: 'session-1', serviceId, reason: 'reported_member_not_in_group' }]);
   });
 
   it('keeps registration-only options out of the respawn record', async () => {
@@ -129,6 +133,26 @@ describe('createRegisteredRuntimeAuthFailureSourceResolver', () => {
     });
   });
 
+  // Incident 2026-12-06 (explainer, queue-owner): the live runner was launched on one member while the
+  // session's recorded binding had drifted to another. The backstop refused the runner's own member
+  // and said nothing; every limit report got 503 registered_binding_absent.
+  it('re-establishes a per-session member home on the launched member when the recorded member drifted', async () => {
+    const memberBindings: ConnectedServiceBindingsV1 = { v: 1, bindingsByServiceId: { [serviceId]: {
+      source: 'connected', selection: 'group', groupId: 'claude-all',
+      member: { assignment: 'per_session', profileId: 'member-a', decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
+    } } } as ConnectedServiceBindingsV1;
+    const { tracked, resolve, restorations, failures } = harness({ spawnOptions: { directory: '/repo', connectedServices: memberBindings } });
+    await expect(resolve({
+      sessionId: 'session-1', tracked,
+      classification: limitReport({ profileId: 'member-b', groupGeneration: null, perSessionMemberHome: true }),
+    })).resolves.toEqual({
+      status: 'bound', perSessionMemberHome: true,
+      binding: { serviceId, groupId: 'claude-all', profileId: 'member-b', generation: null, credentialRevision: revision },
+    });
+    expect(restorations).toEqual([{ sessionId: 'session-1', serviceId, source: 'session_pool_binding' }]);
+    expect(failures).toEqual([]);
+  });
+
   it('falls back to the account default pool when the session records no binding for the service', async () => {
     const { tracked, resolve, restorations } = harness({
       spawnOptions: { directory: '/repo' },
@@ -142,7 +166,7 @@ describe('createRegisteredRuntimeAuthFailureSourceResolver', () => {
   });
 
   it('keeps the absence when no source names the reported pool', async () => {
-    const { tracked, resolve, restorations } = harness({
+    const { tracked, resolve, restorations, failures: harnessFailures } = harness({
       spawnOptions: { directory: '/repo', connectedServices: poolBindings },
     });
     await expect(resolve({
@@ -153,6 +177,8 @@ describe('createRegisteredRuntimeAuthFailureSourceResolver', () => {
       sessionId: 'session-1', tracked: unrecorded.tracked, classification: limitReport(),
     })).resolves.toMatchObject({ status: 'absent' });
     expect([...restorations, ...unrecorded.restorations]).toEqual([]);
+    expect(harnessFailures.map(({ reason }) => reason)).toEqual(['reported_selection_outside_pool']);
+    expect(unrecorded.failures.map(({ reason }) => reason)).toEqual(['no_pool']);
     expect(tracked.spawnOptions?.environmentVariables).toBeUndefined();
   });
 });

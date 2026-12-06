@@ -221,11 +221,24 @@ export function observeClaudeRuntimeAuthTranscript(
         }
     }
     const report = resolveClaudeProviderIdentityReport(session);
-    if (!report) return;
-    const { groupId } = report;
     routeClaudeAttachment(value, {
         onUsageLimitNote(note) {
             if (!session.sessionId || note.sourceSessionId !== session.sessionId) return;
+            if (!report) {
+                // Never silent (incident 2026-12-06): a limit notice this runner cannot attribute to a
+                // connected-service home is not reported from here; say so, with what it was launched on.
+                const selection = resolveClaudeRuntimeIssueSelection(session);
+                logger.warnFile('[claude] Usage-limit note not reported: runner has no attributable connected-service home', {
+                    sessionId: session.client.sessionId,
+                    usageLimitNoteKind: note.kind,
+                    observedAtMs: note.timestampMs,
+                    launchSelection: selection
+                        ? { serviceId: selection.serviceId, kind: selection.kind,
+                            profileId: selection.kind === 'profile' ? selection.profileId : selection.activeProfileId }
+                        : null,
+                });
+                return;
+            }
             if (note.kind === 'near_limit') {
                 const issued = requestContextBySession.get(session);
                 const identity = issued?.identity ?? Promise.resolve({
@@ -254,13 +267,13 @@ export function observeClaudeRuntimeAuthTranscript(
                 });
         },
         onCredentialOrganization(event) {
-            if (!session.sessionId || event.sourceSessionId !== session.sessionId) return;
+            if (!report || !session.sessionId || event.sourceSessionId !== session.sessionId) return;
             void notifyDaemonConnectedServiceTurnLifecycle({
                 sessionId: session.client.sessionId,
                 event: 'provider_identity_observed',
                 providerIdentity: {
                     serviceId: 'claude-subscription',
-                    groupId,
+                    groupId: report.groupId,
                     providerOrganizationId: event.organizationId,
                     observedAtMs: event.timestampMs,
                     sourceSessionId: event.sourceSessionId,

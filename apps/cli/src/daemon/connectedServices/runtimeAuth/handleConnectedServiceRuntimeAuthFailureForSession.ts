@@ -572,6 +572,27 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         sourceBinding: exactRegisteredBinding,
       };
     }
+    const scheduledRecoveryHandsTurnToSuccessorMember =
+      input.recoveryInvocationSource === 'scheduler_retry'
+      && memberHomeFormReport
+      && registeredMemberHome
+      && exactRegisteredBinding.serviceId === classification.serviceId
+      && registeredGroupId === reportedGroupId
+      && registeredGeneration === null
+      && registeredProfileId !== reportedProfileId;
+    if (scheduledRecoveryHandsTurnToSuccessorMember) {
+      // The member-home analogue of a newer group generation's adopted target (incident 2026-12-06,
+      // brain-designer): the persisted retry for a member's failure finds the session already moved
+      // to a successor member of the same group. The retry is the only owner of the stopped turn; it
+      // is not closed. The turn continues on the exact current member home and its provider outcome
+      // is awaited, as for a current credential; a failure of the successor is that member's own
+      // fresh report. Fresh (non-retry) reports from the old member stay superseded below.
+      return {
+        status: 'current_credential_revision',
+        tracked,
+        sourceBinding: exactRegisteredBinding,
+      };
+    }
     const registeredBindingProvesNewerGroupGeneration =
       exactRegisteredBinding.serviceId === classification.serviceId
       && registeredGroupId !== null

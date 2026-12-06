@@ -2106,7 +2106,8 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
   it.each([
     ['pending materialized member', { materializedAssignment: { profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, 'pool'],
     ['applied member', { member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
-    ['a different materialized member', { materializedAssignment: { profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, null],
+    // The launch selection decides, not which member the binding names (incident 2026-12-06).
+    ['a different materialized member', { materializedAssignment: { profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, 'pool'],
     ['the applied member while another target is pending (R19-PENDING-SOURCE-01)', {
       member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 },
       materializedAssignment: { profileId: 'beta', decisionId: 'd2', reason: 'failover', fromProfileId: 'alpha', materializedAtMs: 2 },
@@ -2142,7 +2143,9 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
 
   it.each([
     ['an applied member', { member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
-    ['another member', { member: { assignment: 'per_session', profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, null],
+    // Incident 2026-12-06 (brain-designer): a binding that still names the previous member does not
+    // silence the launched member's failure; the daemon checks the report against its registration.
+    ['another member', { member: { assignment: 'per_session', profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
     ['the applied member while another target is pending (R19-PENDING-SOURCE-01)', {
       member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 },
       materializedAssignment: { profileId: 'beta', decisionId: 'd2', reason: 'failover', fromProfileId: 'alpha', materializedAtMs: 2 },
