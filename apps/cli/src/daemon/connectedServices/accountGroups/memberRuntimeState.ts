@@ -97,7 +97,7 @@ function positiveEvidenceProvesRuntimeUsable(
   return true;
 }
 
-function clearAuthenticationFailure(
+export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
   state: ConnectedServiceAuthGroupMemberRuntimeState,
 ): ConnectedServiceAuthGroupMemberRuntimeState {
   const next: {
@@ -153,7 +153,7 @@ export function reconcileMemberRuntimeStateWithPositiveEvidence(params: Readonly
   if (!positiveEvidenceProvesRuntimeUsable(params.evidence)) return state;
 
   if (params.evidence.kind === 'credential_refresh' || params.evidence.kind === 'oauth_token_callback') {
-    return clearAuthenticationFailure(state);
+    return clearConnectedServiceAuthGroupMemberAuthenticationFailure(state);
   }
   const cleared = clearConnectedServiceAuthGroupMemberRuntimeBlockers(state);
   if (cleared === state) return state;
