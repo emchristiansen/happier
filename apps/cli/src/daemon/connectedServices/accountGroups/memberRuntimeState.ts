@@ -451,6 +451,13 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
         : {}),
     };
   }
+  // A model-scoped usage limit (Claude's Fable weekly window) limits only that model's sessions
+  // (quotas/modelScopedQuota.ts): it never marks the whole account exhausted, so the account stays
+  // eligible for sessions of every other model. Its own model's sessions are kept off it by the
+  // account's model-scoped quota meter.
+  if (input.reason === 'usage_limit' && input.quotaScope === 'model') {
+    return state;
+  }
   if (input.reason === 'permission_denied' && input.limitCategory === 'plan_invalid') {
     return {
       ...state,

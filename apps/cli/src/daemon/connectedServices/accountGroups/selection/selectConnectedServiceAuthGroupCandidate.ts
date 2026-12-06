@@ -34,6 +34,7 @@ import {
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
   resolveConnectedServiceAuthGroupQuotaUsability,
 } from '../quotas/quotaUsability';
+import { scopeConnectedServiceAuthGroupMemberStatesToModels } from '../quotas/modelScopedQuota';
 
 export {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
@@ -73,7 +74,13 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
+  /** Account-wide meters: they limit every session on the account. */
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
+  /**
+   * Meters that limit only sessions of one model (quotas/modelScopedQuota.ts). They count only once
+   * a selection scopes the snapshot to its requested models; absent when the account reports none.
+   */
+  modelScopedMeters?: ReadonlyArray<Readonly<{ modelScope: string; meter: ConnectedServiceAuthGroupQuotaMeterSnapshot }>>;
   exhausted?: boolean;
   planUnavailable?: boolean;
   /** Provider credit headroom (Codex credits, Claude extra usage); absent when the account reports none. */
@@ -674,7 +681,7 @@ function resolvePreferenceDeadline(
   return deadlines.length > 0 ? Math.min(...deadlines) : null;
 }
 
-export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
+export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -700,7 +707,25 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   acceptLastKnownQuota?: boolean;
   /** Treat a member with any spent allowance as exhausted even when provider credits remain (subscription-only pools). */
   creditsDoNotCountAsQuota?: boolean;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>;
+
+/**
+ * Quota is judged per requested model (quotas/modelScopedQuota.ts): each member's snapshot is scoped
+ * to `requiredModelIds` once, here, so every rule below reads the meters that limit this request.
+ */
+export function selectConnectedServiceAuthGroupCandidate(
+  params: ConnectedServiceAuthGroupCandidateSelectionInput,
+): ConnectedServiceAuthGroupCandidateSelection {
+  return selectForModelScopedQuota({
+    ...params,
+    memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
+      params.memberStatesByProfileId,
+      params.requiredModelIds ?? [],
+    ),
+  });
+}
+
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): ConnectedServiceAuthGroupCandidateSelection {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
