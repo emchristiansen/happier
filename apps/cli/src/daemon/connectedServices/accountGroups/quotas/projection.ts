@@ -1,4 +1,4 @@
-import { usesClaudePlacement, type ClaudePlacementGroup } from '../selection/claudePlacement';
+import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceQuotaMeterV1,
@@ -84,7 +84,7 @@ function isExhausted(meters: ReadonlyArray<NormalizedQuotaMeter>): boolean {
 export function projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(
   snapshot: ProviderAccountUsageSnapshotV1,
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
-  group?: ClaudePlacementGroup,
+  group?: PlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState | null {
   if (snapshot.state !== 'loaded_data' || snapshot.meters.length === 0) return null;
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
@@ -100,7 +100,7 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   meters: readonly ConnectedServiceQuotaMeterV1[];
   subscription?: ProviderAccountSubscriptionV1;
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1;
-  group?: ClaudePlacementGroup;
+  group?: PlacementGroup;
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
   const selectedMeters = selectConnectedServiceAuthGroupQuotaMeters(input.meters, input.selection);
   const normalizedMeters = selectedMeters.map(normalizeConnectedServiceAuthGroupQuotaMeter);
@@ -113,7 +113,7 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
       effectiveMeterId: effectiveMeter?.meterId ?? null,
       effectiveRemainingPercent: effectiveMeter?.remainingPct ?? null,
       meters: normalizedMeters.map((meter, index) => snapshotMeter(meter, selectedMeters[index]!)),
-      ...(usesClaudePlacement(input.group) && selectedMeters.length !== input.meters.length ? {
+      ...(resolveGroupPlacement(input.group) && selectedMeters.length !== input.meters.length ? {
         placementMeters: input.meters.map(source => snapshotMeter(normalizeConnectedServiceAuthGroupQuotaMeter(source), source)),
       } : {}),
       ...(selectedMeters.length > 0 ? {

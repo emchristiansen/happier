@@ -1,4 +1,4 @@
-import type { ClaudePlacementGroup } from '../selection/claudePlacement';
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceId,
@@ -421,7 +421,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
 function buildMemberState(
   snapshot: ConnectedServiceQuotaSnapshotV1,
   quotaLimitSelection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
-  group?: ClaudePlacementGroup,
+  group?: PlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState {
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: snapshot.fetchedAt,

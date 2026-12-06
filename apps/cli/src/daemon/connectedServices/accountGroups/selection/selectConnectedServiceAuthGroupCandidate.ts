@@ -1,4 +1,5 @@
-import { MIN_ROOM, comparePlacement, selectionSnapshot, usesClaudePlacement, type ClaudePlacementGroup } from './claudePlacement';
+import { comparePlacement, selectionSnapshot } from './groupPlacement';
+import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -160,7 +161,7 @@ export type ConnectedServiceAuthGroupCandidateDecisionTraceEntry = Readonly<{
 }>;
 
 export type ConnectedServiceAuthGroupSwitchReasonEvidenceInput = Readonly<{
-  group?: ClaudePlacementGroup;
+  group?: PlacementGroup;
   requiredModelIds?: ReadonlyArray<string>;
   reason: string;
   profileId: string;
@@ -708,7 +709,7 @@ function resolvePreferenceDeadline(
 }
 
 export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
-  group?: ClaudePlacementGroup;
+  group?: PlacementGroup;
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -748,7 +749,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
 
   const excluded: ConnectedServiceAuthGroupCandidateExclusion[] = [];
   const candidates: ConnectedServiceAuthGroupCandidate[] = [];
-  const usePlacement = usesClaudePlacement(params.group);
+  const placement = resolveGroupPlacement(params.group);
   const decisionTraceCandidates: Array<{
     profileId: string;
     decision: 'selected' | 'eligible' | 'excluded';
@@ -893,7 +894,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       });
       continue;
     }
-    if (usePlacement && quotaSnapshot && (quotaSnapshot.effectiveRemainingPercent ?? 0) < MIN_ROOM) {
+    if (placement && quotaSnapshot && (quotaSnapshot.effectiveRemainingPercent ?? 0) < placement.minimumRoom) {
       const reason = quotaSnapshot.effectiveRemainingPercent == null ? 'quota_evidence_unavailable' : 'insufficient_quota_room';
       excluded.push({ profileId: member.profileId, reason });
       decisionTraceCandidates.push({ profileId: member.profileId, decision: 'excluded', exclusionReason: reason, quotaEvidence });
@@ -952,8 +953,8 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     const candidate: ConnectedServiceAuthGroupCandidate = {
       ...member,
       leastLimitedScore: resolveLeastLimitedScore(quotaSnapshot),
-      ...(usePlacement ? {
-        preferenceDeadlineMs: quotaSnapshot?.meters?.find(meter => meter.meterId === 'seven_day' && (meter.resetAtMs ?? 0) > params.nowMs)?.resetAtMs ?? null,
+      ...(placement ? {
+        preferenceDeadlineMs: quotaSnapshot?.meters?.find(meter => meter.meterId === quotaSnapshot.effectiveMeterId && (meter.resetAtMs ?? 0) > params.nowMs)?.resetAtMs ?? null,
       } : params.policy.strategy === 'expiry_first' ? {
         preferenceDeadlineMs: resolvePreferenceDeadline(quotaSnapshot, state?.subscription, params.nowMs),
       } : {}),
@@ -981,7 +982,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     candidates.push(candidate);
   }
 
-  if (usePlacement && candidates.length > 1) {
+  if (placement && candidates.length > 1) {
     candidates.sort(comparePlacement);
     const lowerTier = candidates.findIndex(candidate => comparePlacement(candidate, candidates[0]!) !== 0);
     if (lowerTier !== -1) candidates.splice(lowerTier);

@@ -1,3 +1,5 @@
+import { claudeGroupPlacement } from '@/backends/claude/connectedServices/claudeGroupPlacement';
+import type { ConnectedServiceAuthGroupQuotaSnapshot } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import {
   AGY_OAUTH_CLIENT_ID,
   AGY_OAUTH_CLIENT_SECRET,
@@ -105,7 +107,14 @@ export type ConnectedAccountOauthCredentialPayload = Readonly<{
   raw: ConnectedServiceOauthCredentialRawMetadata | null;
 }>;
 
+export type PlacementGroup = Readonly<{ serviceId: string; groupId: string }>;
+
 export type ConnectedAccountDescriptor = Readonly<{
+  groupPlacement?: Readonly<{
+    groupId: string;
+    minimumRoom: number;
+    measure: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModelIds: readonly string[]) => ConnectedServiceAuthGroupQuotaSnapshot;
+  }>;
   id: ConnectedServiceId;
   displayName: string;
   providerDisplayName?: string;
@@ -306,6 +315,7 @@ export const CONNECTED_ACCOUNT_DESCRIPTORS = [
   },
   {
     id: 'claude-subscription',
+    groupPlacement: claudeGroupPlacement,
     displayName: 'Claude subscription',
     providerDisplayName: 'Claude',
     credentialKind: 'oauth',
@@ -393,8 +403,14 @@ export const CONNECTED_ACCOUNT_DESCRIPTORS = [
   },
 ] satisfies readonly ConnectedAccountDescriptor[];
 
-const DESCRIPTORS_BY_ID: ReadonlyMap<ConnectedServiceId, ConnectedAccountDescriptor> =
+const DESCRIPTORS_BY_ID: ReadonlyMap<string, ConnectedAccountDescriptor> =
   new Map(CONNECTED_ACCOUNT_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor]));
+
+export function resolveGroupPlacement(group: PlacementGroup | undefined) {
+  if (!group) return undefined;
+  const placement = DESCRIPTORS_BY_ID.get(group.serviceId)?.groupPlacement;
+  return placement?.groupId === group.groupId ? placement : undefined;
+}
 
 export function getConnectedAccountDescriptor(serviceId: ConnectedServiceId): ConnectedAccountDescriptor | null {
   return DESCRIPTORS_BY_ID.get(serviceId) ?? null;

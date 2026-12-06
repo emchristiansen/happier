@@ -1,4 +1,4 @@
-import { usesClaudePlacement } from './accountGroups/selection/claudePlacement';
+import { resolveGroupPlacement } from './descriptors/connectedAccountDescriptors';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
   type AccountSettings,
@@ -959,7 +959,7 @@ async function resolveCredentialBindings(params: Readonly<{
         `initialProfileId applies only to per_session_softmax groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
-      requiredModelIds: usesClaudePlacement(selection) ? params.perSessionRequiredModelIds : [],
+      requiredModelIds: resolveGroupPlacement(selection) ? params.perSessionRequiredModelIds : [],
       group,
       serviceId: selection.serviceId,
       groupId: selection.groupId,
