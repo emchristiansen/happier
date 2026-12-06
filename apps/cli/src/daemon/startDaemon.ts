@@ -599,6 +599,8 @@ import {
   type PerSessionApplyBinding,
 } from './connectedServices/accountGroups/perSession/PerSessionFailoverCoordinator';
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
+import { readConnectedServiceProfileCredentialHealth } from './connectedServices/accountGroups/switching/profileCredentialHealth';
+import { refreshStaleMemberQuotaBeforePerSessionDraw } from './connectedServices/accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
 import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import { restoreConnectedServicePerSessionAssignmentFromPersisted } from './connectedServices/perSessionInput/connectedServiceAssignmentInputGuards';
 import {
@@ -7075,9 +7077,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
           // per_session_softmax groups: each session recovers onto its own member; the shared
           // pointer never moves (spec A.4). Other groups keep the shared switch pipeline.
-          const perSessionFailoverCoordinator = new PerSessionFailoverCoordinator({
-            loadGroup: async (groupInput) => await api.getConnectedServiceAuthGroup(groupInput),
-            buildState: async (group, stateSessionId) => ({
+          const buildPerSessionFailoverState = async (
+            group: Parameters<typeof buildPerSessionGroupSwitchState>[0]['group'],
+            stateSessionId: string,
+          ) => ({
               ...buildPerSessionGroupSwitchState({
                 group,
                 accountUsageStore: providerAccountUsageStore,
@@ -7085,6 +7088,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 nowMs: Date.now(),
                 // Holds govern per-session failover draws as well (t_1b770ae5 HOLD-01/02).
                 memberHolds: await readConfiguredConnectedServiceMemberHolds(group.serviceId),
+                // A lapsed sign-in is never a failover destination, as on the shared switch path.
+                credentialHealth: await readConnectedServiceProfileCredentialHealth({
+                  serviceId: group.serviceId,
+                  listConnectedServiceProfiles: api.listConnectedServiceProfiles.bind(api),
+                }),
               }),
               // This session's own model only (spec A.2): other sessions' models never exclude its destination.
               requiredModelIds: resolveConnectedServiceAuthGroupRequiredModelIds({
@@ -7092,6 +7100,23 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
                 sessionId: stateSessionId,
               }),
+            });
+          const perSessionQuotaFreshnessMs = resolvePositiveIntEnv(
+            process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
+            5 * 60_000,
+            { min: 1_000, max: 60 * 60_000 },
+          );
+          const perSessionFailoverCoordinator = new PerSessionFailoverCoordinator({
+            loadGroup: async (groupInput) => await api.getConnectedServiceAuthGroup(groupInput),
+            // Stale members are probed before every per-session draw, as the shared switch does, so a
+            // provider reset, plan change or re-sign-in is seen on the next draw (2026-12-05).
+            buildState: async (group, stateSessionId) => await refreshStaleMemberQuotaBeforePerSessionDraw({
+              state: await buildPerSessionFailoverState(group, stateSessionId),
+              nowMs: Date.now(),
+              quotaFreshnessMs: perSessionQuotaFreshnessMs,
+              reason: 'per_session_failover',
+              probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
+              rebuildState: async () => await buildPerSessionFailoverState(group, stateSessionId),
             }),
             switchSharedGroup: async (sharedInput) => await switchCoordinator.switchAfterClassifiedFailure(sharedInput),
             recordFailure: async (failure) => {
@@ -7127,11 +7152,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             releaseUnappliedDecision: async (decisionId) => await perSessionAssignmentRuntime.release(decisionId),
             ownerMachineId: machineId,
             reservationApi: api.connectedServiceAssignmentReservations,
-            quotaFreshnessMs: resolvePositiveIntEnv(
-              process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
-              5 * 60_000,
-              { min: 1_000, max: 60 * 60_000 },
-            ),
+            quotaFreshnessMs: perSessionQuotaFreshnessMs,
             nowMs: () => Date.now(),
             deadlineMs: 30_000,
             log: logPerSessionEvent,

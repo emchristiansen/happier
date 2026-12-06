@@ -19,6 +19,7 @@ import {
 import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { selectConnectedServiceAuthGroupQuotaMeters } from './quotaLimitSelection';
 import { isConnectedServiceAuthGroupQuotaSnapshotExhausted } from './quotaUsability';
+import { resolveConnectedServiceQuotaMeterModelScope } from './modelScopedQuota';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -89,26 +90,35 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   // decide whether a spent account still serves work.
   const creditMeters = selectedMeters.filter(isConnectedServiceQuotaCreditMeter);
   const allowanceMeters = selectedMeters.filter((meter) => !isConnectedServiceQuotaCreditMeter(meter));
-  const normalizedMeters = allowanceMeters.map(normalizeConnectedServiceAuthGroupQuotaMeter);
+  // A model-scoped allowance limits only that model's sessions (modelScopedQuota.ts): it is kept
+  // apart and never sets the account-wide effective meter, reset or exhaustion.
+  const accountWideMeters = allowanceMeters.filter((meter) => resolveConnectedServiceQuotaMeterModelScope(meter) === null);
+  const normalizedMeters = accountWideMeters.map(normalizeConnectedServiceAuthGroupQuotaMeter);
+  const toMeterSnapshot = (meter: ReturnType<typeof normalizeConnectedServiceAuthGroupQuotaMeter>, source: ConnectedServiceQuotaMeterV1) => ({
+    meterId: meter.meterId,
+    limitCategory: meter.limitCategory,
+    remainingPct: meter.remainingPct,
+    resetAtMs: meter.resetAtMs,
+    providerLimitId: meter.providerLimitId,
+    windowDurationMs: source.windowDurationMs ?? null,
+    reliable: meter.reliable && meter.applicable,
+  });
+  const modelScopedMeters = allowanceMeters.flatMap((meter) => {
+    const modelScope = resolveConnectedServiceQuotaMeterModelScope(meter);
+    return modelScope === null ? [] : [{ modelScope, meter: toMeterSnapshot(normalizeConnectedServiceAuthGroupQuotaMeter(meter), meter) }];
+  });
   const effectiveMeter = selectEffectiveQuotaMeter(normalizedMeters);
   const quotaSnapshot = {
     capturedAtMs: input.capturedAtMs,
     effectiveMeterId: effectiveMeter?.meterId ?? null,
     effectiveRemainingPercent: effectiveMeter?.remainingPct ?? null,
-    meters: normalizedMeters.map((meter, index) => ({
-      meterId: meter.meterId,
-      limitCategory: meter.limitCategory,
-      remainingPct: meter.remainingPct,
-      resetAtMs: meter.resetAtMs,
-      providerLimitId: meter.providerLimitId,
-      windowDurationMs: allowanceMeters[index]?.windowDurationMs ?? null,
-      reliable: meter.reliable && meter.applicable,
-    })),
+    meters: normalizedMeters.map((meter, index) => toMeterSnapshot(meter, accountWideMeters[index]!)),
+    ...(modelScopedMeters.length > 0 ? { modelScopedMeters } : {}),
     ...(creditMeters.length > 0 ? { creditsAvailable: creditMeters.some(hasConnectedServiceQuotaCreditHeadroom) } : {}),
   };
   return {
     ...(input.subscription ? { subscription: input.subscription } : {}),
-    providerResetsAtMs: effectiveMeter?.resetAtMs ?? readProviderResetsAtMs({ meters: allowanceMeters }),
+    providerResetsAtMs: effectiveMeter?.resetAtMs ?? readProviderResetsAtMs({ meters: accountWideMeters }),
     quotaSnapshot: {
       ...quotaSnapshot,
       ...(selectedMeters.length > 0 ? {

@@ -340,6 +340,17 @@ describe('classifyCodexConnectedServiceAuthFailure', () => {
     expect(result?.recoveryAction).toEqual({ kind: 'quota_recovery_required' });
   });
 
+  it('classifies the usage-limit message of 2026-12-05 (settings/usage link, dated retry) as a usage limit', () => {
+    const result = classifyCodexConnectedServiceAuthFailure({
+      providerErrorPath: true,
+      error: new Error("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 12th, 2026 1:14 AM."),
+      serviceId: 'openai-codex',
+      profileId: 'work',
+      groupId: 'pool',
+    });
+    expect(result).toMatchObject({ kind: 'usage_limit', limitCategory: 'usage_limit', groupId: 'pool' });
+  });
+
   it('classifies a stable usage-limit message nested in an app-server terminal error', () => {
     const result = classifyCodexConnectedServiceAuthFailure({
       providerErrorPath: true,

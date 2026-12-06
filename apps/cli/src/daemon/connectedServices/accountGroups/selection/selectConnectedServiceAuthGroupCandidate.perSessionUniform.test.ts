@@ -31,6 +31,7 @@ function select(input: Readonly<{
   currentProfileId?: string | null;
   uniformSample?: number;
   switchReason?: string;
+  counts?: Record<string, number>;
 }>) {
   const holds = new Map<string, ConnectedServiceMemberHold>((input.held ?? []).map((profileId) => [profileId, {
     serviceId: 'claude-subscription', profileId, reason: 'test', source: 'test', heldAtMs: 0, lifetime: { kind: 'until_released' },
@@ -46,11 +47,19 @@ function select(input: Readonly<{
     memberStatesByProfileId: new Map(Object.entries(input.states ?? {})),
     memberHolds: holds.size > 0 ? { status: 'readable', holdsByProfileId: holds } : NO_CONNECTED_SERVICE_MEMBER_HOLDS,
     ...(input.switchReason ? { switchReason: input.switchReason } : {}),
-    perSession: { reservationCountsByProfileId: new Map(), uniformSample: input.uniformSample ?? 0, degraded: false },
+    perSession: { reservationCountsByProfileId: new Map(Object.entries(input.counts ?? {})), uniformSample: input.uniformSample ?? 0, degraded: false },
   });
 }
 
 describe('per_session_uniform selection', () => {
+  it('spreads sessions: only the eligible members carrying the fewest live sessions are drawn', () => {
+    // 2026-12-05: about ten sessions landed on one member and filled its 5-hour window.
+    const states = { a: withMeters(meter('five_hour', 90)), b: withMeters(meter('five_hour', 90)), c: withMeters(meter('five_hour', 90)) };
+    const pick = (uniformSample: number) => select({ members: ['a', 'b', 'c'], states, counts: { a: 3, b: 1, c: 1 }, uniformSample }).selected?.profileId;
+    expect([0, 0.49, 0.5, 0.999].map(pick)).toEqual(['b', 'b', 'c', 'c']);
+    expect(select({ members: ['a', 'b', 'c'], states, counts: { a: 3, b: 1, c: 1 } }).perSessionDecision?.selectedProbability).toBeCloseTo(1 / 2, 12);
+  });
+
   it('draws uniformly: each of N members owns an equal slice of the sample, with no weighting', () => {
     const states = { a: withMeters(meter('five_hour', 100)), b: withMeters(meter('five_hour', 5)), c: withMeters(meter('five_hour', 60)) };
     const pick = (uniformSample: number) => select({ members: ['a', 'b', 'c'], states, uniformSample }).selected?.profileId;
