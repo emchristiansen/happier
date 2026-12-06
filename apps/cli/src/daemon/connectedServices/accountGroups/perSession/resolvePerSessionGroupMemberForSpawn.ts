@@ -16,6 +16,7 @@ import {
   selectConnectedServiceAuthGroupCandidate,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
+import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
@@ -113,7 +114,10 @@ export function isPerSessionMemberEligible(
   });
   if (selection.selected?.profileId === profileId) return true;
   const reason = selection.excluded.find((entry) => entry.profileId === profileId)?.reason;
-  const snapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  // The fallback reads the same model-scoped quota the selector judged (#130 read, follow-up 4): a
+  // target whose Fable week is spent is not kept for a Fable session.
+  const rawSnapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  const snapshot = rawSnapshot ? scopeConnectedServiceAuthGroupQuotaSnapshotToModels(rawSnapshot, requiredModelIds) : rawSnapshot;
   if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
   // A usage-limit failure that named its reset marks the member spent until then (the provider's own
@@ -247,6 +251,8 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       initialProfileId: ownTarget ? null : (input.selection.initialProfileId ?? null),
       ...(input.requiredModelIds.length > 0 ? { requiredModelIds: input.requiredModelIds } : {}),
       reservationApi: deps.reservationApi,
+      // A spawn has made no attempt on any member yet.
+      recentFailedAttemptCountsByProfileId: new Map(),
       resumeProposal,
       localReservationCountsByProfileId: () => deps.ledger.localCounts(input.serviceId, input.groupId, decisionId),
       uniformSample: deps.uniformSample ?? createCryptoUniformSample,
