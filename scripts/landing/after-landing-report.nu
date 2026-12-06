@@ -12,13 +12,17 @@
 #   typecheck  `yarn -s typecheck` (scripts/testing/runTypecheck.ts: every workspace), measured 32 to 236 s;
 #   test:unit  scripts/landing/test.nu, the unit lane judged against known-base-failures.toml with one rerun alone of
 #              each new failure, measured 1.8 to 5.3 hours under the queue's load.
-# It prints one line for each and exits 0 only if both passed.
+# It prints one line for each and exits 0 only if both passed. A check that exits 75 (infrastructure.nu: NativeLink or the
+# network refused a connection) is printed INTERRUPTED, not FAILED; the report exits 1 if any check failed, else 75 if any
+# was interrupted, else 0.
+
+use infrastructure.nu [INTERRUPTED]
 
 def run [name: string, command: closure] {
   let start = (date now)
   let exit = (try { do $command; 0 } catch { $env.LAST_EXIT_CODE })
   let seconds = (((date now) - $start) / 1sec | math round)
-  {check: $name, passed: ($exit == 0), exit: $exit, seconds: $seconds}
+  {check: $name, passed: ($exit == 0), interrupted: ($exit == $INTERRUPTED), exit: $exit, seconds: $seconds}
 }
 
 def main [] {
@@ -29,7 +33,7 @@ def main [] {
   let head = (try { ^git rev-parse HEAD | str trim } catch { "unknown" })
   print $"[after-landing] report at ($head)"
   for row in $results {
-    print $"[after-landing] (if $row.passed { 'PASSED' } else { 'FAILED' }) ($row.check) exit=($row.exit) seconds=($row.seconds)"
+    print $"[after-landing] (if $row.passed { 'PASSED' } else if $row.interrupted { 'INTERRUPTED' } else { 'FAILED' }) ($row.check) exit=($row.exit) seconds=($row.seconds)"
   }
-  exit (if ($results | all {|row| $row.passed }) { 0 } else { 1 })
+  exit (if ($results | any {|row| not $row.passed and not $row.interrupted }) { 1 } else if ($results | any {|row| $row.interrupted }) { $INTERRUPTED } else { 0 })
 }

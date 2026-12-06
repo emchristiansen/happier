@@ -9,14 +9,17 @@
 #       row can be deleted);
 #   1   some failing row is not listed and failed again alone, or cannot be rerun alone; the file LANDING_VERDICT names
 #       says `failed = ["test:unit"]`;
-#   75  the lane was ended from outside (a signal), so there is no verdict and the queue runs it again
+#   75  the lane was ended from outside (a signal), or it failed and its output shows NativeLink or the network refused a
+#       connection (scripts/landing/infrastructure.nu), so there is no verdict and the queue runs it again; the after-landing
+#       report marks such a run interrupted, not red;
 #       (Muninn landing/pipeline/README.md, "The exit contract").
 # The rerun is the Orchestrator's ruling n680 (2026-12-04), not Eric's: a failure that appears only under load passes
 # this judge. Each rerun is printed and appended to FLAKE_RERUNS, so a test that keeps needing it is visible.
 # `nu scripts/landing/test.nu record-base-failures`, run on the base head in the queue's environment, writes
 # KNOWN_BASE_FAILURES from that run instead of judging it. No test is left out of the run because it is listed.
 
-const INTERRUPTED = 75
+use infrastructure.nu [INTERRUPTED run-logged shows-infrastructure-refusal]
+
 const LANE = "test:unit"
 # The exits of a command ended from outside: SIGHUP, SIGINT, SIGKILL and SIGTERM, as Nushell and as a shell report them.
 const ENDED = [-1 -2 -9 -15 129 130 137 143]
@@ -76,15 +79,16 @@ def lane-env [reports: string] {
   }
 }
 
-# Runs the lane with every failure recorded under a fresh report directory; returns its exit and its failing rows.
+# Runs the lane with every failure recorded under a fresh report directory; returns its exit, whether its output shows an
+# infrastructure refusal, and its failing rows.
 def run-lane [] {
   let reports = (^mktemp -d -t "happier-landing-test-report.XXXXXXXX" | str trim)
-  let exit = (with-env (lane-env $reports) {
-    try { ^yarn -s $LANE; 0 } catch { $env.LAST_EXIT_CODE }
-  })
+  let run = (with-env (lane-env $reports) { run-logged { ^yarn -s $LANE } })
+  let exit = $run.exit
+  let refused = ($exit != 0 and (shows-infrastructure-refusal $run.output))
   let rows = (failing-rows $reports $exit)
   ^rm -rf $reports
-  {exit: $exit, rows: $rows}
+  {exit: $exit, refused: $refused, rows: $rows}
 }
 
 # A report file's kind and command path, from its name: <kind>--<url-encoded command path>--<uuid>.json.
@@ -236,7 +240,7 @@ def verdict [rows: list] {
 
 def main [] {
   let lane = (run-lane)
-  if $lane.exit in $ENDED { exit $INTERRUPTED }
+  if $lane.exit in $ENDED or $lane.refused { exit $INTERRUPTED }
   # Every failing row is printed first, so the run can be judged again from its log (`main judge-log`).
   for row in $lane.rows { print $"[landing] FAILING ($row.suite): ($row.id)" }
   verdict $lane.rows
@@ -258,7 +262,7 @@ def "main judge-log" [log: path] {
 # Writes KNOWN_BASE_FAILURES from one run of the lane on the base head (the HEAD own-git.nu checked out).
 def "main record-base-failures" [] {
   let lane = (run-lane)
-  if $lane.exit in $ENDED { exit $INTERRUPTED }
+  if $lane.exit in $ENDED or $lane.refused { exit $INTERRUPTED }
   let base = (^git rev-parse HEAD | str trim)
   let header = [
     "# Generated; never edit by hand, and never edit to make a pull request pass. Regenerate at each upstream merge."
