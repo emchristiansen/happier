@@ -9,7 +9,11 @@ import {
 
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemberHolds';
 import type { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
-import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import {
+  DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+  selectConnectedServiceAuthGroupCandidate,
+} from '../selection/selectConnectedServiceAuthGroupCandidate';
+import type { ConnectedServiceProfileCredentialHealthView } from '../switching/profileCredentialHealth';
 import { buildPerSessionGroupSwitchState } from './buildPerSessionGroupSwitchState';
 
 const member = (profileId: string, priority: number) => ({
@@ -43,6 +47,8 @@ function createSnapshot(profileId: string, remainingPct: number): ProviderAccoun
   };
 }
 
+const HEALTH_UNREAD: ConnectedServiceProfileCredentialHealthView = { status: 'unreadable', cause: new Error('not read') };
+
 const runtimeQuotaSnapshot = (profileId: string) => ({ marker: `runtime:${profileId}` }) as never;
 
 function runtimeStore(profileIds: readonly string[]): ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
@@ -61,7 +67,7 @@ const accountUsageFor = (profileIds: readonly string[]) => ({
 describe('buildPerSessionGroupSwitchState', () => {
   it('keeps the runtime quota snapshot of members without an account-usage record when another member has one', () => {
     const state = buildPerSessionGroupSwitchState({
-      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,
       accountUsageStore: accountUsageFor(['failed']),
       runtimeQuotaSnapshots: runtimeStore(['failed', 'alpha', 'beta']),
     });
@@ -75,7 +81,7 @@ describe('buildPerSessionGroupSwitchState', () => {
 
   it('uses account usage for every member that has a record', () => {
     const state = buildPerSessionGroupSwitchState({
-      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,
       accountUsageStore: accountUsageFor(['failed', 'alpha', 'beta']),
       runtimeQuotaSnapshots: runtimeStore(['failed', 'alpha', 'beta']),
     });
@@ -87,15 +93,36 @@ describe('buildPerSessionGroupSwitchState', () => {
 
   it('uses runtime snapshots when the account-usage store is cold, and persisted state when neither exists', () => {
     const cold = buildPerSessionGroupSwitchState({
-      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,
       accountUsageStore: accountUsageFor([]), runtimeQuotaSnapshots: runtimeStore(['alpha']),
     });
     expect(cold.memberStatesByProfileId.get('alpha')?.quotaSnapshot).toEqual(runtimeQuotaSnapshot('alpha'));
     expect(cold.memberStatesByProfileId.get('beta')?.quotaSnapshot ?? null).toBeNull();
     const none = buildPerSessionGroupSwitchState({
-      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,
       accountUsageStore: null, runtimeQuotaSnapshots: null,
     });
     expect([...none.memberStatesByProfileId.values()].every((s) => (s.quotaSnapshot ?? null) === null)).toBe(true);
+  });
+
+  it('never draws a member whose sign-in the profile list reports lapsed, whatever its persisted state says', () => {
+    // 2026-12-05: per-session failover kept drawing a member whose refresh answered invalid_grant,
+    // because only the shared switch path read the profile list's credential health.
+    const state = buildPerSessionGroupSwitchState({
+      group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      accountUsageStore: null, runtimeQuotaSnapshots: null,
+      credentialHealth: {
+        status: 'readable',
+        statusByProfileId: new Map([['failed', 'connected'], ['alpha', 'needs_reauth'], ['beta', 'connected']]),
+      },
+    });
+    expect(state.memberStatesByProfileId.get('alpha')?.credentialHealthStatus).toBe('needs_reauth');
+    const selection = selectConnectedServiceAuthGroupCandidate({
+      nowMs: 1_000, quotaFreshnessMs: 300_000, activeProfileId: 'failed', policy: state.policy,
+      members: state.members, memberStatesByProfileId: state.memberStatesByProfileId,
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, switchReason: 'usage_limit',
+    });
+    expect(selection.selected?.profileId).toBe('beta');
+    expect(selection.excluded).toContainEqual({ profileId: 'alpha', reason: 'auth_invalid' });
   });
 });

@@ -599,6 +599,7 @@ import {
   type PerSessionApplyBinding,
 } from './connectedServices/accountGroups/perSession/PerSessionFailoverCoordinator';
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
+import { readConnectedServiceProfileCredentialHealth } from './connectedServices/accountGroups/switching/profileCredentialHealth';
 import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import { restoreConnectedServicePerSessionAssignmentFromPersisted } from './connectedServices/perSessionInput/connectedServiceAssignmentInputGuards';
 import {
@@ -7085,6 +7086,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 nowMs: Date.now(),
                 // Holds govern per-session failover draws as well (t_1b770ae5 HOLD-01/02).
                 memberHolds: await readConfiguredConnectedServiceMemberHolds(group.serviceId),
+                // A lapsed sign-in is never a failover destination, as on the shared switch path.
+                credentialHealth: await readConnectedServiceProfileCredentialHealth({
+                  serviceId: group.serviceId,
+                  listConnectedServiceProfiles: api.listConnectedServiceProfiles.bind(api),
+                }),
               }),
               // This session's own model only (spec A.2): other sessions' models never exclude its destination.
               requiredModelIds: resolveConnectedServiceAuthGroupRequiredModelIds({
