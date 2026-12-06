@@ -12,14 +12,19 @@
 # The verdict: 0 passed; 75 ended from outside (the queue runs it again); otherwise failed, and the file
 # LANDING_VERDICT names says `failed = ["build-cli"]` (Muninn landing/pipeline/README.md, "The exit contract").
 
-const INTERRUPTED = 75
+use infrastructure.nu [INTERRUPTED run-logged shows-infrastructure-refusal]
+
 const TEST = "build-cli"
 # The exits of a command ended from outside: SIGHUP, SIGINT, SIGKILL and SIGTERM, as Nushell and as a shell report them.
 const ENDED = [-1 -2 -9 -15 129 130 137 143]
 
 def main [] {
-  let exit = (try { ^yarn workspace @happier-dev/cli build; 0 } catch { $env.LAST_EXIT_CODE })
+  let run = (run-logged { ^yarn workspace @happier-dev/cli build })
+  let exit = $run.exit
   if $exit in $ENDED { exit $INTERRUPTED }
+  # NativeLink or the network refused a connection: nothing was judged, so nothing is written to LANDING_VERDICT
+  # (scripts/landing/infrastructure.nu has the phrases and where they come from).
+  if $exit != 0 and (shows-infrastructure-refusal $run.output) { exit $INTERRUPTED }
   if ($env.LANDING_VERDICT? != null) {
     {failed: (if $exit == 0 { [] } else { [$TEST] })} | to toml | save --force $env.LANDING_VERDICT
   }
