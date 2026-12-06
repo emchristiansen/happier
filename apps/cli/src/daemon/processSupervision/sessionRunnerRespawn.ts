@@ -8,8 +8,10 @@
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import type { TrackedSession } from '@/daemon/types';
 import {
+  CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES,
   SPAWN_SESSION_ERROR_CODES,
   isConnectedServiceResumeUnreachableSpawnErrorDetail,
+  isConnectedServiceUxDiagnosticSpawnErrorDetail,
 } from '@happier-dev/protocol';
 
 import { RestartController } from '@/subprocess/supervision/restartController';
@@ -76,6 +78,21 @@ function isResumeUnreachableSpawnResult(result: unknown): boolean {
   if (!result || typeof result !== 'object') return false;
   const value = result as { errorDetail?: unknown };
   return isConnectedServiceResumeUnreachableSpawnErrorDetail(value.errorDetail);
+}
+
+/**
+ * The account group refused the relaunch with a refusal a later attempt can clear on its own (no member
+ * can take the session now: all spent, held, or a launch unsettled). Read from the typed spawn error
+ * detail that `buildPerSessionSpawnErrorResult` writes, never from the message text.
+ */
+function isGroupRecoveryRefusalSpawnResult(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false;
+  const value = result as Readonly<{ type?: unknown; errorCode?: unknown; errorDetail?: unknown }>;
+  return value.type === 'error'
+    && value.errorCode === SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED
+    && isConnectedServiceUxDiagnosticSpawnErrorDetail(value.errorDetail)
+    && value.errorDetail.uxDiagnostic.code === CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.noEligibleGroupMember
+    && value.errorDetail.uxDiagnostic.retryable === true;
 }
 
 function toTerminationEvent(exit: DaemonChildExit): TerminationEvent {
@@ -290,6 +307,34 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
     scheduleSpawn(sessionId, spawnOptions, vendorResumeId, decision.delayMs, decision.attempt, event, previousPid);
   };
 
+  /**
+   * The waiting state for group recovery: the group refused the relaunch because no member can take
+   * the session now. No process was launched, so no restart budget is spent and the cycle never ends
+   * here; it asks the group again on the controller's backoff until a member is eligible or Stop
+   * arrives. The cycle keeps its kind (`event`), so the eventual launch is the same restart it was.
+   */
+  const scheduleGroupRecoveryWait = (
+    sessionId: string,
+    spawnOptions: SpawnSessionOptions,
+    vendorResumeId: string,
+    event: TerminationEvent,
+    previousPid: number,
+  ) => {
+    const state = stateBySessionId.get(sessionId);
+    if (!state) return;
+    const decision = state.controller.nextDecisionForGroupRecoveryWait();
+    if (decision.type === 'no_restart') {
+      endRespawnCycle(sessionId);
+      params.onRespawnTerminal?.({ sessionId, previousPid, reason: 'no_restart', detail: decision.reason });
+      return;
+    }
+    params.logWarn(
+      `[DAEMON RUN] Session ${sessionId} is waiting for group recovery (no eligible account); `
+      + `asking again in ${decision.delayMs}ms (wait ${decision.wait})`,
+    );
+    scheduleSpawn(sessionId, spawnOptions, vendorResumeId, decision.delayMs, decision.wait, event, previousPid);
+  };
+
   const scheduleSpawn = (
     sessionId: string,
     spawnOptions: SpawnSessionOptions,
@@ -387,6 +432,10 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
             }
 
             params.logDebug(`[DAEMON RUN] Respawn attempt returned non-success for session ${sessionId}`, result);
+            if (isGroupRecoveryRefusalSpawnResult(result) && !stateBySessionId.get(sessionId)?.quotaRecoveryAttemptId) {
+              scheduleGroupRecoveryWait(sessionId, spawnOptions, vendorResumeId, event, previousPid);
+              return;
+            }
             const retryEvent: TerminationEvent = {
               type: 'spawn_error',
               errorName: 'Error',

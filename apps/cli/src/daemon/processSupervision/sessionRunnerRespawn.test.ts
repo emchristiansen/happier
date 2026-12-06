@@ -10,6 +10,9 @@ import {
 import type { TrackedSession } from '@/daemon/types';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 
+import { buildPerSessionSpawnErrorResult } from '@/daemon/connectedServices/buildPerSessionSpawnErrorResult';
+import { ConnectedServicePerSessionSpawnError } from '@/daemon/connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
+
 import { createSessionRunnerRespawnManager, type SessionRunnerRespawnOptionsResolver } from './sessionRunnerRespawn';
 
 describe('createSessionRunnerRespawnManager', () => {
@@ -1145,5 +1148,69 @@ describe('createSessionRunnerRespawnManager', () => {
     expect(logWarn).toHaveBeenCalledWith(
       '[DAEMON RUN] Session sess-preflight-exhausted crashed; respawn suppressed (max_restarts_exceeded:1)',
     );
+  });
+
+  it.each([false, true])('waits for group recovery instead of spending a restart budget when the group has no eligible member (intended=%s)', async (intended) => {
+    vi.useFakeTimers();
+    try {
+      // The real per-session refusal the daemon returns when every group member is spent.
+      const refusal = buildPerSessionSpawnErrorResult(
+        new ConnectedServicePerSessionSpawnError('no_eligible_member', 'no eligible member', null),
+        'claude',
+      );
+      const refusalsBeforeRecovery = 6;
+      let calls = 0;
+      const spawnSession = vi.fn(async (_opts: unknown) => {
+        calls += 1;
+        return calls <= refusalsBeforeRecovery ? refusal : { type: 'success' as const, pid: 900 };
+      });
+      const onRespawnTerminal = vi.fn();
+      const onRespawnSuccess = vi.fn();
+      const manager = createSessionRunnerRespawnManager({
+        enabled: true, maxRestarts: 2, maxIntendedRestarts: 2,
+        baseDelayMs: 50, maxDelayMs: 50, jitterMs: 0,
+        isSessionAlreadyRunning: async () => false,
+        spawnSession: (opts) => spawnSession(opts),
+        onRespawnTerminal, onRespawnSuccess,
+        random: () => 0, logDebug: () => {}, logWarn: () => {},
+      });
+      const tracked: TrackedSession = { startedBy: 'daemon', pid: 111, happySessionId: 'sess-group-wait',
+        vendorResumeId: 'claude-thread', spawnOptions: { directory: '/tmp' } };
+
+      manager.handleUnexpectedExit(tracked, { reason: 'process-exited', code: 1, signal: null },
+        intended ? { forceRestart: true } : undefined);
+      await vi.advanceTimersByTimeAsync(50 * (refusalsBeforeRecovery + 2));
+
+      // More refusals than either budget allows, yet the session never stops: it resumes as soon as
+      // a member is eligible again.
+      expect(spawnSession).toHaveBeenCalledTimes(refusalsBeforeRecovery + 1);
+      expect(onRespawnTerminal).not.toHaveBeenCalled();
+      expect(onRespawnSuccess).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-group-wait' }));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('ends a group-recovery wait when Stop is requested', async () => {
+    vi.useFakeTimers();
+    try {
+      const refusal = buildPerSessionSpawnErrorResult(
+        new ConnectedServicePerSessionSpawnError('no_eligible_member', 'no eligible member', null),
+        'claude',
+      );
+      const spawnSession = vi.fn(async (_opts: unknown) => refusal);
+      const onRespawnTerminal = vi.fn();
+      const manager = createSessionRunnerRespawnManager({
+        enabled: true, maxRestarts: 2, baseDelayMs: 50, maxDelayMs: 50, jitterMs: 0,
+        isSessionAlreadyRunning: async () => false,
+        spawnSession: (opts) => spawnSession(opts),
+        onRespawnTerminal, random: () => 0, logDebug: () => {}, logWarn: () => {},
+      });
+      manager.handleUnexpectedExit({ startedBy: 'daemon', pid: 111, happySessionId: 'sess-group-stop',
+        spawnOptions: { directory: '/tmp' } }, { reason: 'process-exited', code: 1, signal: null });
+      await vi.advanceTimersByTimeAsync(50 * 3);
+      const callsBeforeStop = spawnSession.mock.calls.length;
+      manager.markStopRequested('sess-group-stop', { reason: 'daemon_stop_session', requestedAtMs: 1 });
+      await vi.advanceTimersByTimeAsync(50 * 5);
+      expect(spawnSession).toHaveBeenCalledTimes(callsBeforeStop);
+    } finally { vi.useRealTimers(); }
   });
 });
