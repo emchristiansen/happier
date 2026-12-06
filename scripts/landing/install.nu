@@ -10,11 +10,11 @@
 # It changes no tracked file: node_modules and the postinstall outputs are ignored by git.
 #
 # Exit: 0 passed; 75 when a step failed and its output shows NativeLink or the network refused a connection
-# (scripts/landing/infrastructure.nu), so the queue makes the entry again; otherwise the failing step'"'"'s own exit.
+# (scripts/landing/infrastructure.nu), so the queue makes the entry again; otherwise the failing step's own exit.
 
 use infrastructure.nu [INTERRUPTED run-logged shows-infrastructure-refusal]
 
-# Runs one step; ends the script with the step'"'"'s exit if it failed, as 75 when the failure was a refusal.
+# Runs one step; ends the script with the step's exit if it failed, as 75 when the failure was a refusal.
 def step [command: closure] {
   let run = (run-logged $command)
   if $run.exit != 0 {

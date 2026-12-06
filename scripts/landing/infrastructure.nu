@@ -25,11 +25,14 @@ export def shows-infrastructure-refusal [output: string] {
   $INFRASTRUCTURE_SIGNATURES | any {|signature| $lowered | str contains $signature }
 }
 
-# Runs a command (a closure that starts external programs), printing its output as it comes and keeping a copy.
-# Returns {exit, output}; a nonzero exit is returned, not raised.
+# Runs a command (a closure that starts external programs), printing each line of its combined output as it arrives and
+# appending it to a temporary file, whose text is returned for the signature match. Returns {exit, output}; a nonzero
+# exit is returned, not raised.
 export def run-logged [command: closure] {
   let log = (^mktemp -t "happier-landing-output.XXXXXXXX" | str trim)
-  let result = (do { do $command o+e>| tee { print $in; $in | save --force --raw $log } } | complete)
+  let result = (do {
+    do $command o+e>| tee { lines | each {|line| print $line; $"($line)\n" | save --append --raw $log } | ignore }
+  } | complete)
   let output = (open --raw $log)
   ^rm -f $log
   {exit: $result.exit_code, output: $output}

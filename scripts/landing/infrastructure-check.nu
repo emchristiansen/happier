@@ -29,8 +29,31 @@ def run-case [case: record, script: string] {
   {exit: $done.exit_code, verdict: $written}
 }
 
+const STREAM_PAUSE = 4sec
+
+# A command that prints, waits, then prints again: the first line must reach the log before the wait ends, not when the
+# command does. The log is a file the child writes its stdout to; it is read while the child still waits.
+def stream-case [] {
+  let dir = (^mktemp -d -t "infrastructure-stream.XXXXXXXX" | str trim)
+  let log = $"($dir)/log"
+  let root = $env.PWD
+  let pause = ($STREAM_PAUSE | into int) / 1000000000
+  let child = $"use ($root)/scripts/landing/infrastructure.nu run-logged; run-logged { ^sh -c \"echo first; sleep ($pause); echo second\" } | ignore"
+  job spawn { ^nu -c $child o> $log }
+  sleep 2sec
+  let early = (open --raw $log)
+  sleep ($STREAM_PAUSE)
+  let late = (open --raw $log)
+  ^rm -rf $dir
+  {early: $early, late: $late}
+}
+
 def main [] {
   mut bad = 0
+  let stream = (stream-case)
+  let streamed = ($stream.early | str contains "first") and not ($stream.early | str contains "second") and ($stream.late | str contains "second")
+  print $"(if $streamed { 'ok  ' } else { 'FAIL' }) run-logged streams: after 2 s the log has [($stream.early | str trim)], later [($stream.late | str trim | str replace --all (char nl) '/')]"
+  if not $streamed { $bad += 1 }
   for case in $CASES {
     let got = (run-case $case "scripts/landing/gate-test.nu")
     let ok = ($got.exit == $case.want_exit and $got.verdict == $case.want_verdict)

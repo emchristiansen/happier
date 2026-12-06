@@ -9,7 +9,7 @@
 #       row can be deleted);
 #   1   some failing row is not listed and failed again alone, or cannot be rerun alone; the file LANDING_VERDICT names
 #       says `failed = ["test:unit"]`;
-#   75  the lane was ended from outside (a signal), or it failed and its output shows NativeLink or the network refused a
+#   75  the lane was ended from outside (a signal), or it failed with no failing test and its output shows NativeLink or the network refused a
 #       connection (scripts/landing/infrastructure.nu), so there is no verdict and the queue runs it again; the after-landing
 #       report marks such a run interrupted, not red;
 #       (Muninn landing/pipeline/README.md, "The exit contract").
@@ -85,8 +85,11 @@ def run-lane [] {
   let reports = (^mktemp -d -t "happier-landing-test-report.XXXXXXXX" | str trim)
   let run = (with-env (lane-env $reports) { run-logged { ^yarn -s $LANE } })
   let exit = $run.exit
-  let refused = ($exit != 0 and (shows-infrastructure-refusal $run.output))
   let rows = (failing-rows $reports $exit)
+  # Only a run with no failing row of its own can have been refused: a real failing test whose log mentions a phrase is
+  # still judged. failing-rows answers a failed run with no row by one placeholder row, which is what is tested here.
+  let none_found = ($rows | all {|row| $row.id == (no-failure-recorded $exit) })
+  let refused = ($exit != 0 and $none_found and (shows-infrastructure-refusal $run.output))
   ^rm -rf $reports
   {exit: $exit, refused: $refused, rows: $rows}
 }
@@ -119,6 +122,9 @@ def vitest-failures [result: record, root: string] {
   } | flatten
 }
 
+# The id of the row for a failed lane that recorded no failure.
+def no-failure-recorded [exit: int] { $"the lane exited ($exit) with no failure recorded" }
+
 # Every failing row of the lane: {suite, id, rerun}, where rerun is null for a row no single vitest run can repeat
 # (a report-less shard, a failed command, a vitest run that failed with no failing test).
 def failing-rows [reports: string, exit: int] {
@@ -144,7 +150,7 @@ def failing-rows [reports: string, exit: int] {
   let found = ($tests | append $commands
     | each {|row| {suite: (suite-of $row.command), id: $row.id, rerun: $row.rerun} } | uniq-by suite id | sort-by suite id)
   if $exit != 0 and ($found | is-empty) {
-    [{suite: $LANE, id: $"the lane exited ($exit) with no failure recorded", rerun: null}]
+    [{suite: $LANE, id: (no-failure-recorded $exit), rerun: null}]
   } else { $found }
 }
 
