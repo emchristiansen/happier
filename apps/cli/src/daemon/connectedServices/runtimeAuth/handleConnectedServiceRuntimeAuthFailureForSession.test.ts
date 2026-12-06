@@ -1052,6 +1052,27 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
         await expect(authorizeLive(memberHomeBinding)).resolves.toEqual({ status: 'authorized', tracked, sourceBinding: memberHomeBinding });
       });
 
+      // Incident 2026-12-06 (brain-designer): the persisted retry for one member's limit found the
+      // session moved to a successor member and was closed as source_tuple_mismatch; nothing then
+      // owned the stopped turn. The retry hands the turn to the successor; a fresh report does not.
+      it.each([
+        ['scheduler_retry', true],
+        ['daemon_report', false],
+      ] as const)('a %s for a member replaced by a successor member hands the turn over: %s', async (source, handsOver) => {
+        const successor = { ...memberHomeBinding, profileId: 'successor', credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
+        const outcome = await authorizeConnectedServiceRuntimeAuthFailureSource({
+          getChildren: () => [tracked],
+          sessionId: tracked.happySessionId,
+          classification: memberHomeReport,
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding: successor, perSessionMemberHome: true }),
+          runtimeAuthApply: registryOnlyRuntimeAuthCapability,
+          recoveryInvocationSource: source,
+        });
+        expect(outcome).toEqual(handsOver
+          ? { status: 'current_credential_revision', tracked, sourceBinding: successor }
+          : superseded);
+      });
+
       it.each([
         ['another group', { ...memberHomeReport, groupId: 'other' }],
         ['another profile', { ...memberHomeReport, profileId: 'other' }],

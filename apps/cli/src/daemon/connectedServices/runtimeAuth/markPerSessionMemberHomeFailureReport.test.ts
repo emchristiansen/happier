@@ -82,14 +82,23 @@ describe('withPerSessionMemberHomeReport', () => {
       source: 'connected', selection: 'group', groupId: 'codex-all',
       materializedAssignment: { profileId: 'b', decisionId: 'r-1', reason: 'failover', materializedAtMs: 2, home: 'group' },
     })],
-    ['a member home of another profile', bindings({
-      source: 'connected', selection: 'group', groupId: 'codex-all',
-      member: { assignment: 'per_session', profileId: 'other', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 },
-    })],
   ])('leaves the report unchanged for %s', (_label, connectedServices) => {
     const observed = codexUsageLimit();
     expect(withPerSessionMemberHomeReport({ session: sessionWith(connectedServices), launchSelection, classification: observed }))
       .toBe(observed);
+  });
+
+  // Incident 2026-12-06 (brain-designer): a runner launched on a new member by a failover whose
+  // decision was still proposed read a binding that named the previous member; its Fable-limit
+  // notice was dropped with no report. The launch member is reported; the daemon checks it.
+  it.each([
+    ['an applied member', { member: { assignment: 'per_session', profileId: 'previous', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } }],
+    ['a pending member-home target', { materializedAssignment: { profileId: 'next', decisionId: 'r-1', reason: 'failover', materializedAtMs: 2 } }],
+  ])('reports the launch member when the binding still names another member as %s', (_label, ownership) => {
+    const observed = codexUsageLimit();
+    const drifted = bindings({ source: 'connected', selection: 'group', groupId: 'codex-all', ...ownership });
+    expect(withPerSessionMemberHomeReport({ session: sessionWith(drifted), launchSelection, classification: observed }))
+      .toMatchObject({ profileId: 'b', groupId: 'codex-all', perSessionMemberHome: true });
   });
 
   it('leaves a report that names a group, or another profile, unchanged', () => {
