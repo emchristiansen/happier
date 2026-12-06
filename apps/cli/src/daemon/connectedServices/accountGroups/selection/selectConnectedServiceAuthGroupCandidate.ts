@@ -34,6 +34,7 @@ import {
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
   resolveConnectedServiceAuthGroupQuotaUsability,
 } from '../quotas/quotaUsability';
+import { scopeConnectedServiceAuthGroupMemberStatesToModels } from '../quotas/modelScopedQuota';
 
 export {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
@@ -73,7 +74,13 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
+  /** Account-wide meters: they limit every session on the account. */
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
+  /**
+   * Meters that limit only sessions of one model (quotas/modelScopedQuota.ts). They count only once
+   * a selection scopes the snapshot to its requested models; absent when the account reports none.
+   */
+  modelScopedMeters?: ReadonlyArray<Readonly<{ modelScope: string; meter: ConnectedServiceAuthGroupQuotaMeterSnapshot }>>;
   exhausted?: boolean;
   planUnavailable?: boolean;
   /** Provider credit headroom (Codex credits, Claude extra usage); absent when the account reports none. */
@@ -690,7 +697,7 @@ function resolvePreferenceDeadline(
   return deadlines.length > 0 ? Math.min(...deadlines) : null;
 }
 
-export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
+export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -716,7 +723,25 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   acceptLastKnownQuota?: boolean;
   /** Treat a member with any spent allowance as exhausted even when provider credits remain (subscription-only pools). */
   creditsDoNotCountAsQuota?: boolean;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>;
+
+/**
+ * Quota is judged per requested model (quotas/modelScopedQuota.ts): each member's snapshot is scoped
+ * to `requiredModelIds` once, here, so every rule below reads the meters that limit this request.
+ */
+export function selectConnectedServiceAuthGroupCandidate(
+  params: ConnectedServiceAuthGroupCandidateSelectionInput,
+): ConnectedServiceAuthGroupCandidateSelection {
+  return selectForModelScopedQuota({
+    ...params,
+    memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
+      params.memberStatesByProfileId,
+      params.requiredModelIds ?? [],
+    ),
+  });
+}
+
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): ConnectedServiceAuthGroupCandidateSelection {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
@@ -1143,9 +1168,12 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
 const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown', 'quota_exhausted', 'capacity_limited', 'quota_probe_deferred']);
 
 /**
- * per_session_uniform: every eligible member (the gate above already dropped disabled, held,
- * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members) is equally likely.
- * Unknown or stale quota is eligible; no score, reservation count or threshold weights the draw.
+ * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
+ * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
+ * fewest live sessions are equally likely. Unknown or stale quota is eligible; no score or threshold
+ * weights the draw, because quota readings lag. The live reservation count does not lag, so the draw
+ * spreads sessions instead of piling them on one member: on 2026-12-05 about ten sessions landed on
+ * one member and filled its 5-hour window.
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
@@ -1177,6 +1205,9 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
+    const loadOf = (profileId: string) => perSession.reservationCountsByProfileId.get(profileId) ?? 0;
+    const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
+    candidates = candidates.filter((candidate) => loadOf(candidate.profileId) === leastLoad);
     if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {
       throw new RangeError(`uniform sample must be in [0, 1); received ${String(perSession.uniformSample)}`);
     }

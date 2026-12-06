@@ -97,7 +97,7 @@ function positiveEvidenceProvesRuntimeUsable(
   return true;
 }
 
-function clearAuthenticationFailure(
+export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
   state: ConnectedServiceAuthGroupMemberRuntimeState,
 ): ConnectedServiceAuthGroupMemberRuntimeState {
   const next: {
@@ -153,7 +153,7 @@ export function reconcileMemberRuntimeStateWithPositiveEvidence(params: Readonly
   if (!positiveEvidenceProvesRuntimeUsable(params.evidence)) return state;
 
   if (params.evidence.kind === 'credential_refresh' || params.evidence.kind === 'oauth_token_callback') {
-    return clearAuthenticationFailure(state);
+    return clearConnectedServiceAuthGroupMemberAuthenticationFailure(state);
   }
   const cleared = clearConnectedServiceAuthGroupMemberRuntimeBlockers(state);
   if (cleared === state) return state;
@@ -450,6 +450,13 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
         ? { autoDisabledReason: 'model_not_entitled' as const }
         : {}),
     };
+  }
+  // A model-scoped usage limit (Claude's Fable weekly window) limits only that model's sessions
+  // (quotas/modelScopedQuota.ts): it never marks the whole account exhausted, so the account stays
+  // eligible for sessions of every other model. Its own model's sessions are kept off it by the
+  // account's model-scoped quota meter.
+  if (input.reason === 'usage_limit' && input.quotaScope === 'model') {
+    return state;
   }
   if (input.reason === 'permission_denied' && input.limitCategory === 'plan_invalid') {
     return {

@@ -843,7 +843,10 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       await expect(scheduler.enqueueHandlerFailure({
         sessionId: 'untyped-lease-message', switchesThisTurn: 0, classification: classification(),
         error: new Error('connected_service_auth_group_switch_lease_expired'),
-      })).resolves.toMatchObject({ status: 'terminal_non_retry', retryable: false });
+        // Untyped text is no lease contention: it is an ordinary failed attempt, which a group-bound
+        // recovery answers by drawing again (never a terminal stop, Eric 2026-12-05).
+      })).resolves.toMatchObject({ status: 'scheduled', retryable: true });
+      expect(scheduler.read('untyped-lease-message')).toMatchObject({ lastError: 'account_attempt_failed' });
       await expect(scheduler.enqueueHandlerFailure({
         sessionId: 'lease-contention', switchesThisTurn: 0, classification: classification(),
         expectedAttemptId: begun.attemptId, error,
@@ -2455,6 +2458,58 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     const events = diagnostics.map((event) => event.event);
     expect(events).not.toContain('runtime_auth_recovery_terminal');
     expect(events).not.toContain('runtime_auth_recovery_dead_letter');
+  });
+
+  it('never ends a group-bound recovery on one account attempt failure; it draws again until a member is usable', async () => {
+    // 2026-12-05: two usage-limit recoveries ended "terminal ... will not retry automatically" after
+    // one failed attempt each, and the sessions stayed stopped until moved by hand.
+    const diagnostics: RuntimeAuthRecoveryDiagnostic[] = [];
+    const results: unknown[] = [
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+    ];
+    let thrown = false;
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000, maxAttempts: 2, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: async () => {
+        const next = results.shift();
+        if (next) return next;
+        if (!thrown) { thrown = true; throw new Error('assignment reservation conflicts did not settle'); }
+        return { status: 'switch_attempted', result: { status: 'no_eligible_member', groupExhausted: true, excluded: [] } };
+      },
+      recordDiagnostic: (event) => { diagnostics.push(event); },
+    });
+    try {
+      const intake = await scheduler.enqueueApplyFailure({
+        sessionId: 'grouped', switchesThisTurn: 0, classification: classification(),
+        result: { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      });
+      expect(intake).toMatchObject({ status: 'scheduled', retryable: true });
+      expect(scheduler.read('grouped')).toMatchObject({
+        status: 'waiting', lastError: 'account_attempt_failed', failureReason: 'account_apply_rejected',
+      });
+      // More failed attempts than maxAttempts, and a thrown handler failure: still waiting, never exhausted.
+      for (let index = 0; index < 4; index += 1) {
+        await scheduler.wake({ sessionId: 'grouped', reason: 'manual', attemptId: intake.attemptId });
+        expect(scheduler.read('grouped')).toMatchObject({ status: 'waiting', lastError: 'account_attempt_failed' });
+      }
+      // No member usable: the typed group-exhausted wait, which resumes by itself.
+      await scheduler.wake({ sessionId: 'grouped', reason: 'manual', attemptId: intake.attemptId });
+      expect(scheduler.read('grouped')).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member' });
+      expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_terminal');
+      expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_dead_letter');
+    } finally { scheduler.dispose(); }
+  });
+
+  it('still ends a recovery bound to a single profile (no group) on a non-retryable apply failure', async () => {
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => 1_000, jitterMs: () => 0, recover: async () => ({ status: 'noop' }) });
+    try {
+      await expect(scheduler.enqueueApplyFailure({
+        sessionId: 'single', switchesThisTurn: 0, classification: classificationFor({ groupId: null }),
+        result: { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      })).resolves.toMatchObject({ status: 'terminal_non_retry', retryable: false });
+    } finally { scheduler.dispose(); }
   });
 
   it('terminalizes missing resume-state continuity only when durable reconstruction is exhausted', async () => {

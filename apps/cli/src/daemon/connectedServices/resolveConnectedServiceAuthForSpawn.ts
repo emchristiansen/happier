@@ -50,6 +50,7 @@ import type { RuntimeAccountIdentitySelectionInput } from './quotas/identity/run
 import { selectConnectedServiceAuthGroupCandidate } from './accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds } from './accountGroups/selection/resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds';
 import { buildPerSessionGroupSwitchState } from './accountGroups/perSession/buildPerSessionGroupSwitchState';
+import { readConnectedServiceProfileCredentialHealth } from './accountGroups/switching/profileCredentialHealth';
 import {
   buildConnectedServiceAuthGroupSwitchStateFromPersistedMemberState,
 } from './accountGroups/switching/buildConnectedServiceAuthGroupSwitchState';
@@ -854,6 +855,12 @@ async function resolveCredentialBindings(params: Readonly<{
     }
     // Member holds apply to every selection path, per-session included (t_1b770ae5 HOLD-01/02).
     const memberHolds = await params.readMemberHolds(selection.serviceId);
+    // A member whose sign-in lapsed is never drawn (the same view the shared switch path folds in).
+    const readCredentialHealth = async () => await readConnectedServiceProfileCredentialHealth({
+      serviceId: selection.serviceId,
+      listConnectedServiceProfiles: async (input) => await params.api.listConnectedServiceProfiles(input),
+    });
+    const credentialHealth = await readCredentialHealth();
     const groupPolicy = (group as { policy?: { strategy?: unknown } }).policy;
     // A session that already owns a per-session member or pending target keeps it even after the
     // group's strategy changes away (spec A.4 Migration, T12): ownership follows the session's
@@ -868,6 +875,7 @@ async function resolveCredentialBindings(params: Readonly<{
         runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
         nowMs: params.nowMs,
         memberHolds,
+        credentialHealth,
       })
       : null;
     const keepsOwnedAssignment = ownedState !== null && isPerSessionOwnedTargetUsable({
@@ -886,6 +894,7 @@ async function resolveCredentialBindings(params: Readonly<{
           runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
           nowMs: params.nowMs,
           memberHolds,
+          credentialHealth,
         })
         : null;
       if (!state) {
@@ -912,6 +921,7 @@ async function resolveCredentialBindings(params: Readonly<{
               runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
               nowMs: params.clock(),
               memberHolds: await params.readMemberHolds(selection.serviceId),
+              credentialHealth: await readCredentialHealth(),
             })
             : null;
         },
