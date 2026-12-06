@@ -266,6 +266,32 @@ describe('decidePerSessionGroupMember', () => {
     }
   });
 
+  // Incident 2026-12-06 (brain-designer): a Fable failover drew a member with no quota reading
+  // (`score: null`, probability 1), and the trace said neither that nor why every other member was
+  // out. Every member of the group is recorded with its reading after the re-read and its exclusion.
+  it('records every member with its quota reading and exclusion reason', async () => {
+    const traces: Array<Record<string, any>> = [];
+    const scores = { failed: 40, unread: null, stale: 70, fresh: 90, picked: 60 };
+    const { memberStatesByProfileId } = poolOf(scores);
+    memberStatesByProfileId.set('stale', { quotaSnapshot: { capturedAtMs: NOW - 400_000, effectiveRemainingPercent: 70 } });
+    const { input } = baseInput({
+      scores,
+      memberStatesByProfileId,
+      currentProfileId: 'failed',
+      additionallyExcludedProfileIds: new Set(['fresh']),
+      log: (event, detail) => { if (event === 'per_session_decision_trace') traces.push(detail); },
+    });
+    await decidePerSessionGroupMember(input);
+    expect(traces).toHaveLength(1);
+    expect(traces[0]!.members).toEqual([
+      { profileId: 'failed', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'current_active' } },
+      { profileId: 'unread', quotaReading: { kind: 'none' }, exclusion: null },
+      { profileId: 'stale', quotaReading: { kind: 'stale', capturedAtMs: NOW - 400_000, ageMs: 400_000 }, exclusion: null },
+      { profileId: 'fresh', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'excluded_by_caller' } },
+      { profileId: 'picked', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: null },
+    ]);
+  });
+
   it('uses local degraded mode with doubled temperature only when the route is definitely unavailable', async () => {
     const unavailable: ConnectedServiceAssignmentReservationApi = {
       listAssignmentReservations: async () => ({ kind: 'unavailable', detail: 'http_404' }),

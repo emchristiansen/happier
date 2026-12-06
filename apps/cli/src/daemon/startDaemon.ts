@@ -1521,7 +1521,10 @@ async function refreshTrackedSessionsRuntimeSnapshot(params: Readonly<{
       incomingOptions: params.incomingOptions,
       persistedMetadata: attachContext.metadata,
       persistedVendorResumeId: attachContext.vendorResumeId,
-      trackedSpawnOptions: trackedSession.spawnOptions ?? null,
+      // The runner is alive: its launch selections are facts and survive the refresh unconditionally.
+      ...(trackedSession.spawnOptions
+        ? { trackedSpawnOptions: trackedSession.spawnOptions, trackedRunnerProcess: 'live' as const }
+        : { trackedSpawnOptions: null }),
       trackedVendorResumeId: trackedSession.vendorResumeId ?? null,
     });
     trackedSession.spawnOptions = runtimeSnapshot.spawnOptions;
@@ -6720,6 +6723,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 logger.debug('[DAEMON RUN] Failed to refresh session marker after restoring a lost binding', error);
               });
             }
+          },
+          onBindingRestorationFailed: (failure) => {
+            logger.warn('[DAEMON RUN] Could not re-establish a lost connected-service binding for a limit switch', failure);
           },
         });
         const resolveRuntimeAuthApplyForFailureSource = async (input: Readonly<{

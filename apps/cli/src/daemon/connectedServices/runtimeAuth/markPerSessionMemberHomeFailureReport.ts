@@ -7,10 +7,15 @@ import {
 /**
  * The group of the per-session member home this runner was launched on, or null when it was not
  * launched on one. A member home is a runner launched with its own profile selection while the
- * session's binding is a connected group that records that profile as its applied member, or as a
- * pending member-home target. The applied member keeps serving, and its failures stay attributable,
- * while another target is pending (R19-PENDING-SOURCE-01); a group-home pending target is never a
- * member home.
+ * session's binding is a connected group that carries per-session ownership: an applied member, or a
+ * pending member-home target. A group-home pending target with no applied member is never a member
+ * home.
+ *
+ * WHICH member the binding names does not decide it (incident 2026-12-06, brain-designer): a runner
+ * launched by a failover whose decision was still proposed read a metadata snapshot that named the
+ * previous member, so its Fable-limit notice was dropped before any report. The launch selection is a
+ * fact about this process; the runner reports it, and the daemon authorizes the report against its
+ * own registered member-home binding (`isPerSessionMemberHomeRegistration`).
  */
 export function resolvePerSessionMemberHomeGroupId(input: Readonly<{
   session: ConnectedServiceRuntimeAuthMetadataSession;
@@ -21,8 +26,7 @@ export function resolvePerSessionMemberHomeGroupId(input: Readonly<{
   const binding = findConnectedServiceBindingSelectionFromSessionMetadata(input.session, selection.serviceId);
   if (binding?.source !== 'connected' || binding.selection !== 'group') return null;
   const pending = binding.materializedAssignment;
-  const launchedOnMemberHome = binding.member?.profileId === selection.profileId
-    || (pending !== undefined && pending.home !== 'group' && pending.profileId === selection.profileId);
+  const launchedOnMemberHome = binding.member !== undefined || (pending !== undefined && pending.home !== 'group');
   return launchedOnMemberHome ? binding.groupId : null;
 }
 
