@@ -1152,9 +1152,12 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
 const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown', 'quota_exhausted', 'capacity_limited', 'quota_probe_deferred']);
 
 /**
- * per_session_uniform: every eligible member (the gate above already dropped disabled, held,
- * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members) is equally likely.
- * Unknown or stale quota is eligible; no score, reservation count or threshold weights the draw.
+ * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
+ * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
+ * fewest live sessions are equally likely. Unknown or stale quota is eligible; no score or threshold
+ * weights the draw, because quota readings lag. The live reservation count does not lag, so the draw
+ * spreads sessions instead of piling them on one member: on 2026-12-05 about ten sessions landed on
+ * one member and filled its 5-hour window.
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
@@ -1186,6 +1189,9 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
+    const loadOf = (profileId: string) => perSession.reservationCountsByProfileId.get(profileId) ?? 0;
+    const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
+    candidates = candidates.filter((candidate) => loadOf(candidate.profileId) === leastLoad);
     if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {
       throw new RangeError(`uniform sample must be in [0, 1); received ${String(perSession.uniformSample)}`);
     }
