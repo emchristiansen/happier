@@ -1,3 +1,4 @@
+import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { describe, expect, it, vi } from 'vitest';
 import axios, { type AxiosAdapter } from 'axios';
 import { existsSync } from 'node:fs';
@@ -9,6 +10,9 @@ import { basename, dirname, join, sep } from 'node:path';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
+// Load the real catalog adapter before the cancellation fixture starts its request clock.
+import '@/api/api';
+import '@/backends/codex/preflight/codexPreflightSessionControlsProbeAdapter';
 import { createEncryptedRpcTestClient } from './encryptedRpc.testkit';
 import { registerCapabilitiesHandlers } from './capabilities';
 import { withTempDir } from '@/testkit/fs/tempDir';
@@ -17,12 +21,19 @@ import { resetInMemoryAccountSettingsContextForTests } from '@/settings/accountS
 import { resolveAccountSettingsCachePath } from '@/settings/accountSettings/accountSettingsCache';
 import { writeExecutableShim } from '@/testkit/fs/executableShim';
 
+const cancellationHome = vi.hoisted(() => ({ path: '' }));
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>();
+  return { ...os, userInfo: () => ({ ...os.userInfo(), homedir: cancellationHome.path || os.userInfo().homedir }) };
+});
+
 const processListBoundary = vi.hoisted(() => ({ startupPath: null as string | null }));
 vi.mock('ps-list', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ps-list')>();
   return {
     ...actual,
     default: async () => {
+      if (cancellationHome.path) return []; // Both fixture launches are standalone children.
       if (!processListBoundary.startupPath) return await actual.default();
       // The standalone fixture has no descendants. Scope its OS snapshot so unrelated
       // host processes cannot exhaust the short catalog request budget in teardown.
@@ -262,6 +273,8 @@ describe('capabilities.invoke pre-session catalogs', () => {
       const credentialKeys = ['privateKeyFile', 'legacyPrivateKeyFile'] as const;
       const credentialDescriptors = credentialKeys.map((key) => Object.getOwnPropertyDescriptor(configuration, key)!);
       credentialKeys.forEach((key) => Object.defineProperty(configuration, key, { value: join(cwd, key), configurable: true }));
+      const gate = await holdProviderRequest();
+      cancellationHome.path = cwd;
       const controller = new AbortController();
       const startupPath = join(cwd, 'native-startups');
       const { manager } = createEncryptedRpcTestClient({ scopePrefix: 'catalog-cancellation', registerHandlers: registerCapabilitiesHandlers });
@@ -271,7 +284,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
           environmentVariables: {
             HAPPIER_CODEX_APP_SERVER_BIN: fileURLToPath(new URL('../../backends/codex/preflight/__fixtures__/fakeCodexAppServer.mjs', import.meta.url)),
             HAPPIER_TEST_CATALOG_START_FILE: startupPath,
-            HAPPIER_TEST_CATALOG_DELAY_MS: '1000',
+            HAPPIER_TEST_CATALOG_GATE: gate.url,
             HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS: '250',
           },
         },
@@ -281,7 +294,10 @@ describe('capabilities.invoke pre-session catalogs', () => {
       try {
         pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request, { signal: controller.signal });
         if (shared) other = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request);
-        await vi.waitFor(() => expect(existsSync(startupPath)).toBe(true));
+        await Promise.race([gate.firstRequest, pending.then(result => {
+          throw new Error(`Catalog settled before the provider received skills/list: ${JSON.stringify(result)}`);
+        })]);
+        expect(existsSync(startupPath)).toBe(true);
         const startedPids = (await readFile(startupPath, 'utf8')).trim().split('\n').map(Number);
         controller.abort();
         // A new request arriving during the old launch's shutdown needs a fresh launch.
@@ -289,13 +305,17 @@ describe('capabilities.invoke pre-session catalogs', () => {
         await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
         if (shared) expect(() => process.kill(startedPids[0], 0)).not.toThrow();
         else expect(() => process.kill(startedPids[0], 0)).toThrow();
+        gate.release();
         if (other) await expect(other).resolves.toMatchObject({ ok: true, result: { skills: { supported: true } } });
         const pids = (await readFile(startupPath, 'utf8')).trim().split('\n').map(Number);
         expect(pids).toHaveLength(shared ? 1 : 2);
         for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
       } finally {
         controller.abort();
+        gate.release();
         await Promise.allSettled([pending, other]);
+        await gate.close();
+        cancellationHome.path = '';
         credentialKeys.forEach((key, index) => Object.defineProperty(configuration, key, credentialDescriptors[index]));
       }
     });
