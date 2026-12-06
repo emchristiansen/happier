@@ -6,10 +6,11 @@
 # repository commits no generated file that a merge must rewrite. Every command starts at the candidate's root in the
 # pinned environment and answers by its exit: 0 passed, 75 interrupted (run again), anything else failed.
 #
-# What is checked is what a change to this fork must keep working: the CLI build that Eric's installed Happier is made
-# from (nix-config packages/happier.nix runs `yarn --cwd apps/cli build` on the fork's revision), the repository's
-# typecheck, and its unit lane. The integration, end-to-end, provider and database lanes need services, browsers,
-# devices or provider accounts, and are left to their owners.
+# What is checked is what fits in ten minutes by measurement (Eric, 2026-12-05; the comment above [test] has his words
+# and the numbers): the dependencies install, and the CLI build that Eric's installed Happier is made from. The
+# repository's typecheck and its unit lane run after landing as a report (scripts/landing/after-landing-report.nu).
+# The integration, end-to-end, provider and database lanes need services, browsers, devices or provider accounts, and
+# are left to their owners.
 
 # The toolchain, from the workstation's pinned nixpkgs (the repository has no .envrc or flake of its own): Node and
 # Yarn at the versions the repository names (.node-version 24.22.1; package.json packageManager yarn@1.22.22);
@@ -71,20 +72,18 @@ pin = [
 name = "install"
 run = ["nu", "scripts/landing/install.nu"]
 
-# The CLI build Eric's installed package is made from; its prebuild builds the bundled workspace packages.
-[[check]]
-name = "build-cli"
-run = ["yarn", "workspace", "@happier-dev/cli", "build"]
-
-# The repository's typecheck (scripts/testing/runTypecheck.ts), as package.json's `typecheck` runs it.
-[[check]]
-name = "typecheck"
-run = ["yarn", "-s", "typecheck"]
-
-# The unit lane (`yarn -s test:unit`), with its verdict written to LANDING_VERDICT. A failure runs once more on the
-# same tree before it is red.
+# The whole landing gate is `install` above and this test, under Eric's rule of 2026-12-05 19:23:21 PST: "the happier
+# landing gates are untenable - we cannot wait 2 hours per landing. 10 minutes max. figure out what we can do in that
+# time, and make that the rule", and 19:25:52: "just ensure we only run things that will def pass within 10 min".
+# Blackboard docs/gates.md has the row. Measured on this line's passing stages (2026-12-03 to 2026-12-05, 18 runs with
+# every check timed): install then the CLI build took 148 to 541 s, median about 210 s; the candidate's making, about
+# 4 s and at worst about 44 s. The repository's typecheck (32 to 236 s alone; install, build and typecheck together
+# reached 777 s) and the unit lane (1.8 to 5.3 hours, none passed) left the gate; they run after landing as a report,
+# scripts/landing/after-landing-report.nu. Nothing is added here unless its measured worst still fits the 600 s.
+#
+# The test is the CLI build Eric's installed Happier is made from (nix-config packages/happier.nix runs
+# `yarn --cwd apps/cli build` on the fork's revision); its prebuild builds the bundled workspace packages and its
+# build typechecks the CLI. Not retried: a failed build is a failed change, and a rerun would double the wait.
 [test]
-# The queue gives slot commands the shared store's git; the unit tests' git fixtures must never act on it, so own-git.nu gives
-# them a throwaway git of their own (2026-12-03 20:06 incident, Orchestrator n517).
-run = ["nu", "scripts/landing/own-git.nu", "nu", "scripts/landing/test.nu"]
-retried = true
+run = ["nu", "scripts/landing/gate-test.nu"]
+retried = false
