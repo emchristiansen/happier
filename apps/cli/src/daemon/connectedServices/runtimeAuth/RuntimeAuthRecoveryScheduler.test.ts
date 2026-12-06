@@ -2499,6 +2499,11 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       expect(scheduler.read('grouped')).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member' });
       expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_terminal');
       expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_dead_letter');
+      // The streak is reported on its own diagnostic, with its length (#130 read, follow-up 6).
+      const streak = diagnostics.filter((event) => event.event === 'runtime_auth_recovery_account_attempt_failed');
+      expect(streak.length).toBeGreaterThanOrEqual(4);
+      expect(streak[0]).toMatchObject({ reason: 'account_apply_rejected', attemptCount: 0, groupId: 'team' });
+      expect(streak.at(-1)!.attemptCount).toBeGreaterThan(streak[0]!.attemptCount!);
     } finally { scheduler.dispose(); }
   });
 

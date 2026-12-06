@@ -135,7 +135,13 @@ export type RuntimeAuthRecoveryDiagnostic = Readonly<{
     | 'runtime_auth_recovery_dead_letter'
     | 'runtime_auth_recovery_terminal'
     | 'runtime_auth_recovery_superseded'
-    | 'runtime_auth_recovery_delayed';
+    | 'runtime_auth_recovery_delayed'
+    /**
+     * A group-bound recovery's attempt failed on one account and it draws again (never terminal).
+     * `attemptCount` is the length of the streak, so a recovery stuck retrying (a failure that is a
+     * bug, not an account's) is visible on its own (#130 read, follow-up 6).
+     */
+    | 'runtime_auth_recovery_account_attempt_failed';
   sessionId: string;
   serviceId: string;
   groupId: string | null;
@@ -1899,6 +1905,7 @@ export class RuntimeAuthRecoveryScheduler {
         }
       },
       onRetry: ({ intent }) => {
+        if (intent.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED) this.recordAccountAttemptFailed(intent);
         this.record({
           event: 'runtime_auth_recovery_retry',
           sessionId: intent.sessionId,
@@ -2234,6 +2241,23 @@ export class RuntimeAuthRecoveryScheduler {
     authorization: 'fresh_user_action_after_owner_loss';
   }>): Promise<RuntimeAuthRecoveryIntent | null> {
     return await this.scheduler.rearmAfterConfirmedEffectOwnerLossByKey(input);
+  }
+
+  private recordAccountAttemptFailed(intent: RuntimeAuthRecoveryIntent): void {
+    this.record({
+      event: 'runtime_auth_recovery_account_attempt_failed',
+      sessionId: intent.sessionId,
+      serviceId: intent.serviceId,
+      groupId: intent.groupId,
+      profileId: intent.profileId,
+      failurePhase: intent.failurePhase,
+      reason: intent.failureReason,
+      attemptCount: intent.attemptCount,
+      nextRetryAtMs: intent.nextRetryAtMs,
+      classification: intent.lastErrorClassification,
+      failureKind: intent.classification.kind,
+      ...(intent.attemptId ? { attemptId: intent.attemptId } : {}),
+    });
   }
 
   async markTerminalByKey(input: Readonly<{
@@ -2694,6 +2718,7 @@ export class RuntimeAuthRecoveryScheduler {
       terminalAtMs: null,
       terminalReason: null,
     };
+    if (decision.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED) this.recordAccountAttemptFailed(intent);
     const recoveryKey = buildRecoveryKeyForIntent(intent);
     const conditionalSettlement = input.expectedAttemptId
       ? await this.scheduler.upsertConditionallyByKey({

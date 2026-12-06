@@ -23,6 +23,7 @@ import {
   connectedServiceAuthGroupSnapshotProvesRateLimitUsable as snapshotProvesRateLimitUsable,
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
 } from './quotas/quotaUsability';
+import { resolveKnownModelFamily } from './quotas/modelScopedQuota';
 
 export type ConnectedServiceMemberRuntimeStateApi = Readonly<{
   getConnectedServiceAuthGroup(input: Readonly<{
@@ -400,6 +401,9 @@ function resolvePlanInvalidRetryAtMs(retryAtMs: number | null, observedAtMs: num
   return Math.max(retryAtMs ?? 0, observedAtMs + CONNECTED_SERVICE_MODEL_ENTITLEMENT_COOLDOWN_MS);
 }
 
+/** The recorded failure kind of a usage limit that limits one model on the account (a spent Fable week). */
+export const MODEL_SCOPED_USAGE_LIMIT_FAILURE_KIND = 'model_usage_limit';
+
 export function buildObservedFailureMemberRuntimeState(input: Readonly<{
   existing: ConnectedServiceAuthGroupMemberRuntimeState | null;
   policy: ConnectedServiceAuthGroupPolicyV1;
@@ -453,10 +457,24 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
   }
   // A model-scoped usage limit (Claude's Fable weekly window) limits only that model's sessions
   // (quotas/modelScopedQuota.ts): it never marks the whole account exhausted, so the account stays
-  // eligible for sessions of every other model. Its own model's sessions are kept off it by the
-  // account's model-scoped quota meter.
-  if (input.reason === 'usage_limit' && input.quotaScope === 'model') {
-    return state;
+  // eligible for sessions of every other model. It blocks its own model on this account until the
+  // limit resets, so a redraw avoids the account before its meter is read again (#130 read,
+  // follow-up 2). A limit whose name names no known model is treated as account-wide below.
+  const limitedModelFamily = input.reason === 'usage_limit' && input.quotaScope === 'model' && providerLimitId
+    ? resolveKnownModelFamily(providerLimitId)
+    : null;
+  if (limitedModelFamily !== null) {
+    const untilMs = resolveLimiterRetryAtMs(
+      input.providerResetsAtMs ?? input.retryAtMs,
+      numberOrNull(existing.modelUnavailableUntilMsByModelId?.[limitedModelFamily]),
+    );
+    // Its failure kind names the model scope, so the account-wide recent-limiter cooldown (which
+    // reads `usage_limit`) does not keep every other model off the account either.
+    const modelScopedState = { ...state, lastFailureKind: MODEL_SCOPED_USAGE_LIMIT_FAILURE_KIND };
+    return untilMs === null ? modelScopedState : {
+      ...modelScopedState,
+      modelUnavailableUntilMsByModelId: { ...existing.modelUnavailableUntilMsByModelId, [limitedModelFamily]: untilMs },
+    };
   }
   if (input.reason === 'permission_denied' && input.limitCategory === 'plan_invalid') {
     return {

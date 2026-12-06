@@ -127,6 +127,8 @@ export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
  */
 export class PerSessionFailoverCoordinator {
   private readonly switchTimesBySessionKey = new Map<string, number[]>();
+  /** Each session's failed attempts by member, kept for the same window as its switch times. */
+  private readonly failedAttemptsBySessionKey = new Map<string, Array<Readonly<{ profileId: string; atMs: number }>>>();
 
   constructor(private readonly deps: Readonly<{
     loadGroup: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
@@ -203,6 +205,23 @@ export class PerSessionFailoverCoordinator {
     return `${input.sessionId ?? ''}\0${input.serviceId}\0${input.groupId}`;
   }
 
+  private recordFailedAttempt(key: string, profileId: string): void {
+    const nowMs = this.deps.nowMs();
+    this.failedAttemptsBySessionKey.set(key, [...this.recentFailedAttempts(key, nowMs), { profileId, atMs: nowMs }]);
+  }
+
+  private recentFailedAttempts(key: string, nowMs: number): ReadonlyArray<Readonly<{ profileId: string; atMs: number }>> {
+    const kept = (this.failedAttemptsBySessionKey.get(key) ?? []).filter((entry) => nowMs - entry.atMs < SESSION_SWITCH_LIMIT_WINDOW_MS);
+    this.failedAttemptsBySessionKey.set(key, kept);
+    return kept;
+  }
+
+  private recentFailedAttemptCounts(key: string): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+    for (const entry of this.recentFailedAttempts(key, this.deps.nowMs())) counts.set(entry.profileId, (counts.get(entry.profileId) ?? 0) + 1);
+    return counts;
+  }
+
   private recentSwitches(key: string, nowMs: number): number {
     const kept = (this.switchTimesBySessionKey.get(key) ?? []).filter((at) => nowMs - at < SESSION_SWITCH_LIMIT_WINDOW_MS);
     this.switchTimesBySessionKey.set(key, kept);
@@ -236,6 +255,7 @@ export class PerSessionFailoverCoordinator {
     const failedProfileId = input.observedProfileId?.trim() || binding?.currentProfileId || null;
     if (failedProfileId) {
       await this.deps.recordFailure({ ...input, observedProfileId: failedProfileId });
+      this.recordFailedAttempt(this.sessionKey(input), failedProfileId);
     }
     const state = await this.deps.buildState((await this.deps.loadGroup({ serviceId, groupId: input.groupId })) ?? group, sessionId);
     const memberRevoked = failedProfileId !== null
@@ -357,6 +377,7 @@ export class PerSessionFailoverCoordinator {
           ...(drawState.requiredModelIds ? { requiredModelIds: drawState.requiredModelIds } : {}),
           ...(excluded.size > 0 ? { additionallyExcludedProfileIds: new Set(excluded) } : {}),
           reservationApi: this.deps.reservationApi,
+          recentFailedAttemptCountsByProfileId: this.recentFailedAttemptCounts(this.sessionKey(input)),
           // A definite conflict re-reads the group so the redraw uses current eligibility (A.5 R2).
           reloadMemberState: async () => {
             const fresh = await this.loadFreshState(serviceId, input.groupId, sessionId);
@@ -406,6 +427,7 @@ export class PerSessionFailoverCoordinator {
         this.deps.log?.('per_session_application_refused', { decisionId, profileId: proposal.profileId, errorCode: refusal.errorCode });
         await this.deps.releaseUnappliedDecision(decisionId);
         excluded.add(proposal.profileId);
+        this.recordFailedAttempt(this.sessionKey(input), proposal.profileId);
         lastRefusal = { profileId: proposal.profileId, ...refusal };
         continue;
       }

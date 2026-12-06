@@ -133,14 +133,15 @@ describe('buildPerSessionGroupSwitchState', () => {
     expect(selection.excluded).toContainEqual({ profileId: 'alpha', reason: 'auth_invalid' });
   });
 
-  it('lets a re-signed-in member be drawn again: a fresh credential clears its auth failure block', () => {
+  it("clears a member's auth failure block only on a refresh newer than the failure, never a disabled account's", () => {
     // 2026-12-05: a member stayed auth_invalid (authInvalidUntilMs) after it was signed in again.
+    // #130 read, follow-up 0: only evidence newer than the failure may clear it.
     const group = createGroup();
-    const lapsed = { credentialHealthStatus: 'needs_reauth' as const, authInvalidUntilMs: 900_000, lastFailureKind: 'refresh_failed', lastObservedAtMs: 500 };
-    const withLapsedAlpha = { ...group, members: group.members.map((entry) => (entry.profileId === 'alpha' ? { ...entry, state: lapsed } : entry)) };
-    const select = (alphaHealth: Readonly<{ status: 'connected'; health: null } | { status: 'connected'; health: { v: 1; status: 'connected'; reconnectRequired: false; lastRefreshSuccessAt: number } }>) => {
+    const select = (alphaHealth: ConnectedServiceProfileCredentialHealthEntry, lastFailureKind: string) => {
+      const blocked = { credentialHealthStatus: 'needs_reauth' as const, authInvalidUntilMs: 900_000, lastFailureKind, lastObservedAtMs: 500 };
+      const withBlockedAlpha = { ...group, members: group.members.map((entry) => (entry.profileId === 'alpha' ? { ...entry, state: blocked } : entry)) };
       const state = buildPerSessionGroupSwitchState({
-        group: withLapsedAlpha, nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+        group: withBlockedAlpha, nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
         accountUsageStore: null, runtimeQuotaSnapshots: null,
         credentialHealth: { status: 'readable', entriesByProfileId: new Map<string, ConnectedServiceProfileCredentialHealthEntry>([['alpha', alphaHealth], ['beta', { status: 'needs_reauth', health: null }]]) },
       });
@@ -148,12 +149,17 @@ describe('buildPerSessionGroupSwitchState', () => {
         nowMs: 1_000, quotaFreshnessMs: 300_000, activeProfileId: 'failed', policy: state.policy,
         members: state.members, memberStatesByProfileId: state.memberStatesByProfileId,
         memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, switchReason: 'usage_limit',
-      });
+      }).selected?.profileId ?? null;
     };
-    // A new sign-in (no stored health) and a refresh that succeeded after the failure both clear it.
-    expect(select({ status: 'connected', health: null }).selected?.profileId).toBe('alpha');
-    expect(select({ status: 'connected', health: { v: 1, status: 'connected', reconnectRequired: false, lastRefreshSuccessAt: 600 } }).selected?.profileId).toBe('alpha');
-    // A success older than the failure does not.
-    expect(select({ status: 'connected', health: { v: 1, status: 'connected', reconnectRequired: false, lastRefreshSuccessAt: 400 } }).selected ?? null).toBeNull();
+    const refreshedAt = (lastRefreshSuccessAt: number): ConnectedServiceProfileCredentialHealthEntry => ({
+      status: 'connected', health: { v: 1, status: 'connected', reconnectRequired: false, lastRefreshSuccessAt },
+    });
+    // A refresh that succeeded after the failure clears it.
+    expect(select(refreshedAt(600), 'refresh_failed')).toBe('alpha');
+    // No stored health proves nothing (a runtime-only 401/403 leaves none); an older success neither.
+    expect(select({ status: 'connected', health: null }, 'auth_failed')).toBeNull();
+    expect(select(refreshedAt(400), 'refresh_failed')).toBeNull();
+    // A refresh never proves a disabled account enabled.
+    expect(select(refreshedAt(600), 'account_disabled')).toBeNull();
   });
 });
