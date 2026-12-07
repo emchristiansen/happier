@@ -193,6 +193,7 @@ const archiveHttp = vi.hoisted(() => ({
 
 vi.mock('axios', () => ({
   default: {
+    interceptors: { response: { use: vi.fn(() => 0), eject: vi.fn() } },
     get: vi.fn(async (url: string) => {
       const parsed = new URL(url);
       if (parsed.origin === 'https://relay.example.invalid' && parsed.pathname === '/v1/account/profile' && archiveHttp.accountProfile) {
@@ -535,6 +536,7 @@ vi.mock('@/ui/logger', () => ({
     info: vi.fn(),
     infoFile: vi.fn(),
     warn: vi.fn(),
+    warnFile: vi.fn(),
     logFilePath: '/tmp/happier-daemon.log',
   },
 }));
@@ -1167,6 +1169,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   let firedShutdownTimerWork: Promise<unknown>[] = [];
   let providerCliRoot: string | undefined;
   let providerCliEnvironment: ReturnType<typeof createEnvKeyScope> | undefined;
+  let activeServerFixture: { originalDirectory: string; temporaryDirectory: string };
 
   async function restoreDaemonExitBoundary(exitSpy: MockInstance) {
     // clearTimeout cannot retire an async watchdog callback that already fired.
@@ -1178,6 +1181,12 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   let providerCliEnvScope: ReturnType<typeof createEnvKeyScope>;
 
   beforeEach(async () => {
+    const { configuration } = await import('@/configuration');
+    activeServerFixture = {
+      originalDirectory: configuration.activeServerDir,
+      temporaryDirectory: await mkdtemp(join(tmpdir(), 'happier-daemon-server-')),
+    };
+    Object.defineProperty(configuration, 'activeServerDir', { value: activeServerFixture.temporaryDirectory });
     providerCliEnvScope = createEnvKeyScope(['HAPPIER_CLAUDE_PATH', 'HAPPIER_CODEX_PATH']);
     providerCliEnvScope.patch(await createProviderCliFixture(['claude', 'codex']));
     archiveHttp.archivedAt = null;
@@ -1219,6 +1228,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   afterEach(async () => {
+    const { configuration } = await import('@/configuration');
+    Object.defineProperty(configuration, 'activeServerDir', { value: activeServerFixture.originalDirectory });
+    await rm(activeServerFixture.temporaryDirectory, { recursive: true, force: true });
     providerCliEnvScope.restore();
     await Promise.all(firedShutdownTimerWork);
     closeHerdrFixture?.();
@@ -1470,9 +1482,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     const refreshEnv = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'HAPPIER_TEST_CREATE_ENV_SOURCE']);
     refreshEnv.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', HAPPIER_TEST_CREATE_ENV_SOURCE: 'original' });
     const { configuration } = await import('@/configuration');
-    const activeServerDir = configuration.activeServerDir;
-    const directory = await mkdtemp(join(tmpdir(), 'happier-session-create-env-'));
-    Object.defineProperty(configuration, 'activeServerDir', { value: directory });
+    const directory = configuration.activeServerDir;
     const sessionId = 'sess_plain';
     const requestId = 'pending-after-explicit-stop';
     const spawnNonce = 'create-session-with-environment';
@@ -1535,8 +1545,6 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       }
       stopSessionMocks.createStopSession.mockImplementation(() => stopSessionMocks.stopSession);
       refreshEnv.restore();
-      Object.defineProperty(configuration, 'activeServerDir', { value: activeServerDir });
-      await rm(directory, { recursive: true, force: true });
       await restoreDaemonExitBoundary(exitSpy);
     }
   });

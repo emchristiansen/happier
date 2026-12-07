@@ -132,6 +132,8 @@ type PublicConnectedServiceResumeContinuityDiagnostics = Pick<
 
 export type SessionConnectedServiceAuthSwitchErrorCode =
   | 'session_not_found'
+  | 'no_eligible_member'
+  | 'provider_resume_unsupported'
   | 'agent_mismatch'
   | 'unsupported_service'
   | 'continuity_unsupported'
@@ -365,6 +367,9 @@ type SwitchContinuationRecoveryInput = Readonly<{
 }>;
 
 export type SwitchSessionConnectedServiceAuthInput = Readonly<{
+  prepareAccountSwitch?: (tracked: TrackedSession) => Promise<
+    { ok: true; bindings: ConnectedServiceBindingsV1; confirmAdmission: (normalized: ConnectedServiceBindingsV1) => Promise<'no_eligible_member' | 'group_generation_conflict' | null> } | SessionConnectedServiceAuthSwitchFailure
+  >;
   core: ConnectedServiceSessionAuthSwitchCore;
   transitionLockMode?: ConnectedServiceTransitionLockMode;
   switchReason?: ConnectedServiceSessionAuthSwitchReason;
@@ -2126,6 +2131,7 @@ export async function switchSessionConnectedServiceAuth(
       input.quotaRecoveryGuard?.assertBindings(input.request.bindings);
       const tracked = findTrackedSession(input.getChildren(), input.request.sessionId);
       if (!tracked) {
+        if (input.prepareAccountSwitch) return { ok: false, errorCode: 'session_not_found' };
         const inactive = await input.resolveInactiveSession?.({ sessionId: input.request.sessionId }) ?? null;
         if (!inactive) return { ok: false, errorCode: 'session_not_found' };
         if (input.request.agentId.trim() !== inactive.agentId) {
@@ -2285,10 +2291,12 @@ export async function switchSessionConnectedServiceAuth(
         return { ok: false, errorCode: 'agent_mismatch' };
       }
 
-	      const normalized = await observeConnectedServiceAuthStage(stageContext, 'profile_normalization', () => normalizeRequestedBindings({
+      const prepared = await input.prepareAccountSwitch?.(tracked);
+      if (prepared && !prepared.ok) return prepared;
+      const normalized = await observeConnectedServiceAuthStage(stageContext, 'profile_normalization', () => normalizeRequestedBindings({
 	        api: input.api,
 	        agentId: trackedAgentId,
-	        request: input.request,
+	        request: prepared ? { ...input.request, bindings: prepared.bindings } : input.request,
 	        diagnosticSource,
 	        dryRun: input.dryRun === true,
 	      }));
@@ -2299,14 +2307,25 @@ export async function switchSessionConnectedServiceAuth(
         resolveTrackedConnectedServiceBindingsRaw(tracked),
       );
       const previousByServiceId = previousEffectiveBindings(previousBindings);
+      if (prepared) {
+        // The local command changes one service and preserves all other applied bindings verbatim.
+        for (const [id, previous] of previousByServiceId) {
+          if (normalized.effectiveByServiceId.has(id)) continue;
+          normalized.normalized.bindingsByServiceId[id] = previousBindings.bindingsByServiceId[id]!;
+        }
+      }
       const nextByServiceId = resolveNextEffectiveBindings({
         previousByServiceId,
-        requestedByServiceId: normalized.effectiveByServiceId,
+        requestedByServiceId: prepared ? new Map([...previousByServiceId, ...normalized.effectiveByServiceId]) : normalized.effectiveByServiceId,
       });
       const changedServiceIds = Array.from(nextByServiceId.entries())
         .filter(([serviceId, next]) => effectiveBindingChanged(previousByServiceId.get(serviceId) ?? null, next))
         .map(([serviceId]) => serviceId);
 
+      if (prepared && changedServiceIds.length === 0) {
+        const errorCode = await prepared.confirmAdmission(normalized.normalized);
+        if (errorCode) return { ok: false, errorCode };
+      }
       if (changedServiceIds.length === 0) {
         const rematerialized = await rematerializeUnchangedConnectedServiceBinding({
           request: input.request,
@@ -2551,6 +2570,10 @@ export async function switchSessionConnectedServiceAuth(
           : {}),
         environmentVariables: nextEnvironmentVariables,
       };
+      if (prepared) {
+        const errorCode = await prepared.confirmAdmission(normalized.normalized);
+        if (errorCode) return { ok: false, errorCode };
+      }
       input.quotaRecoveryGuard?.acceptAccountChange(nextSpawnOptions);
       tracked.spawnOptions = nextSpawnOptions;
 

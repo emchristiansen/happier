@@ -1,3 +1,4 @@
+import { prepareSessionSwitchAccount } from './connectedServices/sessionAuthSwitch/prepareSessionSwitchAccount';
 import { deleteConnectedServiceHomeCredentials } from './connectedServices/credentials/deleteConnectedServiceHomeCredentials';
 import { fanoutRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeAuth/fanoutRuntimeAuthUsageLimitRecovery';
 import { createLocalServerStormTracker, createRuntimeAuthRecoveryLocalServerGate, shouldTreatRuntimeAuthRecoveryClassificationAsLocalServerFailure } from './serverWork/localServerStorm';
@@ -12,6 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { getReleaseRingCatalogEntry } from '@happier-dev/release-runtime/releaseRings';
 import {
   AGENT_IDS,
+  AGENTS_CORE,
   resolveAgentIdFromSessionMetadata,
   resolveAgentNativeSpawnDefinitiveRejection,
 } from '@happier-dev/agents';
@@ -334,6 +336,7 @@ import { prepareConnectedServiceAuthGroupCandidateForSwitch } from './connectedS
 import { createConnectedServiceGroupMutationCurrentnessValidator } from './connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
 import { createConnectedServicesAuthUpdatedRestartHandler } from './connectedServices/refresh/createConnectedServicesAuthUpdatedRestartHandler';
 import { persistPiResumeEnvironment, preparePiResumeEnvironment } from './sessions/piResumeEnvironment';
+import { readSessionCreateEnvironment, saveSessionCreateEnvironment } from './sessions/sessionCreateEnvironment';
 import { createRefreshedConnectedServiceAuthUpdatedHandler } from './connectedServices/refresh/createRefreshedConnectedServiceAuthUpdatedHandler';
 import {
   ConnectedServiceQuotasCoordinator,
@@ -3888,6 +3891,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // connected-service source authority always come from it. A caller-supplied attach
               // payload only names the attach file; it is never that read and never skips it.
               let existingSessionAttachContext: ExistingSessionAttachContext | null = null;
+              let savedCreateEnvironment: Record<string, string> = {};
               if (normalizedExistingSessionId) {
                 const storedCredentials = await readCredentials().catch(() => null);
                 const effectiveCredentials = storedCredentials ?? credentials;
@@ -3902,6 +3906,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
                 if (!attachContext.ok) {
                   return mapExistingSessionAttachFailureToSpawnError(attachContext.reason);
+                }
+                try {
+                  savedCreateEnvironment = await readSessionCreateEnvironment(
+                    configuration.activeServerDir, normalizedExistingSessionId, effectiveCredentials.encryption,
+                  );
+                } catch {
+                  return {
+                    type: 'error',
+                    errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED,
+                    errorMessage: 'Could not restore the environment saved when this session was created.',
+                  };
                 }
 
                 existingSessionAttachContext = attachContext;
@@ -4040,6 +4055,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 catalogAgentId,
                 happyHomeDir: configuration.happyHomeDir,
                 logger,
+                savedPiPath: savedCreateEnvironment.HAPPIER_PI_PATH,
               });
               if (!piResumeEnvironment.ok) {
                 return { type: 'error', errorCode: piResumeEnvironment.errorCode, errorMessage: piResumeEnvironment.errorMessage };
@@ -4436,6 +4452,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
                 const spawnEnvironment = await resolveSpawnChildEnvironment({
                   options: { ...effectiveSpawnOptionsBase, directory: resolvedDirectory },
+                  savedCreateEnvironment,
                   profileEnvironmentVariables: environmentVariablesValidation.env,
                   daemonSpawnHooks,
                   processEnv: sessionChildProcessEnv,
@@ -4739,6 +4756,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 }
                 if (resolved.type === 'error' && resolved.errorCode === SPAWN_SESSION_ERROR_CODES.SESSION_WEBHOOK_TIMEOUT) {
                   logger.debug(`[DAEMON RUN] Session webhook timeout for PID ${params.pid} (${params.logLabel})`);
+                }
+                if (resolved.type === 'success' && resolved.sessionId && !normalizedExistingSessionId) {
+                  try {
+                    await saveSessionCreateEnvironment(
+                      configuration.activeServerDir, resolved.sessionId, spawnEnvironment.createEnvironment, credentials.encryption,
+                    );
+                  } catch {
+                    resolved = {
+                      type: 'error',
+                      errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+                      errorMessage: 'Could not save the environment for restarting this session.',
+                    };
+                  }
                 }
                 if (resolved.type === 'success' && observedSpawnExit) resolved = exitedBeforeFinalizationResult();
                 daemonSpawnAttemptRegistry.settle(trackedSpawnOptions.spawnNonce ?? '', resolved);
@@ -7733,37 +7763,39 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       runtimeAuthRecoveryScheduler: runtimeAuthRecoveryScheduler ?? undefined,
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
     });
+    const controlSwitchQuotaFreshnessMs = resolvePositiveIntEnv(
+        process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
+        5 * 60_000,
+        { min: 1_000, max: 60 * 60_000 },
+      );
+    const controlSwitchCoordinator = createDaemonConnectedServiceAuthGroupSwitchCoordinator({
+      resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
+        ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
+      }),
+      api,
+      runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
+      accountUsageStore: providerAccountUsageStore,
+      leases: connectedServiceAuthGroupSwitchLeases,
+      quotaFreshnessMs: controlSwitchQuotaFreshnessMs,
+      nowMs: () => Date.now(),
+      resolveCredentialRevision: (serviceId, profileId) => profileId
+        ? latestConnectedServiceProjectionSnapshot?.resolveCredentialRevision(serviceId, profileId) ?? null
+        : null,
+      resolveCurrentCredentialRevision: resolveCurrentConnectedServiceCredentialRevision,
+      prepareCandidateForSwitch: prepareAuthGroupCandidateForSwitch,
+      consumeAvailableRecoveryCreditForProfile: async (input) => connectedServiceQuotasCoordinator
+        ? await connectedServiceQuotasCoordinator.consumeAvailableRecoveryCreditForProfile(input)
+        : { ok: false, errorCode: 'connected_service_quota_recovery_credit_unavailable', error: 'Quota coordinator unavailable' },
+      probeQuotaSnapshotsForGroup: async (input) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(input),
+      // A run consumes only the pool decision; its controller owns rematerialization/continuation.
+      restartSession: async () => {},
+    });
     const runtimeAuthFailureReportIntake = createExecutionRunRuntimeAuthFailureReportIntake({
       runtimeRegistry: connectedServiceRuntimeRegistry,
       sessionIntake: sessionRuntimeAuthFailureReportIntake,
       resolveResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
-      switchCoordinator: createDaemonConnectedServiceAuthGroupSwitchCoordinator({
-        resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
-          ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
-        }),
-        api,
-        runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
-        accountUsageStore: providerAccountUsageStore,
-        leases: connectedServiceAuthGroupSwitchLeases,
-        quotaFreshnessMs: resolvePositiveIntEnv(
-          process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
-          5 * 60_000,
-          { min: 1_000, max: 60 * 60_000 },
-        ),
-        nowMs: () => Date.now(),
-        resolveCredentialRevision: (serviceId, profileId) => profileId
-          ? latestConnectedServiceProjectionSnapshot?.resolveCredentialRevision(serviceId, profileId) ?? null
-          : null,
-        resolveCurrentCredentialRevision: resolveCurrentConnectedServiceCredentialRevision,
-        prepareCandidateForSwitch: prepareAuthGroupCandidateForSwitch,
-        consumeAvailableRecoveryCreditForProfile: async (input) => connectedServiceQuotasCoordinator
-          ? await connectedServiceQuotasCoordinator.consumeAvailableRecoveryCreditForProfile(input)
-          : { ok: false, errorCode: 'connected_service_quota_recovery_credit_unavailable', error: 'Quota coordinator unavailable' },
-        probeQuotaSnapshotsForGroup: async (input) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(input),
-        // A run consumes only the pool decision; its controller owns rematerialization/continuation.
-        restartSession: async () => {},
-      }),
+      switchCoordinator: controlSwitchCoordinator,
     });
 
     // Start control server
@@ -7863,7 +7895,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       handleConnectedServiceUsageLimitWaitResumeCancel: cancelConnectedServiceUsageLimitWaitResumeForSession,
       inspectSessionQuotaRecovery: ({ sessionId, requestId }) => guardedQuotaRecovery.inspect(sessionId, requestId),
       beginQuotaFailureSource: (failure) => guardedQuotaRecovery.beginFailureSource(failure),
-      handleSessionConnectedServiceAuthSwitch: async (input) => {
+      handleSessionConnectedServiceAuthSwitch: async (input, drawForService) => {
+        const ownedDecisions = new Set<string>();
         const execute = async (quotaRecoveryGuard?: QuotaRecoveryGuard) => {
         let diagnostics: SessionConnectedServiceAuthSwitchDiagnostics | undefined;
         const switchStartedAtMs = Date.now();
@@ -7914,6 +7947,44 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // K5:fsm_switch manual (RPC-driven, user-initiated) auth switch through the FSM.
         const result = await switchSessionConnectedServiceAuth({
           core: connectedServiceSessionAuthSwitchCore,
+          ...(drawForService ? {
+            prepareAccountSwitch: async (tracked: TrackedSession) => {
+              const sessionId = input.sessionId;
+              const agentId = resolveTrackedSessionCatalogAgentId(tracked);
+              const services: readonly string[] = AGENTS_CORE[agentId].connectedServices?.supportedServiceIds ?? [];
+              if (!services.includes(drawForService)) return { ok: false as const, errorCode: 'unsupported_service' as const };
+              const supportsResume = await getVendorResumeSupport(agentId);
+              const codexBackendMode = resolveCanonicalCodexBackendMode({
+                ...tracked.spawnOptions,
+                agentRuntimeDescriptorV1: tracked.happySessionMetadataFromLocalWebhook?.agentRuntimeDescriptorV1
+                  ?? tracked.spawnOptions?.agentRuntimeDescriptorV1,
+              });
+              if (!supportsResume({ codexBackendMode })) return { ok: false as const, errorCode: 'provider_resume_unsupported' as const };
+              if (!(agentId === 'codex' && drawForService === 'openai-codex')
+                && !resolveTrackedConnectedServiceVendorResumeId({ agentId, tracked })) {
+                return { ok: false as const, errorCode: 'provider_session_state_unavailable_for_resume' as const };
+              }
+              const nowMs = Date.now();
+              const deadline = nowMs + DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS;
+              const descriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(agentId);
+              const model = tracked.spawnOptions?.modelId ?? tracked.happySessionMetadataFromLocalWebhook?.modelOverrideV1?.modelId;
+              const selected = await prepareSessionSwitchAccount({
+                serviceId: drawForService, bindings: input.bindings,
+                spawn: {
+                  api, accountUsageStore: providerAccountUsageStore, runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
+                  quotaFreshnessMs: controlSwitchQuotaFreshnessMs, nowMs, sessionId,
+                  authGroupSwitchCoordinator: controlSwitchCoordinator, predictiveSoftSwitchMode: descriptor.predictiveSoftSwitch.mode,
+                  quotaProbeDeadlineAtMs: deadline, perSessionDeadlineAtMs: deadline,
+                  perSessionAssignment: perSessionAssignmentRuntime.spawnDeps,
+                  perSessionSubjectId: readConnectedServiceMaterializationIdentityV1(tracked.spawnOptions?.connectedServiceMaterializationIdentityV1)?.id ?? sessionId,
+                  perSessionRequiredModelIds: typeof model === 'string' && model.trim() ? [model.trim()] : [],
+                  clock: Date.now, readMemberHolds: readConfiguredConnectedServiceMemberHolds,
+                },
+              });
+              if (selected.ok) for (const id of selected.ownedDecisions) ownedDecisions.add(id);
+              return selected;
+            },
+          } : {}),
           quotaRecoveryGuard,
           ...(quotaRecoveryGuard ? { executionPolicy: { allowRestartResume: true, allowContinuation: false, source: 'runtime' as const } } : {}),
           getChildren: getCurrentChildren,
@@ -8141,9 +8212,20 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         });
         return resultWithDiagnostics;
         };
-        return input.quotaRecovery
-          ? await guardedQuotaRecovery.run({ ...input, quotaRecovery: input.quotaRecovery }, execute)
-          : await execute();
+        if (input.quotaRecovery) return await guardedQuotaRecovery.run({ ...input, quotaRecovery: input.quotaRecovery }, execute);
+        const result = await execute();
+        if (drawForService) {
+          if (!result.ok) {
+            if (!result.diagnostics?.partialState && result.diagnostics?.failurePhase !== 'restart') {
+              for (const id of ownedDecisions) await perSessionAssignmentRuntime.releaseAfterDefinitePreLaunchFailure(id);
+            }
+            return { ok: false as const, errorCode: result.errorCode };
+          }
+          const applied = result.normalizedBindings.bindingsByServiceId[drawForService];
+          if (applied?.source !== 'connected' || !applied.profileId) throw new Error('Switch returned no applied account');
+          return { ok: true as const, profileId: applied.profileId };
+        }
+        return result;
       },
       handleConnectedServiceRuntimeAuthFailure: handleConnectedServiceRuntimeAuthRecovery,
       authorizeConnectedServiceRuntimeAuthFailure: authorizeRuntimeAuthFailureForSession,
