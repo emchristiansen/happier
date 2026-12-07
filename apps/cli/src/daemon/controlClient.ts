@@ -1,3 +1,4 @@
+import { SessionSwitchAccountResultSchema, type SessionSwitchAccountRequest } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 /**
  * HTTP client helpers for daemon communication
  * Used by CLI commands to interact with running daemon
@@ -609,6 +610,12 @@ export function resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs(
     DEFAULT_DAEMON_SESSION_CONNECTED_SERVICE_AUTH_SWITCH_TIMEOUT_MS,
     { min: 1_000, max: 300_000 },
   );
+}
+
+export async function requestDaemonSessionSwitchAccount(body: SessionSwitchAccountRequest) {
+  const result = await daemonPost('/session/switch-account', body, { timeoutMs: resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs() });
+  const decoded = SessionSwitchAccountResultSchema.safeParse(result);
+  return decoded.success ? decoded.data : { ok: false as const, errorCode: 'daemon_switch_unavailable' };
 }
 
 export async function requestDaemonSessionConnectedServiceAuthSwitch(
