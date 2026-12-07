@@ -1496,14 +1496,26 @@ export class RuntimeAuthRecoveryScheduler {
           : isRuntimeAuthDurableWaitIntent(intent)
             ? Number.MAX_SAFE_INTEGER
             : intent.maxAttempts,
-      observeBeforeEffectClaim: (intent) => {
+      observeBeforeEffectClaim: (intent, reason) => {
+        const resetAtMs = intent.classification.resetsAtMs;
+        if (reason === 'timer' && intent.status === 'waiting' && intent.lastError === 'awaiting_limit_reset'
+          && deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
+          && typeof resetAtMs === 'number' && deps.nowMs() < resetAtMs) {
+          return { intent, retryAtMs: resetAtMs, reason: intent.lastError };
+        }
         if (!observeProofWithoutRecovery(intent)) return null;
         const retryAtMs = this.providerOutcomePendingWaitMs === null
           ? deps.nowMs() + this.baseBackoffMs
           : deps.nowMs() + this.providerOutcomePendingWaitMs;
         return {
-          intent: { ...intent, attemptId: intent.attemptId ?? buildRuntimeAuthRecoveryAttemptId(undefined), nextRetryAtMs: retryAtMs,
-            lastError: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR },
+          intent: intent.attemptId && intent.lastError === RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR
+            ? intent
+            : {
+                ...intent,
+                attemptId: intent.attemptId ?? buildRuntimeAuthRecoveryAttemptId(undefined),
+                nextRetryAtMs: retryAtMs,
+                lastError: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR,
+              },
           retryAtMs,
           reason: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR,
         };
