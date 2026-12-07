@@ -42,39 +42,8 @@ export function createVoicePlaybackController(): VoicePlaybackController {
 }
 
 /**
- * Ties playback to the lifetime of one owner (for example a connect-time welcome) without giving
- * that owner power over anyone else's playback. Every stopper registered through the result stays
- * registered with `registrar`, so a shared interrupt still stops it, and is additionally stopped
- * when `signal` aborts, immediately if it already has. Each stopper runs at most once.
+ * The one playback owner for local voice output: live voice replies and per-message read-aloud
+ * share it, so starting or interrupting one stops the other instead of overlapping on the same
+ * audio output (or cutting off device speech through its global stop).
  */
-export function scopePlaybackStopperRegistrar(
-  registrar: VoicePlaybackStopperRegistrar,
-  signal: AbortSignal,
-): VoicePlaybackStopperRegistrar {
-  return (stopper) => {
-    let stopped = false;
-    const stopOnce = () => {
-      if (stopped) return;
-      stopped = true;
-      stopper();
-    };
-    if (signal.aborted) {
-      stopOnce();
-      return () => {};
-    }
-    const clearRegistration = registrar(stopOnce);
-    const stopForEndedOwner = () => {
-      clearRegistration();
-      try {
-        stopOnce();
-      } catch {
-        // A failing stopper must not escape into the abort dispatch.
-      }
-    };
-    signal.addEventListener('abort', stopForEndedOwner, { once: true });
-    return () => {
-      signal.removeEventListener('abort', stopForEndedOwner);
-      clearRegistration();
-    };
-  };
-}
+export const localVoicePlaybackController = createVoicePlaybackController();

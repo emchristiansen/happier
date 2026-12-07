@@ -1,6 +1,13 @@
+import { get } from 'node:http';
 import readline from 'node:readline';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+// Version discovery launches this executable separately from the server.
+if (process.argv.includes('--version')) {
+  process.stdout.write('fake-codex\n');
+  process.exit(0);
+}
 
 if (process.env.HAPPIER_TEST_CATALOG_START_FILE) appendFileSync(process.env.HAPPIER_TEST_CATALOG_START_FILE, `${process.pid}\n`);
 if (process.env.HAPPIER_TEST_CATALOG_ENV_FILE) writeFileSync(process.env.HAPPIER_TEST_CATALOG_ENV_FILE, JSON.stringify({ HAPPIER_HOME_DIR: process.env.HAPPIER_HOME_DIR }));
@@ -98,6 +105,13 @@ rl.on('line', (line) => {
     const respond = () => write({ id: msg.id, result: { data: [{ cwd: msg.params.cwds[0], skills: [{
       name: 'review', path: `${msg.params.cwds[0]}/SKILL.md`, description: 'Review code', enabled: true,
     }], errors: [] }] } });
+    if (process.env.HAPPIER_TEST_CATALOG_GATE) {
+      get(process.env.HAPPIER_TEST_CATALOG_GATE, (response) => {
+        response.resume();
+        response.once('end', respond);
+      });
+      return;
+    }
     const catalogDelayMs = Number(process.env.HAPPIER_TEST_CATALOG_DELAY_MS ?? 0);
     if (catalogDelayMs > 0) setTimeout(respond, catalogDelayMs);
     else respond();

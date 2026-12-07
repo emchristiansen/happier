@@ -13,6 +13,7 @@ import {
     CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY,
     CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY,
     CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
+    CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY,
     CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE,
     ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema,
     ConnectedServiceAuthGroupSoftmaxTemperatureSchema,
@@ -23,6 +24,7 @@ import {
     readConnectedServiceManualActiveProfileRuntimeBlocker,
     type ConnectedServiceManualActiveProfileRuntimeBlocker,
 } from "@happier-dev/protocol";
+import { isPerSessionConnectedServiceAuthGroupStrategy } from "@happier-dev/protocol";
 
 import type { Fastify } from "../../../types";
 import { db } from "@/storage/db";
@@ -138,7 +140,7 @@ function parsePolicyPatchForRequest(policy: unknown, serviceId: string, baseStra
     }
     const patch = parsePolicyPatchWithFeatureGates(policy, serviceId);
     if (patch === null) return { ok: false, error: "connect_group_invalid" };
-    if (patch.strategy === "per_session_softmax" && !isPerSessionSoftmaxSupportedForService(serviceId)) {
+    if (isPerSessionConnectedServiceAuthGroupStrategy(patch.strategy) && !isPerSessionSoftmaxSupportedForService(serviceId)) {
         return { ok: false, error: "connect_group_strategy_unsupported_for_service" };
     }
     const resultingStrategy = patch.strategy ?? baseStrategy;
@@ -163,7 +165,7 @@ function parsePolicyPatchWithFeatureGates(policy: unknown, serviceId: string): C
         && !isServerFeatureEnabledForRequest("connectedServices.poolQuotaLimitSelection", process.env)) return null;
     if (parsed.success && parsed.data.strategy === 'expiry_first'
         && !isServerFeatureEnabledForRequest("connectedServices.poolExpiryFirst", process.env)) return null;
-    if (parsed.success && parsed.data.strategy === 'per_session_softmax'
+    if (parsed.success && isPerSessionConnectedServiceAuthGroupStrategy(parsed.data.strategy)
         && !isServerFeatureEnabledForRequest("connectedServices.poolPerSessionSoftmax", process.env)) return null;
     return parsed.success ? parsed.data : null;
 }
@@ -295,11 +297,15 @@ function projectAuthGroupForReader(
 ): ConnectedServiceAuthGroupV1 {
     // Released V1 readers are strict. Preserve each negotiated response shape, not a second policy owner.
     let policy = group.policy;
-    if (policy.strategy === 'per_session_softmax' && !canReadPerSessionSoftmax(reader.query)) {
+    if (isPerSessionConnectedServiceAuthGroupStrategy(policy.strategy) && !canReadPerSessionSoftmax(reader.query)) {
         // Older readers would fall back to defaults on the unknown strategy; show them a pool that
         // never switches on its own, and reject their edits (see the group PATCH route).
         const { softmaxTemperature: _temperature, softmaxOffsetPercent: _offset, ...projected } = policy;
         policy = { ...projected, strategy: 'manual', autoSwitch: false };
+    }
+    if (reader.query[CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY] !== CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE) {
+        const { claudeCodeAutoContinueAtUsageLimit: _claudeAutoContinue, ...projected } = policy;
+        policy = projected;
     }
     if (policy.strategy === 'expiry_first'
         && reader.query[CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY] !== CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE) {
@@ -477,7 +483,7 @@ export function registerConnectedServiceAuthGroupRoutesV3(app: Fastify): void {
         const existingRecord = await findAuthGroupWithStoredActiveProfileForAccount({ accountId: request.userId, serviceId, groupId });
         if (!existingRecord) return reply.code(404).send({ error: "connect_group_not_found" });
         const existing = existingRecord.group;
-        if (existing.policy.strategy === "per_session_softmax" && !canReadPerSessionSoftmax(request.query)) {
+        if (isPerSessionConnectedServiceAuthGroupStrategy(existing.policy.strategy) && !canReadPerSessionSoftmax(request.query)) {
             // Such a reader saw a projected manual pool; any edit it sends is built on that projection.
             return reply.code(409).send({ error: "connect_group_policy_requires_capability" });
         }

@@ -2,6 +2,11 @@ import { readSessionUserMessageAdmissionBody, type SessionUserMessageAdmissionBo
 import type { TurnCompletionContract } from '../connectedServiceTurnLifecycleContract';
 import type { DaemonServerWorkErrorClassification, DaemonServerWorkErrorKind } from '@/daemon/serverWork/types';
 import { isDeepStrictEqual } from 'node:util';
+import { logger } from '@/ui/logger';
+import {
+  ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
+} from '@/api/connectedServices/connectedServiceCredentialApi';
 import { classifyDaemonServerWorkError } from '@/daemon/serverWork/classifyDaemonServerWorkError';
 import {
   DurableBackoffRecoveryScheduler,
@@ -130,7 +135,13 @@ export type RuntimeAuthRecoveryDiagnostic = Readonly<{
     | 'runtime_auth_recovery_dead_letter'
     | 'runtime_auth_recovery_terminal'
     | 'runtime_auth_recovery_superseded'
-    | 'runtime_auth_recovery_delayed';
+    | 'runtime_auth_recovery_delayed'
+    /**
+     * A group-bound recovery's attempt failed on one account and it draws again (never terminal).
+     * `attemptCount` is the length of the streak, so a recovery stuck retrying (a failure that is a
+     * bug, not an account's) is visible on its own (#130 read, follow-up 6).
+     */
+    | 'runtime_auth_recovery_account_attempt_failed';
   sessionId: string;
   serviceId: string;
   groupId: string | null;
@@ -804,6 +815,26 @@ function resolveRuntimeAuthRecoveryDisposition(input: Readonly<{
 }
 
 function classifyHandlerError(error: unknown): RetryDecision {
+  if (error && typeof error === 'object' && 'code' in error
+    && error.code === 'connected_service_continuation_turn_projection_pending') {
+    return {
+      retryable: true,
+      classification: { kind: 'dependency_unavailable', retryable: true },
+      failurePhase: 'handler',
+      failureReason: error.code,
+      lastError: error.code,
+    };
+  }
+  if (error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError
+    || error instanceof ConnectedServiceAuthGroupGenerationConflictError) {
+    return {
+      retryable: true,
+      classification: { kind: 'dependency_unavailable', retryable: true },
+      failurePhase: 'handler',
+      failureReason: error.message,
+      lastError: error.message,
+    };
+  }
   if (error instanceof ConnectedServiceAuthGroupSwitchLeaseExpiredError) {
     return {
       retryable: true,
@@ -850,6 +881,33 @@ function classifyHandlerError(error: unknown): RetryDecision {
     reason: 'non_retryable_handler_failure',
     failurePhase: 'handler',
     lastError: message,
+  };
+}
+
+/**
+ * Eric, 2026-12-05: a session with work is never idle on a quota limit; it is moved to an account
+ * that has quota, and "reached a terminal result and will not retry automatically" is never an end
+ * state. So a recovery bound to an account group never ends on one attempt's apply or handler
+ * failure: that failure belongs to the account (or the moment) the attempt used, not to the
+ * session. The recovery waits durably (unbounded attempts, the scheduler backoff) and draws again.
+ * The redraw excludes members whose sign-in lapsed or whose quota is spent for the session's model;
+ * when no member is eligible the group-exhausted `no_eligible_member` wait takes over, which wakes
+ * at the earliest member reset and resumes by itself.
+ */
+export const RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED = 'account_attempt_failed';
+const ACCOUNT_ATTEMPT_TERMINAL_REASONS: ReadonlySet<string> = new Set([
+  'non_retryable_apply_failure',
+  'non_retryable_handler_failure',
+]);
+
+function retryGroupAfterAccountAttemptFailure(decision: RetryDecision, groupId: string | null): RetryDecision {
+  if (decision.retryable || groupId === null || !ACCOUNT_ATTEMPT_TERMINAL_REASONS.has(decision.reason)) return decision;
+  return {
+    retryable: true,
+    classification: decision.classification ?? { kind: 'protocol_error', retryable: true },
+    failurePhase: decision.failurePhase,
+    failureReason: decision.lastError ?? decision.reason,
+    lastError: RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED,
   };
 }
 
@@ -1287,6 +1345,7 @@ function isRuntimeAuthLimitResetIntent(intent: RuntimeAuthRecoveryIntent): boole
 
 function isRuntimeAuthDurableWaitIntent(intent: RuntimeAuthRecoveryIntent): boolean {
   return intent.lastError === 'no_eligible_member'
+    || intent.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED
     || intent.lastError === 'quota_proof_unavailable'
     || intent.lastError === 'switch_limit_reached'
     || intent.lastError === 'awaiting_limit_reset';
@@ -1660,7 +1719,10 @@ export class RuntimeAuthRecoveryScheduler {
           if (temporaryRetryHandoff) {
             return { status: 'superseded', reason: temporaryRetryHandoff };
           }
-          const applyDecision = classifyApplyFailure(result);
+          const classifiedApplyDecision = classifyApplyFailure(result);
+          const applyDecision = classifiedApplyDecision
+            ? retryGroupAfterAccountAttemptFailure(classifiedApplyDecision, intent.groupId)
+            : null;
           if (applyDecision?.retryable) {
             return {
               status: 'wait',
@@ -1796,7 +1858,7 @@ export class RuntimeAuthRecoveryScheduler {
           }
           return { status: 'wait', lastError: 'retryable_recovery_result' };
         } catch (error) {
-          const decision = classifyHandlerError(error);
+          const decision = retryGroupAfterAccountAttemptFailure(classifyHandlerError(error), intent.groupId);
           if (!decision.retryable) {
             return {
               status: 'terminal',
@@ -1843,6 +1905,7 @@ export class RuntimeAuthRecoveryScheduler {
         }
       },
       onRetry: ({ intent }) => {
+        if (intent.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED) this.recordAccountAttemptFailed(intent);
         this.record({
           event: 'runtime_auth_recovery_retry',
           sessionId: intent.sessionId,
@@ -2178,6 +2241,23 @@ export class RuntimeAuthRecoveryScheduler {
     authorization: 'fresh_user_action_after_owner_loss';
   }>): Promise<RuntimeAuthRecoveryIntent | null> {
     return await this.scheduler.rearmAfterConfirmedEffectOwnerLossByKey(input);
+  }
+
+  private recordAccountAttemptFailed(intent: RuntimeAuthRecoveryIntent): void {
+    this.record({
+      event: 'runtime_auth_recovery_account_attempt_failed',
+      sessionId: intent.sessionId,
+      serviceId: intent.serviceId,
+      groupId: intent.groupId,
+      profileId: intent.profileId,
+      failurePhase: intent.failurePhase,
+      reason: intent.failureReason,
+      attemptCount: intent.attemptCount,
+      nextRetryAtMs: intent.nextRetryAtMs,
+      classification: intent.lastErrorClassification,
+      failureKind: intent.classification.kind,
+      ...(intent.attemptId ? { attemptId: intent.attemptId } : {}),
+    });
   }
 
   async markTerminalByKey(input: Readonly<{
@@ -2566,23 +2646,24 @@ export class RuntimeAuthRecoveryScheduler {
   }>): Promise<RuntimeAuthRecoveryIntakeResult> {
     const classification = sanitizeConnectedServiceRuntimeFailureClassification(input.classification);
     if (!classification) return { status: 'ignored', retryable: false };
-    if (!input.decision.retryable) {
+    const decision = retryGroupAfterAccountAttemptFailure(input.decision, classification.groupId);
+    if (!decision.retryable) {
       this.record({
         event: 'runtime_auth_recovery_terminal',
         sessionId: input.sessionId,
         serviceId: classification.serviceId,
         groupId: classification.groupId,
         profileId: classification.profileId,
-        failurePhase: input.decision.failurePhase,
-        reason: input.decision.reason,
-        classification: input.decision.classification,
+        failurePhase: decision.failurePhase,
+        reason: decision.reason,
+        classification: decision.classification,
         failureKind: classification.kind,
       });
       return { status: 'terminal_non_retry', retryable: false };
     }
 
     const nowMs = this.deps.nowMs();
-    const retryAfterMs = input.decision.classification.retryAfterMs;
+    const retryAfterMs = decision.classification.retryAfterMs;
     const nextRetryAtMs = nowMs + (
       typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
         ? Math.max(0, Math.trunc(retryAfterMs))
@@ -2593,7 +2674,7 @@ export class RuntimeAuthRecoveryScheduler {
       ? buildRuntimeAuthRecoveryScheduledUxDiagnostic({
           classification,
           nextRetryAtMs,
-          reason: input.decision.failureReason,
+          reason: decision.failureReason,
         })
       : null;
     const transcriptEvent = uxDiagnostic
@@ -2603,7 +2684,7 @@ export class RuntimeAuthRecoveryScheduler {
           uxDiagnostic,
           nextRetryAtMs,
           terminal: false,
-          reason: input.decision.failureReason,
+          reason: decision.failureReason,
         })
       : null;
     const intent: RuntimeAuthRecoveryIntent = {
@@ -2628,15 +2709,16 @@ export class RuntimeAuthRecoveryScheduler {
       maxAttempts: this.maxAttempts,
       switchesThisTurn: input.switchesThisTurn,
       classification,
-      failurePhase: input.decision.failurePhase,
-      failureReason: input.decision.failureReason,
-      lastError: input.decision.lastError,
-      lastErrorClassification: input.decision.classification,
+      failurePhase: decision.failurePhase,
+      failureReason: decision.failureReason,
+      lastError: decision.lastError,
+      lastErrorClassification: decision.classification,
       pendingTargetProfileId: null,
       pendingTargetGeneration: null,
       terminalAtMs: null,
       terminalReason: null,
     };
+    if (decision.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED) this.recordAccountAttemptFailed(intent);
     const recoveryKey = buildRecoveryKeyForIntent(intent);
     const conditionalSettlement = input.expectedAttemptId
       ? await this.scheduler.upsertConditionallyByKey({

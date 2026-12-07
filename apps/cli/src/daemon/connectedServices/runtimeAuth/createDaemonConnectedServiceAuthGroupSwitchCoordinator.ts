@@ -6,7 +6,6 @@ import {
 } from '../accountGroups/holds/connectedServiceMemberHolds';
 import {
   ConnectedServiceIdSchema,
-  isConnectedServiceCredentialHealthStatusReconnectRequired,
   type ConnectedServiceAuthGroupV1,
   type ConnectedServiceAuthGroupMemberStateV1,
   type ConnectedServiceCredentialHealthStatusV1,
@@ -21,6 +20,10 @@ import {
   type ConnectedServiceAuthGroupSwitchState,
   type ConnectedServiceAuthGroupSwitchEvent,
 } from '../accountGroups/switching/ConnectedServiceAuthGroupSwitchCoordinator';
+import {
+  applyProfileCredentialHealthToMemberStates,
+  readConnectedServiceProfileCredentialHealth,
+} from '../accountGroups/switching/profileCredentialHealth';
 import { evaluatePredictiveSoftSwitchSessionApplyPolicy } from '../accountGroups/switching/predictiveSoftSwitchPolicy';
 import {
   buildConnectedServiceAuthGroupSwitchState,
@@ -119,17 +122,6 @@ function mapConnectedServiceAuthGenerationActionToApplyMode(
     default:
       return null;
   }
-}
-
-function mergeCredentialHealthStatus(input: Readonly<{
-  existing?: ConnectedServiceCredentialHealthStatusV1 | null;
-  profileListStatus: ConnectedServiceCredentialHealthStatusV1;
-}>): ConnectedServiceCredentialHealthStatusV1 {
-  void input.existing;
-  if (isConnectedServiceCredentialHealthStatusReconnectRequired(input.profileListStatus)) {
-    return input.profileListStatus;
-  }
-  return input.profileListStatus;
 }
 
 function resolveRetryAtMs(input: Readonly<{
@@ -330,25 +322,22 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
         ) ?? null,
       };
       if (typeof params.api.listConnectedServiceProfiles !== 'function') return state;
-      const profiles = await params.api.listConnectedServiceProfiles({ serviceId }).catch(() => null);
-      if (!profiles) return state;
-      const healthByProfileId = new Map(profiles.profiles.map((profile) => [profile.profileId, profile.status]));
-      const memberStatesByProfileId = new Map(state.memberStatesByProfileId);
-      for (const member of state.members) {
-        const healthStatus = healthByProfileId.get(member.profileId);
-        if (!healthStatus) continue;
-        const existing = memberStatesByProfileId.get(member.profileId) ?? {};
-        memberStatesByProfileId.set(member.profileId, {
-          ...existing,
-          credentialHealthStatus: mergeCredentialHealthStatus({
-            existing: existing.credentialHealthStatus,
-            profileListStatus: healthStatus,
-          }),
-        });
-      }
+      const listConnectedServiceProfiles = params.api.listConnectedServiceProfiles.bind(params.api);
       return {
         ...state,
-        memberStatesByProfileId,
+        memberStatesByProfileId: applyProfileCredentialHealthToMemberStates({
+          profileIds: state.members.map((member) => member.profileId),
+          memberStatesByProfileId: state.memberStatesByProfileId,
+          credentialHealth: await readConnectedServiceProfileCredentialHealth({
+            serviceId,
+            listConnectedServiceProfiles,
+            logUnreadable: (cause) => {
+              logger.warn('[ConnectedServices] Profile credential health unreadable; the group switch proceeds without it', {
+                serviceId, error: cause instanceof Error ? cause.name : typeof cause,
+              });
+            },
+          }),
+        }),
       };
     },
     commitSwitch: async (input) => {
@@ -565,6 +554,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
               resetsAtMs: input.resetsAtMs,
               nowMs: params.nowMs(),
             }),
+            ...(input.resetsAtMs === undefined ? {} : { providerResetsAtMs: input.resetsAtMs }),
             planType: input.planType,
             observedAtMs: params.nowMs(),
           });

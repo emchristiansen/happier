@@ -10,6 +10,7 @@ import {
 import {
   startConnectedServiceRefreshLoop,
 } from '../refresh/startConnectedServiceRefreshLoop';
+import type { BoundProfile } from '../refresh/refreshTypes';
 import type { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
 
 type RefreshCoordinatorParams = ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0];
@@ -31,6 +32,7 @@ export function startConnectedServiceRefreshStartup(input: Readonly<{
   accountSettingsProvider: () => AccountSettings | Readonly<Record<string, unknown>> | null | undefined;
   onAuthUpdated?: RefreshCoordinatorParams['onAuthUpdated'];
   onCredentialHealthNotification: NonNullable<RefreshCoordinatorParams['onCredentialHealthNotification']>;
+  storedProfiles: () => readonly BoundProfile[];
   registerCurrentTargets: () => void;
   onTickError: (error: unknown) => void;
 }>): Readonly<{
@@ -116,7 +118,7 @@ export function startConnectedServiceRefreshStartup(input: Readonly<{
   const loopHandle = startConnectedServiceRefreshLoop({
     enabled: true,
     tickMs: refreshTickMs,
-    coordinator,
+    coordinator: { tickOnce: () => coordinator.tickOnce(input.storedProfiles()) },
     onTickError: input.onTickError,
   });
 

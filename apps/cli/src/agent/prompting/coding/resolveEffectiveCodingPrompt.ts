@@ -3,6 +3,7 @@ import {
   buildPromptPlanDiagnosticsV1,
   buildPromptPlanV1,
   renderPromptPlanV1,
+  resolveCodingPromptBehaviorV1,
   type PromptBlockV1,
   type PromptPlanV1,
 } from '@happier-dev/protocol';
@@ -16,6 +17,7 @@ import {
 import { resolveCodingProviderBehaviorBlocks } from './providerPromptBehaviorRegistry';
 import { resolveCodingToolDeliveryBlocks } from './toolDeliveryPromptRegistry';
 import { resolveSessionCodingPromptSettings } from './resolveSessionCodingPromptSettings';
+import { resolveSessionPromptEnvSwitches } from './resolveSessionPromptEnvSwitches';
 
 type FetchPromptArtifactRecord = (artifactId: string) => Promise<PromptArtifactRecord | null>;
 export type { PromptArtifactRecord };
@@ -34,6 +36,8 @@ type ResolveEffectiveCodingPromptArgs = Readonly<{
   toolDeliverySessionId?: string | null;
   toolDeliveryDirectory?: string | null;
   memoryMachineId?: string | null;
+  /** Environment read for per-session prompt switches. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
   cache?: Map<string, string | null>;
   fetchPromptArtifactRecord?: FetchPromptArtifactRecord;
 }>;
@@ -64,7 +68,18 @@ export async function resolveEffectiveCodingPromptPlan(
   // One resolved coding-prompt behavior decision per spawn: the selected profile's
   // override merged over global account settings. Both the base prompt blocks and the
   // tool-delivery appendix consume this merged record so they can never disagree.
-  const basePromptSettings = resolveSessionCodingPromptSettings({ settings, profileId: args.profileId });
+  const promptEnvSwitches = resolveSessionPromptEnvSwitches(args.env ?? process.env);
+  const profilePromptSettings = resolveSessionCodingPromptSettings({ settings, profileId: args.profileId });
+  // Per-session env switch: off forces the response-options block out, whatever the account says.
+  const basePromptSettings = promptEnvSwitches.responseOptionsEnabled
+    ? profilePromptSettings
+    : {
+        ...profilePromptSettings,
+        codingPromptBehaviorV1: {
+          ...resolveCodingPromptBehaviorV1(profilePromptSettings),
+          responseOptions: 'disabled',
+        },
+      };
 
   const basePlan = buildCodingSessionPromptPlanBaseV1({
     settings: basePromptSettings,
@@ -72,6 +87,7 @@ export async function resolveEffectiveCodingPromptPlan(
     base: args.baseOverride === null ? '' : args.baseOverride,
     executionRunsFeatureEnabled: args.executionRunsFeatureEnabled === true,
     memoryRecallGuidanceEnabled,
+    attachmentNotesEnabled: promptEnvSwitches.attachmentNotesEnabled,
   });
   const stackBlocks = await resolveCliPromptStackSystemAppendBlocks({
     surface: 'coding',

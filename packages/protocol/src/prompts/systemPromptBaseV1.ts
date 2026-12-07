@@ -65,6 +65,8 @@ export const HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1 = trimIdent(`
 export function buildHappierBaseSystemPromptV1(args?: Readonly<{
   settings?: Record<string, unknown> | null | undefined;
   sessionTitleToolAvailable?: boolean;
+  /** Per-session switch for the attachments and `@path` notes. Defaults to true. */
+  attachmentNotesEnabled?: boolean;
   sessionMetadata?: unknown;
 }>): string {
   const blocks: string[] = [];
@@ -78,10 +80,12 @@ export function buildHappierBaseSystemPromptV1(args?: Readonly<{
   if (isCodingPromptResponseOptionsEnabled(args?.settings)) {
     blocks.push(HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1);
   }
-  blocks.push(
-    HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1,
-    HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1,
-  );
+  if (args?.attachmentNotesEnabled !== false) {
+    blocks.push(
+      HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1,
+      HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1,
+    );
+  }
   return blocks.join('\n\n').trim();
 }
 

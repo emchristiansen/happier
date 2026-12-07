@@ -2,9 +2,11 @@ import { buildHappyCliSubprocessLaunchSpec, type HappyCliSubprocessLaunchOptions
 import type { CatalogAgentId } from '@/backends/types';
 import { buildSpawnChildProcessEnv, DAEMON_DECIDED_CHILD_ENV_KEYS } from '../../spawn/buildSpawnChildProcessEnv';
 import type { HappierRuntimeServerContext } from '@/utils/env/resolveHappierRuntimeContextEnv';
-import { buildCgroupSelfMigratingHappyCliLaunchSpec } from '../linux/buildCgroupSelfMigratingHappyCliLaunchSpec';
 import type { SessionLaunchPlacementIntent } from '../linux/observeSessionLaunchPlacement';
 import type { SessionLaunchId } from '../linux/sessionLaunchId';
+import { DBUS_SESSION_BUS_ADDRESS_ENV_KEY } from '@/utils/env/linuxUserSessionEnv';
+import { POSIX_USER_CACHE_ENV_KEYS } from '@/utils/env/userCacheEnvironment';
+import { resolveSystemdUserSessionLaunchSpec } from '../linux/resolveSystemdUserSessionLaunchSpec';
 
 type TmuxSpawnAgentId = CatalogAgentId | 'acp-catalog';
 
@@ -24,7 +26,7 @@ export function buildTmuxWindowEnv(
     'TSX_TSCONFIG_PATH',
     'USER',
     'LOGNAME',
-    'DBUS_SESSION_BUS_ADDRESS',
+    DBUS_SESSION_BUS_ADDRESS_ENV_KEY,
     'XDG_RUNTIME_DIR',
   ] as const;
 
@@ -34,7 +36,10 @@ export function buildTmuxWindowEnv(
       .filter(([, value]) => typeof value === 'string' && value.length > 0),
   ) as Record<string, string>;
 
-  return { ...filteredDaemonEnv, ...extraEnv };
+  // tmux keeps its own environment across daemon restarts. An empty cache
+  // path restores the tool's default instead of inheriting a stale path.
+  const userCacheEnv = Object.fromEntries(POSIX_USER_CACHE_ENV_KEYS.map((key) => [key, daemonEnv[key] ?? '']));
+  return { ...filteredDaemonEnv, ...userCacheEnv, ...extraEnv };
 }
 
 type HostedRunnerSpawnParams = {
@@ -88,16 +93,13 @@ export async function buildHostedRunnerSpawnConfig(params: HostedRunnerSpawnPara
     ...Object.fromEntries(Object.entries(childEnv).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
     ...daemonDecidedEnv,
   };
-  const launchPlan = process.platform === 'linux'
-    ? await buildCgroupSelfMigratingHappyCliLaunchSpec({
-      launchId: params.launchId,
-      launchSpec,
-      environment: params.host === 'tmux' ? tmuxEnv : fullChildEnv,
-    })
-    : null;
-  const effectiveLaunchSpec = launchPlan?.launchSpec ?? launchSpec;
-  const placement: SessionLaunchPlacementIntent = launchPlan?.placement
-    ?? { kind: 'unscoped', probe: { kind: 'unsupported-platform', platform: process.platform } };
+  const launchPlan = await resolveSystemdUserSessionLaunchSpec({
+    launchId: params.launchId,
+    launchSpec,
+    environment: params.host === 'tmux' ? tmuxEnv : fullChildEnv,
+  });
+  const effectiveLaunchSpec = launchPlan.launchSpec ?? launchSpec;
+  const placement: SessionLaunchPlacementIntent = launchPlan.placement;
   const commandTokens = [effectiveLaunchSpec.filePath, ...effectiveLaunchSpec.args];
 
   const tmuxCommandEnv: Record<string, string> = { ...(params.tmuxCommandEnv ?? {}) };

@@ -3,6 +3,7 @@ import type {
   ConnectedServiceGroupMemberAssignmentReasonV1,
   ConnectedServiceId,
 } from '@happier-dev/protocol';
+import { isConnectedServiceQuotaObservationFresh } from '@happier-dev/protocol';
 
 import type {
   ConnectedServiceAssignmentReservationApi,
@@ -106,6 +107,8 @@ export type DecidePerSessionGroupMemberInput = Readonly<{
   /** Recorded reason for a replacement draw when it is more specific than `failover` (e.g. `member_revoked`). */
   replacementReason?: ConnectedServiceGroupMemberAssignmentReasonV1;
   requiredModelIds?: ReadonlyArray<string>;
+  /** This session's recent failed attempts per member; empty for a session with none (a spawn). */
+  recentFailedAttemptCountsByProfileId: ReadonlyMap<string, number>;
   /** Members the caller already found ineligible for this decision (e.g. a pending target). */
   additionallyExcludedProfileIds?: ReadonlySet<string>;
   reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -167,6 +170,7 @@ function classifyNamedMember(
     members: [member],
     memberStatesByProfileId: input.memberStatesByProfileId,
     memberHolds: input.memberHolds,
+    ...(input.policy.strategy === 'per_session_uniform' ? { creditsDoNotCountAsQuota: true } : {}),
     ...(input.requiredModelIds ? { requiredModelIds: input.requiredModelIds } : {}),
   });
   if (selection.selected?.profileId === profileId) return { kind: 'eligible' };
@@ -195,9 +199,49 @@ function drawMember(
     ...(input.switchReason ? { switchReason: input.switchReason } : {}),
     perSession: {
       reservationCountsByProfileId: params.counts,
+      recentFailedAttemptCountsByProfileId: input.recentFailedAttemptCountsByProfileId,
       uniformSample: input.uniformSample(),
       degraded: params.degraded,
     },
+  });
+}
+
+/**
+ * What the draw knew of one member's quota after the stale-quota re-read that precedes it
+ * (`refreshStaleMemberQuotaBeforeDraw`): a reading inside the group's freshness window, one older than
+ * it (the re-read did not replace it), or none at all (incident 2026-12-06: a Fable draw chose a
+ * member with no reading, and the trace could not say so).
+ */
+type PerSessionDrawQuotaReading =
+  | Readonly<{ kind: 'fresh'; capturedAtMs: number; ageMs: number }>
+  | Readonly<{ kind: 'stale'; capturedAtMs: number; ageMs: number }>
+  | Readonly<{ kind: 'none' }>;
+
+function readDrawQuotaReading(input: DecidePerSessionGroupMemberInput, profileId: string, nowMs: number): PerSessionDrawQuotaReading {
+  const snapshot = input.memberStatesByProfileId.get(profileId)?.quotaSnapshot ?? null;
+  if (!snapshot) return { kind: 'none' };
+  const fresh = isConnectedServiceQuotaObservationFresh({ observedAtMs: snapshot.capturedAtMs, nowMs, maxAgeMs: input.quotaFreshnessMs });
+  return { kind: fresh ? 'fresh' : 'stale', capturedAtMs: snapshot.capturedAtMs, ageMs: nowMs - snapshot.capturedAtMs };
+}
+
+/** Every member of the group in the draw's record: its quota reading and, when it was not drawable, why. */
+function buildPerSessionDrawMemberRecord(
+  input: DecidePerSessionGroupMemberInput,
+  excluded: ConnectedServiceAuthGroupCandidateSelection['excluded'],
+) {
+  const nowMs = input.nowMs();
+  const callerExcluded = input.additionallyExcludedProfileIds ?? new Set<string>();
+  return input.members.map((member) => {
+    const exclusion = excluded.find((entry) => entry.profileId === member.profileId) ?? null;
+    return {
+      profileId: member.profileId,
+      quotaReading: readDrawQuotaReading(input, member.profileId, nowMs),
+      exclusion: callerExcluded.has(member.profileId)
+        ? { reason: 'excluded_by_caller' as const }
+        : exclusion
+          ? { reason: exclusion.reason, ...('retryAtMs' in exclusion && exclusion.retryAtMs !== undefined ? { retryAtMs: exclusion.retryAtMs } : {}) }
+          : null,
+    };
   });
 }
 
@@ -234,6 +278,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
   // The weighted draw behind the latest choice, recorded with each proposal made from it (spec A.2
   // step 7, T22): every candidate's score, reservation count and probability, τ, δ and the choice.
   let lastDraw: ConnectedServiceAuthGroupCandidateSelection['perSessionDecision'] | null = null;
+  let lastExcluded: ConnectedServiceAuthGroupCandidateSelection['excluded'] = [];
   const choose = (counts: ReadonlyMap<string, number>, useDegraded: boolean): Choice | ConnectedServiceAuthGroupCandidateSelection => {
     lastDraw = null;
     if (namedStartEligible) {
@@ -252,6 +297,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
     });
     if (!selection.selected || !selection.perSessionDecision) return selection;
     lastDraw = selection.perSessionDecision;
+    lastExcluded = selection.excluded;
     return {
       profileId: selection.selected.profileId,
       reason: sampledReason,
@@ -302,6 +348,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
             adjustedScore: entry.adjustedRemainingPercent, inTier: entry.inTier, weight: entry.weight, probability: entry.probability,
           }))
         : [...draw.probabilityByProfileId].map(([profileId, probability]) => ({ profileId, score: null, probability })),
+      members: buildPerSessionDrawMemberRecord(current, lastExcluded),
     });
   };
   const degradedFrom = async (proposalRevision: number): Promise<PerSessionAssignmentDecision> => {

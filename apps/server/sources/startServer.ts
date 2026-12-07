@@ -3,12 +3,13 @@ import { startMetricsServer } from '@/app/monitoring/metrics';
 import { startDatabaseMetricsUpdater } from '@/app/monitoring/metrics2';
 import { auth } from '@/app/auth/auth';
 import { activityCache } from '@/app/presence/sessionCache';
-import { startTimeout } from '@/app/presence/timeout';
+import { NO_LIVE_SESSION_PUBLISHERS, startTimeout, type LiveSessionPublishers } from '@/app/presence/timeout';
 import { initEncrypt } from '@/modules/encrypt';
 import { initGithub } from '@/app/auth/providers/github/webhooks';
 import { loadFiles, initFilesLocalFromEnv, initFilesS3FromEnv } from '@/storage/blob/files';
 import {
     applySqliteRuntimePragmas,
+    disconnectDbReadinessProbe,
     createDbSqliteMaintenanceClient,
     db,
     getDbProviderFromEnv,
@@ -257,6 +258,7 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
             await sqliteIncrementalVacuumWorker?.stop();
             try {
                 await sqliteWalCheckpointClient?.$disconnect();
+                await disconnectDbReadinessProbe();
             } finally {
                 await db.$disconnect();
             }
@@ -327,9 +329,11 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
     // Expose health + metrics in all roles (metrics server can be disabled via METRICS_ENABLED=false).
     const metricsServerStarted = await startMetricsServer();
 
+    // A process that serves the API holds the publisher sockets; a worker-only process holds none.
+    let livePublishers: LiveSessionPublishers = NO_LIVE_SESSION_PUBLISHERS;
     if (role === 'all' || role === 'api') {
         void inferAndApplyTailscaleServePublicServerUrl(process.env);
-        await startApi();
+        livePublishers = await startApi();
     }
 
     if (role === 'all' || role === 'worker') {
@@ -344,7 +348,7 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
         if (metricsServerStarted && dbProvider !== 'sqlite') {
             startDatabaseMetricsUpdater();
         }
-        startTimeout();
+        startTimeout(livePublishers);
     }
 
     //

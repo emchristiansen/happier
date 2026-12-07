@@ -4,6 +4,7 @@ import type {
   ConnectedServiceGroupMemberAssignmentV1,
   ConnectedServiceId,
 } from '@happier-dev/protocol';
+import { isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 
 import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedServices/connectedServiceAssignmentReservationApi';
 
@@ -107,6 +108,14 @@ function applyModeOf(action: string | undefined): 'hot_apply' | 'restart_resume'
 }
 
 /**
+ * per_session_uniform: hops one turn may make before the coordinator stops and surfaces the failure.
+ * This binds only where the caller passes a turn count (`switchesThisTurn`). The Claude backend passes 0
+ * (surfaceClaudeRuntimeIssues.ts), so Claude sessions hop without a cap, by Eric's ruling of 11-30
+ * ("if it's not easy to track hops, then just don't track hops at all"). No counter is kept for this.
+ */
+export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
+
+/**
  * Classified-failure recovery for one per-session-owned session (spec A.4 "Classified failure",
  * A.5). It chooses that session's own replacement member through the shared reservation resource
  * and applies it to that session only: the group's shared `activeProfileId`/`generation` never move.
@@ -118,6 +127,8 @@ function applyModeOf(action: string | undefined): 'hot_apply' | 'restart_resume'
  */
 export class PerSessionFailoverCoordinator {
   private readonly switchTimesBySessionKey = new Map<string, number[]>();
+  /** Each session's failed attempts by member, kept for the same window as its switch times. */
+  private readonly failedAttemptsBySessionKey = new Map<string, Array<Readonly<{ profileId: string; atMs: number }>>>();
 
   constructor(private readonly deps: Readonly<{
     loadGroup: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
@@ -177,7 +188,14 @@ export class PerSessionFailoverCoordinator {
     const hourly = typeof input.sessionSwitchesThisHour === 'number' && Number.isFinite(input.sessionSwitchesThisHour)
       ? Math.max(0, Math.trunc(input.sessionSwitchesThisHour))
       : this.recentSwitches(this.sessionKey(input), this.deps.nowMs());
-    if (switchesThisTurn >= policy.maxSwitchesPerTurn || hourly >= policy.maxSwitchesPerSessionHour) {
+    // The 64-hop cap binds only where the caller supplies `switchesThisTurn`; Claude passes 0, so Claude
+    // sessions hop uncapped (Eric, 11-30).
+    // per_session_uniform hops on failure almost indefinitely: the shared 1-per-turn and 3-per-hour limits
+    // do not apply; only a generous per-turn hop count (cheap, caller-supplied) stops a runaway.
+    const limitReached = policy.strategy === 'per_session_uniform'
+      ? switchesThisTurn >= PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN
+      : switchesThisTurn >= policy.maxSwitchesPerTurn || hourly >= policy.maxSwitchesPerSessionHour;
+    if (limitReached) {
       return { status: 'switch_limit_reached', generation: state.generation };
     }
     return null;
@@ -185,6 +203,23 @@ export class PerSessionFailoverCoordinator {
 
   private sessionKey(input: ClassifiedFailureInput): string {
     return `${input.sessionId ?? ''}\0${input.serviceId}\0${input.groupId}`;
+  }
+
+  private recordFailedAttempt(key: string, profileId: string): void {
+    const nowMs = this.deps.nowMs();
+    this.failedAttemptsBySessionKey.set(key, [...this.recentFailedAttempts(key, nowMs), { profileId, atMs: nowMs }]);
+  }
+
+  private recentFailedAttempts(key: string, nowMs: number): ReadonlyArray<Readonly<{ profileId: string; atMs: number }>> {
+    const kept = (this.failedAttemptsBySessionKey.get(key) ?? []).filter((entry) => nowMs - entry.atMs < SESSION_SWITCH_LIMIT_WINDOW_MS);
+    this.failedAttemptsBySessionKey.set(key, kept);
+    return kept;
+  }
+
+  private recentFailedAttemptCounts(key: string): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+    for (const entry of this.recentFailedAttempts(key, this.deps.nowMs())) counts.set(entry.profileId, (counts.get(entry.profileId) ?? 0) + 1);
+    return counts;
   }
 
   private recentSwitches(key: string, nowMs: number): number {
@@ -204,7 +239,7 @@ export class PerSessionFailoverCoordinator {
     const binding = this.deps.readSessionBinding({ sessionId: input.sessionId, serviceId, groupId: input.groupId });
     if (binding?.member || binding?.materializedAssignment) return true;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
-    return group?.policy?.strategy === 'per_session_softmax';
+    return isPerSessionConnectedServiceAuthGroupStrategy(group?.policy?.strategy);
   }
 
   async switchAfterClassifiedFailure(input: ClassifiedFailureInput): Promise<ConnectedServiceAuthGroupSwitchResult> {
@@ -220,6 +255,7 @@ export class PerSessionFailoverCoordinator {
     const failedProfileId = input.observedProfileId?.trim() || binding?.currentProfileId || null;
     if (failedProfileId) {
       await this.deps.recordFailure({ ...input, observedProfileId: failedProfileId });
+      this.recordFailedAttempt(this.sessionKey(input), failedProfileId);
     }
     const state = await this.deps.buildState((await this.deps.loadGroup({ serviceId, groupId: input.groupId })) ?? group, sessionId);
     const memberRevoked = failedProfileId !== null
@@ -241,7 +277,7 @@ export class PerSessionFailoverCoordinator {
       };
     }
 
-    if (state.policy.strategy !== 'per_session_softmax') {
+    if (!isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
       return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId });
     }
 
@@ -255,7 +291,7 @@ export class PerSessionFailoverCoordinator {
     // replaced by a fresh draw that excludes it (spec A.2, A.5 C3/R1; HPI-42). "Not failed in this
     // report" is not eligibility.
     const targetSuperseded = pendingTarget !== null && !targetFailed && pendingTarget.home !== 'group'
-      && !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? []);
+      && !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform');
     if (targetSuperseded) {
       this.deps.log?.('per_session_replay_target_ineligible', { decisionId: pendingTarget.decisionId, profileId: pendingTarget.profileId });
     }
@@ -304,7 +340,7 @@ export class PerSessionFailoverCoordinator {
     for (let attempt = 0; attempt < PER_SESSION_APPLICATION_ATTEMPTS; attempt += 1) {
       const nowMs = this.deps.nowMs();
       const eligible = (profileId: string) => isPerSessionMemberEligible(
-        drawState, profileId, nowMs, this.deps.quotaFreshnessMs, drawState.requiredModelIds ?? [],
+        drawState, profileId, nowMs, this.deps.quotaFreshnessMs, drawState.requiredModelIds ?? [], drawState.policy.strategy === 'per_session_uniform',
       );
       // C3 recheck: a reserved decision whose target is no longer eligible is replaced, not applied.
       const replayUsable = candidateReplay
@@ -341,6 +377,7 @@ export class PerSessionFailoverCoordinator {
           ...(drawState.requiredModelIds ? { requiredModelIds: drawState.requiredModelIds } : {}),
           ...(excluded.size > 0 ? { additionallyExcludedProfileIds: new Set(excluded) } : {}),
           reservationApi: this.deps.reservationApi,
+          recentFailedAttemptCountsByProfileId: this.recentFailedAttemptCounts(this.sessionKey(input)),
           // A definite conflict re-reads the group so the redraw uses current eligibility (A.5 R2).
           reloadMemberState: async () => {
             const fresh = await this.loadFreshState(serviceId, input.groupId, sessionId);
@@ -390,6 +427,7 @@ export class PerSessionFailoverCoordinator {
         this.deps.log?.('per_session_application_refused', { decisionId, profileId: proposal.profileId, errorCode: refusal.errorCode });
         await this.deps.releaseUnappliedDecision(decisionId);
         excluded.add(proposal.profileId);
+        this.recordFailedAttempt(this.sessionKey(input), proposal.profileId);
         lastRefusal = { profileId: proposal.profileId, ...refusal };
         continue;
       }
@@ -445,7 +483,7 @@ export class PerSessionFailoverCoordinator {
     const holdRefusal = resolveConnectedServiceMemberHoldApplicationRefusal({ view: fresh.memberHolds, profileId: params.profileId, nowMs });
     if (holdRefusal) return { refusal: holdRefusal, fresh };
     if (params.eligibility && !isPerSessionMemberEligible(
-      fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [],
+      fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [], fresh.policy.strategy === 'per_session_uniform',
     )) {
       return { refusal: { errorCode: 'per_session_target_ineligible_at_application', diagnostics: { profileId: params.profileId } }, fresh };
     }

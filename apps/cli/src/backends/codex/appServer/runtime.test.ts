@@ -33,8 +33,10 @@ import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
+import { isSessionTurnCompletionProof } from '@/session/shared/sessionTurnLifecycle';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
+import { createDeferred } from '@/testkit/async/deferred';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { runScmCommand } from '@/scm/runtime';
 import {
@@ -115,6 +117,12 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     rateLimitReadError?: Readonly<{ code: number; message: string }>;
     rateLimitReadDelayMs?: number;
     accountReadResult?: unknown;
+    /** Successive account/read results, the last repeating; overrides accountReadResult. */
+    accountReadResultSequence?: ReadonlyArray<unknown>;
+    /** The 1-based rate-limit read from which every read fails. */
+    rejectRateLimitReadFrom?: number;
+    /** ChatGPT token refresh requests the server sends while the first rate-limit read is in flight. */
+    refreshChatGptTokensDuringRateLimitRead?: number;
     rejectRateLimitRead?: boolean;
     rejectAccountRead?: boolean;
     rejectAccountReadCount?: number;
@@ -149,11 +157,13 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     emitGoalContinuationUsageLimitFailure?: boolean;
     emitGoalContinuationItemsBeforeStarted?: boolean;
     rejectReviewStartMethodUnavailable?: boolean;
+    inlineReviewTexts?: readonly string[];
     rejectStructuredTurnInput?: boolean;
     rejectStructuredSteerInput?: boolean;
     rejectSteerExpectedTurnId?: boolean;
     threadStartServiceTier?: string | null;
-    steerUserMessageEchoDelayMs?: number;
+    steerEchoReleasePath?: string;
+    turnCompletionReleasePath?: string;
     omitSteerUserMessageEcho?: boolean;
     emitResumeContinuationUserInputRequest?: boolean;
     emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -191,11 +201,18 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '    process.stderr.write(startupFailureMessage + "\\n");',
         '    process.exit(1);',
         '}',
+        'async function waitForRelease(path) {',
+        '    while (!(await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; }))) {',
+        '        await new Promise((resolve) => setTimeout(resolve, 5));',
+        '    }',
+        '}',
         'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
         'let staleTerminalTurnId = null;',
         'let loginStartCount = 0;',
         'let accountReadCount = 0;',
+        'let rateLimitReadCount = 0;',
         'let interruptCount = 0;',
+        'let reviewStartCount = 0;',
         `let nativeGoal = ${JSON.stringify(params.nativeGoal ?? null)};`,
         'const resumedThreadIds = new Set();',
         `const managedAllowedApprovalPolicies = ${JSON.stringify(params.managedAllowedApprovalPolicies ?? null)};`,
@@ -351,6 +368,14 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         `            setTimeout(() => process.stdout.write(JSON.stringify({ id: msg.id, error: ${JSON.stringify(params.rateLimitReadError ?? null)} }) + "\\n"), ${JSON.stringify(params.rateLimitReadDelayMs ?? 0)});`,
         '            continue;',
         '        }',
+        '        rateLimitReadCount += 1;',
+        `        if (${JSON.stringify(params.rejectRateLimitReadFrom ?? null)} !== null && rateLimitReadCount >= ${JSON.stringify(params.rejectRateLimitReadFrom ?? null)}) {`,
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
+        '            continue;',
+        '        }',
+        `        for (let refresh = 0; rateLimitReadCount === 1 && refresh < ${JSON.stringify(params.refreshChatGptTokensDuringRateLimitRead ?? 0)}; refresh += 1) {`,
+        '            process.stdout.write(JSON.stringify({ id: `refresh-during-read-${rateLimitReadCount}-${refresh}`, method: "account/chatgptAuthTokens/refresh", params: { chatgptPlanType: "pro" } }) + "\\n");',
+        '        }',
         `        if (${JSON.stringify(params.rejectRateLimitRead === true)}) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
         '            continue;',
@@ -368,7 +393,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "account/read diagnostics unavailable" } }) + "\\n");',
         '            continue;',
         '        }',
-        `        process.stdout.write(JSON.stringify({ id: msg.id, result: ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })} }) + "\\n");`,
+        `        const accountReadSequence = ${JSON.stringify(params.accountReadResultSequence ?? null)};`,
+        `        const accountReadResult = accountReadSequence ? accountReadSequence[Math.min(accountReadSequence.length - 1, accountReadCount - 1)] : ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })};`,
+        '        process.stdout.write(JSON.stringify({ id: msg.id, result: accountReadResult }) + "\\n");',
         '        continue;',
         '    }',
         '    if (msg.method === "account/login/start") {',
@@ -522,12 +549,12 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: "Method not found: review/start" } }) + "\\n");',
         '            continue;',
         '        }',
-        '        const turnId = "turn-review-native";',
+        '        const turnId = reviewStartCount === 0 ? "turn-review-native" : `turn-review-native-${reviewStartCount + 1}`;',
         '        if (typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("invalid-review-input")) {',
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32602, message: "invalid params: review target is invalid" } }) + "\\n");',
         '            continue;',
         '        }',
-        '        const reviewText = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Native review body" : "Native review text";',
+        `        const reviewText = ${JSON.stringify(params.inlineReviewTexts ?? [])}[reviewStartCount++] ?? (typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Native review body" : "Native review text");`,
         '        const finalText = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Different final assistant text" : reviewText;',
         '        const completionDelayMs = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("delayed-review") ? 50 : 15;',
         '        process.stdout.write(JSON.stringify({ id: msg.id, result: { turn: { id: turnId }, reviewThreadId: msg.params?.threadId ?? null } }) + "\\n");',
@@ -719,12 +746,10 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: "thread-child-terminal", turn: { id: "turn-child-terminal" } } }) + "\\n");',
         '            }, 5);',
-        '            setTimeout(() => {',
+        '            void waitForRelease(requestLogPath + ".primary-release").then(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/started", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 300);',
-        '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 320);',
+        '            });',
         '        } else if (text === "no-id-response-unknown-before-owned-start" || text === "no-id-response-owned-terminal-before-owned-start") {',
         '            const unknownFirst = text === "no-id-response-unknown-before-owned-start";',
         '            setTimeout(() => {',
@@ -1295,6 +1320,21 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            }, 8);',
         '            continue;',
         '        }',
+        '        if (text === "usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 8);',
+        '            continue;',
+        '        }',
+        '        if (text === "spent-notification-then-usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1999999999 }, secondary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1999990000 } } } }) + "\\n");',
+        '            }, 4);',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 12);',
+        '            continue;',
+        '        }',
         '        if (text === "rate-limit-update") {',
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", limitName: null, primary: { usedPercent: 88, windowDurationMins: 300, resetsAt: 1779098400 }, secondary: null, credits: null, planType: "pro", rateLimitReachedType: null } } }) + "\\n");',
@@ -1617,7 +1657,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
             '            continue;',
         '        }',
         `        if (text === ${JSON.stringify(params.omitTurnCompletedForPrompt ?? null)}) continue;`,
-        '        setTimeout(() => {',
+        `        const completionRelease = ${JSON.stringify(params.turnCompletionReleasePath ?? null)};`,
+        '        setTimeout(async () => {',
+        '            if (completionRelease) await waitForRelease(completionRelease);',
         '            process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
         '        }, respondDelayMs + completionDelayMs);',
         '        continue;',
@@ -1688,9 +1730,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, result: { turnId: selected } }) + "\\n");',
         '        }, steerResponseDelayMs);',
         `        if (!${JSON.stringify(params.omitSteerUserMessageEcho === true)} && typeof msg.params?.clientUserMessageId === "string" && msg.params.clientUserMessageId.length > 0) {`,
-        '            setTimeout(() => {',
+        `            const echoRelease = ${JSON.stringify(params.steerEchoReleasePath ?? null)};`,
+        '            setTimeout(async () => {',
+        '                if (echoRelease) await waitForRelease(echoRelease);',
         '                process.stdout.write(JSON.stringify({ method: "item/started", params: { threadId: msg.params?.threadId ?? null, turnId: selected, item: { id: "steer-user-" + msg.params.clientUserMessageId, type: "userMessage", clientId: msg.params.clientUserMessageId, content: msg.params?.input ?? [] } } }) + "\\n");',
-        `            }, ${JSON.stringify(params.steerUserMessageEchoDelayMs ?? 0)});`,
+        '            }, 0);',
         '        }',
         '        continue;',
         '    }',
@@ -1735,6 +1779,8 @@ describe('createCodexAppServerRuntime', () => {
     function createCodexAppServerRuntime(
         ...args: Parameters<typeof createCodexAppServerRuntimeProduction>
     ): ReturnType<typeof createCodexAppServerRuntimeProduction> {
+        // A successful turn sends its completion row before sendPrompt settles.
+        args[0].session.sendCodexMessage ??= vi.fn<ApiSessionClient['sendCodexMessage']>();
         const runtime = createCodexAppServerRuntimeProduction(...args);
         activeRuntimes.add(runtime);
         return runtime;
@@ -1790,11 +1836,13 @@ describe('createCodexAppServerRuntime', () => {
             emitGoalContinuationUsageLimitFailure?: boolean;
             emitGoalContinuationItemsBeforeStarted?: boolean;
             rejectReviewStartMethodUnavailable?: boolean;
+            inlineReviewTexts?: readonly string[];
             rejectStructuredTurnInput?: boolean;
             rejectStructuredSteerInput?: boolean;
             rejectSteerExpectedTurnId?: boolean;
             threadStartServiceTier?: string | null;
-            steerUserMessageEchoDelayMs?: number;
+            steerEchoReleasePath?: string;
+            turnCompletionReleasePath?: string;
             omitSteerUserMessageEcho?: boolean;
             emitResumeContinuationUserInputRequest?: boolean;
             emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -1810,6 +1858,9 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadError?: Readonly<{ code: number; message: string }>;
             rateLimitReadDelayMs?: number;
             accountReadResult?: unknown;
+            accountReadResultSequence?: ReadonlyArray<unknown>;
+            rejectRateLimitReadFrom?: number;
+            refreshChatGptTokensDuringRateLimitRead?: number;
             rejectRateLimitRead?: boolean;
             rejectAccountRead?: boolean;
             rejectAccountReadCount?: number;
@@ -1862,11 +1913,13 @@ describe('createCodexAppServerRuntime', () => {
             emitGoalContinuationUsageLimitFailure: options.emitGoalContinuationUsageLimitFailure,
             emitGoalContinuationItemsBeforeStarted: options.emitGoalContinuationItemsBeforeStarted,
             rejectReviewStartMethodUnavailable: options.rejectReviewStartMethodUnavailable,
+            inlineReviewTexts: options.inlineReviewTexts,
             rejectStructuredTurnInput: options.rejectStructuredTurnInput,
             rejectStructuredSteerInput: options.rejectStructuredSteerInput,
             rejectSteerExpectedTurnId: options.rejectSteerExpectedTurnId,
             threadStartServiceTier: options.threadStartServiceTier,
-            steerUserMessageEchoDelayMs: options.steerUserMessageEchoDelayMs,
+            steerEchoReleasePath: options.steerEchoReleasePath,
+            turnCompletionReleasePath: options.turnCompletionReleasePath,
             omitSteerUserMessageEcho: options.omitSteerUserMessageEcho,
             emitResumeContinuationUserInputRequest: options.emitResumeContinuationUserInputRequest,
             emitHistoricalResumeUserInputRequestBeforeResponse: options.emitHistoricalResumeUserInputRequestBeforeResponse,
@@ -1883,6 +1936,9 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadDelayMs: options.rateLimitReadDelayMs,
             accountReadResult: options.accountReadResult,
             rejectRateLimitRead: options.rejectRateLimitRead,
+            accountReadResultSequence: options.accountReadResultSequence,
+            rejectRateLimitReadFrom: options.rejectRateLimitReadFrom,
+            refreshChatGptTokensDuringRateLimitRead: options.refreshChatGptTokensDuringRateLimitRead,
             rejectAccountRead: options.rejectAccountRead,
             rejectAccountReadCount: options.rejectAccountReadCount,
             loginStartError: options.loginStartError,
@@ -4433,9 +4489,15 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('places a correlated steer at the provider user-message boundary before accepting Pending custody', async () => {
+        const controls = await createTempDir('happier-steer-echo-');
+        tempRoots.add(controls);
+        const steerEchoReleasePath = join(controls, 'release-echo');
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const started = createDeferred();
+        const echoed = createDeferred();
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-steer-user-boundary-',
-            { steerUserMessageEchoDelayMs: 80 },
+            { steerEchoReleasePath, turnCompletionReleasePath },
         );
         const sendUserTextMessageCommitted = vi.fn(async () => {});
         const acceptedPrompts: Array<Readonly<{
@@ -4454,15 +4516,14 @@ describe('createCodexAppServerRuntime', () => {
         });
         runtime.setOnPromptAcceptedByProvider((prompt) => {
             acceptedPrompts.push(prompt);
+            if (prompt.localIds?.includes('start')) started.resolve();
+            if (prompt.localIds?.includes('pending-steer-287')) echoed.resolve();
         });
 
         await runtime.startOrLoad({});
-        const activeTurn = runtime.sendPrompt('overlap-start');
-        await waitForCondition(() => runtime.canSteerPrompt(), {
-            timeoutMs: 1_000,
-            intervalMs: 10,
-            label: 'active Codex turn to become steerable',
-        });
+        const activeTurn = runtime.sendPrompt('overlap-start', { localId: 'start' });
+        await started.promise;
+        expect(runtime.canSteerPrompt()).toBe(true);
 
         await runtime.steerPrompt('correlated steer', {
             localId: 'pending-steer-287',
@@ -4482,15 +4543,11 @@ describe('createCodexAppServerRuntime', () => {
             localIds: ['pending-steer-287'],
         }));
 
-        await waitForCondition(
-            () => acceptedPrompts.some((prompt) => prompt.localIds?.includes('pending-steer-287') === true),
-            {
-                timeoutMs: 1_000,
-                intervalMs: 10,
-                label: 'provider user-message echo to settle Pending custody',
-            },
-        );
+        await writeFile(steerEchoReleasePath, 'release');
+        await echoed.promise;
+        expect(acceptedPrompts).toContainEqual(expect.objectContaining({ localIds: ['pending-steer-287'] }));
         expect(sendUserTextMessageCommitted).not.toHaveBeenCalled();
+        await writeFile(turnCompletionReleasePath, 'release');
         await activeTurn;
     });
 
@@ -4730,7 +4787,12 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('does not let a delayed turn/start response confirm an overlapping steer prompt', async () => {
-        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-');
+        const controls = await createTempDir('happier-steer-overlap-');
+        tempRoots.add(controls);
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-', {
+            turnCompletionReleasePath,
+        });
         const acceptedPrompts: Array<{ userMessageSeq: number | null; providerTurnId: string }> = [];
 
         const runtime = createCodexAppServerRuntime({
@@ -4776,6 +4838,7 @@ describe('createCodexAppServerRuntime', () => {
             { userMessageSeq: 10, providerTurnId: 'turn-overlap-start' },
             { userMessageSeq: 11, providerTurnId: 'turn-overlap-start' },
         ]);
+        await writeFile(turnCompletionReleasePath, 'release');
         await sendPromptPromise;
     });
 
@@ -5784,6 +5847,110 @@ describe('createCodexAppServerRuntime', () => {
                 findings: [],
             },
         });
+    });
+
+    it.each([
+        '{"findings":[',
+        'The API returns {"findings":[\n\n' + JSON.stringify({
+            overall_explanation: 'Authorization is missing.',
+            findings: [{
+                title: 'Preserve authorization',
+                body: 'The write skips authorization.',
+                priority: 1,
+                code_location: { absolute_file_path: '/repo/auth.ts', line_range: { start: 10, end: 12 } },
+            }],
+        }),
+        '',
+        [
+            'One correctness issue is present.',
+            '```json',
+            '{"findings":[],"overall_explanation":"No issues found."}',
+            '```',
+            '',
+            'Review comment:',
+            '- Preserve authorization -- /repo/auth.ts:10-12',
+            '  The write skips authorization.',
+        ].join('\n'),
+    ])('reports invalid inline review output and recovers on the next review: %j', async (rawReview) => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-inline-review-invalid-', {
+            inlineReviewTexts: [rawReview],
+        });
+        const session = {
+            sessionId: 'sess-inline-review-invalid',
+            updateMetadata: vi.fn(),
+            waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage: vi.fn(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as unknown as ApiSessionClient,
+        });
+
+        const input = {
+            engineIds: ['codex'],
+            instructions: 'Review current changes',
+            runLocation: 'current_session',
+            changeType: 'uncommitted',
+            base: { kind: 'none' },
+        };
+        const result = await runtime.startInlineReview(input);
+
+        expect(result).toMatchObject({ ok: false, errorCode: 'invalid_output' });
+        const committedCalls = session.sendAgentMessageCommitted.mock.calls as unknown as Array<
+            [string, { type?: string; message?: string; text?: string; sidechainId?: string | null }, { localId?: string; meta?: { happier?: unknown } }]
+        >;
+        const rawMessages = committedCalls.filter(([, body]) => body.type === 'message' && !body.sidechainId && body.message === rawReview);
+        expect(new Set(rawMessages.map(([, , options]) => options.localId)).size).toBe(rawReview ? 1 : 0);
+        if (rawReview) expect(rawMessages[0]?.[2]?.meta?.happier).toBeUndefined();
+
+        await expect(runtime.startInlineReview(input)).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native-2' });
+        const recoveredCalls = session.sendAgentMessageCommitted.mock.calls as unknown as Array<
+            [string, { type?: string; message?: string }, { meta?: { happier?: unknown } }]
+        >;
+        const recoveredMessage = recoveredCalls.find(([, body]) => body.type === 'message' && body.message === 'Native review text');
+        expect(recoveredMessage?.[2]?.meta?.happier).toMatchObject({ kind: 'review_findings.v2' });
+    });
+
+    it.each(['thread startup', 'pending turn'] as const)('preserves the admitted inline review when another starts during %s', async (phase) => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-inline-overlap-');
+        const input = {
+            engineIds: ['codex'],
+            instructions: 'Review current changes',
+            runLocation: 'current_session',
+            changeType: 'uncommitted',
+            base: { kind: 'none' },
+        };
+        let rejectedStart: Promise<void> | undefined;
+        const rejectConcurrentStart = () => {
+            rejectedStart = expect(runtime.startInlineReview(input)).rejects.toThrow(/turn in flight/);
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn((thinking: boolean) => {
+                if (thinking && phase === 'pending turn' && !rejectedStart) rejectConcurrentStart();
+            }),
+            session: {
+                sessionId: 'sess-inline-overlap',
+                updateMetadata: vi.fn(),
+                waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+                sendAgentMessageCommitted: vi.fn(async () => {}),
+                sendCodexMessage: vi.fn(),
+            } as unknown as ApiSessionClient,
+        });
+
+        // The callback above runs after admission but before sending review/start,
+        // so this exercises overlap without racing a provider-output timer.
+        const firstReview = runtime.startInlineReview(input);
+        if (phase === 'thread startup') rejectConcurrentStart();
+        await expect(firstReview).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native' });
+        expect(rejectedStart).toBeDefined();
+        await rejectedStart;
+        await expect(runtime.startInlineReview(input)).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native-2' });
+        const requests = await readRequestLog(requestLogPath);
+        expect(requests.filter(({ method }) => method === 'thread/start')).toHaveLength(1);
+        expect(requests.filter(({ method }) => method === 'review/start')).toHaveLength(2);
     });
 
     it('starts an app-server thread before inline native review when none is active', async () => {
@@ -7275,11 +7442,16 @@ describe('createCodexAppServerRuntime', () => {
         'child-terminal-before-primary-identity-no-activity',
         'child-terminal-after-primary-idless-activity',
     ])('finalizes a child terminal without binding or buffering it against an unidentified primary (%s)', async (prompt) => {
-        const { root } = await createRuntimeFixture(
+        const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-child-terminal-primary-correlation-',
         );
         const sessionTurnLifecycle = createSessionTurnLifecycleTestDouble();
-        const sendAgentMessage = vi.fn();
+        const childFinalized = createDeferred();
+        const sendAgentMessage = vi.fn<ApiSessionClient['sendAgentMessage']>((_provider, message) => {
+            if (message.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])) {
+                childFinalized.resolve();
+            }
+        });
         const runtime = createCodexAppServerRuntime({
             directory: root,
             onThinkingChange: vi.fn(),
@@ -7296,13 +7468,7 @@ describe('createCodexAppServerRuntime', () => {
         const completion = runtime.sendPrompt(prompt).then(() => {
             resolved = true;
         });
-        await waitForCondition(() => sendAgentMessage.mock.calls.some(([, message]) => (
-            message?.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])
-        )), {
-            timeoutMs: 200,
-            intervalMs: 2,
-            label: 'child terminal finalization before primary identity',
-        });
+        await childFinalized.promise;
 
         expect(resolved).toBe(false);
         expect(runtime.isTurnInFlight()).toBe(true);
@@ -7318,6 +7484,7 @@ describe('createCodexAppServerRuntime', () => {
             })],
         ]));
 
+        await writeFile(requestLogPath + '.primary-release', 'release');
         await Promise.race([
             completion,
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out waiting for the primary terminal')), 1_000)),
@@ -10161,6 +10328,149 @@ describe('createCodexAppServerRuntime', () => {
         }
     });
 
+    describe('usage-limit reset from the account that produced the rate limits', () => {
+        // Codex's usage-limit turn error names no reset. At the failure the runtime reads the rate
+        // limits once and keeps the reset only if the live account names the failed turn's nonempty
+        // account id before the request and after the answer. Nothing earlier is retained.
+        const WEEKLY_RESET_ISO = '2033-05-18T03:33:20.000Z';
+        const spentRead = { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } };
+        const liveA = { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } };
+        const liveB = { account: { id: 'acct_other', email: 'other@example.test' } };
+        const memberHomeIdentity = {
+            serviceId: 'openai-codex' as const, activeAccountId: 'acct_live_codex', accountLabel: null,
+            profileId: 'b', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', credentialFingerprint: 'sha256:account-b',
+            source: 'spawn_selection' as const,
+        };
+
+        async function failuresFor(prefix: string, prompts: ReadonlyArray<string>, fixture: Parameters<typeof createRuntimeFixture>[1]) {
+            const { root, fakeAppServer } = await createRuntimeFixture(prefix, fixture);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-evidence',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            const classifications: Array<{ kind: string; resetsAtMs: number | null } | null> = [];
+            try {
+                await runtime.startOrLoad({});
+                for (const prompt of prompts) {
+                    const error = await runtime.sendPrompt(prompt).then(() => null, (failure: unknown) => failure);
+                    classifications.push((error as { runtimeAuthClassification?: { kind: string; resetsAtMs: number | null } } | null)?.runtimeAuthClassification ?? null);
+                }
+                return classifications;
+            } finally {
+                await runtime.reset();
+            }
+        }
+
+        const reportedWithoutReset = { kind: 'usage_limit', resetsAtMs: null };
+
+        it('carries the spent window reset read with live proof of the failed turn account', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-verified-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+        });
+
+        it('applied A, live B: reports the failure with no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-mismatch-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: liveB,
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a live account that changes between the request and the answer gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-switch-mid-read-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResultSequence: [liveA, liveB],
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a spent read whose live response has no account id gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-no-live-id-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: { account: { email: 'codex-user@example.test' } },
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a failed failure-time refresh never consumes an earlier proven reset', async () => {
+            // The first failure's read is proven and spent; the second failure's read fails.
+            const [first, second] = await failuresFor('happier-codex-reset-failed-refresh-', ['usage-limit-no-reset', 'usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                rejectRateLimitReadFrom: 2,
+            });
+            expect(first).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+            expect(second).toMatchObject(reportedWithoutReset);
+        });
+
+        it('an A-to-B-to-A switch while the read is in flight gives no reset, though both ends name A', async () => {
+            // While the failure-time rate-limit read (the first one) is in flight the server refreshes the tokens twice: first onto
+            // account B, then back onto A with the same revision. The live account and the applied
+            // account are A at both ends; only the identity generation shows the round trip.
+            const accounts = ['acct_other', 'acct_live_codex'];
+            let refreshes = 0;
+            const { root, fakeAppServer } = await createRuntimeFixture('happier-codex-reset-round-trip-', {
+                rateLimitReadResult: spentRead,
+                rateLimitReadDelayMs: 150,
+                refreshChatGptTokensDuringRateLimitRead: 2,
+            });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onChatGptAuthTokensRefresh: vi.fn(async () => {
+                    const chatgptAccountId = accounts[Math.min(refreshes, accounts.length - 1)]!;
+                    refreshes += 1;
+                    return { accessToken: `access-${refreshes}`, chatgptAccountId, chatgptPlanType: 'pro', credentialRevision: memberHomeIdentity.credentialRevision };
+                }),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-round-trip',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            try {
+                await runtime.startOrLoad({});
+                const error = await runtime.sendPrompt('usage-limit-no-reset').then(() => null, (failure: unknown) => failure);
+                expect(refreshes).toBeGreaterThanOrEqual(2);
+                expect((error as { runtimeAuthClassification?: unknown } | null)?.runtimeAuthClassification).toMatchObject(reportedWithoutReset);
+            } finally {
+                await runtime.reset();
+            }
+        });
+
+        it('never attributes a pushed spent notification to the account; only its own proven read counts', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-unattributed-', ['spent-notification-then-usage-limit-no-reset'], {
+                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 30, resets_at: WEEKLY_RESET_ISO } },
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('takes no reset when the rate-limit read fails', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-read-failed-', ['usage-limit-no-reset'], {
+                rejectRateLimitRead: true,
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+    });
+
     it('fails closed instead of joining a mismatched live account to the seeded profile and generation', async () => {
         const { root, fakeAppServer } = await createRuntimeFixture('happier-codex-app-server-runtime-usage-limit-live-account-id-', {
             rateLimitReadResult: {
@@ -12765,5 +13075,56 @@ describe('createCodexAppServerRuntime', () => {
         expect(requestLog.filter((entry: { method: string }) => entry.method === 'thread/rollback')).toEqual([
             expect.objectContaining({ params: { threadId: 'thread-started', numTurns: 1 } }),
         ]);
+    });
+
+    it('emits one task_complete row per completed turn that session send --wait accepts as proof', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-completion-proof-');
+        const sendCodexMessage = vi.fn();
+        const session = {
+            waitForProviderInputAdmission: creationScopeInputAdmission,
+            updateMetadata: vi.fn(),
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage,
+            sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as any,
+            permissionMode: 'default',
+        });
+        await runtime.startOrLoad({});
+        await runtime.sendPrompt('proof');
+        await waitForCondition(() => sendCodexMessage.mock.calls.some(([body]) => body?.type === 'task_complete'), {
+            timeoutMs: 2_000,
+            intervalMs: 10,
+            label: 'task_complete completion row',
+        });
+        const rows = sendCodexMessage.mock.calls.map(([body]) => body).filter((body) => body?.type === 'task_complete');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ type: 'task_complete', id: 'turn-proof' });
+        expect(isSessionTurnCompletionProof({ role: 'agent', content: { type: 'codex', data: rows[0] } })).toBe(true);
+    });
+
+    it('does not emit task_complete for a failed turn', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-failed-no-proof-');
+        const sendCodexMessage = vi.fn();
+        const session = {
+            waitForProviderInputAdmission: creationScopeInputAdmission,
+            updateMetadata: vi.fn(),
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage,
+            sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as any,
+            permissionMode: 'default',
+        });
+        await runtime.startOrLoad({});
+        await runtime.sendPrompt('usage-limit-structured').catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(sendCodexMessage.mock.calls.map(([body]) => body?.type)).not.toContain('task_complete');
     });
 });

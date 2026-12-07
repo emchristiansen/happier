@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs'
 import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 
@@ -105,6 +106,7 @@ export default defineConfig({
         exclude: ['@happier-dev/protocol', '@happier-dev/agents', '@happier-dev/connection-supervisor'],
     },
     test: {
+        ...landingVitestReporterConfig(),
         // Ensure per-file module isolation so test-local `vi.mock(...)` does not leak
         // across unrelated test files (especially important for our React Native stubs).
         isolate: true,
@@ -131,7 +133,8 @@ export default defineConfig({
         server: {
             deps: {
                 // Keep the real voice SDK in the test graph so tests can replace its LiveKit transport boundary.
-                inline: [/react-native-reanimated/, /react-native-keyboard-controller/, /@elevenlabs\/client/],
+                // Keep navigation inside Vite so its React Native imports use the platform stub.
+                inline: [/react-native-reanimated/, /react-native-keyboard-controller/, /@elevenlabs\/client/, /@react-navigation\/native/],
             },
         },
         setupFiles: [resolve('./sources/dev/vitestSetup.ts')],

@@ -10,7 +10,7 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, getPriority: vi.fn(() => 0) };
 });
 
-import { buildHostedRunnerSpawnConfig, buildTmuxSpawnConfig } from './spawnConfig';
+import { buildHostedRunnerSpawnConfig, buildTmuxSpawnConfig, buildTmuxWindowEnv } from './spawnConfig';
 import type { SessionLaunchId } from '../linux/sessionLaunchId';
 
 const LAUNCH_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d' as SessionLaunchId;
@@ -42,6 +42,16 @@ describe('tmux session resource policy', () => {
     expect(config.commandTokens).toEqual(expect.arrayContaining([
       'codex', '--happy-starting-mode', 'local', '--started-by', 'daemon',
     ]));
+  });
+
+  it('uses the current cache paths and masks absent paths from a long-lived tmux server', () => {
+    const daemonEnv = { PLAYWRIGHT_BROWSERS_PATH: '/daemon/browsers', XDG_CACHE_HOME: '/daemon/cache' };
+    expect(buildTmuxWindowEnv(daemonEnv, {})).toMatchObject(daemonEnv);
+    expect(buildTmuxWindowEnv(daemonEnv, { PLAYWRIGHT_BROWSERS_PATH: '/profile/browsers' })).toMatchObject({
+      PLAYWRIGHT_BROWSERS_PATH: '/profile/browsers',
+      XDG_CACHE_HOME: '/daemon/cache',
+    });
+    expect(buildTmuxWindowEnv({}, {})).toMatchObject({ PLAYWRIGHT_BROWSERS_PATH: '', XDG_CACHE_HOME: '' });
   });
 
   it('passes the complete prepared child environment to a Herdr-hosted runner', async () => {
@@ -114,7 +124,7 @@ describe('tmux session resource policy', () => {
     expect(config.tmuxEnv.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/test/session-bus');
     expect(config.tmuxEnv.XDG_RUNTIME_DIR).toBe('/test/runtime');
     expect(config.tmuxEnv.HAPPIER_TEST_RUNNER_ENV).toBe('retained');
-    expect(config.tmuxEnv.HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP).not.toBe('1');
+    expect(config.tmuxEnv.HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP).toBe('');
   });
 
   it('reports a non-Linux tmux launch as unscoped with its reason', async () => {

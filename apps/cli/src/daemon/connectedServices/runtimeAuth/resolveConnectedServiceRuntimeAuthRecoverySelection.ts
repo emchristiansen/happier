@@ -1,5 +1,5 @@
 import { readConnectedServiceChildSelectionsFromEnv } from '../connectedServiceChildEnvironment';
-import { isPerSessionOwnedGroupSelection, parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
+import { parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
 export type RuntimeRecoverySelection =
@@ -85,13 +85,16 @@ export function resolveConnectedServiceRuntimeAuthRecoverySelection(input: Reado
   const childEnvSelection = readConnectedServiceChildSelectionsFromEnv(
     input.environmentVariables ?? {},
   ).find((candidate) => candidate.serviceId === serviceId) ?? null;
-  // A per-session-owned session runs in its member's own home, so its child selection is
-  // profile-kind; its logical owner is still the group binding (spec A.4/A.5). Recovery follows the
-  // durable group binding, with the physical member as the failed/fallback account.
+  // A session that runs in one member's own home has a profile-kind child selection; when its
+  // durable binding is a group, the group is still its owner (spec A.4/A.5). Recovery follows the
+  // group binding, with the physical member as the failed/fallback account, so a usage limit moves
+  // the session to another member instead of asking for profile action. This holds for any group
+  // binding, not only a per-session-owned one: on 2026-12-05 Codex workers whose binding was a group
+  // without per-session ownership markers stopped on "profile_action_required" after a usage limit.
   if (childEnvSelection?.kind === 'profile') {
     const ownedGroup = [input.trackedConnectedServices, input.sessionMetadataConnectedServices]
       .map((raw) => parseConnectedServiceBindingSelections(raw).find((candidate) => candidate.serviceId === serviceId) ?? null)
-      .find((candidate) => candidate !== null && isPerSessionOwnedGroupSelection(candidate)) ?? null;
+      .find((candidate) => candidate !== null && candidate.kind === 'group') ?? null;
     if (ownedGroup?.kind === 'group' && (!reportedGroupId || ownedGroup.groupId === reportedGroupId)) {
       return {
         selection: {

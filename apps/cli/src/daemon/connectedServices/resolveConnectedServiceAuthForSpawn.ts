@@ -1,6 +1,7 @@
 import { resolveGroupPlacement } from './descriptors/connectedAccountDescriptors';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
+  isPerSessionConnectedServiceAuthGroupStrategy,
   type AccountSettings,
   type ConnectedServiceAuthGroupV1,
   type ConnectedServiceCredentialRecordV1,
@@ -45,10 +46,12 @@ import {
 } from './connectedServiceSpawnNativeSource';
 import type { ConnectedServiceCredentialRefreshResult } from './refresh/ConnectedServiceRefreshCoordinator';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
+import { isConnectedServiceAuthGroupQuotaSnapshotExhausted } from './accountGroups/quotas/quotaUsability';
 import type { RuntimeAccountIdentitySelectionInput } from './quotas/identity/runtimeAccountIdentityTypes';
 import { selectConnectedServiceAuthGroupCandidate } from './accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds } from './accountGroups/selection/resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds';
 import { buildPerSessionGroupSwitchState } from './accountGroups/perSession/buildPerSessionGroupSwitchState';
+import { readConnectedServiceProfileCredentialHealth } from './accountGroups/switching/profileCredentialHealth';
 import {
   buildConnectedServiceAuthGroupSwitchStateFromPersistedMemberState,
 } from './accountGroups/switching/buildConnectedServiceAuthGroupSwitchState';
@@ -558,9 +561,9 @@ function isActiveGroupProfileUsageExhausted(
   const activeState = state.activeProfileId
     ? state.memberStatesByProfileId.get(state.activeProfileId) ?? null
     : null;
-  const activeRemaining = activeState?.quotaSnapshot?.effectiveRemainingPercent;
-  return activeState?.quotaSnapshot?.exhausted === true
-    || (typeof activeRemaining === 'number' && Number.isFinite(activeRemaining) && activeRemaining <= 0)
+  // Quota evidence goes through the canonical usability owner, so an account still served by
+  // provider credits is not treated as a hard limit; recorded provider limit failures stay authoritative.
+  return (activeState?.quotaSnapshot ? isConnectedServiceAuthGroupQuotaSnapshotExhausted(activeState.quotaSnapshot) : false)
     || (typeof activeState?.quotaExhaustedUntilMs === 'number' && activeState.quotaExhaustedUntilMs > nowMs)
     || (typeof activeState?.rateLimitedUntilMs === 'number' && activeState.rateLimitedUntilMs > nowMs);
 }
@@ -861,13 +864,24 @@ async function resolveCredentialBindings(params: Readonly<{
     }
     // Member holds apply to every selection path, per-session included (t_1b770ae5 HOLD-01/02).
     const memberHolds = await params.readMemberHolds(selection.serviceId);
+    // A member whose sign-in lapsed is never drawn (the same view the shared switch path folds in).
+    const readCredentialHealth = async () => await readConnectedServiceProfileCredentialHealth({
+      serviceId: selection.serviceId,
+      listConnectedServiceProfiles: async (input) => await params.api.listConnectedServiceProfiles(input),
+      logUnreadable: (cause) => {
+        logger.warn('[ConnectedServices] Profile credential health unreadable; the per-session spawn draw proceeds without it', {
+          serviceId: selection.serviceId, error: cause instanceof Error ? cause.name : typeof cause,
+        });
+      },
+    });
+    const credentialHealth = await readCredentialHealth();
     const groupPolicy = (group as { policy?: { strategy?: unknown } }).policy;
     // A session that already owns a per-session member or pending target keeps it even after the
     // group's strategy changes away (spec A.4 Migration, T12): ownership follows the session's
     // persisted assignment, not only the current policy. If that owned target is no longer usable
     // under a rolled-back policy, the session converts to the shared group path below.
     const ownsPerSessionAssignment = Boolean(selection.member || selection.materializedAssignment);
-    const perSessionPolicy = groupPolicy?.strategy === 'per_session_softmax';
+    const perSessionPolicy = isPerSessionConnectedServiceAuthGroupStrategy(groupPolicy?.strategy as string | undefined);
     const ownedState = ownsPerSessionAssignment && !perSessionPolicy && isFullAuthGroup(group)
       ? buildPerSessionGroupSwitchState({
         group,
@@ -875,6 +889,7 @@ async function resolveCredentialBindings(params: Readonly<{
         runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
         nowMs: params.nowMs,
         memberHolds,
+        credentialHealth,
       })
       : null;
     const keepsOwnedAssignment = ownedState !== null && isPerSessionOwnedTargetUsable({
@@ -893,6 +908,7 @@ async function resolveCredentialBindings(params: Readonly<{
           runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
           nowMs: params.nowMs,
           memberHolds,
+          credentialHealth,
         })
         : null;
       if (!state) {
@@ -919,6 +935,7 @@ async function resolveCredentialBindings(params: Readonly<{
               runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
               nowMs: params.clock(),
               memberHolds: await params.readMemberHolds(selection.serviceId),
+              credentialHealth: await readCredentialHealth(),
             })
             : null;
         },
@@ -956,7 +973,7 @@ async function resolveCredentialBindings(params: Readonly<{
     // request naming a start member needs a per-session group.
     if (selection.initialProfileId && !ownsPerSessionAssignment) {
       throw new ConnectedServicePerSessionSpawnError('initial_profile_requires_per_session_group',
-        `initialProfileId applies only to per_session_softmax groups (${selection.serviceId}/${selection.groupId})`);
+        `initialProfileId applies only to per-session groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
       requiredModelIds: resolveGroupPlacement(selection) ? params.perSessionRequiredModelIds : [],

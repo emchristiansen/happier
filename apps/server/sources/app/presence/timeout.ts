@@ -10,6 +10,7 @@ import { expireSessionPublisherCandidates } from "./sessionPublisherPresenceTime
 import { publishSessionPublisherLifecycleUpdate } from "@/app/session/runtimeActivity/publishPublisherLifecycleUpdate";
 import { emitPendingActivationWake } from "./pendingActivationWake";
 import { RELEASED_ALIVE_PERSISTENCE_INTERVAL_MS } from "@/app/session/runtimeActivity/releasedAliveTiming";
+import type { PresenceTimeoutCandidate } from "./sessionPublisherPresence";
 
 export interface PresenceTimeoutConfig {
     sessionTimeoutMs: number;
@@ -35,6 +36,23 @@ export function resolvePresenceTimeoutConfig(env: NodeJS.ProcessEnv = process.en
         tickMs: parseIntEnv(env.HAPPIER_PRESENCE_TIMEOUT_TICK_MS, DEFAULT_PRESENCE_TIMEOUT_TICK_MS, { min: 1 }),
     };
 }
+
+/**
+ * The publisher connections this server process holds. Whether a session is live comes from its
+ * connection first: the presence timeout never expires a session whose current publisher is
+ * connected here, and the database fence decides only for sessions with no connection here.
+ */
+export interface LiveSessionPublishers {
+    holdsCurrentPublisherConnection(candidate: PresenceTimeoutCandidate): boolean;
+}
+
+/**
+ * For a process that accepts no publisher sockets (`SERVER_ROLE=worker`): it holds no connection,
+ * so the fence decides for every session, as before connections were consulted.
+ */
+export const NO_LIVE_SESSION_PUBLISHERS: LiveSessionPublishers = {
+    holdsCurrentPublisherConnection: () => false,
+};
 
 type TimedOutMachineCandidate = {
     id: string;
@@ -88,7 +106,10 @@ async function markTimedOutMachinesInactive(
     return [];
 }
 
-export async function runPresenceTimeoutTick(timeoutConfig: PresenceTimeoutConfig): Promise<void> {
+export async function runPresenceTimeoutTick(
+    timeoutConfig: PresenceTimeoutConfig,
+    livePublishers: LiveSessionPublishers,
+): Promise<void> {
     try {
         const timedOutBefore = Date.now() - timeoutConfig.sessionTimeoutMs;
         const sessions = await db.session.findMany({
@@ -98,10 +119,18 @@ export async function runPresenceTimeoutTick(timeoutConfig: PresenceTimeoutConfi
                     lte: new Date(timedOutBefore)
                 }
             },
-            select: { id: true, lastActiveAt: true },
+            select: { id: true, lastActiveAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
         });
+        // A stale fence on a session whose publisher is connected here means the server could not
+        // write heartbeats (a slow or stalled database), not that the publisher died.
+        const unconnected = sessions.filter((session) => !livePublishers.holdsCurrentPublisherConnection({
+            sessionId: session.id,
+            lastActiveAt: session.lastActiveAt,
+            publisherGeneration: session.publisherGeneration,
+            publisherGenerationLastActiveAt: session.publisherGenerationLastActiveAt,
+        }));
         const expired = await expireSessionPublisherCandidates({
-            candidates: sessions.map((session) => ({
+            candidates: unconnected.map((session) => ({
                 sessionId: session.id,
                 observedFence: session.lastActiveAt,
             })),
@@ -154,11 +183,11 @@ export async function runPresenceTimeoutTick(timeoutConfig: PresenceTimeoutConfi
     }
 }
 
-export function startTimeout() {
+export function startTimeout(livePublishers: LiveSessionPublishers) {
     const timeoutConfig = resolvePresenceTimeoutConfig(process.env);
     forever('session-timeout', async () => {
         while (true) {
-            await runPresenceTimeoutTick(timeoutConfig);
+            await runPresenceTimeoutTick(timeoutConfig, livePublishers);
             await delay(timeoutConfig.tickMs, shutdownSignal);
         }
     });

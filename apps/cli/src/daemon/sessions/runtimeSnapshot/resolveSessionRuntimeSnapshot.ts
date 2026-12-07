@@ -20,6 +20,7 @@ import {
   ConnectedServiceMaterializationIdentityV1Schema,
   SessionMcpSelectionV1Schema,
   type ConnectedServiceBindingsV1,
+  type ConnectedServiceId,
   type ConnectedServiceMaterializationIdentityV1,
   type SessionMcpSelectionV1,
 } from '@happier-dev/protocol';
@@ -27,6 +28,12 @@ import {
   HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY,
   parseSessionConnectedServiceMaterializationIdentityJson,
 } from '@/agent/runtime/sessionConnectedServiceMaterializationIdentityEnv';
+import {
+  HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY,
+  readConnectedServiceChildSelectionsFromEnv,
+  serializeConnectedServiceChildSelections,
+  type ConnectedServiceChildSelection,
+} from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 
 type SnapshotValue<T extends string> = Readonly<{ value: T; updatedAt: number }>;
 
@@ -42,13 +49,23 @@ export type SessionRuntimeSnapshot = Readonly<{
   vendorResumeId: Readonly<{ value: string; updatedAt: number | null }> | null;
 }>;
 
+export type TrackedRunnerProcess =
+  /** The runner process launched with the tracked options still runs: its connected-service selections are facts about it. */
+  | 'live'
+  /** The tracked options describe a process that is gone: the stored session record governs the next spawn. */
+  | 'ended';
+
+/** Tracked spawn options always say whether the runner they launched is still alive. */
+type TrackedRunnerParams =
+  | Readonly<{ trackedSpawnOptions?: null; trackedRunnerProcess?: undefined }>
+  | Readonly<{ trackedSpawnOptions: SpawnSessionOptions; trackedRunnerProcess: TrackedRunnerProcess }>;
+
 export type ResolveSessionRuntimeSnapshotParams = Readonly<{
   incomingOptions: SpawnSessionOptions;
   persistedMetadata?: Record<string, unknown> | null;
-  trackedSpawnOptions?: SpawnSessionOptions | null;
   persistedVendorResumeId?: string | null;
   trackedVendorResumeId?: string | null;
-}>;
+}> & TrackedRunnerParams;
 
 export type ResolveSessionRuntimeSnapshotResult = Readonly<{
   snapshot: SessionRuntimeSnapshot;
@@ -345,6 +362,64 @@ function applySnapshotToSpawnOptions(
   return next;
 }
 
+/**
+ * The connected-service selections of the ORIGINAL spawn that a resume must keep. A resume request
+ * for an already-running session normally carries no selections; without this the rebuilt tracked
+ * spawn options lost `HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON`, the next registration had no
+ * binding, and the session's limit switch was refused (503 registered_binding_absent /
+ * service_unbound; incident 2026-12-01, twelve role sessions left unbound, each dying silently at its
+ * account's limit).
+ *
+ * One rule (incident 2026-12-06, explainer and queue-owner unbound by a resume while their stored
+ * record named another member): the request's own selections win when present; otherwise a LIVE
+ * runner keeps the selections it was launched with, unconditionally, because they are facts about
+ * the running process; for an ENDED runner the stored record governs the next spawn, so tracked
+ * selections are kept only for services the snapshot still binds to the same pool member or group.
+ */
+function readRetainedConnectedServiceEnvironment(
+  tracked: Readonly<{ environment: Record<string, string> | undefined; process: TrackedRunnerProcess }> | null,
+  incomingEnvironment: Record<string, string> | undefined,
+  snapshot: SessionRuntimeSnapshot,
+): Record<string, string> | null {
+  const trackedEnvironment = tracked?.environment;
+  if (!tracked || !trackedEnvironment) return null;
+  const retained: Record<string, string> = {};
+  if (incomingEnvironment?.[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY] === undefined) {
+    const bindings = snapshot.connectedServices?.bindingsByServiceId ?? {};
+    const kept = new Map<ConnectedServiceId, ConnectedServiceChildSelection>();
+    for (const selection of readConnectedServiceChildSelectionsFromEnv(trackedEnvironment)) {
+      if (tracked.process === 'live' || selectionMatchesBinding(selection, bindings[selection.serviceId])) {
+        kept.set(selection.serviceId, selection);
+      }
+    }
+    const serialized = serializeConnectedServiceChildSelections(kept);
+    if (serialized) retained[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY] = serialized;
+  }
+  const trackedIdentity = trackedEnvironment[HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY];
+  if (
+    incomingEnvironment?.[HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY] === undefined
+    && typeof trackedIdentity === 'string'
+    && parseSessionConnectedServiceMaterializationIdentityJson(trackedIdentity) !== null
+  ) {
+    retained[HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY] = trackedIdentity;
+  }
+  return Object.keys(retained).length > 0 ? retained : null;
+}
+
+function selectionMatchesBinding(
+  selection: ConnectedServiceChildSelection,
+  binding: ConnectedServiceBindingsV1['bindingsByServiceId'][string] | undefined,
+): boolean {
+  if (binding?.source !== 'connected') return false;
+  if (binding.selection === 'group') {
+    // A per-session member home runs on a profile selection inside its bound group.
+    return selection.kind === 'profile'
+      ? selection.profileId === (binding.member?.profileId ?? binding.materializedAssignment?.profileId)
+      : selection.groupId === binding.groupId;
+  }
+  return selection.kind === 'profile' && selection.profileId === binding.profileId;
+}
+
 export function resolveSessionRuntimeSnapshot(
   params: ResolveSessionRuntimeSnapshotParams,
 ): ResolveSessionRuntimeSnapshotResult {
@@ -405,15 +480,23 @@ export function resolveSessionRuntimeSnapshot(
     ?? params.trackedSpawnOptions?.profileId;
   const persistedNativeEnvironment = readSessionNativeEnvironment(params.persistedMetadata?.nativeAgentEnvironmentV1);
   const trackedNativeEnvironment = readSessionNativeEnvironment(params.trackedSpawnOptions?.environmentVariables);
+  const retainedConnectedServiceEnvironment = readRetainedConnectedServiceEnvironment(
+    params.trackedSpawnOptions
+      ? { environment: params.trackedSpawnOptions.environmentVariables, process: params.trackedRunnerProcess }
+      : null,
+    params.incomingOptions.environmentVariables,
+    snapshot,
+  );
   return {
     snapshot,
     spawnOptions: applySnapshotToSpawnOptions({
       ...params.incomingOptions,
       ...(profileId !== undefined ? { profileId } : {}),
-      ...((persistedNativeEnvironment || trackedNativeEnvironment) ? {
+      ...((persistedNativeEnvironment || trackedNativeEnvironment || retainedConnectedServiceEnvironment) ? {
         environmentVariables: {
           ...trackedNativeEnvironment,
           ...persistedNativeEnvironment,
+          ...retainedConnectedServiceEnvironment,
           ...params.incomingOptions.environmentVariables,
         },
       } : {}),

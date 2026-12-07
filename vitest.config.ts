@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { landingVitestReporterConfig } from './scripts/testing/landingTestReport.mjs'
 
 import { resolveVitestFeatureTestExcludeGlobs } from './scripts/testing/featureTestGating'
 
@@ -8,6 +9,7 @@ import { resolveVitestFeatureTestExcludeGlobs } from './scripts/testing/featureT
 // the monorepo root.
 export default defineConfig({
     test: {
+        ...landingVitestReporterConfig(),
         globals: false,
         environment: 'node',
         env: {

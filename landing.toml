@@ -1,0 +1,90 @@
+# landing.toml: how the landing queue (Muninn's landing-queue service, landing/service/README.md there) checks a pull
+# request to this fork before it lands. The service parses it with Muninn's crate `landing_pipeline`
+# (landing/pipeline/README.md), which refuses any key it does not know. The file is the fork's own; upstream has none.
+#
+# The order is the format's: every [[check]] in declared order, then [test]. There is no [[regenerate]]: this
+# repository commits no generated file that a merge must rewrite. Every command starts at the candidate's root in the
+# pinned environment and answers by its exit: 0 passed, 75 interrupted (run again), anything else failed.
+#
+# What is checked is what fits in ten minutes by measurement (Eric, 2026-12-05; the comment above [test] has his words
+# and the numbers): the dependencies install, and the CLI build that Eric's installed Happier is made from. The
+# repository's typecheck and its unit lane run after landing as a report (scripts/landing/after-landing-report.nu).
+# The integration, end-to-end, provider and database lanes need services, browsers, devices or provider accounts, and
+# are left to their owners.
+
+# The toolchain, from the workstation's pinned nixpkgs (the repository has no .envrc or flake of its own): Node and
+# Yarn at the versions the repository names (.node-version 24.22.1; package.json packageManager yarn@1.22.22);
+# node-gyp, Python, make, GCC and pkg-config for the native modules with no linux-x64 prebuild (node-pty); and
+# Prisma's engines, which Prisma does not publish for NixOS. scripts/landing/environment.nu adds the variables that
+# point at them and writes the environment.
+#
+# Bun: the unit lane's `privacy-kit:bun` suite and cli-common's buildCliBinaryArtifactPayload tests compile with bun
+# ("bun is required to compile binary artifacts", entry 6336). The repository's CI pins bun 1.4.4 (.github/workflows,
+# oven-sh/setup-bun `bun-version: 1.4.4`); the workstation's pinned nixpkgs has 1.3.13, so bun alone comes from
+# nixpkgs-unstable pinned by revision (478c8314, 2026-12-01), whose bun is 1.4.4. When the workstation's nixpkgs
+# reaches the CI's version, use `nixpkgs#bun` instead; when the CI's pin moves, move this one with it.
+#
+# `receives` names the only variables of the landing queue's own environment the pin is started with; nothing else of
+# the service's environment reaches the pin, a command or a digest (Muninn's declared pin environment; Blackboard PR
+# 7107 and Muninn PR 4892 added theirs the same way, 2026-12-03). PATH finds nix, nu and git; HOME, USER and LOGNAME
+# serve nix, yarn and git; the five XDG directories pin each tool's fallback; LANG, LOCALE_ARCHIVE,
+# LOCALE_ARCHIVE_2_27 and TZDIR keep tools from falling back quietly to the C locale; SSL_CERT_FILE and
+# NIX_SSL_CERT_FILE let nix and yarn fetch over TLS. A tool that needs another variable fails loudly in the queue; its
+# pull request adds the name here.
+[environment]
+receives = [
+  "HOME",
+  "LANG",
+  "LOCALE_ARCHIVE",
+  "LOCALE_ARCHIVE_2_27",
+  "LOGNAME",
+  "NIX_SSL_CERT_FILE",
+  "PATH",
+  "SSL_CERT_FILE",
+  "TZDIR",
+  "USER",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_RUNTIME_DIR",
+  "XDG_STATE_HOME",
+]
+pin = [
+  "nix",
+  "shell",
+  "nixpkgs#nodejs_24",
+  "nixpkgs#yarn",
+  "nixpkgs#lsof",
+  "nixpkgs#node-gyp",
+  "nixpkgs#python3",
+  "nixpkgs#gnumake",
+  "nixpkgs#gcc",
+  "nixpkgs#pkg-config",
+  "nixpkgs#prisma-engines_6",
+  "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#bun",
+  "--command",
+  "nu",
+  "scripts/landing/environment.nu",
+]
+
+# The dependencies at yarn.lock, as the repository's CI installs them (scripts/landing/install.nu says how). It
+# changes no tracked file, and a slot keeps node_modules from one candidate to the next.
+[[check]]
+name = "install"
+run = ["nu", "scripts/landing/install.nu"]
+
+# The whole landing gate is `install` above and this test, under Eric's rule of 2026-12-05 19:23:21 PST: "the happier
+# landing gates are untenable - we cannot wait 2 hours per landing. 10 minutes max. figure out what we can do in that
+# time, and make that the rule", and 19:25:52: "just ensure we only run things that will def pass within 10 min".
+# Blackboard docs/gates.md has the row. Measured on this line's passing stages (2026-12-03 to 2026-12-05, 18 runs with
+# every check timed): install then the CLI build took 148 to 541 s, median about 210 s; the candidate's making, about
+# 4 s and at worst about 44 s. The repository's typecheck (32 to 236 s alone; install, build and typecheck together
+# reached 777 s) and the unit lane (1.8 to 5.3 hours, none passed) left the gate; they run after landing as a report,
+# scripts/landing/after-landing-report.nu. Nothing is added here unless its measured worst still fits the 600 s.
+#
+# The test is the CLI build Eric's installed Happier is made from (nix-config packages/happier.nix runs
+# `yarn --cwd apps/cli build` on the fork's revision); its prebuild builds the bundled workspace packages and its
+# build typechecks the CLI. Not retried: a failed build is a failed change, and a rerun would double the wait.
+[test]
+run = ["nu", "scripts/landing/gate-test.nu"]
+retried = false

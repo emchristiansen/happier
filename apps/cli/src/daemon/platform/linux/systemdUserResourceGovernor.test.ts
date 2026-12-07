@@ -17,7 +17,6 @@ import {
   buildSystemdUserCriticalScopedLaunchSpec,
   buildSystemdUserScopedLaunchSpec,
   probeSystemdUserResourceGovernor,
-  shouldUseSystemdUserSessionResourceGovernor,
 } from './systemdUserResourceGovernor';
 
 const FIXED_LAUNCH_ID = '0b7c8f2e-4d1a-4c3b-9e8f-7a6b5c4d3e2f' as SessionLaunchId;
@@ -25,15 +24,6 @@ const FIXED_LAUNCH_ID = '0b7c8f2e-4d1a-4c3b-9e8f-7a6b5c4d3e2f' as SessionLaunchI
 describe('systemd user resource governor', () => {
   beforeEach(() => {
     vi.mocked(getPriority).mockReturnValue(0);
-  });
-
-  it.each([
-    ['linux background service', 'linux', 'background-service', true],
-    ['linux self-restart', 'linux', 'self-restart', true],
-    ['linux manual daemon', 'linux', 'manual', true],
-    ['non-linux self-restart', 'darwin', 'self-restart', false],
-  ] as const)('selects the session governor for %s', (_label, platform, startupSource, expected) => {
-    expect(shouldUseSystemdUserSessionResourceGovernor({ platform, startupSource })).toBe(expected);
   });
 
   it('wraps an admitted runner in the disposable jobs slice without imposing a CPU or memory cap', () => {

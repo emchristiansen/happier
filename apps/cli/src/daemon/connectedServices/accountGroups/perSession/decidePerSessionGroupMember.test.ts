@@ -99,6 +99,7 @@ function baseInput(overrides: Partial<Parameters<typeof decidePerSessionGroupMem
     nowMs: () => NOW,
     currentProfileId: null,
     reservationApi: null,
+    recentFailedAttemptCountsByProfileId: new Map<string, number>(),
     localReservationCountsByProfileId: () => new Map<string, number>(),
     uniformSample: () => 0,
     persistProposal: async (proposal: PerSessionAssignmentProposal) => { persisted.push(proposal); },
@@ -279,6 +280,32 @@ describe('decidePerSessionGroupMember', () => {
       expect(Math.abs(total - 1)).toBeLessThanOrEqual(1e-12);
       expect(trace.selectedProbability).toBe(trace.candidates.find((candidate: { profileId: string }) => candidate.profileId === trace.selectedProfileId).probability);
     }
+  });
+
+  // Incident 2026-12-06 (brain-designer): a Fable failover drew a member with no quota reading
+  // (`score: null`, probability 1), and the trace said neither that nor why every other member was
+  // out. Every member of the group is recorded with its reading after the re-read and its exclusion.
+  it('records every member with its quota reading and exclusion reason', async () => {
+    const traces: Array<Record<string, any>> = [];
+    const scores = { failed: 40, unread: null, stale: 70, fresh: 90, picked: 60 };
+    const { memberStatesByProfileId } = poolOf(scores);
+    memberStatesByProfileId.set('stale', { quotaSnapshot: { capturedAtMs: NOW - 400_000, effectiveRemainingPercent: 70 } });
+    const { input } = baseInput({
+      scores,
+      memberStatesByProfileId,
+      currentProfileId: 'failed',
+      additionallyExcludedProfileIds: new Set(['fresh']),
+      log: (event, detail) => { if (event === 'per_session_decision_trace') traces.push(detail); },
+    });
+    await decidePerSessionGroupMember(input);
+    expect(traces).toHaveLength(1);
+    expect(traces[0]!.members).toEqual([
+      { profileId: 'failed', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'current_active' } },
+      { profileId: 'unread', quotaReading: { kind: 'none' }, exclusion: null },
+      { profileId: 'stale', quotaReading: { kind: 'stale', capturedAtMs: NOW - 400_000, ageMs: 400_000 }, exclusion: null },
+      { profileId: 'fresh', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'excluded_by_caller' } },
+      { profileId: 'picked', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: null },
+    ]);
   });
 
   it('uses local degraded mode with doubled temperature only when the route is definitely unavailable', async () => {
@@ -664,5 +691,56 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
     const decision = await decidePerSessionGroupMember(input);
     expect(decision).toEqual({ kind: 'assigned', proposal: { ...resumeProposal, custody: 'reservation_uncertain' } });
     expect(persisted).toEqual([{ ...resumeProposal, custody: 'reservation_uncertain' }]);
+  });
+});
+
+describe('decidePerSessionGroupMember under per_session_uniform', () => {
+  const uniformPolicy = ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' });
+
+  it('draws among unknown-quota members instead of refusing the spawn, and records an equal probability', async () => {
+    const server = createFakeReservationServer();
+    const { input, persisted } = baseInput({ scores: { a: null, b: null, c: null }, policy: uniformPolicy, reservationApi: server.api, uniformSample: () => 0.5 });
+    const decision = await decidePerSessionGroupMember(input);
+    expect(decision.kind).toBe('assigned');
+    if (decision.kind === 'assigned') {
+      expect(decision.proposal).toMatchObject({ profileId: 'b', reason: 'initial_sampled' });
+      expect(decision.proposal.probability).toBeCloseTo(1 / 3, 12);
+    }
+    expect(persisted.map((proposal) => proposal.custody)).toEqual(['proposed', 'reserved']);
+  });
+
+  it('keeps the resumed member on replay without redrawing', async () => {
+    const server = createFakeReservationServer();
+    const resumeProposal: PerSessionAssignmentProposal = {
+      decisionId: 'decision-1', proposalRevision: 1, profileId: 'b', reason: 'initial_sampled', fromProfileId: null,
+      temperature: 1.5, offsetPercent: 10, probability: 0.5, decidedAtMs: NOW, custody: 'proposed',
+      observedReservationRevision: 0, reservationLeaseUntilMs: NOW + 300_000,
+    };
+    const { input } = baseInput({ scores: { a: null, b: null }, policy: uniformPolicy, resumeProposal, uniformSample: () => 0, reservationApi: server.api });
+    const decision = await decidePerSessionGroupMember(input);
+    expect(decision).toMatchObject({ kind: 'assigned', proposal: { profileId: 'b', custody: 'reserved' } });
+    expect(server.entries.get('decision-1')).toMatchObject({ profileId: 'b' });
+  });
+
+  it('fails over to a different eligible member and never back to the current one', async () => {
+    for (const sample of [0, 0.5, 0.99]) {
+      const { input } = baseInput({
+        scores: { a: null, b: null, c: null }, policy: uniformPolicy, currentProfileId: 'a', switchReason: 'usage_limit',
+        uniformSample: () => sample, reservationApi: createFakeReservationServer().api,
+      });
+      const decision = await decidePerSessionGroupMember(input);
+      expect(decision.kind).toBe('assigned');
+      if (decision.kind === 'assigned') {
+        expect(['b', 'c']).toContain(decision.proposal.profileId);
+        expect(decision.proposal).toMatchObject({ reason: 'failover', fromProfileId: 'a' });
+      }
+    }
+  });
+
+  it('starts an eligible named member without a draw', async () => {
+    const { input } = baseInput({
+      scores: { a: null, b: null }, policy: uniformPolicy, initialProfileId: 'b', uniformSample: () => 0, reservationApi: createFakeReservationServer().api,
+    });
+    expect(await decidePerSessionGroupMember(input)).toMatchObject({ kind: 'assigned', proposal: { profileId: 'b', reason: 'initial_requested' } });
   });
 });

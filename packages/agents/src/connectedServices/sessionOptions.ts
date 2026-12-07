@@ -1,5 +1,6 @@
 import {
     ConnectedServiceBindingsV1Schema,
+    isPerSessionConnectedServiceAuthGroupStrategy,
     isConnectedServiceCredentialHealthStatusUsable,
     normalizeConnectedServiceCredentialHealthStatus,
     type ConnectedServiceCredentialHealthStatusV1,
@@ -323,7 +324,7 @@ export function buildConnectedServiceAccountGroupOptionsByServiceId(params: Read
                     if (!authoritativeGroups) return {};
                     const strategy = readString((group.policy as { strategy?: unknown } | undefined)?.strategy);
                     return strategy
-                        ? { strategy, assignment: strategy === 'per_session_softmax' ? 'per_session' as const : 'shared' as const }
+                        ? { strategy, assignment: isPerSessionConnectedServiceAuthGroupStrategy(strategy) ? 'per_session' as const : 'shared' as const }
                         : {};
                 })(),
                 status: enabledMemberCount <= 0

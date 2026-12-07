@@ -120,6 +120,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         settingsPath: this.opts.settingsPath,
         // Explicitly off: an ultracode Claude Code saved would otherwise override a pinned effort.
         launchSettings: isClaudeModelEffortPinned(model) ? { ultracode: false } : {},
+        env: process.env,
     });
     this.started = true;
     this.activeTaskId = null;

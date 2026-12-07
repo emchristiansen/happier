@@ -1,3 +1,4 @@
+import { connectedServiceQuotaModelScopeAppliesToModels } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 
 // About one busy session-hour of headroom, from the December 6 placement measurements.
@@ -16,9 +17,11 @@ function measure(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModel
   const fiveHour = usage.find(meter => meter.meterId === 'five_hour');
   const applicable = [weekly];
   if (fiveHour) applicable.push(fiveHour);
-  if (requiredModelIds.some(model => model.startsWith('claude-fable-'))) {
-    applicable.push(usage.find(meter => meter.meterId === 'seven_day_fable')
-      ?? usage.find(meter => meter.meterId === 'seven_day_overage_included'));
+  const fable = usage.find(meter => meter.meterId === 'seven_day_fable')
+    ?? usage.find(meter => meter.meterId === 'seven_day_overage_included');
+  if (connectedServiceQuotaModelScopeAppliesToModels('fable', requiredModelIds)
+      && (fable || requiredModelIds.some(model => model && model !== 'default'))) {
+    applicable.push(fable);
   }
   const knownRoom = applicable.map(meter => meter?.remainingPct).filter((value): value is number => value != null);
   return {

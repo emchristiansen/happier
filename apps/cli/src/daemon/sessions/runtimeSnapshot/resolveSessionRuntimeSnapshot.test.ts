@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_ENV_KEY as identityKey } from '@/agent/runtime/sessionConnectedServiceMaterializationIdentityEnv';
+import { ConnectedServiceRuntimeRegistry } from '../../connectedServices/runtimeRegistry/registry';
+import { registerConnectedServiceTrackedSessionTargetsForDaemon } from '../../connectedServices/startup/runtimeTargetRegistration';
 import { resolveSessionRuntimeSnapshot } from './resolveSessionRuntimeSnapshot';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 
@@ -51,8 +54,92 @@ describe('resolveSessionRuntimeSnapshot', () => {
     }).spawnOptions.profileId).toBe('');
     expect(resolveSessionRuntimeSnapshot({
       incomingOptions: baseIncomingOptions(),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({ profileId: 'tracked-profile' }),
     }).spawnOptions.profileId).toBe('tracked-profile');
+  });
+
+  // Incident 2026-12-01: a resume request for an already-running role session carried no
+  // connected-service selections; the rebuilt tracked spawn options dropped the original
+  // spawn's selections, the next registration had no binding, and the session's limit switch
+  // was refused with 503 registered_binding_absent / service_unbound.
+  it.each([
+    ['omitted', false],
+    ['explicit', true],
+  ] as const)('keeps the pool binding through a resume whose selections are %s', (_label, explicit) => {
+    const selectionsJson = (profileId: string) => JSON.stringify([{
+      kind: 'group', serviceId: 'claude-subscription', groupId: 'team',
+      activeProfileId: profileId, fallbackProfileId: profileId,
+      generation: 7, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+    }]);
+    const originalIdentity = JSON.stringify({ ...materializationIdentity, id: 'csm_original' });
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({
+      trackedRunnerProcess: 'live',
+      trackedSpawnOptions: baseIncomingOptions({
+        connectedServices: { v: 1, bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'team' },
+        } },
+        environmentVariables: {
+          HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson('original'),
+          [identityKey]: originalIdentity,
+          UNRELATED: 'original',
+        },
+      }),
+      incomingOptions: baseIncomingOptions(explicit ? {
+        environmentVariables: { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson('replacement') },
+      } : {}),
+    });
+    expect(spawnOptions.environmentVariables).toEqual({
+      HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: selectionsJson(explicit ? 'replacement' : 'original'),
+      [identityKey]: originalIdentity,
+    });
+    const target = registerConnectedServiceTrackedSessionTargetsForDaemon({
+      runtimeRegistry: new ConnectedServiceRuntimeRegistry(),
+      tracked: { pid: 4321, startedBy: 'daemon', happySessionId: 'session-1', spawnOptions },
+    });
+    expect(target?.materializationKey).toBe('csm_original');
+    expect(target?.activeBindings).toEqual([expect.objectContaining({
+      serviceId: 'claude-subscription', groupId: 'team', profileId: explicit ? 'replacement' : 'original',
+      generation: 7, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+    })]);
+  });
+
+  // Incident 2026-12-06: explainer and queue-owner were resumed while running; their stored record
+  // named another member than the one each runner was launched on, the retention filter dropped the
+  // live runner's selection, and the next registration was `bindings:[]`. A live runner keeps its
+  // launch selection unconditionally; only an ended runner's next spawn follows the stored record.
+  it.each([
+    ['live', 'launched', true],
+    ['live', 'drifted', true],
+    ['ended', 'launched', true],
+    ['ended', 'drifted', false],
+  ] as const)('a %s runner with a %s recorded member keeps its launch selection: %s', (process, recorded, kept) => {
+    const key = 'HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON';
+    const selection = JSON.stringify([{ kind: 'profile', serviceId: 'claude-subscription', profileId: 'launched',
+      credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }]);
+    const groupBinding = (profileId: string) => ({ v: 1, bindingsByServiceId: { 'claude-subscription': {
+      source: 'connected', selection: 'group', groupId: 'team',
+      member: { assignment: 'per_session', profileId, decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
+    } } }) as const;
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({
+      incomingOptions: baseIncomingOptions(),
+      persistedMetadata: { connectedServices: groupBinding(recorded), connectedServicesUpdatedAt: 20 },
+      trackedRunnerProcess: process,
+      trackedSpawnOptions: baseIncomingOptions({
+        connectedServices: groupBinding('launched'),
+        connectedServicesUpdatedAt: 10,
+        environmentVariables: { [key]: selection },
+      }),
+    });
+    expect(spawnOptions.environmentVariables?.[key]).toBe(kept ? selection : undefined);
+    const target = registerConnectedServiceTrackedSessionTargetsForDaemon({
+      runtimeRegistry: new ConnectedServiceRuntimeRegistry(),
+      tracked: { pid: 4321, startedBy: 'daemon', happySessionId: 'session-1', spawnOptions },
+    });
+    // An ended runner's next spawn materializes the recorded member; until then nothing is bound.
+    expect(target?.activeBindings ?? []).toEqual(kept ? [expect.objectContaining({
+      serviceId: 'claude-subscription', groupId: 'team', profileId: 'launched',
+    })] : []);
   });
 
   it('restores native account directories through the runtime snapshot while preserving explicit overrides', () => {
@@ -85,6 +172,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
     const result = resolveSessionRuntimeSnapshot({
       incomingOptions: baseIncomingOptions(),
       persistedMetadata: { mcpSelectionV1: mcpSelection },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         mcpSelection: {
           v: 1,
@@ -236,6 +324,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         connectedServices: persistedConnectedServices,
         connectedServicesUpdatedAt: 500,
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,
@@ -260,6 +349,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         sessionModeOverrideV1: { v: 1, modeId: 'plan', updatedAt: 100 },
         modelOverrideV1: { v: 1, modelId: 'persisted-model', updatedAt: 100 },
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,
@@ -358,7 +448,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
   });
 
   it.each([
-    ['tracked spawn resume', { trackedSpawnOptions: baseIncomingOptions({ resume: 'stale-resume' }) }],
+    ['tracked spawn resume', { trackedRunnerProcess: 'ended', trackedSpawnOptions: baseIncomingOptions({ resume: 'stale-resume' }) }],
     ['tracked vendor resume', { trackedVendorResumeId: 'stale-resume' }],
     ['persisted vendor resume', { persistedVendorResumeId: 'stale-resume' }],
   ] as const)('rejects %s when exact configured metadata belongs to another target', (_label, source) => {
@@ -387,6 +477,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
       incomingOptions: baseIncomingOptions({
         backendTarget: { kind: 'configuredAcpBackend', backendId: 'custom-kiro' },
       }),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         backendTarget: { kind: 'configuredAcpBackend', backendId: 'other-backend' },
         resume: 'other-session',
@@ -412,6 +503,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
       incomingOptions: baseIncomingOptions({
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
       }),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
         resume: 'tracked-codex-session',
@@ -462,6 +554,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         connectedServices: persistedConnectedServices,
         connectedServiceMaterializationIdentityV1: materializationIdentity,
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,

@@ -9,7 +9,16 @@ import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedSe
 import type { ConnectedServiceBindingSelection } from '../../parseConnectedServicesBindings';
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
-import { selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import {
+  ageElapsedExhaustedAllowances,
+  hasRecordedUsageLimitAwaitingReset,
+  reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  hasSpentUsageWindowAwaitingReset,
+  selectConnectedServiceAuthGroupCandidate,
+} from '../selection/selectConnectedServiceAuthGroupCandidate';
+import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
+import { selectionSnapshot } from '../selection/groupPlacement';
+import { resolveGroupPlacement } from '../../descriptors/connectedAccountDescriptors';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
@@ -88,10 +97,12 @@ export function isPerSessionMemberEligible(
   nowMs: number,
   quotaFreshnessMs: number,
   requiredModelIds: ReadonlyArray<string>,
+  /** per_session_uniform failover: a transient exclusion (cooldown, spent or lagging quota, capacity) is a hint, not a refusal. */
+  transientExclusionsAllowed = false,
 ): boolean {
   const member = state.members.find((candidate) => candidate.profileId === profileId);
   if (!member) return false;
-  return selectConnectedServiceAuthGroupCandidate({
+  const selection = selectConnectedServiceAuthGroupCandidate({
     group: state,
     nowMs,
     quotaFreshnessMs,
@@ -101,8 +112,38 @@ export function isPerSessionMemberEligible(
     members: [member],
     memberStatesByProfileId: state.memberStatesByProfileId,
     memberHolds: state.memberHolds,
+    ...(state.policy.strategy === 'per_session_uniform' ? { creditsDoNotCountAsQuota: true } : {}),
     ...(requiredModelIds.length > 0 ? { requiredModelIds } : {}),
-  }).selected?.profileId === profileId;
+  });
+  if (selection.selected?.profileId === profileId) return true;
+  const reason = selection.excluded.find((entry) => entry.profileId === profileId)?.reason;
+  // The fallback reads the same model-scoped quota the selector judged (#130 read, follow-up 4): a
+  // target whose Fable week is spent is not kept for a Fable session.
+  const rawSnapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  const snapshot = selectionSnapshot(rawSnapshot ?? null, { group: state, requiredModelIds });
+  const placement = resolveGroupPlacement(state);
+  if (placement && transientExclusionsAllowed) {
+    const current = ageElapsedExhaustedAllowances(snapshot, nowMs, { group: state, requiredModelIds });
+    if (current?.effectiveRemainingPercent != null && current.effectiveRemainingPercent < placement.minimumRoom) return false;
+  }
+  if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
+  if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
+  // A usage-limit failure that named its reset marks the member spent until then (the provider's own
+  // reset, recorded on the member as `quotaExhaustedUntilMs`/`providerResetsAtMs`). That is known
+  // exhaustion, not a transient hint: no strategy may draw the member before the reset, whichever
+  // blocker the selection happened to report first (a capacity limit can overlap it). Only fresh
+  // positive quota evidence clears it, exactly as the selection reconciles it.
+  const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state: state.memberStatesByProfileId.get(profileId) ?? null,
+    quotaSnapshot: snapshot ?? null,
+    quotaFreshnessMs,
+    policy: state.policy,
+    nowMs,
+  });
+  if (hasRecordedUsageLimitAwaitingReset(effectiveState, nowMs)) {
+    return false;
+  }
+  return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
 }
 
 /** Whether the session's own persisted member/pending target is still usable for this launch. */
@@ -141,7 +182,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 }>): Promise<PerSessionSpawnAssignment> {
   if (!(CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(input.serviceId)) {
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
-      `per_session_softmax is supported only for claude-subscription groups (${input.serviceId}/${input.groupId})`);
+      `per-session strategies are supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
   }
   if (!input.deps) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
@@ -218,6 +259,8 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       initialProfileId: ownTarget ? null : (input.selection.initialProfileId ?? null),
       ...(input.requiredModelIds.length > 0 ? { requiredModelIds: input.requiredModelIds } : {}),
       reservationApi: deps.reservationApi,
+      // A spawn has made no attempt on any member yet.
+      recentFailedAttemptCountsByProfileId: new Map(),
       resumeProposal,
       localReservationCountsByProfileId: () => deps.ledger.localCounts(input.serviceId, input.groupId, decisionId),
       uniformSample: deps.uniformSample ?? createCryptoUniformSample,
@@ -246,8 +289,19 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
         .map((entry) => entry.retryAtMs)
         .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
         .sort((left, right) => left - right)[0] ?? null;
+      const excludedMembers = decision.selection.excluded.map((entry) => ({
+        profileId: entry.profileId, reason: entry.reason, retryAtMs: entry.retryAtMs ?? null,
+      }));
+      deps.log?.('per_session_spawn_no_eligible_member', {
+        serviceId: input.serviceId, groupId: input.groupId, decisionId, excludedMembers,
+      });
+      const reasons = excludedMembers.length === 0
+        ? 'no members'
+        : excludedMembers
+          .map((entry) => `${entry.profileId}: ${entry.reason}${entry.retryAtMs === null ? '' : ` (retry at ${entry.retryAtMs})`}`)
+          .join('; ');
       throw new ConnectedServicePerSessionSpawnError('no_eligible_member',
-        `no eligible member for a per-session assignment in ${input.serviceId}/${input.groupId}`, retryAtMs);
+        `no eligible member for a per-session assignment in ${input.serviceId}/${input.groupId}: ${reasons}`, retryAtMs);
     }
     const assignment: PerSessionSpawnAssignment = {
       profileId: decision.proposal.profileId,

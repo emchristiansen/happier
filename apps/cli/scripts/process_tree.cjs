@@ -1,4 +1,16 @@
+const { constants: { errno } } = require('node:os');
+
 async function psList() { return (await import('ps-list')).default(); }
+
+function readDiscoveryErrorCode(error) {
+  const code = error && typeof error === 'object' ? error.code : undefined;
+  // execFile can report a numeric exit code; system/import codes are fixed identifiers.
+  // Never retain arbitrary native strings, messages, paths, stderr or command arguments.
+  if (typeof code === 'number') return Number.isSafeInteger(code) ? code : undefined;
+  if (typeof code === 'string' && (Object.hasOwn(errno, code)
+    || code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND')) return code;
+  return undefined;
+}
 
 function isPidAliveBySignal(pid, onProbeFailure) {
   try {
@@ -195,6 +207,7 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
   const known = new Set();
   const descendants = [];
   let discoveryFailed = false;
+  let discoveryErrorCode;
   try {
     for (let round = 0; round < MAX_DISCOVERY_ROUNDS; round += 1) {
       const found = await discoverNewDescendants(pid, enumerate, known);
@@ -202,12 +215,13 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
       if (round > 0 && found.length === 0) break;
       if (rootHasExited()) break;
     }
-  } catch {
+  } catch (error) {
     // Process enumeration is an external best-effort boundary. The known root must still be
     // terminated when the OS denies or transiently exhausts that boundary; making every caller
     // fail before that attempt leaves the known root alive. Afterward, missing discovery
     // remains an unverified cleanup, not successful completion.
     discoveryFailed = true;
+    discoveryErrorCode = readDiscoveryErrorCode(error);
   }
   // Discovery yields to the OS: an externally killed root may have lost its descendants.
   // Retain discovered descendants, but never signal an exited root by its stale PID.
@@ -262,8 +276,9 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
   if (discoveryFailed || probeFailed || signallingFailed || groupMembersRemained) {
     throw Object.assign(new Error('Process-tree termination could not be verified'), {
       code: 'process_tree_termination_incomplete',
-      // Keep only failure categories: native errors can contain private paths or command lines.
+      // Keep categories and the recognized code only: native error text can contain private data.
       discoveryFailed,
+      discoveryErrorCode,
       probeFailed,
       signallingFailed,
       groupMembersRemained,

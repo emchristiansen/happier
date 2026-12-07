@@ -69,6 +69,7 @@ export function buildCodingSessionPromptPlanBaseV1(args: Readonly<{
   memoryRecallGuidanceEnabled?: boolean;
   sessionTitleToolAvailable?: boolean;
   sessionMetadata?: unknown;
+  attachmentNotesEnabled?: boolean;
 }>): PromptPlanV1 {
   const settings = args.settings && typeof args.settings === 'object' && !Array.isArray(args.settings)
     ? args.settings
@@ -79,6 +80,7 @@ export function buildCodingSessionPromptPlanBaseV1(args: Readonly<{
         settings,
         sessionTitleToolAvailable: args.sessionTitleToolAvailable,
         sessionMetadata: args.sessionMetadata,
+        attachmentNotesEnabled: args.attachmentNotesEnabled,
       });
 
   const blocks = [{
@@ -127,6 +129,7 @@ export function buildAppendSystemPromptBaseV1(args: Readonly<{
   memoryRecallGuidanceEnabled?: boolean;
   sessionTitleToolAvailable?: boolean;
   sessionMetadata?: unknown;
+  attachmentNotesEnabled?: boolean;
 }>): string {
   return renderPromptPlanV1(buildCodingSessionPromptPlanBaseV1(args));
 }

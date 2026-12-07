@@ -5,6 +5,7 @@ import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { AccountBlock } from '@/components/settings/connectedServices/account/AccountBlock';
+import { AGENTS_UI_BEHAVIOR } from '@/agents/registry/registryUiBehavior';
 import { DropdownMenu, type DropdownMenuItem } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { ExpandableItem } from '@/components/ui/lists/ExpandableItem';
 import { Item } from '@/components/ui/lists/Item';
@@ -47,6 +48,7 @@ import {
     ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema,
     ConnectedServiceAuthGroupSoftmaxTemperatureSchema,
     ConnectedServiceAuthGroupStrategyV1Schema,
+    isPerSessionConnectedServiceAuthGroupStrategy,
     ConnectedServiceIdSchema,
     isConnectedServiceCredentialHealthStatusUsable,
     normalizeConnectedServiceCredentialHealthStatus,
@@ -166,6 +168,13 @@ function buildStrategyItems(
             subtitle: t('connectedServices.detail.groupDetail.strategyLeastLimitedSubtitle'),
             rightElement: currentStrategy === 'least_limited' ? <StrategyCheckmark /> : null,
         },
+        ...(support.perSessionSoftmax || currentStrategy === 'per_session_uniform' ? [{
+            id: 'per_session_uniform',
+            title: t('connectedServices.detail.groupDetail.strategyPerSessionUniformTitle'),
+            subtitle: t('connectedServices.detail.groupDetail.strategyPerSessionUniformSubtitle'),
+            rightElement: currentStrategy === 'per_session_uniform' ? <StrategyCheckmark /> : null,
+            disabled: !support.perSessionSoftmax,
+        }] : []),
         ...(support.perSessionSoftmax || currentStrategy === 'per_session_softmax' ? [{
             id: 'per_session_softmax',
             title: t('connectedServices.detail.groupDetail.strategyPerSessionSoftmaxTitle'),
@@ -403,7 +412,7 @@ export const PoolDetailView = React.memo(function PoolDetailView() {
     const handleSetStrategy = (strategy: string) => {
         if (!isGroupStrategy(strategy)) return;
         if (strategy === 'expiry_first' && !poolExpiryFirstEnabled) return;
-        if (strategy === 'per_session_softmax' && !perSessionSoftmaxSupported) return;
+        if (isPerSessionConnectedServiceAuthGroupStrategy(strategy) && !perSessionSoftmaxSupported) return;
         void patchPolicy({ strategy });
     };
 
@@ -1036,6 +1045,16 @@ export const PoolDetailView = React.memo(function PoolDetailView() {
             </ItemGroup>
 
             <ItemGroup title={t('connectedServices.pools.detail.behaviorTitle')}>
+                {runtimeGroupCapability.groupConfigurationSupportingAgentIds.map((agentId) => (
+                    <React.Fragment key={agentId}>
+                        {AGENTS_UI_BEHAVIOR[agentId].connectedServices?.renderPoolSettings?.({
+                            serviceId,
+                            policy: group.policy,
+                            disabled: !fallbackControlsEnabled,
+                            onPatchPolicy: patchPolicy,
+                        })}
+                    </React.Fragment>
+                ))}
                 <Item
                     testID="connected-services-pool-detail:auto-switch"
                     title={t('connectedServices.detail.groupDetail.autoSwitchTitle')}

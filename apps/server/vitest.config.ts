@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -9,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   test: {
+    ...landingVitestReporterConfig(),
     globals: true,
     environment: 'node',
     testTimeout: 20_000,

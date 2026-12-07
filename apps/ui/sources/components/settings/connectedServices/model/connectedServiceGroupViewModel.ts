@@ -146,6 +146,7 @@ export function normalizeConnectedServiceGroupPolicy(
 export function resolveConnectedServiceGroupStrategyLabel(strategy: ConnectedServiceAuthGroupPolicyV1['strategy']): string {
     if (strategy === 'expiry_first') return t('connectedServices.detail.groups.strategyExpiryFirst');
     if (strategy === 'per_session_softmax') return t('connectedServices.detail.groups.strategyPerSessionSoftmax');
+    if (strategy === 'per_session_uniform') return t('connectedServices.detail.groups.strategyPerSessionUniform');
     if (strategy === 'manual') return t('connectedServices.detail.groups.strategyManual');
     if (strategy === 'least_limited') return t('connectedServices.detail.groups.strategyLeastLimited');
     return t('connectedServices.detail.groups.strategyPriority');

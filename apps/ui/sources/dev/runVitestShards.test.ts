@@ -10,6 +10,7 @@ import {
     resolveVitestShardRange,
     resolveVitestShardTimeoutMs,
     resolveVitestPassthroughArgs,
+    resolveVitestShardConcurrency,
     runVitestShardRuns,
     shouldVitestShardRunProceedWithoutFiles,
     summarizeVitestShardOutcomes,
@@ -197,6 +198,7 @@ describe('apps/ui runVitestShards', () => {
             .mockResolvedValueOnce({ ok: true, code: 0, signal: null });
 
         const outcomes = await runVitestShardRuns({
+            concurrency: 1,
             shardFiles: [['/abs/a.test.ts'], ['/abs/b.test.ts'], ['/abs/c.test.ts']],
             runShard,
         });
@@ -211,6 +213,7 @@ describe('apps/ui runVitestShards', () => {
             .mockResolvedValueOnce({ ok: true, code: 0, signal: null });
 
         const outcomes = await runVitestShardRuns({
+            concurrency: 1,
             shardFiles: [['/abs/a.test.ts'], ['/abs/b.test.ts']],
             runShard,
         });
@@ -225,6 +228,7 @@ describe('apps/ui runVitestShards', () => {
         const shardFiles = Array.from({ length: 8 }, (_value, index) => [`/abs/${index + 1}.test.ts`]);
 
         const outcomes = await runVitestShardRuns({
+            concurrency: 1,
             shardFiles,
             startShard: 5,
             endShard: 8,
@@ -261,6 +265,7 @@ describe('apps/ui runVitestShards', () => {
             .mockResolvedValueOnce({ ok: true, code: 0, signal: null })
             .mockResolvedValueOnce({ ok: true, code: null, signal: 'SIGINT' });
         const outcomes = await runVitestShardRuns({
+            concurrency: 1,
             shardFiles: [
                 ['/abs/a.test.ts'],
                 ['/abs/b.test.ts'],
@@ -289,6 +294,73 @@ describe('apps/ui runVitestShards', () => {
         expect(summary.unexecutedCount).toBe(2);
         expect(summary.lines.join('\n')).toContain('ABORTED by SIGINT at shard 2/5');
         expect(summary.lines.join('\n')).toContain('1 empty, 2 unexecuted');
+    });
+
+    it('runs shards one at a time unless HAPPIER_UI_VITEST_SHARD_CONCURRENCY asks for more', () => {
+        expect(resolveVitestShardConcurrency({})).toBe(1);
+        expect(resolveVitestShardConcurrency({ HAPPIER_UI_VITEST_SHARD_CONCURRENCY: '8' })).toBe(8);
+        expect(resolveVitestShardConcurrency({ HAPPIER_UI_VITEST_SHARD_CONCURRENCY: '0' })).toBe(1);
+        expect(resolveVitestShardConcurrency({ HAPPIER_UI_VITEST_SHARD_CONCURRENCY: 'nope' })).toBe(1);
+    });
+
+    it('keeps at most the bounded number of shards in flight and reports outcomes in shard order', async () => {
+        let inFlight = 0;
+        let peak = 0;
+        const runShard = vi.fn(async ({ shard }: { shard: number }) => {
+            inFlight += 1;
+            peak = Math.max(peak, inFlight);
+            // Later shards finish first, so completion order differs from shard order.
+            await new Promise((resolve) => setTimeout(resolve, (10 - shard) * 3));
+            inFlight -= 1;
+            return shard === 5 ? { ok: true, code: 1, signal: null } : { ok: true, code: 0, signal: null };
+        });
+        const shardFiles = Array.from({ length: 9 }, (_, index) => [`/abs/${index}.test.ts`]);
+        const outcomes = await runVitestShardRuns({ shardFiles, concurrency: 3, runShard });
+        const summary = summarizeVitestShardOutcomes({ shardCount: 9, outcomes });
+
+        expect(peak).toBe(3);
+        expect(runShard).toHaveBeenCalledTimes(9);
+        expect(outcomes.map((entry) => entry.shard)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        expect(outcomes.filter((entry) => entry.outcome !== 'passed').map((entry) => entry.shard)).toEqual([5]);
+        // A failure in any shard fails the whole run, in parallel as in sequence.
+        expect(summary.exitCode).not.toBe(0);
+        expect(summary.lines.some((line) => line.includes('shard 5/9 FAILED'))).toBe(true);
+    });
+
+    it('in parallel, an interrupt leaves every shard not yet started unexecuted', async () => {
+        const runShard = vi.fn(async ({ shard }: { shard: number }) => (
+            shard === 1 ? { ok: true, code: null, signal: 'SIGINT' } : { ok: true, code: 0, signal: null }
+        ));
+        const shardFiles = Array.from({ length: 6 }, (_, index) => [`/abs/${index}.test.ts`]);
+        const outcomes = await runVitestShardRuns({ shardFiles, concurrency: 2, runShard });
+
+        expect(outcomes[0]?.outcome).toBe('aborted');
+        expect(outcomes.filter((entry) => entry.outcome === 'unexecuted').length).toBeGreaterThanOrEqual(4);
+        expect(summarizeVitestShardOutcomes({ shardCount: 6, outcomes }).exitCode).toBe(130);
+    });
+
+    it('records a shard that throws as failed and still awaits the shards beside it', async () => {
+        const finished: number[] = [];
+        const runShard = vi.fn(async ({ shard }: { shard: number }) => {
+            if (shard === 1) throw new Error('spawn failed');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            finished.push(shard);
+            return { ok: true, code: 0, signal: null };
+        });
+        const shardFiles = Array.from({ length: 4 }, (_, index) => [`/abs/${index}.test.ts`]);
+        const outcomes = await runVitestShardRuns({ shardFiles, concurrency: 2, runShard });
+
+        // Every other shard ran to its end before the pool returned: none was left running unawaited.
+        expect(finished.sort()).toEqual([2, 3, 4]);
+        expect(outcomes.map((entry) => entry.outcome)).toEqual(['failed', 'passed', 'passed', 'passed']);
+        const summary = summarizeVitestShardOutcomes({ shardCount: 4, outcomes });
+        expect(summary.exitCode).not.toBe(0);
+        expect(summary.lines.join('\n')).toContain('shard 1/4 FAILED (could not run: spawn failed)');
+    });
+
+    it('refuses a concurrency that is not a positive integer', async () => {
+        await expect(runVitestShardRuns({ shardFiles: [['/abs/a.test.ts']], concurrency: 0, runShard: vi.fn() }))
+            .rejects.toThrow(RangeError);
     });
 
     it('refuses to report a zero-file sharded run as green unless --passWithNoTests was asked for', () => {

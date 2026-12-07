@@ -35,3 +35,19 @@ describe('getClaudeRemoteSystemPrompt', () => {
     expect(prompt).not.toContain('Do not create TODO');
   });
 });
+
+describe('getClaudeRemoteSystemPrompt single reliability block', () => {
+  const RELIABILITY = 'RELIABILITY RULES (IMPORTANT)';
+  const count = (text: string) => text.split(RELIABILITY).length - 1;
+
+  it('adds the reliability block when the target prompt does not have it', () => {
+    expect(count(getClaudeRemoteSystemPrompt({ disableTodos: false, alreadyPresentIn: 'base' }))).toBe(1);
+  });
+
+  it('does not add it again when the effective coding prompt already carries it', () => {
+    const existing = `base\n\n${systemPrompt()}`;
+    const remote = getClaudeRemoteSystemPrompt({ disableTodos: true, alreadyPresentIn: existing });
+    expect(count(`${existing}\n\n${remote}`)).toBe(1);
+    expect(remote).toContain('Do not create TODO');
+  });
+});

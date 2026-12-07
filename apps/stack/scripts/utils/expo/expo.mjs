@@ -232,6 +232,7 @@ export async function waitForExpoMetroRunning(
         { port: p, ownerPid: Number(currentOwnerPid), env },
         { listListenPidsWithStatusImpl, getProcessGroupIdImpl, isWindowsDescendantProcessImpl, platform },
       );
+      if (lastOwnership.observation?.status === 'unsupported') break;
       if (lastOwnership.status === 'owned') {
         return {
           ok: true,

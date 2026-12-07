@@ -67,6 +67,8 @@ async function fixture(options: Readonly<{
   activeProfileId?: string;
   sharedSwitchResult?: Awaited<ReturnType<PerSessionFailoverCoordinator['switchAfterClassifiedFailure']>>;
   heldProfileIds?: ReadonlyArray<string>;
+  clock?: { now: number };
+  uniformSample?: () => number;
 }> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-'));
   const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
@@ -106,9 +108,9 @@ async function fixture(options: Readonly<{
     ownerMachineId: 'machine-1',
     reservationApi: null,
     quotaFreshnessMs: 300_000,
-    nowMs: () => NOW,
+    nowMs: () => options.clock?.now ?? NOW,
     deadlineMs: 30_000,
-    uniformSample: () => 0.5,
+    uniformSample: options.uniformSample ?? (() => 0.5),
   });
   return { coordinator, ledger, applyAssignment, recordFailure, switchSharedGroup, getBinding: () => binding };
 }
@@ -158,6 +160,28 @@ describe('PerSessionFailoverCoordinator', () => {
     const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
     expect(result.status).toBe(expected === null ? 'no_eligible_member' : 'switched');
     expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual(expected === null ? [] : [expected]);
+  });
+
+  it.each([
+    { earlyRoom: 4, expected: 'c' },
+    { earlyRoom: 5, expected: 'b' },
+  ])('ranks transient uniform replacements by reset and enforces the floor at $earlyRoom', async ({ earlyRoom, expected }) => {
+    const limited = (remainingPct: number, resetAtMs: number) => ({
+      capacityLimitedUntilMs: NOW + 1_000,
+      quotaSnapshot: { capturedAtMs: NOW, meters: [{
+        meterId: 'seven_day', providerLimitId: 'seven_day', limitCategory: 'usage_limit' as const, remainingPct, resetAtMs,
+      }] },
+    });
+    const groupId = 'claude-all';
+    const f = await fixture({
+      groupId,
+      policy: { strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' },
+      uniformSample: () => expected === 'b' ? 0.99 : 0,
+      metersByProfile: new Map([['b', limited(earlyRoom, NOW + 200)], ['c', limited(90, NOW + 300)]]),
+    });
+    const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
+    expect(result.status).toBe('switched');
+    expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual([expected]);
   });
 
   it('moves only the failing session onto its own replacement, keeping the applied member until adoption', async () => {
@@ -325,5 +349,44 @@ describe('PerSessionFailoverCoordinator', () => {
       expect(result).toMatchObject({ status: 'switched', activeProfileId: 'c', generation: 5 });
       expect(f.applyAssignment.mock.calls[0]![0].binding.materializedAssignment).toMatchObject({ profileId: 'c', home: 'group' });
     });
+  });
+});
+
+describe('PerSessionFailoverCoordinator under per_session_uniform', () => {
+  const uniformPolicy = { strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' };
+
+  it('hops many times in one turn, ignoring the 1-per-turn and 3-per-hour limits, and starts over once every member has failed', async () => {
+    const clock = { now: NOW };
+    let sample = 0;
+    // Every account reads as spent: eligibility is only a hint, so each hop still redraws.
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 0, c: 0 }, clock, uniformSample: () => (sample = (sample + 0.37) % 1) });
+    let failed = 'a';
+    const visited: string[] = [];
+    for (let hop = 0; hop < 20; hop += 1) {
+      clock.now += 1_000;
+      const result = await f.coordinator.switchAfterClassifiedFailure({
+        ...failure, observedProfileId: failed, switchesThisTurn: hop, sessionSwitchesThisHour: hop,
+      });
+      expect(result).toMatchObject({ status: 'switched' });
+      const target = f.applyAssignment.mock.calls.at(-1)![0].profileId;
+      expect(target).not.toBe(failed);
+      visited.push(target);
+      failed = target;
+    }
+    expect(f.applyAssignment).toHaveBeenCalledTimes(20);
+    // More hops than members: the draw restarted from the full set rather than giving up.
+    expect(new Set(visited)).toEqual(new Set(['a', 'b', 'c']));
+  });
+
+  it('stops only at the generous per-turn hop cap, and softmax keeps its own 1-per-turn limit', async () => {
+    const uniform = await fixture({ policy: uniformPolicy });
+    expect(await uniform.coordinator.switchAfterClassifiedFailure({ ...failure, switchesThisTurn: 63, sessionSwitchesThisHour: 500 }))
+      .toMatchObject({ status: 'switched' });
+    const capped = await fixture({ policy: uniformPolicy });
+    expect(await capped.coordinator.switchAfterClassifiedFailure({ ...failure, switchesThisTurn: 64 }))
+      .toMatchObject({ status: 'switch_limit_reached' });
+    const softmax = await fixture();
+    expect(await softmax.coordinator.switchAfterClassifiedFailure({ ...failure, switchesThisTurn: 1 }))
+      .toMatchObject({ status: 'switch_limit_reached' });
   });
 });

@@ -16,6 +16,7 @@ import type { NormalizedProviderUsageLimitDetailsV1 } from '../connectedServices
 import type { EnhancedMode } from '../loop';
 import { Session } from '../session';
 import {
+    type ClaudeQuotaEvidenceCapture,
     recordClaudeRateLimitQuotaEvidence,
     surfaceClaudeRateLimitRuntimeIssue,
     surfaceClaudeRuntimeAuthFailure,
@@ -101,14 +102,11 @@ function createComposedHarness() {
     // Exactly the launcher's Agent SDK runner callbacks (claudeRemoteLauncher remote runner options).
     const launcherCallbacks = {
         onThinkingChange: session.onThinkingChange,
-        onRateLimitEvent: async (
-            details: NormalizedProviderUsageLimitDetailsV1,
-            observedWindows: readonly NormalizedProviderUsageLimitDetailsV1[],
-        ) => {
-            await surfaceClaudeRateLimitRuntimeIssue(session, details, '[remote]', { observedWindows });
+        onRateLimitEvent: async (details: NormalizedProviderUsageLimitDetailsV1) => {
+            await surfaceClaudeRateLimitRuntimeIssue(session, details, '[remote]');
         },
-        onQuotaEvidence: async (windows: readonly NormalizedProviderUsageLimitDetailsV1[]) => {
-            await recordClaudeRateLimitQuotaEvidence(session, windows, '[remote]');
+        onQuotaEvidence: async (windows: readonly NormalizedProviderUsageLimitDetailsV1[], capture?: ClaudeQuotaEvidenceCapture) => {
+            await recordClaudeRateLimitQuotaEvidence(session, windows, '[remote]', capture);
         },
         onRuntimeAuthFailureEvent: async (error: unknown) => {
             await surfaceClaudeRuntimeAuthFailure(session, error, '[remote]');
