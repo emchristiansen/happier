@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SESSION_HISTORY_BATCH_SIZE } from './deleteSessionHistoryBatch';
 import { createInTxHarness } from '@/app/api/testkit/txHarness';
 
 const emitUpdate = vi.fn();
@@ -32,7 +33,9 @@ vi.mock('@/utils/logging/log', () => ({ log: vi.fn() }));
 
 const findFirst = vi.fn();
 const deleteSession = vi.fn(async () => ({ count: 1 }));
-const deleteMessages = vi.fn(async () => ({ count: 2 }));
+const findMessages = vi.fn<(args: { take: number }) => Promise<Array<{ id: string }>>>();
+const emptyHistory = { findMany: async () => [] };
+const deleteMessages = vi.fn(async (_args: { where: { sessionId?: string; id?: { in: string[] } } }) => ({ count: 2 }));
 const deleteReports = vi.fn(async () => ({ count: 1 }));
 const deleteAccessKeys = vi.fn(async () => ({ count: 1 }));
 
@@ -42,8 +45,11 @@ vi.mock('@/storage/inTx', () => {
                 findFirst,
                 deleteMany: deleteSession,
             },
-            sessionMessage: { deleteMany: deleteMessages },
-            usageReport: { deleteMany: deleteReports },
+            sessionMessage: { findMany: findMessages, deleteMany: deleteMessages },
+            sessionTurn: emptyHistory, sessionTurnMutationReceipt: emptyHistory,
+            sessionPendingMessage: emptyHistory, sessionSystemRecord: emptyHistory,
+            sessionShareAccessLog: emptyHistory, publicShareAccessLog: emptyHistory,
+            usageReport: { ...emptyHistory, deleteMany: deleteReports },
             accessKey: { deleteMany: deleteAccessKeys },
         }));
 
@@ -53,6 +59,9 @@ vi.mock('@/storage/inTx', () => {
 describe('deleteOwnedSession', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        findFirst.mockReset();
+        findMessages.mockReset().mockResolvedValue([]);
+        deleteMessages.mockReset().mockResolvedValue({ count: 2 });
     });
 
     it('deletes a session by id for system-initiated retention and emits owner + share updates', async () => {
@@ -103,6 +112,63 @@ describe('deleteOwnedSession', () => {
 
         expect(ok).toBe(false);
         expect(deleteSession).not.toHaveBeenCalled();
+    });
+
+    it('deletes a small owner session and notifies its recipients in one transaction', async () => {
+        const { deleteOwnedSession } = await import('./deleteOwnedSession');
+        findFirst.mockResolvedValueOnce({ id: 's1', accountId: 'owner', shares: [{ sharedWithUserId: 'u2' }] });
+        findMessages.mockResolvedValueOnce([{ id: 'm1' }, { id: 'm2' }]);
+
+        await expect(deleteOwnedSession({ sessionId: 's1', ownerAccountId: 'owner', reason: 'user_request' })).resolves.toBe(true);
+
+        expect(findFirst).toHaveBeenCalledTimes(1);
+        expect(deleteMessages.mock.calls).toEqual([[{ where: { sessionId: 's1' } }]]);
+        expect(deleteSession).toHaveBeenCalledTimes(1);
+        expect(markAccountChanged).toHaveBeenCalledTimes(2);
+        expect(emitUpdate).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([false, true])('commits bounded message batches and finalizes once (interrupt: %s)', async (interrupt) => {
+        const { deleteOwnedSession } = await import('./deleteOwnedSession');
+        const request = { sessionId: 's1', ownerAccountId: 'owner', reason: 'user_request' } as const;
+        const rows = new Set(Array.from({ length: SESSION_HISTORY_BATCH_SIZE * 2 + 1 }, (_, i) => String(i)));
+        let exists = true;
+        findFirst.mockImplementation(async ({ where }) => exists && where.accountId === 'owner'
+            ? { id: 's1', accountId: 'owner', shares: [] } : null);
+        let stop = interrupt;
+        findMessages.mockImplementation(async ({ take }) => {
+            if (stop && rows.size === SESSION_HISTORY_BATCH_SIZE + 1) {
+                stop = false;
+                throw new Error('interrupted between batches');
+            }
+            return [...rows].slice(0, take).map(id => ({ id }));
+        });
+        deleteMessages.mockImplementation(async ({ where }) => {
+            const ids = where.id?.in ?? [...rows];
+            expect(ids.length).toBeLessThanOrEqual(SESSION_HISTORY_BATCH_SIZE);
+            for (const id of ids) expect(rows.delete(id)).toBe(true);
+            return { count: ids.length };
+        });
+        deleteSession.mockImplementationOnce(async () => {
+            exists = false;
+            return { count: 1 };
+        });
+
+        if (interrupt) {
+            await expect(deleteOwnedSession(request)).rejects.toThrow('interrupted between batches');
+            expect(rows.size).toBe(SESSION_HISTORY_BATCH_SIZE + 1);
+            expect(exists).toBe(true);
+            expect(markAccountChanged).not.toHaveBeenCalled();
+            expect(emitUpdate).not.toHaveBeenCalled();
+        }
+        await expect(deleteOwnedSession(request)).resolves.toBe(true);
+        expect(rows.size).toBe(0);
+        expect(exists).toBe(false);
+        // The harness creates a new message delegate for every transaction.
+        expect(new Set(deleteMessages.mock.contexts).size).toBe(3);
+        await expect(deleteOwnedSession(request)).resolves.toBe(false);
+        expect(markAccountChanged).toHaveBeenCalledTimes(1);
+        expect(emitUpdate).toHaveBeenCalledTimes(1);
     });
 
     it('merges a sessionWhereGuard into the transactional lookup for retention safety', async () => {
