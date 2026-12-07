@@ -1549,6 +1549,11 @@ describe('Claude subscription placement', () => {
   };
   const opus = 'claude-opus-5-5';
   const fable = 'claude-fable-5-2';
+  it('ranks elapsed placement windows as unknown and keeps current limits', () => {
+    expect(choose([[weekly(90, 999)], [meter('seven_day', 20, null)]], opus)).toBe('1');
+    expect(choose([[weekly(4, 1000), meter('five_hour', 30, 2000)]], opus)).toBe('0');
+    expect(choose([[weekly(4, 1000), meter('five_hour', 4, 2000)]], opus)).toBeUndefined();
+  });
   it('requires five points in each applicable window, including exactly five', () => {
     expect(choose([[weekly(4, 2000)], [weekly(5, 3000)]], opus)).toBe('1');
     expect(choose([[weekly(80, 2000), meter('five_hour', 4, 1900)]], opus)).toBeUndefined();

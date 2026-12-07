@@ -184,6 +184,25 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual([expected]);
   });
 
+  it.each([
+    { capturedAtMs: NOW - 400_000, resetAtMs: NOW - 1, expected: ['b'] },
+    { capturedAtMs: NOW, resetAtMs: NOW + 1_000, expected: [] },
+  ])('judges the sole replacement by its current weekly window: %o', async ({ capturedAtMs, resetAtMs, expected }) => {
+    const groupId = 'claude-all';
+    const f = await fixture({
+      groupId, heldProfileIds: ['c'],
+      policy: { strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' },
+      metersByProfile: new Map([['b', {
+        capacityLimitedUntilMs: NOW + 1_000,
+        quotaSnapshot: { capturedAtMs, meters: [{
+          meterId: 'seven_day', providerLimitId: 'seven_day', limitCategory: 'usage_limit', remainingPct: 4, resetAtMs,
+        }] },
+      }]]),
+    });
+    await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
+    expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual(expected);
+  });
+
   it('moves only the failing session onto its own replacement, keeping the applied member until adoption', async () => {
     const f = await fixture();
     const result = await f.coordinator.switchAfterClassifiedFailure(failure);

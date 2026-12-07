@@ -10,7 +10,7 @@ import type { ConnectedServiceBindingSelection } from '../../parseConnectedServi
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
 import {
-  ageElapsedExhaustedAllowances,
+  ageElapsedAllowances,
   hasRecordedUsageLimitAwaitingReset,
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
   hasSpentUsageWindowAwaitingReset,
@@ -120,11 +120,12 @@ export function isPerSessionMemberEligible(
   // The fallback reads the same model-scoped quota the selector judged (#130 read, follow-up 4): a
   // target whose Fable week is spent is not kept for a Fable session.
   const rawSnapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
-  const snapshot = selectionSnapshot(rawSnapshot ?? null, { group: state, requiredModelIds });
+  const context = { group: state, requiredModelIds };
+  const scoped = selectionSnapshot(rawSnapshot ?? null, context);
   const placement = resolveGroupPlacement(state);
+  const snapshot = placement ? ageElapsedAllowances(scoped, nowMs, context) : scoped;
   if (placement && transientExclusionsAllowed) {
-    const current = ageElapsedExhaustedAllowances(snapshot, nowMs, { group: state, requiredModelIds });
-    if (current?.effectiveRemainingPercent != null && current.effectiveRemainingPercent < placement.minimumRoom) return false;
+    if (snapshot?.effectiveRemainingPercent != null && snapshot.effectiveRemainingPercent < placement.minimumRoom) return false;
   }
   if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;

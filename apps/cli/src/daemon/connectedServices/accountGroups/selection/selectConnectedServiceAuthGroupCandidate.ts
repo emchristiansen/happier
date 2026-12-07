@@ -350,21 +350,21 @@ function isQuotaSnapshotWithinFreshnessWindow(
 
 /** An elapsed allowance is unknown, never positive recovery proof. No reset means
  * the observed exhaustion still applies; age alone cannot invent replenishment. */
-export function ageElapsedExhaustedAllowances(
+export function ageElapsedAllowances(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
   nowMs: number,
   context: Readonly<{ group?: PlacementGroup; requiredModelIds?: readonly string[] }>,
 ): ConnectedServiceAuthGroupQuotaSnapshot | null {
   if (!snapshot) return null;
+  const placement = resolveGroupPlacement(context.group);
   const expired = (snapshot.meters ?? []).filter((meter) => (
-    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter)
+    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && (placement || meterIsExhausted(meter))
     && meter.resetAtMs !== null && meter.resetAtMs <= nowMs
   ));
   if (expired.length === 0) return snapshot;
   const aged = { ...snapshot, exhausted: false, effectiveRemainingPercent: null,
     meters: snapshot.meters?.map((meter) => expired.includes(meter) ? { ...meter, remainingPct: null } : meter),
   };
-  const placement = resolveGroupPlacement(context.group);
   if (!placement) return aged;
   const measured = placement.measure({ ...aged, placementMeters: undefined }, context.requiredModelIds ?? []);
   return { ...aged, effectiveRemainingPercent: measured.effectiveRemainingPercent,
@@ -806,11 +806,11 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       ? state?.quotaSnapshot ?? null
       : null;
     const observedQuotaSnapshot = freshQuotaSnapshot ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : null);
-    const quotaSnapshot = acceptLastKnownQuota
-      ? ageElapsedExhaustedAllowances(observedQuotaSnapshot, params.nowMs, params) : observedQuotaSnapshot;
+    const quotaSnapshot = placement || acceptLastKnownQuota
+      ? ageElapsedAllowances(observedQuotaSnapshot, params.nowMs, params) : observedQuotaSnapshot;
     const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
       state,
-      quotaSnapshot: freshQuotaSnapshot,
+      quotaSnapshot: placement && freshQuotaSnapshot ? quotaSnapshot : freshQuotaSnapshot,
       quotaFreshnessMs: params.quotaFreshnessMs,
       policy: params.policy,
       nowMs: params.nowMs,
