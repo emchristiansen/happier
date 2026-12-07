@@ -1464,8 +1464,12 @@ export class ApiSessionClient extends EventEmitter {
                 const recovery = this.usageLimitRecoveryRuntime;
                 if (recovery) void recovery.observeFailure(issue).catch(recovery.reportError);
             },
+            onTurnCompleted: (observedAt) => {
+                const recovery = this.usageLimitRecoveryRuntime;
+                if (recovery) void recovery.observeSupersession(observedAt).catch(recovery.reportError);
+            },
             onTurnLifecycleEvent: (event, terminalStatus, turnId) => {
-                if (event !== 'assistant_message_end' || terminalStatus !== 'failed') {
+                if (event !== 'assistant_message_end') {
                     const recovery = this.usageLimitRecoveryRuntime;
                     if (recovery) void recovery.observeSupersession().catch(recovery.reportError);
                 }

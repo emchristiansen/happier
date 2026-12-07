@@ -240,11 +240,16 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
         connectedServices: deps.getMetadata()?.connectedServices });
       if (intent) await arm(intent, intent.resetAtMs === null && issue.usageLimit.retryAfterMs == null);
     },
-    observeSupersession: async () => {
+    observeSupersession: async (completedAtMs?: number) => {
+      if (disposed || (completedAtMs !== undefined && acceptedFailure && acceptedFailure.occurredAt > completedAtMs)) return;
       acceptedFailure = null;
       const intent = read();
-      if (intent && !intent.runtimeAuthRecoveryAttemptId) await scheduler.cancelExact({ sessionId: deps.sessionId,
-        issueFingerprint: intent.issueFingerprint, armedAtMs: intent.armedAtMs });
+      if (!intent || (completedAtMs !== undefined && intent.armedAtMs > completedAtMs)) return;
+      // Starting or cancelling a turn cannot settle a runtime-auth wait on another account.
+      if (intent.runtimeAuthRecoveryAttemptId && (completedAtMs === undefined
+        || (intent.status !== 'waiting' && intent.status !== 'exhausted'))) return;
+      await scheduler.cancelExact({ sessionId: deps.sessionId, issueFingerprint: intent.issueFingerprint,
+        armedAtMs: intent.armedAtMs, runtimeAuthRecoveryAttemptId: intent.runtimeAuthRecoveryAttemptId });
     },
     dispose: () => { disposed = true; scheduler.dispose(); },
     reportError: (error: unknown) => logger.warn('[usage-limit-recovery] Session recovery could not progress', {

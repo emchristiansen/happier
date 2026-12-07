@@ -14,6 +14,7 @@ import { routeSessionUsageLimitRecoveryCheckNow } from './sessionUsageLimitRecov
 import { createSessionUsageLimitRecoveryRuntime } from './createSessionUsageLimitRecoveryRuntime';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { createSessionTurnLifecycle } from '@/agent/runtime/session/turn/lifecycle';
+import { getSessionStatus } from '@/session/services/getSessionStatus';
 import { resetServerFeaturesClientForTests } from '@/features/serverFeaturesClient';
 import * as accountSettingsCache from '@/settings/accountSettings/accountSettingsCache';
 import { DEFAULT_USAGE_LIMIT_CHECK_NOW_THROTTLE_MS } from './usageLimitCheckNowRateLimiter';
@@ -121,6 +122,40 @@ async function createQuotaProbeServer(root: string, usedPercent: number, resetAt
 }
 
 describe('generic usage-limit continuation through the session control boundary', () => {
+  it.each([
+    { status: 'exhausted', armedAtMs: 100, expected: 'cancelled' },
+    { status: 'waiting', armedAtMs: 100, expected: 'cancelled' },
+    { status: 'exhausted', armedAtMs: 201, expected: 'exhausted' },
+    { status: 'waiting', armedAtMs: 201, expected: 'waiting' },
+  ] as const)('reports $expected for a $status recovery armed at $armedAtMs after completion at 200', async ({
+    status, armedAtMs, expected,
+  }) => {
+    const fixture = createLiveFixture({ metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status, issueFingerprint: 'quota-interruption', runtimeAuthRecoveryAttemptId: 'previous-account',
+      armedAtMs, resetAtMs: null, nextCheckAtMs: 300, attemptCount: 1, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    let cleanup: Promise<void> | undefined;
+    const turns = createSessionTurnLifecycle({
+      sessionId: fixture.sessionId,
+      now: () => 150,
+      enqueueSessionTurn: async () => {},
+      onTurnCompleted: (observedAt) => { cleanup = fixture.runtime.observeSupersession(observedAt); },
+    });
+    try {
+      await turns.beginTurn({ provider: 'codex' });
+      await turns.completeTurn({ provider: 'codex', observedAt: 200 });
+      await cleanup;
+      expect(await getSessionStatus({ credentials, idOrPrefix: fixture.sessionId, live: false })).toMatchObject({
+        ok: true, usageLimitRecovery: { state: 'present', recovery: { status: expected, armedAtMs } },
+      });
+      expect(fixture.readRecovery().nextCheckAtMs).toBe(expected === 'cancelled' ? null : 300);
+    } finally {
+      turns.dispose();
+      fixture.runtime.dispose();
+    }
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     network.enqueue.mockResolvedValue({ didWrite: true, terminal: false });
