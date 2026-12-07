@@ -113,8 +113,7 @@ export type PlacementGroup = Readonly<{ serviceId: string; groupId: string }>;
 export type ConnectedAccountDescriptor = Readonly<{
   groupPlacement?: Readonly<{
     groupId: string;
-    minimumRoom: number;
-    measure: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModelIds: readonly string[]) => ConnectedServiceAuthGroupQuotaSnapshot;
+    rank: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, modelIds: readonly string[], nowMs: number) => { qualified: boolean; deadline: number; remaining: number | null };
   }>;
   id: ConnectedServiceId;
   displayName: string;

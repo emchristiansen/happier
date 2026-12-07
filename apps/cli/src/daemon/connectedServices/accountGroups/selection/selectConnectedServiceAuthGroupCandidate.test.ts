@@ -1552,37 +1552,69 @@ describe('Claude subscription placement', () => {
   it('ranks elapsed placement windows as unknown and keeps current limits', () => {
     expect(choose([[weekly(90, 999)], [meter('seven_day', 20, null)]], opus)).toBe('1');
     expect(choose([[weekly(4, 1000), meter('five_hour', 30, 2000)]], opus)).toBe('0');
-    expect(choose([[weekly(4, 1000), meter('five_hour', 4, 2000)]], opus)).toBeUndefined();
+    expect(choose([[weekly(4, 1000), meter('five_hour', 4, 2000)]], opus)).toBe('0');
   });
-  it('requires five points in each applicable window, including exactly five', () => {
+  it('prefers five points of room and keeps a sole member below the floor', () => {
     expect(choose([[weekly(4, 2000)], [weekly(5, 3000)]], opus)).toBe('1');
-    expect(choose([[weekly(80, 2000), meter('five_hour', 4, 1900)]], opus)).toBeUndefined();
+    expect(choose([[weekly(80, 2000), meter('five_hour', 4, 1900)]], opus)).toBe('0');
     expect(choose([[weekly(80, 2000), meter('five_hour', 5, 1900)]], opus)).toBe('0');
     expect(choose([[weekly(80, 2000), meter('five_hour', null, null, false)]], opus)).toBe('0');
   });
   it.each(['seven_day_fable', 'seven_day_overage_included'])('applies %s only to Fable', id => {
-    const windows = [[weekly(70, 2000), meter(id, 0, 2000)]];
+    const windows = [[weekly(70, 2000), meter(id, 4, 1900)], [weekly(60, 3000), meter(id, 30, 2500)]];
     expect(choose(windows, opus)).toBe('0');
-    expect(choose(windows, fable)).toBeUndefined();
-    expect(choose([[weekly(70, 2000)]], fable)).toBe('0');
-    expect(choose([[weekly(70, 2000), meter(id, 0, 2000, false)], [weekly(60, 3000), meter(id, 20, 3000)]], fable)).toBe('1');
-    expect(choose([[weekly(70, 2000), meter(id, 0, 2000, false)]], fable)).toBe('0');
+    expect(choose(windows, fable)).toBe('1');
+    expect(choose([windows[0]!], fable)).toBe('0');
+    const deadlines = [[weekly(70, 3000), meter(id, 60, 1500)], [weekly(70, 2000), meter(id, 60, 2500)]];
+    expect(choose(deadlines, opus)).toBe('1');
+    expect(choose(deadlines, fable)).toBe('0');
   });
-  it('checks the five-hour window even when only weekly usage was selected for group telemetry', () => {
-    const state = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+  it.each(['per_session_uniform', 'per_session_softmax'] as const)('keeps the deployed %s tier ahead of reset preference', strategy => {
+    const state = (remaining: number, reset: number) => ({ quotaSnapshot: {
+      capturedAtMs: 999, effectiveRemainingPercent: remaining, meters: [weekly(remaining, reset)],
+    } });
+    const selected = selectConnectedServiceAuthGroupCandidate({
+      group, nowMs: 1000, quotaFreshnessMs: 60000, activeProfileId: null,
+      policy: { ...basePolicy, strategy, softSwitchRemainingPercent: 40 },
+      members: [member('early', 1, 0), member('late', 2, 0)], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map([['early', state(30, 2000)], ['late', state(80, 3000)]]),
+      perSession: { reservationCountsByProfileId: new Map([['early', 2]]), recentFailedAttemptCountsByProfileId: new Map(),
+        degraded: false, uniformSample: 0 },
+    });
+    expect(selected.selected?.profileId).toBe('late');
+    expect(selected.perSessionDecision?.selectedProbability).toBe(1);
+  });
+  it('orders by the reported five-hour room when group telemetry selects only weekly usage', () => {
+    const state = (reset: number, shortRoom: number) => buildConnectedServiceAuthGroupRuntimeStateFromMeters({
       group, capturedAtMs: 999, selection: { mode: 'selected', providerLimitIds: ['seven_day'] },
-      meters: [weekly(80, 3000), meter('five_hour', 2, 2000)].map(row => ({
+      meters: [weekly(80, reset), meter('five_hour', shortRoom, 2000)].map(row => ({
         ...row, label: row.meterId, status: 'ok', unit: 'unknown', utilizationPct: 100 - row.remainingPct!,
         used: null, limit: null, resetsAt: row.resetAtMs, details: {},
       })),
     });
-    expect(state.quotaSnapshot?.meters?.map(row => row.meterId)).toEqual(['seven_day']);
+    const early = state(2000, 2);
+    const late = state(3000, 20);
+    expect(early.quotaSnapshot?.meters?.map(row => row.meterId)).toEqual(['seven_day']);
     const result = selectConnectedServiceAuthGroupCandidate({
       group, nowMs: 1000, quotaFreshnessMs: 60000, activeProfileId: null, policy: basePolicy,
-      members: [member('measured', 1, 0)], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
-      memberStatesByProfileId: new Map([['measured', state]]),
+      members: [member('early', 1, 0), member('late', 2, 0)], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map([['early', early], ['late', late]]),
     });
-    expect(result.excluded).toEqual([{ profileId: 'measured', reason: 'insufficient_quota_room' }]);
+    expect(result.selected?.profileId).toBe('late');
+    expect(result.excluded).toEqual([]);
+  });
+  it('keeps the included Opus allowance ahead of an earlier credits-only reset', () => {
+    const state = (reset: number, opusRoom: number) => ({ quotaSnapshot: {
+      capturedAtMs: 999, effectiveRemainingPercent: 50, creditsAvailable: true, meters: [weekly(50, reset)],
+      modelScopedMeters: [{ modelScope: 'opus', meter: meter('seven_day_opus', opusRoom, reset) }],
+    } });
+    const selected = selectConnectedServiceAuthGroupCandidate({
+      group, nowMs: 1000, quotaFreshnessMs: 60000, activeProfileId: null, policy: basePolicy,
+      requiredModelIds: [opus], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      members: [member('A', 1, 0), member('B', 2, 0)],
+      memberStatesByProfileId: new Map([['A', state(2000, 0)], ['B', state(3000, 50)]]),
+    });
+    expect(selected.selected?.profileId).toBe('B');
   });
   it('keeps a spent scoped allowance as a delivery blocker for its model and for an unknown model', () => {
     const state = { quotaSnapshot: {
@@ -1600,7 +1632,7 @@ describe('Claude subscription placement', () => {
   });
   it('prefers read members, then weekly reset, then usable room', () => {
     expect(choose([null, [weekly(70, 4000)], [weekly(20, 3000)], [weekly(40, 3000)]], opus)).toBe('3');
-    expect(choose([[weekly(3, 2000)], null], opus)).toBe('1');
+    expect(choose([[weekly(3, 2000)]], opus)).toBe('0');
   });
 });
 

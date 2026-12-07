@@ -331,7 +331,8 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         memberStatesByProfileId, memberHolds,
         unavailableProfileIds,
         switchReason: input.reason,
-        requiredModelIds: requiredGroupModels(input.state, input.requiredModelIds),
+        requiredModelIds: input.state.requiredModelIds,
+        placementModelIds: requiredGroupModels(input.state, input.requiredModelIds),
         quotaProbeDeferredUntilMsByProfileId: input.state.quotaProbeDeferredUntilMsByProfileId,
         ...(input.providerLimitId === undefined ? {} : { providerLimitId: input.providerLimitId }),
         ...(input.allowCurrentProfileRetry === undefined
@@ -490,7 +491,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       trigger: input.trigger,
     });
     // This operation's provider admission evidence survives a server CAS reload.
-    const observed = { ...observedState, requiredModelIds: requiredGroupModels(observedState, input.requiredModelIds), quotaProbeDeferredUntilMsByProfileId:
+    const observed = { ...observedState, quotaProbeDeferredUntilMsByProfileId:
       input.loaded.quotaProbeDeferredUntilMsByProfileId ?? observedState.quotaProbeDeferredUntilMsByProfileId };
     if (observed.generation <= input.loaded.generation) return null;
     if (normalizeProfileId(observed.activeProfileId) === normalizeProfileId(input.loaded.activeProfileId)) {
@@ -504,6 +505,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     }
     const observedGenerationSelection = selectConnectedServiceAuthGroupCandidate({
       group: observed,
+      placementModelIds: requiredGroupModels(observed, input.requiredModelIds),
       lastSwitchReason: observed.lastSwitchReason,
       lastSwitchAt: observed.lastSwitchAt,
       nowMs: this.deps.nowMs(),
@@ -518,7 +520,6 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       quotaProbeDeferredUntilMsByProfileId: observed.quotaProbeDeferredUntilMsByProfileId,
     });
     if (!isProfileEligibleForObservedGeneration({
-      group: observed, requiredModelIds: observed.requiredModelIds,
       profileId: observedActiveProfileId,
       reason: input.reason ?? '',
       nowMs: this.deps.nowMs(),
@@ -1364,7 +1365,8 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
             switchReason: input.reason,
             providerLimitId: input.providerLimitId,
-            requiredModelIds: requiredGroupModels(loaded, input.requiredModelIds),
+            requiredModelIds: loaded.requiredModelIds,
+            placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
             acceptLastKnownQuota: loaded.lastSwitchReason === 'manual',
             allowCurrentProfileRetry: input.allowCurrentProfileRetry === true,
             quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
@@ -1478,12 +1480,12 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
             switchReason: input.reason,
             providerLimitId: input.providerLimitId,
-            requiredModelIds: requiredGroupModels(loaded, input.requiredModelIds),
+            requiredModelIds: loaded.requiredModelIds,
+            placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
             allowCurrentProfileRetry,
             quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
           });
           if (isProfileEligibleForObservedGeneration({
-            group: loaded, requiredModelIds: requiredGroupModels(loaded, input.requiredModelIds),
             profileId: loadedActiveProfileId,
             reason: input.reason,
             nowMs: this.deps.nowMs(),
@@ -1602,7 +1604,8 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           activeProfileId: loaded.activeProfileId, policy: loaded.policy,
           members: loaded.members, memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
           providerLimitId: input.providerLimitId,
-          requiredModelIds: requiredGroupModels(loaded, input.requiredModelIds),
+          requiredModelIds: loaded.requiredModelIds,
+          placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
           unavailableProfileIds,
           quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
         });
@@ -1655,7 +1658,8 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
               activeProfileId: loaded.activeProfileId, allowCurrentProfileRetry: true,
               policy: loaded.policy, members: loaded.members, memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
               providerLimitId: input.providerLimitId,
-              requiredModelIds: requiredGroupModels(loaded, input.requiredModelIds),
+              requiredModelIds: loaded.requiredModelIds,
+              placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
               unavailableProfileIds,
               quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
             });

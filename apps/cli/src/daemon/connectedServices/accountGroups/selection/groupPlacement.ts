@@ -1,41 +1,62 @@
-import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
-import { connectedServiceQuotaModelScopeAppliesToModels, scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
-import type { ConnectedServiceAuthGroupCandidate, ConnectedServiceAuthGroupQuotaSnapshot } from './selectConnectedServiceAuthGroupCandidate';
+import { isConnectedServiceQuotaObservationFresh } from '@happier-dev/protocol';
 
-export function selectionSnapshot(
-  snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
-  context: Readonly<{ group?: PlacementGroup; requiredModelIds?: readonly string[] }>,
-): ConnectedServiceAuthGroupQuotaSnapshot | null {
-  const placement = resolveGroupPlacement(context.group);
-  if (!snapshot) return null;
-  const models = context.requiredModelIds ?? [];
-  const scoped = scopeConnectedServiceAuthGroupQuotaSnapshotToModels(snapshot, models);
-  if (!placement || scoped.placementHasUnknownWindow !== undefined) return scoped;
-  const measured = placement.measure(scoped, models);
-  // A scoped allowance outside the placement score can still forbid delivery to this model.
-  const measuredIds = new Set(measured.meters?.map(meter => meter.meterId));
-  const otherLimits = snapshot.modelScopedMeters?.filter(({ modelScope, meter }) =>
-    connectedServiceQuotaModelScopeAppliesToModels(modelScope, models) && !measuredIds.has(meter.meterId));
-  return otherLimits?.length
-    ? { ...measured, meters: [...(measured.meters ?? []), ...otherLimits.map(({ meter }) => meter)] }
-    : measured;
-}
+import { resolveGroupPlacement } from '../../descriptors/connectedAccountDescriptors';
+import type {
+  ConnectedServiceAuthGroupCandidate,
+  ConnectedServiceAuthGroupCandidateSelection,
+  ConnectedServiceAuthGroupCandidateSelectionInput,
+} from './selectConnectedServiceAuthGroupCandidate';
 
-function comparePlacement(left: ConnectedServiceAuthGroupCandidate, right: ConnectedServiceAuthGroupCandidate): number {
-  // A fresh, measured member always precedes an unread member, even without a reset date.
-  if (left.leastLimitedScore === null) return right.leastLimitedScore === null ? 0 : 1;
-  if (right.leastLimitedScore === null) return -1;
-  if (Boolean(left.placementHasUnknownWindow) !== Boolean(right.placementHasUnknownWindow)) {
-    return left.placementHasUnknownWindow ? 1 : -1;
+type Candidate = ConnectedServiceAuthGroupCandidate;
+
+/** Only compare alternatives in the strategy's final tier, retaining its order and draw weights for ties. */
+export function applyGroupPlacement(
+  params: ConnectedServiceAuthGroupCandidateSelectionInput,
+  members: readonly Candidate[],
+  base: ConnectedServiceAuthGroupCandidateSelection,
+): ConnectedServiceAuthGroupCandidateSelection {
+  if (!base.selected) return base;
+  const decision = base.perSessionDecision;
+  const probabilities = decision?.probabilityByProfileId;
+  const placement = resolveGroupPlacement(params.group);
+  if (!placement || members.length < 2) return base;
+  const ranked = members.flatMap(member => {
+    const weight = probabilities?.get(member.profileId) ?? (probabilities ? 0 : 1);
+    if (weight <= 0) return [];
+    const snapshot = params.memberStatesByProfileId.get(member.profileId)?.quotaSnapshot;
+    const rank = snapshot && isConnectedServiceQuotaObservationFresh({
+      observedAtMs: snapshot.capturedAtMs, nowMs: params.nowMs, maxAgeMs: params.quotaFreshnessMs,
+    }) ? placement.rank(snapshot, params.placementModelIds ?? params.requiredModelIds ?? [], params.nowMs) : null;
+    return [{ member, weight, qualified: rank?.qualified ?? false, deadline: rank?.deadline ?? Infinity, remaining: rank?.remaining ?? -Infinity }];
+  });
+  ranked.sort((a, b) => Number(b.qualified) - Number(a.qualified) || a.deadline - b.deadline || b.remaining - a.remaining);
+  const first = ranked[0];
+  if (!first) return base;
+  const sameRank = (row: typeof first) => row.qualified === first.qualified && row.deadline === first.deadline && row.remaining === first.remaining;
+  if (ranked.every(sameRank)) return base;
+  let selected = first.member;
+  let perSessionDecision = decision;
+  if (probabilities && decision) {
+    // Keep the strategy's odds among equal first choices, using its original uniform sample.
+    const total = ranked.reduce((sum, row) => sum + (sameRank(row) ? row.weight : 0), 0);
+    const adjusted = new Map(probabilities);
+    let sample = params.perSession!.uniformSample;
+    for (const row of ranked) {
+      const probability = sameRank(row) ? row.weight / total : 0;
+      adjusted.set(row.member.profileId, probability);
+      if (sample >= 0 && probability > 0) selected = row.member;
+      sample -= probability;
+    }
+    perSessionDecision = { ...decision, probabilityByProfileId: adjusted,
+      selectedProbability: adjusted.get(selected.profileId) ?? null,
+      trace: decision.trace.map(row => ({ ...row, probability: adjusted.get(row.profileId) ?? 0 })),
+    };
   }
-  const a = left.preferenceDeadlineMs ?? Infinity;
-  const b = right.preferenceDeadlineMs ?? Infinity;
-  return a === b ? right.leastLimitedScore - left.leastLimitedScore : a < b ? -1 : 1;
-}
-
-export function retainBestPlacement(candidates: ConnectedServiceAuthGroupCandidate[]): void {
-  if (candidates.length < 2) return;
-  candidates.sort(comparePlacement);
-  const lowerTier = candidates.findIndex(candidate => comparePlacement(candidate, candidates[0]!) !== 0);
-  if (lowerTier !== -1) candidates.splice(lowerTier);
+  return { ...base, selected, ...(perSessionDecision ? { perSessionDecision } : {}),
+    decisionTrace: { ...base.decisionTrace, candidates: base.decisionTrace.candidates.map(row => {
+      if (row.profileId === selected.profileId) return { ...row, decision: 'selected' };
+      if (row.decision === 'selected') return { ...row, decision: row.exclusionReason ? 'excluded' : 'eligible' };
+      return row;
+    }) },
+  };
 }

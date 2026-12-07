@@ -737,7 +737,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
 
   const selected = selectConnectedServiceAuthGroupCandidate({
     group: state,
-    requiredModelIds: params.requiredModelIds,
+    placementModelIds: params.requiredModelIds,
     lastSwitchReason: state.lastSwitchReason,
     lastSwitchAt: state.lastSwitchAt,
     nowMs: params.nowMs,
@@ -1083,7 +1083,7 @@ function isAuthoritativeGroupActiveProfileEligible(params: Readonly<{
   if (activeMembers.length === 0) return false;
   const selected = selectConnectedServiceAuthGroupCandidate({
     group: state,
-    requiredModelIds: params.requiredModelIds,
+    placementModelIds: params.requiredModelIds,
     lastSwitchReason: state.lastSwitchReason,
     lastSwitchAt: state.lastSwitchAt,
     nowMs: params.nowMs,

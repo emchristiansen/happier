@@ -127,7 +127,7 @@ describe('PerSessionFailoverCoordinator', () => {
 
   it('chooses the later weekly reset when the earlier replacement has insufficient room', async () => {
     const weekly = (remainingPct: number, resetAtMs: number) => ({
-      quotaSnapshot: { capturedAtMs: NOW, meters: [{
+      quotaSnapshot: { capturedAtMs: NOW, effectiveRemainingPercent: remainingPct, meters: [{
         meterId: 'seven_day', providerLimitId: 'seven_day', limitCategory: 'usage_limit' as const, remainingPct, resetAtMs,
       }] },
     });
@@ -142,7 +142,7 @@ describe('PerSessionFailoverCoordinator', () => {
 
   it.each([
     { fiveHourRoom: 80, measuredAlternative: false, expected: 'b' },
-    { fiveHourRoom: 4, measuredAlternative: false, expected: null },
+    { fiveHourRoom: 4, measuredAlternative: false, expected: 'b' },
     { fiveHourRoom: 80, measuredAlternative: true, expected: 'c' },
   ])('handles partial quota during usage-limit failover: %o', async ({ fiveHourRoom, measuredAlternative, expected }) => {
     const groupId = 'claude-all';
@@ -153,22 +153,22 @@ describe('PerSessionFailoverCoordinator', () => {
       groupId,
       heldProfileIds: measuredAlternative ? [] : ['c'],
       metersByProfile: new Map([
-        ['b', { quotaSnapshot: { capturedAtMs: NOW, meters: [meter('five_hour', fiveHourRoom), meter('seven_day', null)] } }],
-        ['c', { quotaSnapshot: { capturedAtMs: NOW, meters: [meter('seven_day', 20)] } }],
+        ['b', { quotaSnapshot: { capturedAtMs: NOW, effectiveRemainingPercent: fiveHourRoom, meters: [meter('five_hour', fiveHourRoom), meter('seven_day', null)] } }],
+        ['c', { quotaSnapshot: { capturedAtMs: NOW, effectiveRemainingPercent: 20, meters: [meter('seven_day', 20)] } }],
       ]),
     });
     const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
-    expect(result.status).toBe(expected === null ? 'no_eligible_member' : 'switched');
-    expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual(expected === null ? [] : [expected]);
+    expect(result.status).toBe('switched');
+    expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual([expected]);
   });
 
   it.each([
     { earlyRoom: 4, expected: 'c' },
     { earlyRoom: 5, expected: 'b' },
-  ])('ranks transient uniform replacements by reset and enforces the floor at $earlyRoom', async ({ earlyRoom, expected }) => {
+  ])('orders transient uniform replacements by reset and room at $earlyRoom', async ({ earlyRoom, expected }) => {
     const limited = (remainingPct: number, resetAtMs: number) => ({
       capacityLimitedUntilMs: NOW + 1_000,
-      quotaSnapshot: { capturedAtMs: NOW, meters: [{
+      quotaSnapshot: { capturedAtMs: NOW, effectiveRemainingPercent: remainingPct, meters: [{
         meterId: 'seven_day', providerLimitId: 'seven_day', limitCategory: 'usage_limit' as const, remainingPct, resetAtMs,
       }] },
     });
@@ -186,7 +186,7 @@ describe('PerSessionFailoverCoordinator', () => {
 
   it.each([
     { capturedAtMs: NOW - 400_000, resetAtMs: NOW - 1, expected: ['b'] },
-    { capturedAtMs: NOW, resetAtMs: NOW + 1_000, expected: [] },
+    { capturedAtMs: NOW, resetAtMs: NOW + 1_000, expected: ['b'] },
   ])('judges the sole replacement by its current weekly window: %o', async ({ capturedAtMs, resetAtMs, expected }) => {
     const groupId = 'claude-all';
     const f = await fixture({

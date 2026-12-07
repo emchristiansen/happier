@@ -1,37 +1,31 @@
 import { connectedServiceQuotaModelScopeAppliesToModels } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 
-// About one busy session-hour of headroom, from the December 6 placement measurements.
-const MIN_ROOM = 5;
+// The December 6 placement measurements estimated five percentage points for one busy session-hour.
+const MINIMUM_ROOM_PERCENT = 5;
 
-function measure(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModelIds: readonly string[]): ConnectedServiceAuthGroupQuotaSnapshot {
-  // The fetcher represents an absent five-hour window with an unavailable empty meter.
-  const meters = (snapshot.placementMeters ?? snapshot.meters ?? [])
-    .filter(meter => !(meter.limitCategory === 'usage_limit' && meter.meterId === 'five_hour'
-      && meter.reliable === false && meter.remainingPct === null && meter.resetAtMs === null))
-    .map(meter => meter.limitCategory === 'usage_limit' && (meter.reliable === false || !Number.isFinite(meter.remainingPct))
-      ? { ...meter, remainingPct: null }
-      : meter);
-  const usage = meters.filter(meter => meter.limitCategory === 'usage_limit');
-  const weekly = usage.find(meter => meter.meterId === 'seven_day');
-  const fiveHour = usage.find(meter => meter.meterId === 'five_hour');
-  const applicable = [weekly];
-  if (fiveHour) applicable.push(fiveHour);
-  const fable = usage.find(meter => meter.meterId === 'seven_day_fable')
-    ?? usage.find(meter => meter.meterId === 'seven_day_overage_included');
-  if (connectedServiceQuotaModelScopeAppliesToModels('fable', requiredModelIds)
-      && (fable || requiredModelIds.some(model => model && model !== 'default'))) {
-    applicable.push(fable);
+function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly string[], nowMs: number) {
+  const meters = snapshot.placementMeters ?? [...(snapshot.meters ?? []), ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter)];
+  const usage = (id: string) => meters.find(meter => meter.limitCategory === 'usage_limit' && meter.meterId === id);
+  const weekly = usage('seven_day');
+  const weeks = [weekly];
+  const fable = usage('seven_day_fable') ?? usage('seven_day_overage_included');
+  if (connectedServiceQuotaModelScopeAppliesToModels('fable', models) && (fable || models.some(id => id && id !== 'default'))) {
+    weeks.push(fable);
   }
-  const knownRoom = applicable.map(meter => meter?.remainingPct).filter((value): value is number => value != null);
-  return {
-    ...snapshot,
-    meters: meters.filter(meter => meter.limitCategory !== 'usage_limit' || applicable.includes(meter)),
-    effectiveRemainingPercent: knownRoom.length > 0 ? Math.min(...knownRoom) : null,
-    placementHasUnknownWindow: knownRoom.length < applicable.length,
-    exhausted: applicable.some(meter => meter?.remainingPct != null && meter.remainingPct <= 0),
-    effectiveMeterId: weekly?.meterId,
-  };
+  const windows = [...weeks];
+  const fiveHour = usage('five_hour');
+  // The fetcher emits an unavailable, empty five-hour meter for subscriptions without that allowance.
+  if (fiveHour && !(fiveHour.reliable === false && fiveHour.remainingPct === null && fiveHour.resetAtMs === null)) {
+    windows.push(fiveHour);
+  }
+  const room = windows.flatMap(meter =>
+    meter && meter.reliable !== false && meter.remainingPct !== null && Number.isFinite(meter.remainingPct)
+      && (meter.resetAtMs === null || meter.resetAtMs > nowMs) ? [meter.remainingPct] : []);
+  const remaining = room.length ? Math.min(...room) : null;
+  const resets = weeks.flatMap(meter => meter?.resetAtMs != null && meter.resetAtMs > nowMs ? [meter.resetAtMs] : []);
+  const qualified = room.length === windows.length && remaining !== null && remaining >= MINIMUM_ROOM_PERCENT;
+  return { qualified, deadline: qualified && resets.length === weeks.length ? Math.min(...resets) : Infinity, remaining };
 }
 
-export const claudeGroupPlacement = { groupId: 'claude-all', minimumRoom: MIN_ROOM, measure } as const;
+export const claudeGroupPlacement = { groupId: 'claude-all', rank } as const;

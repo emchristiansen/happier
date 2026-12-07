@@ -1,5 +1,5 @@
-import { retainBestPlacement, selectionSnapshot } from './groupPlacement';
-import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
+import { applyGroupPlacement } from './groupPlacement';
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -38,6 +38,7 @@ import {
 } from '../quotas/quotaUsability';
 import {
   connectedServiceModelUnavailabilityApplies,
+  scopeConnectedServiceAuthGroupMemberStatesToModels,
 } from '../quotas/modelScopedQuota';
 
 export {
@@ -78,11 +79,10 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
-  placementHasUnknownWindow?: boolean;
+  /** Raw placement windows are independent of the configured eligibility meters. */
+  placementMeters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
   /** Account-wide meters: they limit every session on the account. */
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
-  /** All observed windows when the placement rule needs more than the configured limit selection. */
-  placementMeters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
   /**
    * Meters that limit only sessions of one model (quotas/modelScopedQuota.ts). They count only once
    * a selection scopes the snapshot to its requested models; absent when the account reports none.
@@ -118,7 +118,6 @@ export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<{
 
 export type ConnectedServiceAuthGroupCandidate = ConnectedServiceAuthGroupMember & Readonly<{
   leastLimitedScore: number | null;
-  placementHasUnknownWindow?: boolean;
   preferenceDeadlineMs?: number | null;
   /** Usable only through provider credits; ranked after every candidate with included quota left. */
   creditsOnly?: boolean;
@@ -192,8 +191,6 @@ export type ConnectedServiceAuthGroupCandidateDecisionTraceEntry = Readonly<{
 }>;
 
 export type ConnectedServiceAuthGroupSwitchReasonEvidenceInput = Readonly<{
-  group?: PlacementGroup;
-  requiredModelIds?: ReadonlyArray<string>;
   reason: string;
   profileId: string;
   nowMs: number;
@@ -215,7 +212,6 @@ type ConnectedServiceAuthGroupCandidateExclusion = Readonly<{
       | 'auth_invalid'
       | 'credential_unavailable'
       | 'quota_evidence_unavailable'
-      | 'insufficient_quota_room'
       | 'soft_threshold_not_met'
       | 'plan_unavailable'
       | 'validation_blocked'
@@ -350,25 +346,19 @@ function isQuotaSnapshotWithinFreshnessWindow(
 
 /** An elapsed allowance is unknown, never positive recovery proof. No reset means
  * the observed exhaustion still applies; age alone cannot invent replenishment. */
-export function ageElapsedAllowances(
+function ageElapsedExhaustedAllowances(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
   nowMs: number,
-  context: Readonly<{ group?: PlacementGroup; requiredModelIds?: readonly string[] }>,
 ): ConnectedServiceAuthGroupQuotaSnapshot | null {
   if (!snapshot) return null;
-  const placement = resolveGroupPlacement(context.group);
   const expired = (snapshot.meters ?? []).filter((meter) => (
-    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && (placement || meterIsExhausted(meter))
+    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter)
     && meter.resetAtMs !== null && meter.resetAtMs <= nowMs
   ));
   if (expired.length === 0) return snapshot;
-  const aged = { ...snapshot, exhausted: false, effectiveRemainingPercent: null,
+  return { ...snapshot, exhausted: false, effectiveRemainingPercent: null,
     meters: snapshot.meters?.map((meter) => expired.includes(meter) ? { ...meter, remainingPct: null } : meter),
   };
-  if (!placement) return aged;
-  const measured = placement.measure({ ...aged, placementMeters: undefined }, context.requiredModelIds ?? []);
-  return { ...aged, effectiveRemainingPercent: measured.effectiveRemainingPercent,
-    placementHasUnknownWindow: measured.placementHasUnknownWindow };
 }
 
 /**
@@ -416,7 +406,7 @@ export function resolveConnectedServiceAuthGroupQuotaResetCandidates(
   for (const excluded of selection.excluded) {
     if (excluded.reason === 'disabled' || excluded.reason === 'held' || excluded.reason === 'auth_invalid' || excluded.reason === 'plan_unavailable') continue;
     if (excluded.reason !== 'quota_exhausted') return [];
-    const snapshot = selectionSnapshot(params.memberStatesByProfileId.get(excluded.profileId)?.quotaSnapshot ?? null, params);
+    const snapshot = params.memberStatesByProfileId.get(excluded.profileId)?.quotaSnapshot;
     if (!isFreshQuotaSnapshot(snapshot, params.nowMs, params.quotaFreshnessMs) || !snapshot) return [];
     // A banked usage reset cannot repair request-rate or capacity throttling. Require the
     // actual usage-window evidence, not a generic effective meter or a persisted cooldown.
@@ -426,7 +416,7 @@ export function resolveConnectedServiceAuthGroupQuotaResetCandidates(
   }
   return params.members.filter((member) => resettable.has(member.profileId)).sort(comparePriority).map((member) => ({
     ...member,
-    providerLimitIds: [...new Set((selectionSnapshot(params.memberStatesByProfileId.get(member.profileId)?.quotaSnapshot ?? null, params)?.meters ?? [])
+    providerLimitIds: [...new Set((params.memberStatesByProfileId.get(member.profileId)?.quotaSnapshot?.meters ?? [])
       .filter((meter) => isQuotaMeter(meter) && meterIsExhausted(meter))
       .map((meter) => meter.providerLimitId?.trim())
       .filter((id): id is string => Boolean(id)))],
@@ -490,10 +480,9 @@ export function hasConnectedServiceAuthGroupCandidateEvidenceForSwitchReason(
     return true;
   }
   const state = params.memberStatesByProfileId.get(params.profileId) ?? null;
-  const freshSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs)
+  const quotaSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs)
     ? state?.quotaSnapshot ?? null
     : null;
-  const quotaSnapshot = selectionSnapshot(freshSnapshot, params);
   if (!quotaSnapshot) return allowsUnknownQuotaEvidenceForSwitchReason(params.reason);
   if (quotaSnapshot.planUnavailable && !allowsUnknownQuotaEvidenceForSwitchReason(params.reason)) return false;
   if (resolveConnectedServiceAuthGroupSnapshotEligibilityBlocker(quotaSnapshot, params.nowMs)) return false;
@@ -723,6 +712,7 @@ function resolvePreferenceDeadline(
 
 export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
   group?: PlacementGroup;
+  placementModelIds?: readonly string[];
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -757,16 +747,19 @@ export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
 export function selectConnectedServiceAuthGroupCandidate(
   params: ConnectedServiceAuthGroupCandidateSelectionInput,
 ): ConnectedServiceAuthGroupCandidateSelection {
-  const memberStatesByProfileId = new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>();
-  for (const [profileId, state] of params.memberStatesByProfileId) {
-    memberStatesByProfileId.set(profileId, state.quotaSnapshot
-      ? { ...state, quotaSnapshot: selectionSnapshot(state.quotaSnapshot, params) }
-      : state);
-  }
-  return selectForModelScopedQuota({ ...params, memberStatesByProfileId });
+  const { drawMembers, ...selection } = selectForModelScopedQuota({
+    ...params,
+    memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
+      params.memberStatesByProfileId,
+      params.requiredModelIds ?? [],
+    ),
+  });
+  return drawMembers ? applyGroupPlacement(params, drawMembers, selection) : selection;
 }
 
-function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): ConnectedServiceAuthGroupCandidateSelection {
+type BaseDraw = ConnectedServiceAuthGroupCandidateSelection & { drawMembers?: readonly ConnectedServiceAuthGroupCandidate[] };
+
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): BaseDraw {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
@@ -786,10 +779,6 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
 
   const excluded: ConnectedServiceAuthGroupCandidateExclusion[] = [];
   const candidates: ConnectedServiceAuthGroupCandidate[] = [];
-  const placement = resolveGroupPlacement(params.group);
-  // When all ordinary candidates are transiently blocked, the uniform restart still uses the same measurements.
-  const restartPlacement = placement && params.policy.strategy === 'per_session_uniform' && params.switchReason
-    ? new Map<string, ConnectedServiceAuthGroupCandidate>() : null;
   const decisionTraceCandidates: Array<{
     profileId: string;
     decision: 'selected' | 'eligible' | 'excluded';
@@ -806,32 +795,15 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       ? state?.quotaSnapshot ?? null
       : null;
     const observedQuotaSnapshot = freshQuotaSnapshot ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : null);
-    const quotaSnapshot = placement || acceptLastKnownQuota
-      ? ageElapsedAllowances(observedQuotaSnapshot, params.nowMs, params) : observedQuotaSnapshot;
+    const quotaSnapshot = acceptLastKnownQuota
+      ? ageElapsedExhaustedAllowances(observedQuotaSnapshot, params.nowMs) : observedQuotaSnapshot;
     const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
       state,
-      quotaSnapshot: placement && freshQuotaSnapshot ? quotaSnapshot : freshQuotaSnapshot,
+      quotaSnapshot: freshQuotaSnapshot,
       quotaFreshnessMs: params.quotaFreshnessMs,
       policy: params.policy,
       nowMs: params.nowMs,
     });
-    const candidate: ConnectedServiceAuthGroupCandidate = {
-      ...member,
-      leastLimitedScore: placement && !freshQuotaSnapshot ? null : resolveLeastLimitedScore(quotaSnapshot),
-      ...(quotaSnapshot && resolveConnectedServiceAuthGroupQuotaUsability(quotaSnapshot) === 'credits_only'
-        ? { creditsOnly: true } : {}),
-      ...(placement ? {
-        placementHasUnknownWindow: quotaSnapshot?.placementHasUnknownWindow ?? false,
-        preferenceDeadlineMs: quotaSnapshot?.meters?.find(meter => meter.meterId === quotaSnapshot.effectiveMeterId && (meter.resetAtMs ?? 0) > params.nowMs)?.resetAtMs ?? null,
-      } : params.policy.strategy === 'expiry_first' ? {
-        preferenceDeadlineMs: resolvePreferenceDeadline(quotaSnapshot, state?.subscription, params.nowMs),
-      } : {}),
-    };
-    const belowPlacementFloor = placement && quotaSnapshot?.effectiveRemainingPercent != null
-      && quotaSnapshot.effectiveRemainingPercent < placement.minimumRoom;
-    if (restartPlacement && !belowPlacementFloor) {
-      restartPlacement.set(member.profileId, candidate);
-    }
     const quotaEvidence = buildCandidateQuotaEvidenceTrace(quotaSnapshot, freshQuotaSnapshot !== null);
     if (!member.enabled || effectiveState?.autoDisabledReason === 'model_not_entitled') {
       excluded.push({ profileId: member.profileId, reason: 'disabled' });
@@ -970,12 +942,6 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       });
       continue;
     }
-    if (belowPlacementFloor) {
-      const reason = 'insufficient_quota_room';
-      excluded.push({ profileId: member.profileId, reason });
-      decisionTraceCandidates.push({ profileId: member.profileId, decision: 'excluded', exclusionReason: reason, quotaEvidence });
-      continue;
-    }
     const effectiveRecentLimiterRetry = resolveRecentLimiterRetry({
       state: effectiveState,
       policy: params.policy,
@@ -1026,9 +992,17 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       continue;
     }
 
+    const candidate: ConnectedServiceAuthGroupCandidate = {
+      ...member,
+      leastLimitedScore: resolveLeastLimitedScore(quotaSnapshot),
+      ...(quotaSnapshot && resolveConnectedServiceAuthGroupQuotaUsability(quotaSnapshot) === 'credits_only'
+        ? { creditsOnly: true } : {}),
+      ...(params.policy.strategy === 'expiry_first' ? {
+        preferenceDeadlineMs: resolvePreferenceDeadline(quotaSnapshot, state?.subscription, params.nowMs),
+      } : {}),
+    };
     if (params.switchReason === 'soft_threshold' && member.profileId !== params.activeProfileId) {
       const exclusionReason = !hasConnectedServiceAuthGroupCandidateEvidenceForSwitchReason({
-        group: params.group, requiredModelIds: params.requiredModelIds,
         reason: params.switchReason, profileId: member.profileId, nowMs: params.nowMs,
         quotaFreshnessMs: params.quotaFreshnessMs, memberStatesByProfileId: params.memberStatesByProfileId,
       }) ? 'quota_evidence_unavailable' as const
@@ -1052,14 +1026,11 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
   if (params.policy.strategy === 'per_session_uniform' && params.perSession) {
     return selectPerSessionUniformCandidate({
       params,
-      placement: Boolean(placement),
-      restartPlacement,
       candidates,
       excluded,
       decisionTraceCandidates,
     });
   }
-  if (placement) retainBestPlacement(candidates);
   if (params.policy.strategy === 'per_session_softmax' && params.perSession) {
     return selectPerSessionSoftmaxCandidate({
       params,
@@ -1069,32 +1040,36 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
     });
   }
 
-  if (hardLimitRecovery) {
-    // Prefer fresh usable evidence. If probes cannot supply it, leave the failed member
-    // using the healthiest last-known account rather than waiting indefinitely for proof.
-    candidates.sort((left, right) => {
-      const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
-        params.nowMs, params.quotaFreshnessMs);
-      return Number(fresh(right.profileId)) - Number(fresh(left.profileId)) || compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'expiry_first') {
-    candidates.sort((left, right) => {
-      const leftAdequate = left.leastLimitedScore !== null && left.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      const rightAdequate = right.leastLimitedScore !== null && right.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      if (leftAdequate !== rightAdequate) return leftAdequate ? -1 : 1;
-      if (leftAdequate && rightAdequate) {
-        const deadlineDifference = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
-        if (deadlineDifference < 0 || deadlineDifference > 0) return deadlineDifference;
-      }
-      return compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'least_limited') {
-    candidates.sort(compareLeastLimited);
-  } else {
-    candidates.sort(comparePriority);
+  const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
+    params.nowMs, params.quotaFreshnessMs);
+  const adequate = (member: ConnectedServiceAuthGroupCandidate) =>
+    member.leastLimitedScore !== null && member.leastLimitedScore > params.policy.softSwitchRemainingPercent;
+  // The deployed strategy owns tier membership for both its ordinary order and the final placement draw.
+  function compareTier(left: ConnectedServiceAuthGroupCandidate, right: ConnectedServiceAuthGroupCandidate): number {
+    const creditTier = Number(left.creditsOnly === true) - Number(right.creditsOnly === true);
+    if (creditTier) return creditTier;
+    if (hardLimitRecovery) {
+      const freshness = Number(fresh(right.profileId)) - Number(fresh(left.profileId));
+      if (freshness) return freshness;
+    } else if (params.policy.strategy === 'expiry_first') {
+      const headroom = Number(adequate(right)) - Number(adequate(left));
+      if (headroom) return headroom;
+    }
+    if (hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited') {
+      return Number(left.leastLimitedScore === null) - Number(right.leastLimitedScore === null);
+    }
+    return 0;
   }
-  // Credits are the fallback for every strategy: a stable partition keeps each tier's strategy order.
-  candidates.sort((left, right) => Number(left.creditsOnly === true) - Number(right.creditsOnly === true));
+  candidates.sort((left, right) => {
+    const tier = compareTier(left, right);
+    if (tier) return tier;
+    if (!hardLimitRecovery && params.policy.strategy === 'expiry_first' && adequate(left)) {
+      const deadline = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
+      if (deadline) return deadline;
+    }
+    return hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited'
+      ? compareLeastLimited(left, right) : comparePriority(left, right);
+  });
 
   const priorityRestorePreferred = resolvePriorityRestorePreferredCandidate({
     members: params.members,
@@ -1115,6 +1090,8 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
   });
 
   const selected = priorityRestorePreferred ?? softSwitchPreferred ?? candidates[0] ?? null;
+  const currentScore = softSwitchPreferred ? resolveCurrentCandidate(candidates, params.activeProfileId)?.leastLimitedScore : null;
+  const pinned = priorityRestorePreferred || (softSwitchPreferred && softSwitchPreferred.profileId === params.activeProfileId);
   const reason = selected ? 'selected' : 'no_eligible_members';
   if (selected) {
     const selectedTraceCandidate = decisionTraceCandidates.find((candidate) => candidate.profileId === selected.profileId);
@@ -1123,6 +1100,11 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
 
   return {
     selected,
+    // Explicit restore and sticky-current choices already identify a single destination.
+    drawMembers: params.group && selected && !pinned
+      ? candidates.filter(member => compareTier(member, selected) === 0
+        && (currentScore == null || (member.leastLimitedScore != null && member.leastLimitedScore > currentScore)))
+      : undefined,
     reason,
     excluded,
     decisionTrace: {
@@ -1144,7 +1126,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   const { temperature, offsetPercent } = resolveConnectedServiceAuthGroupSoftmaxParameters(params.policy, perSession.degraded);
@@ -1202,6 +1184,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: input.candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {
@@ -1226,8 +1209,6 @@ const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown
  * member that fails every session is not the favourite of every redraw.
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
-  placement: boolean;
-  restartPlacement: ReadonlyMap<string, ConnectedServiceAuthGroupCandidate> | null;
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
   candidates: ReadonlyArray<ConnectedServiceAuthGroupCandidate>;
   excluded: ReadonlyArray<ConnectedServiceAuthGroupCandidateExclusion>;
@@ -1238,12 +1219,12 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   let selected: ConnectedServiceAuthGroupCandidate | null = null;
   let decision: ConnectedServiceAuthGroupPerSessionDecision | undefined;
-  let candidates = [...input.candidates];
+  let candidates = input.candidates;
   // Subscription-only: a member whose last known quota is spent but credit-backed is never drawn, not even in the restart set.
   const spendsCredits = (profileId: string) => {
     const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
@@ -1254,11 +1235,8 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   // over from that full set (never the member that just failed, never disabled, held or credential-dead).
   if (candidates.length === 0 && params.switchReason) {
     const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs)).map((entry) => entry.profileId));
-    candidates = input.restartPlacement
-      ? [...input.restartPlacement.values()].filter((member) => transient.has(member.profileId))
-      : params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
+    candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
-  if (input.placement) retainBestPlacement(candidates);
   if (candidates.length > 0) {
     const loadOf = (profileId: string) => (perSession.reservationCountsByProfileId.get(profileId) ?? 0)
       + (perSession.recentFailedAttemptCountsByProfileId.get(profileId) ?? 0);
@@ -1286,6 +1264,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {

@@ -2,6 +2,7 @@ import { AGENT_IDS, getAgentStaticModels } from '@happier-dev/agents';
 import type { ConnectedServiceQuotaMeterV1 } from '@happier-dev/protocol';
 
 import type {
+  ConnectedServiceAuthGroupMemberRuntimeState,
   ConnectedServiceAuthGroupQuotaSnapshot,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { isConnectedServiceAuthGroupQuotaSnapshotExhausted } from './quotaUsability';
@@ -122,4 +123,17 @@ export function scopeConnectedServiceAuthGroupQuotaSnapshotToModels(
     } : {}),
   };
   return { ...scoped, exhausted: isConnectedServiceAuthGroupQuotaSnapshotExhausted(scoped) };
+}
+
+export function scopeConnectedServiceAuthGroupMemberStatesToModels(
+  memberStatesByProfileId: ReadonlyMap<string, ConnectedServiceAuthGroupMemberRuntimeState>,
+  modelIds: ReadonlyArray<string>,
+): ReadonlyMap<string, ConnectedServiceAuthGroupMemberRuntimeState> {
+  const scoped = new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>();
+  for (const [profileId, state] of memberStatesByProfileId) {
+    scoped.set(profileId, state.quotaSnapshot
+      ? { ...state, quotaSnapshot: scopeConnectedServiceAuthGroupQuotaSnapshotToModels(state.quotaSnapshot, modelIds) }
+      : state);
+  }
+  return scoped;
 }
