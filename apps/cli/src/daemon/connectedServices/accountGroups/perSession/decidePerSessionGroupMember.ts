@@ -161,6 +161,7 @@ function classifyNamedMember(
   if (!member.enabled) return { kind: 'configuration_invalid', exclusionReason: 'disabled' };
   // Eligibility only: reuse every hard exclusion via a deterministic single-member evaluation.
   const selection = selectConnectedServiceAuthGroupCandidate({
+    group: input,
     nowMs: input.nowMs(),
     quotaFreshnessMs: input.quotaFreshnessMs,
     activeProfileId: profileId,
@@ -186,6 +187,7 @@ function drawMember(
 ): ConnectedServiceAuthGroupCandidateSelection {
   const extra = input.additionallyExcludedProfileIds ?? new Set<string>();
   return selectConnectedServiceAuthGroupCandidate({
+    group: input,
     nowMs: input.nowMs(),
     quotaFreshnessMs: input.quotaFreshnessMs,
     activeProfileId: params.excludeProfileId,

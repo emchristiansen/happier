@@ -1,3 +1,4 @@
+import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceQuotaMeterV1,
@@ -59,6 +60,18 @@ export function normalizeConnectedServiceAuthGroupQuotaMeter(
   });
 }
 
+function snapshotMeter(meter: NormalizedQuotaMeter, source: ConnectedServiceQuotaMeterV1) {
+  return {
+    meterId: meter.meterId,
+    limitCategory: meter.limitCategory,
+    remainingPct: meter.remainingPct,
+    resetAtMs: meter.resetAtMs,
+    providerLimitId: meter.providerLimitId,
+    windowDurationMs: source.windowDurationMs ?? null,
+    reliable: meter.reliable && meter.applicable,
+  };
+}
+
 function readProviderResetsAtMs(snapshot: Readonly<{ meters: readonly ConnectedServiceQuotaMeterV1[] }>): number | null {
   const resetValues = snapshot.meters
     .map((meter) => meter.resetAtMs ?? meter.resetsAt)
@@ -69,13 +82,14 @@ function readProviderResetsAtMs(snapshot: Readonly<{ meters: readonly ConnectedS
 export function projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(
   snapshot: ProviderAccountUsageSnapshotV1,
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
+  group?: PlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState | null {
   if (snapshot.state !== 'loaded_data' || snapshot.meters.length === 0) return null;
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: snapshot.fetchedAtMs,
     meters: snapshot.meters,
     subscription: snapshot.subscription,
-    selection,
+    selection, group,
   });
 }
 
@@ -84,6 +98,7 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   meters: readonly ConnectedServiceQuotaMeterV1[];
   subscription?: ProviderAccountSubscriptionV1;
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1;
+  group?: PlacementGroup;
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
   const selectedMeters = selectConnectedServiceAuthGroupQuotaMeters(input.meters, input.selection);
   // Credits are not an allowance: they never set the effective meter or its reset, and only
@@ -94,25 +109,16 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   // apart and never sets the account-wide effective meter, reset or exhaustion.
   const accountWideMeters = allowanceMeters.filter((meter) => resolveConnectedServiceQuotaMeterModelScope(meter) === null);
   const normalizedMeters = accountWideMeters.map(normalizeConnectedServiceAuthGroupQuotaMeter);
-  const toMeterSnapshot = (meter: ReturnType<typeof normalizeConnectedServiceAuthGroupQuotaMeter>, source: ConnectedServiceQuotaMeterV1) => ({
-    meterId: meter.meterId,
-    limitCategory: meter.limitCategory,
-    remainingPct: meter.remainingPct,
-    resetAtMs: meter.resetAtMs,
-    providerLimitId: meter.providerLimitId,
-    windowDurationMs: source.windowDurationMs ?? null,
-    reliable: meter.reliable && meter.applicable,
-  });
   const modelScopedMeters = allowanceMeters.flatMap((meter) => {
     const modelScope = resolveConnectedServiceQuotaMeterModelScope(meter);
-    return modelScope === null ? [] : [{ modelScope, meter: toMeterSnapshot(normalizeConnectedServiceAuthGroupQuotaMeter(meter), meter) }];
+    return modelScope === null ? [] : [{ modelScope, meter: snapshotMeter(normalizeConnectedServiceAuthGroupQuotaMeter(meter), meter) }];
   });
   const effectiveMeter = selectEffectiveQuotaMeter(normalizedMeters);
   const quotaSnapshot = {
     capturedAtMs: input.capturedAtMs,
     effectiveMeterId: effectiveMeter?.meterId ?? null,
     effectiveRemainingPercent: effectiveMeter?.remainingPct ?? null,
-    meters: normalizedMeters.map((meter, index) => toMeterSnapshot(meter, accountWideMeters[index]!)),
+    meters: normalizedMeters.map((meter, index) => snapshotMeter(meter, accountWideMeters[index]!)),
     ...(modelScopedMeters.length > 0 ? { modelScopedMeters } : {}),
     ...(creditMeters.length > 0 ? { creditsAvailable: creditMeters.some(hasConnectedServiceQuotaCreditHeadroom) } : {}),
   };
@@ -121,6 +127,9 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
     providerResetsAtMs: effectiveMeter?.resetAtMs ?? readProviderResetsAtMs({ meters: accountWideMeters }),
     quotaSnapshot: {
       ...quotaSnapshot,
+      ...(resolveGroupPlacement(input.group) && selectedMeters.length !== input.meters.length ? {
+        placementMeters: input.meters.filter(source => !isConnectedServiceQuotaCreditMeter(source)).map(source => snapshotMeter(normalizeConnectedServiceAuthGroupQuotaMeter(source), source)),
+      } : {}),
       ...(selectedMeters.length > 0 ? {
         exhausted: isConnectedServiceAuthGroupQuotaSnapshotExhausted(quotaSnapshot),
         planUnavailable: (allowanceMeters.length > 0 ? allowanceMeters : selectedMeters)

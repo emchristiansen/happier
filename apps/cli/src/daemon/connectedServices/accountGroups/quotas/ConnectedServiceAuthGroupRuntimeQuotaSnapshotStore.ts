@@ -1,3 +1,4 @@
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceId,
@@ -444,7 +445,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
       const profileSnapshot = this.snapshotsByProfileKey.get(profileSnapshotKey({ serviceId: input.serviceId, profileId }));
       states.set(profileId, buildMemberState(
         (selectFreshestSnapshotEntry(entry, profileSnapshot, input.capturedAtMs) ?? entry).snapshot,
-        input.quotaLimitSelection,
+        input.quotaLimitSelection, input,
       ));
     }
     const profilePrefix = `${input.serviceId}\0`;
@@ -452,7 +453,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
       if (!key.startsWith(profilePrefix)) continue;
       const profileId = key.slice(profilePrefix.length);
       if (states.has(profileId)) continue;
-      states.set(profileId, buildMemberState(snapshot, input.quotaLimitSelection));
+      states.set(profileId, buildMemberState(snapshot, input.quotaLimitSelection, input));
     }
     return states;
   }
@@ -461,11 +462,12 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
 function buildMemberState(
   snapshot: ConnectedServiceQuotaSnapshotV1,
   quotaLimitSelection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
+  group?: PlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState {
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: snapshot.fetchedAt,
     meters: snapshot.meters,
     subscription: snapshot.subscription,
-    selection: quotaLimitSelection,
+    selection: quotaLimitSelection, group,
   });
 }
