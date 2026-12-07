@@ -2975,13 +2975,17 @@ describe('createCodexAppServerRuntime', () => {
         const recovery = createSessionUsageLimitRecoveryRuntime({
             sessionId: 'session-usage-limit-cancel', getMetadata: () => metadata,
             updateMetadata, getCredentials: async () => null, getAccountSettings: () => null,
+            notifyUsageLimitWaitResumeCancelled: vi.fn(async () => {}),
         });
         let supersession: Promise<void> | undefined;
         const lifecycle = createSessionTurnLifecycle({
             sessionId: 'session-usage-limit-cancel', enqueueSessionTurn: async () => {},
-            onTurnLifecycleEvent: (event, terminalStatus) => {
-                if (event !== 'assistant_message_end' || terminalStatus !== 'failed') {
-                    supersession = recovery.observeSupersession();
+            onTurnCompleted: (observedAt) => {
+                supersession = recovery.observeSupersession({ kind: 'turn_completed', observedAtMs: observedAt });
+            },
+            onTurnLifecycleEvent: (event) => {
+                if (event !== 'assistant_message_end') {
+                    supersession = recovery.observeSupersession({ kind: 'turn_activity' });
                 }
             },
         });

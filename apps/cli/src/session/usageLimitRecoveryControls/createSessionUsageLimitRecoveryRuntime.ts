@@ -21,6 +21,10 @@ import { hasSameUsageLimitRecoveryIdentity, isPendingUsageLimitRecoveryStatus, m
 import { mergeUsageLimitRecoveryFieldIntoMetadata } from './persistUsageLimitRecoveryFieldDurably';
 import { DEFAULT_USAGE_LIMIT_RECOVERY_BACKOFF_MS } from './createBackoffSessionUsageLimitRecoveryControlAdapter';
 
+type RecoverySupersession =
+  | Readonly<{ kind: 'turn_completed'; observedAtMs: number }>
+  | Readonly<{ kind: 'turn_activity' }>;
+
 type RuntimeControls = Required<Pick<SessionRuntimeControls,
   'enableUsageLimitWaitResume' | 'cancelUsageLimitWaitResume' | 'checkUsageLimitRecoveryNow'>>;
 
@@ -31,6 +35,7 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
   updateMetadata: (update: (metadata: Metadata) => Metadata) => Promise<void>;
   getCredentials: () => Promise<Credentials | null>;
   getAccountSettings: () => AccountSettings | null;
+  notifyUsageLimitWaitResumeCancelled: (request: Readonly<{ sessionId: string; attemptId: string }>) => Promise<unknown>;
   nowMs?: () => number;
 }>) {
   const nowMs = deps.nowMs ?? Date.now;
@@ -240,16 +245,20 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
         connectedServices: deps.getMetadata()?.connectedServices });
       if (intent) await arm(intent, intent.resetAtMs === null && issue.usageLimit.retryAfterMs == null);
     },
-    observeSupersession: async (completedAtMs?: number) => {
-      if (disposed || (completedAtMs !== undefined && acceptedFailure && acceptedFailure.occurredAt > completedAtMs)) return;
+    observeSupersession: async (event: RecoverySupersession) => {
+      if (disposed || (event.kind === 'turn_completed' && acceptedFailure && acceptedFailure.occurredAt > event.observedAtMs)) return;
       acceptedFailure = null;
       const intent = read();
-      if (!intent || (completedAtMs !== undefined && intent.armedAtMs > completedAtMs)) return;
-      // Starting or cancelling a turn cannot settle a runtime-auth wait on another account.
-      if (intent.runtimeAuthRecoveryAttemptId && (completedAtMs === undefined
+      if (!intent || (event.kind === 'turn_completed' && intent.armedAtMs > event.observedAtMs)) return;
+      const attemptId = intent.runtimeAuthRecoveryAttemptId;
+      // Starts, steers and cancellations leave daemon-owned waits in place.
+      if (attemptId && (event.kind !== 'turn_completed'
         || (intent.status !== 'waiting' && intent.status !== 'exhausted'))) return;
-      await scheduler.cancelExact({ sessionId: deps.sessionId, issueFingerprint: intent.issueFingerprint,
-        armedAtMs: intent.armedAtMs, runtimeAuthRecoveryAttemptId: intent.runtimeAuthRecoveryAttemptId });
+      const result = await scheduler.cancelExact({ sessionId: deps.sessionId, issueFingerprint: intent.issueFingerprint,
+        armedAtMs: intent.armedAtMs, runtimeAuthRecoveryAttemptId: attemptId });
+      if (attemptId && result.status === 'cancelled') {
+        await deps.notifyUsageLimitWaitResumeCancelled({ sessionId: deps.sessionId, attemptId });
+      }
     },
     dispose: () => { disposed = true; scheduler.dispose(); },
     reportError: (error: unknown) => logger.warn('[usage-limit-recovery] Session recovery could not progress', {
