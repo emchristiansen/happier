@@ -20,11 +20,12 @@ function measure(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModel
     applicable.push(usage.find(meter => meter.meterId === 'seven_day_fable')
       ?? usage.find(meter => meter.meterId === 'seven_day_overage_included'));
   }
-  const room = applicable.map(meter => meter?.remainingPct ?? null);
+  const knownRoom = applicable.map(meter => meter?.remainingPct).filter((value): value is number => value != null);
   return {
     ...snapshot,
     meters: meters.filter(meter => meter.limitCategory !== 'usage_limit' || applicable.includes(meter)),
-    effectiveRemainingPercent: room.every((n): n is number => n !== null) ? Math.min(...room) : null,
+    effectiveRemainingPercent: knownRoom.length > 0 ? Math.min(...knownRoom) : null,
+    placementHasUnknownWindow: knownRoom.length < applicable.length,
     exhausted: applicable.some(meter => meter?.remainingPct != null && meter.remainingPct <= 0),
     effectiveMeterId: weekly?.meterId,
   };

@@ -109,6 +109,22 @@ function baseInput(overrides: Partial<Parameters<typeof decidePerSessionGroupMem
 }
 
 describe('decidePerSessionGroupMember', () => {
+  it.each([
+    { remainingPct: 80, expected: { kind: 'assigned', proposal: { profileId: 'a', reason: 'initial_sampled' } } },
+    { remainingPct: 4, expected: { kind: 'no_candidate' } },
+    { remainingPct: null, expected: { kind: 'no_candidate' } },
+  ])('handles an unnamed initial spawn with five-hour room $remainingPct and no weekly reading', async ({ remainingPct, expected }) => {
+    const { input } = baseInput({
+      groupId: 'claude-all',
+      scores: { a: null },
+      memberStatesByProfileId: new Map([['a', { quotaSnapshot: {
+        capturedAtMs: NOW - 1,
+        meters: [{ meterId: 'five_hour', providerLimitId: 'five_hour', limitCategory: 'usage_limit', remainingPct, resetAtMs: null }],
+      } }]]),
+    });
+    expect(await decidePerSessionGroupMember(input)).toMatchObject(expected);
+  });
+
   it('persists a proposed decision before reserving, then records reserved custody', async () => {
     const server = createFakeReservationServer();
     const order: string[] = [];

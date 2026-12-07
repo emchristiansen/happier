@@ -66,6 +66,7 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
+  placementHasUnknownWindow?: boolean;
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
   /** All observed windows when the placement rule needs more than the configured limit selection. */
   placementMeters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
@@ -97,6 +98,7 @@ export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<{
 
 export type ConnectedServiceAuthGroupCandidate = ConnectedServiceAuthGroupMember & Readonly<{
   leastLimitedScore: number | null;
+  placementHasUnknownWindow?: boolean;
   preferenceDeadlineMs?: number | null;
 }>;
 
@@ -956,6 +958,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       ...member,
       leastLimitedScore: resolveLeastLimitedScore(quotaSnapshot),
       ...(placement ? {
+        placementHasUnknownWindow: quotaSnapshot?.placementHasUnknownWindow ?? false,
         preferenceDeadlineMs: quotaSnapshot?.meters?.find(meter => meter.meterId === quotaSnapshot.effectiveMeterId && (meter.resetAtMs ?? 0) > params.nowMs)?.resetAtMs ?? null,
       } : params.policy.strategy === 'expiry_first' ? {
         preferenceDeadlineMs: resolvePreferenceDeadline(quotaSnapshot, state?.subscription, params.nowMs),
