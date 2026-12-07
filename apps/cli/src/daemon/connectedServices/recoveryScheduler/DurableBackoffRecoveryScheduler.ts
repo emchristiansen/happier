@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 
+import { logger } from '@/ui/logger';
 import { sanitizeConnectedServiceDiagnosticString } from '../diagnostics/sanitizeConnectedServiceDiagnosticString';
 
 export type DurableRecoveryStatus = 'waiting' | 'checking' | 'cancelled' | 'exhausted';
@@ -91,6 +93,7 @@ type DurableWakePreparation<TIntent> =
   | Readonly<{ status: 'stale' }>
   | Readonly<{ status: 'cancelled' }>
   | Readonly<{ status: 'already_exhausted' }>
+  | Readonly<{ status: 'rescheduled'; intent: TIntent }>
   | Readonly<{ status: 'checking' }>
   | Readonly<{ status: 'delayed'; intent: TIntent; retryAtMs: number; reason: string }>
   | Readonly<{ status: 'exhausted'; intent: TIntent }>
@@ -137,9 +140,11 @@ type DurableBackoffRecoverySchedulerDeps<TIntent> = Readonly<{
 }> & (
   | Readonly<{ store?: DurableRecoveryStore<TIntent>; observeBeforeEffectClaim?: undefined }>
   | Readonly<{ store?: TransactionalRecoveryStore<TIntent>;
-      observeBeforeEffectClaim: (intent: TIntent) => DurableRecoveryObservation<TIntent> | null }>
+      observeBeforeEffectClaim: (intent: TIntent, reason: string) => DurableRecoveryObservation<TIntent> | null }>
 );
 
+// The daemon I/O investigation (2026-12-07) called for at most one retention scan per hour.
+const terminalPruneIntervalMs = 60 * 60_000;
 const defaultBaseBackoffMs = 1_000;
 const defaultMaxBackoffMs = 60_000;
 const maxSafeTimerDelayMs = 2_147_483_647;
@@ -157,7 +162,9 @@ function normalizeError(value: unknown): string | null {
 export class DurableBackoffRecoveryScheduler<TIntent> {
   private readonly memoryStore = new Map<string, TIntent>();
   private readonly sessionIdByRecoveryKey = new Map<string, string>();
-  private readonly timersByRecoveryKey = new Map<string, TimerHandle>();
+  private readonly timersByRecoveryKey = new Map<string, { timer: TimerHandle; observation?: DurableRecoveryObservation<TIntent> }>();
+  private nextPruneAtMs: number | null = null;
+  private pruning: Promise<void> | null = null;
   private readonly wakePromisesByRecoveryKey = new Map<string, Promise<Readonly<{ status: string }>>>();
   private readonly cancellationVersionsByRecoveryKey = new Map<string, number>();
   private readonly baseBackoffMs: number;
@@ -213,12 +220,13 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     }
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.transact) {
+      await this.pruneIfDue('transaction');
       const settlement = await this.deps.store.transact<DurableConditionalUpsertResult<TIntent>>(input.recoveryKey, (current) => {
         const currentIntent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (!currentIntent || !input.expectedCurrent(currentIntent)
           || (input.requireUnclaimed && current.effectClaimToken !== null)) {
           return {
-            intent: currentIntent,
+            intent: current.intent,
             effectClaimToken: current.effectClaimToken,
             result: { status: 'stale' as const, intent: currentIntent },
           };
@@ -239,9 +247,10 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       return settlement;
     }
     if (this.deps.store?.merge) {
+      await this.pruneIfDue('transaction');
       const committed = await this.deps.store.merge(input.recoveryKey, input.intent, (current, next) => {
         const currentIntent = current === null ? null : this.deps.normalizeIntent(current);
-        if (!currentIntent || !input.expectedCurrent(currentIntent)) return currentIntent;
+        if (!currentIntent || !input.expectedCurrent(currentIntent)) return current;
         return input.merge?.(currentIntent, next) ?? next;
       });
       const committedIntent = committed === null ? null : this.deps.normalizeIntent(committed);
@@ -274,6 +283,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }>): Promise<DurableConditionalUpsertResult<TIntent>> {
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.transact) {
+      await this.pruneIfDue('transaction');
       const settlement = await this.deps.store.transact<DurableConditionalUpsertResult<TIntent>>(input.recoveryKey, (current) => {
         const currentIntent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (input.expectedCurrent && (!currentIntent || !input.expectedCurrent(currentIntent))) {
@@ -329,6 +339,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }>): Promise<TIntent> {
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.merge) {
+      await this.pruneIfDue('transaction');
       const merged = await this.deps.store.merge(input.recoveryKey, input.intent, input.merge);
       if (!merged) throw new Error('durable_recovery_store_merge_removed_required_intent');
       this.memoryStore.set(input.recoveryKey, merged);
@@ -411,7 +422,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
    */
   dispose(): void {
     this.disposed = true;
-    for (const timer of this.timersByRecoveryKey.values()) {
+    for (const { timer } of this.timersByRecoveryKey.values()) {
       clearTimeout(timer);
     }
     this.timersByRecoveryKey.clear();
@@ -429,6 +440,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   async cancelByKey(recoveryKey: string, expectedCurrent?: (intent: TIntent) => boolean): Promise<TIntent | null> {
     if (!expectedCurrent) this.bumpCancellationVersion(recoveryKey);
     if (this.deps.store?.transact) {
+      await this.pruneIfDue('transaction');
       const cancelled = await this.deps.store.transact(recoveryKey, (current) => {
         const intent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (expectedCurrent && (!intent || !expectedCurrent(intent))) {
@@ -476,6 +488,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     authorization: 'fresh_user_action_after_owner_loss';
   }>): Promise<TIntent | null> {
     if (!this.deps.store?.transact) return this.readByKeyPassive(input.recoveryKey);
+    await this.pruneIfDue('transaction');
     const rearmed = await this.deps.store.transact(input.recoveryKey, (current) => {
       const intent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
       if (!intent || current.effectClaimToken === null) {
@@ -507,6 +520,20 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     this.memoryStore.set(input.recoveryKey, rearmed);
     this.schedule(input.recoveryKey, rearmed);
     return rearmed;
+  }
+
+  private async pruneIfDue(operation: 'transaction' | 'write'): Promise<void> {
+    if (this.terminalRecordRetentionMs === null || !this.deps.store) return;
+    // Transactional housekeeping needs the store to recheck the predicate under its own lock.
+    if (operation === 'transaction' && !this.deps.store.prune) return;
+    if (this.pruning) return this.pruning;
+    const now = this.deps.nowMs();
+    if (this.nextPruneAtMs !== null && now < this.nextPruneAtMs) return;
+    this.nextPruneAtMs = now + terminalPruneIntervalMs;
+    this.pruning = this.pruneTerminalRecords().then(() => undefined, (error: unknown) => {
+      logger.warn('[DurableBackoffRecoveryScheduler] Failed to prune terminal recovery records', error);
+    }).finally(() => { this.pruning = null; });
+    return this.pruning;
   }
 
   async pruneTerminalRecords(): Promise<ReadonlyArray<string>> {
@@ -597,6 +624,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     }
 
     const cancellationVersion = this.getCancellationVersion(input.recoveryKey);
+    if (this.deps.store?.transact) await this.pruneIfDue('transaction');
     const effectClaimToken = randomUUID();
     const durablePreparation = this.deps.store?.transact
       ? await this.deps.store.transact<DurableWakePreparation<TIntent>>(input.recoveryKey, (current) => {
@@ -610,7 +638,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
         }
         if (input.expectedCurrent && !input.expectedCurrent(currentIntent)) {
           return {
-            intent: currentIntent,
+            intent: current.intent,
             effectClaimToken: current.effectClaimToken,
             result: { status: 'stale' as const },
           };
@@ -618,7 +646,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
         const currentStatus = this.deps.getStatus(currentIntent);
         if (currentStatus === 'cancelled' || currentStatus === 'exhausted') {
           return {
-            intent: currentIntent,
+            intent: current.intent,
             effectClaimToken: null,
             result: {
               status: currentStatus === 'cancelled'
@@ -629,10 +657,20 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
         }
         if (current.effectClaimToken !== null) {
           return {
-            intent: currentIntent,
+            intent: current.intent,
             effectClaimToken: current.effectClaimToken,
             result: { status: 'checking' as const },
           };
+        }
+        // A sibling may have extended the wait since this timer read the record.
+        if (input.reason === 'timer' && currentStatus === 'waiting') {
+          const deadline = this.deps.getNextRetryAtMs(currentIntent);
+          if (deadline !== null && this.deps.nowMs() < deadline) {
+            return {
+              ...current,
+              result: { status: 'rescheduled' as const, intent: currentIntent },
+            };
+          }
         }
         const currentGate = this.deps.gate?.({ sessionId, intent: currentIntent });
         if (currentGate?.status === 'delayed') {
@@ -652,10 +690,10 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
           };
         }
         const currentMaxAttempts = this.deps.getMaxAttempts(currentIntent);
-        const observation = this.deps.observeBeforeEffectClaim?.(currentIntent);
+        const observation = this.deps.observeBeforeEffectClaim?.(currentIntent, input.reason);
         if (observation) {
           return {
-            intent: observation.intent,
+            intent: observation.intent === currentIntent ? current.intent : observation.intent,
             effectClaimToken: null,
             result: { status: 'observed' as const, ...observation },
           };
@@ -686,11 +724,15 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       })
       : null;
     if (durablePreparation) {
+      if (durablePreparation.status === 'rescheduled') {
+        this.schedule(input.recoveryKey, durablePreparation.intent);
+        return { status: 'waiting' };
+      }
       if (durablePreparation.status === 'observed') {
         // The observation committed atomically without claiming an effect.
         // Later authoritative writes own state; never settle this snapshot again.
         const current = this.readByKeyPassive(input.recoveryKey);
-        if (current) this.schedule(input.recoveryKey, current);
+        if (current) this.schedule(input.recoveryKey, current, durablePreparation);
         this.deps.onDelayed?.({ sessionId, intent: durablePreparation.intent,
           retryAtMs: durablePreparation.retryAtMs, reason: durablePreparation.reason });
         return { status: 'waiting' };
@@ -1034,7 +1076,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }
 
   private async write(recoveryKey: string, intent: TIntent): Promise<void> {
-    await this.pruneTerminalRecords();
+    await this.pruneIfDue('write');
     this.memoryStore.set(recoveryKey, intent);
     await this.deps.store?.write(recoveryKey, intent);
     this.schedule(recoveryKey, intent);
@@ -1086,20 +1128,23 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   private clearTimer(recoveryKey: string): void {
     const timer = this.timersByRecoveryKey.get(recoveryKey);
     if (!timer) return;
-    clearTimeout(timer);
+    clearTimeout(timer.timer);
     this.timersByRecoveryKey.delete(recoveryKey);
   }
 
-  private schedule(recoveryKey: string, intent: TIntent): void {
+  private schedule(recoveryKey: string, intent: TIntent, observed?: DurableRecoveryObservation<TIntent>): void {
+    const priorObservation = observed ?? this.timersByRecoveryKey.get(recoveryKey)?.observation;
     this.clearTimer(recoveryKey);
     // Disposed: do not arm any new timer. `readByKey`/`hydrate` may still be called
     // during teardown, and those call `schedule`; we must not resurrect timers.
     if (this.disposed) return;
     const status = this.deps.getStatus(intent);
     if (status !== 'waiting' && status !== 'checking') return;
+    // Only the next poll is local; a changed durable record owns its own deadline.
+    const observation = priorObservation && isDeepStrictEqual(intent, priorObservation.intent) ? priorObservation : undefined;
     const nextRetryAtMs = status === 'checking'
       ? this.deps.nowMs()
-      : this.deps.getNextRetryAtMs(intent);
+      : observation?.retryAtMs ?? this.deps.getNextRetryAtMs(intent);
     if (typeof nextRetryAtMs !== 'number' || !Number.isFinite(nextRetryAtMs)) return;
     const delayMs = Math.min(maxSafeTimerDelayMs, Math.max(0, nextRetryAtMs - this.deps.nowMs()));
     const timer = setTimeout(() => {
@@ -1107,6 +1152,6 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       void this.wakeByKey({ recoveryKey, reason: 'timer' }).catch(() => {});
     }, delayMs);
     timer.unref?.();
-    this.timersByRecoveryKey.set(recoveryKey, timer);
+    this.timersByRecoveryKey.set(recoveryKey, { timer, observation });
   }
 }

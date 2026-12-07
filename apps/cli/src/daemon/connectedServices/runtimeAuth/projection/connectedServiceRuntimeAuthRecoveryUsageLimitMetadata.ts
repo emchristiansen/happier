@@ -10,6 +10,7 @@ import {
   type SessionRuntimeIssueV1,
   type SessionUsageLimitRecoveryV1,
 } from '@happier-dev/protocol';
+import { projectedRuntimeAuthRetryAtMs } from './connectedServiceRuntimeAuthRecoveryProjection';
 import type { RuntimeAuthRecoveryIntent } from '../RuntimeAuthRecoveryScheduler';
 
 /** Presentation of the daemon's recovery intent, never a second recovery decision. */
@@ -45,7 +46,7 @@ export function buildRuntimeAuthUsageLimitRecoveryMetadataUpdater(input: Readonl
       runtimeAuthRecoveryAttemptId: attemptId,
       armedAtMs: intent.armedAtMs,
       resetAtMs: intent.classification.resetsAtMs ?? null,
-      nextCheckAtMs: status === 'cancelled' || status === 'exhausted' || status === 'paused' ? null : intent.nextRetryAtMs,
+      nextCheckAtMs: status === 'cancelled' || status === 'exhausted' || status === 'paused' ? null : projectedRuntimeAuthRetryAtMs(intent, Date.now()),
       attemptCount: intent.attemptCount, maxAttempts: intent.maxAttempts,
       lastProbeError: stoppedByPolicy ? SESSION_USAGE_LIMIT_RECOVERY_STOPPED_PROBE_ERROR : intent.lastError,
       resumePromptMode: intent.resumePromptMode ?? 'standard', selectedAuth,

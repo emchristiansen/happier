@@ -20,6 +20,13 @@ const intent = {
 } satisfies RuntimeAuthRecoveryIntent;
 
 describe('daemon recovery intent metadata projection', () => {
+  it('presents an elapsed proof poll deadline as unknown', () => {
+    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      intent: { ...intent, status: 'resumed_awaiting_proof', nextRetryAtMs: 0 },
+    });
+    expect(updater?.({})).toMatchObject({ sessionUsageLimitRecoveryV1: { status: 'waiting', nextCheckAtMs: null } });
+  });
+
   it('projects a daemon-owned pool wait even when the failed member was not attributed', () => {
     const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: {
       ...intent, profileId: null,

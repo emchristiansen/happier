@@ -40,6 +40,7 @@ import {
 import { resolveRuntimeAuthRecoveryResultDisposition } from './resolveRuntimeAuthRecoveryResultDisposition';
 import { buildRuntimeAuthRecoveryKey } from './recoveryKey/runtimeAuthRecoveryKey';
 import {
+  projectedRuntimeAuthRetryAtMs,
   buildRuntimeAuthRecoveryScheduledUxDiagnostic,
   buildRuntimeAuthRecoveryTranscriptEvent,
   type ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1,
@@ -447,6 +448,18 @@ function buildTerminalRuntimeAuthIntent(input: Readonly<{
       ),
     } : {}),
   };
+}
+
+function projectProofWaitTranscript(
+  intent: RuntimeAuthRecoveryIntent,
+  event: ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1,
+  nextRetryAtMs: number | null,
+): ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1 {
+  if (intent.status !== 'resumed_awaiting_proof' || event.status !== 'retry_scheduled' || event.nextRetryAtMs === nextRetryAtMs) return event;
+  const diagnostic = buildRuntimeAuthRecoveryScheduledUxDiagnostic({
+    classification: intent.classification, nextRetryAtMs, reason: event.reason,
+  });
+  return { ...event, nextRetryAtMs, diagnostic };
 }
 
 function withRuntimeAuthWaitPresentation(intent: RuntimeAuthRecoveryIntent): RuntimeAuthRecoveryIntent {
@@ -1496,14 +1509,26 @@ export class RuntimeAuthRecoveryScheduler {
           : isRuntimeAuthDurableWaitIntent(intent)
             ? Number.MAX_SAFE_INTEGER
             : intent.maxAttempts,
-      observeBeforeEffectClaim: (intent) => {
+      observeBeforeEffectClaim: (intent, reason) => {
+        const resetAtMs = intent.classification.resetsAtMs;
+        if (reason === 'timer' && intent.status === 'waiting' && intent.lastError === 'awaiting_limit_reset'
+          && deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
+          && typeof resetAtMs === 'number' && deps.nowMs() < resetAtMs) {
+          return { intent, retryAtMs: resetAtMs, reason: intent.lastError };
+        }
         if (!observeProofWithoutRecovery(intent)) return null;
         const retryAtMs = this.providerOutcomePendingWaitMs === null
           ? deps.nowMs() + this.baseBackoffMs
           : deps.nowMs() + this.providerOutcomePendingWaitMs;
         return {
-          intent: { ...intent, attemptId: intent.attemptId ?? buildRuntimeAuthRecoveryAttemptId(undefined), nextRetryAtMs: retryAtMs,
-            lastError: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR },
+          intent: intent.attemptId && intent.lastError === RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR
+            ? intent
+            : {
+                ...intent,
+                attemptId: intent.attemptId ?? buildRuntimeAuthRecoveryAttemptId(undefined),
+                nextRetryAtMs: retryAtMs,
+                lastError: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR,
+              },
           retryAtMs,
           reason: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR,
         };
@@ -1998,6 +2023,7 @@ export class RuntimeAuthRecoveryScheduler {
         });
       },
       onDelayed: ({ intent, retryAtMs, reason }) => {
+        const pending = intent.pendingVisibleEvents?.find((event) => event.transition === 'scheduled');
         this.record({
           event: 'runtime_auth_recovery_delayed',
           sessionId: intent.sessionId,
@@ -2009,7 +2035,8 @@ export class RuntimeAuthRecoveryScheduler {
           nextRetryAtMs: retryAtMs,
           classification: intent.lastErrorClassification,
           failureKind: intent.classification.kind,
-          transcriptEvent: intent.pendingVisibleEvents?.find((event) => event.transition === 'scheduled')?.transcriptEvent,
+          transcriptEvent: pending && pending.attemptId === intent.attemptId
+            ? projectProofWaitTranscript(intent, pending.transcriptEvent, retryAtMs) : pending?.transcriptEvent,
         });
       },
     });
@@ -2049,7 +2076,10 @@ export class RuntimeAuthRecoveryScheduler {
       const recoveryKey = buildRecoveryKeyForIntent(intent);
       for (const pending of intent.pendingVisibleEvents ?? []) {
         const current = this.readByKeyPassive(recoveryKey) ?? intent;
-        await deliver({ sessionId: intent.sessionId, ...pending, recoveryIntent: current });
+        const transcriptEvent = pending.attemptId === current.attemptId
+          ? projectProofWaitTranscript(current, pending.transcriptEvent, projectedRuntimeAuthRetryAtMs(current, this.deps.nowMs()))
+          : pending.transcriptEvent;
+        await deliver({ sessionId: intent.sessionId, ...pending, transcriptEvent, recoveryIntent: current });
         await this.acknowledgePendingVisibleEvent({ recoveryKey, pending });
         delivered += 1;
       }
@@ -2771,16 +2801,18 @@ export class RuntimeAuthRecoveryScheduler {
         transition: 'recovered',
       };
     }
+    const projectedRetryAtMs = projectedRuntimeAuthRetryAtMs(persistedIntent, this.deps.nowMs());
     if (!input.projectScheduled) {
       return {
         status: 'scheduled',
         retryable: true,
-        nextRetryAtMs: persistedIntent.nextRetryAtMs,
+        nextRetryAtMs: projectedRetryAtMs,
         attemptId: persistedIntent.attemptId,
         transition: persistedIntent.lastSettledTransition,
         resumePromptMode: persistedIntent.resumePromptMode,
       };
     }
+    const projectedTranscript = transcriptEvent ? projectProofWaitTranscript(persistedIntent, transcriptEvent, projectedRetryAtMs) : null;
     this.record({
       event: 'runtime_auth_recovery_enqueue',
       sessionId: persistedIntent.sessionId,
@@ -2789,18 +2821,18 @@ export class RuntimeAuthRecoveryScheduler {
       profileId: persistedIntent.profileId,
       failurePhase: persistedIntent.failurePhase,
       reason: persistedIntent.failureReason,
-      nextRetryAtMs: persistedIntent.nextRetryAtMs,
+      nextRetryAtMs: projectedRetryAtMs,
       classification: persistedIntent.lastErrorClassification,
       failureKind: persistedIntent.classification.kind,
-      ...(uxDiagnostic ? { uxDiagnostic } : {}),
-      ...(transcriptEvent ? { transcriptEvent } : {}),
+      ...(uxDiagnostic ? { uxDiagnostic: projectedTranscript?.diagnostic ?? uxDiagnostic } : {}),
+      ...(projectedTranscript ? { transcriptEvent: projectedTranscript } : {}),
       attemptId: persistedIntent.attemptId,
       transition: 'scheduled',
     });
     return {
       status: 'scheduled',
       retryable: true,
-      nextRetryAtMs: persistedIntent.nextRetryAtMs,
+      nextRetryAtMs: projectedRetryAtMs,
       attemptId: persistedIntent.attemptId,
       transition: persistedIntent.lastSettledTransition,
       resumePromptMode: persistedIntent.resumePromptMode,

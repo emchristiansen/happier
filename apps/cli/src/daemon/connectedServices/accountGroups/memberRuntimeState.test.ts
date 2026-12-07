@@ -373,6 +373,31 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
     else expect(reconciled).toBe(state);
   });
 
+  it.each([
+    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: 500_000, clears: false },
+    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: null, clears: false },
+    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: 600_000, clears: true },
+    { source: 'placement', failureLimitId: 'provider-weekly', providerLimitId: null, resetAtMs: 600_000, clears: true },
+    { source: 'model', failureLimitId: 'provider-weekly', providerLimitId: null, resetAtMs: 600_000, clears: true },
+  ])('checks $source windows for $failureLimitId at $resetAtMs', ({ source, failureLimitId, providerLimitId, resetAtMs, clears }) => {
+    const state = {
+      lastFailureKind: 'usage_limit', lastObservedAtMs: 1_000, providerResetsAtMs: 500_000,
+      quotaExhaustedUntilMs: 500_000, lastFailureProviderLimitId: failureLimitId,
+    };
+    const meter = { meterId: 'weekly', limitCategory: 'usage_limit' as const, providerLimitId, remainingPct: 98, resetAtMs };
+    const result = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      state, quotaFreshnessMs: 60_000, nowMs: 31_000,
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, cooldownMs: 30_000 },
+      quotaSnapshot: { capturedAtMs: 31_000, effectiveRemainingPercent: 98,
+        meters: source === 'primary' ? [meter] : [],
+        placementMeters: source === 'placement' ? [meter] : [],
+        modelScopedMeters: source === 'model' ? [{ modelScope: 'model', meter }] : [],
+      },
+    });
+    if (clears) expect(result).toEqual({});
+    else expect(result).toBe(state);
+  });
+
   it('retains model exclusions when a successful turn carries no model entitlement proof', () => {
     expect(reconcileMemberRuntimeStateWithPositiveEvidence({
       state: { lastObservedAtMs: 1_000, lastFailureCode: 'model_not_entitled',

@@ -1,7 +1,7 @@
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { describe, expect, it, vi } from 'vitest';
 import { logger } from '@/ui/logger';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -3864,6 +3864,145 @@ describe('RuntimeAuthRecoveryScheduler', () => {
         .resolves.toEqual({ status: 'waiting' });
       expect(recover).toHaveBeenCalledTimes(1);
       expect(scheduler.read('session-proof-gate')).toMatchObject({ status: 'resumed_awaiting_proof', attemptCount: 1 });
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks an unchanged durable proof wait without replacing its file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'proof-recheck-'));
+    const path = join(dir, 'intents.json');
+    let now = 1_000;
+    const recover = vi.fn(async () => ({ status: 'credential_refreshed', restartRequested: true }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ durableStore: createRecoveryIntentFileStore(path),
+      nowMs: () => now, providerOutcomePendingWaitMs: 60_000, recover });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      await scheduler.wake({ sessionId: 's', reason: 'manual' });
+      expect(scheduler.read('s')?.status).toBe('resumed_awaiting_proof');
+      await utimes(path, new Date(0), new Date(0));
+      now += 60_000;
+      expect(await scheduler.wake({ sessionId: 's', reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect((await stat(path)).mtimeMs).toBe(0);
+      expect(recover).toHaveBeenCalledTimes(1);
+      const scheduledDeadlines: Array<number | null | undefined> = [];
+      await scheduler.drainPendingVisibleEvents(async ({ transition, transcriptEvent }) => {
+        if (transition === 'scheduled') scheduledDeadlines.push(transcriptEvent.nextRetryAtMs);
+      });
+      expect(scheduledDeadlines).toEqual([null]);
+      const projected = await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      expect(projected).toMatchObject({ status: 'scheduled', nextRetryAtMs: null });
+    } finally {
+      scheduler.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks group recovery on a due timer before the original profile resets', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'group-reset-recheck-'));
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(join(directory, 'intents.json'));
+    const now = 60_000;
+    const recover = vi.fn(async () => null);
+    const retryAfterLimitReset = vi.fn(async () => ({ status: 'admission_unconfirmed' as const }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover, retryAfterLimitReset });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0,
+        classification: { ...classification(), groupId: 'team', resetsAtMs: 3 * now } });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      await store.write(key, { ...original, lastError: 'awaiting_limit_reset', nextRetryAtMs: now });
+      await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' });
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(retryAfterLimitReset).not.toHaveBeenCalled();
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks a durable profile wait without writing until its provider reset is due', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'reset-wait-recheck-'));
+    const path = join(directory, 'intents.json');
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(path);
+    let now = 60_000;
+    const resetAtMs = 3 * now;
+    const recover = vi.fn(async () => null);
+    const retryAfterLimitReset = vi.fn(async () => ({ status: 'admission_unconfirmed' as const }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover, retryAfterLimitReset });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 's', switchesThisTurn: 0,
+        classification: { ...classification(), kind: 'usage_limit', groupId: null, resetsAtMs: resetAtMs },
+      });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      await store.write(key, { ...original, lastError: 'awaiting_limit_reset', nextRetryAtMs: now });
+      await utimes(path, new Date(0), new Date(0));
+      expect(await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect((await stat(path)).mtimeMs).toBe(0);
+      expect(recover).not.toHaveBeenCalled();
+      expect(retryAfterLimitReset).not.toHaveBeenCalled();
+      now = resetAtMs;
+      await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' });
+      expect(retryAfterLimitReset).toHaveBeenCalledTimes(1);
+      expect((await stat(path)).mtimeMs).toBeGreaterThan(0);
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('honors a sibling’s extended group wait when an old timer enters the transaction', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'group-wait-recheck-'));
+    const path = join(directory, 'intents.json');
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(path);
+    const now = 60_000;
+    const recover = vi.fn(async () => null);
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => now,
+      durableStore: store,
+      recover,
+    });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      const due = { ...original, lastError: 'no_eligible_member', nextRetryAtMs: now };
+      await store.write(key, { ...due, nextRetryAtMs: now + 60_000 });
+      // The pre-lock read sees the expired deadline and the transaction sees the extension.
+      vi.spyOn(store, 'read').mockReturnValueOnce(due);
+      await utimes(path, new Date(0), new Date(0));
+      expect(await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect(recover).not.toHaveBeenCalled();
+      expect((await stat(path)).mtimeMs).toBe(0);
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('prunes expired terminal intents on transactional intake while retaining fresh and active intents', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'recovery-retention-'));
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(join(directory, 'intents.json'));
+    const now = 10 * 24 * 60 * 60_000;
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover: async () => null });
+    try {
+      const fixture = new RuntimeAuthRecoveryScheduler({ nowMs: () => 1, recover: async () => null });
+      await fixture.beginClassifiedFailure({ sessionId: 'fixture', classification: classification(), switchesThisTurn: 0 });
+      const active = fixture.read('fixture')!;
+      fixture.dispose();
+      for (const status of ['recovered', 'cancelled', 'exhausted'] as const) {
+        await store.write(status, { ...active, status, terminalAtMs: 1 });
+      }
+      await store.write('recent', { ...active, status: 'cancelled', terminalAtMs: now });
+      await store.write('active', active);
+      await scheduler.beginClassifiedFailure({ sessionId: 'trigger', classification: classification(), switchesThisTurn: 0 });
+      expect(store.read('recovered')).toBeNull();
+      expect(store.read('cancelled')).toBeNull();
+      expect(store.read('exhausted')).toBeNull();
+      expect(store.read('recent')).toBeTruthy();
+      expect(store.read('active')).toBeTruthy();
     } finally {
       scheduler.dispose();
       await rm(directory, { recursive: true, force: true });

@@ -278,8 +278,9 @@ export function reconcileMemberRuntimeStateWithFreshQuotaEvidence(params: Readon
   });
 }
 
-function unlabeledWindowsProveQuotaRecovery(
+function windowsProveQuotaRecovery(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
+  failureLimitId: string | undefined,
   previousReset: number | null,
 ): boolean {
   const meters = [
@@ -287,8 +288,13 @@ function unlabeledWindowsProveQuotaRecovery(
     ...(snapshot.placementMeters ?? []),
     ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
   ];
-  if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
-  return meters.filter(isQuotaMeter).every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
+  if (failureLimitId) {
+    const matching = (snapshot.meters ?? []).filter((meter) => isQuotaMeter(meter) && meter.providerLimitId === failureLimitId);
+    if (matching.length > 0) return matching.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter));
+    if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
+  }
+  const usageMeters = meters.filter(isQuotaMeter);
+  return usageMeters.length > 0 && usageMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
     && (previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
 }
 
@@ -324,15 +330,8 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     -readonly [Key in keyof ConnectedServiceAuthGroupMemberRuntimeState]: ConnectedServiceAuthGroupMemberRuntimeState[Key];
   } = { ...state };
 
-  const quotaMeters = (quotaSnapshot.meters ?? []).filter(isQuotaMeter);
-  const failureLimitId = state.lastFailureProviderLimitId?.trim();
-  const matchingQuotaMeters = failureLimitId
-    ? quotaMeters.filter((meter) => meter.providerLimitId === failureLimitId)
-    : quotaMeters;
   const quotaUsable = state.lastFailureKind === 'usage_limit'
-    ? matchingQuotaMeters.length > 0
-      ? matchingQuotaMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter))
-      : quotaMeters.length > 0 && unlabeledWindowsProveQuotaRecovery(quotaSnapshot, numberOrNull(state.providerResetsAtMs))
+    ? windowsProveQuotaRecovery(quotaSnapshot, state.lastFailureProviderLimitId?.trim(), numberOrNull(state.providerResetsAtMs))
     : state.lastFailureKind === undefined || state.lastFailureKind === null
       ? snapshotProvesQuotaUsable(quotaSnapshot)
       : false;

@@ -9528,6 +9528,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
   it.each([
     { name: 'matching fresh probe after cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
     { name: 'fresh probe after a credential read advances the clock', limitId: undefined, credentialReadMs: 1, ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'matching fresh probe after a credential read advances the clock', limitId: 'weekly', credentialReadMs: 1, ageMs: 0, failureAgeMs: 10_000, clears: true },
     { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
     { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
     { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
@@ -9635,7 +9636,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
             unit: 'unknown',
             utilizationPct: 20,
             remainingPct: 80,
-            resetsAt: now + 60_000,
+            resetsAt: now + 600_000,
             status: 'ok',
             details: {},
           },
