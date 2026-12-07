@@ -820,8 +820,17 @@ async function maybeResolveAuthoritativeGroupForPreTurnUnavailableSwitch(params:
   };
 }
 
+/** Use spawn admission without materializing credentials into the current runner. */
+export async function resolveSessionAccountSwitchBinding(params: Parameters<typeof resolveCredentialBindings>[0]) {
+  const result = await resolveCredentialBindings({ ...params, requireEligibleSharedMember: true });
+  const bindings = buildCanonicalConnectedServicesBindingsForSpawn({ selections: params.selections, groupSelections: result.groupSelections });
+  return { bindings, targets: result.credentialBindings, ownedDecisions: [...result.groupSelections.values()].flatMap(({ perSession }) =>
+    perSession?.ownedByAttempt ? [perSession.decisionId] : []) };
+}
+
 async function resolveCredentialBindings(params: Readonly<{
   api: ApiClient;
+  requireEligibleSharedMember?: boolean;
   selections: ReadonlyArray<ConnectedServiceBindingSelection>;
   accountUsageStore: AccountUsageStoreForAuthGroupSwitchState | null;
   runtimeQuotaSnapshots: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
@@ -832,6 +841,7 @@ async function resolveCredentialBindings(params: Readonly<{
   predictiveSoftSwitchMode: 'supported' | 'unsupported';
   quotaProbeDeadlineAtMs?: number;
   perSessionAssignment: PerSessionSpawnAssignmentDeps | null;
+  resumingPersistedAssignment?: boolean;
   perSessionSubjectId: string | undefined;
   clock: () => number;
   perSessionDeadlineAtMs: number;
@@ -860,7 +870,7 @@ async function resolveCredentialBindings(params: Readonly<{
       groupId: selection.groupId,
     });
     if (!group) {
-      throw new Error(`Missing connected service auth group (${selection.serviceId}/${selection.groupId})`);
+      throw new ConnectedServiceSpawnAuthGroupAuthorityError({ kind: 'group_missing', serviceId: selection.serviceId, groupId: selection.groupId });
     }
     // Member holds apply to every selection path, per-session included (t_1b770ae5 HOLD-01/02).
     const memberHolds = await params.readMemberHolds(selection.serviceId);
@@ -924,6 +934,7 @@ async function resolveCredentialBindings(params: Readonly<{
         nowMs: params.clock,
         deadlineAtMs: params.perSessionDeadlineAtMs,
         deps: params.perSessionAssignment,
+        resumingPersistedAssignment: params.resumingPersistedAssignment,
         requiredModelIds: params.perSessionRequiredModelIds,
         // A definite reservation conflict re-reads the group so eligibility is rechecked (A.5 R2).
         reloadState: async () => {
@@ -993,7 +1004,7 @@ async function resolveCredentialBindings(params: Readonly<{
     });
     const activeProfileId = readProfileId(selectedGroup.activeProfileId);
     if (!activeProfileId) {
-      throw new Error(`Connected service auth group has no active profile (${selection.serviceId}/${selection.groupId})`);
+      throw new ConnectedServicePerSessionSpawnError('no_eligible_member', `Connected service auth group has no active profile (${selection.serviceId}/${selection.groupId})`);
     }
     // Never spawn onto a member known to be held (or when holds cannot be read). An explicit
     // profile selection above is the user's own choice and is not subject to group holds. The
@@ -1008,6 +1019,14 @@ async function resolveCredentialBindings(params: Readonly<{
         exclusion: activeHold,
         unreadableError: admissionHolds.status === 'unreadable' ? admissionHolds.error : null,
       });
+    }
+    if (params.requireEligibleSharedMember && !isAuthoritativeGroupActiveProfileEligible({
+      group: selectedGroup, activeProfileId, requiredModelIds: params.perSessionRequiredModelIds,
+      accountUsageStore: params.accountUsageStore, runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
+      quotaFreshnessMs: params.quotaFreshnessMs, nowMs: params.clock(), memberHolds: admissionHolds,
+    })) {
+      throw new ConnectedServicePerSessionSpawnError('no_eligible_member',
+        `Connected service auth group has no eligible active member (${selection.serviceId}/${selection.groupId})`);
     }
     credentialBindings.push({ serviceId: selection.serviceId, profileId: activeProfileId });
     groupSelections.set(selection.serviceId, {
@@ -1565,6 +1584,7 @@ export async function resolveConnectedServiceAuthForSpawn(params: Readonly<{
   onCleanup?: (cleanup: () => Promise<void>) => void;
   /** Daemon facilities for per_session_softmax groups; null means this host cannot serve one. */
   perSessionAssignment?: PerSessionSpawnAssignmentDeps | null;
+  resumingPersistedAssignment?: boolean;
   /** The spawned session's exact model, for per-session eligibility (spec A.2); absent = provider default. */
   modelId?: string | null;
 }>): Promise<Readonly<{
@@ -1617,6 +1637,7 @@ export async function resolveConnectedServiceAuthForSpawn(params: Readonly<{
     predictiveSoftSwitchMode: credentialLifecycleDescriptor.predictiveSoftSwitch.mode,
     quotaProbeDeadlineAtMs: params.quotaProbeDeadlineAtMs,
     perSessionAssignment: params.perSessionAssignment ?? null,
+    resumingPersistedAssignment: params.resumingPersistedAssignment,
     // A new spawn has no session id yet; its stable per-session materialization identity keys the decision.
     perSessionSubjectId: params.connectedServiceMaterializationIdentityV1?.id ?? params.sessionId ?? params.materializationKey,
     clock,

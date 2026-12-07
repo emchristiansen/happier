@@ -1,3 +1,10 @@
+import { resolveCodexConnectedServiceSwitchContinuity } from '@/backends/codex/connectedServices/resolveCodexConnectedServiceSwitchContinuity';
+import type { TrackedSession } from '@/daemon/types';
+import type { ConnectedServiceBindingsV1 } from '@happier-dev/protocol';
+import { parseConnectedServiceBindingSelections } from './parseConnectedServicesBindings';
+import { prepareSessionSwitchAccount } from './sessionAuthSwitch/prepareSessionSwitchAccount';
+import { switchSessionConnectedServiceAuth } from './sessionAuthSwitch/switchSessionConnectedServiceAuth';
+import { ConnectedServiceSessionAuthSwitchLockRegistry, createConnectedServiceSessionAuthSwitchCore } from './runtimeAuth/connectedServiceSessionAuthSwitchCore';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +28,7 @@ import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } fro
 import { PerSessionAssignmentRuntime } from './accountGroups/perSession/PerSessionAssignmentRuntime';
 import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from './descriptors/connectedAccountDescriptors';
 import { resolveConnectedServiceSelectionHomeDir } from './homes/resolveConnectedServiceHomeDir';
-import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawn, resolveSessionAccountSwitchBinding } from './resolveConnectedServiceAuthForSpawn';
 import { ConnectedServicePerSessionSpawnError } from './accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import {
   ConnectedServiceGroupMemberHeldForSpawnError,
@@ -116,13 +123,17 @@ async function fixture(strategy: 'per_session_softmax' | 'priority' = 'per_sessi
 }
 
 function recordScores(store: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore, scores: Record<string, number>) {
+  recordServiceScores(store, scores, 'claude-subscription', 'pool');
+}
+
+function recordServiceScores(store: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore, scores: Record<string, number>, serviceId: 'openai-codex' | 'claude-subscription', groupId: string) {
   for (const [profileId, remaining] of Object.entries(scores)) {
     store.recordSnapshot({
-      serviceId: 'claude-subscription',
-      groupId: 'pool',
+      serviceId,
+      groupId,
       profileId,
       snapshot: {
-        v: 1, serviceId: 'claude-subscription', profileId, fetchedAt: NOW - 1, staleAfterMs: 300_000,
+        v: 1, serviceId, profileId, fetchedAt: NOW - 1, staleAfterMs: 300_000,
         planLabel: 'Max', accountLabel: `${profileId}@example.test`,
         meters: [{
           meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'unknown',
@@ -244,6 +255,74 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         perSessionAssignment: f.deps(() => 0.0001),
         readMemberHolds,
       });
+
+    it.each([
+      ['codex', 'openai-codex', 'codex-all'],
+      ['claude', 'claude-subscription', 'claude-all'],
+    ] as const)('switches a fixed %s session to an unheld group member and preserves the binding on resume', async (agentId, serviceId, groupId) => {
+      const f = await fixture();
+      recordServiceScores(f.runtimeQuotaSnapshots, { a: 90, b: 80 }, serviceId, groupId);
+      const source = perSessionGroup('per_session_softmax');
+      const group = { ...source, serviceId, groupId, members: source.members.map(member => ({ ...member, serviceId, groupId })) };
+      const api = Object.assign(f.api, {
+        getConnectedServiceAuthGroup: async () => group,
+        listConnectedServiceProfiles: async () => ({ profiles: group.members.map(({ profileId }) => ({ profileId, status: 'connected' })) }),
+      });
+      const sessionId = 'existing-session';
+      const resume = agentId === 'claude' ? 'existing-vendor-transcript' : undefined;
+      const target: ConnectedServiceBindingsV1 = { v: 1, bindingsByServiceId: {
+        [serviceId]: { source: 'connected', selection: 'group', groupId },
+      } };
+      const tracked: TrackedSession = {
+        happySessionId: sessionId, pid: 123, startedBy: 'daemon', vendorResumeId: resume,
+        spawnOptions: { backendTarget: { kind: 'builtInAgent', agentId }, directory: f.baseDir, resume,
+          connectedServices: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'profile', profileId: 'a' } } } },
+      };
+      const spawn = {
+        api, accountUsageStore: null, runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000,
+        nowMs: NOW, sessionId, predictiveSoftSwitchMode: 'unsupported' as const, perSessionAssignment: f.deps(() => 0),
+        perSessionSubjectId: sessionId, clock: () => NOW, perSessionDeadlineAtMs: NOW + 30_000,
+        perSessionRequiredModelIds: [], readMemberHolds: async () => heldView('a'),
+      };
+      const persistSessionBindings = vi.fn();
+      const restartSession = vi.fn();
+      const hotApply = vi.fn(async () => ({ ok: true as const }));
+      const result = await switchSessionConnectedServiceAuth({
+        core: createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() }),
+        request: { sessionId, agentId, bindings: target }, getChildren: () => [tracked], api,
+        prepareAccountSwitch: async () => prepareSessionSwitchAccount({ serviceId, bindings: target, spawn }),
+        postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'fixture observes persistence and runtime handoff' },
+        resolveContinuity: async (input) => {
+          if (agentId === 'claude') return { mode: 'restart_rematerialize', checkedReplacementContext: { sessionDirectory: f.baseDir, vendorResumeId: resume } };
+          const continuity = await resolveCodexConnectedServiceSwitchContinuity({
+            sessionId, agentId, serviceId, previousBinding: input.previous, nextBinding: input.next,
+            fromBindings: input.previousBindings, toBindings: input.normalizedBindings, vendorResumeId: resume,
+          });
+          if (continuity.mode === 'hot_apply') return { mode: 'hot_apply' };
+          throw new Error('Expected native Codex account adoption');
+        },
+        hotApply, registerHotApplyTargets: vi.fn(), emitSessionEvent: vi.fn(), persistSessionBindings, restartSession,
+      });
+      if (!result.ok) throw new Error(result.errorCode);
+      if (agentId === 'codex') {
+        expect(result.action).toBe('hot_applied');
+        expect(hotApply).toHaveBeenCalledWith(expect.objectContaining({ tracked }));
+        expect(restartSession).not.toHaveBeenCalled();
+      } else {
+        expect(result.action).toBe('restart_requested');
+        expect(restartSession).toHaveBeenCalledWith(tracked);
+      }
+      expect(tracked.happySessionId).toBe(sessionId);
+      expect(tracked.spawnOptions?.resume).toBe(resume);
+      const saved = persistSessionBindings.mock.calls[0]?.[0];
+      expect(saved).toMatchObject({ sessionId, normalizedBindings: { bindingsByServiceId: { [serviceId]: {
+        selection: 'group', groupId, profileId: 'b', materializedAssignment: { profileId: 'b' },
+      } } } });
+      const selections = parseConnectedServiceBindingSelections(saved.normalizedBindings);
+      const resumed = await resolveSessionAccountSwitchBinding({ ...spawn, selections });
+      expect(resumed.bindings.bindingsByServiceId[serviceId]).toMatchObject({ selection: 'group', groupId, materializedAssignment: { profileId: 'b' } });
+      expect(f.ledger.list()).toHaveLength(1);
+    });
 
     it('never draws a held member', async () => {
       for (const sample of [0.0001, 0.5, 0.9999]) {

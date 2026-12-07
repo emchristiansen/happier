@@ -54,6 +54,7 @@ export async function resolveDirectConnectedServiceEnvironment(params: Readonly<
   sessionId: string;
   connectedServices: ConnectedServiceBindingsV1;
   vendorResumeId?: string;
+  resumingPersistedAssignment?: boolean;
   sessionMetadata?: Record<string, unknown> | null;
 }>): Promise<DirectConnectedServiceEnvironment | null> {
   const sessionMetadata = params.sessionMetadata ?? null;
@@ -111,6 +112,7 @@ export async function resolveDirectConnectedServiceEnvironment(params: Readonly<
           credentials: params.credentials,
           api,
           sessionId: params.sessionId,
+          resumingPersistedAssignment: params.resumingPersistedAssignment === true && Boolean(params.vendorResumeId),
           accountSettings: params.accountSettings,
           processEnv: process.env,
           // A direct launch, even one resuming its session, produces its homes from its own environment.

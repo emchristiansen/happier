@@ -290,6 +290,7 @@ export async function handleResumeCommand(
           directory,
           sessionId: rawSession.id,
           vendorResumeId: vendorResume.vendorResumeId,
+          resumingPersistedAssignment: true,
           sessionMetadata,
           connectedServices,
         })
