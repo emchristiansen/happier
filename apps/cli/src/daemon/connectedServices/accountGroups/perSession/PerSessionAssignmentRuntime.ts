@@ -460,7 +460,8 @@ export class PerSessionAssignmentRuntime {
     for (const decision of params.decisions) {
       if (!decision.applied) continue;
       const entry = this.input.ledger.get(decision.decisionId);
-      if (!entry || entry.state !== 'applied' || entry.proposal.profileId !== decision.profileId) continue;
+      if (!entry || entry.state !== 'applied' || entry.proposal.profileId !== decision.profileId
+        || entry.firstProviderActivityAtMs !== undefined) continue;
       if (await this.input.ledger.recordFirstProviderActivity(decision.decisionId, params.observedAtMs)) {
         this.log('per_session_decision_first_provider_activity', { decisionId: decision.decisionId, observedAtMs: params.observedAtMs });
       }
