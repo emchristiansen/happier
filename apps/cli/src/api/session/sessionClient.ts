@@ -1248,6 +1248,7 @@ export class ApiSessionClient extends EventEmitter {
                 return credentials?.token === this.token ? credentials : null;
             },
             getAccountSettings: () => getActiveAccountSettingsSnapshot()?.settings ?? null,
+            notifyUsageLimitWaitResumeCancelled: notifyDaemonConnectedServiceUsageLimitWaitResumeCancel,
         });
         this.rebuildSessionRuntimeControls();
         this.rpcLifecycleRegistrations.push(registerSessionHandlers(this.rpcHandlerManager, this.metadata?.path, {
@@ -1267,8 +1268,7 @@ export class ApiSessionClient extends EventEmitter {
             // QAE-1: a user "Stop waiting" handled session-side (provider runtime
             // control or metadata fallback) must also cancel the daemon's durable
             // recovery wait state, or it resumes the session involuntarily later.
-            notifyUsageLimitWaitResumeCancelled: async (request) =>
-                await notifyDaemonConnectedServiceUsageLimitWaitResumeCancel(request),
+            notifyUsageLimitWaitResumeCancelled: notifyDaemonConnectedServiceUsageLimitWaitResumeCancel,
         }));
 
         const transcriptWriter = createExecutionRunTranscriptWriter({
@@ -1466,12 +1466,12 @@ export class ApiSessionClient extends EventEmitter {
             },
             onTurnCompleted: (observedAt) => {
                 const recovery = this.usageLimitRecoveryRuntime;
-                if (recovery) void recovery.observeSupersession(observedAt).catch(recovery.reportError);
+                if (recovery) void recovery.observeSupersession({ kind: 'turn_completed', observedAtMs: observedAt }).catch(recovery.reportError);
             },
             onTurnLifecycleEvent: (event, terminalStatus, turnId) => {
                 if (event !== 'assistant_message_end') {
                     const recovery = this.usageLimitRecoveryRuntime;
-                    if (recovery) void recovery.observeSupersession().catch(recovery.reportError);
+                    if (recovery) void recovery.observeSupersession({ kind: 'turn_activity' }).catch(recovery.reportError);
                 }
                 this.observeTurnLifecycleForPendingDrain(event, terminalStatus);
                 void this.notifyDaemonConnectedServiceTurnLifecycle(event, terminalStatus, turnId);

@@ -95,10 +95,12 @@ function createLiveFixture(options: Readonly<{
     rawSession.metadataVersion += 1;
     return updated.result;
   };
+  const notifyUsageLimitWaitResumeCancelled = vi.fn(async () => {});
   const runtime = createSessionUsageLimitRecoveryRuntime({ sessionId: fixtureSessionId, getMetadata: () => metadata,
     updateMetadata, getCredentials: async () => credentials,
-    getAccountSettings: () => options.settings ?? null });
+    getAccountSettings: () => options.settings ?? null, notifyUsageLimitWaitResumeCancelled });
   return { runtime, rawSession, sessionId: fixtureSessionId, getMetadata: () => metadata, updateMetadata, updateMetadataWithResult,
+    notifyUsageLimitWaitResumeCancelled,
     readRecovery: () => SessionUsageLimitRecoveryV1Schema.parse(metadata.sessionUsageLimitRecoveryV1) };
 }
 
@@ -122,16 +124,24 @@ async function createQuotaProbeServer(root: string, usedPercent: number, resetAt
 }
 
 describe('generic usage-limit continuation through the session control boundary', () => {
+  // One timestamp separates stale recoveries from recoveries armed after success.
+  const COMPLETED_AT_MS = 200;
+  const ARMED_BEFORE_COMPLETION_MS = COMPLETED_AT_MS - 100;
+  const ARMED_AFTER_COMPLETION_MS = COMPLETED_AT_MS + 1;
+  const DAEMON_ATTEMPT_ID = 'previous-account';
   it.each([
-    { status: 'exhausted', armedAtMs: 100, expected: 'cancelled' },
-    { status: 'waiting', armedAtMs: 100, expected: 'cancelled' },
-    { status: 'exhausted', armedAtMs: 201, expected: 'exhausted' },
-    { status: 'waiting', armedAtMs: 201, expected: 'waiting' },
-  ] as const)('reports $expected for a $status recovery armed at $armedAtMs after completion at 200', async ({
-    status, armedAtMs, expected,
+    { owner: 'daemon', status: 'exhausted', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'waiting', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'exhausted', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'exhausted' },
+    { owner: 'daemon', status: 'waiting', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'waiting' },
+    { owner: 'session', status: 'waiting', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'waiting' },
+    { owner: 'session', status: 'waiting', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+  ] as const)('reports $expected for a $status $owner recovery armed at $armedAtMs after completion', async ({
+    owner, status, armedAtMs, expected,
   }) => {
     const fixture = createLiveFixture({ metadata: { sessionUsageLimitRecoveryV1: {
-      v: 1, status, issueFingerprint: 'quota-interruption', runtimeAuthRecoveryAttemptId: 'previous-account',
+      v: 1, status, issueFingerprint: 'quota-interruption',
+      ...(owner === 'daemon' ? { runtimeAuthRecoveryAttemptId: DAEMON_ATTEMPT_ID } : {}),
       armedAtMs, resetAtMs: null, nextCheckAtMs: 300, attemptCount: 1, maxAttempts: 3,
       lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
     } } });
@@ -140,16 +150,21 @@ describe('generic usage-limit continuation through the session control boundary'
       sessionId: fixture.sessionId,
       now: () => 150,
       enqueueSessionTurn: async () => {},
-      onTurnCompleted: (observedAt) => { cleanup = fixture.runtime.observeSupersession(observedAt); },
+      onTurnCompleted: (observedAt) => { cleanup = fixture.runtime.observeSupersession({ kind: 'turn_completed', observedAtMs: observedAt }); },
     });
     try {
       await turns.beginTurn({ provider: 'codex' });
-      await turns.completeTurn({ provider: 'codex', observedAt: 200 });
+      await turns.completeTurn({ provider: 'codex', observedAt: COMPLETED_AT_MS });
       await cleanup;
       expect(await getSessionStatus({ credentials, idOrPrefix: fixture.sessionId, live: false })).toMatchObject({
         ok: true, usageLimitRecovery: { state: 'present', recovery: { status: expected, armedAtMs } },
       });
       expect(fixture.readRecovery().nextCheckAtMs).toBe(expected === 'cancelled' ? null : 300);
+      expect(fixture.notifyUsageLimitWaitResumeCancelled.mock.calls).toEqual(
+        owner === 'daemon' && expected === 'cancelled'
+          ? [[{ sessionId: fixture.sessionId, attemptId: DAEMON_ATTEMPT_ID }]]
+          : [],
+      );
     } finally {
       turns.dispose();
       fixture.runtime.dispose();
@@ -310,7 +325,7 @@ describe('generic usage-limit continuation through the session control boundary'
     }));
     const runtime = createSessionUsageLimitRecoveryRuntime({ sessionId: liveSessionId, getMetadata: () => metadata,
       updateMetadata: async (update) => { metadata = update(metadata); }, getCredentials: async () => credentials,
-      getAccountSettings: () => null });
+      getAccountSettings: () => null, notifyUsageLimitWaitResumeCancelled: vi.fn(async () => {}) });
     try {
       expect(await runtime.controls.enableUsageLimitWaitResume({ sessionId: liveSessionId })).toMatchObject({ ok: true });
       expect(await runtime.controls.checkUsageLimitRecoveryNow({ sessionId: liveSessionId })).toMatchObject({ ok: true, status: 'resumed' });
