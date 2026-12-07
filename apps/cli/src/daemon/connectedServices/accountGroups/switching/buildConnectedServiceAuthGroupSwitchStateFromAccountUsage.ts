@@ -103,7 +103,7 @@ export function buildConnectedServiceAuthGroupSwitchStateFromAccountUsage(input:
     if (!profileId) continue;
     const snapshot = snapshotsByProfileId.get(profileId) ?? null;
     const projectedState = snapshot
-      ? projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(snapshot, input.group.policy.quotaLimitSelection)
+      ? projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(snapshot, input.group.policy.quotaLimitSelection, input.group)
       : null;
     memberStatesByProfileId.set(
       profileId,

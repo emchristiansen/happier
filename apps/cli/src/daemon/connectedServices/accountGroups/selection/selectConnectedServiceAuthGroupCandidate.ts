@@ -1,3 +1,5 @@
+import { applyGroupPlacement } from './groupPlacement';
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -77,6 +79,8 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
+  /** Raw placement windows are independent of the configured eligibility meters. */
+  placementMeters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
   /** Account-wide meters: they limit every session on the account. */
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
   /**
@@ -707,6 +711,8 @@ function resolvePreferenceDeadline(
 }
 
 export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
+  group?: PlacementGroup;
+  placementModelIds?: readonly string[];
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -741,16 +747,19 @@ export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
 export function selectConnectedServiceAuthGroupCandidate(
   params: ConnectedServiceAuthGroupCandidateSelectionInput,
 ): ConnectedServiceAuthGroupCandidateSelection {
-  return selectForModelScopedQuota({
+  const { drawMembers, ...selection } = selectForModelScopedQuota({
     ...params,
     memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
       params.memberStatesByProfileId,
       params.requiredModelIds ?? [],
     ),
   });
+  return drawMembers ? applyGroupPlacement(params, drawMembers, selection) : selection;
 }
 
-function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): ConnectedServiceAuthGroupCandidateSelection {
+type BaseDraw = ConnectedServiceAuthGroupCandidateSelection & { drawMembers?: readonly ConnectedServiceAuthGroupCandidate[] };
+
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): BaseDraw {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
@@ -1031,32 +1040,36 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
     });
   }
 
-  if (hardLimitRecovery) {
-    // Prefer fresh usable evidence. If probes cannot supply it, leave the failed member
-    // using the healthiest last-known account rather than waiting indefinitely for proof.
-    candidates.sort((left, right) => {
-      const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
-        params.nowMs, params.quotaFreshnessMs);
-      return Number(fresh(right.profileId)) - Number(fresh(left.profileId)) || compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'expiry_first') {
-    candidates.sort((left, right) => {
-      const leftAdequate = left.leastLimitedScore !== null && left.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      const rightAdequate = right.leastLimitedScore !== null && right.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      if (leftAdequate !== rightAdequate) return leftAdequate ? -1 : 1;
-      if (leftAdequate && rightAdequate) {
-        const deadlineDifference = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
-        if (deadlineDifference < 0 || deadlineDifference > 0) return deadlineDifference;
-      }
-      return compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'least_limited') {
-    candidates.sort(compareLeastLimited);
-  } else {
-    candidates.sort(comparePriority);
+  const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
+    params.nowMs, params.quotaFreshnessMs);
+  const adequate = (member: ConnectedServiceAuthGroupCandidate) =>
+    member.leastLimitedScore !== null && member.leastLimitedScore > params.policy.softSwitchRemainingPercent;
+  // The deployed strategy owns tier membership for both its ordinary order and the final placement draw.
+  function compareTier(left: ConnectedServiceAuthGroupCandidate, right: ConnectedServiceAuthGroupCandidate): number {
+    const creditTier = Number(left.creditsOnly === true) - Number(right.creditsOnly === true);
+    if (creditTier) return creditTier;
+    if (hardLimitRecovery) {
+      const freshness = Number(fresh(right.profileId)) - Number(fresh(left.profileId));
+      if (freshness) return freshness;
+    } else if (params.policy.strategy === 'expiry_first') {
+      const headroom = Number(adequate(right)) - Number(adequate(left));
+      if (headroom) return headroom;
+    }
+    if (hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited') {
+      return Number(left.leastLimitedScore === null) - Number(right.leastLimitedScore === null);
+    }
+    return 0;
   }
-  // Credits are the fallback for every strategy: a stable partition keeps each tier's strategy order.
-  candidates.sort((left, right) => Number(left.creditsOnly === true) - Number(right.creditsOnly === true));
+  candidates.sort((left, right) => {
+    const tier = compareTier(left, right);
+    if (tier) return tier;
+    if (!hardLimitRecovery && params.policy.strategy === 'expiry_first' && adequate(left)) {
+      const deadline = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
+      if (deadline) return deadline;
+    }
+    return hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited'
+      ? compareLeastLimited(left, right) : comparePriority(left, right);
+  });
 
   const priorityRestorePreferred = resolvePriorityRestorePreferredCandidate({
     members: params.members,
@@ -1077,6 +1090,8 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
   });
 
   const selected = priorityRestorePreferred ?? softSwitchPreferred ?? candidates[0] ?? null;
+  const currentScore = softSwitchPreferred ? resolveCurrentCandidate(candidates, params.activeProfileId)?.leastLimitedScore : null;
+  const pinned = priorityRestorePreferred || (softSwitchPreferred && softSwitchPreferred.profileId === params.activeProfileId);
   const reason = selected ? 'selected' : 'no_eligible_members';
   if (selected) {
     const selectedTraceCandidate = decisionTraceCandidates.find((candidate) => candidate.profileId === selected.profileId);
@@ -1085,6 +1100,11 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
 
   return {
     selected,
+    // Explicit restore and sticky-current choices already identify a single destination.
+    drawMembers: params.group && selected && !pinned
+      ? candidates.filter(member => compareTier(member, selected) === 0
+        && (currentScore == null || (member.leastLimitedScore != null && member.leastLimitedScore > currentScore)))
+      : undefined,
     reason,
     excluded,
     decisionTrace: {
@@ -1106,7 +1126,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   const { temperature, offsetPercent } = resolveConnectedServiceAuthGroupSoftmaxParameters(params.policy, perSession.degraded);
@@ -1164,6 +1184,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: input.candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {
@@ -1198,7 +1219,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   let selected: ConnectedServiceAuthGroupCandidate | null = null;
@@ -1243,6 +1264,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {
