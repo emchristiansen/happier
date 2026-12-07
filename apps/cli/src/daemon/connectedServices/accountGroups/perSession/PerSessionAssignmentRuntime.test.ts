@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -66,6 +66,24 @@ function reservationApi(overrides: Partial<ConnectedServiceAssignmentReservation
 }
 
 describe('PerSessionAssignmentLedger', () => {
+  it('keeps the compact ledger file unchanged for repeated activity, release and unknown removal', async () => {
+    const path = await ledgerAt();
+    const ledger = new PerSessionAssignmentLedger(path);
+    await ledger.recordProposal({ decisionId: 'd', sessionId: 's', serviceId: 'claude-subscription',
+      groupId: 'pool', origin: 'spawn', proposal: proposal('d', 'a'), nowMs: 1 });
+    await ledger.markApplied('d', 2);
+    await ledger.recordFirstProviderActivity('d', 3);
+    await ledger.markReservationReleased('d', 4);
+    const raw = await readFile(path, 'utf8');
+    expect.soft(raw).toBe(JSON.stringify(JSON.parse(raw)));
+    await utimes(path, new Date(0), new Date(0));
+    expect(await ledger.recordFirstProviderActivity('d', 5)).toBe(false);
+    await ledger.markReservationReleased('d', 6);
+    expect(await ledger.remove('missing')).toBeNull();
+    expect((await stat(path)).mtimeMs).toBe(0);
+    expect(new PerSessionAssignmentLedger(path).get('d')).toMatchObject({ firstProviderActivityAtMs: 3, reservationReleasedAtMs: 4 });
+  });
+
   it('persists decisions across instances, marks applied, removes and counts by member', async () => {
     const path = await ledgerAt();
     const first = new PerSessionAssignmentLedger(path);
