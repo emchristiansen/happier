@@ -1465,6 +1465,82 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
+  it.each(['same daemon', 'restarted daemon'])('keeps create --env when a pending message resumes a stopped session on the %s', async (mode) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const refreshEnv = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'HAPPIER_TEST_CREATE_ENV_SOURCE']);
+    refreshEnv.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', HAPPIER_TEST_CREATE_ENV_SOURCE: 'original' });
+    const { configuration } = await import('@/configuration');
+    const activeServerDir = configuration.activeServerDir;
+    const directory = await mkdtemp(join(tmpdir(), 'happier-session-create-env-'));
+    Object.defineProperty(configuration, 'activeServerDir', { value: directory });
+    const sessionId = 'sess_plain';
+    const requestId = 'pending-after-explicit-stop';
+    const spawnNonce = 'create-session-with-environment';
+    const rawSession = createSessionRecordFixture({
+      id: sessionId, seq: 12, active: false, encryptionMode: 'plain',
+      metadata: JSON.stringify({ machineId: 'machine-1', flavor: 'codex', codexSessionId: 'vendor-plain-1', path: directory }),
+      dataEncryptionKey: null, pendingCount: 1, pendingVersion: 9,
+      pendingActivationAuthorization: { requestId, requestedAt: 10, status: 'waiting' },
+    });
+    vi.mocked(fetchSessionByIdCompat).mockResolvedValue(rawSession);
+    vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockResolvedValue('eligible');
+    const { parseSessionCreateSpawnOptions } = await import('@/cli/commands/session/create/parseSessionCreateSpawnOptions');
+    const { actionInput } = parseSessionCreateSpawnOptions([
+      '--path', directory, '--backend', 'codex', '--env', 'PAGER=cat',
+      '--env', 'HAPPIER_TEST_CREATE_ENV=${HAPPIER_TEST_CREATE_ENV_SOURCE}',
+    ]);
+    stopSessionMocks.createStopSession.mockImplementation(({ pidToTrackedSession }) => {
+      stopSessionMocks.stopSession.mockImplementation(async () => {
+        pidToTrackedSession.clear();
+        return { status: 'stopped' };
+      });
+      return stopSessionMocks.stopSession;
+    });
+    let run: Promise<void> | null = null;
+    try {
+      const { startDaemon } = await import('./startDaemon');
+      run = startDaemon();
+      const spawnSession = await waitForSpawnSessionRegistration();
+      await expect(spawnSession({
+        directory,
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        environmentVariables: actionInput.environmentVariables,
+        spawnNonce,
+      })).resolves.toMatchObject({ type: 'success' });
+      await vi.waitFor(async () => {
+        expect(await harness.getResolveSpawnSessionByNonce()?.(spawnNonce)).toMatchObject({ status: 'success', sessionId });
+      });
+      expect(spawnHappyCLI.mock.calls[0]?.[1]).toMatchObject({
+        env: { PAGER: 'cat', HAPPIER_TEST_CREATE_ENV: 'original' },
+      });
+      await expect(harness.getStopSession()?.(sessionId)).resolves.toEqual({ status: 'stopped' });
+      refreshEnv.patch({ HAPPIER_TEST_CREATE_ENV_SOURCE: 'replacement' });
+      if (mode === 'restarted daemon') {
+        harness.requestShutdown('happier-cli');
+        await run;
+        harness.resetControlRefs();
+        run = startDaemon();
+        await waitForSpawnSessionRegistration();
+      }
+      await vi.waitFor(() => expect(harness.apiMachine.onPendingSessionActivationHint).toHaveBeenCalled());
+      await harness.emitPendingSessionActivationHint({ sessionId, requestId, pendingVersion: 9, source: 'live' });
+      expect(spawnHappyCLI).toHaveBeenCalledTimes(2);
+      const restarted = spawnHappyCLI.mock.calls[1]?.[1] as { env?: NodeJS.ProcessEnv } | undefined;
+      expect(restarted?.env?.PAGER).toBe('cat');
+      expect(restarted?.env?.HAPPIER_TEST_CREATE_ENV).toBe('original');
+    } finally {
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run.catch(() => {});
+      }
+      stopSessionMocks.createStopSession.mockImplementation(() => stopSessionMocks.stopSession);
+      refreshEnv.restore();
+      Object.defineProperty(configuration, 'activeServerDir', { value: activeServerDir });
+      await rm(directory, { recursive: true, force: true });
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
   it('recovers a waiting exact-machine activation from one reconnect scan without a live hint', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
