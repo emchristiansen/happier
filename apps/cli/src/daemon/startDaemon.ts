@@ -336,6 +336,7 @@ import { prepareConnectedServiceAuthGroupCandidateForSwitch } from './connectedS
 import { createConnectedServiceGroupMutationCurrentnessValidator } from './connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
 import { createConnectedServicesAuthUpdatedRestartHandler } from './connectedServices/refresh/createConnectedServicesAuthUpdatedRestartHandler';
 import { persistPiResumeEnvironment, preparePiResumeEnvironment } from './sessions/piResumeEnvironment';
+import { readSessionCreateEnvironment, saveSessionCreateEnvironment } from './sessions/sessionCreateEnvironment';
 import { createRefreshedConnectedServiceAuthUpdatedHandler } from './connectedServices/refresh/createRefreshedConnectedServiceAuthUpdatedHandler';
 import {
   ConnectedServiceQuotasCoordinator,
@@ -3890,6 +3891,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // connected-service source authority always come from it. A caller-supplied attach
               // payload only names the attach file; it is never that read and never skips it.
               let existingSessionAttachContext: ExistingSessionAttachContext | null = null;
+              let savedCreateEnvironment: Record<string, string> = {};
               if (normalizedExistingSessionId) {
                 const storedCredentials = await readCredentials().catch(() => null);
                 const effectiveCredentials = storedCredentials ?? credentials;
@@ -3904,6 +3906,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
                 if (!attachContext.ok) {
                   return mapExistingSessionAttachFailureToSpawnError(attachContext.reason);
+                }
+                try {
+                  savedCreateEnvironment = await readSessionCreateEnvironment(
+                    configuration.activeServerDir, normalizedExistingSessionId, effectiveCredentials.encryption,
+                  );
+                } catch {
+                  return {
+                    type: 'error',
+                    errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED,
+                    errorMessage: 'Could not restore the environment saved when this session was created.',
+                  };
                 }
 
                 existingSessionAttachContext = attachContext;
@@ -4042,6 +4055,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 catalogAgentId,
                 happyHomeDir: configuration.happyHomeDir,
                 logger,
+                savedPiPath: savedCreateEnvironment.HAPPIER_PI_PATH,
               });
               if (!piResumeEnvironment.ok) {
                 return { type: 'error', errorCode: piResumeEnvironment.errorCode, errorMessage: piResumeEnvironment.errorMessage };
@@ -4438,6 +4452,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
                 const spawnEnvironment = await resolveSpawnChildEnvironment({
                   options: { ...effectiveSpawnOptionsBase, directory: resolvedDirectory },
+                  savedCreateEnvironment,
                   profileEnvironmentVariables: environmentVariablesValidation.env,
                   daemonSpawnHooks,
                   processEnv: sessionChildProcessEnv,
@@ -4741,6 +4756,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 }
                 if (resolved.type === 'error' && resolved.errorCode === SPAWN_SESSION_ERROR_CODES.SESSION_WEBHOOK_TIMEOUT) {
                   logger.debug(`[DAEMON RUN] Session webhook timeout for PID ${params.pid} (${params.logLabel})`);
+                }
+                if (resolved.type === 'success' && resolved.sessionId && !normalizedExistingSessionId) {
+                  try {
+                    await saveSessionCreateEnvironment(
+                      configuration.activeServerDir, resolved.sessionId, spawnEnvironment.createEnvironment, credentials.encryption,
+                    );
+                  } catch {
+                    resolved = {
+                      type: 'error',
+                      errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+                      errorMessage: 'Could not save the environment for restarting this session.',
+                    };
+                  }
                 }
                 if (resolved.type === 'success' && observedSpawnExit) resolved = exitedBeforeFinalizationResult();
                 daemonSpawnAttemptRegistry.settle(trackedSpawnOptions.spawnNonce ?? '', resolved);

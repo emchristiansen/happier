@@ -38,6 +38,7 @@ function sanitizeCodexAcpFallbackDetail(detail: string): string {
 
 type ResolveSpawnChildEnvironmentSuccess = {
   ok: true;
+  createEnvironment: Record<string, string>;
   expandedEnvironmentVariables: Record<string, string>;
   extraEnvForChild: Record<string, string>;
   cleanupOnFailure: (() => void) | null;
@@ -60,6 +61,7 @@ export type ResolveSpawnChildEnvironmentResult =
 
 export async function resolveSpawnChildEnvironment(params: {
   options: SpawnSessionOptions;
+  savedCreateEnvironment?: Record<string, string>;
   profileEnvironmentVariables: Record<string, string>;
   daemonSpawnHooks: DaemonSpawnHooks | null;
   processEnv: NodeJS.ProcessEnv;
@@ -157,7 +159,13 @@ export async function resolveSpawnChildEnvironment(params: {
     params.logDebug('[DAEMON RUN] No profile environment variables provided by caller; skipping profile env injection');
   }
 
+  const savedEnv = stripDaemonOwnedChildEnvOverrides(params.savedCreateEnvironment ?? {});
+  const callerEnv = stripDaemonOwnedChildEnvOverrides(sanitizeEnvVarRecord(params.profileEnvironmentVariables));
+  const callerKeys = new Set(Object.keys(callerEnv));
+  const restoredEnv = Object.fromEntries(Object.entries(savedEnv).filter(([key, value]) =>
+    !isAllowedExactEnvKey(key, callerKeys) || callerEnv[key] === value));
   const authoredEnvKeys = new Set([
+    ...Object.keys(restoredEnv),
     ...Object.keys(profileEnv),
     ...Object.keys(sanitizedAuthEnv),
   ]);
@@ -169,14 +177,17 @@ export async function resolveSpawnChildEnvironment(params: {
 
   const expandedProfileEnv = expandEnvironmentVariables(
     { ...profileEnv, ...sessionProfileEnv },
-    { ...params.processEnv, ...profileEnv, ...sessionProfileEnv },
+    { ...params.processEnv, ...restoredEnv, ...profileEnv, ...sessionProfileEnv },
   );
   const expandedAuthEnv = expandEnvironmentVariables(
     sanitizedAuthEnv,
     { ...params.processEnv, ...sanitizedAuthEnv },
   );
 
-  let extraEnv = { ...expandedProfileEnv, ...expandedAuthEnv };
+  const createEnvironment = Object.fromEntries(Object.entries(expandedProfileEnv).filter(([key]) => callerKeys.has(key)));
+  // The stored strings are already expanded.
+  // Current connected-service credentials still take precedence.
+  let extraEnv = { ...expandedProfileEnv, ...restoredEnv, ...expandedAuthEnv };
   params.logDebug(
     `[DAEMON RUN] Final environment variable keys (${Object.keys(extraEnv).length}): ${Object.keys(extraEnv).join(', ')}`,
   );
@@ -345,6 +356,7 @@ export async function resolveSpawnChildEnvironment(params: {
 
   return {
     ok: true,
+    createEnvironment,
     expandedEnvironmentVariables: extraEnv,
     extraEnvForChild,
     cleanupOnFailure,
