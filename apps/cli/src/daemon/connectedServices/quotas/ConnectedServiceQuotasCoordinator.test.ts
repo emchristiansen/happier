@@ -9527,11 +9527,13 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
   it.each([
     { name: 'matching fresh probe after cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'fresh probe after a credential read advances the clock', limitId: undefined, credentialReadMs: 1, ageMs: 0, failureAgeMs: 10_000, clears: true },
     { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
     { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
     { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
-  ])('clears persisted member quota blockers only for $name', async ({ limitId, ageMs, failureAgeMs, clears }) => {
+  ])('clears persisted member quota blockers only for $name', async ({ limitId, ageMs, failureAgeMs, clears, credentialReadMs }) => {
     const now = 1_000_000;
+    let clock = now;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
 
     const credentials = {
@@ -9580,7 +9582,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           state: {
             quotaExhaustedUntilMs: now + 500_000,
             lastFailureKind: 'usage_limit',
-            lastFailureProviderLimitId: limitId,
+            ...(limitId ? { lastFailureProviderLimitId: limitId } : {}),
             lastObservedAtMs: now - failureAgeMs,
             providerResetsAtMs: now + 500_000,
           },
@@ -9604,7 +9606,10 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const api = {
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => null),
-      getConnectedServiceCredentialPlain: vi.fn(async () => ({ content: { t: 'plain' as const, v: record } })),
+      getConnectedServiceCredentialPlain: vi.fn(async () => {
+        clock += credentialReadMs ?? 0;
+        return { content: { t: 'plain' as const, v: record } };
+      }),
       getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
       getConnectedServiceAuthGroup: vi.fn(async () => group),
@@ -9616,7 +9621,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         v: 1,
         serviceId: inputRecord.serviceId,
         profileId: inputRecord.profileId,
-        fetchedAt: now - ageMs,
+        fetchedAt: clock - ageMs,
         staleAfterMs: 300_000,
         planLabel: 'Pro',
         accountLabel: null,
@@ -9642,7 +9647,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       api,
       credentials,
       quotaFetchers: [fetcher],
-      now: () => now,
+      now: () => clock,
       randomBytes: (length: number) => randomBytes(length),
       discoveryEnabled: false,
       runtimeQuotaSnapshots,

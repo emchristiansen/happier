@@ -278,6 +278,20 @@ export function reconcileMemberRuntimeStateWithFreshQuotaEvidence(params: Readon
   });
 }
 
+function unlabeledWindowsProveQuotaRecovery(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
+  previousReset: number | null,
+): boolean {
+  const meters = [
+    ...(snapshot.meters ?? []),
+    ...(snapshot.placementMeters ?? []),
+    ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
+  ];
+  if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
+  return meters.filter(isQuotaMeter).every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
+    && (previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
+}
+
 function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
   state: ConnectedServiceAuthGroupMemberRuntimeState | null;
   quotaSnapshot: ConnectedServiceAuthGroupQuotaSnapshot;
@@ -316,7 +330,9 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     ? quotaMeters.filter((meter) => meter.providerLimitId === failureLimitId)
     : quotaMeters;
   const quotaUsable = state.lastFailureKind === 'usage_limit'
-    ? matchingQuotaMeters.length > 0 && matchingQuotaMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter))
+    ? matchingQuotaMeters.length > 0
+      ? matchingQuotaMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter))
+      : quotaMeters.length > 0 && unlabeledWindowsProveQuotaRecovery(quotaSnapshot, numberOrNull(state.providerResetsAtMs))
     : state.lastFailureKind === undefined || state.lastFailureKind === null
       ? snapshotProvesQuotaUsable(quotaSnapshot)
       : false;
