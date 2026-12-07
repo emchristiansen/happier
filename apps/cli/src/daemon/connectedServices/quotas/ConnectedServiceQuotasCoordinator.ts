@@ -2528,7 +2528,6 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedServiceId;
     groupId: string;
     profileId: string;
-    now: number;
     signal?: AbortSignal;
   }>): Promise<void> {
     if (!this.runtimeQuotaSnapshots) return;
@@ -2542,11 +2541,13 @@ export class ConnectedServiceQuotasCoordinator {
     if (!group) return;
     if (input.signal?.aborted) return;
 
-    const reconciledGroup = await this.clearStaleMemberLimitersWithFreshEvidence({ group, ...input });
+    // The fetcher timestamps its snapshot after the probe starts.
+    const now = Math.max(0, Math.trunc(this.now()));
+    const reconciledGroup = await this.clearStaleMemberLimitersWithFreshEvidence({ group, ...input, now });
     await this.evaluateGroupQuotaLifecycle({
       group: reconciledGroup ?? group,
       changedProfileId: input.profileId,
-      now: input.now,
+      now,
     });
   }
 
@@ -3180,7 +3181,6 @@ export class ConnectedServiceQuotasCoordinator {
                 serviceId,
                 groupId,
                 profileId,
-                now,
                 signal: deadlineAtMs === null ? undefined : deadlineController.signal,
               });
               if (deadlineExceeded()) return;
@@ -3241,7 +3241,6 @@ export class ConnectedServiceQuotasCoordinator {
             serviceId,
             groupId,
             profileId,
-            now,
             signal: deadlineAtMs === null ? undefined : deadlineController.signal,
           });
           if (deadlineExceeded()) return;

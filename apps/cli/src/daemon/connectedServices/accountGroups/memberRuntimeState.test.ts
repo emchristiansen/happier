@@ -338,6 +338,41 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
     else expect(reconciled).toBe(state);
   });
 
+  it.each([
+    { name: 'all windows have remaining quota after reset', remainingPct: 98, resetAtMs: 600_000, clears: true },
+    { name: 'one window is exhausted', remainingPct: 0, resetAtMs: 600_000, clears: false },
+    { name: 'the old window has not reset', remainingPct: 98, resetAtMs: 500_000, clears: false },
+    { name: 'a model-specific meter names the failed limit', remainingPct: 98, resetAtMs: 600_000, modelLimitId: 'provider-weekly', clears: false },
+  ])('reconciles an identified failure against unlabeled usage meters when $name', ({ remainingPct, resetAtMs, modelLimitId, clears }) => {
+    const state = {
+      lastFailureKind: 'usage_limit',
+      lastFailureProviderLimitId: 'provider-weekly',
+      lastObservedAtMs: 1_000,
+      providerResetsAtMs: 500_000,
+      quotaExhaustedUntilMs: 500_000,
+    };
+    const reconciled = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      state,
+      quotaSnapshot: {
+        capturedAtMs: 31_000,
+        effectiveRemainingPercent: 98,
+        meters: [
+          { meterId: 'weekly', limitCategory: 'usage_limit', providerLimitId: null, remainingPct: 98, resetAtMs: 600_000 },
+          { meterId: 'session', limitCategory: 'usage_limit', providerLimitId: null, remainingPct, resetAtMs },
+        ],
+        modelScopedMeters: modelLimitId ? [{
+          modelScope: 'model',
+          meter: { meterId: 'model-weekly', limitCategory: 'usage_limit', providerLimitId: modelLimitId, remainingPct: 0, resetAtMs },
+        }] : [],
+      },
+      quotaFreshnessMs: 60_000,
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, cooldownMs: 30_000 },
+      nowMs: 31_000,
+    });
+    if (clears) expect(reconciled).toEqual({});
+    else expect(reconciled).toBe(state);
+  });
+
   it('retains model exclusions when a successful turn carries no model entitlement proof', () => {
     expect(reconcileMemberRuntimeStateWithPositiveEvidence({
       state: { lastObservedAtMs: 1_000, lastFailureCode: 'model_not_entitled',
