@@ -1,3 +1,5 @@
+import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
+import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 /**
@@ -900,7 +902,7 @@ export function createDaemonControlApp({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;
@@ -1076,6 +1078,23 @@ export function createDaemonControlApp({
       return { ok: false as const, errorCode: 'quota_recovery_inspection_unavailable' as const };
     }
     return inspectSessionQuotaRecovery(request.body);
+  });
+
+  typed.post('/session/switch-account', {
+    schema: { body: SessionSwitchAccountRequestSchema },
+    preHandler: requireAuth,
+  }, async (request, reply) => {
+    if (!handleSessionConnectedServiceAuthSwitch) return reply.code(501).send({ ok: false, errorCode: 'handler_unavailable' });
+    const { sessionId, serviceId, target } = request.body;
+    const tracked = getChildren().find(child => child.happySessionId === sessionId);
+    if (!tracked) return { ok: false, errorCode: 'session_not_found' };
+    const backend = resolveTrackedSessionBackendTarget(tracked);
+    if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
+    return handleSessionConnectedServiceAuthSwitch({
+      sessionId,
+      agentId: backend.agentId,
+      bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', ...target } } },
+    }, serviceId);
   });
 
   typed.post('/connected-service-auth/session/switch', {
@@ -2515,7 +2534,7 @@ export function startDaemonControlServer({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;

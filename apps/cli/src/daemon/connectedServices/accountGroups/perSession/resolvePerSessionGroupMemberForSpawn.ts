@@ -167,6 +167,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   nowMs: () => number;
   deadlineAtMs: number;
   deps: PerSessionSpawnAssignmentDeps | null;
+  resumingPersistedAssignment?: boolean;
   /** This session's exact model (spec A.2, T13); empty when it runs the provider default. */
   requiredModelIds: ReadonlyArray<string>;
   /** Fresh group state for re-evaluating eligibility after a definite reservation conflict. */
@@ -176,22 +177,17 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
       `per-session strategies are supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
   }
-  if (!input.deps) {
-    throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
-      `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
-  }
   if (!input.sessionId) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_session_required',
       'a per-session assignment requires the spawned session id');
   }
-  const deps = input.deps;
   const sessionId = input.sessionId;
   const nowMs = input.nowMs();
 
   // Resume: the same session's own assignment, revalidated.
   const eligible = (profileId: string) => isPerSessionMemberEligible(input.state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
   const ownTarget = resolvePerSessionTargetProfileId(input.selection);
-  if (ownTarget && eligible(ownTarget)) {
+  if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
       return {
         profileId: ownTarget,
@@ -207,6 +203,12 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       binding: { kind: 'member', member: input.selection.member! },
     };
   }
+
+  if (!input.deps) {
+    throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
+      `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
+  }
+  const deps = input.deps;
 
   // Replay of an unadopted spawn decision for this session and group.
   const replay = deps.ledger.list().find((entry) => entry.origin === 'spawn' && entry.sessionId === sessionId

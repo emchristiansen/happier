@@ -1,3 +1,4 @@
+import { cmdSessionSwitchAccount, SWITCH_ACCOUNT_USAGE } from './switchAccount';
 import { readCredentials, type Credentials } from '@/persistence';
 import { bootstrapAccountSettingsContext } from '@/settings/accountSettings/bootstrapAccountSettingsContext';
 import { argvBeforeOptionTerminator, hasFlag } from '@/cli/commands/shared/argvFlags';
@@ -51,6 +52,7 @@ function inferSessionKind(argv: readonly string[]): string {
   if (sub === 'set-model') return 'session_set_model';
   if (sub === 'send') return 'session_send';
   if (sub === 'wait') return 'session_wait';
+  if (sub === 'switch-account') return 'session_switch_account';
   if (sub === 'stop') return 'session_stop';
   if (sub === 'archive') return 'session_archive';
   if (sub === 'unarchive') return 'session_unarchive';
@@ -95,6 +97,7 @@ const SESSION_HELP_BY_COMMAND = {
   folders: SESSION_FOLDERS_USAGE,
   'set-folder': SESSION_SET_FOLDER_USAGE,
   'set-permission-mode': 'happier session set-permission-mode <session-id-or-prefix-or-tag> <mode> [--json]',
+  'switch-account': SWITCH_ACCOUNT_USAGE,
   'set-model': 'happier session set-model <session-id-or-prefix-or-tag> <model-id> [--json]',
   archive: 'happier session archive <session-id-or-prefix-or-tag> [--json]',
   unarchive: 'happier session unarchive <session-id-or-prefix-or-tag> [--json]',
@@ -224,6 +227,9 @@ export async function handleSessionCommand(
         return;
       case 'set-permission-mode':
         await cmdSessionSetPermissionMode(argv, { readCredentialsFn });
+        return;
+      case 'switch-account':
+        await cmdSessionSwitchAccount(argv);
         return;
       case 'set-model':
         await cmdSessionSetModel(argv, { readCredentialsFn });
