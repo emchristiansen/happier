@@ -2133,6 +2133,99 @@ afterEach(() => {
     };
   }
 
+  it.each(['write failed', 'acknowledgment lost', 'lease refused'] as const)('recovers without rotating again after a persistence failure (%s)', async (failure) => {
+    const { coordinator, api } = await buildGroupHomeOwnershipHarness();
+    const provider = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        access_token: 'rotated-access',
+        refresh_token: 'rotated-refresh',
+        expires_in: 3600,
+      }),
+    }));
+    vi.stubGlobal('fetch', provider);
+    const write = vi.mocked(api.registerConnectedServiceCredentialSealed);
+    const persist = write.getMockImplementation();
+    if (!persist) throw new Error('Missing credential store fixture');
+    write.mockImplementationOnce(async (input) => {
+      if (failure === 'lease refused') {
+        return {
+          error: 'connect_credential_mutation_superseded',
+          reason: 'refresh_lease_lost',
+          credentialRevision: input.expectedCredentialRevision ?? null,
+        };
+      }
+      if (failure === 'acknowledgment lost') await persist(input);
+      throw Object.assign(new Error('Store unavailable'), { status: 503 });
+    });
+    const binding = { serviceId: 'claude-subscription', profileId: 'workA', force: true } as const;
+    const firstAttempt = coordinator.refreshConnectedServiceCredentialForSpawnPreflight(binding);
+    if (failure === 'lease refused') {
+      await expect(firstAttempt).resolves.toMatchObject({ status: 'lease_not_acquired', credential: null });
+    } else {
+      await expect(firstAttempt).rejects.toMatchObject({ name: 'ConnectedServiceCredentialPersistenceError', httpStatus: 503 });
+    }
+    const requestsAfterRotation = provider.mock.calls.length;
+    expect(requestsAfterRotation).toBeGreaterThan(0);
+    const recovered = await coordinator.refreshConnectedServiceCredentialForSpawnPreflight(binding);
+    expect(provider.mock.calls.length).toBe(requestsAfterRotation);
+    expect(write).toHaveBeenCalledTimes(failure === 'acknowledgment lost' ? 1 : 2);
+    expect(recovered).toMatchObject({
+      status: 'refreshed',
+      credential: { oauth: { accessToken: 'rotated-access', refreshToken: 'rotated-refresh' } },
+    });
+  });
+
+  it('renews the refresh lease while the store write is still pending', async () => {
+    const { coordinator, api } = await buildGroupHomeOwnershipHarness();
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 3600 }),
+    })));
+    const acquire = vi.mocked(api.acquireConnectedServiceRefreshLease);
+    const write = vi.mocked(api.registerConnectedServiceCredentialSealed);
+    const acquireLease = acquire.getMockImplementation();
+    const persist = write.getMockImplementation();
+    if (!acquireLease || !persist) throw new Error('Missing credential store fixture');
+    let leaseUntil = 0;
+    let leaseMs = 0;
+    acquire.mockImplementation(async (input) => {
+      leaseMs = input.leaseMs;
+      leaseUntil = Date.now() + leaseMs;
+      return { ...await acquireLease(input), leaseUntil };
+    });
+    let startWrite!: () => void;
+    let finishWrite!: () => void;
+    const started = new Promise<void>((resolve) => { startWrite = resolve; });
+    const mayFinish = new Promise<void>((resolve) => { finishWrite = resolve; });
+    write.mockImplementationOnce(async (input) => {
+      startWrite();
+      await mayFinish;
+      if (Date.now() >= leaseUntil) {
+        return {
+          error: 'connect_credential_mutation_superseded',
+          reason: 'refresh_lease_lost',
+          credentialRevision: input.expectedCredentialRevision ?? null,
+        };
+      }
+      return persist(input);
+    });
+
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const rotation = coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
+        serviceId: 'claude-subscription', profileId: 'workA', force: true,
+      });
+      await Promise.race([started, rotation]);
+      await vi.advanceTimersByTimeAsync(leaseMs + 1);
+      finishWrite();
+      expect((await rotation).status).toBe('refreshed');
+    } finally {
+      finishWrite();
+      vi.useRealTimers();
+    }
+  });
+
   it('distributes a spawn-preflight rotation to registered targets (RR-1: rotate+distribute is one transaction)', async () => {
     const harness = await buildGroupHomeOwnershipHarness();
 
