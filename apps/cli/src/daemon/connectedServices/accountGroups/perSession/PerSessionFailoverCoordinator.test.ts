@@ -138,6 +138,28 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(f.applyAssignment.mock.calls[0]?.[0].profileId).toBe('c');
   });
 
+  it.each([
+    { fiveHourRoom: 80, measuredAlternative: false, expected: 'b' },
+    { fiveHourRoom: 4, measuredAlternative: false, expected: null },
+    { fiveHourRoom: 80, measuredAlternative: true, expected: 'c' },
+  ])('handles partial quota during usage-limit failover: %o', async ({ fiveHourRoom, measuredAlternative, expected }) => {
+    const groupId = 'claude-all';
+    const meter = (meterId: string, remainingPct: number | null) => ({
+      meterId, providerLimitId: meterId, limitCategory: 'usage_limit' as const, remainingPct, resetAtMs: null,
+    });
+    const f = await fixture({
+      groupId,
+      heldProfileIds: measuredAlternative ? [] : ['c'],
+      metersByProfile: new Map([
+        ['b', { quotaSnapshot: { capturedAtMs: NOW, meters: [meter('five_hour', fiveHourRoom), meter('seven_day', null)] } }],
+        ['c', { quotaSnapshot: { capturedAtMs: NOW, meters: [meter('seven_day', 20)] } }],
+      ]),
+    });
+    const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, groupId });
+    expect(result.status).toBe(expected === null ? 'no_eligible_member' : 'switched');
+    expect(f.applyAssignment.mock.calls.map(([assignment]) => assignment.profileId)).toEqual(expected === null ? [] : [expected]);
+  });
+
   it('moves only the failing session onto its own replacement, keeping the applied member until adoption', async () => {
     const f = await fixture();
     const result = await f.coordinator.switchAfterClassifiedFailure(failure);

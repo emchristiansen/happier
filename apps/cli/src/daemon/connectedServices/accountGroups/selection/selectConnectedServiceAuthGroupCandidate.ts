@@ -894,8 +894,10 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       });
       continue;
     }
-    if (placement && quotaSnapshot && (quotaSnapshot.effectiveRemainingPercent ?? 0) < placement.minimumRoom) {
-      const reason = quotaSnapshot.effectiveRemainingPercent == null ? 'quota_evidence_unavailable' : 'insufficient_quota_room';
+    if (placement && quotaSnapshot?.meters?.some(meter =>
+      isQuotaMeter(meter) && meter.remainingPct !== null && meter.remainingPct < placement.minimumRoom
+    )) {
+      const reason = 'insufficient_quota_room';
       excluded.push({ profileId: member.profileId, reason });
       decisionTraceCandidates.push({ profileId: member.profileId, decision: 'excluded', exclusionReason: reason, quotaEvidence });
       continue;

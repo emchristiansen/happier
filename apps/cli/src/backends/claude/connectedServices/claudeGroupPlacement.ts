@@ -4,19 +4,23 @@ import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedS
 const MIN_ROOM = 5;
 
 function measure(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, requiredModelIds: readonly string[]): ConnectedServiceAuthGroupQuotaSnapshot {
-  const meters = snapshot.placementMeters ?? snapshot.meters ?? [];
+  // The fetcher represents an absent five-hour window with an unavailable empty meter.
+  const meters = (snapshot.placementMeters ?? snapshot.meters ?? [])
+    .filter(meter => !(meter.limitCategory === 'usage_limit' && meter.meterId === 'five_hour'
+      && meter.reliable === false && meter.remainingPct === null && meter.resetAtMs === null))
+    .map(meter => meter.limitCategory === 'usage_limit' && (meter.reliable === false || !Number.isFinite(meter.remainingPct))
+      ? { ...meter, remainingPct: null }
+      : meter);
   const usage = meters.filter(meter => meter.limitCategory === 'usage_limit');
   const weekly = usage.find(meter => meter.meterId === 'seven_day');
-  // The fetcher represents an absent five-hour window with an unavailable empty meter.
-  const fiveHour = usage.find(meter => meter.meterId === 'five_hour'
-    && !(meter.reliable === false && meter.remainingPct === null && meter.resetAtMs === null));
+  const fiveHour = usage.find(meter => meter.meterId === 'five_hour');
   const applicable = [weekly];
   if (fiveHour) applicable.push(fiveHour);
   if (requiredModelIds.some(model => model.startsWith('claude-fable-'))) {
     applicable.push(usage.find(meter => meter.meterId === 'seven_day_fable')
       ?? usage.find(meter => meter.meterId === 'seven_day_overage_included'));
   }
-  const room = applicable.map(meter => meter?.reliable !== false && typeof meter?.remainingPct === 'number' && Number.isFinite(meter.remainingPct) ? meter.remainingPct : null);
+  const room = applicable.map(meter => meter?.remainingPct ?? null);
   return {
     ...snapshot,
     meters: meters.filter(meter => meter.limitCategory !== 'usage_limit' || applicable.includes(meter)),

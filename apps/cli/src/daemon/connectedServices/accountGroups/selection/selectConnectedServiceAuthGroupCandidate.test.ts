@@ -1421,7 +1421,9 @@ describe('Claude subscription placement', () => {
     const windows = [[weekly(70, 2000), meter(id, 0, 2000)]];
     expect(choose(windows, opus)).toBe('0');
     expect(choose(windows, fable)).toBeUndefined();
-    expect(choose([[weekly(70, 2000)]], fable)).toBeUndefined();
+    expect(choose([[weekly(70, 2000)]], fable)).toBe('0');
+    expect(choose([[weekly(70, 2000), meter(id, 0, 2000, false)], [weekly(60, 3000), meter(id, 20, 3000)]], fable)).toBe('1');
+    expect(choose([[weekly(70, 2000), meter(id, 0, 2000, false)]], fable)).toBe('0');
   });
   it('checks the five-hour window even when only weekly usage was selected for group telemetry', () => {
     const state = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
