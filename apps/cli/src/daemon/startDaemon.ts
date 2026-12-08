@@ -537,7 +537,13 @@ import { resolveConfiguredAcpBackendFromAccountSettings } from '@/agent/acp/cata
 import { fetchSessionByIdCompat, type RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 import { listRetainedConnectedServiceMaterializationIdentityIds } from './connectedServices/materialize/cleanup/listRetainedConnectedServiceMaterializationIdentityIds';
 import { updateSessionMetadataWithRetry } from '@/session/metadata/updateSessionMetadataWithRetry';
-import { persistExplicitSessionStopUsageLimitRecoveryCancellation } from '@/session/usageLimitRecoveryControls/persistUsageLimitRecoveryFieldDurably';
+import {
+  persistExplicitSessionStopUsageLimitRecoveryCancellation,
+  persistUsageLimitRecoverySettlementAfterAccountSwitch,
+  readPreSwitchUsageLimitRecovery,
+  type PreSwitchUsageLimitRecovery,
+} from '@/session/usageLimitRecoveryControls/persistUsageLimitRecoveryFieldDurably';
+import { settleUsageLimitRecoveryAfterAccountSwitch } from './connectedServices/usageLimitRecovery/settleUsageLimitRecoveryAfterAccountSwitch';
 import { UsageLimitRecoveryScheduler } from './connectedServices/usageLimitRecovery/UsageLimitRecoveryScheduler';
 import { createInactiveUsageLimitRecoveryCheckOwner } from './connectedServices/usageLimitRecovery/inactiveUsageLimitRecoveryCheckOwner';
 import { resolveInactiveUsageLimitRecoverySchedulerResult } from './connectedServices/usageLimitRecovery/resolveInactiveUsageLimitRecoverySchedulerResult';
@@ -938,6 +944,15 @@ type DaemonSessionStopIntent =
 
 /** Stop attribution from the caller (RPC, local HTTP) plus the daemon-only replacement intent. */
 type DaemonStopSessionOptions = Omit<StopSessionOptions, 'exactRunner'> & Readonly<{ intent?: DaemonSessionStopIntent }>;
+
+async function readSessionPreSwitchUsageLimitRecovery(params: Readonly<{
+  credentials: Credentials;
+  sessionId: string;
+}>): Promise<PreSwitchUsageLimitRecovery> {
+  const rawSession = await fetchSessionByIdCompat({ token: params.credentials.token, sessionId: params.sessionId });
+  const metadata = rawSession ? tryDecryptSessionMetadata({ credentials: params.credentials, rawSession }) : null;
+  return metadata ? readPreSwitchUsageLimitRecovery(metadata) : { kind: 'none' };
+}
 
 async function persistExplicitSessionStopRecoveryCancellation(params: Readonly<{
   credentials: Credentials;
@@ -8239,7 +8254,45 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         return resultWithDiagnostics;
         };
         if (input.quotaRecovery) return await guardedQuotaRecovery.run({ ...input, quotaRecovery: input.quotaRecovery }, execute);
+        // The recovery a switch may settle is the one present before it began, read now.
+        const preSwitchRecovery = await readSessionPreSwitchUsageLimitRecovery({ credentials, sessionId: input.sessionId })
+          .catch((error) => {
+            logger.warn('[DAEMON RUN] Could not read usage-limit recovery before an account switch; none will be settled', {
+              sessionId: input.sessionId,
+              error: serializeAxiosErrorForLog(error),
+            });
+            return { kind: 'none' as const };
+          });
         const result = await execute();
+        if (result.ok) {
+          await settleUsageLimitRecoveryAfterAccountSwitch({
+            sessionId: input.sessionId,
+            switchAction: result.action,
+            preSwitchRecovery,
+            persistSettlement: async (preSwitchIdentity) => {
+              const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId: input.sessionId });
+              return rawSession
+                ? await persistUsageLimitRecoverySettlementAfterAccountSwitch({
+                    token: credentials.token,
+                    credentials,
+                    sessionId: input.sessionId,
+                    rawSession,
+                    preSwitchRecovery: preSwitchIdentity,
+                  })
+                : { kind: 'nothing_to_settle' as const };
+            },
+            cancelRuntimeAuthRecoveryAttempt: async (attempt) => await runtimeAuthRecoveryScheduler?.cancelExact(attempt),
+            inactiveUsageLimitRecovery: {
+              owner: inactiveUsageLimitRecoveryCheckOwner,
+              scheduler: inactiveUsageLimitRecoveryScheduler,
+            },
+          }).catch((error) => {
+            logger.warn('[DAEMON RUN] Failed to settle usage-limit recovery after a completed account switch', {
+              sessionId: input.sessionId,
+              error: serializeAxiosErrorForLog(error),
+            });
+          });
+        }
         if (drawForService) {
           if (!result.ok) {
             if (!result.diagnostics?.partialState && result.diagnostics?.failurePhase !== 'restart') {

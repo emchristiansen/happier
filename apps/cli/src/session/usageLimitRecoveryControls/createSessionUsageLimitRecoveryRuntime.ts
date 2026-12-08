@@ -25,6 +25,13 @@ type RecoverySupersession =
   | Readonly<{ kind: 'turn_completed'; observedAtMs: number }>
   | Readonly<{ kind: 'turn_activity' }>;
 
+/** The server's latest turn as restore reads it; anything but a completion keeps ordinary restoration. */
+type LatestTurnCompletion =
+  | Readonly<{ kind: 'completed'; observedAtMs: number }>
+  | Readonly<{ kind: 'not_completed' }>
+  | Readonly<{ kind: 'session_unavailable' }>
+  | Readonly<{ kind: 'lookup_failed'; cause: unknown }>;
+
 type RuntimeControls = Required<Pick<SessionRuntimeControls,
   'enableUsageLimitWaitResume' | 'cancelUsageLimitWaitResume' | 'checkUsageLimitRecoveryNow'>>;
 
@@ -223,9 +230,59 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
     },
   };
 
+  async function observeSupersession(event: RecoverySupersession): Promise<void> {
+    if (disposed || (event.kind === 'turn_completed' && acceptedFailure && acceptedFailure.occurredAt > event.observedAtMs)) return;
+    acceptedFailure = null;
+    const intent = read();
+    if (!intent || (event.kind === 'turn_completed' && intent.armedAtMs > event.observedAtMs)) return;
+    const attemptId = intent.runtimeAuthRecoveryAttemptId;
+    // Starts, steers and cancellations leave daemon-owned waits in place.
+    if (attemptId && (event.kind !== 'turn_completed'
+      || (intent.status !== 'waiting' && intent.status !== 'exhausted'))) return;
+    const result = await scheduler.cancelExact({ sessionId: deps.sessionId, issueFingerprint: intent.issueFingerprint,
+      armedAtMs: intent.armedAtMs, runtimeAuthRecoveryAttemptId: attemptId });
+    if (attemptId && result.status === 'cancelled') {
+      await deps.notifyUsageLimitWaitResumeCancelled({ sessionId: deps.sessionId, attemptId });
+    }
+  }
+
+  /**
+   * When the server's latest turn for this session completed, if it did. A turn that completed
+   * while no live observer ran (before this runtime started, or on a build without the live check)
+   * is the same proof as one observed live, so a restored runtime settles the recovery it supersedes.
+   */
+  async function readLatestTurnCompletion(): Promise<LatestTurnCompletion> {
+    let context: Awaited<ReturnType<typeof readContext>>;
+    try {
+      context = await readContext();
+    } catch (cause) {
+      return { kind: 'lookup_failed', cause };
+    }
+    if (!context) return { kind: 'session_unavailable' };
+    const observedAtMs = context.rawSession.latestTurnStatusObservedAt;
+    return context.rawSession.latestTurnStatus === 'completed' && typeof observedAtMs === 'number' && Number.isFinite(observedAtMs)
+      ? { kind: 'completed', observedAtMs }
+      : { kind: 'not_completed' };
+  }
+
   return {
     controls,
     restore: async () => {
+      const stored = read();
+      if (stored && (isPendingUsageLimitRecoveryStatus(stored.status) || stored.status === 'exhausted')) {
+        const completion = await readLatestTurnCompletion();
+        if (completion.kind === 'completed' && completion.observedAtMs >= stored.armedAtMs) {
+          // Settles the recovery the completion supersedes. Restoration below re-reads the intent:
+          // a newer wait stored during the lookup is kept by the supersession and restored here.
+          await observeSupersession({ kind: 'turn_completed', observedAtMs: completion.observedAtMs });
+        }
+        // Without completion evidence (a transient lookup failure) the recovery is restored as usual;
+        // the next completed turn, observed live, still settles it.
+        if (completion.kind === 'lookup_failed') {
+          logger.debug('[usage-limit-recovery] Latest turn unavailable at restore; restoring the recovery as usual', {
+            sessionId: deps.sessionId, errorType: completion.cause instanceof Error ? completion.cause.name : 'unknown' });
+        }
+      }
       const intent = read();
       if (!intent || intent.runtimeAuthRecoveryAttemptId
         || !isPendingUsageLimitRecoveryStatus(intent.status)) return;
@@ -245,21 +302,7 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
         connectedServices: deps.getMetadata()?.connectedServices });
       if (intent) await arm(intent, intent.resetAtMs === null && issue.usageLimit.retryAfterMs == null);
     },
-    observeSupersession: async (event: RecoverySupersession) => {
-      if (disposed || (event.kind === 'turn_completed' && acceptedFailure && acceptedFailure.occurredAt > event.observedAtMs)) return;
-      acceptedFailure = null;
-      const intent = read();
-      if (!intent || (event.kind === 'turn_completed' && intent.armedAtMs > event.observedAtMs)) return;
-      const attemptId = intent.runtimeAuthRecoveryAttemptId;
-      // Starts, steers and cancellations leave daemon-owned waits in place.
-      if (attemptId && (event.kind !== 'turn_completed'
-        || (intent.status !== 'waiting' && intent.status !== 'exhausted'))) return;
-      const result = await scheduler.cancelExact({ sessionId: deps.sessionId, issueFingerprint: intent.issueFingerprint,
-        armedAtMs: intent.armedAtMs, runtimeAuthRecoveryAttemptId: attemptId });
-      if (attemptId && result.status === 'cancelled') {
-        await deps.notifyUsageLimitWaitResumeCancelled({ sessionId: deps.sessionId, attemptId });
-      }
-    },
+    observeSupersession,
     dispose: () => { disposed = true; scheduler.dispose(); },
     reportError: (error: unknown) => logger.warn('[usage-limit-recovery] Session recovery could not progress', {
       sessionId: deps.sessionId, errorType: error instanceof Error ? error.name : 'unknown' }),

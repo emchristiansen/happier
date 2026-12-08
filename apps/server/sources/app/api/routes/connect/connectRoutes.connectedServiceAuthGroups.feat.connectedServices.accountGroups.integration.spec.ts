@@ -2955,6 +2955,63 @@ describe("connectRoutes connected service auth groups (integration)", () => {
         });
     });
 
+    it("commits a member state bound to a credential revision only while that credential is stored", async () => {
+        const user = await createAccount("pk-groups-runtime-state-credential-revision");
+        await createConnectedProfile(user.id, "openai-codex", "work");
+        const app = await createReadyApp();
+        expect((await app.inject({
+            method: "POST",
+            url: "/v3/connect/openai-codex/groups",
+            headers: authHeaders(user.id),
+            payload: { groupId: "codex-main", members: [{ profileId: "work" }], activeProfileId: "work" },
+        })).statusCode).toBe(200);
+        const credentialA = "csr_AAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const credentialB = "csr_BBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        const storeCredential = async (credentialRevision: string) => {
+            await db.serviceAccountToken.updateMany({
+                where: { accountId: user.id, vendor: "openai-codex", profileId: "work" },
+                data: { metadata: { kind: "oauth", credentialRevision } },
+            });
+        };
+        const clearBoundTo = (credentialRevision: string, expectedRuntimeStateRevision: number) => app.inject({
+            method: "PATCH",
+            url: "/v3/connect/openai-codex/groups/codex-main/runtime-state",
+            headers: authHeaders(user.id),
+            payload: {
+                expectedGeneration: 0,
+                expectedRuntimeStateRevision,
+                memberStates: [{ profileId: "work", state: {}, expectedCredentialRevision: credentialRevision }],
+            },
+        });
+        // Seed an authentication failure.
+        expect((await app.inject({
+            method: "PATCH",
+            url: "/v3/connect/openai-codex/groups/codex-main/runtime-state",
+            headers: authHeaders(user.id),
+            payload: {
+                expectedGeneration: 0,
+                expectedRuntimeStateRevision: 0,
+                memberStates: [{ profileId: "work", state: { credentialHealthStatus: "needs_reauth", authInvalidUntilMs: 40,
+                    lastFailureKind: "auth_expired", lastObservedAtMs: 30 } }],
+            },
+        })).statusCode).toBe(200);
+
+        // Credential A answered, then B replaced it before the clear: the group revision is unchanged.
+        await storeCredential(credentialB);
+        const rejected = await clearBoundTo(credentialA, 1);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toEqual({ error: "connect_group_member_credential_revision_conflict" });
+        const group = await app.inject({ method: "GET", url: "/v3/connect/openai-codex/groups/codex-main", headers: authHeaders(user.id) });
+        expect(group.json()).toEqual({ group: expect.objectContaining({ runtimeStateRevision: 1,
+            members: [expect.objectContaining({ profileId: "work", state: expect.objectContaining({ credentialHealthStatus: "needs_reauth" }) })] }) });
+
+        // The stored credential answering commits the clear.
+        const accepted = await clearBoundTo(credentialB, 1);
+        expect(accepted.statusCode).toBe(200);
+        expect(accepted.json()).toEqual({ group: expect.objectContaining({ runtimeStateRevision: 2,
+            members: [expect.objectContaining({ profileId: "work", state: {} })] }) });
+    });
+
     it("rejects a second same-generation runtime writer with a stale runtime-state revision", async () => {
         const user = await createAccount("pk-groups-runtime-state-revision-conflict");
         await createConnectedProfile(user.id, "openai-codex", "work");

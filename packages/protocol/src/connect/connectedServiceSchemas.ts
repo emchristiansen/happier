@@ -892,6 +892,12 @@ const ConnectedServiceAuthGroupMemberRuntimeStatePatchV1Schema = lazySchema(() =
     .object({
         profileId: ConnectedServiceProfileIdSchema,
         state: ConnectedServiceAuthGroupMemberStateV1Schema,
+        /**
+         * Commit this member's state only while its stored credential still has this revision. A
+         * writer whose change is proved by one credential (an answered quota read lifting an
+         * authentication failure) names it, so a credential stored since keeps its own state.
+         */
+        expectedCredentialRevision: ConnectedServiceCredentialRevisionV1Schema.optional(),
     })
     .strict());
 
@@ -937,6 +943,7 @@ export const ConnectedServiceAuthGroupErrorCodeV1Schema = lazySchema(() => z.enu
     'connect_group_generation_required',
     'connect_group_runtime_state_revision_conflict',
     'connect_group_runtime_state_revision_required',
+    'connect_group_member_credential_revision_conflict',
     'connect_group_fallback_disabled',
     'connect_group_runtime_fallback_unsupported',
     'connect_credential_referenced_by_group',
