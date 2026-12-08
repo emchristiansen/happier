@@ -144,7 +144,7 @@ function createSerializedStore(): TransactionalRecoveryStore<RuntimeAuthRecovery
 describe('runtime-auth group-member-room wait restored at daemon start', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('draws again within the recheck cap when a predecessor saved a distant deadline and no wake event comes', async () => {
+  it('draws within the recheck cap after a predecessor saved a later reset, then waits for that reset as the draw chose', async () => {
     vi.useFakeTimers({ now: 1_000 });
     const store = createSerializedStore();
     const exhausted = async () => ({ status: 'no_eligible_member', generation: 3, groupExhausted: true,
@@ -157,26 +157,41 @@ describe('runtime-auth group-member-room wait restored at daemon start', () => {
     await predecessor.wake({ sessionId: 'restored', reason: 'manual' });
     predecessor.dispose();
     const [[key]] = store.readAll?.() ?? [];
-    // A predecessor without the cap saved the guaranteed reset, two days out, and no attempt id.
-    store.rewrite(key, ({ attemptId: _attemptId, ...row }) => ({ ...row, nextRetryAtMs: GUARANTEED_RESET_AT_MS }));
+    const restartedAtMs = 10_000;
+    // One minute past the cap: the backstop fires first, and its draw still finds that reset ahead.
+    const savedResetAtMs = restartedAtMs + NO_ELIGIBLE_MEMBER_RECHECK_MS + 60_000;
+    // A predecessor without the cap saved a reset past it, and no attempt id.
+    store.rewrite(key, ({ attemptId: _attemptId, ...row }) => ({ ...row, nextRetryAtMs: savedResetAtMs }));
 
-    vi.setSystemTime(10_000);
-    const draws: string[] = [];
+    vi.setSystemTime(restartedAtMs);
+    const draws: number[] = [];
     const restarted = new RuntimeAuthRecoveryScheduler({
       durableStore: store, nowMs: () => Date.now(), baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
-      recover: async ({ sessionId }) => {
-        draws.push(sessionId);
-        return { status: 'switched', activeProfileId: 'fresh', generation: 4, restartRequested: true };
+      recover: async () => {
+        draws.push(Date.now());
+        // The first draw finds every member still unavailable until the same reset.
+        return draws.length === 1
+          ? { status: 'no_eligible_member', generation: 3, groupExhausted: true, retryAtMs: savedResetAtMs,
+              excluded: [{ profileId: 'other', reason: 'quota_exhausted', retryAtMs: savedResetAtMs }] }
+          : { status: 'switched', activeProfileId: 'fresh', generation: 4, restartRequested: true };
       },
     });
     try {
       expect(restarted.hydrate()).toEqual([expect.objectContaining({
-        status: 'waiting', lastError: 'no_eligible_member', nextRetryAtMs: GUARANTEED_RESET_AT_MS,
+        status: 'waiting', lastError: 'no_eligible_member', nextRetryAtMs: savedResetAtMs,
       })]);
       await vi.advanceTimersByTimeAsync(NO_ELIGIBLE_MEMBER_RECHECK_MS - 1);
       expect(draws).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(draws).toEqual(['restored']);
+      expect(draws).toEqual([restartedAtMs + NO_ELIGIBLE_MEMBER_RECHECK_MS]);
+      expect(restarted.read('restored')).toMatchObject({
+        status: 'waiting', lastError: 'no_eligible_member', nextRetryAtMs: savedResetAtMs,
+      });
+      // The draw wrote the saved reset back as its own deadline; the retired cap must not re-arm on it.
+      await vi.advanceTimersByTimeAsync(savedResetAtMs - Date.now() - 1);
+      expect(draws).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(draws).toEqual([restartedAtMs + NO_ELIGIBLE_MEMBER_RECHECK_MS, savedResetAtMs]);
       expect(restarted.read('restored')?.status).not.toBe('waiting');
     } finally {
       restarted.dispose();

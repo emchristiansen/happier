@@ -1388,7 +1388,8 @@ function isMovedOffWaitingMember(
     && intent.profileId !== member.profileId;
 }
 
-// The capped deadline of a wait restored at hydrate, while the intent still holds the saved deadline.
+// The capped deadline of a wait restored at hydrate, until that wait is claimed and while it still holds
+// the saved deadline.
 function readRestoredWaitCap(
   caps: ReadonlyMap<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>,
   intent: RuntimeAuthRecoveryIntent,
@@ -1468,8 +1469,8 @@ export class RuntimeAuthRecoveryScheduler {
   private pendingVisibleEventDrainError: ((error: unknown) => void) | null = null;
   private disposed = false;
   // Restored group-member-room waits whose saved deadline lies past the recheck cap, keyed by recovery
-  // key: the saved deadline and the capped one armed instead. A later settlement writes a new deadline,
-  // which no longer matches the saved one, so the cap applies to the restored wait only.
+  // key: the saved deadline and the capped one armed instead. The cap applies to the restored wait only:
+  // claiming that wait (markChecking) retires it, and a deadline other than the saved one never matches it.
   private readonly restoredWaitCaps = new Map<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>();
 
   constructor(private readonly deps: RuntimeAuthRecoverySchedulerDeps) {
@@ -1577,6 +1578,9 @@ export class RuntimeAuthRecoveryScheduler {
       terminalRecordRetentionMs: DEFAULT_RUNTIME_AUTH_RECOVERY_TERMINAL_RECORD_RETENTION_MS,
       getTerminalPruneReferenceMs: (intent) => intent.terminalAtMs ?? intent.armedAtMs,
       markChecking: (intent, attemptCount) => {
+        // Claiming the restored wait ends it: the cap belongs to that one wait, and a later draw may
+        // write the same saved deadline back as its own.
+        this.restoredWaitCaps.delete(buildRecoveryKeyForIntent(intent));
         const limitResetIntent = deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent);
         // Budget reads are clock-independent. Decide whether this claim owns a
         // provider trial once, so crossing the reset cannot charge policy checks.
