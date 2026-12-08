@@ -2601,6 +2601,11 @@ export class ConnectedServiceQuotasCoordinator {
           before: member.state,
           after: reconciledState,
         });
+        this.runtimeQuotaSnapshots.recordMemberBlockersCleared({
+          serviceId: input.serviceId,
+          groupId: input.groupId,
+          profileId: input.profileId,
+        });
         return updated;
       } catch (error) {
         if (!(error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError) || attempt === 1) return null;

@@ -11,6 +11,8 @@ describe('runtime-auth credential revision recovery', () => {
       const result = { status: 'generation_apply_failed', errorCode };
       const scheduler = new RuntimeAuthRecoveryScheduler({
         nowMs: () => nowMs,
+        // Past the attempt budget: these failures wait without limit and never dead-letter.
+        maxAttempts: 1,
         baseBackoffMs: 100,
         maxBackoffMs: 1_000,
         jitterMs: () => 0,
@@ -29,6 +31,11 @@ describe('runtime-auth credential revision recovery', () => {
         nowMs = 2_000;
         await expect(scheduler.wake({ sessionId: 'revision-recovery', reason: 'manual' }))
           .resolves.toEqual({ status: 'waiting' });
+        for (const attemptAtMs of [3_000, 4_000, 5_000]) {
+          nowMs = attemptAtMs;
+          await expect(scheduler.wake({ sessionId: 'revision-recovery', reason: 'manual' }))
+            .resolves.toEqual({ status: 'waiting' });
+        }
         expect(scheduler.read('revision-recovery')).toMatchObject({ status: 'waiting', lastError: errorCode });
         expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_terminal');
       } finally {
