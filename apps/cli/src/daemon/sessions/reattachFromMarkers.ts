@@ -36,6 +36,7 @@ import {
   readTerminalAttachmentState,
 } from '@/terminal/attachment/terminalAttachmentInfo';
 import type { DisconnectedTerminalHostCandidate } from './disconnectedTerminalHostSupervision';
+import type { PendingConnectedServiceRestartIntent } from '../connectedServices/sessionAuthSwitch/resumeDeferredConnectedServiceRestarts';
 
 function extractExistingSessionIdFromCommand(command: string): string | null {
   const match = /(?:^|\s)--existing-session(?:=|\s+)(\S+)/.exec(command);
@@ -378,12 +379,17 @@ export type ReattachTrackedSessionsFromMarkersResult = Readonly<{
   disconnectedTerminalHostCandidates?: ReadonlyArray<DisconnectedTerminalHostCandidate>;
   /** Sessions whose persisted terminal topology exists but cannot be safely reconstructed. */
   unresolvedTerminalHostSessionIds?: ReadonlyArray<string>;
-  connectedServiceRestartIntents: ReadonlyArray<never>;
+  /**
+   * Restarts recorded in a live, reattached runner's marker and not settled before the previous daemon
+   * stopped; the daemon re-requests each at the runner's next turn boundary.
+   */
+  connectedServiceRestartIntents: ReadonlyArray<PendingConnectedServiceRestartIntent>;
 }>;
 
 function buildReattachResult(params: Readonly<{
   orphanedDeadDaemonSessions: ReadonlyArray<OrphanedDeadDaemonSession>;
   recoveredLiveSessionIds: ReadonlySet<string>;
+  connectedServiceRestartIntents: ReadonlyArray<PendingConnectedServiceRestartIntent>;
   disconnectedTerminalHostCandidates?: ReadonlyArray<DisconnectedTerminalHostCandidate>;
   unresolvedTerminalHostSessionIds?: ReadonlyArray<string>;
 }>): ReattachTrackedSessionsFromMarkersResult {
@@ -405,7 +411,7 @@ function buildReattachResult(params: Readonly<{
     ...(params.unresolvedTerminalHostSessionIds?.length
       ? { unresolvedTerminalHostSessionIds: Array.from(new Set(params.unresolvedTerminalHostSessionIds)) }
       : {}),
-    connectedServiceRestartIntents: [],
+    connectedServiceRestartIntents: params.connectedServiceRestartIntents,
   };
 }
 
@@ -581,9 +587,20 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
         .filter((sessionId): sessionId is string => typeof sessionId === 'string' && sessionId.trim().length > 0)
         .map((sessionId) => sessionId.trim()),
     );
+    const connectedServiceRestartIntents: PendingConnectedServiceRestartIntent[] = [];
     for (const marker of aliveMarkers) {
       const restartIntent = readConnectedServiceRestartIntent(marker);
       if (!restartIntent) continue;
+      // A restart owed to a runner this daemon now tracks is re-requested, not dropped: the record stays
+      // until the restart settles it. Only an intent whose runner was not reattached is stale.
+      if (pidToTrackedSession.get(marker.pid)?.happySessionId === marker.happySessionId) {
+        connectedServiceRestartIntents.push({
+          sessionId: marker.happySessionId,
+          pid: marker.pid,
+          requestedAtMs: restartIntent.requestedAtMs,
+        });
+        continue;
+      }
       await clearSessionMarkerConnectedServiceRestartIntent(marker.pid).catch((error) => {
         logger.debug('[DAEMON RUN] Failed to clear stale connected-service restart intent during startup reattach reconciliation', error);
       });
@@ -591,6 +608,7 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
     return buildReattachResult({
       orphanedDeadDaemonSessions,
       recoveredLiveSessionIds,
+      connectedServiceRestartIntents,
       disconnectedTerminalHostCandidates,
       unresolvedTerminalHostSessionIds,
     });
@@ -608,6 +626,7 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
   return buildReattachResult({
     orphanedDeadDaemonSessions,
     recoveredLiveSessionIds,
+    connectedServiceRestartIntents: [],
     disconnectedTerminalHostCandidates,
     unresolvedTerminalHostSessionIds,
   });

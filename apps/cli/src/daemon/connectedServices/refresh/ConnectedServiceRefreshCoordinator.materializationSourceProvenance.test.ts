@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildConnectedServiceCredentialRecord, type AccountSettings } from '@happier-dev/protocol';
 
 import type { ApiClient } from '@/api/api';
+import { produceSingleAccountHomeAsCaller } from '@/testkit/connectedServices/produceSingleAccountHomeAsCaller';
 import { CodexConnectedServiceNativeSourceConflictError } from '@/backends/codex/connectedServices/syncCodexConnectedServiceHome';
 import { configuration } from '@/configuration';
 import type { Credentials } from '@/persistence';
@@ -110,7 +111,7 @@ async function writeProviderCliStub(dir: string): Promise<string> {
 }
 
 /**
- * Real direct producer (caller environment) -> real terminal registration from the session's
+ * Real caller-side production, the direct launch's resolver arguments (caller environment) -> real terminal registration from the session's
  * webhook metadata -> real daemon refresh coordinator holding a DISTINCT daemon environment whose
  * CODEX_HOME is an excluded sentinel. Server HTTP is synthetic; filesystem effects are real.
  */
@@ -188,7 +189,7 @@ async function createComposedFixture(params: Readonly<{
     selection: { kind: 'profile', profileId },
   }), 'codex-home');
 
-  const { resolveDirectConnectedServiceEnvironment, resolveDirectConnectedServiceMaterializationIdentity } =
+  const { resolveDirectConnectedServiceMaterializationIdentity } =
     await import('@/cli/connectedServices/resolveDirectConnectedServiceEnvironment');
 
   /** The direct producer, run with the caller's own CODEX_HOME / CODEX_SQLITE_HOME. */
@@ -198,14 +199,17 @@ async function createComposedFixture(params: Readonly<{
     vi.stubEnv('CODEX_HOME', input.source);
     vi.stubEnv('CODEX_SQLITE_HOME', input.sqlite);
     try {
-      const launched = await settle(resolveDirectConnectedServiceEnvironment({
+      // The subject is one account's own home and its direct credential revisions, which no pool form
+      // expresses; the direct CLI launch now binds pools only, so the caller produces the home here.
+      const launched = await settle(produceSingleAccountHomeAsCaller({
         agentId: 'codex',
         credentials,
+        api,
         accountSettings: sharedSettings,
         directory: dir,
         sessionId: input.sessionId,
         connectedServices: bindings,
-        sessionMetadata: { connectedServiceMaterializationIdentityV1: identity },
+        identity,
       }));
       return { identity, launched };
     } finally {

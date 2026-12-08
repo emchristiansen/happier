@@ -7,12 +7,14 @@ import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemb
 
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
+  type ConnectedServiceAssignmentReservationV1,
   type ConnectedServiceAuthGroupV1,
 } from '@happier-dev/protocol';
 
 import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { normalizeConnectedServiceAuthGroupPolicy } from '../switching/buildConnectedServiceAuthGroupSwitchState';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/pipeline/switchPipeline';
+import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedServices/connectedServiceAssignmentReservationApi';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 import { PerSessionFailoverCoordinator, PerSessionFailoverDaemonState, type PerSessionApplyResult, type PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
 
@@ -489,28 +491,91 @@ it('never retries a refused application as the same target: the next recovery dr
   });
 });
 
-describe('PerSessionFailoverDaemonState pick turns', () => {
-  it('lets the next draw of a pool pick as soon as the previous pick is recorded, not after its slow reservation exchange', async () => {
-    const state = new PerSessionFailoverDaemonState();
-    const order: string[] = [];
-    let finishFirst: () => void = () => {};
-    const firstSlowExchange = new Promise<void>((resolve) => { finishFirst = resolve; });
-    const first = state.withPickTurn('pool', async (endPickTurn) => {
-      order.push('first picks');
-      endPickTurn();
-      // The reservation exchange and custody retries after the pick (up to the draw deadline).
-      await firstSlowExchange;
-      order.push('first settles');
-    });
-    const second = state.withPickTurn('pool', async () => { order.push('second picks'); });
-    await second;
-    expect(order).toEqual(['first picks', 'second picks']);
-    finishFirst();
-    await first;
-    expect(order).toEqual(['first picks', 'second picks', 'first settles']);
-  });
+/** A reservation service with the server's revision check, recording every refused PUT. */
+function reservationService() {
+  let revision = 1;
+  const rows = new Map<string, ConnectedServiceAssignmentReservationV1>();
+  const refusedPuts: string[] = [];
+  // Each call answers later, as a network call does; a PUT takes longer than a listing.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 1));
+  const settlePut = () => new Promise((resolve) => setTimeout(resolve, 25));
+  const api: ConnectedServiceAssignmentReservationApi = {
+    listAssignmentReservations: async () => {
+      await settle();
+      return { kind: 'ok', reservationRevision: revision, reservations: [...rows.values()] };
+    },
+    putAssignmentReservation: async ({ decisionId, body }) => {
+      await settlePut();
+      const existing = rows.get(decisionId);
+      if (!existing && body.expectedReservationRevision !== revision) {
+        refusedPuts.push(decisionId);
+        return { kind: 'conflict', reservationRevision: revision, reservations: [...rows.values()] };
+      }
+      revision += 1;
+      const reservation: ConnectedServiceAssignmentReservationV1 = {
+        decisionId, profileId: body.profileId, sessionId: body.sessionId, ownerMachineId: body.ownerMachineId,
+        state: body.state, createdAtMs: NOW, leaseUntilMs: body.leaseUntilMs,
+      };
+      rows.set(decisionId, reservation);
+      return { kind: 'reserved', outcome: existing ? 'updated' : 'created', reservationRevision: revision, reservation };
+    },
+    deleteAssignmentReservation: async ({ decisionId }) => {
+      rows.delete(decisionId);
+      revision += 1;
+      return { kind: 'ok', reservationRevision: revision, deleted: true };
+    },
+  };
+  return { api, refusedPuts, rows };
+}
 
-  it('keeps picks of the same pool in order and lets another pool pick at once', async () => {
+async function fivePoolSessions(reservationApi: ConnectedServiceAssignmentReservationApi | null) {
+  const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-turns-'));
+  const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
+  const source: ConnectedServiceAuthGroupV1 = {
+    ...group({ strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' }),
+    members: ['spent', 'm1', 'm2', 'm3', 'm4'].map((profileId, priority) => ({
+      v: 1 as const, serviceId: 'claude-subscription' as const, groupId: 'pool', profileId,
+      enabled: true, priority, state: { v: 1 as const }, createdAt: priority, updatedAt: priority,
+    })),
+    activeProfileId: 'spent',
+  };
+  const bindings = new Map<string, PerSessionSessionBinding>();
+  const sessionIds = ['s-0', 's-1', 's-2', 's-3', 's-4'];
+  for (const sessionId of sessionIds) {
+    bindings.set(sessionId, {
+      subjectId: `csm_${sessionId}`,
+      member: { assignment: 'per_session', profileId: 'spent', decisionId: `spawn-${sessionId}`, reason: 'initial_sampled', appliedAtMs: 1 },
+      currentProfileId: 'spent',
+    });
+  }
+  const targets = new Map<string, string>();
+  const daemonState = new PerSessionFailoverDaemonState();
+  const deps: ConstructorParameters<typeof PerSessionFailoverCoordinator>[0] = {
+    loadGroup: async () => source,
+    buildState: async (loaded) => stateFor(loaded, { spent: 0, m1: 80, m2: 80, m3: 80, m4: 80 }),
+    switchSharedGroup: async () => ({ status: 'switched' as const, activeProfileId: 'm1', generation: 5 }),
+    recordFailure: async () => {},
+    readSessionBinding: ({ sessionId }) => bindings.get(sessionId) ?? null,
+    applyAssignment: async (input) => {
+      targets.set(input.sessionId, input.profileId);
+      bindings.set(input.sessionId, { ...bindings.get(input.sessionId)!, materializedAssignment: input.binding.materializedAssignment });
+      return { ok: true, action: 'restart_requested' };
+    },
+    ledger,
+    daemonState,
+    releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
+    ownerMachineId: 'machine-1',
+    reservationApi,
+    quotaFreshnessMs: 300_000,
+    nowMs: () => NOW,
+    deadlineMs: 30_000,
+    uniformSample: () => 0,
+  };
+  return { deps, daemonState, ledger, sessionIds, targets };
+}
+
+describe('PerSessionFailoverDaemonState pick turns', () => {
+  it('keeps the turns of one pool in order and lets another pool go at once', async () => {
     const state = new PerSessionFailoverDaemonState();
     const order: string[] = [];
     let release: () => void = () => {};
@@ -522,5 +587,39 @@ describe('PerSessionFailoverDaemonState pick turns', () => {
     release();
     await Promise.all([first, second]);
     expect(order).toEqual(['b1', 'a1', 'a2']);
+  });
+
+  it('with a reservation service, each pick sees the reservations of the picks before it: no refused PUT, spread over the members', async () => {
+    const service = reservationService();
+    const f = await fivePoolSessions(service.api);
+    const results = await Promise.all(f.sessionIds.map((sessionId) => new PerSessionFailoverCoordinator(f.deps).switchAfterClassifiedFailure({
+      sessionId, serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
+    })));
+    expect(results.every((result) => result.status === 'switched')).toBe(true);
+    expect(service.refusedPuts).toEqual([]);
+    expect(new Set(f.targets.values())).toEqual(new Set(['m1', 'm2', 'm3', 'm4']));
+  });
+
+  it('a replay of a durable proposal makes no fresh pick and does not wait for the pool turn', async () => {
+    const service = reservationService();
+    const f = await fivePoolSessions(service.api);
+    await f.ledger.recordProposal({
+      decisionId: 'recovery-replayed', sessionId: 'csm_s-0', serviceId: 'claude-subscription', groupId: 'pool', origin: 'recovery',
+      proposal: {
+        decisionId: 'recovery-replayed', proposalRevision: 1, profileId: 'm2', reason: 'failover', fromProfileId: 'spent',
+        temperature: Number.NaN, offsetPercent: Number.NaN, probability: null, decidedAtMs: NOW, custody: 'proposed',
+        observedReservationRevision: 1, reservationLeaseUntilMs: NOW + 300_000,
+      },
+      nowMs: NOW,
+    });
+    // Another draw of the pool holds the turn and does not end it during this test.
+    let releaseTurn: () => void = () => {};
+    const heldTurn = f.daemonState.withPickTurn('claude-subscription\0pool', () => new Promise<void>((resolve) => { releaseTurn = resolve; }));
+    const replayed = await new PerSessionFailoverCoordinator(f.deps).switchAfterClassifiedFailure({
+      sessionId: 's-0', serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
+    });
+    expect(replayed).toMatchObject({ status: 'switched', activeProfileId: 'm2' });
+    releaseTurn();
+    await heldTurn;
   });
 });

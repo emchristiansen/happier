@@ -28,7 +28,7 @@ import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } fro
 import { PerSessionAssignmentRuntime } from './accountGroups/perSession/PerSessionAssignmentRuntime';
 import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from './descriptors/connectedAccountDescriptors';
 import { resolveConnectedServiceSelectionHomeDir } from './homes/resolveConnectedServiceHomeDir';
-import { resolveConnectedServiceAuthForSpawn, resolveSessionAccountSwitchBinding } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings, resolveSessionAccountSwitchBinding } from './resolveConnectedServiceAuthForSpawn';
 import { ConnectedServicePerSessionSpawnError } from './accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import {
   ConnectedServiceGroupMemberHeldForSpawnError,
@@ -148,7 +148,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('materializes the drawn member through its own member home without moving the shared pointer (T1, T2)', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    const result = await resolveConnectedServiceAuthForSpawn({
+    const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -195,7 +195,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('starts an explicitly named member (T8) and replays the same decision on a retried spawn', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    const spawn = () => resolveConnectedServiceAuthForSpawn({
+    const spawn = () => resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -235,7 +235,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       }])),
     });
     const spawnWith = (f: Awaited<ReturnType<typeof fixture>>, readMemberHolds: () => Promise<ConnectedServiceMemberHoldView>, binding: Record<string, unknown> = {}) =>
-      resolveConnectedServiceAuthForSpawn({
+      resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -328,7 +328,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       for (const sample of [0.0001, 0.5, 0.9999]) {
         const f = await fixture();
         recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-        const result = await resolveConnectedServiceAuthForSpawn({
+        const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
           nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE, agentId: 'claude',
           connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool' } } },
           materializationKey: 'session-held', activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api,
@@ -344,7 +344,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       const f = await fixture();
       recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
       const log = vi.fn();
-      const error = await resolveConnectedServiceAuthForSpawn({
+      const error = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -408,7 +408,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         },
         deleteAssignmentReservation: async () => ({ kind: 'ok' as const, reservationRevision: 2, deleted: true }),
       };
-      const result = await resolveConnectedServiceAuthForSpawn({
+      const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE, agentId: 'claude',
         connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', initialProfileId: 'a' } } },
         materializationKey: 'session-ack', activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api,
@@ -454,7 +454,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
 
   it('refuses a spawn when no member has a known score instead of imputing quota', async () => {
     const f = await fixture();
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -482,7 +482,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
     // Credential read fails after the decision was made: nothing can have launched.
     vi.mocked((f.api as unknown as { getConnectedServiceCredentialSealed: () => unknown }).getConnectedServiceCredentialSealed)
       .mockRejectedValue(new Error('credential store unavailable'));
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -514,7 +514,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         },
       },
     });
-    const spawnOwned = async (f: Awaited<ReturnType<typeof fixture>>, member: string) => await resolveConnectedServiceAuthForSpawn({
+    const spawnOwned = async (f: Awaited<ReturnType<typeof fixture>>, member: string) => await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: ownedBinding(member),
@@ -567,7 +567,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('fails closed when the daemon supplies no per-session facilities', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {

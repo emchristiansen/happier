@@ -17,6 +17,7 @@ import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends
 import type { ApiClient } from '@/api/api';
 import type { Credentials } from '@/persistence';
 import { logger } from '@/ui/logger';
+import { bindConnectedServicesToProviderPools } from './accountGroups/providerPool/providerPool';
 
 import {
   parseConnectedServiceBindingSelections,
@@ -1531,7 +1532,42 @@ async function materializeAndVerifyConnectedServiceAuthForSpawn(params: Readonly
   return materialized;
 }
 
-export async function resolveConnectedServiceAuthForSpawn(params: Readonly<{
+/**
+ * The one entry every caller resolves a session's or run's connected-service auth through: daemon
+ * spawn, existing-state handoff, execution-run bridge, direct CLI launch and capabilities probe.
+ *
+ * A session is only ever bound to its provider's one account pool (Eric, 2026-12-08). So every
+ * direct (single-account) binding is first rewritten to that pool (`bindConnectedServicesToProviderPools`),
+ * and the returned `connectedServicesBindings` name the pool. Throws `ConnectedServiceProviderPoolError`
+ * when a service with a direct binding has no pool or more than one.
+ *
+ * A probe (`materializationPurpose: 'probe'`) binds nothing: it materializes a disposable home under
+ * a fresh identity to read one account's capabilities, and must never mutate (no group switch, no
+ * refresh, no per-session decision; see the capabilities handler). It resolves its bindings as given.
+ */
+export async function resolveConnectedServiceAuthForSpawn(
+  params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0],
+): ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings> {
+  params.signal?.throwIfAborted();
+  if (params.materializationPurpose === 'probe') return await resolveConnectedServiceAuthForSpawnOfExactBindings(params);
+  const poolBindings = await bindConnectedServicesToProviderPools({
+    bindingsRaw: params.connectedServicesBindingsRaw,
+    listConnectedServiceAuthGroups: async (input) => await params.api.listConnectedServiceAuthGroups(input),
+  });
+  if (poolBindings.kind === 'unchanged') return await resolveConnectedServiceAuthForSpawnOfExactBindings(params);
+  // Mapped explicitly, and said so: the caller asked for one account; the session gets its pool.
+  logger.warn('[ConnectedServices] A spawn named a single account; bound to the provider pool instead', {
+    agentId: params.agentId, serviceIds: poolBindings.rewrittenServiceIds,
+  });
+  return await resolveConnectedServiceAuthForSpawnOfExactBindings({ ...params, connectedServicesBindingsRaw: poolBindings.bindings });
+}
+
+/**
+ * Resolves `connectedServicesBindingsRaw` exactly as given, a direct (single-account) binding
+ * included. Only `resolveConnectedServiceAuthForSpawn` calls it in production; it is exported so the
+ * resolver's own tests can drive the account-level machinery a pool's member resolves through.
+ */
+export async function resolveConnectedServiceAuthForSpawnOfExactBindings(params: Readonly<{
   agentId: CatalogAgentId;
   materializationPurpose?: 'probe';
   sessionDirectory?: string | null;

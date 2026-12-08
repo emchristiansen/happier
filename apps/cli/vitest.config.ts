@@ -27,6 +27,21 @@ if (mergedTestEnv.HAPPIER_SERVER_URL && !mergedTestEnv.HAPPIER_WEBAPP_URL) {
 // Clear it by default so feature tests can opt-in explicitly per case.
 mergedTestEnv.HAPPIER_FEATURE_POLICY_ENV = '';
 
+// A shell a Happier runner launched exports that runner's own provider homes: its native Claude
+// config directory (the real ~/.claude), its live connected-service home (CLAUDE_CONFIG_DIR,
+// CODEX_HOME), its materialized root and its session. A test that inherits them materializes against,
+// links into or writes to those live directories, so CLI tests never inherit them; a test that needs
+// one sets its own (2026-12-08: refresh-coordinator tests read the live ~/.claude this way).
+for (const inheritedRunnerKey of [
+    'HAPPIER_CLAUDE_NATIVE_CONFIG_DIR',
+    'HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT',
+    'HAPPIER_SESSION_ID',
+    'CLAUDE_CONFIG_DIR',
+    'CODEX_HOME',
+]) {
+    mergedTestEnv[inheritedRunnerKey] = '';
+}
+
 export default defineConfig({
     optimizeDeps: {
         exclude: workspacePackageOptimizationExcludes,

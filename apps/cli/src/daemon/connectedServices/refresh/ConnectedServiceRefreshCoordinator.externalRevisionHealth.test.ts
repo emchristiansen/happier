@@ -15,7 +15,7 @@ import {
   reconcileConnectedServiceDirectCredentialRevisionForRuntimeTarget,
   reconcileConnectedServiceDirectCredentialRevisions,
 } from '../accountGroups/generation/reconcileConnectedServiceAuthGroupGenerations';
-import { resolveConnectedServiceAuthForSpawn } from '../resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings } from '../resolveConnectedServiceAuthForSpawn';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '@/daemon/connectedServices/connectedServiceSpawnNativeSource';
 import {
   ConnectedServiceExternalCredentialUpdateRefusedError,
@@ -116,7 +116,7 @@ async function applyExternalRevision(params: Readonly<{ producer: Producer; heal
     onAuthUpdated,
   });
   const bindings = { v: 1, bindingsByServiceId: { [SERVICE_ID]: { source: 'connected', profileId: 'A' } } };
-  const auth = await resolveConnectedServiceAuthForSpawn({
+  const auth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
     agentId: 'claude',
     credentialRefreshService: coordinator,
@@ -128,7 +128,7 @@ async function applyExternalRevision(params: Readonly<{ producer: Producer; heal
     api: api as unknown as ApiClient,
     nowMs: () => NOW,
     processEnv,
-  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawn>[0]);
+  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0]);
   const targetFile = join(auth!.env.CLAUDE_CONFIG_DIR!, '.credentials.json');
   const before = await readFile(targetFile, 'utf8');
   coordinator.registerSpawnTarget({
@@ -246,7 +246,7 @@ async function forcedAdoptionUnderReconnectRequiredHealth() {
     onAuthUpdated,
   });
   const bindings = { v: 1, bindingsByServiceId: { [SERVICE_ID]: { source: 'connected', profileId: 'A' } } };
-  const auth = await resolveConnectedServiceAuthForSpawn({
+  const auth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
     agentId: 'claude',
     credentialRefreshService: coordinator,
@@ -258,7 +258,7 @@ async function forcedAdoptionUnderReconnectRequiredHealth() {
     api: api as unknown as ApiClient,
     nowMs: () => NOW,
     processEnv,
-  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawn>[0]);
+  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0]);
   coordinator.registerSpawnTarget({
     pid: 11,
     agentId: 'claude',

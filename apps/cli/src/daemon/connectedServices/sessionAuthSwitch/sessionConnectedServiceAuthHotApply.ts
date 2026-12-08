@@ -13,6 +13,8 @@ import type {
   ConnectedServiceRuntimeAuthTargetInput,
 } from '../runtimeAuth/types';
 import type { TrackedSession } from '@/daemon/types';
+import { configuration } from '@/configuration';
+import { readPerSessionCommittedTargetProfileId } from '../accountGroups/perSession/readPerSessionCommittedTargetProfileId';
 import { resolvePerSessionBindingTargetProfileId } from '../parseConnectedServicesBindings';
 import { isRetryableConnectedServiceCredentialApplyFailure } from '../runtimeAuth/connectedServiceAuthGenerationApplyFailure';
 import type {
@@ -237,8 +239,8 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
             ) {
               return { current: false as const };
             }
-            // A per-session binding names the session's own member: the write is current only while
-            // that member is still the session's target.
+            // A per-session binding names the session's own member: the write is current only while the
+            // session's committed decision (the decision ledger) still chose that member.
             const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(binding);
             return await deps.validateGroupMutationCurrentness({
               serviceId,
@@ -247,7 +249,7 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
               generation: groupGeneration as number,
               credentialRevision: credentialRevision.success ? credentialRevision.data : null,
               ...(perSessionTargetProfileId
-                ? { session: { readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(binding) } }
+                ? { session: { readAssignedProfileId: () => readPerSessionCommittedTargetProfileId({ activeServerDir: configuration.activeServerDir, binding }) } }
                 : {}),
             });
           }

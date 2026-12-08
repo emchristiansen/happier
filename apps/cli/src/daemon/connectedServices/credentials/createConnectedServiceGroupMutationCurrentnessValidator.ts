@@ -109,13 +109,12 @@ export function createConnectedServiceGroupMutationCurrentnessValidator(deps: Re
 
 /**
  * The currentness check of a switch that moves a session to its own per-session member. That
- * member's home is written as a profile home (as at spawn), which the providers' group-home writers
- * do not check, so the switch checks it here, immediately before materializing: the target must
- * still be the session's own target, an enabled member of the pool, at the credential revision the
- * switch read. The switch holds the session's switch lock, so the target it applies is the
- * session's committed assignment for as long as it runs.
+ * member's home is written as a profile home (as at spawn), so the provider runs this check inside
+ * the home's write lock (`validateMemberCurrentBeforeMutation`): the target must still be the
+ * account the session's committed decision chose (`readAssignedProfileId`, from the decision
+ * ledger), an enabled member of the pool, at the credential revision the switch read.
  */
-export async function isPerSessionSwitchTargetCurrent(input: Readonly<{
+export async function readPerSessionSwitchTargetCurrentness(input: Readonly<{
   validate: (target: ConnectedServiceSessionMemberMutationTarget) => Promise<ConnectedServiceSharedGenerationMutationCurrentness>;
   serviceId: ConnectedServiceId;
   groupId: string;
@@ -123,8 +122,8 @@ export async function isPerSessionSwitchTargetCurrent(input: Readonly<{
   profileId: string;
   credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
   readAssignedProfileId: () => string | null;
-}>): Promise<boolean> {
-  const currentness = await input.validate({
+}>): Promise<ConnectedServiceSharedGenerationMutationCurrentness> {
+  return await input.validate({
     serviceId: input.serviceId,
     groupId: input.groupId,
     profileId: input.profileId,
@@ -132,5 +131,4 @@ export async function isPerSessionSwitchTargetCurrent(input: Readonly<{
     credentialRevision: input.credentialRevision,
     session: { readAssignedProfileId: input.readAssignedProfileId },
   });
-  return currentness.current;
 }

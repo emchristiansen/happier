@@ -4751,7 +4751,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
-  it('ignores live connected-service restart intents during startup without signalling the runner', async () => {
+  it('resumes a live connected-service restart intent through the deferral path without signalling an unverified runner at startup', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
       if (signal === 0) {

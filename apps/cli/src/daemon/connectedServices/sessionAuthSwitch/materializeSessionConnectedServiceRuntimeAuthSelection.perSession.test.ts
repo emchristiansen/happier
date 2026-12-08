@@ -1,4 +1,5 @@
 import { mkdtemp, readdir } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +16,10 @@ import type { CatalogAgentId } from '@/backends/types';
 import type { TrackedSession } from '@/daemon/types';
 import type { Credentials } from '@/persistence';
 
+import { CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE } from '@/backends/claude/connectedServices/nativeAuth/claudeCodeCredentialScopes';
+import { resolveClaudeConnectedServiceStableConfigDir } from '@/backends/claude/connectedServices/resolveClaudeConnectedServiceStableAuthDir';
+import { writeConnectedServiceStateSharingManifest } from '@/daemon/connectedServices/stateSharing/connectedServiceStateSharingManifest';
+import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } from '../accountGroups/perSession/PerSessionAssignmentLedger';
 import { materializeSessionConnectedServiceRuntimeAuthSelection } from './materializeSessionConnectedServiceRuntimeAuthSelection';
 
 const REVISION = 'csr_7123456789ABCDEFGHJKMNPQRS';
@@ -24,7 +29,7 @@ const REVISION = 'csr_7123456789ABCDEFGHJKMNPQRS';
  * runtime-auth materializer. The target member has been disabled in the pool since the switch drew
  * it, so the switch must be refused before the member's home is written.
  */
-function perSessionSwitch(input: Readonly<{ agentId: CatalogAgentId; serviceId: ConnectedServiceId }>) {
+function perSessionSwitch(input: Readonly<{ agentId: CatalogAgentId; serviceId: ConnectedServiceId; targetEnabled: boolean }>) {
   const record = input.serviceId === 'antigravity'
     ? buildConnectedServiceCredentialRecord({
         now: 1_000, serviceId: input.serviceId, profileId: 'target', kind: 'oauth', expiresAt: 2_000,
@@ -32,7 +37,7 @@ function perSessionSwitch(input: Readonly<{ agentId: CatalogAgentId; serviceId: 
       })
     : buildConnectedServiceCredentialRecord({
         now: 1_000, serviceId: input.serviceId, profileId: 'target', kind: 'oauth', expiresAt: 2_000,
-        oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: null, scope: 'user:inference', tokenType: 'Bearer', providerAccountId: 'acct', providerEmail: null },
+        oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: null, scope: CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE, tokenType: 'Bearer', providerAccountId: 'acct', providerEmail: null },
       });
   const member = (profileId: string, enabled: boolean) => ({
     v: 1 as const, serviceId: input.serviceId, groupId: 'pool', profileId, enabled, priority: 1,
@@ -48,7 +53,7 @@ function perSessionSwitch(input: Readonly<{ agentId: CatalogAgentId; serviceId: 
       v: 1, serviceId: input.serviceId, groupId: 'pool', displayName: null,
       activeProfileId: 'shared', generation: 3, runtimeStateRevision: 0,
       policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, strategy: 'per_session_uniform', autoSwitch: true }),
-      state: { v: 1 }, members: [member('shared', true), member('target', false)], createdAt: 1, updatedAt: 1,
+      state: { v: 1 }, members: [member('shared', true), member('target', input.targetEnabled)], createdAt: 1, updatedAt: 1,
     })),
   };
   const credentials: Credentials = { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(1) } };
@@ -83,8 +88,52 @@ function perSessionSwitch(input: Readonly<{ agentId: CatalogAgentId; serviceId: 
   return { api, credentials, tracked, previousBindings, normalizedBindings };
 }
 
-async function run(input: Readonly<{ agentId: CatalogAgentId; serviceId: ConnectedServiceId }>) {
+/**
+ * In production the target member's home was produced (its admitted native source recorded) when a
+ * session first spawned on it; the fixture records that source so the switch reaches its write.
+ */
+async function recordAdmittedSourceOfTargetHome(activeServerDir: string, serviceId: ConnectedServiceId): Promise<void> {
+  const nativeHome = await mkdtemp(join(tmpdir(), 'per-session-switch-native-'));
+  const home = serviceId === 'openai-codex'
+    ? join(activeServerDir, 'daemon', 'connected-services', 'homes', 'openai-codex', 'target', 'codex', 'codex-home')
+    : serviceId === 'claude-subscription'
+      ? resolveClaudeConnectedServiceStableConfigDir({ activeServerDir, serviceId, fallbackProfileId: 'target', selection: { kind: 'profile', profileId: 'target' } })
+      : null;
+  if (!home) return;
+  await writeConnectedServiceStateSharingManifest(home, {
+    v: 1, requestedStateMode: 'isolated', effectiveStateMode: 'isolated', lastSyncAtMs: 0,
+    configEntries: [], stateEntries: [], sessionFileMappings: [], diagnostics: [],
+    nativeSourceEnv: serviceId === 'openai-codex' ? { CODEX_HOME: nativeHome, CODEX_SQLITE_HOME: nativeHome } : { HOME: nativeHome },
+  });
+}
+
+/** Every credentials file written under the daemon's connected-service homes. */
+async function writtenCredentialFiles(activeServerDir: string): Promise<ReadonlyArray<string>> {
+  const root = join(activeServerDir, 'daemon', 'connected-services', 'homes');
+  const entries: Dirent[] = await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []);
+  return entries.filter((entry) => entry.isFile() && (entry.name === 'auth.json' || entry.name === '.credentials.json' || entry.name === 'oauth_creds.json'))
+    .map((entry) => entry.name);
+}
+
+async function run(input: Readonly<{
+  agentId: CatalogAgentId;
+  serviceId: ConnectedServiceId;
+  targetEnabled: boolean;
+  /** The account the session's committed decision chose, as the decision ledger records it. */
+  committedProfileId: string;
+}>) {
   const activeServerDir = await mkdtemp(join(tmpdir(), 'per-session-switch-'));
+  const ledger = new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(activeServerDir));
+  await ledger.recordProposal({
+    decisionId: 'recovery-1', sessionId: 'sess_1', serviceId: input.serviceId, groupId: 'pool', origin: 'recovery',
+    proposal: {
+      decisionId: 'recovery-1', proposalRevision: 1, profileId: input.committedProfileId, reason: 'failover', fromProfileId: 'shared',
+      temperature: Number.NaN, offsetPercent: Number.NaN, probability: null, decidedAtMs: 1, custody: 'local_degraded',
+      observedReservationRevision: null,
+    },
+    nowMs: 1,
+  });
+  await recordAdmittedSourceOfTargetHome(activeServerDir, input.serviceId);
   const fixture = perSessionSwitch(input);
   const result = await materializeSessionConnectedServiceRuntimeAuthSelection({
     credentials: fixture.credentials,
@@ -92,7 +141,8 @@ async function run(input: Readonly<{ agentId: CatalogAgentId; serviceId: Connect
     activeServerDir,
     input: {
       mode: 'apply',
-      tracked: fixture.tracked,
+      // Codex reaches the live session over the server once it has materialized; no server here.
+      tracked: input.agentId === 'codex' ? null : fixture.tracked,
       sessionId: 'sess_1',
       agentId: input.agentId,
       serviceId: input.serviceId,
@@ -103,32 +153,46 @@ async function run(input: Readonly<{ agentId: CatalogAgentId; serviceId: Connect
       groupMetadata: { groupId: 'pool', activeProfileId: 'target', fallbackProfileId: 'target', generation: 3 },
     },
   });
-  // Nothing was materialized under the daemon's connected-service homes.
-  const homes = await readdir(join(activeServerDir, 'daemon', 'connected-services', 'homes')).catch(() => []);
-  return { result, homes };
+  return { result, credentialFiles: await writtenCredentialFiles(activeServerDir) };
 }
 
 describe('a per-session pool switch through the real selection builder', () => {
-  it('Codex: refuses a target no longer an enabled member before its home is written', async () => {
-    const { result, homes } = await run({ agentId: 'codex', serviceId: 'openai-codex' });
-    expect(result).toMatchObject({
-      materializationDiagnostics: [expect.objectContaining({ code: 'codex_connected_service_per_session_target_superseded', severity: 'blocking' })],
-    });
-    expect(homes).toEqual([]);
+  const refused = (code: string) => ({
+    materializationDiagnostics: expect.arrayContaining([expect.objectContaining({ code, severity: 'blocking' })]),
   });
 
-  it('Claude: refuses a target no longer an enabled member before its home is written', async () => {
-    const { result, homes } = await run({ agentId: 'claude', serviceId: 'claude-subscription' });
-    expect(result).toMatchObject({
-      materializationDiagnostics: [expect.objectContaining({ code: 'claude_connected_service_per_session_target_superseded', severity: 'blocking' })],
-    });
-    expect(homes).toEqual([]);
+  it.each([
+    { agentId: 'codex' as const, serviceId: 'openai-codex' as const, code: 'codex_connected_service_generation_superseded' },
+    { agentId: 'claude' as const, serviceId: 'claude-subscription' as const, code: 'claude_connected_service_generation_superseded' },
+  ])('$agentId: refuses a target that is no longer an enabled member, writing no credentials', async ({ agentId, serviceId, code }) => {
+    const { result, credentialFiles } = await run({ agentId, serviceId, targetEnabled: false, committedProfileId: 'target' });
+    expect(result).toMatchObject(refused(code));
+    expect(credentialFiles).toEqual([]);
+  });
+
+  it.each([
+    { agentId: 'codex' as const, serviceId: 'openai-codex' as const, code: 'codex_connected_service_generation_superseded' },
+    { agentId: 'claude' as const, serviceId: 'claude-subscription' as const, code: 'claude_connected_service_generation_superseded' },
+  ])('$agentId: refuses a target the session\'s committed decision did not choose, writing no credentials', async ({ agentId, serviceId, code }) => {
+    const { result, credentialFiles } = await run({ agentId, serviceId, targetEnabled: true, committedProfileId: 'shared' });
+    expect(result).toMatchObject(refused(code));
+    expect(credentialFiles).toEqual([]);
+  });
+
+  it.each([
+    { agentId: 'codex' as const, serviceId: 'openai-codex' as const, file: 'auth.json' },
+    { agentId: 'claude' as const, serviceId: 'claude-subscription' as const, file: '.credentials.json' },
+  ])('$agentId: writes the credentials of a target that is an enabled member and the session\'s committed choice', async ({ agentId, serviceId, file }) => {
+    const { result, credentialFiles } = await run({ agentId, serviceId, targetEnabled: true, committedProfileId: 'target' });
+    expect((result as { materializationDiagnostics?: ReadonlyArray<{ severity?: string }> }).materializationDiagnostics ?? [])
+      .not.toContainEqual(expect.objectContaining({ severity: 'blocking' }));
+    expect(credentialFiles).toContain(file);
   });
 
   it('Antigravity: the switch materializes no home (no runtime-auth materializer); the target is written at the restart\'s spawn', async () => {
-    const { result, homes } = await run({ agentId: 'agy', serviceId: 'antigravity' });
+    const { result, credentialFiles } = await run({ agentId: 'agy', serviceId: 'antigravity', targetEnabled: false, committedProfileId: 'target' });
     expect(result).toMatchObject({ serviceId: 'antigravity', profileId: 'target' });
     expect(result).not.toHaveProperty('targetMaterializedRoot');
-    expect(homes).toEqual([]);
+    expect(credentialFiles).toEqual([]);
   });
 });

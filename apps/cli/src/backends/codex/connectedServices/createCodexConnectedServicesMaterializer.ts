@@ -70,7 +70,7 @@ export function createCodexConnectedServicesMaterializer(): ConnectedServicesPro
               generation: selection.generation,
               credentialRevision: selection.credentialRevision ?? null,
             })
-          : undefined,
+          : params.validateMemberCurrentBeforeMutation,
       });
       const materialized = await (params.writeArtifacts ? params.writeArtifacts(write) : write());
 
