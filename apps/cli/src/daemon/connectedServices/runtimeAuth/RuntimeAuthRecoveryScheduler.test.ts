@@ -3886,9 +3886,38 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       expect(await scheduler.wake({ sessionId: 's', reason: 'timer' })).toEqual({ status: 'waiting' });
       expect((await stat(path)).mtimeMs).toBe(0);
       expect(recover).toHaveBeenCalledTimes(1);
+      const scheduledDeadlines: Array<number | null | undefined> = [];
+      await scheduler.drainPendingVisibleEvents(async ({ transition, transcriptEvent }) => {
+        if (transition === 'scheduled') scheduledDeadlines.push(transcriptEvent.nextRetryAtMs);
+      });
+      expect(scheduledDeadlines).toEqual([null]);
+      const projected = await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      expect(projected).toMatchObject({ status: 'scheduled', nextRetryAtMs: null });
     } finally {
       scheduler.dispose();
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks group recovery on a due timer before the original profile resets', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'group-reset-recheck-'));
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(join(directory, 'intents.json'));
+    const now = 60_000;
+    const recover = vi.fn(async () => null);
+    const retryAfterLimitReset = vi.fn(async () => ({ status: 'admission_unconfirmed' as const }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover, retryAfterLimitReset });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0,
+        classification: { ...classification(), groupId: 'team', resetsAtMs: 3 * now } });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      await store.write(key, { ...original, lastError: 'awaiting_limit_reset', nextRetryAtMs: now });
+      await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' });
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(retryAfterLimitReset).not.toHaveBeenCalled();
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
