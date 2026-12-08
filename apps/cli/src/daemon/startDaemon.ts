@@ -612,6 +612,7 @@ import {
 } from './connectedServices/accountGroups/perSession/collectPerSessionLiveDecisions';
 import {
   PerSessionFailoverCoordinator,
+  PerSessionFailoverDaemonState,
   type PerSessionApplyBinding,
 } from './connectedServices/accountGroups/perSession/PerSessionFailoverCoordinator';
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
@@ -2131,6 +2132,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         },
       });
+      // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
+      const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
@@ -3282,6 +3285,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               const outcomes = await migrateDirectBindingsToProviderPools({
                 sessions: [...pidToTrackedSession.values()],
                 listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
+                runExclusiveForSession: (lockSessionId, operation) =>
+                  connectedServiceSessionAuthSwitchLocks.runExclusive(lockSessionId, operation),
+                registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
                 persistSpawnOptions: async (tracked) => {
                   if (!tracked.spawnOptions) return;
                   await refreshSessionMarkerRespawn({
@@ -4363,6 +4369,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
                     });
                     if (poolBindings.kind === 'rewritten') {
+                      // Mapped explicitly, and said so: the caller asked for one account; the session gets its pool.
+                      logger.warn('[DAEMON RUN] A spawn named a single account; bound to the provider pool instead', {
+                        agentId: catalogAgentId, serviceIds: poolBindings.rewrittenServiceIds,
+                      });
                       normalizedOptions = { ...normalizedOptions, connectedServices: poolBindings.bindings };
                     }
                     connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
@@ -7283,6 +7293,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               perSessionBinding: assignment.binding,
             }),
             ledger: perSessionAssignmentRuntime.spawnDeps.ledger,
+            daemonState: perSessionFailoverDaemonState,
             releaseUnappliedDecision: async (decisionId) => await perSessionAssignmentRuntime.release(decisionId),
             ownerMachineId: machineId,
             reservationApi: api.connectedServiceAssignmentReservations,

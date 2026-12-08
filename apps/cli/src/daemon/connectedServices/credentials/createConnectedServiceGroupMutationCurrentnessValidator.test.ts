@@ -21,7 +21,7 @@ vi.mock('@/cloud/connectedServices/resolveConnectedServiceCredentials', () => ({
   })),
 }));
 
-const { createConnectedServiceGroupMutationCurrentnessValidator } = await import('./createConnectedServiceGroupMutationCurrentnessValidator');
+const { createConnectedServiceGroupMutationCurrentnessValidator, isPerSessionSwitchTargetCurrent } = await import('./createConnectedServiceGroupMutationCurrentnessValidator');
 
 const REVISION_A = 'csr_aaaaaaaaaaaaaaaaaaaaaaaaaa' as ConnectedServiceCredentialRevisionV1;
 const REVISION_B = 'csr_bbbbbbbbbbbbbbbbbbbbbbbbbb' as ConnectedServiceCredentialRevisionV1;
@@ -100,4 +100,21 @@ describe('createConnectedServiceGroupMutationCurrentnessValidator', () => {
       serviceId: 'openai-codex', groupId: 'codex-all', profileId: 'held-shared', generation: 3, credentialRevision: REVISION_A,
     })).resolves.toEqual({ current: true });
   });
+  it('refuses a session\'s write once its own target is another member, and a revision nobody can name', async () => {
+    const validate = validatorFor(pool('per_session_uniform', [
+      { profileId: 'held-shared', enabled: true }, { profileId: 'member-b', enabled: true },
+    ]));
+    const target = { serviceId: 'openai-codex' as const, groupId: 'codex-all', generation: 3, profileId: 'member-b' };
+    await expect(isPerSessionSwitchTargetCurrent({
+      validate, ...target, credentialRevision: REVISION_B, readAssignedProfileId: () => 'member-b',
+    })).resolves.toBe(true);
+    // The session has since moved to another member: a stale write for member-b is not current.
+    await expect(isPerSessionSwitchTargetCurrent({
+      validate, ...target, credentialRevision: REVISION_B, readAssignedProfileId: () => 'held-shared',
+    })).resolves.toBe(false);
+    await expect(isPerSessionSwitchTargetCurrent({
+      validate, ...target, credentialRevision: null, readAssignedProfileId: () => 'member-b',
+    })).resolves.toBe(false);
+  });
 });
+

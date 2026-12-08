@@ -135,6 +135,8 @@ describe('migrateDirectBindingsToProviderPools', () => {
     const outcomes = await migrateDirectBindingsToProviderPools({
       sessions: [direct, pooled],
       listConnectedServiceAuthGroups: async () => [claudeAll],
+      runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      registerCurrentTargets: () => {},
       persistSpawnOptions: async (tracked) => { persisted.push(tracked.happySessionId ?? ''); },
     });
 
@@ -161,9 +163,53 @@ describe('migrateDirectBindingsToProviderPools', () => {
     const outcomes = await migrateDirectBindingsToProviderPools({
       sessions: [direct],
       listConnectedServiceAuthGroups: async () => [],
+      runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      registerCurrentTargets: () => { throw new Error('must not re-register'); },
       persistSpawnOptions: async () => { throw new Error('must not persist'); },
     });
     expect(outcomes).toMatchObject([{ kind: 'refused', sessionId: 'sess-direct', error: { errorCode: 'provider_pool_missing' } }]);
     expect(direct.spawnOptions).toEqual(before);
+  });
+it('rewrites under the session lock from the binding current there, also in the session metadata, with one pool read per service, then re-registers targets', async () => {
+    const direct = (sessionId: string, pid: number): TrackedSession => ({
+      startedBy: 'daemon', happySessionId: sessionId, pid,
+      happySessionMetadataFromLocalWebhook: {
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } },
+      } as unknown as TrackedSession['happySessionMetadataFromLocalWebhook'],
+      spawnOptions: {
+        directory: '/tmp/project',
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } },
+      },
+    });
+    const first = direct('sess-a', 21);
+    const second = direct('sess-b', 22);
+    let poolReads = 0;
+    const locked: string[] = [];
+    let registered = 0;
+    // A switch that held sess-b's lock moved it into the pool on another member before the repair ran.
+    const switchedBinding = { v: 1 as const, bindingsByServiceId: { 'claude-subscription': { source: 'connected' as const, selection: 'group' as const, groupId: 'claude-all', initialProfileId: 'other' } } };
+    const outcomes = await migrateDirectBindingsToProviderPools({
+      sessions: [first, second],
+      listConnectedServiceAuthGroups: async () => { poolReads += 1; return [claudeAll]; },
+      runExclusiveForSession: async (sessionId, operation) => {
+        locked.push(sessionId);
+        if (sessionId === 'sess-b') {
+          second.spawnOptions = { ...second.spawnOptions!, connectedServices: switchedBinding };
+          second.happySessionMetadataFromLocalWebhook = { connectedServices: switchedBinding } as unknown as TrackedSession['happySessionMetadataFromLocalWebhook'];
+        }
+        return await operation();
+      },
+      registerCurrentTargets: () => { registered += 1; },
+      persistSpawnOptions: async () => {},
+    });
+    expect(poolReads).toBe(1);
+    expect(locked).toEqual(['sess-a', 'sess-b']);
+    expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-a', pid: 21, rewrittenServiceIds: ['claude-subscription'] }]);
+    const pooled = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } } };
+    expect(first.spawnOptions?.connectedServices).toEqual(pooled);
+    expect((first.happySessionMetadataFromLocalWebhook as { connectedServices?: unknown }).connectedServices).toEqual(pooled);
+    // The switch's binding is kept, not overwritten from a copy read before the lock.
+    expect(second.spawnOptions?.connectedServices).toEqual(switchedBinding);
+    expect(registered).toBe(1);
   });
 });

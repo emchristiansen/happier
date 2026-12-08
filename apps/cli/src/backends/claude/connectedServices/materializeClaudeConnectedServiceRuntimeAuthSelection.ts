@@ -20,7 +20,8 @@ import {
   readClaudeRuntimeAuthSharedGroupSurfaceMetadata,
 } from './claudeRuntimeAuthSharedGroupSurfaceMetadata';
 import { resolveClaudeConnectedServiceCandidatePersistedSessionFile } from './resolveClaudeConnectedServiceCandidatePersistedSessionFile';
-import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { createConnectedServiceGroupMutationCurrentnessValidator, isPerSessionSwitchTargetCurrent } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { CONNECTED_SERVICE_MATERIALIZATION_REASONS } from '@/daemon/connectedServices/materialize/providerMaterializerTypes';
 import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 
 function readCredentialRecord(value: unknown): ConnectedServiceCredentialRecordV1 | null {
@@ -89,6 +90,7 @@ function buildSelection(params: Readonly<{
       kind: 'profile',
       serviceId: params.serviceId,
       profileId: perSessionTargetProfileId,
+      credentialRevision: params.credentialRevision ?? null,
       record: params.record,
     };
   }
@@ -252,6 +254,19 @@ export const materializeClaudeConnectedServiceRuntimeAuthSelection: ConnectedSer
     previousRoot: continuityContext.targetMaterializedEnv?.CLAUDE_CONFIG_DIR ?? continuityContext.targetMaterializedRoot,
     managedRoots: [join(activeServerDir, 'daemon', 'connected-services', 'homes')],
   });
+  const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.baseSelection.binding);
+  if (perSessionTargetProfileId && typeof params.baseSelection.groupId === 'string' && !await isPerSessionSwitchTargetCurrent({
+    validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
+    serviceId: params.input.serviceId, groupId: params.baseSelection.groupId,
+    generation: typeof params.baseSelection.generation === 'number' ? params.baseSelection.generation : 0,
+    profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
+    readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.baseSelection.binding),
+  })) {
+    return { ...params.baseSelection, materializationDiagnostics: [{
+      code: 'claude_connected_service_per_session_target_superseded', providerId: 'claude', serviceId: params.input.serviceId,
+      severity: 'blocking', reason: CONNECTED_SERVICE_MATERIALIZATION_REASONS.authoritativeGroupTargetSuperseded,
+    }] };
+  }
   const materialized = await materializeClaudeConnectedServiceSelection({
     activeServerDir,
     serviceId: params.input.serviceId,

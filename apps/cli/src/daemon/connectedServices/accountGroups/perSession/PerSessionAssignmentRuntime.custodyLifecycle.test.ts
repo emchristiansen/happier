@@ -15,7 +15,7 @@ import {
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 import { PerSessionAssignmentRuntime, type PerSessionRunnerPresence } from './PerSessionAssignmentRuntime';
-import { PerSessionFailoverCoordinator } from './PerSessionFailoverCoordinator';
+import { PerSessionFailoverCoordinator, PerSessionFailoverDaemonState } from './PerSessionFailoverCoordinator';
 import { ConnectedServicePerSessionSpawnError, resolvePerSessionGroupMemberForSpawn } from './resolvePerSessionGroupMemberForSpawn';
 
 /**
@@ -140,6 +140,7 @@ describe('replacement chain (HPI-01, amended T20)', () => {
       }),
       applyAssignment: async (assignment) => { next = assignment.binding; return { ok: true, action: 'restart_requested' } as any; },
       ledger,
+      daemonState: new PerSessionFailoverDaemonState(),
       releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
       ownerMachineId: 'm',
       reservationApi: null,
@@ -395,6 +396,7 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
       readSessionBinding: options.binding,
       applyAssignment: async (assignment) => { options.applied?.push(assignment.profileId); return { ok: true, action: 'metadata_updated' } as any; },
       ledger,
+      daemonState: new PerSessionFailoverDaemonState(),
       releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
       ownerMachineId: 'm',
       reservationApi: {

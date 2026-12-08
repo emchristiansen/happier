@@ -90,6 +90,17 @@ type ClassifiedFailureInput = Readonly<{
   sessionSwitchesThisHour?: number;
 }>;
 
+/** Per-session recovery could not read what it recovers: the session and its pool, or its binding. */
+export class PerSessionRecoveryInputUnavailableError extends Error {
+  constructor(
+    readonly code: 'session_or_group_missing' | 'session_binding_unreadable',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PerSessionRecoveryInputUnavailableError';
+  }
+}
+
 /** Draw → admission rounds before a recovery reports that no application could be admitted. */
 const PER_SESSION_APPLICATION_ATTEMPTS = 3;
 
@@ -125,21 +136,53 @@ export const PER_SESSION_UNIFORM_MAX_HOPS_PER_TURN = 64;
  * provider-observed account metadata) → applied member. A replayed failure resumes the same
  * decision rather than drawing again.
  */
-export class PerSessionFailoverCoordinator {
-  private readonly switchTimesBySessionKey = new Map<string, number[]>();
+/**
+ * What per-session recovery keeps across recovery calls, one instance for the daemon's life. The
+ * daemon builds a PerSessionFailoverCoordinator for each runtime-auth failure call, so state kept
+ * on the coordinator would be lost when the call returns.
+ */
+export class PerSessionFailoverDaemonState {
+  readonly switchTimesBySessionKey = new Map<string, number[]>();
   /** Each session's failed attempts by member, kept for the same window as its switch times. */
-  private readonly failedAttemptsBySessionKey = new Map<string, Array<Readonly<{ profileId: string; atMs: number }>>>();
+  readonly failedAttemptsBySessionKey = new Map<string, Array<Readonly<{ profileId: string; atMs: number }>>>();
   /**
    * Decisions whose application was refused (the switch FSM answered not ok). A refused decision is
    * never resumed as the same target: the next recovery treats it as superseded and draws again
    * without its member. Resuming it made the refused move repeat every minute without end
    * (2026-12-08: 120 codex-all retries of two refused targets). Kept for the daemon's life; a
-   * decision id is never reused, so the set only grows by refusals.
+   * decision id is never reused, so the set grows only by refusals.
    */
-  private readonly refusedDecisionIds = new Set<string>();
-  /** The last queued draw of each pool (serializeDraw). */
-  private readonly drawTailByPoolKey = new Map<string, Promise<void>>();
+  readonly refusedDecisionIds = new Set<string>();
+  private readonly pickTurnTailByPoolKey = new Map<string, Promise<void>>();
 
+  /**
+   * Gives one draw of a pool its turn to pick: the turn begins when the previous draw of the pool
+   * recorded its pick in the ledger (it calls `endPickTurn`) or finished, and this draw's pick is
+   * then made on the load that includes it. Eric's rule (2026-12-08): "We choose where the first
+   * session goes ... and then independent of that, we choose where the second one goes". Without
+   * it, overlapping draws read the same load and the same sample lands them on one member.
+   *
+   * The turn covers only the pick: the state build and its quota probes run before it, and the
+   * reservation exchange after the pick runs outside it. With a reservation service the turn also
+   * covers that service's one listing read that precedes the pick.
+   */
+  async withPickTurn<T>(poolKey: string, run: (endPickTurn: () => void) => Promise<T>): Promise<T> {
+    const previous = this.pickTurnTailByPoolKey.get(poolKey) ?? Promise.resolve();
+    let endPickTurn: () => void = () => {};
+    const turn = new Promise<void>((resolve) => { endPickTurn = resolve; });
+    const tail = previous.then(() => turn);
+    this.pickTurnTailByPoolKey.set(poolKey, tail);
+    await previous;
+    try {
+      return await run(endPickTurn);
+    } finally {
+      endPickTurn();
+      if (this.pickTurnTailByPoolKey.get(poolKey) === tail) this.pickTurnTailByPoolKey.delete(poolKey);
+    }
+  }
+}
+
+export class PerSessionFailoverCoordinator {
   constructor(private readonly deps: Readonly<{
     loadGroup: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
     /** Group state with `requiredModelIds` restricted to this session's own model (spec A.2, T13). */
@@ -164,6 +207,8 @@ export class PerSessionFailoverCoordinator {
       binding: PerSessionApplyBinding;
     }>) => Promise<PerSessionApplyResult>;
     ledger: PerSessionAssignmentLedger;
+    /** State that outlives one recovery call: one per daemon (PerSessionFailoverDaemonState). */
+    daemonState: PerSessionFailoverDaemonState;
     /** Releases a recovery decision that was never applied (ledger entry and reservation). */
     releaseUnappliedDecision: (decisionId: string) => Promise<void>;
     ownerMachineId: string;
@@ -211,37 +256,18 @@ export class PerSessionFailoverCoordinator {
     return null;
   }
 
-  /**
-   * Runs one pool's draws one after another: each draw starts after the previous one's proposal is in
-   * the ledger, so it sees that placement in the pool's load (`localReservationCountsByProfileId`).
-   * Eric's rule (2026-12-08): when several sessions hit their limits, "We choose where the first
-   * session goes ... and then independent of that, we choose where the second one goes". Without
-   * it, overlapping draws read the same load and the same sample lands them on one member.
-   */
-  private async serializeDraw<T>(poolKey: string, draw: () => Promise<T>): Promise<T> {
-    const previous = this.drawTailByPoolKey.get(poolKey) ?? Promise.resolve();
-    const run = previous.then(draw, draw);
-    const tail = run.then(() => undefined, () => undefined);
-    this.drawTailByPoolKey.set(poolKey, tail);
-    try {
-      return await run;
-    } finally {
-      if (this.drawTailByPoolKey.get(poolKey) === tail) this.drawTailByPoolKey.delete(poolKey);
-    }
-  }
-
   private sessionKey(input: ClassifiedFailureInput): string {
     return `${input.sessionId ?? ''}\0${input.serviceId}\0${input.groupId}`;
   }
 
   private recordFailedAttempt(key: string, profileId: string): void {
     const nowMs = this.deps.nowMs();
-    this.failedAttemptsBySessionKey.set(key, [...this.recentFailedAttempts(key, nowMs), { profileId, atMs: nowMs }]);
+    this.deps.daemonState.failedAttemptsBySessionKey.set(key, [...this.recentFailedAttempts(key, nowMs), { profileId, atMs: nowMs }]);
   }
 
   private recentFailedAttempts(key: string, nowMs: number): ReadonlyArray<Readonly<{ profileId: string; atMs: number }>> {
-    const kept = (this.failedAttemptsBySessionKey.get(key) ?? []).filter((entry) => nowMs - entry.atMs < SESSION_SWITCH_LIMIT_WINDOW_MS);
-    this.failedAttemptsBySessionKey.set(key, kept);
+    const kept = (this.deps.daemonState.failedAttemptsBySessionKey.get(key) ?? []).filter((entry) => nowMs - entry.atMs < SESSION_SWITCH_LIMIT_WINDOW_MS);
+    this.deps.daemonState.failedAttemptsBySessionKey.set(key, kept);
     return kept;
   }
 
@@ -252,8 +278,8 @@ export class PerSessionFailoverCoordinator {
   }
 
   private recentSwitches(key: string, nowMs: number): number {
-    const kept = (this.switchTimesBySessionKey.get(key) ?? []).filter((at) => nowMs - at < SESSION_SWITCH_LIMIT_WINDOW_MS);
-    this.switchTimesBySessionKey.set(key, kept);
+    const kept = (this.deps.daemonState.switchTimesBySessionKey.get(key) ?? []).filter((at) => nowMs - at < SESSION_SWITCH_LIMIT_WINDOW_MS);
+    this.deps.daemonState.switchTimesBySessionKey.set(key, kept);
     return kept.length;
   }
 
@@ -276,7 +302,7 @@ export class PerSessionFailoverCoordinator {
     const sessionId = input.sessionId;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
     if (!group || !sessionId) {
-      throw new Error(`per-session recovery requires a session and its group (${input.serviceId}/${input.groupId})`);
+      throw new PerSessionRecoveryInputUnavailableError('session_or_group_missing', `per-session recovery requires a session and its group (${input.serviceId}/${input.groupId})`);
     }
     const binding = this.deps.readSessionBinding({ sessionId, serviceId, groupId: input.groupId });
     const pendingTarget = binding?.materializedAssignment ?? null;
@@ -292,7 +318,7 @@ export class PerSessionFailoverCoordinator {
     const policy = this.policyResult(input, state, memberRevoked);
     if (policy) return policy;
     if (!binding) {
-      throw new Error(`per-session recovery could not read the session binding (${sessionId})`);
+      throw new PerSessionRecoveryInputUnavailableError('session_binding_unreadable', `per-session recovery could not read the session binding (${sessionId})`);
     }
 
     // A failure for an account the session neither serves on nor targets is superseded (spec A.4).
@@ -319,7 +345,7 @@ export class PerSessionFailoverCoordinator {
     // model-ineligible) is superseded exactly like a failed one: never resumed, kept in custody, and
     // replaced by a fresh draw that excludes it (spec A.2, A.5 C3/R1; HPI-42). "Not failed in this
     // report" is not eligibility.
-    const targetRefused = pendingTarget !== null && !targetFailed && this.refusedDecisionIds.has(pendingTarget.decisionId);
+    const targetRefused = pendingTarget !== null && !targetFailed && this.deps.daemonState.refusedDecisionIds.has(pendingTarget.decisionId);
     const targetSuperseded = pendingTarget !== null && !targetFailed && pendingTarget.home !== 'group'
       && (targetRefused || !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform'));
     if (targetSuperseded) {
@@ -334,7 +360,7 @@ export class PerSessionFailoverCoordinator {
     const replacedIds = new Set(sessionEntries.flatMap((entry) => entry.replacesDecisionIds ?? []));
     const replay = sessionEntries.find((entry) => entry.origin === 'recovery' && entry.state === 'pending'
       && !replacedIds.has(entry.decisionId) && entry.proposal.profileId !== failedProfileId
-      && !this.refusedDecisionIds.has(entry.decisionId));
+      && !this.deps.daemonState.refusedDecisionIds.has(entry.decisionId));
     if (replay && !targetSuperseded && pendingTarget?.decisionId === replay.decisionId) {
       // The decision's metadata is committed. If its runner was started, adoption proof settles it;
       // otherwise the deferred restart is requested again under the same decision.
@@ -389,7 +415,7 @@ export class PerSessionFailoverCoordinator {
       if (replayUsable && !resumeProposal) {
         proposal = replayUsable.proposal;
       } else {
-        const decision = await this.serializeDraw(`${serviceId}\0${input.groupId}`, () => decidePerSessionGroupMemberUntilSettled({
+        const decision = await this.deps.daemonState.withPickTurn(`${serviceId}\0${input.groupId}`, async (endPickTurn) => await decidePerSessionGroupMemberUntilSettled({
           serviceId,
           groupId: input.groupId,
           sessionId: binding.subjectId,
@@ -425,8 +451,11 @@ export class PerSessionFailoverCoordinator {
               origin: 'recovery', proposal: next, nowMs: this.deps.nowMs(),
               ...(replaces.length > 0 ? { replacesDecisionIds: replaces } : {}),
             });
+            // The pick is in the ledger: the next draw of this pool counts it, so its turn may begin.
+            endPickTurn();
           },
-          deadlineAtMs: nowMs + this.deps.deadlineMs,
+          // Read when this draw's turn begins, so time spent waiting for the turn is not charged to it.
+          deadlineAtMs: this.deps.nowMs() + this.deps.deadlineMs,
           ...(this.deps.log ? { log: this.deps.log } : {}),
         }));
         if (decision.kind === 'no_candidate') {
@@ -623,7 +652,7 @@ export class PerSessionFailoverCoordinator {
     if (!applied.ok) {
       // The decision stays durable and keeps custody until a replacement is adopted, but it is never
       // resumed as the same target: the next recovery supersedes it and draws again without it.
-      this.refusedDecisionIds.add(materializedAssignment.decisionId);
+      this.deps.daemonState.refusedDecisionIds.add(materializedAssignment.decisionId);
       this.recordFailedAttempt(this.sessionKey(input), materializedAssignment.profileId);
       return {
         status: 'generation_apply_failed',
@@ -635,7 +664,7 @@ export class PerSessionFailoverCoordinator {
     }
     const key = this.sessionKey(input);
     this.recentSwitches(key, this.deps.nowMs());
-    this.switchTimesBySessionKey.get(key)?.push(this.deps.nowMs());
+    this.deps.daemonState.switchTimesBySessionKey.get(key)?.push(this.deps.nowMs());
     const mode = applyModeOf(applied.action);
     return {
       status: 'switched',

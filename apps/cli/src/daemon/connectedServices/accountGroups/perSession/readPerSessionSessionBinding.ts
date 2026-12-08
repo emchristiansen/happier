@@ -43,12 +43,24 @@ export function readPerSessionSessionBinding(
     : ConnectedServiceBindingsV1Schema.safeParse(tracked.spawnOptions?.connectedServices);
   if (!parsed.success) return null;
   const binding = parsed.data.bindingsByServiceId[serviceId];
-  if (!binding || binding.source !== 'connected' || binding.selection !== 'group' || binding.groupId !== groupId) return null;
+  if (!binding || binding.source !== 'connected') return null;
+  const runner = readTrackedLauncherIdentity(tracked);
+  if (binding.selection !== 'group') {
+    // A session bound directly to one account before the pool-only rule (Eric, 2026-12-08) is
+    // recovered in its provider's one pool, which the caller names, as a session serving on that
+    // account with no per-session assignment yet. Its recovery binds it to the pool.
+    return {
+      subjectId,
+      currentProfileId: binding.profileId,
+      ...(runner ? { runner } : {}),
+      runnerLaunchedDecisionIds: [],
+    };
+  }
+  if (binding.groupId !== groupId) return null;
   const launched = findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, serviceId);
   const launchedProfileId = launched
     ? (launched.kind === 'group' ? launched.activeProfileId : launched.profileId)
     : null;
-  const runner = readTrackedLauncherIdentity(tracked);
   return {
     subjectId,
     ...(binding.initialProfileId ? { initialProfileId: binding.initialProfileId } : {}),

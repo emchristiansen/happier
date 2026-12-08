@@ -2141,7 +2141,7 @@ export function refuseSingleAccountBindings(
   bindings: ConnectedServiceBindingsV1,
 ): Readonly<{ ok: false; errorCode: 'single_account_binding_refused'; serviceId: ConnectedServiceId }> | null {
   for (const [serviceId, binding] of Object.entries(bindings.bindingsByServiceId)) {
-    if (binding.source === 'connected' && binding.selection === 'profile') {
+    if (binding.source === 'connected' && binding.selection !== 'group') {
       return { ok: false, errorCode: 'single_account_binding_refused', serviceId: serviceId as ConnectedServiceId };
     }
   }

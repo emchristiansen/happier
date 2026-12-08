@@ -937,6 +937,11 @@ describe('switchSessionConnectedServiceAuth', () => {
       v: 1,
       bindingsByServiceId: { anthropic: { source: 'native' } },
     })).toBeNull();
+    // An unparsed single-account binding may omit `selection`; it is still a single account.
+    expect(refuseSingleAccountBindings({
+      v: 1,
+      bindingsByServiceId: { anthropic: { source: 'connected', profileId: 'new-profile' } },
+    } as unknown as Parameters<typeof refuseSingleAccountBindings>[0])).toMatchObject({ errorCode: 'single_account_binding_refused' });
   });
 
   it('refuses a restart before effects when no native id was checked and the launch and runner disagree', async () => {

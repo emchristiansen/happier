@@ -17,7 +17,7 @@ import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY, type ConnectedServiceChil
 import { createConnectedServiceMemberHoldStore } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { buildObservedFailureMemberRuntimeState } from '../accountGroups/memberRuntimeState';
 import { PerSessionAssignmentLedger } from '../accountGroups/perSession/PerSessionAssignmentLedger';
-import { PerSessionFailoverCoordinator } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
+import { PerSessionFailoverCoordinator, PerSessionFailoverDaemonState } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
 import { readPerSessionSessionBinding } from '../accountGroups/perSession/readPerSessionSessionBinding';
 import { normalizeConnectedServiceAuthGroupPolicy } from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchState';
 import type { ConnectedServiceAuthGroupSwitchState } from '../accountGroups/switching/pipeline/switchPipeline';
@@ -267,6 +267,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       request: { sessionId: assignment.sessionId, agentId: provider.agentId, bindings: { v: 1, bindingsByServiceId: { [serviceId]: assignment.binding } } },
     } as any),
     ledger,
+    daemonState: new PerSessionFailoverDaemonState(),
     releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
     ownerMachineId: 'machine-1',
     reservationApi: null,

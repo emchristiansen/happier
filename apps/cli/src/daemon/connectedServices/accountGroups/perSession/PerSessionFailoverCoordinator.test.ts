@@ -14,7 +14,7 @@ import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/s
 import { normalizeConnectedServiceAuthGroupPolicy } from '../switching/buildConnectedServiceAuthGroupSwitchState';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/pipeline/switchPipeline';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
-import { PerSessionFailoverCoordinator, type PerSessionApplyResult, type PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
+import { PerSessionFailoverCoordinator, PerSessionFailoverDaemonState, type PerSessionApplyResult, type PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
 
 const NOW = 2_000_000;
 
@@ -84,7 +84,8 @@ async function fixture(options: Readonly<{
   });
   const recordFailure = vi.fn(async () => {});
   const switchSharedGroup = vi.fn(async () => options.sharedSwitchResult ?? { status: 'switched' as const, activeProfileId: 'c', generation: 5 });
-  const coordinator = new PerSessionFailoverCoordinator({
+  const daemonState = new PerSessionFailoverDaemonState();
+  const deps: ConstructorParameters<typeof PerSessionFailoverCoordinator>[0] = {
     loadGroup: async () => source,
     buildState: async (loaded, sessionId) => ({
       ...stateFor(loaded, options.scores ?? { a: 0, b: 80, c: 40 }, options.modelsBySessionId?.[sessionId], options.modelBlocked),
@@ -104,6 +105,7 @@ async function fixture(options: Readonly<{
     readSessionBinding: () => binding,
     applyAssignment,
     ledger,
+    daemonState,
     releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
     ownerMachineId: 'machine-1',
     reservationApi: null,
@@ -111,8 +113,11 @@ async function fixture(options: Readonly<{
     nowMs: () => options.clock?.now ?? NOW,
     deadlineMs: 30_000,
     uniformSample: options.uniformSample ?? (() => 0.5),
-  });
-  return { coordinator, ledger, applyAssignment, recordFailure, switchSharedGroup, getBinding: () => binding };
+  };
+  const coordinator = new PerSessionFailoverCoordinator(deps);
+  // The daemon builds a coordinator for each failure call, sharing one daemon state.
+  const freshCoordinator = () => new PerSessionFailoverCoordinator(deps);
+  return { coordinator, freshCoordinator, ledger, applyAssignment, recordFailure, switchSharedGroup, getBinding: () => binding };
 }
 
 const failure = { sessionId: 's-1', serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'a' } as const;
@@ -414,7 +419,8 @@ it('never retries a refused application as the same target: the next recovery dr
     const refused = await f.coordinator.switchAfterClassifiedFailure(failure);
     expect(refused).toMatchObject({ status: 'generation_apply_failed', errorCode: 'credential_revision_superseded' });
     const refusedTarget = f.applyAssignment.mock.calls[0]![0].profileId;
-    const retried = await f.coordinator.switchAfterClassifiedFailure(failure);
+    // A later failure call, on a new coordinator as the daemon builds one per call.
+    const retried = await f.freshCoordinator().switchAfterClassifiedFailure(failure);
     expect(retried).toMatchObject({ status: 'switched' });
     const retriedTarget = f.applyAssignment.mock.calls[1]![0].profileId;
     expect(retriedTarget).not.toBe(refusedTarget);
@@ -442,7 +448,8 @@ it('never retries a refused application as the same target: the next recovery dr
       });
     }
     const targets = new Map<string, string>();
-    const coordinator = new PerSessionFailoverCoordinator({
+    const daemonState = new PerSessionFailoverDaemonState();
+    const deps: ConstructorParameters<typeof PerSessionFailoverCoordinator>[0] = {
       loadGroup: async () => source,
       buildState: async (loaded) => stateFor(loaded, { spent: 0, m1: 80, m2: 80, m3: 80, m4: 80 }),
       switchSharedGroup: async () => ({ status: 'switched' as const, activeProfileId: 'm1', generation: 5 }),
@@ -456,6 +463,7 @@ it('never retries a refused application as the same target: the next recovery dr
         return { ok: true, action: 'restart_requested' };
       },
       ledger,
+      daemonState,
       releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
       ownerMachineId: 'machine-1',
       reservationApi: null,
@@ -464,8 +472,9 @@ it('never retries a refused application as the same target: the next recovery dr
       deadlineMs: 30_000,
       // The same sample for every draw: only the state each draw sees can spread them.
       uniformSample: () => 0,
-    });
-    const results = await Promise.all(sessionIds.map((sessionId) => coordinator.switchAfterClassifiedFailure({
+    };
+    // One coordinator per failure call, as the daemon builds them, sharing the daemon state.
+    const results = await Promise.all(sessionIds.map((sessionId) => new PerSessionFailoverCoordinator(deps).switchAfterClassifiedFailure({
       sessionId, serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
     })));
     expect(results.every((result) => result.status === 'switched')).toBe(true);
@@ -477,5 +486,41 @@ it('never retries a refused application as the same target: the next recovery dr
     const counts = new Map<string, number>();
     for (const profileId of placed) counts.set(profileId, (counts.get(profileId) ?? 0) + 1);
     expect(Math.max(...counts.values())).toBe(2);
+  });
+});
+
+describe('PerSessionFailoverDaemonState pick turns', () => {
+  it('lets the next draw of a pool pick as soon as the previous pick is recorded, not after its slow reservation exchange', async () => {
+    const state = new PerSessionFailoverDaemonState();
+    const order: string[] = [];
+    let finishFirst: () => void = () => {};
+    const firstSlowExchange = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const first = state.withPickTurn('pool', async (endPickTurn) => {
+      order.push('first picks');
+      endPickTurn();
+      // The reservation exchange and custody retries after the pick (up to the draw deadline).
+      await firstSlowExchange;
+      order.push('first settles');
+    });
+    const second = state.withPickTurn('pool', async () => { order.push('second picks'); });
+    await second;
+    expect(order).toEqual(['first picks', 'second picks']);
+    finishFirst();
+    await first;
+    expect(order).toEqual(['first picks', 'second picks', 'first settles']);
+  });
+
+  it('keeps picks of the same pool in order and lets another pool pick at once', async () => {
+    const state = new PerSessionFailoverDaemonState();
+    const order: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const first = state.withPickTurn('pool-a', async () => { await held; order.push('a1'); });
+    const second = state.withPickTurn('pool-a', async () => { order.push('a2'); });
+    await state.withPickTurn('pool-b', async () => { order.push('b1'); });
+    expect(order).toEqual(['b1']);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['b1', 'a1', 'a2']);
   });
 });
