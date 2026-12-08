@@ -1136,3 +1136,31 @@ function quotaSnapshotWithRemaining(input: Readonly<{
     ],
   };
 }
+
+describe('member room gains for waiting group recoveries', () => {
+  const member = { serviceId: 'openai-codex', groupId: 'team', profileId: 'fresh' } as const;
+
+  it('announces a gain when a snapshot first shows room after none or a spent one, and not while room continues', () => {
+    const store = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const gains: unknown[] = [];
+    store.onMemberRoomGain((gain) => { gains.push(gain); });
+    store.recordSnapshot({ ...member, snapshot: quotaSnapshot({ profileId: 'fresh', fetchedAt: 1_000, utilizationPct: 100 }) });
+    expect(gains).toEqual([]);
+    store.recordSnapshot({ ...member, snapshot: quotaSnapshot({ profileId: 'fresh', fetchedAt: 2_000, utilizationPct: 40 }) });
+    store.recordSnapshot({ ...member, snapshot: quotaSnapshot({ profileId: 'fresh', fetchedAt: 3_000, utilizationPct: 45 }) });
+    expect(gains).toEqual([{ evidence: 'quota_snapshot_shows_room', serviceId: 'openai-codex', profileId: 'fresh' }]);
+    store.recordSnapshot({ ...member, snapshot: quotaSnapshot({ profileId: 'fresh', fetchedAt: 4_000, utilizationPct: 100 }) });
+    store.recordSnapshot({ ...member, snapshot: quotaSnapshot({ profileId: 'fresh', fetchedAt: 5_000, utilizationPct: 10 }) });
+    expect(gains).toHaveLength(2);
+  });
+
+  it('announces a cleared member mark for its group', () => {
+    const store = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const gains: unknown[] = [];
+    const disconnect = store.onMemberRoomGain((gain) => { gains.push(gain); });
+    store.recordMemberBlockersCleared(member);
+    disconnect();
+    store.recordMemberBlockersCleared(member);
+    expect(gains).toEqual([{ evidence: 'member_blockers_cleared', ...member }]);
+  });
+});
