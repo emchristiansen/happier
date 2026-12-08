@@ -20,8 +20,8 @@ import {
   readClaudeRuntimeAuthSharedGroupSurfaceMetadata,
 } from './claudeRuntimeAuthSharedGroupSurfaceMetadata';
 import { resolveClaudeConnectedServiceCandidatePersistedSessionFile } from './resolveClaudeConnectedServiceCandidatePersistedSessionFile';
-import { createConnectedServiceGroupMutationCurrentnessValidator, isPerSessionSwitchTargetCurrent } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
-import { CONNECTED_SERVICE_MATERIALIZATION_REASONS } from '@/daemon/connectedServices/materialize/providerMaterializerTypes';
+import { readPerSessionCommittedTargetProfileId } from '@/daemon/connectedServices/accountGroups/perSession/readPerSessionCommittedTargetProfileId';
+import { createConnectedServiceGroupMutationCurrentnessValidator, readPerSessionSwitchTargetCurrentness } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
 import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 
 function readCredentialRecord(value: unknown): ConnectedServiceCredentialRecordV1 | null {
@@ -251,17 +251,16 @@ export const materializeClaudeConnectedServiceRuntimeAuthSelection: ConnectedSer
   if (perSessionTargetProfileId && !perSessionGroup) {
     throw new Error('connected_service_group_target_missing');
   }
-  if (perSessionTargetProfileId && perSessionGroup && !await isPerSessionSwitchTargetCurrent({
-    validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
-    serviceId: params.input.serviceId, groupId: perSessionGroup.groupId, generation: perSessionGroup.generation,
-    profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
-    readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]),
-  })) {
-    return { ...params.baseSelection, materializationDiagnostics: [{
-      code: 'claude_connected_service_per_session_target_superseded', providerId: 'claude', serviceId: params.input.serviceId,
-      severity: 'blocking', reason: CONNECTED_SERVICE_MATERIALIZATION_REASONS.authoritativeGroupTargetSuperseded,
-    }] };
-  }
+  const perSessionBinding = params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId];
+  // Checked inside the member home's write lock, against the session's committed decision.
+  const validateMemberCurrentBeforeMutation = perSessionTargetProfileId && perSessionGroup
+    ? async () => await readPerSessionSwitchTargetCurrentness({
+        validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
+        serviceId: params.input.serviceId, groupId: perSessionGroup.groupId, generation: perSessionGroup.generation,
+        profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
+        readAssignedProfileId: () => readPerSessionCommittedTargetProfileId({ activeServerDir, binding: perSessionBinding }),
+      })
+    : undefined;
   const materialized = await materializeClaudeConnectedServiceSelection({
     activeServerDir,
     serviceId: params.input.serviceId,
@@ -275,6 +274,7 @@ export const materializeClaudeConnectedServiceRuntimeAuthSelection: ConnectedSer
     sessionDirectory: continuityContext.cwd,
     vendorResumeId: continuityContext.vendorResumeId,
     candidatePersistedSessionFile: continuityContext.candidatePersistedSessionFile,
+    ...(validateMemberCurrentBeforeMutation ? { validateMemberCurrentBeforeMutation } : {}),
     validateGroupMutationCurrentness: createConnectedServiceGroupMutationCurrentnessValidator({
       api: params.api,
       credentials: params.credentials,

@@ -273,6 +273,7 @@ import { resolveTerminalHostLaunchFailure, resolveTerminalHostUnavailableSpawnEr
 import { prepareHerdrTerminalContext } from '@/terminal/runtime/prepareHerdrTerminalContext';
 import {
   clearSessionMarkerConnectedServiceRestartIntent,
+  markSessionMarkerConnectedServiceRestartIntent,
   readSessionMarkerForPid,
   refreshSessionMarkerRespawn,
   removeSessionMarker,
@@ -451,6 +452,7 @@ import {
 } from './connectedServices/sessionAuthSwitch/requestConnectedServiceSessionRestartSignal';
 import {
   createConnectedServiceSwitchDeferralQueue,
+  CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS,
   type ConnectedServiceSwitchDeferralQueue,
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
@@ -464,6 +466,11 @@ import {
   type RestartSessionRunnerCompletion,
 } from './plannedRunnerRestart/restartSessionRunnerOnCurrentRuntime';
 import { restartStaleSessionRunnersAfterDaemonStart } from './plannedRunnerRestart/restartStaleRunnersAfterDaemonStart';
+import {
+  CONNECTED_SERVICE_RESUMED_RESTART_SIGNAL_DELAY_MS,
+  resolveResumedConnectedServiceRestartTarget,
+  resumeDeferredConnectedServiceRestarts,
+} from './connectedServices/sessionAuthSwitch/resumeDeferredConnectedServiceRestarts';
 import { resolveCurrentSessionRunnerLaunchIdentity } from './sessionRunnerRuntime/resolveRunnerEntrypointIdentity';
 import { shouldRefreshSessionRunnerResumeIdentity } from './sessionRunnerRuntime/resolveRestartEligibility';
 import { resolveSessionRunnerRuntimeState } from './sessionRunnerRuntime/resolveRuntimeState';
@@ -599,10 +606,7 @@ import {
 import { PerSessionAssignmentRuntime, type PerSessionSpawnCustody } from './connectedServices/accountGroups/perSession/PerSessionAssignmentRuntime';
 import { buildPerSessionSpawnErrorResult } from './connectedServices/buildPerSessionSpawnErrorResult';
 import { ConnectedServicePerSessionSpawnError } from './connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
-import {
-  bindConnectedServicesToProviderPools,
-  ConnectedServiceProviderPoolError,
-} from './connectedServices/accountGroups/providerPool/providerPool';
+import { ConnectedServiceProviderPoolError } from './connectedServices/accountGroups/providerPool/providerPool';
 import { migrateDirectBindingsToProviderPools } from './connectedServices/accountGroups/providerPool/migrateDirectBindingsToProviderPools';
 import {
   collectPerSessionLiveDecisions,
@@ -1260,7 +1264,6 @@ export function resolveConnectedServiceContinuationInterruptionForSwitch(input: 
   switchReason?: ConnectedServiceSessionAuthSwitchReason;
   groupSwitchTriggerReason?: string;
   failureDriven?: boolean;
-  turnDeferralQueue: ConnectedServiceSwitchDeferralQueue;
 }>): ConnectedServiceContinuationInterruption {
   if (input.interruptedSessionId && input.sessionId !== input.interruptedSessionId) {
     return 'none';
@@ -1279,9 +1282,9 @@ export function resolveConnectedServiceContinuationInterruptionForSwitch(input: 
   if (input.action === 'hot_applied' || input.switchReason === 'pre_turn_group_policy') {
     return 'none';
   }
-  return input.turnDeferralQueue.getTurnLifecycleState(input.sessionId).forcedSwitchInterruptedLiveTurn
-    ? 'forced_turn_cancelled'
-    : 'clean_boundary';
+  // A deferred switch never forces itself into a live turn (connectedServiceSwitchDeferralQueue), so a
+  // restart that is not failure-driven always ran at a clean boundary.
+  return 'clean_boundary';
 }
 
 export function resolveConnectedServiceContinuationOriginId(input: Readonly<{
@@ -3288,6 +3291,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 runExclusiveForSession: (lockSessionId, operation) =>
                   connectedServiceSessionAuthSwitchLocks.runExclusive(lockSessionId, operation),
                 registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
+                persistSessionBindings: async ({ sessionId: storedSessionId, bindings }) => {
+                  await persistSessionConnectedServiceBindings({
+                    credentials,
+                    sessionId: storedSessionId,
+                    normalizedBindings: bindings,
+                  });
+                },
                 persistSpawnOptions: async (tracked) => {
                   if (!tracked.spawnOptions) return;
                   await refreshSessionMarkerRespawn({
@@ -4363,18 +4373,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       descriptor: await getConnectedServiceStateSharingDescriptor(catalogAgentId),
                     }) === 'shared';
                     // A session is only ever bound to its provider's one account pool (Eric, 2026-12-08):
-                    // a single-account binding becomes that pool, starting on the named account.
-                    const poolBindings = await bindConnectedServicesToProviderPools({
-                      bindingsRaw: normalizedOptions.connectedServices,
-                      listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
-                    });
-                    if (poolBindings.kind === 'rewritten') {
-                      // Mapped explicitly, and said so: the caller asked for one account; the session gets its pool.
-                      logger.warn('[DAEMON RUN] A spawn named a single account; bound to the provider pool instead', {
-                        agentId: catalogAgentId, serviceIds: poolBindings.rewrittenServiceIds,
-                      });
-                      normalizedOptions = { ...normalizedOptions, connectedServices: poolBindings.bindings };
-                    }
+                    // the resolver maps a single-account binding onto that pool, and the session takes
+                    // the pool binding it returns (`connectedServicesBindings`, below).
                     connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
                       agentId: catalogAgentId,
                       sessionDirectory: resolvedDirectory,
@@ -5817,6 +5817,25 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             logger.debug(logMessage, error);
           });
         };
+        const recordConnectedServiceRestartIntent = async (tracked: TrackedSession): Promise<void> => {
+          try {
+            if (tracked.spawnOptions) {
+              await refreshSessionMarkerRespawn({
+                pid: tracked.pid,
+                spawnOptions: tracked.spawnOptions,
+                encryptionMaterial: credentials.encryption ?? undefined,
+              });
+            }
+            await markSessionMarkerConnectedServiceRestartIntent({ pid: tracked.pid, requestedAtMs: Date.now() });
+          } catch (error) {
+            // The restart still runs in this daemon; only its survival across a daemon restart is lost.
+            logger.warn('[DAEMON RUN] Failed to record connected-service restart intent before deferral', {
+              sessionId: tracked.happySessionId,
+              pid: tracked.pid,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        };
         const sessionRespawnMaxRestarts = sessionRespawnMaxAttempts === 0 ? null : sessionRespawnMaxAttempts;
         const sessionIntendedRestartMaxAttempts = resolvePositiveIntEnv(
           process.env.HAPPIER_DAEMON_SESSION_INTENDED_RESTART_MAX_ATTEMPTS,
@@ -5939,11 +5958,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         let observeConnectedServiceRestartProcessMissing: ((tracked: TrackedSession) => Promise<void>) | null = null;
 
         const connectedServiceTurnDeferralQueue = createConnectedServiceSwitchDeferralQueue({
-          timeoutMs: resolvePositiveIntEnv(
-            process.env.HAPPIER_CONNECTED_SERVICES_TURN_DEFERRAL_TIMEOUT_MS,
-            60_000,
-            { min: 1_000, max: 10 * 60_000 },
-          ),
+          timeoutMs: CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS,
           disableDeferral: String(process.env.HAPPIER_CONNECTED_SERVICES_DISABLE_TURN_DEFERRAL ?? '').trim() === '1',
           emitSessionEvent: (sessionId, event) => {
             void commitConnectedServiceAccountSwitchSessionEvent({
@@ -6027,6 +6042,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           awaitPreviousRunnerRetirement?: boolean;
           shouldSignal?: () => boolean | Promise<boolean>;
         }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason }>> => {
+          // Record before the restart waits for the turn boundary (exactly-once): the marker's respawn
+          // descriptor carries the target bindings and its restart intent says a restart is owed. A daemon
+          // that stops first leaves both, and the next daemon re-requests the restart
+          // (resumeDeferredConnectedServiceRestarts). The restart settles the record (respawn success,
+          // terminal or a refused signal clears the intent).
+          await recordConnectedServiceRestartIntent(input.tracked);
           // K5:gated_restart connected-service restarts route through the generic planned runner
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
           const restart = await requestPlannedRunnerRestart({
@@ -7093,7 +7114,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 action,
                 switchReason,
                 failureDriven: true,
-                turnDeferralQueue: connectedServiceTurnDeferralQueue,
               }),
           });
           const switchCoordinator = createDaemonConnectedServiceAuthGroupSwitchCoordinator({
@@ -10578,6 +10598,49 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       logDebug: (message, payload) => logger.debug(message, payload),
       logWarn: (message, payload) => logger.warn(message, payload),
     });
+
+    // Connected-service restarts the previous daemon recorded but did not complete (it stopped before
+    // the turn ended) are requested again; each runs at its runner's turn boundary.
+    const resumedConnectedServiceRestarts = resumeDeferredConnectedServiceRestarts({
+      intents: startupReattachResult.connectedServiceRestartIntents,
+      trackedSessions: getCurrentChildren(),
+      turnDeferralQueue: connectedServiceTurnDeferralQueue,
+      requestRestart: async ({ sessionId, tracked }) => {
+        const target = resolveResumedConnectedServiceRestartTarget(tracked.spawnOptions?.connectedServices);
+        return await requestConnectedServiceRestartWithDeferral({
+          sessionId,
+          tracked,
+          source: 'automatic',
+          policy: 'defer_until_turn_boundary',
+          target,
+          restartSignalDelayMs: CONNECTED_SERVICE_RESUMED_RESTART_SIGNAL_DELAY_MS,
+          restartDiagnostic: {
+            trigger: 'automatic_group_switch',
+            sessionId,
+            agentId: resolveTrackedSessionCatalogAgentId(tracked),
+            serviceId: target.serviceId,
+            profileId: target.profileId,
+            groupId: target.groupId,
+            generation: null,
+            reason: 'resumed_after_daemon_restart',
+          },
+          transcriptEventOwner: 'restart_signal',
+          onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart a session for a connected-service restart resumed after daemon restart',
+        });
+      },
+      onRestartFailed: ({ sessionId, pid, error }) => {
+        logger.warn('[DAEMON RUN] Resumed connected-service restart failed', {
+          sessionId,
+          pid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    });
+    if (resumedConnectedServiceRestarts.length > 0) {
+      logger.warn('[DAEMON RUN] Resumed connected-service restarts recorded before daemon restart', {
+        outcomes: resumedConnectedServiceRestarts,
+      });
+    }
 
     // Wait for shutdown request
     const shutdownRequest = await resolvesWhenShutdownRequested;

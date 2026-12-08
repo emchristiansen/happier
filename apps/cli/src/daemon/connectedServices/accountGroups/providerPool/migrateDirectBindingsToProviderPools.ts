@@ -6,14 +6,16 @@
  * A tracked session's binding is read from two copies: `tracked.spawnOptions.connectedServices`
  * (persisted in the session marker's respawn descriptor) and the session metadata the daemon holds
  * (`tracked.happySessionMetadataFromLocalWebhook.connectedServices`), which per-session recovery
- * prefers (readPerSessionSessionBinding). Both are rewritten here.
+ * prefers (readPerSessionSessionBinding). Both are rewritten here, and the session's bindings stored on
+ * the server (the copy the metadata mirrors, which the runner's next webhook brings back) are
+ * rewritten too, so the repair is durable and not only in the daemon's memory.
  *
  * Each session is rewritten under its switch lock, from the copy current inside the lock, so a
  * switch, failover or restart that changed the binding meanwhile is never overwritten. The pool
  * lookups are made once per service for the whole pass, before any lock is taken.
  */
 
-import type { ConnectedServiceAuthGroupV1, ConnectedServiceId } from '@happier-dev/protocol';
+import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
 
@@ -37,6 +39,8 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   runExclusiveForSession: RunExclusiveForSession;
   /** Persists the rewritten spawn options (the session marker's respawn descriptor). */
   persistSpawnOptions: (tracked: TrackedSession) => Promise<void>;
+  /** Persists a session's rewritten bindings to its server-stored metadata. */
+  persistSessionBindings: (input: Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>) => Promise<void>;
   /** Re-registers the tracked sessions' runtime targets after at least one binding changed. */
   registerCurrentTargets: () => void;
 }>): Promise<ReadonlyArray<DirectBindingPoolMigrationOutcome>> {
@@ -80,6 +84,13 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
         }
         if (metadataRewrite.kind === 'rewritten' && metadata) {
           tracked.happySessionMetadataFromLocalWebhook = { ...metadata, connectedServices: metadataRewrite.bindings };
+        }
+        // The server's copy: the metadata's rewrite, or the spawn options' when no metadata is held.
+        const storedBindings = metadataRewrite.kind === 'rewritten'
+          ? metadataRewrite.bindings
+          : !metadata && spawnRewrite.kind === 'rewritten' ? spawnRewrite.bindings : null;
+        if (sessionId && storedBindings) {
+          await input.persistSessionBindings({ sessionId, bindings: storedBindings });
         }
         const rewrittenServiceIds = [...new Set([
           ...(spawnRewrite.kind === 'rewritten' ? spawnRewrite.rewrittenServiceIds : []),

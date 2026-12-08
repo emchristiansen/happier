@@ -130,6 +130,64 @@ describe('resolveExecutionRunResumeBackendOptions', () => {
     }
   });
 
+  it('refuses a run named on a single account: the bridge binds it to the provider pool, never the account alone', async () => {
+    const sandbox = await mkdtemp(join(tmpdir(), 'happier-run-single-account-'));
+    const records = new Map(['primary', 'backup'].map((profileId) => [profileId, buildConnectedServiceCredentialRecord({
+      now: 10, serviceId: 'openai-codex', profileId, kind: 'oauth', expiresAt: null,
+      oauth: { accessToken: `access-${profileId}`, refreshToken: `refresh-${profileId}`, idToken: `id-${profileId}`,
+        scope: null, tokenType: null, providerAccountId: `acct-${profileId}`, providerEmail: null },
+    })]));
+    const teamPool: ConnectedServiceAuthGroupV1 = {
+      v: 1, serviceId: 'openai-codex', groupId: 'team', displayName: null, activeProfileId: 'primary', generation: 3,
+      runtimeStateRevision: 0, policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, strategy: 'priority', autoSwitch: false }),
+      state: { v: 1 }, createdAt: 1, updatedAt: 1,
+      members: ['primary', 'backup'].map((profileId, priority): ConnectedServiceAuthGroupV1['members'][number] => ({ v: 1, serviceId: 'openai-codex', groupId: 'team',
+        profileId, enabled: true, priority, state: { v: 1 }, createdAt: 1, updatedAt: 1 })),
+    };
+    const credentialReads: string[] = [];
+    // The daemon's server transport boundary; pool binding, selection and materialization stay real.
+    const apiBoundary = {
+      getAccountEncryptionMode: async () => 'plain' as const,
+      listConnectedServiceAuthGroups: async () => [teamPool],
+      getConnectedServiceAuthGroup: async () => teamPool,
+      readConnectedServiceCredentialHealth: async ({ profileId }: { profileId: string }) => (records.has(profileId)
+        ? { kind: 'found' as const, status: 'connected' as const, health: null }
+        : { kind: 'not_found' as const }),
+      getConnectedServiceCredentialPlain: async ({ profileId }: { profileId: string }) => {
+        credentialReads.push(profileId);
+        const record = records.get(profileId);
+        return record ? { content: { t: 'plain' as const, v: record }, revisionSemantics: 'legacy_unfenced' as const, credentialRevision: null } : null;
+      },
+    };
+    const bridge = createExecutionRunConnectedServicesBridge({
+      runtimeRegistry: null,
+      resolveAuthForSpawn: (params) => resolveConnectedServiceAuthForSpawn({
+        nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+        ...params, activeServerDir: join(sandbox, 'server'), baseDir: join(sandbox, 'materialized'),
+        credentials: { token: 'fixture-server-token', encryption: null },
+        // ApiClient includes unrelated network operations this bounded transport fixture does not exercise.
+        api: apiBoundary as unknown as ApiClient,
+        processEnv: { HOME: sandbox, CODEX_HOME: join(sandbox, 'native') },
+      }),
+    });
+    try {
+      // The daemon binds the run to the pool; the runner's proof check then refuses a pool proof for
+      // a single-account selection, so the run fails closed instead of running on one account.
+      await expect(prepareExecutionRunConnectedServices({
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, sessionId: 'sess_1', credentials: null, cwd: sandbox,
+        connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'profile', profileId: 'backup' } } },
+        materializeViaDaemon: async (request) => bridge.materialize({
+          ...ExecutionRunConnectedServiceMaterializeRequestSchema.parse(request), agentId: 'codex',
+        }),
+        releaseViaDaemon: async (request) => (await bridge.release(request)).released,
+      })).rejects.toBeInstanceOf(ExecutionRunConnectedServicesUnavailableError);
+      // A shared (priority) pool serves its own active member; the named account is never read alone.
+      expect(credentialReads).not.toContain('backup');
+    } finally {
+      await rm(sandbox, { recursive: true, force: true });
+    }
+  });
+
   it('imports a legacy run home through real resume preparation before releasing the new durable home', async () => {
     const sandbox = await mkdtemp(join(tmpdir(), 'happier-resume-run-home-'));
     try {

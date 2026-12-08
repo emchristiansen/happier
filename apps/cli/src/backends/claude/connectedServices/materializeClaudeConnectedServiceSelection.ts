@@ -261,6 +261,7 @@ export async function materializeClaudeConnectedServiceSelection(params: Readonl
   candidatePersistedSessionFile?: string | null;
   sessionStateMode?: 'existing';
   validateGroupMutationCurrentness?: ConnectedServicesProviderMaterializerInput['validateGroupMutationCurrentness'];
+  validateMemberCurrentBeforeMutation?: ConnectedServicesProviderMaterializerInput['validateMemberCurrentBeforeMutation'];
 }>): Promise<ClaudeConnectedServiceSelectionMaterialization | null> {
   const claudeConfigDir = params.probeConfigDir ?? resolveClaudeConnectedServiceStableConfigDir({
     activeServerDir: params.activeServerDir,
@@ -438,6 +439,9 @@ export async function materializeClaudeConnectedServiceSelection(params: Readonl
       managedHomesRoot: resolveConnectedServiceManagedHomesRoot(params.activeServerDir),
       selectionDescriptor,
       validateGroupMutationCurrentness: params.validateGroupMutationCurrentness,
+      ...(params.validateMemberCurrentBeforeMutation
+        ? { validateMemberCurrentBeforeMutation: params.validateMemberCurrentBeforeMutation }
+        : {}),
     });
     return {
       env: { ...materialized.env, ...poolLaunchEnv, ...nativeLaunchEnv },

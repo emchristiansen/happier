@@ -19,7 +19,15 @@ import {
 } from '../switching/pipeline/switchPipeline';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
-import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
+import { decidePerSessionGroupMember, type DecidePerSessionGroupMemberInput } from './decidePerSessionGroupMember';
+import {
+  decidePerSessionGroupMemberUntilSettled,
+  settleUnresolvedPerSessionDecision,
+  type SettledPerSessionAssignmentDecision,
+} from './decidePerSessionGroupMemberUntilSettled';
+
+/** The pause between reconciliation attempts, as decidePerSessionGroupMemberUntilSettled waits. */
+const PER_SESSION_CUSTODY_WAIT = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 import { isPerSessionMemberEligible } from './resolvePerSessionGroupMemberForSpawn';
 import { resolveConnectedServiceMemberHoldApplicationRefusal } from '../holds/connectedServiceMemberHolds';
 import { isSamePerSessionRunner, type PerSessionAssignmentLedger, type PerSessionAssignmentRunner } from './PerSessionAssignmentLedger';
@@ -156,27 +164,20 @@ export class PerSessionFailoverDaemonState {
   private readonly pickTurnTailByPoolKey = new Map<string, Promise<void>>();
 
   /**
-   * Gives one draw of a pool its turn to pick: the turn begins when the previous draw of the pool
-   * recorded its pick in the ledger (it calls `endPickTurn`) or finished, and this draw's pick is
-   * then made on the load that includes it. Eric's rule (2026-12-08): "We choose where the first
-   * session goes ... and then independent of that, we choose where the second one goes". Without
-   * it, overlapping draws read the same load and the same sample lands them on one member.
-   *
-   * The turn covers only the pick: the state build and its quota probes run before it, and the
-   * reservation exchange after the pick runs outside it. With a reservation service the turn also
-   * covers that service's one listing read that precedes the pick.
+   * Gives one draw of a pool its turn: runs `run` after every earlier turn of the pool has ended,
+   * and ends this turn when `run` settles. Eric's rule (2026-12-08): "We choose where the first
+   * session goes ... and then independent of that, we choose where the second one goes". A turn
+   * covers one pick and its reservation (PerSessionFailoverCoordinator.decideInPickTurn), so the next
+   * pick sees it; without turns, overlapping draws read the same load and land on one member.
    */
-  async withPickTurn<T>(poolKey: string, run: (endPickTurn: () => void) => Promise<T>): Promise<T> {
+  async withPickTurn<T>(poolKey: string, run: () => Promise<T>): Promise<T> {
     const previous = this.pickTurnTailByPoolKey.get(poolKey) ?? Promise.resolve();
-    let endPickTurn: () => void = () => {};
-    const turn = new Promise<void>((resolve) => { endPickTurn = resolve; });
-    const tail = previous.then(() => turn);
+    const current = previous.then(run);
+    const tail = current.then(() => undefined, () => undefined);
     this.pickTurnTailByPoolKey.set(poolKey, tail);
-    await previous;
     try {
-      return await run(endPickTurn);
+      return await current;
     } finally {
-      endPickTurn();
       if (this.pickTurnTailByPoolKey.get(poolKey) === tail) this.pickTurnTailByPoolKey.delete(poolKey);
     }
   }
@@ -254,6 +255,28 @@ export class PerSessionFailoverCoordinator {
       return { status: 'switch_limit_reached', generation: state.generation };
     }
     return null;
+  }
+
+  /**
+   * One decision of a pool. A fresh pick takes the pool's pick turn for its first pass only: the
+   * listing, the pick, the durable proposal and the reservation PUT with its conflict redraws, so the
+   * next draw of the pool sees this one's reservation. Retries of an unsettled reservation run after
+   * the turn, and a replay of a durable proposal makes no fresh pick and takes no turn. The decision's
+   * deadline is read when its first pass begins, so time spent waiting for the turn is not charged to it.
+   */
+  private async decideInPickTurn(
+    poolKey: string,
+    resumesDurableProposal: boolean,
+    decideInput: (deadlineAtMs: number) => DecidePerSessionGroupMemberInput,
+  ): Promise<SettledPerSessionAssignmentDecision> {
+    if (resumesDurableProposal) {
+      return await decidePerSessionGroupMemberUntilSettled(decideInput(this.deps.nowMs() + this.deps.deadlineMs));
+    }
+    const firstPass = await this.deps.daemonState.withPickTurn(poolKey, async () => {
+      const input = decideInput(this.deps.nowMs() + this.deps.deadlineMs);
+      return { input, decision: await decidePerSessionGroupMember(input) };
+    });
+    return await settleUnresolvedPerSessionDecision(firstPass.input, firstPass.decision, PER_SESSION_CUSTODY_WAIT);
   }
 
   private sessionKey(input: ClassifiedFailureInput): string {
@@ -415,7 +438,7 @@ export class PerSessionFailoverCoordinator {
       if (replayUsable && !resumeProposal) {
         proposal = replayUsable.proposal;
       } else {
-        const decision = await this.deps.daemonState.withPickTurn(`${serviceId}\0${input.groupId}`, async (endPickTurn) => await decidePerSessionGroupMemberUntilSettled({
+        const decideInput = (deadlineAtMs: number): DecidePerSessionGroupMemberInput => ({
           serviceId,
           groupId: input.groupId,
           sessionId: binding.subjectId,
@@ -451,13 +474,11 @@ export class PerSessionFailoverCoordinator {
               origin: 'recovery', proposal: next, nowMs: this.deps.nowMs(),
               ...(replaces.length > 0 ? { replacesDecisionIds: replaces } : {}),
             });
-            // The pick is in the ledger: the next draw of this pool counts it, so its turn may begin.
-            endPickTurn();
           },
-          // Read when this draw's turn begins, so time spent waiting for the turn is not charged to it.
-          deadlineAtMs: this.deps.nowMs() + this.deps.deadlineMs,
+          deadlineAtMs,
           ...(this.deps.log ? { log: this.deps.log } : {}),
-        }));
+        });
+        const decision = await this.decideInPickTurn(`${serviceId}\0${input.groupId}`, resumeProposal !== null, decideInput);
         if (decision.kind === 'no_candidate') {
           return {
             status: 'no_eligible_member',

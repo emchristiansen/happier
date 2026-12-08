@@ -147,7 +147,6 @@ describe('connectedServiceSwitchDeferralQueue', () => {
       inFlight: false,
       lastEvent: null,
       hasProviderActivityThisTurn: false,
-      forcedSwitchInterruptedLiveTurn: false,
     });
 
     queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'prompt_or_steer' });
@@ -155,7 +154,6 @@ describe('connectedServiceSwitchDeferralQueue', () => {
       inFlight: true,
       lastEvent: 'prompt_or_steer',
       hasProviderActivityThisTurn: false,
-      forcedSwitchInterruptedLiveTurn: false,
     });
 
     queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'task_started' });
@@ -163,7 +161,6 @@ describe('connectedServiceSwitchDeferralQueue', () => {
       inFlight: true,
       lastEvent: 'task_started',
       hasProviderActivityThisTurn: true,
-      forcedSwitchInterruptedLiveTurn: false,
     });
 
     queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'assistant_message_end' });
@@ -171,11 +168,12 @@ describe('connectedServiceSwitchDeferralQueue', () => {
       inFlight: false,
       lastEvent: 'assistant_message_end',
       hasProviderActivityThisTurn: true,
-      forcedSwitchInterruptedLiveTurn: false,
     });
   });
 
-  it('falls back to abort-and-restart exactly once when boundary timeout expires', async () => {
+  it('waits for the end of a turn longer than the old 60 s bound and restarts only at that end', async () => {
+    // Nothing fails on a timer (Eric's exactly-once rule): a deferred switch is never forced into a
+    // live turn. It runs at the turn's end however long the turn takes.
     const runSwitch = vi.fn(async () => {});
     const queue = createConnectedServiceSwitchDeferralQueue({
       timeoutMs: 60_000,
@@ -186,20 +184,18 @@ describe('connectedServiceSwitchDeferralQueue', () => {
     const pending = queue.requestSwitch({
       sessionId: 'sess_1',
       policy: 'defer_until_turn_boundary',
-      source: 'manual',
+      source: 'automatic',
       target: target(),
       runSwitch,
     });
 
-    vi.advanceTimersByTime(59_999);
+    vi.advanceTimersByTime(60 * 60_000);
     expect(runSwitch).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
-    await pending;
-
-    expect(runSwitch).toHaveBeenCalledTimes(1);
+    expect(queue.isTurnInFlight('sess_1')).toBe(true);
+    expect(queue.getTurnLifecycleState('sess_1').lastEvent).toBe('prompt_or_steer');
 
     queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'assistant_message_end' });
+    await pending;
     expect(runSwitch).toHaveBeenCalledTimes(1);
   });
 
@@ -290,69 +286,6 @@ describe('connectedServiceSwitchDeferralQueue', () => {
       runSwitch: followUp,
     });
     expect(followUp).toHaveBeenCalledTimes(1);
-  });
-
-  it('closes the in-flight turn at a forced boundary when the deferral timeout fires (no silent mid-stream kill)', async () => {
-    // Lane F deferral-timeout escape hatch: when the boundary never arrives within the timeout the
-    // switch is forced, but the turn must be closed cleanly first so downstream (and the managed-
-    // server release in-flight-turn guard) sees a quiesced turn rather than an indefinitely stuck
-    // in-flight flag that would either wedge the forced switch or leak the old server.
-    const runSwitch = vi.fn(async () => {});
-    const queue = createConnectedServiceSwitchDeferralQueue({
-      timeoutMs: 60_000,
-      disableDeferral: false,
-    });
-
-    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'prompt_or_steer' });
-    expect(queue.isTurnInFlight('sess_1')).toBe(true);
-
-    const pending = queue.requestSwitch({
-      sessionId: 'sess_1',
-      policy: 'defer_until_turn_boundary',
-      source: 'manual',
-      target: target(),
-      runSwitch,
-    });
-
-    vi.advanceTimersByTime(60_000);
-    await pending;
-
-    expect(runSwitch).toHaveBeenCalledTimes(1);
-    // The forced switch closed the turn at a (forced) boundary instead of leaving it mid-stream.
-    expect(queue.isTurnInFlight('sess_1')).toBe(false);
-    expect(queue.getTurnLifecycleState('sess_1').lastEvent).toBe('turn_cancelled');
-    // The forced boundary genuinely interrupted a live turn — the continuation replay plan needs
-    // this fact, because at plan-resolution time the turn is already closed (inFlight false).
-    expect(queue.getTurnLifecycleState('sess_1').forcedSwitchInterruptedLiveTurn).toBe(true);
-
-    // The interruption fact is scoped to the interrupted turn: the next prompt starts a new turn
-    // and clears it, so a later idle-session switch cannot read it as stale interruption evidence.
-    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'prompt_or_steer' });
-    expect(queue.getTurnLifecycleState('sess_1').forcedSwitchInterruptedLiveTurn).toBe(false);
-  });
-
-  it('does not record a forced-boundary interruption when the deferral timeout fires while the session is idle', async () => {
-    const runSwitch = vi.fn(async () => {});
-    const queue = createConnectedServiceSwitchDeferralQueue({
-      timeoutMs: 60_000,
-      disableDeferral: false,
-    });
-
-    // Mid-turn request defers; the turn then completes normally BEFORE the timeout would fire, so
-    // the switch runs at a clean boundary — no live turn was interrupted.
-    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'prompt_or_steer' });
-    const pending = queue.requestSwitch({
-      sessionId: 'sess_1',
-      policy: 'defer_until_turn_boundary',
-      source: 'manual',
-      target: target(),
-      runSwitch,
-    });
-    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'assistant_message_end' });
-    await pending;
-
-    expect(runSwitch).toHaveBeenCalledTimes(1);
-    expect(queue.getTurnLifecycleState('sess_1').forcedSwitchInterruptedLiveTurn).toBe(false);
   });
 
   it('bypasses deferral when HAPPIER_CONNECTED_SERVICES_DISABLE_TURN_DEFERRAL is enabled', async () => {

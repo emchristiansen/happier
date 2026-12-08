@@ -164,7 +164,7 @@ describe('foreground restart lifecycle boundaries', () => {
 });
 
 
-it('retains the connected-service forced-boundary policy while exact turn custody remains active', async () => {
+it('waits for the end of an exact turn longer than 60 s before a connected-service switch restart', async () => {
   vi.useFakeTimers();
   const probe = createHarness();
   probe.queue.recordTurnLifecycleEvent({ sessionId: probe.tracked.happySessionId!, event: 'task_started' });
@@ -187,10 +187,16 @@ it('retains the connected-service forced-boundary policy while exact turn custod
     logDebug: () => {},
   });
   expect(probe.kill).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(60_000);
+  // Nothing fails on a timer: the switch never forces itself into the live turn.
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(probe.kill).not.toHaveBeenCalled();
+  await applyTrackedSessionTurnLifecycle({
+    trackedSessions: [probe.tracked], sessionId: probe.tracked.happySessionId!,
+    event: 'assistant_message_end', turnId: probe.tracked.activeTurnId,
+    updateSessionMarkerActiveTurn: async () => true, // Filesystem boundary.
+  });
+  probe.queue.recordTurnLifecycleEvent({ sessionId: probe.tracked.happySessionId!, event: 'assistant_message_end' });
   expect(await pending).toMatchObject({ signaled: true });
-  expect(probe.tracked.activeTurnId).toBeTruthy();
-  expect(probe.queue.getTurnLifecycleState(probe.tracked.happySessionId!).forcedSwitchInterruptedLiveTurn).toBe(true);
   expect(probe.kill).toHaveBeenCalledWith(probe.tracked.pid, 'SIGTERM');
   waiters.settle(probe.tracked.happySessionId!, probe.tracked.pid, { ok: true });
 });

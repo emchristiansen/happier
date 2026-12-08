@@ -29,7 +29,7 @@ import {
   ConnectedServiceSpawnCredentialRefreshError,
   ConnectedServiceSpawnMaterializationError,
   persistMaterializationFailureCredentialHealthForSpawn,
-  resolveConnectedServiceAuthForSpawn,
+  resolveConnectedServiceAuthForSpawnOfExactBindings,
 } from './resolveConnectedServiceAuthForSpawn';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '@/daemon/connectedServices/connectedServiceSpawnNativeSource';
 import type { ConnectedServicesMaterializationDiagnostic } from './materialize/providerMaterializerTypes';
@@ -264,7 +264,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -407,7 +407,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
           },
         };
       });
-      const spawn = resolveConnectedServiceAuthForSpawn({
+      const spawn = resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -666,7 +666,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -768,7 +768,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -877,7 +877,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -976,7 +976,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1062,7 +1062,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1150,7 +1150,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1221,7 +1221,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       listConnectedServiceProfiles,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1276,7 +1276,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
         readConnectedServiceCredentialHealth: vi.fn(async () => ({ kind: 'not_found' as const })),
       } as unknown as ApiClient;
 
-      const rejection = await resolveConnectedServiceAuthForSpawn({
+      const rejection = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -1354,7 +1354,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       readConnectedServiceCredentialHealth: vi.fn(async () => ({ kind: 'found' as const, status: 'connected' as const, health: null })),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1423,7 +1423,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1592,7 +1592,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -1693,7 +1693,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1875,7 +1875,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       restartSession: async () => {},
     });
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -2007,7 +2007,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2237,7 +2237,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -2436,7 +2436,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     }));
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2692,7 +2692,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       };
     });
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2880,7 +2880,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -3094,7 +3094,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     }));
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -3185,7 +3185,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       listConnectedServiceProfiles,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3274,7 +3274,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3327,7 +3327,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3507,7 +3507,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     const existingAuth = JSON.stringify({ access_token: 'existing-access' });
     await mkdir(targetHome, { recursive: true });
     await writeFile(join(targetHome, 'auth.json'), existingAuth);
-    const resolution = resolveConnectedServiceAuthForSpawn({
+    const resolution = resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3688,7 +3688,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       restartSession: async () => {},
     });
     const switchBeforeTurn = vi.spyOn(coordinator, 'switchBeforeTurn');
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3853,14 +3853,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     const connectedServiceAuth = await resolveWithCoordinator({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
@@ -4018,14 +4018,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     const connectedServiceAuth = await resolveWithCoordinator({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
@@ -4243,14 +4243,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     let connectedServiceAuth: Awaited<ReturnType<typeof resolveWithCoordinator>>;
     try {
@@ -4537,15 +4537,15 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     });
     const authGroupSwitchCoordinator = { switchBeforeTurn: coordinatorSwitchBeforeTurn };
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         accountUsageStore: typeof accountUsageStore;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     let connectedServiceAuth: Awaited<ReturnType<typeof resolveWithCoordinator>> = null;
     try {
@@ -4754,7 +4754,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     }
 
     const api = new NoCoordinatorApi();
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {

@@ -120,6 +120,13 @@ export type ConnectedServicesProviderMaterializerInput = Readonly<{
   validateGroupMutationCurrentness?: (
     input: ConnectedServiceGroupMutationTarget,
   ) => Promise<ConnectedServiceSharedGenerationMutationCurrentness>;
+  /**
+   * For a switch that moves one session to its own per-session member (a profile selection): the
+   * check that the write is still current for that session (isPerSessionSwitchTargetCurrent). The
+   * provider runs it inside the member home's write lock, immediately before writing credentials,
+   * as it runs `validateGroupMutationCurrentness` for a group home.
+   */
+  validateMemberCurrentBeforeMutation?: () => Promise<ConnectedServiceSharedGenerationMutationCurrentness>;
 }>;
 
 export type ConnectedServicesProviderMaterializer = (
