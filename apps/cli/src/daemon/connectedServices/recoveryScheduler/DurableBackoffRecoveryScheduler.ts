@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 
+import { logger } from '@/ui/logger';
 import { sanitizeConnectedServiceDiagnosticString } from '../diagnostics/sanitizeConnectedServiceDiagnosticString';
 
 export type DurableRecoveryStatus = 'waiting' | 'checking' | 'cancelled' | 'exhausted';
@@ -219,7 +220,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     }
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.transact) {
-      await this.pruneBeforeTransaction();
+      await this.pruneIfDue('transaction');
       const settlement = await this.deps.store.transact<DurableConditionalUpsertResult<TIntent>>(input.recoveryKey, (current) => {
         const currentIntent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (!currentIntent || !input.expectedCurrent(currentIntent)
@@ -246,7 +247,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       return settlement;
     }
     if (this.deps.store?.merge) {
-      await this.pruneBeforeTransaction();
+      await this.pruneIfDue('transaction');
       const committed = await this.deps.store.merge(input.recoveryKey, input.intent, (current, next) => {
         const currentIntent = current === null ? null : this.deps.normalizeIntent(current);
         if (!currentIntent || !input.expectedCurrent(currentIntent)) return current;
@@ -282,7 +283,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }>): Promise<DurableConditionalUpsertResult<TIntent>> {
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.transact) {
-      await this.pruneBeforeTransaction();
+      await this.pruneIfDue('transaction');
       const settlement = await this.deps.store.transact<DurableConditionalUpsertResult<TIntent>>(input.recoveryKey, (current) => {
         const currentIntent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (input.expectedCurrent && (!currentIntent || !input.expectedCurrent(currentIntent))) {
@@ -338,7 +339,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }>): Promise<TIntent> {
     this.sessionIdByRecoveryKey.set(input.recoveryKey, input.sessionId);
     if (this.deps.store?.merge) {
-      await this.pruneBeforeTransaction();
+      await this.pruneIfDue('transaction');
       const merged = await this.deps.store.merge(input.recoveryKey, input.intent, input.merge);
       if (!merged) throw new Error('durable_recovery_store_merge_removed_required_intent');
       this.memoryStore.set(input.recoveryKey, merged);
@@ -439,7 +440,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   async cancelByKey(recoveryKey: string, expectedCurrent?: (intent: TIntent) => boolean): Promise<TIntent | null> {
     if (!expectedCurrent) this.bumpCancellationVersion(recoveryKey);
     if (this.deps.store?.transact) {
-      await this.pruneBeforeTransaction();
+      await this.pruneIfDue('transaction');
       const cancelled = await this.deps.store.transact(recoveryKey, (current) => {
         const intent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
         if (expectedCurrent && (!intent || !expectedCurrent(intent))) {
@@ -487,7 +488,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     authorization: 'fresh_user_action_after_owner_loss';
   }>): Promise<TIntent | null> {
     if (!this.deps.store?.transact) return this.readByKeyPassive(input.recoveryKey);
-    await this.pruneBeforeTransaction();
+    await this.pruneIfDue('transaction');
     const rearmed = await this.deps.store.transact(input.recoveryKey, (current) => {
       const intent = current.intent === null ? null : this.deps.normalizeIntent(current.intent);
       if (!intent || current.effectClaimToken === null) {
@@ -521,13 +522,16 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     return rearmed;
   }
 
-  private async pruneBeforeTransaction(): Promise<void> {
-    if (this.terminalRecordRetentionMs === null || !this.deps.store?.prune) return;
+  private async pruneIfDue(operation: 'transaction' | 'write'): Promise<void> {
+    if (this.terminalRecordRetentionMs === null || !this.deps.store) return;
+    // Transactional housekeeping needs the store to recheck the predicate under its own lock.
+    if (operation === 'transaction' && !this.deps.store.prune) return;
     if (this.pruning) return this.pruning;
     const now = this.deps.nowMs();
     if (this.nextPruneAtMs !== null && now < this.nextPruneAtMs) return;
-    this.pruning = this.pruneTerminalRecords().then(() => {
-      this.nextPruneAtMs = now + terminalPruneIntervalMs;
+    this.nextPruneAtMs = now + terminalPruneIntervalMs;
+    this.pruning = this.pruneTerminalRecords().then(() => undefined, (error: unknown) => {
+      logger.warn('[DurableBackoffRecoveryScheduler] Failed to prune terminal recovery records', error);
     }).finally(() => { this.pruning = null; });
     return this.pruning;
   }
@@ -620,7 +624,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     }
 
     const cancellationVersion = this.getCancellationVersion(input.recoveryKey);
-    if (this.deps.store?.transact) await this.pruneBeforeTransaction();
+    if (this.deps.store?.transact) await this.pruneIfDue('transaction');
     const effectClaimToken = randomUUID();
     const durablePreparation = this.deps.store?.transact
       ? await this.deps.store.transact<DurableWakePreparation<TIntent>>(input.recoveryKey, (current) => {
@@ -1072,7 +1076,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   }
 
   private async write(recoveryKey: string, intent: TIntent): Promise<void> {
-    await this.pruneTerminalRecords();
+    await this.pruneIfDue('write');
     this.memoryStore.set(recoveryKey, intent);
     await this.deps.store?.write(recoveryKey, intent);
     this.schedule(recoveryKey, intent);
