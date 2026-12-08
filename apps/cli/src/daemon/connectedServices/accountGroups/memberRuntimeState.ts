@@ -6,6 +6,7 @@ import type {
 import {
   clearConnectedServiceAuthGroupMemberRuntimeBlockers,
   compareConnectedServiceQuotaObservationRecency,
+  isConnectedServiceCredentialHealthStatusUsable,
   isConnectedServiceQuotaObservationFresh,
 } from '@happier-dev/protocol';
 
@@ -111,12 +112,7 @@ export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
       changed = true;
     }
   }
-  if (
-    state.lastFailureKind === 'auth_expired'
-    || state.lastFailureKind === 'auth_failed'
-    || state.lastFailureKind === 'refresh_failed'
-    || state.lastFailureKind === 'account_disabled'
-  ) {
+  if (isAuthenticationFailureKind(state.lastFailureKind)) {
     for (const key of [
       'cooldownStartedAtMs',
       'cooldownUntilMs',
@@ -132,6 +128,64 @@ export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
     }
   }
   return changed ? next : state;
+}
+
+/** The recorded failure kinds that say the member's credential did not authenticate. */
+const AUTHENTICATION_FAILURE_KINDS: ReadonlySet<string> = new Set([
+  'auth_expired',
+  'auth_failed',
+  'refresh_failed',
+  'account_disabled',
+]);
+
+function isAuthenticationFailureKind(kind: string | null | undefined): boolean {
+  return typeof kind === 'string' && AUTHENTICATION_FAILURE_KINDS.has(kind);
+}
+
+function hasAuthenticationFailure(state: ConnectedServiceAuthGroupMemberRuntimeState): boolean {
+  return isAuthenticationFailureKind(state.lastFailureKind)
+    || numberOrNull(state.authInvalidUntilMs) !== null
+    || (state.credentialHealthStatus !== undefined && state.credentialHealthStatus !== null
+      && !isConnectedServiceCredentialHealthStatusUsable(state.credentialHealthStatus));
+}
+
+/**
+ * Reconciles a member with a quota read the daemon has just had answered with the member's own
+ * stored credential (ConnectedServiceQuotasCoordinator, after a successful fetch). Unlike quota
+ * headroom in general, whose snapshot may come from anywhere and proves nothing about sign-in
+ * (`reconcileMemberRuntimeStateWithFreshQuotaEvidence`), an answered fetch proves the credential
+ * authenticates now. So when the read is fresh, newer than the recorded failure and itself reports
+ * no blocker, the member's authentication failure is cleared before the quota fields are
+ * reconciled. A re-sign-in is verified by exactly this read (`happier connect quota-refresh`): on
+ * 2026-12-07 a member signed in again at 18:36 PST and refreshed its quota at 03:20Z, yet kept
+ * `needs_reauth` from 02:23Z until an operator cleared it. With no failure time nothing is proved.
+ * A disabled account is not cleared: an answered read proves the credential, not that the account
+ * is enabled (the rule the profile list applies in profileCredentialHealth.ts).
+ */
+export function reconcileMemberRuntimeStateWithAnsweredQuotaFetch(params: Readonly<{
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null;
+  quotaSnapshot: ConnectedServiceAuthGroupQuotaSnapshot;
+  quotaFreshnessMs: number;
+  policy: ConnectedServiceAuthGroupPolicyV1;
+  nowMs: number;
+}>): ConnectedServiceAuthGroupMemberRuntimeState | null {
+  const state = params.state;
+  if (!state || !hasAuthenticationFailure(state) || state.lastFailureKind === 'account_disabled') {
+    return reconcileMemberRuntimeStateWithFreshQuotaEvidence(params);
+  }
+  const failureObservedAtMs = numberOrNull(state.lastObservedAtMs);
+  const proved = failureObservedAtMs !== null
+    && params.quotaSnapshot.capturedAtMs > failureObservedAtMs
+    && isConnectedServiceQuotaObservationFresh({
+      observedAtMs: params.quotaSnapshot.capturedAtMs,
+      nowMs: params.nowMs,
+      maxAgeMs: params.quotaFreshnessMs,
+    })
+    && !params.quotaSnapshot.planUnavailable
+    && resolveConnectedServiceAuthGroupSnapshotEligibilityBlocker(params.quotaSnapshot, params.nowMs) === null;
+  if (!proved) return reconcileMemberRuntimeStateWithFreshQuotaEvidence(params);
+  const authenticated = clearConnectedServiceAuthGroupMemberAuthenticationFailure(state);
+  return reconcileMemberRuntimeStateWithFreshQuotaEvidence({ ...params, state: authenticated });
 }
 
 export function reconcileMemberRuntimeStateWithPositiveEvidence(params: Readonly<{

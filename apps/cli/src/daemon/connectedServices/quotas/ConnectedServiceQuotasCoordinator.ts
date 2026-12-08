@@ -81,7 +81,7 @@ import {
 } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import {
   logMemberRuntimeStatePositiveEvidenceClear,
-  reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  reconcileMemberRuntimeStateWithAnsweredQuotaFetch,
 } from '../accountGroups/memberRuntimeState';
 import { ConnectedServiceQuotaFetchError, type ConnectedServiceQuotaFetcher, type ConnectedServiceSubscriptionFetcher } from './types';
 import {
@@ -2574,7 +2574,8 @@ export class ConnectedServiceQuotasCoordinator {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const member = group.members.find((candidate) => candidate.profileId === input.profileId) ?? null;
       if (!member) return null;
-      const reconciledState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      // The snapshot is the fetch just answered with this member's stored credential (its caller records it).
+      const reconciledState = reconcileMemberRuntimeStateWithAnsweredQuotaFetch({
         state: member.state as ConnectedServiceAuthGroupMemberRuntimeState,
         quotaSnapshot,
         quotaFreshnessMs: this.quotaLifecycleFreshnessMs,

@@ -171,6 +171,41 @@ describe('generic usage-limit continuation through the session control boundary'
     }
   });
 
+  // A turn that completed while no live observer ran (before this runtime started) is read from the
+  // server's latest turn when the runtime restores.
+  it.each([
+    { owner: 'daemon', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'waiting', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'session', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'session', status: 'waiting', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'exhausted' },
+    { owner: 'daemon', status: 'waiting', latestTurnStatus: 'failed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'waiting' },
+  ] as const)('restores a $status $owner recovery armed at $armedAtMs as $expected when the latest turn $latestTurnStatus', async ({
+    owner, status, latestTurnStatus, armedAtMs, expected,
+  }) => {
+    const fixture = createLiveFixture({ metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status, issueFingerprint: 'quota-interruption',
+      ...(owner === 'daemon' ? { runtimeAuthRecoveryAttemptId: DAEMON_ATTEMPT_ID } : {}),
+      armedAtMs, resetAtMs: null, nextCheckAtMs: 300, attemptCount: 1, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    fixture.rawSession.latestTurnStatus = latestTurnStatus;
+    fixture.rawSession.latestTurnStatusObservedAt = COMPLETED_AT_MS;
+    try {
+      await fixture.runtime.restore();
+      expect(await getSessionStatus({ credentials, idOrPrefix: fixture.sessionId, live: false })).toMatchObject({
+        ok: true, usageLimitRecovery: { state: 'present', recovery: { status: expected, armedAtMs } },
+      });
+      expect(fixture.notifyUsageLimitWaitResumeCancelled.mock.calls).toEqual(
+        owner === 'daemon' && expected === 'cancelled'
+          ? [[{ sessionId: fixture.sessionId, attemptId: DAEMON_ATTEMPT_ID }]]
+          : [],
+      );
+    } finally {
+      fixture.runtime.dispose();
+    }
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     network.enqueue.mockResolvedValue({ didWrite: true, terminal: false });

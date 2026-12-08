@@ -536,7 +536,11 @@ import { resolveConfiguredAcpBackendFromAccountSettings } from '@/agent/acp/cata
 import { fetchSessionByIdCompat, type RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 import { listRetainedConnectedServiceMaterializationIdentityIds } from './connectedServices/materialize/cleanup/listRetainedConnectedServiceMaterializationIdentityIds';
 import { updateSessionMetadataWithRetry } from '@/session/metadata/updateSessionMetadataWithRetry';
-import { persistExplicitSessionStopUsageLimitRecoveryCancellation } from '@/session/usageLimitRecoveryControls/persistUsageLimitRecoveryFieldDurably';
+import {
+  persistExplicitSessionStopUsageLimitRecoveryCancellation,
+  persistUsageLimitRecoverySettlementAfterAccountSwitch,
+} from '@/session/usageLimitRecoveryControls/persistUsageLimitRecoveryFieldDurably';
+import { settleUsageLimitRecoveryAfterAccountSwitch } from './connectedServices/usageLimitRecovery/settleUsageLimitRecoveryAfterAccountSwitch';
 import { UsageLimitRecoveryScheduler } from './connectedServices/usageLimitRecovery/UsageLimitRecoveryScheduler';
 import { createInactiveUsageLimitRecoveryCheckOwner } from './connectedServices/usageLimitRecovery/inactiveUsageLimitRecoveryCheckOwner';
 import { resolveInactiveUsageLimitRecoverySchedulerResult } from './connectedServices/usageLimitRecovery/resolveInactiveUsageLimitRecoverySchedulerResult';
@@ -8213,7 +8217,35 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         return resultWithDiagnostics;
         };
         if (input.quotaRecovery) return await guardedQuotaRecovery.run({ ...input, quotaRecovery: input.quotaRecovery }, execute);
+        const manualSwitchStartedAtMs = Date.now();
         const result = await execute();
+        if (result.ok) {
+          await settleUsageLimitRecoveryAfterAccountSwitch({
+            sessionId: input.sessionId,
+            persistSettlement: async () => {
+              const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId: input.sessionId });
+              return rawSession
+                ? await persistUsageLimitRecoverySettlementAfterAccountSwitch({
+                    token: credentials.token,
+                    credentials,
+                    sessionId: input.sessionId,
+                    rawSession,
+                    switchStartedAtMs: manualSwitchStartedAtMs,
+                  })
+                : { kind: 'nothing_to_settle' as const };
+            },
+            cancelRuntimeAuthRecoveryAttempt: async (attempt) => await runtimeAuthRecoveryScheduler?.cancelExact(attempt),
+            cancelInactiveUsageLimitRecovery: async (sessionId) => await inactiveUsageLimitRecoveryCheckOwner.cancelSession({
+              sessionId,
+              scheduler: inactiveUsageLimitRecoveryScheduler,
+            }),
+          }).catch((error) => {
+            logger.warn('[DAEMON RUN] Failed to settle usage-limit recovery after a completed account switch', {
+              sessionId: input.sessionId,
+              error: serializeAxiosErrorForLog(error),
+            });
+          });
+        }
         if (drawForService) {
           if (!result.ok) {
             if (!result.diagnostics?.partialState && result.diagnostics?.failurePhase !== 'restart') {

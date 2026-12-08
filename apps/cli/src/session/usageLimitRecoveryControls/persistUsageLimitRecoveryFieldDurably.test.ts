@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop,
   mergeUsageLimitRecoveryFieldIntoMetadata,
+  settleUsageLimitRecoveryInMetadataAfterAccountSwitch,
 } from './persistUsageLimitRecoveryFieldDurably';
 
 const key = 'sessionUsageLimitRecoveryV1';
@@ -121,5 +122,34 @@ describe('cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop', () => {
 
     expect(cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop(terminalMetadata)).toEqual(terminalMetadata);
     expect(cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop(malformedMetadata)).toEqual(malformedMetadata);
+  });
+});
+
+describe('settleUsageLimitRecoveryInMetadataAfterAccountSwitch', () => {
+  const SWITCH_STARTED_AT_MS = 150;
+
+  it.each(['armed', 'checking', 'waiting', 'exhausted'] as const)(
+    'settles a %s recovery armed before the switch as cancelled',
+    (status) => {
+      const recovery = intent('same', { status, runtimeAuthRecoveryAttemptId: 'previous-account' });
+      const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch({ untouched: true, [key]: recovery }, SWITCH_STARTED_AT_MS);
+      const expected = { ...recovery, status: 'cancelled', nextCheckAtMs: null };
+      expect(settled).toEqual({
+        metadata: { untouched: true, [key]: expected },
+        settlement: { kind: 'settled', settled: expected },
+      });
+    },
+  );
+
+  it.each([
+    { name: 'a recovery armed after the switch began', metadata: { [key]: intent('new', { status: 'exhausted' }) } },
+    { name: 'a paused recovery', metadata: { [key]: intent('same', { status: 'paused' }) } },
+    { name: 'a cancelled recovery', metadata: { [key]: intent('same', { status: 'cancelled' }) } },
+    { name: 'no recovery', metadata: { untouched: true } },
+    { name: 'a malformed recovery', metadata: { [key]: { status: 'waiting' } } },
+  ])('leaves $name unchanged', ({ metadata }) => {
+    const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(metadata, SWITCH_STARTED_AT_MS);
+    expect(settled.metadata).toBe(metadata);
+    expect(settled.settlement).toEqual({ kind: 'nothing_to_settle' });
   });
 });

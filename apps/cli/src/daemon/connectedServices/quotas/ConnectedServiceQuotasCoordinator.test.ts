@@ -9531,7 +9531,18 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
     { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
     { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
-  ])('clears persisted member quota blockers only for $name', async ({ limitId, ageMs, failureAgeMs, clears, credentialReadMs }) => {
+    // A re-signed member: a quota read answered after the recorded authentication failure.
+    { name: 'answered probe after an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'probe captured before an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 20_000, failureAgeMs: 10_000, clears: false },
+  ] as ReadonlyArray<Readonly<{
+    name: string;
+    failure?: 'auth_expired';
+    limitId: string | undefined;
+    credentialReadMs?: number;
+    ageMs: number;
+    failureAgeMs: number;
+    clears: boolean;
+  }>>)('clears persisted member quota blockers only for $name', async ({ failure, limitId, ageMs, failureAgeMs, clears, credentialReadMs }) => {
     const now = 1_000_000;
     let clock = now;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
@@ -9579,13 +9590,20 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           profileId: 'backup',
           priority: 1,
           enabled: true,
-          state: {
-            quotaExhaustedUntilMs: now + 500_000,
-            lastFailureKind: 'usage_limit',
-            ...(limitId ? { lastFailureProviderLimitId: limitId } : {}),
-            lastObservedAtMs: now - failureAgeMs,
-            providerResetsAtMs: now + 500_000,
-          },
+          state: failure === 'auth_expired'
+            ? {
+                credentialHealthStatus: 'needs_reauth',
+                authInvalidUntilMs: now + 500_000,
+                lastFailureKind: 'auth_expired',
+                lastObservedAtMs: now - failureAgeMs,
+              }
+            : {
+                quotaExhaustedUntilMs: now + 500_000,
+                lastFailureKind: 'usage_limit',
+                ...(limitId ? { lastFailureProviderLimitId: limitId } : {}),
+                lastObservedAtMs: now - failureAgeMs,
+                providerResetsAtMs: now + 500_000,
+              },
           createdAt: 1,
           updatedAt: 2,
         },
@@ -9686,6 +9704,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     expect(memberState?.providerResetsAtMs).toBeUndefined();
     expect(memberState?.lastObservedAtMs).toBeUndefined();
     expect(memberState?.lastFailureProviderLimitId).toBeUndefined();
+    expect(memberState?.credentialHealthStatus).toBeUndefined();
+    expect(memberState?.authInvalidUntilMs).toBeUndefined();
   });
 
   it('does not emit quota lifecycle transitions from probe state', async () => {

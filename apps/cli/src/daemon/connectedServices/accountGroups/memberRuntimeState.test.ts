@@ -10,6 +10,7 @@ import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from './selection/sele
 import {
   buildObservedFailureMemberRuntimeState,
   persistMemberRuntimeStateWithPositiveEvidence,
+  reconcileMemberRuntimeStateWithAnsweredQuotaFetch,
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
   reconcileMemberRuntimeStateWithPositiveEvidence,
 } from './memberRuntimeState';
@@ -506,5 +507,55 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
       policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
       nowMs: 10_000,
     })).toEqual({});
+  });
+});
+
+describe('reconcileMemberRuntimeStateWithAnsweredQuotaFetch', () => {
+  // 2026-12-07: a member re-signed in, its quota refresh succeeded at 03:20Z, and its record still
+  // said needs_reauth from 02:23Z.
+  const failedAtMs = Date.parse('2026-12-08T02:23:00.000Z');
+  const refreshedAtMs = Date.parse('2026-12-08T03:20:00.000Z');
+  const needsReauth = {
+    credentialHealthStatus: 'needs_reauth' as const,
+    authInvalidUntilMs: failedAtMs + 300_000,
+    lastFailureKind: 'auth_expired',
+    lastObservedAtMs: failedAtMs,
+  };
+  const answered = (capturedAtMs: number) => ({
+    capturedAtMs,
+    effectiveRemainingPercent: 80,
+    meters: [{ meterId: 'weekly', providerLimitId: 'weekly', limitCategory: 'usage_limit' as const, remainingPct: 80, resetAtMs: null }],
+  });
+  type AnsweredFetch = Parameters<typeof reconcileMemberRuntimeStateWithAnsweredQuotaFetch>[0];
+  const reconcile = (state: AnsweredFetch['state'], quotaSnapshot: AnsweredFetch['quotaSnapshot']): AnsweredFetch => ({
+    state,
+    quotaSnapshot,
+    quotaFreshnessMs: 60_000,
+    policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+    nowMs: refreshedAtMs,
+  });
+
+  it.each([
+    { name: 'clears the record when the read is newer than the failure', state: needsReauth, snapshot: answered(refreshedAtMs), expected: {} },
+    { name: 'keeps the record when the read predates the failure', state: needsReauth, snapshot: answered(failedAtMs - 1), expected: needsReauth },
+    { name: 'keeps the record when the read is not fresh', state: needsReauth, snapshot: answered(refreshedAtMs - 120_000), expected: needsReauth },
+    { name: 'keeps a disabled account', state: { ...needsReauth, lastFailureKind: 'account_disabled' }, snapshot: answered(refreshedAtMs),
+      expected: { ...needsReauth, lastFailureKind: 'account_disabled' } },
+    { name: 'keeps the record when the read itself reports invalid authentication', state: needsReauth,
+      snapshot: { ...answered(refreshedAtMs), meters: [{ meterId: 'auth', providerLimitId: 'auth', limitCategory: 'auth_invalid' as const, remainingPct: 0, resetAtMs: null }] },
+      expected: needsReauth },
+    { name: 'keeps a record with no failure time', state: { credentialHealthStatus: 'needs_reauth' as const }, snapshot: answered(refreshedAtMs),
+      expected: { credentialHealthStatus: 'needs_reauth' } },
+    { name: 'clears an older authentication block beside a later usage limit and reconciles the limit',
+      state: { authInvalidUntilMs: failedAtMs + 300_000, credentialHealthStatus: 'needs_reauth' as const, lastFailureKind: 'usage_limit',
+        lastFailureProviderLimitId: 'weekly', lastObservedAtMs: failedAtMs, quotaExhaustedUntilMs: failedAtMs + 600_000 },
+      snapshot: answered(refreshedAtMs), expected: {} },
+  ])('$name', ({ state, snapshot, expected }) => {
+    expect(reconcileMemberRuntimeStateWithAnsweredQuotaFetch(reconcile(state, snapshot))).toEqual(expected);
+  });
+
+  it('is the only quota path that lifts an authentication failure', () => {
+    // Quota headroom from an arbitrary snapshot source proves nothing about sign-in.
+    expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence(reconcile(needsReauth, answered(refreshedAtMs)))).toBe(needsReauth);
   });
 });
