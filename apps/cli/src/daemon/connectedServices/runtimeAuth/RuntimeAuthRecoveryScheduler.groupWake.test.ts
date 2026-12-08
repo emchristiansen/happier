@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { RuntimeAuthRecoveryScheduler } from './RuntimeAuthRecoveryScheduler';
+import type { TransactionalRecoveryStore } from '../recoveryScheduler/DurableBackoffRecoveryScheduler';
+import { RuntimeAuthRecoveryScheduler, type RuntimeAuthRecoveryIntent } from './RuntimeAuthRecoveryScheduler';
 import { NO_ELIGIBLE_MEMBER_RECHECK_MS } from './resolveRuntimeAuthRecoveryResultDisposition';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
@@ -100,6 +101,85 @@ describe('runtime-auth recovery waiting for a group member with room', () => {
       expect(draws).toBe(1);
     } finally {
       scheduler.dispose();
+    }
+  });
+});
+
+// Persisted JSON is the storage boundary a restarted daemon reads; the scheduler normalizes each row.
+function createSerializedStore(): TransactionalRecoveryStore<RuntimeAuthRecoveryIntent> & Readonly<{
+  rewrite: (key: string, edit: (row: Record<string, unknown>) => Record<string, unknown>) => void;
+}> {
+  const rows = new Map<string, string>();
+  const claims = new Map<string, string>();
+  const read = (key: string): unknown => {
+    const value = rows.get(key);
+    return value === undefined ? null : JSON.parse(value) as unknown;
+  };
+  return {
+    read,
+    readAll: () => [...rows.keys()].map((key) => [key, read(key)] as const),
+    write: (key, intent) => { rows.set(key, JSON.stringify(intent)); },
+    remove: (key) => { rows.delete(key); claims.delete(key); },
+    transact: (key, transaction) => {
+      const value = rows.get(key);
+      const intent = value === undefined ? null : JSON.parse(value) as RuntimeAuthRecoveryIntent;
+      const next = transaction({ intent, effectClaimToken: claims.get(key) ?? null });
+      if (next.intent === null) {
+        rows.delete(key);
+        claims.delete(key);
+      } else {
+        rows.set(key, JSON.stringify(next.intent));
+        if (next.effectClaimToken === null) claims.delete(key);
+        else claims.set(key, next.effectClaimToken);
+      }
+      return next.result;
+    },
+    rewrite: (key, edit) => {
+      const value = rows.get(key);
+      if (value !== undefined) rows.set(key, JSON.stringify(edit(JSON.parse(value) as Record<string, unknown>)));
+    },
+  };
+}
+
+describe('runtime-auth group-member-room wait restored at daemon start', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('draws again within the recheck cap when a predecessor saved a distant deadline and no wake event comes', async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const store = createSerializedStore();
+    const exhausted = async () => ({ status: 'no_eligible_member', generation: 3, groupExhausted: true,
+      retryAtMs: GUARANTEED_RESET_AT_MS, excluded: [] });
+    const predecessor = new RuntimeAuthRecoveryScheduler({
+      durableStore: store, nowMs: () => Date.now(), baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: exhausted,
+    });
+    await predecessor.beginClassifiedFailure({ sessionId: 'restored', switchesThisTurn: 0, classification: usageLimit('team') });
+    await predecessor.wake({ sessionId: 'restored', reason: 'manual' });
+    predecessor.dispose();
+    const [[key]] = store.readAll?.() ?? [];
+    // A predecessor without the cap saved the guaranteed reset, two days out, and no attempt id.
+    store.rewrite(key, ({ attemptId: _attemptId, ...row }) => ({ ...row, nextRetryAtMs: GUARANTEED_RESET_AT_MS }));
+
+    vi.setSystemTime(10_000);
+    const draws: string[] = [];
+    const restarted = new RuntimeAuthRecoveryScheduler({
+      durableStore: store, nowMs: () => Date.now(), baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: async ({ sessionId }) => {
+        draws.push(sessionId);
+        return { status: 'switched', activeProfileId: 'fresh', generation: 4, restartRequested: true };
+      },
+    });
+    try {
+      expect(restarted.hydrate()).toEqual([expect.objectContaining({
+        status: 'waiting', lastError: 'no_eligible_member', nextRetryAtMs: GUARANTEED_RESET_AT_MS,
+      })]);
+      await vi.advanceTimersByTimeAsync(NO_ELIGIBLE_MEMBER_RECHECK_MS - 1);
+      expect(draws).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(draws).toEqual(['restored']);
+      expect(restarted.read('restored')?.status).not.toBe('waiting');
+    } finally {
+      restarted.dispose();
     }
   });
 });

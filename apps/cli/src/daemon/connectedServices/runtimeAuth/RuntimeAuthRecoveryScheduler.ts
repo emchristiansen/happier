@@ -37,7 +37,10 @@ import {
   readRuntimeAuthRecoverySwitchResult,
   resolveRuntimeAuthRecoveryProof,
 } from './resolveRuntimeAuthRecoveryOutcome';
-import { resolveRuntimeAuthRecoveryResultDisposition } from './resolveRuntimeAuthRecoveryResultDisposition';
+import {
+  NO_ELIGIBLE_MEMBER_RECHECK_MS,
+  resolveRuntimeAuthRecoveryResultDisposition,
+} from './resolveRuntimeAuthRecoveryResultDisposition';
 import { buildRuntimeAuthRecoveryKey } from './recoveryKey/runtimeAuthRecoveryKey';
 import {
   buildRuntimeAuthRecoveryScheduledUxDiagnostic,
@@ -1385,6 +1388,16 @@ function isMovedOffWaitingMember(
     && intent.profileId !== member.profileId;
 }
 
+// The capped deadline of a wait restored at hydrate, while the intent still holds the saved deadline.
+function readRestoredWaitCap(
+  caps: ReadonlyMap<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>,
+  intent: RuntimeAuthRecoveryIntent,
+): number | null {
+  if (intent.status !== 'waiting' || intent.nextRetryAtMs === null) return null;
+  const cap = caps.get(buildRecoveryKeyForIntent(intent));
+  return cap && cap.savedNextRetryAtMs === intent.nextRetryAtMs ? cap.cappedNextRetryAtMs : null;
+}
+
 type RuntimeAuthPendingProofTarget = Readonly<{
   activeProfileId: string | null;
   generation: number | null;
@@ -1454,6 +1467,10 @@ export class RuntimeAuthRecoveryScheduler {
   private pendingVisibleEventRetryDelayMs = 10_000;
   private pendingVisibleEventDrainError: ((error: unknown) => void) | null = null;
   private disposed = false;
+  // Restored group-member-room waits whose saved deadline lies past the recheck cap, keyed by recovery
+  // key: the saved deadline and the capped one armed instead. A later settlement writes a new deadline,
+  // which no longer matches the saved one, so the cap applies to the restored wait only.
+  private readonly restoredWaitCaps = new Map<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>();
 
   constructor(private readonly deps: RuntimeAuthRecoverySchedulerDeps) {
     this.baseBackoffMs = normalizePositiveInteger(deps.baseBackoffMs, DEFAULT_RUNTIME_AUTH_RECOVERY_BASE_BACKOFF_MS);
@@ -1513,7 +1530,7 @@ export class RuntimeAuthRecoveryScheduler {
         : intent.status === 'recovered'
           ? 'cancelled'
           : intent.status,
-      getNextRetryAtMs: (intent) => intent.nextRetryAtMs ?? (
+      getNextRetryAtMs: (intent) => readRestoredWaitCap(this.restoredWaitCaps, intent) ?? intent.nextRetryAtMs ?? (
         intent.status === 'waiting' && intent.lastSettledTransition === 'working'
           && intent.attemptId && restoredInitialAttemptIds.has(intent.attemptId)
           ? deps.nowMs() : null
@@ -1523,13 +1540,16 @@ export class RuntimeAuthRecoveryScheduler {
         : intent.attemptCount,
       // Proof observations do not run recovery attempts. The durable scheduler
       // treats zero as no attempt ceiling; targeted recovery keeps its budget.
+      // A credential-revision wait has no ceiling in any recovery, a limit-reset one included.
       getMaxAttempts: (intent) => observeProofWithoutRecovery(intent)
         ? 0
-        : deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
-          ? intent.maxAttempts
-          : isRuntimeAuthDurableWaitIntent(intent)
-            ? Number.MAX_SAFE_INTEGER
-            : intent.maxAttempts,
+        : intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError)
+          ? Number.MAX_SAFE_INTEGER
+          : deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
+            ? intent.maxAttempts
+            : isRuntimeAuthDurableWaitIntent(intent)
+              ? Number.MAX_SAFE_INTEGER
+              : intent.maxAttempts,
       observeBeforeEffectClaim: (intent, reason) => {
         const resetAtMs = intent.classification.resetsAtMs;
         if (reason === 'timer' && intent.status === 'waiting' && intent.lastError === 'awaiting_limit_reset'
@@ -2083,6 +2103,17 @@ export class RuntimeAuthRecoveryScheduler {
 
   /** Arms persisted waits; recovery runs asynchronously through the normal timer gate. */
   hydrate(): ReadonlyArray<RuntimeAuthRecoveryIntent> {
+    // A wait saved before the recheck cap existed, or by a draw whose event hooks this process
+    // will not replay, gets the same backstop as a new draw: it draws again within the cap.
+    const capAtMs = this.deps.nowMs() + NO_ELIGIBLE_MEMBER_RECHECK_MS;
+    for (const intent of this.scheduler.hydratePassive()) {
+      if (intent.groupId === null || intent.nextRetryAtMs === null || intent.nextRetryAtMs <= capAtMs) continue;
+      if (!isWaitingForGroupMemberRoom(intent, { serviceId: intent.serviceId, groupId: intent.groupId })) continue;
+      this.restoredWaitCaps.set(buildRecoveryKeyForIntent(intent), {
+        savedNextRetryAtMs: intent.nextRetryAtMs,
+        cappedNextRetryAtMs: capAtMs,
+      });
+    }
     return this.scheduler.hydrate();
   }
 
