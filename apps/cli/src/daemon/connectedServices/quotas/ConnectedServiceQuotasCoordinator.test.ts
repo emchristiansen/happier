@@ -9576,7 +9576,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         providerEmail: 'backup@example.com',
       },
     });
-    const group = {
+    let group: ConnectedServiceAuthGroupV1 = {
       v: 1,
       serviceId: 'openai-codex',
       groupId: 'team',
@@ -9621,7 +9621,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       ],
       createdAt: 1,
       updatedAt: 2,
-    } as const;
+    };
     type RuntimeStatePatchCall = Readonly<{
       serviceId: 'openai-codex';
       groupId: string;
@@ -9640,15 +9640,18 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         state: ConnectedServiceAuthGroupMemberStateV1Schema,
       }).strict()).default([]),
     });
+    let acceptsCredentialGuard = false;
     const legacyPatch = legacyServer ? vi.spyOn(axios, 'patch').mockImplementation(async (_url, body) => {
-      const parsed = legacySchema.safeParse(body);
+      const schema = acceptsCredentialGuard ? ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema : legacySchema;
+      const parsed = schema.safeParse(body);
       if (!parsed.success) {
         throw Object.assign(new AxiosError('invalid parameters'), {
           response: { status: 400, data: { error: 'invalid-params' } },
         });
       }
-      const updatedMember = { ...group.members[0], state: parsed.data.memberStates[0]!.state };
-      return { status: 200, data: { group: { ...group, members: [updatedMember], runtimeStateRevision: 1 } } };
+      const updatedMember = { ...group.members[0]!, state: parsed.data.memberStates[0]!.state };
+      group = { ...group, members: [updatedMember], runtimeStateRevision: group.runtimeStateRevision + 1 };
+      return { status: 200, data: { group } };
     }) : null;
     const api = {
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
@@ -9718,13 +9721,20 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
 
     if (legacyPatch) {
+      acceptsCredentialGuard = true;
+      clock += 1;
+      await probeGroupQuotaSnapshots.call(coordinator, { serviceId: 'openai-codex', groupId: 'team', profileIds: ['backup'] });
       const bodies = legacyPatch.mock.calls.map(([, body]) => body);
       legacyPatch.mockRestore();
       const guards = { expectedGeneration: 4, expectedRuntimeStateRevision: 0 };
       expect(bodies).toEqual([
         { ...guards, memberStates: [{ profileId: 'backup', state: {}, expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }] },
-        { ...guards, memberStates: [{ profileId: 'backup', state: { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000 } }] },
+        { ...guards, memberStates: [{ profileId: 'backup', state: { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000, lastObservedAtMs: now - failureAgeMs } }] },
+        { ...guards, expectedRuntimeStateRevision: 1, memberStates: [{ profileId: 'backup', expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', state: expect.any(Object) }] },
       ]);
+      expect(group.runtimeStateRevision).toBe(2);
+      expect(group.members[0]!.state.credentialHealthStatus).toBeUndefined();
+      expect(group.members[0]!.state.authInvalidUntilMs).toBeUndefined();
       return;
     }
     expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledTimes(clears ? 1 : 0);

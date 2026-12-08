@@ -335,7 +335,7 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
       policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, cooldownMs: 30_000 },
       nowMs,
     });
-    if (clears) expect(reconciled).toEqual({ authInvalidUntilMs: 500_000 });
+    if (clears) expect(reconciled).toEqual({ authInvalidUntilMs: 500_000, lastObservedAtMs: state.lastObservedAtMs });
     else expect(reconciled).toBe(state);
   });
 
@@ -476,6 +476,7 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
       nowMs: 31_000,
     })).toEqual({
       authInvalidUntilMs: 10_000,
+      lastObservedAtMs: allBlockers.lastObservedAtMs,
       capacityLimitedUntilMs: 10_000,
       credentialHealthStatus: 'needs_reauth',
       planUnavailableUntilMs: 10_000,

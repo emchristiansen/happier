@@ -440,7 +440,6 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     if (state.lastFailureKind === 'usage_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
-      delete next.lastObservedAtMs;
     }
     changed = true;
   }
@@ -456,11 +455,14 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     if (state.lastFailureKind === 'rate_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
-      delete next.lastObservedAtMs;
     }
     changed = true;
   }
 
+  // A later credential-bound probe needs the observation time of a remaining authentication failure.
+  if (state.lastFailureKind && !next.lastFailureKind && !hasAuthenticationFailure(next)) {
+    delete next.lastObservedAtMs;
+  }
   return changed ? next : state;
 }
 
