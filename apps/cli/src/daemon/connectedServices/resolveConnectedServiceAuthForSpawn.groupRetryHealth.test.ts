@@ -16,7 +16,7 @@ import type { Credentials } from '@/persistence';
 
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import { ConnectedServiceRefreshCoordinator } from './refresh/ConnectedServiceRefreshCoordinator';
-import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings } from './resolveConnectedServiceAuthForSpawn';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '@/daemon/connectedServices/connectedServiceSpawnNativeSource';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from './runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
 
@@ -152,7 +152,7 @@ async function resolveAfterGroupRetry(shape: 'oauth' | 'token', mode: HealthMode
     processEnv,
   });
 
-  const outcome = await resolveConnectedServiceAuthForSpawn({
+  const outcome = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
     agentId: 'claude',
     credentialRefreshService,
@@ -168,7 +168,7 @@ async function resolveAfterGroupRetry(shape: 'oauth' | 'token', mode: HealthMode
     nowMs: () => NOW,
     processEnv,
     authGroupSwitchCoordinator,
-  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawn>[0]).then(
+  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0]).then(
     (auth) => ({ kind: 'resolved' as const, auth }),
     (error: unknown) => ({ kind: 'refused' as const, error }),
   );

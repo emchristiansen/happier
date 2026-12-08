@@ -296,7 +296,6 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
         action,
         switchReason,
         failureDriven: true,
-        turnDeferralQueue: { getTurnLifecycleState: () => { throw new Error('a failure-driven switch never reads turn deferral'); } } as never,
       }),
   });
   const continuationTargets: unknown[] = [];
