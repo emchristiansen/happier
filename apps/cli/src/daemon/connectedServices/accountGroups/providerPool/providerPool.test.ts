@@ -139,7 +139,7 @@ describe('migrateDirectBindingsToProviderPools', () => {
       readStoredSessionBindings: async () => null,
       registerCurrentTargets: () => {},
       persistSpawnOptions: async (tracked) => { persisted.push(tracked.happySessionId ?? ''); },
-      persistSessionBindings: async () => {},
+      rewriteStoredSessionBindings: async () => {},
     });
 
     expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-direct', pid: 11, rewrittenServiceIds: ['claude-subscription'] }]);
@@ -169,7 +169,7 @@ describe('migrateDirectBindingsToProviderPools', () => {
       readStoredSessionBindings: async () => null,
       registerCurrentTargets: () => { throw new Error('must not re-register'); },
       persistSpawnOptions: async () => { throw new Error('must not persist'); },
-      persistSessionBindings: async () => { throw new Error('must not persist'); },
+      rewriteStoredSessionBindings: async () => { throw new Error('must not persist'); },
     });
     expect(outcomes).toMatchObject([{ kind: 'refused', sessionId: 'sess-direct', error: { errorCode: 'provider_pool_missing' } }]);
     expect(direct.spawnOptions).toEqual(before);
@@ -207,7 +207,11 @@ it('rewrites under the session lock from the binding current there, also in the 
       },
       registerCurrentTargets: () => { registered += 1; },
       persistSpawnOptions: async () => {},
-      persistSessionBindings: async (stored) => { storedOnServer.push(stored); },
+      // The server copies mirror each session's metadata, as the switch left them.
+      rewriteStoredSessionBindings: async ({ sessionId, rewrite }) => {
+        const next = rewrite(sessionId === 'sess-b' ? switchedBinding : { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } });
+        if (next) storedOnServer.push({ sessionId, bindings: next });
+      },
     });
     expect(poolReads).toBe(1);
     expect(locked).toEqual(['sess-a', 'sess-b']);
@@ -238,12 +242,38 @@ describe('migrateDirectBindingsToProviderPools for a runner the daemon holds no 
         : null,
       registerCurrentTargets: () => {},
       persistSpawnOptions: async () => { throw new Error('a runner without spawn options has no respawn descriptor to write'); },
-      persistSessionBindings: async (stored) => { storedOnServer.push(stored); },
+      rewriteStoredSessionBindings: async ({ sessionId, rewrite }) => {
+        const next = rewrite({ v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } });
+        if (next) storedOnServer.push({ sessionId, bindings: next });
+      },
     });
     expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-role', pid: 31, rewrittenServiceIds: ['claude-subscription'] }]);
     expect(storedOnServer).toEqual([{
       sessionId: 'sess-role',
       bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } } },
     }]);
+  });
+});
+
+describe('the server copy is rewritten from the copy its update reads (2026-12-08 write-back race)', () => {
+  it('leaves a stored binding a switch already moved to the pool, though the daemon read the old direct one', async () => {
+    const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-race', pid: 41 };
+    const direct = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } };
+    // Between the repair's read and its write, a switch moved the session onto the pool's other member.
+    const movedBySwitch = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'spare' } } };
+    let serverCopy: unknown = direct;
+    await migrateDirectBindingsToProviderPools({
+      sessions: [roleSession],
+      listConnectedServiceAuthGroups: async () => [claudeAll],
+      runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      readStoredSessionBindings: async () => { const read = serverCopy; serverCopy = movedBySwitch; return read; },
+      registerCurrentTargets: () => {},
+      persistSpawnOptions: async () => {},
+      rewriteStoredSessionBindings: async ({ rewrite }) => {
+        const next = rewrite(serverCopy);
+        if (next) serverCopy = next;
+      },
+    });
+    expect(serverCopy).toEqual(movedBySwitch);
   });
 });

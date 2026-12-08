@@ -423,6 +423,7 @@ import {
 } from './connectedServices/runtimeAuth/resolveReactiveRuntimeAuthRecoveryClear';
 import type { ConnectedServiceRuntimeFailureClassification } from './connectedServices/runtimeAuth/types';
 import { createRecoveryIntentFileStore } from './connectedServices/recoveryScheduler/recoveryIntentFileStore';
+import { resolveAppliedGenerationSwitchBinding } from './connectedServices/sessionAuthSwitch/resolveAppliedGenerationSwitchBinding';
 import {
   refuseSingleAccountBindings,
   switchSessionConnectedServiceAuth,
@@ -964,6 +965,29 @@ async function readStoredSessionConnectedServiceBindings(params: Readonly<{
   const rawSession = await fetchSessionByIdCompat({ token: params.credentials.token, sessionId: params.sessionId });
   const metadata = rawSession ? tryDecryptSessionMetadata({ credentials: params.credentials, rawSession }) : null;
   return (metadata as { connectedServices?: unknown } | null)?.connectedServices ?? null;
+}
+
+/**
+ * Rewrites a session's server-stored connected-service bindings inside the metadata update, from the
+ * copy that update reads (and re-reads on a version conflict); `rewrite` returns null to leave it.
+ */
+async function rewriteStoredSessionConnectedServiceBindings(params: Readonly<{
+  credentials: Credentials;
+  sessionId: string;
+  rewrite: (storedBindingsRaw: unknown) => ConnectedServiceBindingsV1 | null;
+}>): Promise<void> {
+  const rawSession = await fetchSessionByIdCompat({ token: params.credentials.token, sessionId: params.sessionId });
+  if (!rawSession) return;
+  await updateSessionMetadataWithRetry({
+    token: params.credentials.token,
+    credentials: params.credentials,
+    sessionId: params.sessionId,
+    rawSession,
+    updater: (metadata) => {
+      const rewritten = params.rewrite(metadata.connectedServices);
+      return rewritten ? { ...metadata, connectedServices: rewritten, connectedServicesUpdatedAt: Date.now() } : metadata;
+    },
+  });
 }
 
 async function readSessionPreSwitchUsageLimitRecovery(params: Readonly<{
@@ -3302,12 +3326,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
             readStoredSessionBindings: async (storedSessionId) =>
               await readStoredSessionConnectedServiceBindings({ credentials, sessionId: storedSessionId }),
-            persistSessionBindings: async ({ sessionId: storedSessionId, bindings }) => {
-              await persistSessionConnectedServiceBindings({
-                credentials,
-                sessionId: storedSessionId,
-                normalizedBindings: bindings,
-              });
+            rewriteStoredSessionBindings: async ({ sessionId: storedSessionId, rewrite }) => {
+              await rewriteStoredSessionConnectedServiceBindings({ credentials, sessionId: storedSessionId, rewrite });
             },
             persistSpawnOptions: async (tracked) => {
               if (!tracked.spawnOptions) return;
@@ -6264,6 +6284,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             : () => [...getCurrentChildren(), tracked];
           const agentId = resolveTrackedSessionCatalogAgentId(tracked);
           const serviceId = ConnectedServiceIdSchema.parse(generationInput.serviceId);
+          const switchBinding = resolveAppliedGenerationSwitchBinding({
+            serviceId,
+            groupId: generationInput.groupId,
+            activeProfileId,
+            perSessionBinding: generationInput.perSessionBinding ?? null,
+            currentBindingsRaw: tracked.spawnOptions?.connectedServices,
+          });
+          if (switchBinding.kind === 'refused') {
+            return { ok: false, errorCode: switchBinding.errorCode };
+          }
           // K5:fsm_switch reactive + proactive-quota auth-generation apply routes through the FSM
           // (hot-apply-in-place when eligible, else gated restart-resume with reachability + deferral).
 		          const result = await switchSessionConnectedServiceAuth({
@@ -6486,20 +6516,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               bindings: {
                 v: 1,
                 bindingsByServiceId: {
-                  [serviceId]: generationInput.perSessionBinding
-                    ? generationInput.perSessionBinding
-                    : generationInput.groupId === null
-                    ? {
-                        source: 'connected',
-                        selection: 'profile',
-                        profileId: activeProfileId,
-                      }
-                    : {
-                        source: 'connected',
-                        selection: 'group',
-                        groupId: generationInput.groupId,
-                        profileId: activeProfileId,
-                      },
+                  [serviceId]: switchBinding.binding,
                 },
               },
               ...(generationInput.perSessionBinding
