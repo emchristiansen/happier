@@ -147,6 +147,10 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
   }) => {
     const continuation = body.deliveryMode === 'continuation_if_no_queued_user_input';
     if (continuation) continuationRequests.push(body.localId);
+    // Pending owns replay deduplication: a local id it already holds is not written again.
+    if (pending.some((entry) => entry.localId === body.localId)) {
+      return { didWrite: false, terminal: false, suppressed: false };
+    }
     if (continuation && pending.some((entry) => !entry.continuation)) {
       return { didWrite: false, terminal: false, suppressed: true };
     }
@@ -301,7 +305,9 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     launchSelection,
     classification: provider.observe('a'),
   });
-  const recovery = handleConnectedServiceRuntimeAuthFailureForSession({
+  // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
+  // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
+  const recover = () => handleConnectedServiceRuntimeAuthFailureForSession({
     getChildren: () => [tracked, bystander],
     sessionId,
     switchesThisTurn: 0,
@@ -325,7 +331,8 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     },
     emitSessionEvent: () => {},
   } as any);
-  return { recovery, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
+  const recovery = recover();
+  return { recovery, recover, tracked, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
 }
 
 describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
@@ -396,4 +403,61 @@ describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session m
     expect(run.server.continuationRequests).toHaveLength(1);
     expect(run.server.pending).toEqual([userMessage]);
   });
+
+  it('a replay after the restart onto the new member continues under the same identity: one continuation in Pending', async () => {
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart() });
+    expect(await run.recovery).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
+    expect(run.server.continuationRequests).toHaveLength(1);
+    launchReplacementRunner(run);
+
+    // The same recovery replayed (the durable scheduler retrying it, or a duplicate report).
+    const replayed = await run.recover();
+    expect(replayed).toMatchObject({
+      status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd', mode: 'restart_resume' },
+    });
+    // No second restart, no second draw.
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun', 'outer-restart-completed']);
+    expect(run.ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['d']);
+    // Offered again under the identity recorded before the first offer; Pending holds it once.
+    expect(run.server.continuationRequests).toHaveLength(2);
+    expect(new Set(run.server.continuationRequests).size).toBe(1);
+    expect(run.server.pending).toEqual([
+      { localId: run.server.continuationRequests[0], text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
+    ]);
+  });
+
+  it('a continuation lost after the restart is delivered by the replay, exactly once', async () => {
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart() });
+    // The first offer does not reach Pending (the daemon died, or the write failed): the recovery
+    // owner fails and its durable intent is retried.
+    transport.enqueuePendingQueueV2MessageViaHttp.mockRejectedValueOnce(new Error('pending write lost'));
+    await expect(run.recovery).rejects.toThrow();
+    expect(run.server.pending).toEqual([]);
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun', 'outer-restart-completed']);
+    launchReplacementRunner(run);
+
+    const replayed = await run.recover();
+    expect(replayed).toMatchObject({
+      status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd', mode: 'restart_resume' },
+    });
+    expect(run.effects).toEqual(['persist', 'outer-restart-begun', 'outer-restart-completed']);
+    expect(run.server.pending).toEqual([
+      { localId: expect.any(String), text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT, continuation: true },
+    ]);
+    // The same identity both times: a replay never makes a second continuation.
+    expect(new Set([...run.server.continuationRequests, run.server.pending[0]!.localId]).size).toBe(1);
+  });
 });
+
+/**
+ * The recovery owner's restart has launched the replacement runner on the persisted bindings: its
+ * spawn site records the launched bindings (the effect owner's readback the per-session replay
+ * reads to tell a performed restart from one still to request).
+ */
+function launchReplacementRunner(run: Awaited<ReturnType<typeof failOver>>): void {
+  const persisted = run.persisted.at(-1);
+  if (!persisted) throw new Error('expected the switch to have persisted the new member');
+  const tracked = run.tracked as unknown as { spawnOptions: Record<string, unknown>; launchedConnectedServices?: unknown };
+  tracked.spawnOptions = { ...tracked.spawnOptions, connectedServices: persisted.bindings };
+  tracked.launchedConnectedServices = persisted.bindings;
+}

@@ -21,6 +21,7 @@ import {
 } from './claudeRuntimeAuthSharedGroupSurfaceMetadata';
 import { resolveClaudeConnectedServiceCandidatePersistedSessionFile } from './resolveClaudeConnectedServiceCandidatePersistedSessionFile';
 import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 
 function readCredentialRecord(value: unknown): ConnectedServiceCredentialRecordV1 | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -80,6 +81,17 @@ function buildSelection(params: Readonly<{
   credentialRevision?: Parameters<ReturnType<typeof createConnectedServiceGroupMutationCurrentnessValidator>>[0]['credentialRevision'];
 }>): ConnectedServiceResolvedSelection | null {
   const binding = readBinding(params.binding);
+  // A per-session pool's target is the session's own member, materialized in that member's own
+  // home exactly as at spawn (resolveConnectedServiceAuthForSpawn), never in the shared group home.
+  const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(binding);
+  if (perSessionTargetProfileId) {
+    return {
+      kind: 'profile',
+      serviceId: params.serviceId,
+      profileId: perSessionTargetProfileId,
+      record: params.record,
+    };
+  }
   if (binding?.selection === 'group') {
     const groupId = typeof params.groupId === 'string' && params.groupId.trim().length > 0
       ? params.groupId.trim()

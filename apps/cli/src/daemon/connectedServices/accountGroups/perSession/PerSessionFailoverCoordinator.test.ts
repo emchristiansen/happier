@@ -14,7 +14,7 @@ import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/s
 import { normalizeConnectedServiceAuthGroupPolicy } from '../switching/buildConnectedServiceAuthGroupSwitchState';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/pipeline/switchPipeline';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
-import { PerSessionFailoverCoordinator, type PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
+import { PerSessionFailoverCoordinator, type PerSessionApplyResult, type PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
 
 const NOW = 2_000_000;
 
@@ -78,7 +78,7 @@ async function fixture(options: Readonly<{
     member: { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 },
     currentProfileId: 'a',
   };
-  const applyAssignment = vi.fn(async (input: Parameters<ConstructorParameters<typeof PerSessionFailoverCoordinator>[0]['applyAssignment']>[0]) => {
+  const applyAssignment = vi.fn(async (input: Parameters<ConstructorParameters<typeof PerSessionFailoverCoordinator>[0]['applyAssignment']>[0]): Promise<PerSessionApplyResult> => {
     binding = { ...binding, materializedAssignment: input.binding.materializedAssignment };
     return { ok: true, action: 'restart_requested' };
   });
@@ -407,5 +407,75 @@ describe('PerSessionFailoverCoordinator under per_session_uniform', () => {
     const softmax = await fixture();
     expect(await softmax.coordinator.switchAfterClassifiedFailure({ ...failure, switchesThisTurn: 1 }))
       .toMatchObject({ status: 'switch_limit_reached' });
+  });
+it('never retries a refused application as the same target: the next recovery draws another member', async () => {
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 80, c: 80 } });
+    f.applyAssignment.mockImplementationOnce(async () => ({ ok: false, errorCode: 'credential_revision_superseded' }));
+    const refused = await f.coordinator.switchAfterClassifiedFailure(failure);
+    expect(refused).toMatchObject({ status: 'generation_apply_failed', errorCode: 'credential_revision_superseded' });
+    const refusedTarget = f.applyAssignment.mock.calls[0]![0].profileId;
+    const retried = await f.coordinator.switchAfterClassifiedFailure(failure);
+    expect(retried).toMatchObject({ status: 'switched' });
+    const retriedTarget = f.applyAssignment.mock.calls[1]![0].profileId;
+    expect(retriedTarget).not.toBe(refusedTarget);
+    expect(retriedTarget).not.toBe('a');
+  });
+
+  it('places five sessions that hit their limits at once each on its own draw, spread over the members with room', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-five-'));
+    const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
+    const source: ConnectedServiceAuthGroupV1 = {
+      ...group(uniformPolicy),
+      members: ['spent', 'm1', 'm2', 'm3', 'm4'].map((profileId, priority) => ({
+        v: 1 as const, serviceId: 'claude-subscription' as const, groupId: 'pool', profileId,
+        enabled: true, priority, state: { v: 1 as const }, createdAt: priority, updatedAt: priority,
+      })),
+      activeProfileId: 'spent',
+    };
+    const bindings = new Map<string, PerSessionSessionBinding>();
+    const sessionIds = ['s-0', 's-1', 's-2', 's-3', 's-4'];
+    for (const sessionId of sessionIds) {
+      bindings.set(sessionId, {
+        subjectId: `csm_${sessionId}`,
+        member: { assignment: 'per_session', profileId: 'spent', decisionId: `spawn-${sessionId}`, reason: 'initial_sampled', appliedAtMs: 1 },
+        currentProfileId: 'spent',
+      });
+    }
+    const targets = new Map<string, string>();
+    const coordinator = new PerSessionFailoverCoordinator({
+      loadGroup: async () => source,
+      buildState: async (loaded) => stateFor(loaded, { spent: 0, m1: 80, m2: 80, m3: 80, m4: 80 }),
+      switchSharedGroup: async () => ({ status: 'switched' as const, activeProfileId: 'm1', generation: 5 }),
+      recordFailure: async () => {},
+      readSessionBinding: ({ sessionId }) => bindings.get(sessionId) ?? null,
+      applyAssignment: async (input) => {
+        // The application takes time, as a real restart does; the draws overlap.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        targets.set(input.sessionId, input.profileId);
+        bindings.set(input.sessionId, { ...bindings.get(input.sessionId)!, materializedAssignment: input.binding.materializedAssignment });
+        return { ok: true, action: 'restart_requested' };
+      },
+      ledger,
+      releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
+      ownerMachineId: 'machine-1',
+      reservationApi: null,
+      quotaFreshnessMs: 300_000,
+      nowMs: () => NOW,
+      deadlineMs: 30_000,
+      // The same sample for every draw: only the state each draw sees can spread them.
+      uniformSample: () => 0,
+    });
+    const results = await Promise.all(sessionIds.map((sessionId) => coordinator.switchAfterClassifiedFailure({
+      sessionId, serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
+    })));
+    expect(results.every((result) => result.status === 'switched')).toBe(true);
+    const placed = [...targets.values()];
+    expect(placed).toHaveLength(5);
+    expect(placed).not.toContain('spent');
+    // Four members with room, five sessions: every member is used and none takes more than two.
+    expect(new Set(placed)).toEqual(new Set(['m1', 'm2', 'm3', 'm4']));
+    const counts = new Map<string, number>();
+    for (const profileId of placed) counts.set(profileId, (counts.get(profileId) ?? 0) + 1);
+    expect(Math.max(...counts.values())).toBe(2);
   });
 });

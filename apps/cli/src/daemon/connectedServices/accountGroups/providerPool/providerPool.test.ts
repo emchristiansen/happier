@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import { ConnectedServiceAuthGroupV1Schema, type ConnectedServiceAuthGroupV1 } from '@happier-dev/protocol';
+
+import type { TrackedSession } from '@/daemon/types';
+
+import {
+  bindConnectedServicesToProviderPools,
+  ConnectedServiceProviderPoolError,
+  resolveProviderPool,
+} from './providerPool';
+import { migrateDirectBindingsToProviderPools } from './migrateDirectBindingsToProviderPools';
+
+function pool(input: Readonly<{
+  groupId: string;
+  strategy: 'per_session_softmax' | 'expiry_first';
+  profileIds: readonly string[];
+}>): ConnectedServiceAuthGroupV1 {
+  return ConnectedServiceAuthGroupV1Schema.parse({
+    v: 1,
+    serviceId: 'claude-subscription',
+    groupId: input.groupId,
+    displayName: null,
+    policy: { v: 1, strategy: input.strategy, autoSwitch: true },
+    activeProfileId: input.profileIds[0] ?? null,
+    generation: 1,
+    runtimeStateRevision: 0,
+    state: {},
+    createdAt: 1,
+    updatedAt: 1,
+    members: input.profileIds.map((profileId) => ({
+      v: 1, serviceId: 'claude-subscription', groupId: input.groupId, profileId,
+      priority: 100, enabled: true, state: {}, createdAt: 1, updatedAt: 1,
+    })),
+  });
+}
+
+const claudeAll = pool({ groupId: 'claude-all', strategy: 'per_session_softmax', profileIds: ['work', 'spare'] });
+
+describe('resolveProviderPool', () => {
+  it('refuses a service with no pool', async () => {
+    const error = await resolveProviderPool({
+      serviceId: 'claude-subscription',
+      listConnectedServiceAuthGroups: async () => [],
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConnectedServiceProviderPoolError);
+    expect(error).toMatchObject({ errorCode: 'provider_pool_missing', serviceId: 'claude-subscription', groupIds: [] });
+  });
+
+  it('refuses a service with more than one pool', async () => {
+    const other = pool({ groupId: 'claude-other', strategy: 'per_session_softmax', profileIds: ['work'] });
+    await expect(resolveProviderPool({
+      serviceId: 'claude-subscription',
+      listConnectedServiceAuthGroups: async () => [claudeAll, other],
+    })).rejects.toMatchObject({ errorCode: 'provider_pool_ambiguous', groupIds: ['claude-all', 'claude-other'] });
+  });
+});
+
+describe('bindConnectedServicesToProviderPools', () => {
+  it('converts a single-account spawn binding to the provider pool starting on the named member', async () => {
+    await expect(bindConnectedServicesToProviderPools({
+      bindingsRaw: {
+        v: 1,
+        bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' },
+          github: { source: 'native' },
+        },
+      },
+      listConnectedServiceAuthGroups: async () => [claudeAll],
+    })).resolves.toEqual({
+      kind: 'rewritten',
+      rewrittenServiceIds: ['claude-subscription'],
+      bindings: {
+        v: 1,
+        bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' },
+          github: { source: 'native' },
+        },
+      },
+    });
+  });
+
+  it('drops a named account that is not a member of the pool, and on a shared pool', async () => {
+    const shared = pool({ groupId: 'claude-shared', strategy: 'expiry_first', profileIds: ['work'] });
+    for (const [pools, profileId, groupId] of [[[claudeAll], 'stranger', 'claude-all'], [[shared], 'work', 'claude-shared']] as const) {
+      await expect(bindConnectedServicesToProviderPools({
+        bindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId } } },
+        listConnectedServiceAuthGroups: async () => pools,
+      })).resolves.toMatchObject({
+        kind: 'rewritten',
+        bindings: { bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId } } },
+      });
+    }
+  });
+
+  it('leaves pool and native bindings unchanged without listing pools', async () => {
+    await expect(bindConnectedServicesToProviderPools({
+      bindingsRaw: {
+        v: 1,
+        bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all' },
+          github: { source: 'native' },
+        },
+      },
+      listConnectedServiceAuthGroups: async () => { throw new Error('must not list pools'); },
+    })).resolves.toEqual({ kind: 'unchanged' });
+  });
+
+  it('refuses a single-account binding whose service has no pool', async () => {
+    await expect(bindConnectedServicesToProviderPools({
+      bindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId: 'work' } } },
+      listConnectedServiceAuthGroups: async () => [],
+    })).rejects.toBeInstanceOf(ConnectedServiceProviderPoolError);
+  });
+});
+
+describe('migrateDirectBindingsToProviderPools', () => {
+  it('rebinds a tracked direct-bound session to its provider pool and persists it; others are untouched', async () => {
+    const direct: TrackedSession = {
+      startedBy: 'daemon', happySessionId: 'sess-direct', pid: 11,
+      spawnOptions: {
+        directory: '/tmp/project',
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } },
+      },
+    };
+    const pooled: TrackedSession = {
+      startedBy: 'daemon', happySessionId: 'sess-pooled', pid: 12,
+      spawnOptions: {
+        directory: '/tmp/project',
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all' } } },
+      },
+    };
+    const pooledBefore = structuredClone(pooled.spawnOptions);
+    const persisted: string[] = [];
+
+    const outcomes = await migrateDirectBindingsToProviderPools({
+      sessions: [direct, pooled],
+      listConnectedServiceAuthGroups: async () => [claudeAll],
+      persistSpawnOptions: async (tracked) => { persisted.push(tracked.happySessionId ?? ''); },
+    });
+
+    expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-direct', pid: 11, rewrittenServiceIds: ['claude-subscription'] }]);
+    expect(direct.spawnOptions?.connectedServices).toEqual({
+      v: 1,
+      bindingsByServiceId: {
+        'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' },
+      },
+    });
+    expect(pooled.spawnOptions).toEqual(pooledBefore);
+    expect(persisted).toEqual(['sess-direct']);
+  });
+
+  it('reports a session whose service has no pool as refused and leaves it as it was', async () => {
+    const direct: TrackedSession = {
+      startedBy: 'daemon', happySessionId: 'sess-direct', pid: 11,
+      spawnOptions: {
+        directory: '/tmp/project',
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId: 'work' } } },
+      },
+    };
+    const before = structuredClone(direct.spawnOptions);
+    const outcomes = await migrateDirectBindingsToProviderPools({
+      sessions: [direct],
+      listConnectedServiceAuthGroups: async () => [],
+      persistSpawnOptions: async () => { throw new Error('must not persist'); },
+    });
+    expect(outcomes).toMatchObject([{ kind: 'refused', sessionId: 'sess-direct', error: { errorCode: 'provider_pool_missing' } }]);
+    expect(direct.spawnOptions).toEqual(before);
+  });
+});

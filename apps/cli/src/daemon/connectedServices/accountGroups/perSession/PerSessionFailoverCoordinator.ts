@@ -129,6 +129,16 @@ export class PerSessionFailoverCoordinator {
   private readonly switchTimesBySessionKey = new Map<string, number[]>();
   /** Each session's failed attempts by member, kept for the same window as its switch times. */
   private readonly failedAttemptsBySessionKey = new Map<string, Array<Readonly<{ profileId: string; atMs: number }>>>();
+  /**
+   * Decisions whose application was refused (the switch FSM answered not ok). A refused decision is
+   * never resumed as the same target: the next recovery treats it as superseded and draws again
+   * without its member. Resuming it made the refused move repeat every minute without end
+   * (2026-12-08: 120 codex-all retries of two refused targets). Kept for the daemon's life; a
+   * decision id is never reused, so the set only grows by refusals.
+   */
+  private readonly refusedDecisionIds = new Set<string>();
+  /** The last queued draw of each pool (serializeDraw). */
+  private readonly drawTailByPoolKey = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: Readonly<{
     loadGroup: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
@@ -199,6 +209,25 @@ export class PerSessionFailoverCoordinator {
       return { status: 'switch_limit_reached', generation: state.generation };
     }
     return null;
+  }
+
+  /**
+   * Runs one pool's draws one after another: each draw starts after the previous one's proposal is in
+   * the ledger, so it sees that placement in the pool's load (`localReservationCountsByProfileId`).
+   * Eric's rule (2026-12-08): when several sessions hit their limits, "We choose where the first
+   * session goes ... and then independent of that, we choose where the second one goes". Without
+   * it, overlapping draws read the same load and the same sample lands them on one member.
+   */
+  private async serializeDraw<T>(poolKey: string, draw: () => Promise<T>): Promise<T> {
+    const previous = this.drawTailByPoolKey.get(poolKey) ?? Promise.resolve();
+    const run = previous.then(draw, draw);
+    const tail = run.then(() => undefined, () => undefined);
+    this.drawTailByPoolKey.set(poolKey, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.drawTailByPoolKey.get(poolKey) === tail) this.drawTailByPoolKey.delete(poolKey);
+    }
   }
 
   private sessionKey(input: ClassifiedFailureInput): string {
@@ -290,10 +319,11 @@ export class PerSessionFailoverCoordinator {
     // model-ineligible) is superseded exactly like a failed one: never resumed, kept in custody, and
     // replaced by a fresh draw that excludes it (spec A.2, A.5 C3/R1; HPI-42). "Not failed in this
     // report" is not eligibility.
+    const targetRefused = pendingTarget !== null && !targetFailed && this.refusedDecisionIds.has(pendingTarget.decisionId);
     const targetSuperseded = pendingTarget !== null && !targetFailed && pendingTarget.home !== 'group'
-      && !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform');
+      && (targetRefused || !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform'));
     if (targetSuperseded) {
-      this.deps.log?.('per_session_replay_target_ineligible', { decisionId: pendingTarget.decisionId, profileId: pendingTarget.profileId });
+      this.deps.log?.(targetRefused ? 'per_session_replay_target_refused' : 'per_session_replay_target_ineligible', { decisionId: pendingTarget.decisionId, profileId: pendingTarget.profileId });
     }
     const targetReplaced = targetFailed || targetSuperseded;
 
@@ -303,7 +333,8 @@ export class PerSessionFailoverCoordinator {
       && entry.serviceId === serviceId && entry.groupId === input.groupId);
     const replacedIds = new Set(sessionEntries.flatMap((entry) => entry.replacesDecisionIds ?? []));
     const replay = sessionEntries.find((entry) => entry.origin === 'recovery' && entry.state === 'pending'
-      && !replacedIds.has(entry.decisionId) && entry.proposal.profileId !== failedProfileId);
+      && !replacedIds.has(entry.decisionId) && entry.proposal.profileId !== failedProfileId
+      && !this.refusedDecisionIds.has(entry.decisionId));
     if (replay && !targetSuperseded && pendingTarget?.decisionId === replay.decisionId) {
       // The decision's metadata is committed. If its runner was started, adoption proof settles it;
       // otherwise the deferred restart is requested again under the same decision.
@@ -358,7 +389,7 @@ export class PerSessionFailoverCoordinator {
       if (replayUsable && !resumeProposal) {
         proposal = replayUsable.proposal;
       } else {
-        const decision = await decidePerSessionGroupMemberUntilSettled({
+        const decision = await this.serializeDraw(`${serviceId}\0${input.groupId}`, () => decidePerSessionGroupMemberUntilSettled({
           serviceId,
           groupId: input.groupId,
           sessionId: binding.subjectId,
@@ -397,7 +428,7 @@ export class PerSessionFailoverCoordinator {
           },
           deadlineAtMs: nowMs + this.deps.deadlineMs,
           ...(this.deps.log ? { log: this.deps.log } : {}),
-        });
+        }));
         if (decision.kind === 'no_candidate') {
           return {
             status: 'no_eligible_member',
@@ -590,7 +621,10 @@ export class PerSessionFailoverCoordinator {
       },
     });
     if (!applied.ok) {
-      // The decision stays durable; the scheduler's retry resumes it under the same ID.
+      // The decision stays durable and keeps custody until a replacement is adopted, but it is never
+      // resumed as the same target: the next recovery supersedes it and draws again without it.
+      this.refusedDecisionIds.add(materializedAssignment.decisionId);
+      this.recordFailedAttempt(this.sessionKey(input), materializedAssignment.profileId);
       return {
         status: 'generation_apply_failed',
         activeProfileId: materializedAssignment.profileId,

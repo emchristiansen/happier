@@ -7,6 +7,7 @@ import type { ConnectedServiceRuntimeAuthSelectionMaterializer } from '@/daemon/
 import type { ConnectedServiceResolvedSelection } from '@/daemon/connectedServices/materialize/materializeConnectedServicesForSpawn';
 import { resolveConnectedServicePreviousStateRoot } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
 import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { resolveTrackedConnectedServiceSwitchContinuityContext } from '@/daemon/connectedServices/sessionAuthSwitch/resolveTrackedConnectedServiceSwitchContinuityContext';
 import { configuration } from '@/configuration';
@@ -34,7 +35,14 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
     if (params.input.next.selection === 'group' && !group) {
       throw new Error('connected_service_group_target_missing');
     }
-    const selection: ConnectedServiceResolvedSelection = params.input.next.selection === 'group' && group
+    // A per-session pool's target is the session's own member: it is materialized in that member's
+    // own home, exactly as at spawn (resolveConnectedServiceAuthForSpawn), never in the shared group
+    // home, which other sessions of the pool run on other members.
+    const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.next);
+    const selection: ConnectedServiceResolvedSelection = perSessionTargetProfileId
+      ? { kind: 'profile', serviceId: 'openai-codex', record: record.data,
+          profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision }
+      : params.input.next.selection === 'group' && group
       ? { kind: 'group', serviceId: 'openai-codex', record: record.data, policy: null,
           groupId: group.groupId, activeProfileId: group.activeProfileId,
           fallbackProfileId: group.fallbackProfileId, generation: group.generation,

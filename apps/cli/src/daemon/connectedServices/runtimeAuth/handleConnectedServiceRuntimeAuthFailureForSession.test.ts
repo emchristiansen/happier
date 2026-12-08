@@ -8,7 +8,7 @@ import {
   InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry,
   type ConnectedServiceAuthGroupSwitchState,
 } from '../accountGroups/switching/ConnectedServiceAuthGroupSwitchCoordinator';
-import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
+import { buildConnectedServiceCredentialRecord, ConnectedServiceAuthGroupV1Schema } from '@happier-dev/protocol';
 import type { TrackedSession } from '@/daemon/types';
 import {
   applyAuthorizedRuntimeAuthFailureSourceBinding,
@@ -2069,6 +2069,74 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       groupGeneration: 2,
       partialState: null,
     });
+  });
+
+  it.each([
+    ['a single pool holding the account', [{ groupId: 'codex-all', members: [{ profileId: 'primary', enabled: true }] }], 'switch_attempted'],
+    ['no pool for the service', [], 'recovery_action_required'],
+  ] as const)('recovers a usage limit of a session bound directly to one account through %s', async (_label, pools, status) => {
+    const switchAfterClassifiedFailure = vi.fn(async () => ({
+      status: 'switched' as const,
+      activeProfileId: 'backup',
+      generation: 2,
+    }));
+    const listConnectedServiceAuthGroups = vi.fn(async () => pools.map((pool) => ConnectedServiceAuthGroupV1Schema.parse({
+      v: 1, serviceId: 'openai-codex', groupId: pool.groupId, displayName: null,
+      policy: { v: 1, strategy: 'per_session_softmax', autoSwitch: true },
+      activeProfileId: 'primary', generation: 1, runtimeStateRevision: 0, state: {}, createdAt: 1, updatedAt: 1,
+      members: pool.members.map((member) => ({
+        v: 1, serviceId: 'openai-codex', groupId: pool.groupId, profileId: member.profileId,
+        priority: 100, enabled: member.enabled, state: {}, createdAt: 1, updatedAt: 1,
+      })),
+    })));
+
+    const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+      getChildren: () => [{
+        startedBy: 'daemon',
+        happySessionId: 'sess_direct',
+        pid: 123,
+        spawnOptions: {
+          directory: '/tmp/project',
+          connectedServices: {
+            v: 1,
+            bindingsByServiceId: {
+              'openai-codex': { source: 'connected', selection: 'profile', profileId: 'primary' },
+            },
+          },
+        },
+      }],
+      switchCoordinator: { switchAfterClassifiedFailure },
+      listConnectedServiceAuthGroups,
+      resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding: {
+        serviceId: 'openai-codex', groupId: null, profileId: 'primary', generation: null,
+        credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+      } }),
+      sessionId: 'sess_direct',
+      switchesThisTurn: 0,
+      classification: {
+        kind: 'usage_limit',
+        serviceId: 'openai-codex',
+        profileId: 'primary',
+        groupId: null,
+        credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
+        resetsAtMs: null,
+        retryAfterMs: null,
+        planType: null,
+        rateLimits: null,
+        source: 'structured_provider_error',
+      },
+    });
+
+    expect(result).toMatchObject({ status });
+    if (status === 'switch_attempted') {
+      expect(switchAfterClassifiedFailure).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: 'sess_direct',
+        serviceId: 'openai-codex',
+        groupId: 'codex-all',
+      }));
+    } else {
+      expect(switchAfterClassifiedFailure).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps an untracked classified group report passive instead of committing a fallback switch', async () => {

@@ -56,7 +56,10 @@ import type {
   ConnectedServiceAccountAdoptionVerificationInput,
   ConnectedServiceAccountTransitionVerificationResult,
 } from '../accountTransitions/connectedServiceAccountTransition';
-import type { ConnectedServiceRuntimeAuthApplyCapability } from '../credentials/lifecycleTypes';
+import {
+  DEFAULT_CONNECTED_SERVICE_RUNTIME_AUTH_APPLY_CAPABILITY,
+  type ConnectedServiceRuntimeAuthApplyCapability,
+} from '../credentials/lifecycleTypes';
 import type {
   AcceptedConnectedServiceAccountVerification,
   AcceptedConnectedServiceAccountVerificationByServiceId,
@@ -162,7 +165,9 @@ export type SessionConnectedServiceAuthSwitchErrorCode =
   | 'restart_disallowed_by_execution_policy'
   // The runner's restart would retire it with no replacement launch (the respawn owner cannot
   // relaunch it), so the switch refuses before persisting bindings or signaling.
-  | 'restart_replacement_unavailable';
+  | 'restart_replacement_unavailable'
+  // The request binds the session to a single account instead of its provider's account pool.
+  | 'single_account_binding_refused';
 
 export type SessionConnectedServiceAuthSwitchServiceResult = Readonly<{
   status: 'applied' | 'failed' | 'not_attempted';
@@ -1067,6 +1072,8 @@ async function normalizeRequestedBindings(input: Readonly<{
       }
     }
 
+    // A single-account binding is refused where a request enters the daemon
+    // (refuseSingleAccountBindings, at the manual switch entry); here it is only an internal mechanic.
 	    const profileError = await validateConnectedProfile({
 	      api: input.api,
 	      serviceId,
@@ -1627,6 +1634,22 @@ async function resolveRuntimeAuthApplyCapabilityForSwitch(input: Readonly<{
   }) ?? null;
 }
 
+/**
+ * A changed per-session binding moves the session to another home: a member's own home, or the
+ * group home when converting (spec A.4, A.5 C3, T7). A provider's direct live auth surface is the
+ * home the runner already uses (Claude's is the shared group auth surface), so it cannot apply such
+ * a move; only a restart onto the new home can, and the restart owner defers it to the turn's end.
+ * Declaring the provider's capability for the move would make the switch policy demand a hot apply
+ * and refuse the restart (`restart_disallowed_by_execution_policy`), leaving the session on its old
+ * member. The daemon's automatic per-session apply already declares no direct live surface for the
+ * same reason (startDaemon.ts, `runtimeAuthApplyCapabilityResolver`); this holds it for every
+ * caller of the switch, a manual pool switch included.
+ */
+function isPerSessionHomeMove(binding: ConnectedServiceBinding | undefined): boolean {
+  if (!binding || binding.source !== 'connected' || binding.selection !== 'group') return false;
+  return resolvePerSessionBindingTargetProfileId(binding) !== null || binding.materializedAssignment?.home === 'group';
+}
+
 function resolveUnchangedRematerializeServiceId(input: Readonly<{
   request: SessionConnectedServiceAuthSwitchRequest;
   nextByServiceId: ReadonlyMap<ConnectedServiceId, EffectiveBinding>;
@@ -2106,6 +2129,25 @@ async function rematerializeUnchangedConnectedServiceBinding(input: Readonly<{
   }
 }
 
+/**
+ * The pool-only rule at the daemon's switch entry: a session is only ever bound to its provider's one
+ * account pool, never to a single account (Eric, 2026-12-08: "It is never legal under any
+ * circumstances to assign a session to a single account"). Every request that enters the daemon to
+ * switch a session (the control route, the machine RPC, guarded quota recovery) passes through this;
+ * a request naming a single account is refused before anything is read or written. The switch
+ * mechanics below still take a profile binding as an internal input.
+ */
+export function refuseSingleAccountBindings(
+  bindings: ConnectedServiceBindingsV1,
+): Readonly<{ ok: false; errorCode: 'single_account_binding_refused'; serviceId: ConnectedServiceId }> | null {
+  for (const [serviceId, binding] of Object.entries(bindings.bindingsByServiceId)) {
+    if (binding.source === 'connected' && binding.selection === 'profile') {
+      return { ok: false, errorCode: 'single_account_binding_refused', serviceId: serviceId as ConnectedServiceId };
+    }
+  }
+  return null;
+}
+
 export async function switchSessionConnectedServiceAuth(
   input: SwitchSessionConnectedServiceAuthInput,
 ): Promise<SessionConnectedServiceAuthSwitchResult> {
@@ -2395,7 +2437,9 @@ export async function switchSessionConnectedServiceAuth(
         const next = nextByServiceId.get(serviceId);
         if (!next) continue;
         const previous = previousByServiceId.get(serviceId) ?? null;
-        const runtimeAuthApply = await resolveRuntimeAuthApplyCapabilityForSwitch({
+        const runtimeAuthApply = isPerSessionHomeMove(normalized.normalized.bindingsByServiceId[serviceId])
+          ? DEFAULT_CONNECTED_SERVICE_RUNTIME_AUTH_APPLY_CAPABILITY
+          : await resolveRuntimeAuthApplyCapabilityForSwitch({
           resolver: input.runtimeAuthApplyCapabilityResolver,
           tracked,
           sessionId: input.request.sessionId,

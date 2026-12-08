@@ -1365,31 +1365,47 @@ function isRuntimeAuthLimitResetIntent(intent: RuntimeAuthRecoveryIntent): boole
 // attempt reads the current revision. Waiting on it never ends a recovery (Eric, 2026-12-05; 13
 // Codex sessions were dead-lettered on 5/5 superseded attempts on 2026-12-07).
 function isRuntimeAuthDurableWaitIntent(intent: RuntimeAuthRecoveryIntent): boolean {
-  return intent.lastError === 'no_eligible_member'
-    || intent.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED
-    || (intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError))
-    || intent.lastError === 'quota_proof_unavailable'
-    || intent.lastError === 'switch_limit_reached'
-    || intent.lastError === 'awaiting_limit_reset';
+  return intent.lastError !== null && isRuntimeAuthDurableWaitIntentError(intent.lastError);
 }
 
-// The waits that end when some member of the recovery's group has room.
-const GROUP_MEMBER_ROOM_WAIT_ERRORS: ReadonlySet<string> = new Set([
-  'no_eligible_member',
-  'quota_proof_unavailable',
-]);
+// The waits that a member of the provider's pool with room can end: every durable wait except the
+// switch limit, which counts this session's own switches and does not end when a member gains room.
+// A superseded or missing credential revision (`credential_revision_superseded`, retryable apply
+// failures) and a failed account attempt draw again at once on a member with room instead of at their
+// timer; a wait for a limit reset (`awaiting_limit_reset`) ends as soon as another member has room,
+// since a session is never bound to one account (Eric, 2026-12-08). Before this, only
+// no_eligible_member and quota_proof_unavailable were woken, so the 2026-12-08 superseded and
+// direct-bound waits were never woken.
+function isMemberRoomWaitError(lastError: string | null): boolean {
+  return lastError !== null
+    && lastError !== 'switch_limit_reached'
+    && isRuntimeAuthDurableWaitIntentError(lastError);
+}
+
+function isRuntimeAuthDurableWaitIntentError(lastError: string): boolean {
+  return lastError === 'no_eligible_member'
+    || lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED
+    || isRetryableConnectedServiceCredentialApplyFailure(lastError)
+    || lastError === 'quota_proof_unavailable'
+    || lastError === 'switch_limit_reached'
+    || lastError === 'awaiting_limit_reset';
+}
 const RUNTIME_AUTH_RECOVERY_MEMBER_GAINED_ROOM_WAKE_REASON = 'member_gained_room';
 const RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON = 'session_moved_to_member';
 
+/**
+ * A waiting recovery of this service that a member of `group` with room can end: one waiting in that
+ * group, or one with no group (a session bound directly to an account before the pool-only rule;
+ * its recovery moves it into the provider's one pool).
+ */
 function isWaitingForGroupMemberRoom(
   intent: RuntimeAuthRecoveryIntent,
-  group: Readonly<{ serviceId: string; groupId: string }>,
+  group: Readonly<{ serviceId: string; groupId: string | null }>,
 ): boolean {
   return intent.status === 'waiting'
     && intent.serviceId === group.serviceId
-    && intent.groupId === group.groupId
-    && intent.lastError !== null
-    && GROUP_MEMBER_ROOM_WAIT_ERRORS.has(intent.lastError);
+    && (intent.groupId === group.groupId || intent.groupId === null)
+    && isMemberRoomWaitError(intent.lastError);
 }
 
 function isMovedOffWaitingMember(
@@ -2127,7 +2143,7 @@ export class RuntimeAuthRecoveryScheduler {
     // will not replay, gets the same backstop as a new draw: it draws again within the cap.
     const capAtMs = this.deps.nowMs() + NO_ELIGIBLE_MEMBER_RECHECK_MS;
     for (const intent of this.scheduler.hydratePassive()) {
-      if (intent.groupId === null || intent.nextRetryAtMs === null || intent.nextRetryAtMs <= capAtMs) continue;
+      if (intent.nextRetryAtMs === null || intent.nextRetryAtMs <= capAtMs) continue;
       if (!isWaitingForGroupMemberRoom(intent, { serviceId: intent.serviceId, groupId: intent.groupId })) continue;
       this.restoredWaitCaps.set(buildRecoveryKeyForIntent(intent), {
         savedNextRetryAtMs: intent.nextRetryAtMs,
@@ -2316,7 +2332,11 @@ export class RuntimeAuthRecoveryScheduler {
    * eligibility; a wake that finds nobody re-arms the same durable wait. Wakes run one after another
    * so the redraws see each other's placements, and each is fenced to the intent it read.
    */
-  async wakeGroupWaiters(input: Readonly<{ serviceId: string; groupId: string }>): Promise<ReadonlyArray<string>> {
+  /**
+   * Wakes the recoveries of this service that a member of `groupId` with room can end
+   * (isWaitingForGroupMemberRoom); `groupId: null` names only those with no group.
+   */
+  async wakeGroupWaiters(input: Readonly<{ serviceId: string; groupId: string | null }>): Promise<ReadonlyArray<string>> {
     const woken: string[] = [];
     for (const intent of this.scheduler.hydratePassive()) {
       if (!isWaitingForGroupMemberRoom(intent, input)) continue;
@@ -2331,11 +2351,14 @@ export class RuntimeAuthRecoveryScheduler {
     return woken;
   }
 
-  /** The groups of this service that have a recovery waiting for a member with room. */
-  listGroupIdsWaitingForMemberRoom(input: Readonly<{ serviceId: string }>): ReadonlyArray<string> {
-    const groupIds = new Set<string>();
+  /**
+   * The groups of this service that have a recovery waiting for a member with room; null when a
+   * recovery with no group (a direct binding from before the pool-only rule) waits.
+   */
+  listGroupIdsWaitingForMemberRoom(input: Readonly<{ serviceId: string }>): ReadonlyArray<string | null> {
+    const groupIds = new Set<string | null>();
     for (const intent of this.scheduler.hydratePassive()) {
-      if (intent.serviceId !== input.serviceId || intent.groupId === null) continue;
+      if (intent.serviceId !== input.serviceId) continue;
       if (isWaitingForGroupMemberRoom(intent, { serviceId: input.serviceId, groupId: intent.groupId })) groupIds.add(intent.groupId);
     }
     return [...groupIds];

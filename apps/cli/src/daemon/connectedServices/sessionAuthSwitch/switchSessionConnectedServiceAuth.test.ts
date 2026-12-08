@@ -17,8 +17,9 @@ import { resolveCodexConnectedServiceSwitchContinuity } from '@/backends/codex/c
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { ConnectedServiceSessionAuthSwitchLockRegistry, createConnectedServiceSessionAuthSwitchCore } from '../runtimeAuth/connectedServiceSessionAuthSwitchCore';
 import { createSessionConnectedServiceAuthHotApply } from './sessionConnectedServiceAuthHotApply';
-import { switchSessionConnectedServiceAuth, type SwitchSessionConnectedServiceAuthInput } from './switchSessionConnectedServiceAuth';
+import { refuseSingleAccountBindings, switchSessionConnectedServiceAuth, type SwitchSessionConnectedServiceAuthInput } from './switchSessionConnectedServiceAuth';
 import { createQuotaRecoveryGuard } from './quotaRecoveryGuard';
+import { createConnectedServiceSwitchDeferralQueue } from './connectedServiceSwitchDeferralQueue';
 import type { RuntimeAuthRecoveryIntent } from '../runtimeAuth/RuntimeAuthRecoveryScheduler';
 
 const credentialRevision = 'csr_abcdefghijklmnopqrstuv';
@@ -922,6 +923,20 @@ describe('switchSessionConnectedServiceAuth', () => {
       partialState: null,
       errorCode: null,
     }));
+  });
+
+  it('refuses a single-account binding at the daemon switch entry; a pool binding passes', () => {
+    expect(refuseSingleAccountBindings(bindings('new-profile'))).toEqual({
+      ok: false, errorCode: 'single_account_binding_refused', serviceId: 'anthropic',
+    });
+    expect(refuseSingleAccountBindings({
+      v: 1,
+      bindingsByServiceId: { anthropic: { source: 'connected', selection: 'group', groupId: 'work' } },
+    })).toBeNull();
+    expect(refuseSingleAccountBindings({
+      v: 1,
+      bindingsByServiceId: { anthropic: { source: 'native' } },
+    })).toBeNull();
   });
 
   it('refuses a restart before effects when no native id was checked and the launch and runner disagree', async () => {
@@ -6474,4 +6489,106 @@ describe('switchSessionConnectedServiceAuth', () => {
     } });
   });
 
+});
+
+/**
+ * A pool switch for a session in a turn (owner: the switch FSM; the turn boundary is the deferral
+ * queue's, composed as the daemon's restart callback composes it, `defer_until_turn_boundary`).
+ * Claude declares a direct live auth surface: the shared group's auth home. A per-session move puts
+ * the session on another home (a member's own), which that surface cannot apply; only a restart can.
+ */
+describe('a per-session pool switch for a session in a turn', () => {
+  const claudeServiceId = 'claude-subscription' as const;
+  /** Claude's declared runtime-auth apply capability (src/backends/claude/index.ts). */
+  const claudeRuntimeAuthApply = {
+    directLiveHotAuth: {
+      supportsInTurnApply: true,
+      requiresExactRuntimeIdentity: false,
+      refreshSelectionResync: 'not_applicable',
+      authMode: { kind: 'provider_owned', name: 'claude_shared_group_auth_surface' },
+    },
+  } as const;
+  /** Long enough that only the turn's own end can release the deferred switch in this test. */
+  const DEFERRAL_TIMEOUT_MS = 10 * 60_000;
+
+  it('is applied when the turn ends, not refused', async () => {
+    const member = { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-a', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+    const tracked = trackedSession({
+      happySessionId: 'sess_1',
+      vendorResumeId: 'native-fixture',
+      spawnOptions: {
+        existingSessionId: 'sess_1',
+        resume: 'native-fixture',
+        directory: '/tmp/project',
+        backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+        connectedServices: {
+          v: 1,
+          bindingsByServiceId: { [claudeServiceId]: { source: 'connected', selection: 'group', groupId: 'pool', member } },
+        },
+      },
+    });
+    const pool = group({
+      serviceId: claudeServiceId,
+      groupId: 'pool',
+      activeProfileId: 'a',
+      policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform', autoSwitch: true }),
+      members: ['a', 'b'].map((profileId, index) => ({
+        v: 1, serviceId: claudeServiceId, groupId: 'pool', profileId, priority: index, enabled: true, state: {}, createdAt: 1, updatedAt: 1,
+      })),
+    });
+    const queue = createConnectedServiceSwitchDeferralQueue({ timeoutMs: DEFERRAL_TIMEOUT_MS, disableDeferral: false });
+    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'task_started' });
+    const effects: string[] = [];
+
+    const switched = switchSessionConnectedServiceAuth({
+      core: createCore(),
+      switchReason: 'manual',
+      postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'no vendor child in this fixture' },
+      getChildren: () => [tracked],
+      api: exactProfileHealthApi({
+        profiles: async () => ({
+          serviceId: claudeServiceId,
+          profiles: [{ profileId: 'a', status: 'connected' }, { profileId: 'b', status: 'connected' }],
+        }),
+        getConnectedServiceAuthGroup: async () => pool,
+      }),
+      resolveContinuity: async () => ({ mode: 'restart_rematerialize' }),
+      runtimeAuthApplyCapabilityResolver: () => claudeRuntimeAuthApply,
+      restartSession: async () => {
+        effects.push('restart-requested');
+        await queue.requestSwitch({
+          sessionId: 'sess_1',
+          policy: 'defer_until_turn_boundary',
+          source: 'manual',
+          target: { serviceId: claudeServiceId, profileId: 'b', groupId: 'pool', generation: 4 },
+          runSwitch: async () => { effects.push('restart-applied'); },
+        });
+      },
+      persistSessionBindings: async () => { effects.push('persist'); },
+      hotApply: async () => { throw new Error('a per-session move is never hot applied on the shared surface'); },
+      registerHotApplyTargets: vi.fn(),
+      emitSessionEvent: vi.fn(),
+      request: {
+        sessionId: 'sess_1',
+        agentId: 'claude',
+        bindings: {
+          v: 1,
+          bindingsByServiceId: {
+            [claudeServiceId]: {
+              source: 'connected', selection: 'group', groupId: 'pool', member,
+              materializedAssignment: { profileId: 'b', decisionId: 'switch-b', reason: 'failover', fromProfileId: 'a', materializedAtMs: 2 },
+            },
+          },
+        },
+      },
+    } as SwitchSessionConnectedServiceAuthInput);
+
+    // The target is recorded durably first; the restart waits for the turn's end.
+    await vi.waitFor(() => expect(effects).toEqual(['persist', 'restart-requested']));
+    expect(queue.isTurnInFlight('sess_1')).toBe(true);
+
+    queue.recordTurnLifecycleEvent({ sessionId: 'sess_1', event: 'assistant_message_end' });
+    await expect(switched).resolves.toMatchObject({ ok: true, action: 'restart_requested' });
+    expect(effects).toEqual(['persist', 'restart-requested', 'restart-applied']);
+  });
 });
