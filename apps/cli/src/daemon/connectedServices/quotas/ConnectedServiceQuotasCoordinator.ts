@@ -39,6 +39,7 @@ import {
   type ProviderAccountSubscriptionV1,
   type ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
   type ConnectedServiceQuotaSnapshotV1,
+  type ConnectedServiceAuthGroupQuotaLimitSelectionV1,
 } from '@happier-dev/protocol';
 
 import { requireEncryptionCredentials, type Credentials } from '@/persistence';
@@ -82,7 +83,10 @@ import {
 import {
   logMemberRuntimeStatePositiveEvidenceClear,
   reconcileMemberRuntimeStateWithAnsweredQuotaFetch,
+  reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  type ConnectedServiceAnsweredQuotaFetch,
 } from '../accountGroups/memberRuntimeState';
+import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../accountGroups/quotas/projection';
 import { ConnectedServiceQuotaFetchError, type ConnectedServiceQuotaFetcher, type ConnectedServiceSubscriptionFetcher } from './types';
 import {
   buildQuotaPersistenceKey,
@@ -255,6 +259,32 @@ export type ConnectedServiceGroupQuotaProbeResult = Readonly<{
 type QuotaSnapshotFetchResult =
   | Readonly<{ type: 'timeout' }>
   | Readonly<{ type: 'result'; snapshot: ConnectedServiceQuotaSnapshotV1 | null; verifiedCredentialFingerprint?: string }>;
+
+/**
+ * How the observation that triggers a member reconcile was obtained. A stored observation (the
+ * shared snapshot store, or a fetch another lease holder stored) reconciles quota fields only; the
+ * provider's answer to this daemon's own read of the stored credential may also lift an
+ * authentication failure.
+ */
+type MemberQuotaObservation =
+  | Readonly<{ kind: 'stored_observation' }>
+  | Readonly<{ kind: 'answered_fetch'; answeredFetch: ConnectedServiceAnsweredQuotaFetch }>;
+
+function answeredQuotaFetchObservation(input: Readonly<{
+  snapshot: ConnectedServiceQuotaSnapshotV1;
+  quotaLimitSelection: ConnectedServiceAuthGroupQuotaLimitSelectionV1 | undefined;
+  credentialReadStartedAtMs: number;
+}>): MemberQuotaObservation {
+  const answeredQuotaSnapshot = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+    capturedAtMs: input.snapshot.fetchedAt,
+    meters: input.snapshot.meters,
+    subscription: input.snapshot.subscription,
+    selection: input.quotaLimitSelection,
+  }).quotaSnapshot;
+  return answeredQuotaSnapshot
+    ? { kind: 'answered_fetch', answeredFetch: { answeredQuotaSnapshot, credentialReadStartedAtMs: input.credentialReadStartedAtMs } }
+    : { kind: 'stored_observation' };
+}
 
 export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS = 15_000;
 const CONNECTED_SERVICE_GROUP_QUOTA_PROBE_MAX_CONCURRENCY = 4;
@@ -2528,6 +2558,7 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedServiceId;
     groupId: string;
     profileId: string;
+    observation: MemberQuotaObservation;
     signal?: AbortSignal;
   }>): Promise<void> {
     if (!this.runtimeQuotaSnapshots) return;
@@ -2556,6 +2587,7 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedServiceId;
     groupId: string;
     profileId: string;
+    observation: MemberQuotaObservation;
     now: number;
   }>): Promise<ConnectedServiceAuthGroupV1 | null> {
     if (!this.runtimeQuotaSnapshots) return null;
@@ -2574,14 +2606,26 @@ export class ConnectedServiceQuotasCoordinator {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const member = group.members.find((candidate) => candidate.profileId === input.profileId) ?? null;
       if (!member) return null;
-      // The snapshot is the fetch just answered with this member's stored credential (its caller records it).
-      const reconciledState = reconcileMemberRuntimeStateWithAnsweredQuotaFetch({
-        state: member.state as ConnectedServiceAuthGroupMemberRuntimeState,
-        quotaSnapshot,
-        quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
-        policy: normalizeConnectedServiceAuthGroupPolicy(group.policy),
-        nowMs: input.now,
-      });
+      const memberState = member.state as ConnectedServiceAuthGroupMemberRuntimeState;
+      const policy = normalizeConnectedServiceAuthGroupPolicy(group.policy);
+      // Only the provider's own answer to this daemon's read may lift an authentication failure;
+      // a stored observation (shared store, or another lease holder's fetch) stays quota-only.
+      const reconciledState = input.observation.kind === 'answered_fetch'
+        ? reconcileMemberRuntimeStateWithAnsweredQuotaFetch({
+            state: memberState,
+            answeredFetch: input.observation.answeredFetch,
+            quotaSnapshot,
+            quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
+            policy,
+            nowMs: input.now,
+          })
+        : reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+            state: memberState,
+            quotaSnapshot,
+            quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
+            policy,
+            nowMs: input.now,
+          });
       if (!reconciledState || reconciledState === member.state) return null;
       try {
         const updated = await this.api.updateConnectedServiceAuthGroupRuntimeState({
@@ -3182,6 +3226,7 @@ export class ConnectedServiceQuotasCoordinator {
                 serviceId,
                 groupId,
                 profileId,
+                observation: { kind: 'stored_observation' },
                 signal: deadlineAtMs === null ? undefined : deadlineController.signal,
               });
               if (deadlineExceeded()) return;
@@ -3190,6 +3235,7 @@ export class ConnectedServiceQuotasCoordinator {
             return;
           }
 
+          const credentialReadStartedAtMs = Math.max(0, Math.trunc(this.now()));
           const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId }, await this.readCredentialForQuota({
             accountMode,
             serviceId,
@@ -3242,6 +3288,11 @@ export class ConnectedServiceQuotasCoordinator {
             serviceId,
             groupId,
             profileId,
+            observation: answeredQuotaFetchObservation({
+              snapshot,
+              quotaLimitSelection: group?.policy.quotaLimitSelection,
+              credentialReadStartedAtMs,
+            }),
             signal: deadlineAtMs === null ? undefined : deadlineController.signal,
           });
           if (deadlineExceeded()) return;

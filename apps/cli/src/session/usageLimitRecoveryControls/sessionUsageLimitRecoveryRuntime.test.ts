@@ -569,6 +569,27 @@ describe('generic usage-limit continuation through the session control boundary'
     } finally { fixture.runtime.dispose(); }
   });
 
+  it('keeps restoring a pending recovery when the latest-turn lookup fails transiently', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(300);
+    const untimedIssue: SessionRuntimeIssueV1 = { ...issue, usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
+    const fixture = createLiveFixture({ issue: untimedIssue, metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status: 'checking', issueFingerprint: buildUsageLimitIssueFingerprint(untimedIssue),
+      armedAtMs: 100, resetAtMs: null, nextCheckAtMs: null, attemptCount: 0, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    network.fetchSessionById.mockRejectedValueOnce(new axios.AxiosError('Service Unavailable', 'ERR_BAD_RESPONSE',
+      undefined, undefined, { status: 503, statusText: 'Service Unavailable', data: null, headers: {}, config: { headers: new axios.AxiosHeaders() } }));
+    try {
+      await fixture.runtime.restore();
+      expect(fixture.readRecovery()).toMatchObject({ status: 'waiting', nextCheckAtMs: 600_100 });
+      const lookupsAfterRestore = network.fetchSessionById.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(600_000);
+      // The scheduled wake ran: it looked the session up again.
+      expect(network.fetchSessionById.mock.calls.length).toBeGreaterThan(lookupsAfterRestore);
+    } finally { fixture.runtime.dispose(); }
+  });
+
   it('schedules a wake without attempting an untimed continuation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(300);

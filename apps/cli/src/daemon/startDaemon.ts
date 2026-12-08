@@ -8235,10 +8235,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 : { kind: 'nothing_to_settle' as const };
             },
             cancelRuntimeAuthRecoveryAttempt: async (attempt) => await runtimeAuthRecoveryScheduler?.cancelExact(attempt),
-            cancelInactiveUsageLimitRecovery: async (sessionId) => await inactiveUsageLimitRecoveryCheckOwner.cancelSession({
-              sessionId,
+            inactiveUsageLimitRecovery: {
+              owner: inactiveUsageLimitRecoveryCheckOwner,
               scheduler: inactiveUsageLimitRecoveryScheduler,
-            }),
+            },
           }).catch((error) => {
             logger.warn('[DAEMON RUN] Failed to settle usage-limit recovery after a completed account switch', {
               sessionId: input.sessionId,

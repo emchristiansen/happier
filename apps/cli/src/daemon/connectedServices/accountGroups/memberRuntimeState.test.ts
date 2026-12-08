@@ -527,9 +527,17 @@ describe('reconcileMemberRuntimeStateWithAnsweredQuotaFetch', () => {
     meters: [{ meterId: 'weekly', providerLimitId: 'weekly', limitCategory: 'usage_limit' as const, remainingPct: 80, resetAtMs: null }],
   });
   type AnsweredFetch = Parameters<typeof reconcileMemberRuntimeStateWithAnsweredQuotaFetch>[0];
-  const reconcile = (state: AnsweredFetch['state'], quotaSnapshot: AnsweredFetch['quotaSnapshot']): AnsweredFetch => ({
+  // The credential was read just before the provider answered.
+  const CREDENTIAL_READ_LEAD_MS = 1_000;
+  const reconcile = (
+    state: AnsweredFetch['state'],
+    answeredQuotaSnapshot: AnsweredFetch['answeredFetch']['answeredQuotaSnapshot'],
+    credentialReadStartedAtMs: number,
+  ): AnsweredFetch => ({
     state,
-    quotaSnapshot,
+    answeredFetch: { answeredQuotaSnapshot, credentialReadStartedAtMs },
+    // The shared store holds the same answer here; the quota fields reconcile from it.
+    quotaSnapshot: answeredQuotaSnapshot,
     quotaFreshnessMs: 60_000,
     policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
     nowMs: refreshedAtMs,
@@ -550,12 +558,27 @@ describe('reconcileMemberRuntimeStateWithAnsweredQuotaFetch', () => {
       state: { authInvalidUntilMs: failedAtMs + 300_000, credentialHealthStatus: 'needs_reauth' as const, lastFailureKind: 'usage_limit',
         lastFailureProviderLimitId: 'weekly', lastObservedAtMs: failedAtMs, quotaExhaustedUntilMs: failedAtMs + 600_000 },
       snapshot: answered(refreshedAtMs), expected: {} },
-  ])('$name', ({ state, snapshot, expected }) => {
-    expect(reconcileMemberRuntimeStateWithAnsweredQuotaFetch(reconcile(state, snapshot))).toEqual(expected);
+    { name: 'keeps a failure observed after the credential was read (it may belong to a newer credential)', state: needsReauth,
+      snapshot: answered(refreshedAtMs), credentialReadStartedAtMs: failedAtMs, expected: needsReauth },
+  ] as ReadonlyArray<Readonly<{
+    name: string;
+    state: AnsweredFetch['state'];
+    snapshot: AnsweredFetch['answeredFetch']['answeredQuotaSnapshot'];
+    credentialReadStartedAtMs?: number;
+    expected: unknown;
+  }>>)('$name', ({ state, snapshot, credentialReadStartedAtMs, expected }) => {
+    expect(reconcileMemberRuntimeStateWithAnsweredQuotaFetch(reconcile(state, snapshot,
+      credentialReadStartedAtMs ?? snapshot.capturedAtMs - CREDENTIAL_READ_LEAD_MS))).toEqual(expected);
   });
 
   it('is the only quota path that lifts an authentication failure', () => {
     // Quota headroom from an arbitrary snapshot source proves nothing about sign-in.
-    expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence(reconcile(needsReauth, answered(refreshedAtMs)))).toBe(needsReauth);
+    expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      state: needsReauth,
+      quotaSnapshot: answered(refreshedAtMs),
+      quotaFreshnessMs: 60_000,
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+      nowMs: refreshedAtMs,
+    })).toBe(needsReauth);
   });
 });

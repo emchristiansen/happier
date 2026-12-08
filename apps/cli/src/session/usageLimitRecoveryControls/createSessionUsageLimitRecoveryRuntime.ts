@@ -25,6 +25,13 @@ type RecoverySupersession =
   | Readonly<{ kind: 'turn_completed'; observedAtMs: number }>
   | Readonly<{ kind: 'turn_activity' }>;
 
+/** The server's latest turn as restore reads it; anything but a completion keeps ordinary restoration. */
+type LatestTurnCompletion =
+  | Readonly<{ kind: 'completed'; observedAtMs: number }>
+  | Readonly<{ kind: 'not_completed' }>
+  | Readonly<{ kind: 'session_unavailable' }>
+  | Readonly<{ kind: 'lookup_failed'; cause: unknown }>;
+
 type RuntimeControls = Required<Pick<SessionRuntimeControls,
   'enableUsageLimitWaitResume' | 'cancelUsageLimitWaitResume' | 'checkUsageLimitRecoveryNow'>>;
 
@@ -244,11 +251,18 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
    * while no live observer ran (before this runtime started, or on a build without the live check)
    * is the same proof as one observed live, so a restored runtime settles the recovery it supersedes.
    */
-  async function readLatestCompletedTurnObservedAtMs(): Promise<number | null> {
-    const context = await readContext();
-    if (!context || context.rawSession.latestTurnStatus !== 'completed') return null;
+  async function readLatestTurnCompletion(): Promise<LatestTurnCompletion> {
+    let context: Awaited<ReturnType<typeof readContext>>;
+    try {
+      context = await readContext();
+    } catch (cause) {
+      return { kind: 'lookup_failed', cause };
+    }
+    if (!context) return { kind: 'session_unavailable' };
     const observedAtMs = context.rawSession.latestTurnStatusObservedAt;
-    return typeof observedAtMs === 'number' && Number.isFinite(observedAtMs) ? observedAtMs : null;
+    return context.rawSession.latestTurnStatus === 'completed' && typeof observedAtMs === 'number' && Number.isFinite(observedAtMs)
+      ? { kind: 'completed', observedAtMs }
+      : { kind: 'not_completed' };
   }
 
   return {
@@ -256,10 +270,16 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
     restore: async () => {
       const stored = read();
       if (stored && (isPendingUsageLimitRecoveryStatus(stored.status) || stored.status === 'exhausted')) {
-        const completedAtMs = await readLatestCompletedTurnObservedAtMs();
-        if (completedAtMs !== null && completedAtMs >= stored.armedAtMs) {
-          await observeSupersession({ kind: 'turn_completed', observedAtMs: completedAtMs });
+        const completion = await readLatestTurnCompletion();
+        if (completion.kind === 'completed' && completion.observedAtMs >= stored.armedAtMs) {
+          await observeSupersession({ kind: 'turn_completed', observedAtMs: completion.observedAtMs });
           return;
+        }
+        // Without completion evidence (a transient lookup failure) the recovery is restored as usual;
+        // the next completed turn, observed live, still settles it.
+        if (completion.kind === 'lookup_failed') {
+          logger.debug('[usage-limit-recovery] Latest turn unavailable at restore; restoring the recovery as usual', {
+            sessionId: deps.sessionId, errorType: completion.cause instanceof Error ? completion.cause.name : 'unknown' });
         }
       }
       const intent = read();

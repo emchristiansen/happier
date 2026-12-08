@@ -9708,6 +9708,76 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     expect(memberState?.authInvalidUntilMs).toBeUndefined();
   });
 
+  it('keeps a reconnect-required member when a contended lease yields only a stored observation', async () => {
+    const now = 1_000_000;
+    const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const credentials = {
+      token: 'happy-token',
+      encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
+    } satisfies Credentials;
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'openai-codex', profileId: 'backup', kind: 'oauth', expiresAt: now + 60_000,
+      oauth: {
+        accessToken: 'backup-access', refreshToken: 'backup-refresh', idToken: null, scope: null,
+        tokenType: null, providerAccountId: 'backup-acct', providerEmail: 'backup@example.com',
+      },
+    });
+    const needsReauth = {
+      credentialHealthStatus: 'needs_reauth',
+      authInvalidUntilMs: now + 500_000,
+      lastFailureKind: 'auth_expired',
+      lastObservedAtMs: now - 10_000,
+    } as const;
+    const group = {
+      v: 1, serviceId: 'openai-codex', groupId: 'team', displayName: 'Team', activeProfileId: 'primary',
+      generation: 4, runtimeStateRevision: 0,
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, autoSwitch: true, strategy: 'priority', cooldownMs: 500 },
+      state: { v: 1 },
+      members: [{
+        v: 1, serviceId: 'openai-codex', groupId: 'team', profileId: 'backup', priority: 1, enabled: true,
+        state: needsReauth, createdAt: 1, updatedAt: 2,
+      }],
+      createdAt: 1, updatedAt: 2,
+    } as const;
+    // Another holder stored a fresh observation; the credential stored now is the failing one.
+    const stored = buildQuotaSnapshotFixture({ serviceId: 'openai-codex', profileId: 'backup', now, remainingPct: 80 });
+    const updateConnectedServiceAuthGroupRuntimeState = vi.fn(async () => group);
+    const api = {
+      getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
+      getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => ({
+        content: { t: 'plain' as const, v: stored },
+        metadata: { fetchedAt: stored.fetchedAt, staleAfterMs: stored.staleAfterMs, status: 'ok' as const },
+      })),
+      getConnectedServiceCredentialPlain: vi.fn(async () => ({ content: { t: 'plain' as const, v: record } })),
+      registerProviderAccountUsageSnapshotPlain: vi.fn(async () => {}),
+      getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
+      getConnectedServiceCredentialSealed: vi.fn(async () => null),
+      registerProviderAccountUsageSnapshotSealed: vi.fn(async () => {}),
+      acquireConnectedServiceRefreshLease: vi.fn(async () => ({ acquired: false, leaseUntil: now })),
+      getConnectedServiceAuthGroup: vi.fn(async () => group),
+      updateConnectedServiceAuthGroupRuntimeState,
+    } as unknown as QuotaApi;
+    const fetcher: ConnectedServiceQuotaFetcher = {
+      serviceId: 'openai-codex',
+      fetch: vi.fn(async () => {
+        throw new ConnectedServiceQuotaFetchError('synthetic expired credential', { status: 401, quotaFetchErrorCode: 'auth_failure' });
+      }),
+    };
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, quotaFetchers: [fetcher], now: () => now,
+      randomBytes: (length: number) => randomBytes(length),
+      discoveryEnabled: false, runtimeQuotaSnapshots, quotaLifecycleFreshnessMs: 60_000,
+      machineIdProvider: () => 'machine-1', ownerIdProvider: () => 'machine-1:daemon-a',
+    });
+
+    await coordinator.probeGroupQuotaSnapshots({ serviceId: 'openai-codex', groupId: 'team', profileIds: ['backup'] });
+
+    expect(api.acquireConnectedServiceRefreshLease).toHaveBeenCalled();
+    expect(api.getConnectedServiceQuotaSnapshotPlain).toHaveBeenCalled();
+    expect(fetcher.fetch).not.toHaveBeenCalled();
+    expect(updateConnectedServiceAuthGroupRuntimeState).not.toHaveBeenCalled();
+  });
+
   it('does not emit quota lifecycle transitions from probe state', async () => {
     const now = Date.parse('2026-06-11T10:00:00.000Z');
     const resetAtMs = now + 500_000;
