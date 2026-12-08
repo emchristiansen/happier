@@ -57,6 +57,7 @@ export type RuntimeAuthRecoveryPendingVisibleEvent = Readonly<{
 }>;
 
 export type RuntimeAuthRecoveryVisibleEventDelivery = RuntimeAuthRecoveryPendingVisibleEvent & Readonly<{
+  nowMs: number;
   sessionId: string;
   recoveryIntent: RuntimeAuthRecoveryIntent;
 }>;
@@ -223,7 +224,7 @@ export type RuntimeAuthRecoverySchedulerDeps = Readonly<{
   readLimitResetCustomResumePrompt?: () => string | null;
   retryAfterLimitReset?: (input: RuntimeAuthLimitResetRetryInput) => Promise<RuntimeAuthLimitResetRetryResult>;
   /** Compatibility for callers without the durable exact-trial retry owner. */
-  continueAfterUsageLimitReset?: (intent: RuntimeAuthRecoveryIntent) => Promise<unknown>;
+  continueAfterUsageLimitReset?: (intent: RuntimeAuthRecoveryIntent, nowMs: number) => Promise<unknown>;
   gate?: (input: Readonly<{ sessionId: string; intent: RuntimeAuthRecoveryIntent }>) => DurableRecoveryGateResult;
   recordDiagnostic?: (event: RuntimeAuthRecoveryDiagnostic) => void;
   durableStore?: TransactionalRecoveryStore<RuntimeAuthRecoveryIntent>;
@@ -1713,7 +1714,7 @@ export class RuntimeAuthRecoveryScheduler {
               // Pending already owns this turn. Refresh the bounded proof wait without
               // replaying admission or attaching again while that turn is in flight.
               ? { ok: true, status: 'continuation_enqueued' }
-              : await deps.continueAfterUsageLimitReset(intent)
+              : await deps.continueAfterUsageLimitReset(intent, deps.nowMs())
             : await deps.recover({
               sessionId: intent.sessionId,
               switchesThisTurn: intent.switchesThisTurn,
@@ -2076,10 +2077,11 @@ export class RuntimeAuthRecoveryScheduler {
       const recoveryKey = buildRecoveryKeyForIntent(intent);
       for (const pending of intent.pendingVisibleEvents ?? []) {
         const current = this.readByKeyPassive(recoveryKey) ?? intent;
+        const nowMs = this.deps.nowMs();
         const transcriptEvent = pending.attemptId === current.attemptId
-          ? projectProofWaitTranscript(current, pending.transcriptEvent, projectedRuntimeAuthRetryAtMs(current, this.deps.nowMs()))
+          ? projectProofWaitTranscript(current, pending.transcriptEvent, projectedRuntimeAuthRetryAtMs(current, nowMs))
           : pending.transcriptEvent;
-        await deliver({ sessionId: intent.sessionId, ...pending, transcriptEvent, recoveryIntent: current });
+        await deliver({ sessionId: intent.sessionId, ...pending, nowMs, transcriptEvent, recoveryIntent: current });
         await this.acknowledgePendingVisibleEvent({ recoveryKey, pending });
         delivered += 1;
       }

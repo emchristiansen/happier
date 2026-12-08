@@ -78,6 +78,7 @@ export async function commitConnectedServiceRuntimeAuthRecoverySessionEvent(para
   attemptId?: string;
   transition?: string;
   recoveryIntent?: RuntimeAuthRecoveryIntent;
+  nowMs: number;
 }>): Promise<void> {
   const event = parseRuntimeAuthRecoveryEvent(params.event);
   if (!event) return;
@@ -93,7 +94,7 @@ export async function commitConnectedServiceRuntimeAuthRecoverySessionEvent(para
   }
 
   const updater = params.recoveryIntent
-    ? buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: params.recoveryIntent })
+    ? buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: params.recoveryIntent, nowMs: params.nowMs })
     : null;
   if (updater) {
     await updateSessionMetadataWithRetry({

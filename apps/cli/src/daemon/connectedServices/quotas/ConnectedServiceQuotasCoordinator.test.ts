@@ -9636,7 +9636,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
             unit: 'unknown',
             utilizationPct: 20,
             remainingPct: 80,
-            resetsAt: now + 600_000,
+            resetsAt: now + 60_000,
             status: 'ok',
             details: {},
           },

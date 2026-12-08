@@ -771,6 +771,7 @@ export async function commitRuntimeAuthRecoveryDiagnosticForDaemon(input: Readon
     attemptId: string;
     transition: string;
     recoveryIntent?: RuntimeAuthRecoveryIntent;
+    nowMs: number;
   }>;
 }>): Promise<void> {
   await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
@@ -780,6 +781,7 @@ export async function commitRuntimeAuthRecoveryDiagnosticForDaemon(input: Readon
     attemptId: input.delivery.attemptId,
     transition: input.delivery.transition,
     recoveryIntent: input.delivery.recoveryIntent,
+    nowMs: input.delivery.nowMs,
   });
 }
 
@@ -7504,11 +7506,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             5,
             { min: 1, max: 25 },
           ),
-          continueAfterUsageLimitReset: async (intent) => {
+          continueAfterUsageLimitReset: async (intent, nowMs) => {
             const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId: intent.sessionId });
             if (!rawSession) throw new Error('usage_limit_recovery_session_unavailable');
             const storedMetadata = tryDecryptSessionMetadata({ credentials, rawSession });
-            const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent, issue: rawSession.lastRuntimeIssue });
+            const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent, nowMs, issue: rawSession.lastRuntimeIssue });
             if (!storedMetadata || !project) return { status: 'recovery_superseded', reason: 'usage_limit_recovery_source_unavailable' };
             const metadata = project(storedMetadata);
             const recovery = SessionUsageLimitRecoveryV1Schema.safeParse(metadata.sessionUsageLimitRecoveryV1);

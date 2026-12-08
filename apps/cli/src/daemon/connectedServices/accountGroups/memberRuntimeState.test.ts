@@ -374,11 +374,12 @@ describe('reconcileMemberRuntimeStateWithPositiveEvidence', () => {
   });
 
   it.each([
-    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: 500_000, clears: false },
-    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: null, clears: false },
+    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: 500_000, clears: true },
+    { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: null, clears: true },
     { source: 'primary', failureLimitId: undefined, providerLimitId: 'weekly', resetAtMs: 600_000, clears: true },
     { source: 'placement', failureLimitId: 'provider-weekly', providerLimitId: null, resetAtMs: 600_000, clears: true },
     { source: 'model', failureLimitId: 'provider-weekly', providerLimitId: null, resetAtMs: 600_000, clears: true },
+    { source: 'model', failureLimitId: 'weekly', providerLimitId: 'weekly', resetAtMs: 100_000, clears: true },
   ])('checks $source windows for $failureLimitId at $resetAtMs', ({ source, failureLimitId, providerLimitId, resetAtMs, clears }) => {
     const state = {
       lastFailureKind: 'usage_limit', lastObservedAtMs: 1_000, providerResetsAtMs: 500_000,

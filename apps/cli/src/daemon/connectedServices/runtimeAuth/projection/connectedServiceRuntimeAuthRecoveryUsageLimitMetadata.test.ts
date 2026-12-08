@@ -20,15 +20,19 @@ const intent = {
 } satisfies RuntimeAuthRecoveryIntent;
 
 describe('daemon recovery intent metadata projection', () => {
-  it('presents an elapsed proof poll deadline as unknown', () => {
+  it.each([
+    { nowMs: intent.armedAtMs, nextCheckAtMs: intent.nextRetryAtMs },
+    { nowMs: intent.nextRetryAtMs, nextCheckAtMs: null },
+  ])('projects a proof deadline using scheduler time $nowMs', ({ nowMs, nextCheckAtMs }) => {
     const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
-      intent: { ...intent, status: 'resumed_awaiting_proof', nextRetryAtMs: 0 },
+      nowMs,
+      intent: { ...intent, status: 'resumed_awaiting_proof' },
     });
-    expect(updater?.({})).toMatchObject({ sessionUsageLimitRecoveryV1: { status: 'waiting', nextCheckAtMs: null } });
+    expect(updater?.({})).toMatchObject({ sessionUsageLimitRecoveryV1: { status: 'waiting', nextCheckAtMs } });
   });
 
   it('projects a daemon-owned pool wait even when the failed member was not attributed', () => {
-    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: {
+    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent: {
       ...intent, profileId: null,
       classification: { ...intent.classification, profileId: null, runtimeIssueFingerprint: 'goal-failure' },
     } });
@@ -39,8 +43,9 @@ describe('daemon recovery intent metadata projection', () => {
   });
   it('projects the captured failure identity separately from its runtime attempt, including a legacy projection', () => {
     const issueFingerprint = 'usage-limit:claude:turn-b:2000:5000';
-    const legacy = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent })!({});
+    const legacy = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent })!({});
     const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, classification: { ...intent.classification, runtimeIssueFingerprint: issueFingerprint } },
     })!;
     for (const metadata of [{}, legacy]) {
@@ -51,7 +56,7 @@ describe('daemon recovery intent metadata projection', () => {
   });
 
   it.each(['standard', 'custom', 'off'] as const)('preserves the scheduler prompt mode %s and exact wait timing', (resumePromptMode) => {
-    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: { ...intent, resumePromptMode } });
+    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent: { ...intent, resumePromptMode } });
     expect(updater?.({ unrelated: true })).toMatchObject({
       unrelated: true,
       sessionUsageLimitRecoveryV1: {
@@ -61,18 +66,19 @@ describe('daemon recovery intent metadata projection', () => {
     });
   });
   it.each(['cancelled', 'exhausted', 'recovered'] as const)('projects terminal %s without a wake', (status) => {
-    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: { ...intent, status } });
+    const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent: { ...intent, status } });
     expect(updater?.({})).toMatchObject({
       sessionUsageLimitRecoveryV1: { status: status === 'recovered' ? 'paused' : status, nextCheckAtMs: null },
     });
   });
   it('does not rewrite a newer recovery or undo cancellation of the same attempt', () => {
-    const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent })!;
+    const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent })!;
     const newer = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, attemptId: 'newer', armedAtMs: 2000 },
     })!({});
     expect(project(newer)).toBe(newer);
-    const cancelled = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: { ...intent, status: 'cancelled' } })!({});
+    const cancelled = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent: { ...intent, status: 'cancelled' } })!({});
     expect(project(cancelled)).toBe(cancelled);
   });
   it('projects accepted issue enrichment only for the same failed turn and auth source', () => {
@@ -82,7 +88,7 @@ describe('daemon recovery intent metadata projection', () => {
     const issue = { ...first, occurredAt: 1793871333704, usageLimit: { ...first.usageLimit, resetAtMs: 1794283200000 } };
     const source = { ...intent, armedAtMs: 1793871335690,
       classification: { ...intent.classification, runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(first) } };
-    const project = (projectedIssue: SessionRuntimeIssueV1) => buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: source, issue: projectedIssue })!({});
+    const project = (projectedIssue: SessionRuntimeIssueV1) => buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent: source, issue: projectedIssue })!({});
     expect(project(issue)).toMatchObject({ sessionUsageLimitRecoveryV1: {
       issueFingerprint: buildUsageLimitIssueFingerprint(issue), runtimeAuthRecoveryAttemptId: 'attempt-1', armedAtMs: source.armedAtMs,
     } });
@@ -98,12 +104,14 @@ describe('daemon recovery intent metadata projection', () => {
     'connected_service_continuation_failure_superseded',
 ])('stamps %s as a stop the user can retry, leaving user cancellation unstamped', (terminalReason) => {
     const stopped = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, status: 'cancelled', lastError: terminalReason, terminalReason },
     })!;
     expect(stopped({})).toMatchObject({ sessionUsageLimitRecoveryV1: {
       status: 'cancelled', lastProbeError: SESSION_USAGE_LIMIT_RECOVERY_STOPPED_PROBE_ERROR,
     } });
     const cancelled = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, status: 'cancelled', lastError: null, terminalReason: null },
     })!({});
     expect(isSessionUsageLimitRecoveryStoppedByPolicy(
@@ -116,7 +124,7 @@ describe('daemon recovery intent metadata projection', () => {
       provider: 'codex', occurredAt: 1793871333659, usageLimit: { v: 1, resetAtMs: null, retryAfterMs: null,
         quotaScope: 'account', recoverability: 'wait', connectedService: { serviceId: 'openai-codex', groupId: 'pool', profileId: 'primary' } } } as const;
     const issue = { ...first, occurredAt: 1793871333704, usageLimit: { ...first.usageLimit, resetAtMs: 1794283200000 } };
-    expect(buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ issue, intent: {
+    expect(buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, issue, intent: {
       ...intent, armedAtMs: 1793871335690, status: 'cancelled', terminalReason: 'connected_service_continuation_failure_superseded',
       classification: { ...intent.classification, runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(first) },
     } })!({})).toMatchObject({ sessionUsageLimitRecoveryV1: {
@@ -126,11 +134,12 @@ describe('daemon recovery intent metadata projection', () => {
   });
   it('does not turn an authentication failure into a usage-limit wait', () => {
     expect(buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, classification: { ...intent.classification, kind: 'auth_expired' } },
     })).toBeNull();
   });
   it('preserves observed reset credits for the same recovery attempt, but not a replacement', () => {
-    const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent })!;
+    const project = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ nowMs: intent.armedAtMs, intent })!;
     const initial = project({});
     const recoveryCredits = {
       kind: 'usage_limit_resets', availableCount: 1, totalCount: 1,
@@ -141,6 +150,7 @@ describe('daemon recovery intent metadata projection', () => {
     } };
     expect(project(existing)).toMatchObject({ sessionUsageLimitRecoveryV1: { recoveryCredits } });
     const replacement = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({
+      nowMs: intent.armedAtMs,
       intent: { ...intent, attemptId: 'replacement', armedAtMs: 2000 },
     })!(existing);
     expect(replacement.sessionUsageLimitRecoveryV1).not.toHaveProperty('recoveryCredits');

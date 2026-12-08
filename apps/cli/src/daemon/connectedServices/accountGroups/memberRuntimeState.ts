@@ -289,13 +289,13 @@ function windowsProveQuotaRecovery(
     ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
   ];
   if (failureLimitId) {
-    const matching = (snapshot.meters ?? []).filter((meter) => isQuotaMeter(meter) && meter.providerLimitId === failureLimitId);
+    const matching = meters.filter((meter) => isQuotaMeter(meter) && meter.providerLimitId === failureLimitId);
     if (matching.length > 0) return matching.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter));
     if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
   }
   const usageMeters = meters.filter(isQuotaMeter);
   return usageMeters.length > 0 && usageMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
-    && (previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
+    && (!failureLimitId || previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
 }
 
 function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
