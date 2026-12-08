@@ -32,6 +32,7 @@ import { HttpStatusError } from './client/httpStatusError';
 import { resolveServerHttpBaseUrl } from './client/serverHttpBaseUrl';
 import {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
   ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   createConnectedServiceCredentialApi,
@@ -116,6 +117,7 @@ import { lazySchema } from '@happier-dev/protocol';
 
 export {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
   ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   ConnectedServiceCredentialHealthReadUnavailableError,
@@ -1213,6 +1215,12 @@ export class ApiClient {
       }
       return parsed.data.group;
     } catch (error: unknown) {
+      // Older strict member schemas return the generic validation response for the new guard.
+      if (axios.isAxiosError(error) && error.response?.status === 400
+        && readResponseErrorCode(error.response.data) === 'invalid-params'
+        && memberStates.some((member) => member.expectedCredentialRevision !== undefined)) {
+        throw new ConnectedServiceAuthGroupGuardedMemberPatchRejectedError();
+      }
       if (axios.isAxiosError(error) && error.response?.status === 409) {
         const parsed = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(error.response.data);
         if (parsed.success && parsed.data.error === 'connect_group_generation_conflict' && parsed.data.generation !== undefined) {

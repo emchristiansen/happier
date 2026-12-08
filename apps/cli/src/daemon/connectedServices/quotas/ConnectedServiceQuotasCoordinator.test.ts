@@ -11,6 +11,9 @@ import {
   buildConnectedServiceCredentialRecord,
   ConnectedServiceQuotaSnapshotV1Schema,
   ConnectedServiceIdSchema,
+  ConnectedServiceAuthGroupMemberStateV1Schema,
+  ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema,
+  ConnectedServiceProfileIdSchema,
   ProviderAccountUsageSnapshotV1Schema,
   openAccountScopedBlobCiphertext,
   sealAccountScopedBlobCiphertext,
@@ -29,7 +32,8 @@ import { sealLegacyConnectedServiceQuotaSnapshotFixtureCiphertext } from '@happi
 
 import type { Credentials } from '@/persistence';
 import { ConnectedServiceAuthGroupMemberCredentialRevisionConflictError } from '@/api/connectedServices/connectedServiceCredentialApi';
-import type { ApiClient } from '@/api/api';
+import { z } from 'zod';
+import { ApiClient } from '@/api/api';
 import { logger } from '@/ui/logger';
 import { dispatchConnectedServiceAutomaticQuotaResetNotificationAsync } from '../notifications/dispatchConnectedServiceQuotaLifecycleNotification';
 import { createOpenAiCodexQuotaFetcher } from '@/backends/codex/connectedServices/quotaFetcher';
@@ -9532,6 +9536,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
     { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
     { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
+    { name: 'disabled endpoint with a nonmatching selection', disabledEndpoint: true, failure: 'auth_expired', limitId: undefined, ageMs: 0, failureAgeMs: 10_000, clears: false },
+    { name: 'old strict member schema with a separate auth block', legacyServer: true, limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
     // A re-signed member: a quota read answered after the recorded authentication failure.
     { name: 'answered probe after an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 0, failureAgeMs: 10_000, clears: true },
     { name: 'probe captured before an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 20_000, failureAgeMs: 10_000, clears: false },
@@ -9539,11 +9545,13 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     name: string;
     failure?: 'auth_expired';
     limitId: string | undefined;
+    disabledEndpoint?: boolean;
+    legacyServer?: boolean;
     credentialReadMs?: number;
     ageMs: number;
     failureAgeMs: number;
     clears: boolean;
-  }>>)('clears persisted member quota blockers only for $name', async ({ failure, limitId, ageMs, failureAgeMs, clears, credentialReadMs }) => {
+  }>>)('clears persisted member quota blockers only for $name', async ({ failure, limitId, ageMs, failureAgeMs, clears, credentialReadMs, disabledEndpoint, legacyServer }) => {
     const now = 1_000_000;
     let clock = now;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
@@ -9581,6 +9589,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         autoSwitch: true,
         strategy: 'priority',
         cooldownMs: 500,
+        ...(disabledEndpoint ? { quotaLimitSelection: { mode: 'selected', providerLimitIds: ['daily'] } } : {}),
       },
       state: { v: 1 },
       members: [
@@ -9599,6 +9608,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
                 lastObservedAtMs: now - failureAgeMs,
               }
             : {
+                ...(legacyServer ? { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000 } : {}),
                 quotaExhaustedUntilMs: now + 500_000,
                 lastFailureKind: 'usage_limit',
                 ...(limitId ? { lastFailureProviderLimitId: limitId } : {}),
@@ -9622,6 +9632,24 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       }>>;
     }>;
     const updateConnectedServiceAuthGroupRuntimeState = vi.fn(async (_patch: RuntimeStatePatchCall) => group);
+    const client = legacyServer ? await ApiClient.create(credentials) : null;
+    // Before the credential guard, each strict member patch accepted only the profile and state.
+    const legacySchema = ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema.extend({
+      memberStates: z.array(z.object({
+        profileId: ConnectedServiceProfileIdSchema,
+        state: ConnectedServiceAuthGroupMemberStateV1Schema,
+      }).strict()).default([]),
+    });
+    const legacyPatch = legacyServer ? vi.spyOn(axios, 'patch').mockImplementation(async (_url, body) => {
+      const parsed = legacySchema.safeParse(body);
+      if (!parsed.success) {
+        throw Object.assign(new AxiosError('invalid parameters'), {
+          response: { status: 400, data: { error: 'invalid-params' } },
+        });
+      }
+      const updatedMember = { ...group.members[0], state: parsed.data.memberStates[0]!.state };
+      return { status: 200, data: { group: { ...group, members: [updatedMember], runtimeStateRevision: 1 } } };
+    }) : null;
     const api = {
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => null),
@@ -9632,7 +9660,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
       getConnectedServiceAuthGroup: vi.fn(async () => group),
-      updateConnectedServiceAuthGroupRuntimeState,
+      updateConnectedServiceAuthGroupRuntimeState: client?.updateConnectedServiceAuthGroupRuntimeState.bind(client) ?? updateConnectedServiceAuthGroupRuntimeState,
     } as unknown as QuotaApi;
     const fetcher: ConnectedServiceQuotaFetcher = {
       serviceId: 'openai-codex',
@@ -9665,7 +9693,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const coordinator = new ConnectedServiceQuotasCoordinator({
       api,
       credentials,
-      quotaFetchers: [fetcher],
+      quotaFetchers: [disabledEndpoint ? createOpenAiCodexQuotaFetcher({ disablePrivateEndpoint: true }) : fetcher],
       now: () => clock,
       randomBytes: (length: number) => randomBytes(length),
       discoveryEnabled: false,
@@ -9689,6 +9717,16 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       profileIds: ['backup'],
     });
 
+    if (legacyPatch) {
+      const bodies = legacyPatch.mock.calls.map(([, body]) => body);
+      legacyPatch.mockRestore();
+      const guards = { expectedGeneration: 4, expectedRuntimeStateRevision: 0 };
+      expect(bodies).toEqual([
+        { ...guards, memberStates: [{ profileId: 'backup', state: {}, expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }] },
+        { ...guards, memberStates: [{ profileId: 'backup', state: { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000 } }] },
+      ]);
+      return;
+    }
     expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledTimes(clears ? 1 : 0);
     if (!clears) return;
     const patch = updateConnectedServiceAuthGroupRuntimeState.mock.calls[0]?.[0];

@@ -45,6 +45,7 @@ import {
 
 import { requireEncryptionCredentials, type Credentials } from '@/persistence';
 import {
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
   ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
 } from '@/api/connectedServices/connectedServiceCredentialApi';
@@ -280,8 +281,10 @@ function answeredQuotaFetchObservation(input: Readonly<{
   credentialReadStartedAtMs: number;
   credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
 }>): MemberQuotaObservation {
-  // An unrevisioned credential cannot be named at commit time, so its answer proves nothing beyond quota.
-  if (input.credentialRevision === null) return { kind: 'stored_observation' };
+  // Meter selection can hide every placeholder from a synthetic snapshot.
+  if (input.credentialRevision === null || isQuotaUnknownFallbackSnapshot(input.snapshot)) {
+    return { kind: 'stored_observation' };
+  }
   const credentialRevision = input.credentialRevision;
   const answeredQuotaSnapshot = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: input.snapshot.fetchedAt,
@@ -2612,7 +2615,8 @@ export class ConnectedServiceQuotasCoordinator {
 
     let group = input.group;
     let observation = input.observation;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let refreshedGroup = false;
+    for (;;) {
       const member = group.members.find((candidate) => candidate.profileId === input.profileId) ?? null;
       if (!member) return null;
       const memberState = member.state as ConnectedServiceAuthGroupMemberRuntimeState;
@@ -2664,12 +2668,14 @@ export class ConnectedServiceQuotasCoordinator {
         });
         return updated;
       } catch (error) {
-        if (error instanceof ConnectedServiceAuthGroupMemberCredentialRevisionConflictError) {
-          // Another credential is stored now: what the answer proved no longer applies to it.
+        if (boundCredentialRevision !== null && (error instanceof ConnectedServiceAuthGroupMemberCredentialRevisionConflictError
+          || error instanceof ConnectedServiceAuthGroupGuardedMemberPatchRejectedError)) {
+          // Recompute only the quota change when the server cannot commit the credential guard.
           observation = { kind: 'stored_observation' };
           continue;
         }
-        if (!(error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError) || attempt === 1) return null;
+        if (!(error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError) || refreshedGroup) return null;
+        refreshedGroup = true;
         const latest = await this.api.getConnectedServiceAuthGroup?.({
           serviceId: input.serviceId,
           groupId: input.groupId,
@@ -2678,7 +2684,6 @@ export class ConnectedServiceQuotasCoordinator {
         group = latest;
       }
     }
-    return null;
   }
 
   private resolveActiveSessionIdsForGroup(serviceId: ConnectedServiceId, groupId: string): string[] {
