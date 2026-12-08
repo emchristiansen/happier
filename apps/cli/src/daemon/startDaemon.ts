@@ -37,7 +37,7 @@ import { checkRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeA
 import { isCurrentUsageLimitRecoverySource } from './connectedServices/runtimeAuth/isCurrentUsageLimitRecoveryCredential';
 import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult } from './connectedServices/continuation/continueSessionAfterUsageLimitReset';
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
-import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema } from '@happier-dev/protocol';
+import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
 import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
@@ -9642,6 +9642,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }).then((byServiceId) => byServiceId.get(target.serviceId) ?? null),
           validateCurrentness: validateConnectedServiceGroupMutationCurrentness,
           readMemberHolds: readConfiguredConnectedServiceMemberHolds,
+          isPerSessionPool: async (pool) => isPerSessionConnectedServiceAuthGroupStrategy(
+            (await api.getConnectedServiceAuthGroup(pool))?.policy?.strategy,
+          ),
           nowMs: () => Date.now(),
           recordGroupGenerationApplied: appendRuntimeAuthAttemptAccountEvent,
         }),

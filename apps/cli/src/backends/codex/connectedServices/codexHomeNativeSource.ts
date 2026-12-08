@@ -47,6 +47,7 @@ export async function readCodexHomeProvenance(codexHome: string): Promise<CodexH
     codexHome,
     `Codex connected-service home ${codexHome} has an untrustworthy native source record (${reason}); `
       + 'refusing to use it',
+    null,
   );
 }
 

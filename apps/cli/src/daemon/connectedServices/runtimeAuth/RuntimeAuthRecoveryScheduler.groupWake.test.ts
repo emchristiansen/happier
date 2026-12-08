@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { TransactionalRecoveryStore } from '../recoveryScheduler/DurableBackoffRecoveryScheduler';
-import { RuntimeAuthRecoveryScheduler, type RuntimeAuthRecoveryIntent } from './RuntimeAuthRecoveryScheduler';
+import { RUNTIME_AUTH_RECOVERY_UNRETRYABLE_ACCOUNT_ATTEMPT_WAIT_MS, RuntimeAuthRecoveryScheduler, type RuntimeAuthRecoveryIntent } from './RuntimeAuthRecoveryScheduler';
 import { NO_ELIGIBLE_MEMBER_RECHECK_MS } from './resolveRuntimeAuthRecoveryResultDisposition';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
@@ -138,6 +138,38 @@ describe('runtime-auth recovery waits a member with room can end (pool-only rule
       expect(draws.sort()).toEqual(['direct', 'superseded']);
       expect(scheduler.read('superseded')?.status).not.toBe('waiting');
       expect(scheduler.read('direct')?.status).not.toBe('waiting');
+    } finally {
+      scheduler.dispose();
+    }
+  });
+});
+
+describe('a group recovery whose attempt failed for a reason a retry cannot fix (2026-12-08)', () => {
+  it('waits for a member change, not the backoff, and draws again when a member gains room', async () => {
+    let nowMs = 1_000;
+    let fixed = false;
+    const draws: number[] = [];
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => nowMs, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: async () => {
+        draws.push(nowMs);
+        if (!fixed) throw new Error('Codex connected-service home records no admitted native source');
+        return { status: 'switched', activeProfileId: 'fresh', generation: 4, restartRequested: true };
+      },
+    });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 'refused-home', switchesThisTurn: 0, classification: usageLimit('team') });
+      await scheduler.wake({ sessionId: 'refused-home', reason: 'manual' });
+      expect(scheduler.read('refused-home')).toMatchObject({
+        status: 'waiting', lastError: 'account_attempt_failed',
+        nextRetryAtMs: nowMs + RUNTIME_AUTH_RECOVERY_UNRETRYABLE_ACCOUNT_ATTEMPT_WAIT_MS,
+      });
+      nowMs = 61_000;
+      fixed = true;
+      draws.length = 0;
+      await expect(scheduler.wakeGroupWaiters({ serviceId: 'openai-codex', groupId: 'team' })).resolves.toEqual(['refused-home']);
+      expect(draws).toEqual([61_000]);
+      expect(scheduler.read('refused-home')?.status).not.toBe('waiting');
     } finally {
       scheduler.dispose();
     }
