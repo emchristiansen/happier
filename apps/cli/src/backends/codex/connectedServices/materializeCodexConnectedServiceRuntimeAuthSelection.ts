@@ -39,7 +39,7 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
     // A per-session pool's target is the session's own member: it is materialized in that member's
     // own home, exactly as at spawn (resolveConnectedServiceAuthForSpawn), never in the shared group
     // home, which other sessions of the pool run on other members.
-    const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.next);
+    const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]);
     const selection: ConnectedServiceResolvedSelection = perSessionTargetProfileId
       ? { kind: 'profile', serviceId: 'openai-codex', record: record.data,
           profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision }
@@ -63,7 +63,7 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
       validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
       serviceId: 'openai-codex', groupId: group.groupId, generation: group.generation,
       profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
-      readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.input.next),
+      readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]),
     })) {
       return { ...params.baseSelection, materializationDiagnostics: [{
         code: 'codex_connected_service_per_session_target_superseded', providerId: 'codex', serviceId: 'openai-codex',
