@@ -180,8 +180,9 @@ describe('resolveExecutionRunResumeBackendOptions', () => {
         }),
         releaseViaDaemon: async (request) => (await bridge.release(request)).released,
       });
-      expect(Object.keys(prepared.env)).not.toHaveLength(0);
-      await prepared.cleanup();
+      expect(prepared).not.toBeNull();
+      expect(Object.keys(prepared!.env)).not.toHaveLength(0);
+      await prepared!.cleanup();
       // A shared (priority) pool serves its own active member; the named account is never read alone.
       expect(credentialReads).not.toContain('backup');
     } finally {

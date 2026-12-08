@@ -5,6 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createIsolatedConnectedServicesTestDir,
+  createIsolatedProviderHomeEnv,
+  removeIsolatedConnectedServicesTestDirs,
+} from '@/testkit/connectedServices/isolatedConnectedServicesTestDirs';
+
 
 import { accountSettingsParse, buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 import { resolveOpenCodeConnectedConfigHomeDir } from '@/backends/opencode/brokerPlugin';
@@ -20,6 +26,23 @@ import { HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT_ENV_KEY } from '../c
 import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from '../descriptors/connectedAccountDescriptors';
 import { resolveConnectedServiceHomeDir, resolveConnectedServiceGroupHomeDir } from '../homes/resolveConnectedServiceHomeDir';
 import { CLAUDE_HOME_TRANSCRIPT_RETENTION_CLEANUP_PERIOD_DAYS } from '@/backends/claude/connectedServices/claudeTranscriptRetentionSettings';
+
+// Every provider home these tests materialize lives in a temp HOME of its own: a fallback to the
+// process environment lands there, never in the real ~/.codex or ~/.claude. Each test's temp folders
+// are removed after it (links are removed, never followed), and a test fails if it left a link into
+// a real provider home or a folder behind (2026-12-08: 131 leftover folders, 1,157 live-home links).
+beforeEach(async () => {
+  const isolatedHome = await createIsolatedProviderHomeEnv();
+  vi.stubEnv('HOME', isolatedHome.HOME);
+  vi.stubEnv('CODEX_HOME', isolatedHome.CODEX_HOME);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', isolatedHome.CLAUDE_CONFIG_DIR);
+  vi.stubEnv('HAPPIER_CLAUDE_NATIVE_CONFIG_DIR', '');
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  const leftover = await removeIsolatedConnectedServicesTestDirs();
+  expect(leftover).toEqual({ liveHomeLinks: [], remaining: [] });
+});
 
 const { spawnSpy } = vi.hoisted(() => ({
   spawnSpy: vi.fn(),
@@ -71,7 +94,7 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('reapplies the latest Account intent after a profile completes with an earlier captured policy', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'happier-retention-completion-'));
+    const root = await createIsolatedConnectedServicesTestDir('happier-retention-completion-');
     const activeServerDir = join(root, 'server');
     const nativeHome = join(root, 'native');
     await mkdir(nativeHome, { recursive: true });
@@ -131,7 +154,7 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it.each(['profile', 'group'] as const)('preserves existing Codex %s session state while publishing credentials in its stable home', async (selectionKind) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-existing-codex-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-existing-codex-');
     const activeServerDir = join(baseDir, 'server');
     const sourceCodexHome = join(baseDir, 'native');
     const stableRoot = selectionKind === 'group'
@@ -168,7 +191,7 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('preserves existing Claude session state even when incoming credentials need publication', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-existing-claude-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-existing-claude-');
     const activeServerDir = join(baseDir, 'server');
     const sourceHome = join(baseDir, 'native');
     const stableRoot = resolveConnectedServiceHomeDir({ activeServerDir, serviceId: 'claude-subscription', profileId: 'work', agentId: 'claude' });
@@ -200,9 +223,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Codex auth.json and CODEX_HOME env', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-home-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-home-test-');
     await writeFile(join(sourceCodexHome, 'config.toml'), 'model = "gpt-5.2-codex"\n');
     await writeFile(join(sourceCodexHome, 'AGENTS.md'), '# User Codex instructions\n');
     await writeFile(join(sourceCodexHome, 'auth.json'), '{"access_token":"source-access"}\n');
@@ -214,7 +237,7 @@ describe('materializeConnectedServicesForSpawn', () => {
     await writeFile(join(sourceCodexHome, 'accounts', 'personal.json'), '{"account":"personal"}\n');
     await mkdir(join(sourceCodexHome, 'sessions', '2026', '05', '20'), { recursive: true });
     await writeFile(join(sourceCodexHome, 'sessions', '2026', '05', '20', 'rollout-test.jsonl'), '{}\n');
-    const sourceSqliteHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-sqlite-home-test-'));
+    const sourceSqliteHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-sqlite-home-test-');
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -298,9 +321,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('shares Codex session state only when the account setting opts in', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-home-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-home-test-');
     await mkdir(join(sourceCodexHome, 'sessions', '2026', '05', '20'), { recursive: true });
     await writeFile(join(sourceCodexHome, 'sessions', '2026', '05', '20', 'rollout-shared.jsonl'), '{"id":"shared"}\n');
     await mkdir(join(sourceCodexHome, 'archived_sessions'), { recursive: true });
@@ -373,9 +396,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('removes managed Codex home shares when settings are isolated', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-home-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-home-test-');
     await writeFile(join(sourceCodexHome, 'config.toml'), 'model = "gpt-5.2-codex"\n');
     await mkdir(join(sourceCodexHome, 'prompts'), { recursive: true });
     await writeFile(join(sourceCodexHome, 'prompts', 'review.md'), 'Review prompt\n');
@@ -489,8 +512,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Codex OPENAI_API_KEY when OpenAI API key connected service is selected', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai',
@@ -518,8 +541,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Codex group selections into the stable group home', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -584,8 +607,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('does not allow materializationKey to affect filesystem path resolution', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -623,8 +646,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes OpenCode OPENCODE_AUTH_CONTENT with openai-codex oauth without probing the refresh token', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const codex = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -703,8 +726,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes OpenCode OPENCODE_AUTH_CONTENT with OpenAI API key credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const openai = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai',
@@ -748,8 +771,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('never embeds a Codex OAuth refresh token in OpenCode auth and never probes the network', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const codex = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -798,8 +821,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('rejects an OpenCode direct-Anthropic service that carries an oauth credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const claude = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'anthropic',
@@ -841,8 +864,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Pi auth.json with openai-codex oauth and Anthropic API key credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const codex = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai-codex',
@@ -906,8 +929,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Pi auth.json with OpenAI API key credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const openai = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai',
@@ -945,8 +968,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('does not export PI_CODING_AGENT_SESSION_DIR when Pi state sharing is enabled', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const openai = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'openai',
@@ -990,8 +1013,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Gemini API key env vars from a gemini oauth credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const gemini = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'gemini',
@@ -1032,8 +1055,8 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('rejects Claude anthropic oauth credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const claude = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'anthropic',
@@ -1062,9 +1085,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Claude subscription setup-token as isolated Claude Unified native auth', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     await writeFile(join(sourceClaudeConfigDir, 'settings.json'), '{"theme":"dark"}\n');
     await writeFile(
       join(sourceClaudeConfigDir, '.credentials.json'),
@@ -1121,9 +1144,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Claude subscription oauth with an auth-isolated Claude config root', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     await writeFile(join(sourceClaudeConfigDir, 'settings.json'), '{"theme":"dark"}\n');
     await writeFile(join(sourceClaudeConfigDir, 'settings.local.json'), '{"permissions":{"allow":["Bash(echo *)"]}}\n');
     await mkdir(join(sourceClaudeConfigDir, 'agents'), { recursive: true });
@@ -1210,9 +1233,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('refreshes caller-supplied Claude OAuth records before materializing a native home', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     const expired = buildConnectedServiceCredentialRecord({
       now: 10,
       serviceId: 'claude-subscription',
@@ -1273,9 +1296,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes Claude Anthropic API key without inferring workspace trust from missing source state', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     await writeFile(join(sourceClaudeConfigDir, 'settings.json'), '{"theme":"dark"}\n');
     await writeFile(join(sourceClaudeConfigDir, '.claude.json'), '{"token":"do-not-copy"}\n');
     const setup = buildConnectedServiceCredentialRecord({
@@ -1315,9 +1338,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('materializes only explicitly accepted Claude workspace trust without copying source secrets', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     await writeFile(join(sourceClaudeConfigDir, '.claude.json'), `${JSON.stringify({
       token: 'do-not-copy',
       projects: {
@@ -1352,9 +1375,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('shares Claude project state only when the account setting opts in', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceClaudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-source-claude-config-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceClaudeConfigDir = await createIsolatedConnectedServicesTestDir('happier-source-claude-config-test-');
     await mkdir(join(sourceClaudeConfigDir, 'projects', 'repo-1'), { recursive: true });
     await writeFile(join(sourceClaudeConfigDir, 'projects', 'repo-1', 'claude-session-1.jsonl'), '{"type":"assistant"}\n');
     const oauth = buildConnectedServiceCredentialRecord({
@@ -1410,9 +1433,9 @@ describe('materializeConnectedServicesForSpawn', () => {
   });
 
   it('returns a Codex state-sharing diagnostic when shared symlinks are unavailable', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-home-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-home-test-');
     await mkdir(join(sourceCodexHome, 'sessions'), { recursive: true });
     await writeFile(join(sourceCodexHome, 'sessions', 'rollout-shared.jsonl'), '{"id":"shared"}\n');
     const record = buildConnectedServiceCredentialRecord({
@@ -1500,9 +1523,9 @@ describe('materializeConnectedServicesForSpawn', () => {
 
 describe('Codex home materialization preserves runtime custody', () => {
   it.each(['account', 'probe'] as const)('retains runtime file identities in the %s home while respecting its ownership', async (purpose) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'codex-runtime-base-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'codex-runtime-server-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'codex-runtime-source-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('codex-runtime-base-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('codex-runtime-server-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('codex-runtime-source-');
     const record = buildConnectedServiceCredentialRecord({ now: 10, serviceId: 'openai-codex', profileId: 'synthetic', kind: 'oauth', expiresAt: null,
       oauth: { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', idToken: null, scope: null, tokenType: null, providerAccountId: null, providerEmail: null },
     });
@@ -1561,7 +1584,7 @@ describe('Codex home materialization preserves runtime custody', () => {
 
 describe('credential retirement retry custody', () => {
   it('retries an explicit failed release after the unqualified directory is preserved elsewhere', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'happier-retirement-retry-'));
+    const root = await createIsolatedConnectedServicesTestDir('happier-retirement-retry-');
     const record = buildConnectedServiceCredentialRecord({ now: 10, serviceId: 'openai-codex', profileId: 'synthetic', kind: 'oauth', expiresAt: null,
       oauth: { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', idToken: null, scope: null, tokenType: null, providerAccountId: null, providerEmail: null },
     });
