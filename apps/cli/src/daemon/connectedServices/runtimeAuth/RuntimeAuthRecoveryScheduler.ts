@@ -917,6 +917,24 @@ const ACCOUNT_ATTEMPT_TERMINAL_REASONS: ReadonlySet<string> = new Set([
   'non_retryable_handler_failure',
 ]);
 
+/**
+ * How long a group recovery waits after an attempt failed for a reason a retry cannot fix
+ * (classified not retryable: a refused home, a protocol fault). Retrying it at the scheduler's
+ * backoff only repeated the same failure about every 50 s (2026-12-08, 10+ attempts per session in
+ * 5 minutes). Such a wait ends early on what can change the outcome: a member gaining room, the
+ * session moving to another member (connectRuntimeAuthRecoveryWakes), or a daemon start (the
+ * restored-wait recheck). Fifteen minutes is the backstop for a cause fixed outside those events
+ * (an operator moving a home aside); reconsider if such fixes need a faster pickup.
+ */
+export const RUNTIME_AUTH_RECOVERY_UNRETRYABLE_ACCOUNT_ATTEMPT_WAIT_MS = 15 * 60_000;
+
+/** The wait of an account attempt that failed for a reason a retry cannot fix; the backoff otherwise. */
+function accountAttemptFailedWait(decision: RetryDecision, nowMs: number): Readonly<{ nextRetryAtMs?: number }> {
+  return decision.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED && decision.classification?.retryable === false
+    ? { nextRetryAtMs: nowMs + RUNTIME_AUTH_RECOVERY_UNRETRYABLE_ACCOUNT_ATTEMPT_WAIT_MS }
+    : {};
+}
+
 function retryGroupAfterAccountAttemptFailure(decision: RetryDecision, groupId: string | null): RetryDecision {
   if (decision.retryable || groupId === null || !ACCOUNT_ATTEMPT_TERMINAL_REASONS.has(decision.reason)) return decision;
   return {
@@ -1826,6 +1844,7 @@ export class RuntimeAuthRecoveryScheduler {
           if (applyDecision?.retryable) {
             return {
               status: 'wait',
+              ...accountAttemptFailedWait(applyDecision, deps.nowMs()),
               lastError: applyDecision.lastError,
               intent: {
                 ...intent,
@@ -1995,6 +2014,7 @@ export class RuntimeAuthRecoveryScheduler {
           }
           return {
             status: 'wait',
+            ...accountAttemptFailedWait(decision, deps.nowMs()),
             lastError: decision.lastError,
             intent: {
               ...intent,

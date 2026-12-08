@@ -114,6 +114,7 @@ describe('HOLD-04: Claude shared-group generation fanout honours canonical holds
         },
         validateCurrentness: async () => ({ current: true }),
         readMemberHolds: (serviceId) => store.readForService(serviceId),
+        isPerSessionPool: async () => false,
         nowMs: () => NOW,
       }),
       applyCommittedGeneration: async () => { throw new Error('a shared Claude recipient must not use the per-session route'); },
