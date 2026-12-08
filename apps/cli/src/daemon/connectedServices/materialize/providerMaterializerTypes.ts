@@ -53,6 +53,12 @@ export class ConnectedServiceNativeSourceProvenanceError extends Error {
       | 'connected_service_native_source_invalid',
     readonly targetRoot: string,
     message: string,
+    /** What the refusal saw, for diagnosis: the target's and the session's previous home's record. */
+    readonly provenance: Readonly<{
+      destinationProvenance: string;
+      previousHome: string | null;
+      previousProvenance: string;
+    }> | null,
   ) {
     super(message);
     this.name = 'ConnectedServiceNativeSourceProvenanceError';

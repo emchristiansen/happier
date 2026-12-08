@@ -1,5 +1,7 @@
 import { ConnectedServiceCredentialRevisionV1Schema } from '@happier-dev/protocol';
 
+import { PER_SESSION_POOL_HAS_NO_SHARED_GENERATION } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
+
 import {
   buildConnectedServiceAuthGroupCommittedGenerationFact,
   buildConnectedServiceAuthGroupTargetEpochIdentity,
@@ -35,6 +37,9 @@ export function mapCommittedGenerationApplyResult(input: Readonly<{
   providerAdoptedTarget?: ConnectedServiceProviderAdoptedGenerationTarget;
   restartRequested?: boolean;
 }> {
+  if (input.result.status === 'generation_apply_failed' && input.result.errorCode === PER_SESSION_POOL_HAS_NO_SHARED_GENERATION) {
+    return { reconciliationDisposition: 'not_a_recipient', errorCode: null };
+  }
   if (input.result.status === 'switched' || input.result.status === 'observed_generation') {
     const target = input.committedGeneration.decisionCommittedTarget;
     const profileId = typeof input.result.activeProfileId === 'string' ? input.result.activeProfileId.trim() : '';

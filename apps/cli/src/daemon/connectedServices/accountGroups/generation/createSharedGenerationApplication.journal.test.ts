@@ -14,6 +14,7 @@ type Apply = ReturnType<typeof createSharedGenerationApplication>;
 function sharedApplication(options: Readonly<{
   descriptorResult?: () => Promise<unknown>;
   held?: boolean;
+  perSessionPool?: boolean;
   /** Successive nowMs readings: hold admission, then rewrite start, then return. */
   clock: number[];
   recorded: GroupGenerationAppliedEvent[];
@@ -26,6 +27,7 @@ function sharedApplication(options: Readonly<{
     }),
     resolveTargetCredential: async () => ({ credentialRevision: REVISION, record: {} as never }),
     validateCurrentness: async () => ({ current: true }) as never,
+    isPerSessionPool: async () => options.perSessionPool === true,
     readMemberHolds: async () => ({
       status: 'readable',
       holdsByProfileId: new Map(options.held
@@ -83,5 +85,19 @@ describe('shared generation application journals every surface rewrite it attemp
     await sharedApplication({ clock: [0, 3, 4], recorded, descriptorResult: async () => ({ status: 'unverified' }) })(input(76));
     await sharedApplication({ clock: [5], recorded, held: true })(input(77));
     expect(recorded.map((event) => [event.generation, event.outcome])).toEqual([[75, 'unavailable'], [76, 'unverified']]);
+  });
+});
+
+describe('a per-session pool has no shared surface to apply (2026-12-08)', () => {
+  it('answers not_a_recipient without rewriting or journalling anything', async () => {
+    const recorded: GroupGenerationAppliedEvent[] = [];
+    let rewrites = 0;
+    const apply = sharedApplication({
+      perSessionPool: true, clock: [1, 2, 3], recorded,
+      descriptorResult: async () => { rewrites += 1; return { status: 'verified', source: 'claude_shared_group_auth_surface', credentialRevision: REVISION }; },
+    });
+    await expect(apply(input(7))).resolves.toEqual({ reconciliationDisposition: 'not_a_recipient', errorCode: null });
+    expect(rewrites).toBe(0);
+    expect(recorded).toEqual([]);
   });
 });

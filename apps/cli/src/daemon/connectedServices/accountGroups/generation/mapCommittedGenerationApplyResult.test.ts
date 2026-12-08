@@ -313,3 +313,12 @@ describe('mapCommittedGenerationApplyResult', () => {
     });
   });
 });
+
+describe('the per-session pool refusal', () => {
+  it('maps to not_a_recipient, not a failure', () => {
+    expect(mapCommittedGenerationApplyResult({
+      committedGeneration: committed,
+      result: { status: 'generation_apply_failed', errorCode: 'per_session_pool_has_no_shared_generation' },
+    })).toEqual({ reconciliationDisposition: 'not_a_recipient', errorCode: null });
+  });
+});
