@@ -37,7 +37,7 @@ import { checkRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeA
 import { isCurrentUsageLimitRecoverySource } from './connectedServices/runtimeAuth/isCurrentUsageLimitRecoveryCredential';
 import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult } from './connectedServices/continuation/continueSessionAfterUsageLimitReset';
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
-import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema } from '@happier-dev/protocol';
+import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
 import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
@@ -955,6 +955,16 @@ type DaemonSessionStopIntent =
 
 /** Stop attribution from the caller (RPC, local HTTP) plus the daemon-only replacement intent. */
 type DaemonStopSessionOptions = Omit<StopSessionOptions, 'exactRunner'> & Readonly<{ intent?: DaemonSessionStopIntent }>;
+
+/** A session's connected-service bindings as its server-stored metadata holds them; null when none. */
+async function readStoredSessionConnectedServiceBindings(params: Readonly<{
+  credentials: Credentials;
+  sessionId: string;
+}>): Promise<unknown> {
+  const rawSession = await fetchSessionByIdCompat({ token: params.credentials.token, sessionId: params.sessionId });
+  const metadata = rawSession ? tryDecryptSessionMetadata({ credentials: params.credentials, rawSession }) : null;
+  return (metadata as { connectedServices?: unknown } | null)?.connectedServices ?? null;
+}
 
 async function readSessionPreSwitchUsageLimitRecovery(params: Readonly<{
   credentials: Credentials;
@@ -3279,52 +3289,68 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             }
           },
         });
-        // One-off development repair for sessions bound directly to a single account before every
-        // session was bound to its provider's pool (Eric, 2026-12-08); not a compatibility shim.
+        // Development repair for sessions bound directly to a single account before every session was
+        // bound to its provider's pool (Eric, 2026-12-08); not a compatibility shim. It runs over every
+        // tracked session at start, and again for each session when its runner registers, since a runner
+        // the daemon did not spawn (a terminal-launched role session) is known only once it reports.
+        const repairDirectBindings = async (sessions: ReadonlyArray<TrackedSession>): Promise<void> => {
+          const outcomes = await migrateDirectBindingsToProviderPools({
+            sessions,
+            listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
+            runExclusiveForSession: (lockSessionId, operation) =>
+              connectedServiceSessionAuthSwitchLocks.runExclusive(lockSessionId, operation),
+            registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
+            readStoredSessionBindings: async (storedSessionId) =>
+              await readStoredSessionConnectedServiceBindings({ credentials, sessionId: storedSessionId }),
+            persistSessionBindings: async ({ sessionId: storedSessionId, bindings }) => {
+              await persistSessionConnectedServiceBindings({
+                credentials,
+                sessionId: storedSessionId,
+                normalizedBindings: bindings,
+              });
+            },
+            persistSpawnOptions: async (tracked) => {
+              if (!tracked.spawnOptions) return;
+              await refreshSessionMarkerRespawn({
+                pid: tracked.pid,
+                spawnOptions: tracked.spawnOptions,
+                encryptionMaterial: credentials.encryption ?? undefined,
+              });
+            },
+          });
+          for (const outcome of outcomes) {
+            if (outcome.kind === 'rebound') {
+              logger.warn('[DAEMON RUN] Rebound a directly bound session to its provider pool', {
+                sessionId: outcome.sessionId, pid: outcome.pid, serviceIds: outcome.rewrittenServiceIds,
+              });
+            } else {
+              logger.warn('[DAEMON RUN] Could not rebind a directly bound session: its service has no single pool', {
+                sessionId: outcome.sessionId, pid: outcome.pid, errorCode: outcome.error.errorCode,
+                serviceId: outcome.error.serviceId, groupIds: outcome.error.groupIds,
+              });
+            }
+          }
+        };
         void serverConnectedStartupSteps.runAtStartup({
           name: 'connectedServiceDirectBindingPoolRepair',
           run: async () => {
             try {
-              const outcomes = await migrateDirectBindingsToProviderPools({
-                sessions: [...pidToTrackedSession.values()],
-                listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
-                runExclusiveForSession: (lockSessionId, operation) =>
-                  connectedServiceSessionAuthSwitchLocks.runExclusive(lockSessionId, operation),
-                registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
-                persistSessionBindings: async ({ sessionId: storedSessionId, bindings }) => {
-                  await persistSessionConnectedServiceBindings({
-                    credentials,
-                    sessionId: storedSessionId,
-                    normalizedBindings: bindings,
-                  });
-                },
-                persistSpawnOptions: async (tracked) => {
-                  if (!tracked.spawnOptions) return;
-                  await refreshSessionMarkerRespawn({
-                    pid: tracked.pid,
-                    spawnOptions: tracked.spawnOptions,
-                    encryptionMaterial: credentials.encryption ?? undefined,
-                  });
-                },
-              });
-              for (const outcome of outcomes) {
-                if (outcome.kind === 'rebound') {
-                  logger.warn('[DAEMON RUN] Rebound a directly bound session to its provider pool', {
-                    sessionId: outcome.sessionId, pid: outcome.pid, serviceIds: outcome.rewrittenServiceIds,
-                  });
-                } else {
-                  logger.warn('[DAEMON RUN] Could not rebind a directly bound session: its service has no single pool', {
-                    sessionId: outcome.sessionId, pid: outcome.pid, errorCode: outcome.error.errorCode,
-                    serviceId: outcome.error.serviceId, groupIds: outcome.error.groupIds,
-                  });
-                }
-              }
+              await repairDirectBindings([...pidToTrackedSession.values()]);
               return 'settled';
             } catch (error) {
               logger.debug('[DAEMON RUN] Direct-binding pool repair failed; retried when the server is reachable', error);
               return 'awaiting_server';
             }
           },
+        });
+        connectedServiceRuntimeRegistry.onTargetRegistration(({ target }) => {
+          const registeredSessionId = target.sessionId;
+          if (!registeredSessionId) return;
+          const tracked = [...pidToTrackedSession.values()].find((child) => child.happySessionId === registeredSessionId);
+          if (!tracked) return;
+          void repairDirectBindings([tracked]).catch((error: unknown) => {
+            logger.debug('[DAEMON RUN] Direct-binding pool repair at registration failed', { sessionId: registeredSessionId, error });
+          });
         });
         connectedServiceMaterializedHomeCleanupLoopHandle?.trigger();
         // Only the running daemon prunes the logs dir (utils/logs/logRetention.ts): once now, then hourly.
@@ -9662,6 +9688,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }).then((byServiceId) => byServiceId.get(target.serviceId) ?? null),
           validateCurrentness: validateConnectedServiceGroupMutationCurrentness,
           readMemberHolds: readConfiguredConnectedServiceMemberHolds,
+          isPerSessionPool: async (pool) => isPerSessionConnectedServiceAuthGroupStrategy(
+            (await api.getConnectedServiceAuthGroup(pool))?.policy?.strategy,
+          ),
           nowMs: () => Date.now(),
           recordGroupGenerationApplied: appendRuntimeAuthAttemptAccountEvent,
         }),

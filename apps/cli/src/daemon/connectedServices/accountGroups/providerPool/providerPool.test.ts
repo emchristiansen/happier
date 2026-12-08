@@ -136,6 +136,7 @@ describe('migrateDirectBindingsToProviderPools', () => {
       sessions: [direct, pooled],
       listConnectedServiceAuthGroups: async () => [claudeAll],
       runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      readStoredSessionBindings: async () => null,
       registerCurrentTargets: () => {},
       persistSpawnOptions: async (tracked) => { persisted.push(tracked.happySessionId ?? ''); },
       persistSessionBindings: async () => {},
@@ -165,6 +166,7 @@ describe('migrateDirectBindingsToProviderPools', () => {
       sessions: [direct],
       listConnectedServiceAuthGroups: async () => [],
       runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      readStoredSessionBindings: async () => null,
       registerCurrentTargets: () => { throw new Error('must not re-register'); },
       persistSpawnOptions: async () => { throw new Error('must not persist'); },
       persistSessionBindings: async () => { throw new Error('must not persist'); },
@@ -194,6 +196,7 @@ it('rewrites under the session lock from the binding current there, also in the 
     const outcomes = await migrateDirectBindingsToProviderPools({
       sessions: [first, second],
       listConnectedServiceAuthGroups: async () => { poolReads += 1; return [claudeAll]; },
+      readStoredSessionBindings: async () => null,
       runExclusiveForSession: async (sessionId, operation) => {
         locked.push(sessionId);
         if (sessionId === 'sess-b') {
@@ -218,5 +221,29 @@ it('rewrites under the session lock from the binding current there, also in the 
     // Durable: the server-stored bindings of the rebound session are the pool binding; the session a
     // switch rebound meanwhile is not written.
     expect(storedOnServer).toEqual([{ sessionId: 'sess-a', bindings: pooled }]);
+  });
+});
+
+describe('migrateDirectBindingsToProviderPools for a runner the daemon holds no metadata for (2026-12-08)', () => {
+  it('rewrites the server-stored single-account binding of a terminal-launched Claude role session to claude-all', async () => {
+    // A runner the daemon did not spawn: no spawn options, and it has not reported its metadata yet.
+    const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31 };
+    const storedOnServer: Array<Readonly<{ sessionId: string; bindings: unknown }>> = [];
+    const outcomes = await migrateDirectBindingsToProviderPools({
+      sessions: [roleSession],
+      listConnectedServiceAuthGroups: async () => [claudeAll],
+      runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      readStoredSessionBindings: async (sessionId) => sessionId === 'sess-role'
+        ? { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } }
+        : null,
+      registerCurrentTargets: () => {},
+      persistSpawnOptions: async () => { throw new Error('a runner without spawn options has no respawn descriptor to write'); },
+      persistSessionBindings: async (stored) => { storedOnServer.push(stored); },
+    });
+    expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-role', pid: 31, rewrittenServiceIds: ['claude-subscription'] }]);
+    expect(storedOnServer).toEqual([{
+      sessionId: 'sess-role',
+      bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } } },
+    }]);
   });
 });

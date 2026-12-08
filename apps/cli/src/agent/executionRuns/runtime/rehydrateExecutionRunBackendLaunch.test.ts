@@ -130,7 +130,7 @@ describe('resolveExecutionRunResumeBackendOptions', () => {
     }
   });
 
-  it('refuses a run named on a single account: the bridge binds it to the provider pool, never the account alone', async () => {
+  it('runs a run named on a single account on its provider pool, never on the account alone', async () => {
     const sandbox = await mkdtemp(join(tmpdir(), 'happier-run-single-account-'));
     const records = new Map(['primary', 'backup'].map((profileId) => [profileId, buildConnectedServiceCredentialRecord({
       now: 10, serviceId: 'openai-codex', profileId, kind: 'oauth', expiresAt: null,
@@ -171,16 +171,17 @@ describe('resolveExecutionRunResumeBackendOptions', () => {
       }),
     });
     try {
-      // The daemon binds the run to the pool; the runner's proof check then refuses a pool proof for
-      // a single-account selection, so the run fails closed instead of running on one account.
-      await expect(prepareExecutionRunConnectedServices({
+      // The daemon binds the run to the pool, and the runner accepts the pool's proof for its request.
+      const prepared = await prepareExecutionRunConnectedServices({
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, sessionId: 'sess_1', credentials: null, cwd: sandbox,
         connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'profile', profileId: 'backup' } } },
         materializeViaDaemon: async (request) => bridge.materialize({
           ...ExecutionRunConnectedServiceMaterializeRequestSchema.parse(request), agentId: 'codex',
         }),
         releaseViaDaemon: async (request) => (await bridge.release(request)).released,
-      })).rejects.toBeInstanceOf(ExecutionRunConnectedServicesUnavailableError);
+      });
+      expect(Object.keys(prepared.env)).not.toHaveLength(0);
+      await prepared.cleanup();
       // A shared (priority) pool serves its own active member; the named account is never read alone.
       expect(credentialReads).not.toContain('backup');
     } finally {

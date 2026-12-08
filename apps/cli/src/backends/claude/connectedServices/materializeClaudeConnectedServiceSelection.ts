@@ -346,6 +346,7 @@ export async function materializeClaudeConnectedServiceSelection(params: Readonl
             claudeConfigDir,
             `Claude connected-service group home ${claudeConfigDir} records no admitted native source and its `
               + 'member home records none to inherit; refusing to produce it',
+            null,
           );
         }
         const profileSourceEnv = profileSource.env;

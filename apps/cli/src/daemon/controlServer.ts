@@ -146,6 +146,7 @@ import {
   SESSION_STARTED_READINESS_NOT_READY_ERROR_CODES,
   type SessionStartedRunnerReport,
 } from './sessionStartedReadiness';
+import { ConnectedServiceNativeSourceProvenanceError } from './connectedServices/materialize/providerMaterializerTypes';
 import { lazySchema } from '@happier-dev/protocol';
 import {
   rejectConnectedServiceInternalAssignmentInput,
@@ -755,6 +756,11 @@ export function createRuntimeAuthFailureReportIntake({
         }),
         kind: classification.kind,
         error: diagnostic,
+        // Which homes a native-source refusal looked at (paths are not secrets; the sanitized
+        // message above redacts them, which hid the refused home on 2026-12-08).
+        ...(error instanceof ConnectedServiceNativeSourceProvenanceError
+          ? { nativeSourceProvenance: { code: error.code, refusedHome: error.targetRoot, ...(error.provenance ?? {}) } }
+          : {}),
       });
       if (canSettleRecoveryAttempt && runtimeAuthRecoveryScheduler?.enqueueHandlerFailure) {
         try {

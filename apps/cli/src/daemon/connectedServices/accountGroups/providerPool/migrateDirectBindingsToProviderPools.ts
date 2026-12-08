@@ -39,6 +39,13 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   runExclusiveForSession: RunExclusiveForSession;
   /** Persists the rewritten spawn options (the session marker's respawn descriptor). */
   persistSpawnOptions: (tracked: TrackedSession) => Promise<void>;
+  /**
+   * The session's bindings as its server-stored metadata holds them; null when it holds none. Read
+   * only when the daemon holds no metadata of its own for the session (a runner it did not spawn and
+   * that has not reported yet, e.g. a terminal-launched role session): the server copy is then the
+   * only record of the session's binding (2026-12-08: 13 Claude role sessions stayed single-account).
+   */
+  readStoredSessionBindings: (sessionId: string) => Promise<unknown>;
   /** Persists a session's rewritten bindings to its server-stored metadata. */
   persistSessionBindings: (input: Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>) => Promise<void>;
   /** Re-registers the tracked sessions' runtime targets after at least one binding changed. */
@@ -56,9 +63,13 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   const outcomes: DirectBindingPoolMigrationOutcome[] = [];
   for (const tracked of input.sessions) {
     const sessionId = tracked.happySessionId ?? null;
+    const stored = sessionId && !tracked.happySessionMetadataFromLocalWebhook
+      ? await input.readStoredSessionBindings(sessionId)
+      : null;
     const direct = [
       ...listDirectConnectedServiceBindings(tracked.spawnOptions?.connectedServices),
       ...listDirectConnectedServiceBindings(tracked.happySessionMetadataFromLocalWebhook?.connectedServices),
+      ...listDirectConnectedServiceBindings(stored),
     ];
     if (direct.length === 0) continue;
     // Pool reads (network) happen before the lock; inside it every lookup is answered from the cache.
@@ -78,6 +89,9 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
         const metadataRewrite = metadata
           ? await bindConnectedServicesToProviderPools({ bindingsRaw: metadata.connectedServices, listConnectedServiceAuthGroups: cachedPools })
           : { kind: 'unchanged' as const };
+        const storedRewrite = !metadata && stored !== null
+          ? await bindConnectedServicesToProviderPools({ bindingsRaw: stored, listConnectedServiceAuthGroups: cachedPools })
+          : { kind: 'unchanged' as const };
         if (spawnRewrite.kind === 'rewritten' && spawnOptions) {
           tracked.spawnOptions = { ...spawnOptions, connectedServices: spawnRewrite.bindings };
           await input.persistSpawnOptions(tracked);
@@ -85,16 +99,20 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
         if (metadataRewrite.kind === 'rewritten' && metadata) {
           tracked.happySessionMetadataFromLocalWebhook = { ...metadata, connectedServices: metadataRewrite.bindings };
         }
-        // The server's copy: the metadata's rewrite, or the spawn options' when no metadata is held.
+        // The server's copy: the metadata's rewrite; with no metadata held, the stored copy's rewrite,
+        // or the spawn options' when the server holds no binding either.
         const storedBindings = metadataRewrite.kind === 'rewritten'
           ? metadataRewrite.bindings
-          : !metadata && spawnRewrite.kind === 'rewritten' ? spawnRewrite.bindings : null;
+          : storedRewrite.kind === 'rewritten'
+            ? storedRewrite.bindings
+            : !metadata && stored === null && spawnRewrite.kind === 'rewritten' ? spawnRewrite.bindings : null;
         if (sessionId && storedBindings) {
           await input.persistSessionBindings({ sessionId, bindings: storedBindings });
         }
         const rewrittenServiceIds = [...new Set([
           ...(spawnRewrite.kind === 'rewritten' ? spawnRewrite.rewrittenServiceIds : []),
           ...(metadataRewrite.kind === 'rewritten' ? metadataRewrite.rewrittenServiceIds : []),
+          ...(storedRewrite.kind === 'rewritten' ? storedRewrite.rewrittenServiceIds : []),
         ])];
         return rewrittenServiceIds.length > 0
           ? { kind: 'rebound', sessionId, pid: tracked.pid, rewrittenServiceIds }
