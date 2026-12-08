@@ -13,6 +13,7 @@ import type {
   ConnectedServiceRuntimeAuthTargetInput,
 } from '../runtimeAuth/types';
 import type { TrackedSession } from '@/daemon/types';
+import { resolvePerSessionBindingTargetProfileId } from '../parseConnectedServicesBindings';
 import { isRetryableConnectedServiceCredentialApplyFailure } from '../runtimeAuth/connectedServiceAuthGenerationApplyFailure';
 import type {
   AcceptedConnectedServiceAccountVerification,
@@ -187,6 +188,8 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
     profileId: string;
     generation: number;
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+    /** Present for a write for one session's own per-session member. */
+    session?: Readonly<{ readAssignedProfileId: () => string | null }>;
   }>) => ReturnType<NonNullable<ConnectedServiceRuntimeAuthTargetInput['validateCurrentBeforeMutation']>>;
 }>) {
   const resolveRuntimeAuthAdapter = deps?.resolveRuntimeAuthAdapter
@@ -234,12 +237,18 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
             ) {
               return { current: false as const };
             }
+            // A per-session binding names the session's own member: the write is current only while
+            // that member is still the session's target.
+            const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(binding);
             return await deps.validateGroupMutationCurrentness({
               serviceId,
               groupId,
               profileId,
               generation: groupGeneration as number,
               credentialRevision: credentialRevision.success ? credentialRevision.data : null,
+              ...(perSessionTargetProfileId
+                ? { session: { readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(binding) } }
+                : {}),
             });
           }
         : undefined;

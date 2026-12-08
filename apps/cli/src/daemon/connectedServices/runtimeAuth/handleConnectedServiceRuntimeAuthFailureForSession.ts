@@ -25,6 +25,12 @@ import {
 } from './connectedServiceSessionAuthSwitchCore';
 import { buildConnectedServiceSwitchContinuationAttemptId } from '../sessionAuthSwitch/buildConnectedServiceSwitchContinuationAttemptId';
 import {
+  ConnectedServiceProviderPoolError,
+  isEnabledProviderPoolMember,
+  resolveProviderPool,
+  type ListProviderPools,
+} from '../accountGroups/providerPool/providerPool';
+import {
   isGroupRuntimeRecoverySelection,
   resolveConnectedServiceRuntimeAuthRecoverySelection,
   type RuntimeRecoverySelection,
@@ -1103,6 +1109,15 @@ function resolveRuntimeGroupSwitchContinuationContext(
   if (result.mode === 'spawn_next_turn') {
     return { action: 'restart_requested', activeProfileId: result.activeProfileId, generation: result.generation };
   }
+  // `restart_resume` is a replay of a committed recovery whose restart was already performed (the
+  // runner was launched with the decision; PerSessionFailoverCoordinator, replayedApplicationMode).
+  // Whether its continuation reached Pending before the replay is unknown (the owner may have died,
+  // or the write failed, after the restart). The continuation is offered again under the identity
+  // the first offer used (the attempt id below names the committed tuple, not the mode), so Pending
+  // holds it once: a delivered continuation is not repeated, a lost one is delivered.
+  if (result.mode === 'restart_resume') {
+    return { action: 'restart_requested', activeProfileId: result.activeProfileId, generation: result.generation };
+  }
   return null;
 }
 
@@ -1465,6 +1480,36 @@ async function notifyRuntimeGroupSwitchRecoverySuccess(input: Readonly<{
   });
 }
 
+/**
+ * A session bound directly to one account is recovered as bound to its service's one pool, the
+ * account being the pool's current (failed) member. Without a single pool holding that account,
+ * the selection stays direct and recovery asks for a connected service, as before.
+ */
+async function rebindDirectRecoverySelectionToProviderPool(input: Readonly<{
+  selection: Extract<RuntimeRecoverySelection, Readonly<{ kind: 'profile' }>>;
+  listConnectedServiceAuthGroups: ListProviderPools;
+}>): Promise<RuntimeRecoverySelection> {
+  const serviceId = ConnectedServiceIdSchema.safeParse(input.selection.serviceId);
+  if (!serviceId.success) return input.selection;
+  try {
+    const pool = await resolveProviderPool({
+      serviceId: serviceId.data,
+      listConnectedServiceAuthGroups: input.listConnectedServiceAuthGroups,
+    });
+    if (!isEnabledProviderPoolMember(pool, input.selection.profileId)) return input.selection;
+    return {
+      kind: 'group',
+      serviceId: input.selection.serviceId,
+      groupId: pool.groupId,
+      activeProfileId: input.selection.profileId,
+      fallbackProfileId: input.selection.profileId,
+    };
+  } catch (error) {
+    if (error instanceof ConnectedServiceProviderPoolError) return input.selection;
+    throw error;
+  }
+}
+
 export async function handleConnectedServiceRuntimeAuthFailureForSession(input: Readonly<{
   getChildren: () => ReadonlyArray<TrackedSession>;
   switchCoordinator: SwitchCoordinatorLike | null;
@@ -1488,6 +1533,11 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   recoveryInvocationSource?: RuntimeAuthRecoveryInvocationSource;
   classification: ConnectedServiceRuntimeFailureClassification | null;
   sourceAuthorization?: RuntimeAuthFailureSourceAuthorization;
+  /**
+   * Lists a service's account pools. A session still bound directly to one account is recovered as
+   * bound to its provider's one pool, with that account as the failed member (Eric, 2026-12-08).
+   */
+  listConnectedServiceAuthGroups?: ListProviderPools | null;
 }>): Promise<
   | Awaited<ReturnType<typeof handleConnectedServiceRuntimeAuthFailure>>
   | Readonly<{
@@ -1662,6 +1712,12 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
           profileId: sourceAuthorization.sourceBinding.profileId,
         }
     : resolvedRecoverySelection;
+  if (selection?.kind === 'profile' && input.listConnectedServiceAuthGroups) {
+    selection = await rebindDirectRecoverySelectionToProviderPool({
+      selection,
+      listConnectedServiceAuthGroups: input.listConnectedServiceAuthGroups,
+    });
+  }
   if (failedCurrentProfileId && selection && isGroupRuntimeRecoverySelection(selection)) {
     selection = { ...selection, activeProfileId: failedCurrentProfileId };
   }

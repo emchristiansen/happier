@@ -5,10 +5,9 @@ const identifier = z.string().trim().min(1);
 export const SessionSwitchAccountRequestSchema = z.object({
   sessionId: identifier,
   serviceId: ConnectedServiceIdSchema,
-  target: z.discriminatedUnion('selection', [
-    z.object({ selection: z.literal('profile'), profileId: identifier }).strict(),
-    z.object({ selection: z.literal('group'), groupId: identifier }).strict(),
-  ]),
+  // A session is only ever bound to its provider's account pool, never to a single account
+  // (Eric, 2026-12-08), so the only target is a pool.
+  target: z.object({ selection: z.literal('group'), groupId: identifier }).strict(),
 }).strict();
 export type SessionSwitchAccountRequest = z.infer<typeof SessionSwitchAccountRequestSchema>;
 
