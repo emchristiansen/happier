@@ -1,11 +1,13 @@
 import type {
   ConnectedServiceAuthGroupMemberStateV1,
   ConnectedServiceAuthGroupV1,
+  ConnectedServiceCredentialRevisionV1,
   ConnectedServiceId,
 } from '@happier-dev/protocol';
 import {
   clearConnectedServiceAuthGroupMemberRuntimeBlockers,
   compareConnectedServiceQuotaObservationRecency,
+  isConnectedServiceCredentialHealthStatusUsable,
   isConnectedServiceQuotaObservationFresh,
 } from '@happier-dev/protocol';
 
@@ -111,12 +113,7 @@ export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
       changed = true;
     }
   }
-  if (
-    state.lastFailureKind === 'auth_expired'
-    || state.lastFailureKind === 'auth_failed'
-    || state.lastFailureKind === 'refresh_failed'
-    || state.lastFailureKind === 'account_disabled'
-  ) {
+  if (isAuthenticationFailureKind(state.lastFailureKind)) {
     for (const key of [
       'cooldownStartedAtMs',
       'cooldownUntilMs',
@@ -132,6 +129,93 @@ export function clearConnectedServiceAuthGroupMemberAuthenticationFailure(
     }
   }
   return changed ? next : state;
+}
+
+/** The recorded failure kinds that say the member's credential did not authenticate. */
+const AUTHENTICATION_FAILURE_KINDS: ReadonlySet<string> = new Set([
+  'auth_expired',
+  'auth_failed',
+  'refresh_failed',
+  'account_disabled',
+]);
+
+function isAuthenticationFailureKind(kind: string | null | undefined): boolean {
+  return typeof kind === 'string' && AUTHENTICATION_FAILURE_KINDS.has(kind);
+}
+
+function hasAuthenticationFailure(state: ConnectedServiceAuthGroupMemberRuntimeState): boolean {
+  return isAuthenticationFailureKind(state.lastFailureKind)
+    || numberOrNull(state.authInvalidUntilMs) !== null
+    || (state.credentialHealthStatus !== undefined && state.credentialHealthStatus !== null
+      && !isConnectedServiceCredentialHealthStatusUsable(state.credentialHealthStatus));
+}
+
+/**
+ * A quota read the daemon itself made with the member's stored credential and the provider
+ * answered: built from that response alone, never from the shared snapshot store, and never from
+ * an observation another lease holder stored.
+ */
+export type ConnectedServiceAnsweredQuotaFetch = Readonly<{
+  /** The provider's answer, projected for the group. */
+  answeredQuotaSnapshot: ConnectedServiceAuthGroupQuotaSnapshot;
+  /**
+   * When the daemon began reading the stored credential that the provider answered for. The
+   * answer proves only that credential: a failure observed at or after this time may belong to a
+   * newer credential stored meanwhile, so it is never cleared by this answer.
+   */
+  credentialReadStartedAtMs: number;
+  /**
+   * The revision of the credential the provider answered for. A change this answer makes beyond the
+   * quota-only reading is written with it as a precondition, so the server commits the change only
+   * while that credential is still the stored one.
+   */
+  credentialRevision: ConnectedServiceCredentialRevisionV1;
+}>;
+
+/**
+ * Reconciles a member after a quota read answered with its own stored credential
+ * (ConnectedServiceQuotasCoordinator, on its direct-fetch path). Unlike quota headroom in general,
+ * whose snapshot may come from anywhere and proves nothing about sign-in
+ * (`reconcileMemberRuntimeStateWithFreshQuotaEvidence`), the answer proves the credential
+ * authenticates. So when the answer is fresh, reports no blocker itself, and the recorded failure
+ * was observed before the credential was read and before the answer was captured, the member's authentication failure is cleared;
+ * the quota fields are then reconciled from `quotaSnapshot` exactly as on the quota-only path.
+ * A re-sign-in is verified by exactly this read (`happier connect quota-refresh`): on 2026-12-07 a
+ * member signed in again at 18:36 PST and refreshed its quota at 03:20Z, yet kept `needs_reauth`
+ * from 02:23Z until an operator cleared it. With no failure time nothing is proved. A disabled
+ * account is not cleared: an answered read proves the credential, not that the account is enabled
+ * (the rule the profile list applies in profileCredentialHealth.ts).
+ */
+export function reconcileMemberRuntimeStateWithAnsweredQuotaFetch(params: Readonly<{
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null;
+  answeredFetch: ConnectedServiceAnsweredQuotaFetch;
+  quotaSnapshot: ConnectedServiceAuthGroupQuotaSnapshot | null;
+  quotaFreshnessMs: number;
+  policy: ConnectedServiceAuthGroupPolicyV1;
+  nowMs: number;
+}>): ConnectedServiceAuthGroupMemberRuntimeState | null {
+  const quotaOnly = (state: ConnectedServiceAuthGroupMemberRuntimeState | null) => reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state,
+    quotaSnapshot: params.quotaSnapshot,
+    quotaFreshnessMs: params.quotaFreshnessMs,
+    policy: params.policy,
+    nowMs: params.nowMs,
+  });
+  const state = params.state;
+  if (!state || !hasAuthenticationFailure(state) || state.lastFailureKind === 'account_disabled') return quotaOnly(state);
+  const answer = params.answeredFetch.answeredQuotaSnapshot;
+  const failureObservedAtMs = numberOrNull(state.lastObservedAtMs);
+  const proved = failureObservedAtMs !== null
+    && failureObservedAtMs < params.answeredFetch.credentialReadStartedAtMs
+    && answer.capturedAtMs > failureObservedAtMs
+    && isConnectedServiceQuotaObservationFresh({
+      observedAtMs: answer.capturedAtMs,
+      nowMs: params.nowMs,
+      maxAgeMs: params.quotaFreshnessMs,
+    })
+    && !answer.planUnavailable
+    && resolveConnectedServiceAuthGroupSnapshotEligibilityBlocker(answer, params.nowMs) === null;
+  return quotaOnly(proved ? clearConnectedServiceAuthGroupMemberAuthenticationFailure(state) : state);
 }
 
 export function reconcileMemberRuntimeStateWithPositiveEvidence(params: Readonly<{
@@ -355,7 +439,6 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     if (state.lastFailureKind === 'usage_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
-      delete next.lastObservedAtMs;
     }
     changed = true;
   }
@@ -371,11 +454,14 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     if (state.lastFailureKind === 'rate_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
-      delete next.lastObservedAtMs;
     }
     changed = true;
   }
 
+  // A later credential-bound probe needs the observation time of a remaining authentication failure.
+  if (state.lastFailureKind && !next.lastFailureKind && !hasAuthenticationFailure(next)) {
+    delete next.lastObservedAtMs;
+  }
   return changed ? next : state;
 }
 

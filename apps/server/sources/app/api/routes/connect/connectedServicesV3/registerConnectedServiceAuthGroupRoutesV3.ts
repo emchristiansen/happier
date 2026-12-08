@@ -28,6 +28,7 @@ import { isPerSessionConnectedServiceAuthGroupStrategy } from "@happier-dev/prot
 
 import type { Fastify } from "../../../types";
 import { db } from "@/storage/db";
+import { resolveConnectedServiceCredentialRevision } from "../credentials/credentialRevision";
 import { inTx } from "@/storage/inTx";
 import { isPrismaErrorCode } from "@/storage/prisma";
 import { isServerFeatureEnabledForRequest } from "@/app/features/catalog/serverFeatureGate";
@@ -655,6 +656,21 @@ export function registerConnectedServiceAuthGroupRoutesV3(app: Fastify): void {
             if (members.length !== new Set(requestedProfileIds).size) {
                 return { type: "member-not-found" as const };
             }
+            // A member state proved by one credential commits only while that credential is stored; the
+            // whole write is one serializable transaction, so a replacement cannot land in between.
+            for (const member of memberStates) {
+                if (member.expectedCredentialRevision === undefined) continue;
+                const token = await tx.serviceAccountToken.findUnique({
+                    where: { accountId_vendor_profileId: { accountId: request.userId, vendor: serviceId, profileId: member.profileId } },
+                    select: { id: true, metadata: true },
+                });
+                const storedRevision = token
+                    ? resolveConnectedServiceCredentialRevision({ rowId: token.id, metadata: token.metadata })
+                    : null;
+                if (storedRevision !== member.expectedCredentialRevision) {
+                    return { type: "member-credential-revision-conflict" as const };
+                }
+            }
             const memberStateJsonByProfileId = new Map(members.map((member) => [member.profileId, member.stateJson]));
             const changedMemberStates = memberStates.filter((member) => (
                 hasMemberRuntimeStateChanged(memberStateJsonByProfileId.get(member.profileId) ?? null, member.state)
@@ -749,6 +765,9 @@ export function registerConnectedServiceAuthGroupRoutesV3(app: Fastify): void {
                 error: "connect_group_runtime_state_revision_conflict",
                 runtimeStateRevision: result.runtimeStateRevision,
             });
+        }
+        if (result.type === "member-credential-revision-conflict") {
+            return reply.code(409).send({ error: "connect_group_member_credential_revision_conflict" });
         }
 
         const envelope = await loadGroupEnvelope({ headers: request.headers, query: request.query, accountId: request.userId, serviceId, groupId });
