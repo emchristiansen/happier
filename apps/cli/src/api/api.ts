@@ -32,6 +32,7 @@ import { HttpStatusError } from './client/httpStatusError';
 import { resolveServerHttpBaseUrl } from './client/serverHttpBaseUrl';
 import {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   createConnectedServiceCredentialApi,
   throwConnectedServiceGroupGenerationConflictIfPresent,
@@ -115,6 +116,7 @@ import { lazySchema } from '@happier-dev/protocol';
 
 export {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   ConnectedServiceCredentialHealthReadUnavailableError,
   ConnectedServiceCredentialUnsupportedFormatError,
@@ -1222,6 +1224,9 @@ export class ApiClient {
           && parsed.data.runtimeStateRevision !== undefined
         ) {
           throw new ConnectedServiceAuthGroupRuntimeStateRevisionConflictError(parsed.data.runtimeStateRevision);
+        }
+        if (parsed.success && parsed.data.error === 'connect_group_member_credential_revision_conflict') {
+          throw new ConnectedServiceAuthGroupMemberCredentialRevisionConflictError();
         }
       }
       logServerEndpointFailure({

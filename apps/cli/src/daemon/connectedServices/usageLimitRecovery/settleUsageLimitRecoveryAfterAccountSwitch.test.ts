@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionUsageLimitRecoveryV1 } from '@happier-dev/protocol';
+import { SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY, type SessionUsageLimitRecoveryV1 } from '@happier-dev/protocol';
+
+import {
+  readPreSwitchUsageLimitRecovery,
+  type PreSwitchUsageLimitRecovery,
+} from '@/session/usageLimitRecoveryControls/persistUsageLimitRecoveryFieldDurably';
 
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createInactiveUsageLimitRecoveryCheckOwner } from './inactiveUsageLimitRecoveryCheckOwner';
@@ -25,6 +30,10 @@ function cancelled(recovery: SessionUsageLimitRecoveryV1): SessionUsageLimitReco
   return { ...recovery, status: 'cancelled', nextCheckAtMs: null };
 }
 
+function preSwitch(recovery: SessionUsageLimitRecoveryV1): PreSwitchUsageLimitRecovery {
+  return readPreSwitchUsageLimitRecovery({ [SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]: recovery });
+}
+
 describe('settleUsageLimitRecoveryAfterAccountSwitch', () => {
   const schedulers: UsageLimitRecoveryScheduler[] = [];
   afterEach(() => { for (const scheduler of schedulers.splice(0)) scheduler.dispose(); });
@@ -48,7 +57,7 @@ describe('settleUsageLimitRecoveryAfterAccountSwitch', () => {
     const cancelRuntimeAuthRecoveryAttempt = vi.fn(async () => {});
 
     await settleUsageLimitRecoveryAfterAccountSwitch({
-      sessionId,
+      sessionId, switchAction: 'restart_requested', preSwitchRecovery: preSwitch(settledRecovery),
       persistSettlement: async () => ({ kind: 'settled', settled: cancelled(settledRecovery) }),
       cancelRuntimeAuthRecoveryAttempt,
       inactiveUsageLimitRecovery: { owner: inactive.owner, scheduler: inactive.scheduler },
@@ -67,7 +76,7 @@ describe('settleUsageLimitRecoveryAfterAccountSwitch', () => {
     await inactive.register(settledRecovery, async () => ({ ok: true }));
 
     await settleUsageLimitRecoveryAfterAccountSwitch({
-      sessionId,
+      sessionId, switchAction: 'restart_requested', preSwitchRecovery: preSwitch(settledRecovery),
       persistSettlement: async () => {
         // A limit on the new account registers its own recovery while the metadata write runs.
         await inactive.register(replacement, runReplacement);
@@ -93,7 +102,7 @@ describe('settleUsageLimitRecoveryAfterAccountSwitch', () => {
     const settled = { ...cancelled(waitingRecovery('daemon-owned', 50)), runtimeAuthRecoveryAttemptId: 'previous-account' };
 
     await settleUsageLimitRecoveryAfterAccountSwitch({
-      sessionId,
+      sessionId, switchAction: 'hot_applied', preSwitchRecovery: preSwitch(settled),
       persistSettlement: async () => ({ kind: 'settled', settled }),
       cancelRuntimeAuthRecoveryAttempt,
       inactiveUsageLimitRecovery: { owner: inactive.owner, scheduler: inactive.scheduler },
@@ -111,13 +120,33 @@ describe('settleUsageLimitRecoveryAfterAccountSwitch', () => {
     const cancelRuntimeAuthRecoveryAttempt = vi.fn(async () => {});
 
     expect(await settleUsageLimitRecoveryAfterAccountSwitch({
-      sessionId,
+      sessionId, switchAction: 'restart_requested', preSwitchRecovery: preSwitch(waitingRecovery('before-switch', 100)),
       persistSettlement: async () => ({ kind: 'nothing_to_settle' }),
       cancelRuntimeAuthRecoveryAttempt,
       inactiveUsageLimitRecovery: { owner: inactive.owner, scheduler: inactive.scheduler },
     })).toEqual({ kind: 'nothing_to_settle' });
     expect(cancelRuntimeAuthRecoveryAttempt).not.toHaveBeenCalled();
     expect(inactive.scheduler.read(sessionId)).toMatchObject({ issueFingerprint: 'armed-after-switch', status: 'waiting' });
+    expect(inactive.owner.hasRunner(sessionId)).toBe(true);
+  });
+
+  it('settles nothing when the session was already on the requested account', async () => {
+    const inactive = createInactiveRecovery();
+    // A genuine wait for the account the session is on.
+    const pending = waitingRecovery('current-account', 100);
+    await inactive.register(pending, async () => ({ ok: true }));
+    const persistSettlement = vi.fn(async () => ({ kind: 'settled' as const, settled: cancelled(pending) }));
+    const cancelRuntimeAuthRecoveryAttempt = vi.fn(async () => {});
+
+    expect(await settleUsageLimitRecoveryAfterAccountSwitch({
+      sessionId, switchAction: 'unchanged', preSwitchRecovery: preSwitch(pending),
+      persistSettlement,
+      cancelRuntimeAuthRecoveryAttempt,
+      inactiveUsageLimitRecovery: { owner: inactive.owner, scheduler: inactive.scheduler },
+    })).toEqual({ kind: 'nothing_to_settle' });
+    expect(persistSettlement).not.toHaveBeenCalled();
+    expect(cancelRuntimeAuthRecoveryAttempt).not.toHaveBeenCalled();
+    expect(inactive.scheduler.read(sessionId)).toMatchObject({ issueFingerprint: 'current-account', status: 'waiting' });
     expect(inactive.owner.hasRunner(sessionId)).toBe(true);
   });
 });

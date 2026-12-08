@@ -46,6 +46,13 @@ export class ConnectedServiceAuthGroupRuntimeStateRevisionConflictError extends 
   }
 }
 
+/** A member state bound to a credential revision was refused: another credential is stored now. */
+export class ConnectedServiceAuthGroupMemberCredentialRevisionConflictError extends Error {
+  constructor() {
+    super('connected_service_auth_group_member_credential_revision_conflict');
+  }
+}
+
 export const connectedServiceAuthGroupUnavailableCode = 'connected_service_auth_group_unavailable';
 
 export function isConnectedServiceAuthGroupUnavailableError(error: unknown): boolean {

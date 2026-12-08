@@ -272,8 +272,9 @@ export function createSessionUsageLimitRecoveryRuntime(deps: Readonly<{
       if (stored && (isPendingUsageLimitRecoveryStatus(stored.status) || stored.status === 'exhausted')) {
         const completion = await readLatestTurnCompletion();
         if (completion.kind === 'completed' && completion.observedAtMs >= stored.armedAtMs) {
+          // Settles the recovery the completion supersedes. Restoration below re-reads the intent:
+          // a newer wait stored during the lookup is kept by the supersession and restored here.
           await observeSupersession({ kind: 'turn_completed', observedAtMs: completion.observedAtMs });
-          return;
         }
         // Without completion evidence (a transient lookup failure) the recovery is restored as usual;
         // the next completed turn, observed live, still settles it.

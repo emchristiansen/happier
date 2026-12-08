@@ -590,6 +590,35 @@ describe('generic usage-limit continuation through the session control boundary'
     } finally { fixture.runtime.dispose(); }
   });
 
+  it('restores a newer wait stored while the latest-turn lookup ran', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(300);
+    const untimedIssue: SessionRuntimeIssueV1 = { ...issue, usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
+    const recovery = (issueFingerprint: string, armedAtMs: number) => ({
+      v: 1 as const, status: 'checking' as const, issueFingerprint, armedAtMs, resetAtMs: null, nextCheckAtMs: null,
+      attemptCount: 0, maxAttempts: 3, lastProbeError: null, resumePromptMode: 'standard' as const, selectedAuth: { kind: 'native' as const },
+    });
+    // A was armed before the completed turn; B, a newer session-owned wait, after it.
+    const fixture = createLiveFixture({ issue: untimedIssue, metadata: { sessionUsageLimitRecoveryV1: recovery('wait-a', 100) } });
+    fixture.rawSession.latestTurnStatus = 'completed';
+    fixture.rawSession.latestTurnStatusObservedAt = 150;
+    const lookup = network.fetchSessionById.getMockImplementation()!;
+    network.fetchSessionById.mockImplementationOnce(async (...args: Parameters<typeof lookup>) => {
+      await fixture.updateMetadata((metadata) => ({ ...metadata,
+        sessionUsageLimitRecoveryV1: recovery(buildUsageLimitIssueFingerprint(untimedIssue), 200) }));
+      return await lookup(...args);
+    });
+    try {
+      await fixture.runtime.restore();
+      expect(fixture.readRecovery()).toMatchObject({ issueFingerprint: buildUsageLimitIssueFingerprint(untimedIssue),
+        armedAtMs: 200, status: 'waiting', nextCheckAtMs: expect.any(Number) });
+      const lookupsAfterRestore = network.fetchSessionById.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(fixture.readRecovery().nextCheckAtMs! - 300);
+      // B's wake ran: it looked the session up again.
+      expect(network.fetchSessionById.mock.calls.length).toBeGreaterThan(lookupsAfterRestore);
+    } finally { fixture.runtime.dispose(); }
+  });
+
   it('schedules a wake without attempting an untimed continuation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(300);

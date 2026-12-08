@@ -1,6 +1,7 @@
 import type {
   ConnectedServiceAuthGroupMemberStateV1,
   ConnectedServiceAuthGroupV1,
+  ConnectedServiceCredentialRevisionV1,
   ConnectedServiceId,
 } from '@happier-dev/protocol';
 import {
@@ -163,6 +164,12 @@ export type ConnectedServiceAnsweredQuotaFetch = Readonly<{
    * newer credential stored meanwhile, so it is never cleared by this answer.
    */
   credentialReadStartedAtMs: number;
+  /**
+   * The revision of the credential the provider answered for. A change this answer makes beyond the
+   * quota-only reading is written with it as a precondition, so the server commits the change only
+   * while that credential is still the stored one.
+   */
+  credentialRevision: ConnectedServiceCredentialRevisionV1;
 }>;
 
 /**

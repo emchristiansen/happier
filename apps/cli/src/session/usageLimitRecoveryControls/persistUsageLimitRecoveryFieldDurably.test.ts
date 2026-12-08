@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop,
   mergeUsageLimitRecoveryFieldIntoMetadata,
+  readPreSwitchUsageLimitRecovery,
   settleUsageLimitRecoveryInMetadataAfterAccountSwitch,
 } from './persistUsageLimitRecoveryFieldDurably';
 
@@ -126,13 +127,21 @@ describe('cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop', () => {
 });
 
 describe('settleUsageLimitRecoveryInMetadataAfterAccountSwitch', () => {
-  const SWITCH_STARTED_AT_MS = 150;
+  // The recovery read before the switch began: fingerprint 'same', armed at 100.
+  const preSwitch = readPreSwitchUsageLimitRecovery({ [key]: intent('same', { runtimeAuthRecoveryAttemptId: 'previous-account' }) });
+  const preSwitchIdentity = preSwitch.kind === 'present' ? preSwitch.identity : null;
+
+  it('reads the identity of the recovery present before the switch', () => {
+    expect(preSwitch).toEqual({ kind: 'present', identity: { issueFingerprint: 'same', armedAtMs: 100,
+      runtimeAuthRecoveryAttemptId: 'previous-account' } });
+    expect(readPreSwitchUsageLimitRecovery({ untouched: true })).toEqual({ kind: 'none' });
+  });
 
   it.each(['armed', 'checking', 'waiting', 'exhausted'] as const)(
-    'settles a %s recovery armed before the switch as cancelled',
+    'settles the pre-switch recovery in status %s as cancelled',
     (status) => {
       const recovery = intent('same', { status, runtimeAuthRecoveryAttemptId: 'previous-account' });
-      const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch({ untouched: true, [key]: recovery }, SWITCH_STARTED_AT_MS);
+      const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch({ untouched: true, [key]: recovery }, preSwitchIdentity!);
       const expected = { ...recovery, status: 'cancelled', nextCheckAtMs: null };
       expect(settled).toEqual({
         metadata: { untouched: true, [key]: expected },
@@ -142,13 +151,18 @@ describe('settleUsageLimitRecoveryInMetadataAfterAccountSwitch', () => {
   );
 
   it.each([
-    { name: 'a recovery armed after the switch began', metadata: { [key]: intent('new', { status: 'exhausted' }) } },
-    { name: 'a paused recovery', metadata: { [key]: intent('same', { status: 'paused' }) } },
-    { name: 'a cancelled recovery', metadata: { [key]: intent('same', { status: 'cancelled' }) } },
+    { name: 'a recovery armed later', metadata: { [key]: intent('new', { status: 'exhausted' }) } },
+    // Armed in the same millisecond as the pre-switch recovery, but a different recovery.
+    { name: 'a same-timestamp replacement with another fingerprint',
+      metadata: { [key]: intent('other', { armedAtMs: 100, runtimeAuthRecoveryAttemptId: 'previous-account' }) } },
+    { name: 'a same-timestamp replacement with another attempt',
+      metadata: { [key]: intent('same', { runtimeAuthRecoveryAttemptId: 'new-account' }) } },
+    { name: 'a paused recovery', metadata: { [key]: intent('same', { status: 'paused', runtimeAuthRecoveryAttemptId: 'previous-account' }) } },
+    { name: 'a cancelled recovery', metadata: { [key]: intent('same', { status: 'cancelled', runtimeAuthRecoveryAttemptId: 'previous-account' }) } },
     { name: 'no recovery', metadata: { untouched: true } },
     { name: 'a malformed recovery', metadata: { [key]: { status: 'waiting' } } },
   ])('leaves $name unchanged', ({ metadata }) => {
-    const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(metadata, SWITCH_STARTED_AT_MS);
+    const settled = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(metadata, preSwitchIdentity!);
     expect(settled.metadata).toBe(metadata);
     expect(settled.settlement).toEqual({ kind: 'nothing_to_settle' });
   });

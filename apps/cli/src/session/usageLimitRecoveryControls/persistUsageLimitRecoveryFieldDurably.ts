@@ -65,23 +65,40 @@ export function cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop(
 /**
  * What a completed account switch settles. The session now runs on the account it was moved to,
  * so a usage-limit recovery that was waiting for, or gave up on, the previous account no longer
- * describes the session. Only a recovery armed at or before the switch began is settled: one armed
- * after it belongs to a limit seen on the new account and stays.
+ * describes the session. Only the recovery read before the switch began is settled, matched by
+ * its full identity (fingerprint, arming time and runtime-auth attempt id): one armed since, even
+ * in the same millisecond, belongs to a limit seen on the new account and stays.
  */
+export type UsageLimitRecoveryIdentity = Readonly<Pick<SessionUsageLimitRecoveryV1,
+  'issueFingerprint' | 'armedAtMs' | 'runtimeAuthRecoveryAttemptId'>>;
+
+/** The session's recovery as read before a switch began. */
+export type PreSwitchUsageLimitRecovery =
+  | Readonly<{ kind: 'none' }>
+  | Readonly<{ kind: 'present'; identity: UsageLimitRecoveryIdentity }>;
+
+export function readPreSwitchUsageLimitRecovery(metadata: Record<string, unknown>): PreSwitchUsageLimitRecovery {
+  const parsed = SessionUsageLimitRecoveryV1Schema.safeParse(metadata[SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]);
+  if (!parsed.success) return { kind: 'none' };
+  const { issueFingerprint, armedAtMs, runtimeAuthRecoveryAttemptId } = parsed.data;
+  return { kind: 'present', identity: { issueFingerprint, armedAtMs,
+    ...(runtimeAuthRecoveryAttemptId === undefined ? {} : { runtimeAuthRecoveryAttemptId }) } };
+}
+
 export type UsageLimitRecoveryAccountSwitchSettlement =
   | Readonly<{ kind: 'nothing_to_settle' }>
   | Readonly<{ kind: 'settled'; settled: SessionUsageLimitRecoveryV1 }>;
 
 export function settleUsageLimitRecoveryInMetadataAfterAccountSwitch(
   metadata: Record<string, unknown>,
-  switchStartedAtMs: number,
+  preSwitchRecovery: UsageLimitRecoveryIdentity,
 ): Readonly<{ metadata: Record<string, unknown>; settlement: UsageLimitRecoveryAccountSwitchSettlement }> {
   const parsed = SessionUsageLimitRecoveryV1Schema.safeParse(
     metadata[SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY],
   );
   if (
     !parsed.success
-    || parsed.data.armedAtMs > switchStartedAtMs
+    || !hasSameUsageLimitRecoveryIdentity(parsed.data, preSwitchRecovery)
     || (!isPendingUsageLimitRecoveryStatus(parsed.data.status) && parsed.data.status !== 'exhausted')
   ) return { metadata, settlement: { kind: 'nothing_to_settle' } };
   const settled: SessionUsageLimitRecoveryV1 = { ...parsed.data, status: 'cancelled', nextCheckAtMs: null };
@@ -96,7 +113,7 @@ export async function persistUsageLimitRecoverySettlementAfterAccountSwitch(para
   credentials: Credentials;
   sessionId: string;
   rawSession: RawSessionRecord;
-  switchStartedAtMs: number;
+  preSwitchRecovery: UsageLimitRecoveryIdentity;
 }>): Promise<UsageLimitRecoveryAccountSwitchSettlement> {
   let settlement: UsageLimitRecoveryAccountSwitchSettlement = { kind: 'nothing_to_settle' };
   await updateSessionMetadataWithRetry({
@@ -105,7 +122,7 @@ export async function persistUsageLimitRecoverySettlementAfterAccountSwitch(para
     sessionId: params.sessionId,
     rawSession: params.rawSession,
     updater: (latestMetadata) => {
-      const next = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(latestMetadata, params.switchStartedAtMs);
+      const next = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(latestMetadata, params.preSwitchRecovery);
       settlement = next.settlement;
       return next.metadata;
     },

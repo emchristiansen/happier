@@ -535,7 +535,7 @@ describe('reconcileMemberRuntimeStateWithAnsweredQuotaFetch', () => {
     credentialReadStartedAtMs: number,
   ): AnsweredFetch => ({
     state,
-    answeredFetch: { answeredQuotaSnapshot, credentialReadStartedAtMs },
+    answeredFetch: { answeredQuotaSnapshot, credentialReadStartedAtMs, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' },
     // The shared store holds the same answer here; the quota fields reconcile from it.
     quotaSnapshot: answeredQuotaSnapshot,
     quotaFreshnessMs: 60_000,
