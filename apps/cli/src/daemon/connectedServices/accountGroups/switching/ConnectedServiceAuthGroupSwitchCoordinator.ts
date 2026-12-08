@@ -25,6 +25,7 @@ import {
   type ConnectedServiceMemberHoldView,
 } from '../holds/connectedServiceMemberHolds';
 import { isSameConnectedServiceAccountTarget } from '../../sessionAuthSwitch/connectedServiceAuthSwitchOutcome';
+import { isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import type { ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1 } from '@happier-dev/protocol';
 import {
   buildGenerationApplyResult,
@@ -139,6 +140,9 @@ type QuotaProbeSelection = Readonly<{
 function requiredGroupModels(state: ConnectedServiceAuthGroupSwitchState, requested: readonly string[] | undefined) {
   return requested?.length ? [...new Set([...(state.requiredModelIds ?? []), ...requested])] : state.requiredModelIds;
 }
+
+/** A shared-generation application refused because the pool assigns each session its own member. */
+export const PER_SESSION_POOL_HAS_NO_SHARED_GENERATION = 'per_session_pool_has_no_shared_generation';
 
 export class ConnectedServiceAuthGroupSwitchCoordinator {
   private readonly switchTimestampsBySessionKey = new Map<string, number[]>();
@@ -1160,6 +1164,19 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     holdAdmission?: ConnectedServiceMemberHoldAdmission;
   }>): Promise<ObservedGenerationApplyResult> {
     const startedAtMs = this.deps.nowMs();
+    // A per-session pool has no shared generation to apply to a session: each session runs on its
+    // own member, and the pool's shared pointer says nothing about any one session
+    // (PerSessionFailoverCoordinator). Applying it moved sessions onto codex-all's shared, held
+    // member (2026-12-08 13:41). Refused before any preflight, hold read or write.
+    const pool = await this.deps.loadState({ serviceId: input.serviceId, groupId: input.groupId });
+    if (isPerSessionConnectedServiceAuthGroupStrategy(pool.policy.strategy)) {
+      return buildGenerationApplyResult({
+        activeProfileId: input.activeProfileId,
+        generation: input.generation,
+        reason: input.reason,
+        failure: { errorCode: PER_SESSION_POOL_HAS_NO_SHARED_GENERATION },
+      });
+    }
     const result = await this.applyObservedGeneration(buildLeaseCompletion({
       sessionId: input.sessionId,
       serviceId: input.serviceId,
