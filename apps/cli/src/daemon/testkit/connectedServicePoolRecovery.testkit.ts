@@ -34,6 +34,7 @@ import { ConnectedServiceQuotasCoordinator } from '../connectedServices/quotas/C
 import { ConnectedServiceRuntimeRegistry } from '../connectedServices/runtimeRegistry/registry';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from '../connectedServices/runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from '../connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
+import { connectRuntimeAuthRecoveryWakes, type RuntimeAuthRecoveryWakeFailure } from '../connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import { fanoutRuntimeAuthUsageLimitRecovery } from '../connectedServices/runtimeAuth/fanoutRuntimeAuthUsageLimitRecovery';
 import { handleConnectedServiceRuntimeAuthFailureForSession } from '../connectedServices/runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession';
 import type { ConnectedServiceRuntimeFailureClassification } from '../connectedServices/runtimeAuth/types';
@@ -64,6 +65,8 @@ export const POOL_RECOVERY_START_MS = Date.UTC(2026, 10, 4);
 export async function createConnectedServicePoolRecoveryFixture(input: Readonly<{
   window?: 'five_hour' | 'seven_day';
   allExhausted?: boolean;
+  // Every member is spent until two days out, the guaranteed reset; `gainRoom` gives one room earlier.
+  membersRegainRoomEarly?: boolean;
   drift?: boolean;
   serverOutageMs?: number;
   quotaProbeUnavailable?: boolean;
@@ -88,7 +91,11 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
   const profiles = input.drift ? ['A', 'A-prime', 'B', 'C'] : ['A', 'B', 'C'];
   const failedProfile = input.drift ? 'A-prime' : 'A';
   const resetAt = (input.enrichedSecondProducer ? 1793871333659 : POOL_RECOVERY_START_MS) + 120_000;
-  const profileResetAt = (profileId: string) => resetAt + (input.allExhausted && profileId !== 'B' ? 60_000 : 0);
+  const guaranteedResetAt = POOL_RECOVERY_START_MS + 2 * 86_400_000;
+  const roomGained = new Set<string>();
+  const profileResetAt = (profileId: string) => input.membersRegainRoomEarly
+    ? guaranteedResetAt
+    : resetAt + (input.allExhausted && profileId !== 'B' ? 60_000 : 0);
   let unavailableUntil = POOL_RECOVERY_START_MS;
   const serverClient = axios.create({ adapter: async config => {
     const response = { data: {}, headers: {}, config, status: now() < unavailableUntil ? 503 : 200, statusText: '' };
@@ -122,7 +129,7 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
     const profileId = new Headers(init?.headers).get('authorization')?.replace('Bearer synthetic-', '');
     if (!profileId || !profiles.includes(profileId)) throw new Error('Non-synthetic quota credential');
     providerRequests.push(profileId);
-    const exhausted = now() < profileResetAt(profileId) && (input.allExhausted || profileId === failedProfile || (input.drift && profileId === 'A'));
+    const exhausted = now() < profileResetAt(profileId) && !roomGained.has(profileId) && (input.allExhausted || input.membersRegainRoomEarly || profileId === failedProfile || (input.drift && profileId === 'A'));
     return new Response(JSON.stringify({
       five_hour: { utilization: input.window !== 'seven_day' && exhausted ? 100 : 10, resets_at: new Date(profileResetAt(profileId)).toISOString() },
       seven_day: { utilization: input.window === 'seven_day' && exhausted ? 100 : 10, resets_at: new Date(resetAt + 86_400_000).toISOString() },
@@ -305,6 +312,17 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
       storm, threshold: 3, baseBackoffMs: 2_000, maxBackoffMs: 60_000, jitterMs: () => 0 }),
     recordDiagnostic: event => { storm.recordRecoveryDiagnostic(event); diagnostics.push(event); } });
   scheduler = makeScheduler().scheduler;
+  const wakeFailures: RuntimeAuthRecoveryWakeFailure[] = [];
+  // The daemon's own wake wiring, onto whichever scheduler is current.
+  const disconnectWakes = connectRuntimeAuthRecoveryWakes({
+    scheduler: {
+      wakeGroupWaiters: value => scheduler.wakeGroupWaiters(value),
+      listGroupIdsWaitingForMemberRoom: value => scheduler.listGroupIdsWaitingForMemberRoom(value),
+      wakeAfterSessionMovedToMember: value => scheduler.wakeAfterSessionMovedToMember(value),
+    },
+    runtimeQuotaSnapshots: snapshots, runtimeRegistry: registry,
+    onWakeFailure: failure => { wakeFailures.push(failure); },
+  });
   const makeIntake = () => createRuntimeAuthFailureReportIntake({ runtimeAuthRecoveryScheduler: scheduler,
     handleConnectedServiceRuntimeAuthFailure: recover });
   let intake = makeIntake();
@@ -392,6 +410,28 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
     sessions, applied, prompts, providerRequests, providerCompletions, diagnostics, results, registry,
     reports, turnMutations, rawSessions, continuationIdentities,
     failedProfile, resetAt, group: () => group, scheduler: () => scheduler,
+    wakeFailures, guaranteedResetAt,
+    /** The provider now reports room on this member; the daemon's next quota probe records it. */
+    async gainRoom(profileId: string) {
+      roomGained.add(profileId);
+      await quotas.probeGroupQuotaSnapshots({ serviceId, groupId, profileIds: [profileId] });
+    },
+    /** A restart or respawn outside the recovery put every session's runner on this member. */
+    restartOnto(profileId: string) {
+      roomGained.add(profileId);
+      group = { ...group, activeProfileId: profileId, generation: group.generation + 1 };
+      for (const session of sessions) {
+        const sessionId = session.happySessionId!;
+        applied.set(sessionId, profileId);
+        const environmentVariables = { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+          kind: 'group', serviceId, groupId, activeProfileId: profileId, fallbackProfileId: profileId, generation: group.generation,
+        }]) };
+        registry.registerTarget({ pid: session.pid, sessionId, connectedServicesBindingsRaw: session.spawnOptions!.connectedServices!,
+          connectedServiceSelectionsEnv: environmentVariables });
+        registry.adoptExactGroupApplicationForSession({ sessionId, serviceId, groupId, profileId,
+          generation: group.generation, credentialRevision: revision });
+      }
+    },
     async fail() {
       await writeFile(join(root, '.claude.json'), JSON.stringify({ oauthAccount: {
         accountUuid: `account-${failedProfile}`, organizationUuid: `org-${failedProfile}` } }));
@@ -463,7 +503,7 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
     },
     async outboxItems() { return readRuntimeAuthFailureReportOutboxItems(); },
     async dispose() {
-      producer.lifecycle.dispose(); scheduler.dispose(); quotas.dispose(); storm.dispose();
+      disconnectWakes(); producer.lifecycle.dispose(); scheduler.dispose(); quotas.dispose(); storm.dispose();
       for (const outbox of turnOutboxes.values()) await outbox.close();
       resetRuntimeAuthFailureReportOutboxDrainSchedulerForTests();
       controlTransport.report = null; axios.defaults.adapter = originalAdapter;

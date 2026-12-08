@@ -816,7 +816,6 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       ? durablePreparation.intent
       : this.deps.markChecking(intent, this.deps.getAttemptCount(intent) + 1);
     const attemptCount = this.deps.getAttemptCount(checking);
-    const maxAttempts = this.deps.getMaxAttempts(checking);
     if (!this.deps.store?.transact) {
       await this.write(input.recoveryKey, checking);
     } else {
@@ -930,7 +929,11 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     const settledAttemptCount = outcome.intent === undefined
       ? attemptCount
       : this.deps.getAttemptCount(outcome.intent);
-    if (outcome.status === 'exhausted' || (exhaustAfterOutcome && maxAttempts > 0 && settledAttemptCount >= maxAttempts)) {
+    // The attempt budget is read from the same settled intent: an outcome that returns an error whose
+    // wait has no ceiling (a credential revision superseded under the apply) must not be judged against
+    // the ceiling of the different error it replaced. The next wake reads the stored intent the same way.
+    const settledMaxAttempts = this.deps.getMaxAttempts(outcome.intent ?? checking);
+    if (outcome.status === 'exhausted' || (exhaustAfterOutcome && settledMaxAttempts > 0 && settledAttemptCount >= settledMaxAttempts)) {
       const lastError = this.sanitizeLastError(outcome.lastError) ?? 'max_attempts_exhausted';
       const exhausted = this.prepareWakeWrite(input.recoveryKey, {
         base: checking,

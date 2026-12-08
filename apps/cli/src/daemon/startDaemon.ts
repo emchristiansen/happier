@@ -39,6 +39,7 @@ import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult 
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
 import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
+import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
   buildRuntimeAuthAttemptTransitionEvent,
   createRuntimeAuthAttemptAccountJoinJournal,
@@ -2185,6 +2186,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             generation: candidate.generation,
             evidence,
             normalizePolicy: normalizeConnectedServiceAuthGroupPolicy,
+          }).then((cleared) => {
+            if (cleared) connectedServiceRuntimeQuotaSnapshots.recordMemberBlockersCleared(candidate);
           }).catch((error) => {
             logger.debug('[DAEMON RUN] Failed to clear connected-service member runtime-state with positive evidence', {
               serviceId: candidate.serviceId,
@@ -6718,6 +6721,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
         let runtimeAuthRecoveryScheduler: RuntimeAuthRecoveryScheduler | null = null;
+        let disconnectRuntimeAuthRecoveryWakes: (() => void) | null = null;
         // Canonical registered-binding resolver, with the lost-binding backstop of the 2026-12-01
         // incident (resumes unbound running role sessions; their limit switches were refused with
         // 503 registered_binding_absent / service_unbound). See the resolver for the source order.
@@ -7359,6 +7363,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   generation: recoveryGeneration,
                   evidence: { kind: 'account_adoption', observedAtMs: Date.now() },
                   normalizePolicy: normalizeConnectedServiceAuthGroupPolicy,
+                }).then((cleared) => {
+                  if (cleared) {
+                    connectedServiceRuntimeQuotaSnapshots.recordMemberBlockersCleared({
+                      serviceId: recoveryServiceId.data, groupId: recoveryGroupId, profileId: recoveryProfileId,
+                    });
+                  }
                 }).catch((error) => {
                   logger.debug('[DAEMON RUN] Failed to clear connected-service member runtime-state after account adoption', {
                     serviceId: recoveryServiceId.data,
@@ -7615,6 +7625,20 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           recordDiagnostic: recordRuntimeAuthRecoveryDiagnostic,
         });
         runtimeAuthRecoveryScheduler = runtimeAuthRecoveryComposition.scheduler;
+        disconnectRuntimeAuthRecoveryWakes = connectRuntimeAuthRecoveryWakes({
+          scheduler: runtimeAuthRecoveryScheduler,
+          runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
+          runtimeRegistry: connectedServiceRuntimeRegistry,
+          onWakeFailure: (failure) => {
+            logger.warn('[DAEMON RUN] Failed to wake waiting runtime-auth recoveries; they keep their durable timer', {
+              kind: failure.kind,
+              ...(failure.kind === 'member_room_gain'
+                ? { gain: failure.gain }
+                : { sessionId: failure.sessionId, serviceId: failure.serviceId, groupId: failure.groupId, profileId: failure.profileId }),
+              error: serializeAxiosErrorForLog(failure.cause),
+            });
+          },
+        });
         runtimeAuthRecoveryScheduler.schedulePendingVisibleEventDrain({
           delayMs: 0,
           deliver: async (delivery) => {
@@ -10281,6 +10305,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // Stop runtime-auth recovery timers so live-daemon recovery work cannot fire a
           // switch/restart into a tearing-down daemon. Daemon restart intentionally drops these
           // in-memory recovery intents.
+          disconnectRuntimeAuthRecoveryWakes?.();
           runtimeAuthRecoveryScheduler?.dispose();
           temporaryThrottleRecoveryScheduler.dispose();
           const exitCode = getDaemonShutdownExitCode(source);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRuntimeAuthRecoveryResultDisposition } from './resolveRuntimeAuthRecoveryResultDisposition';
+import { NO_ELIGIBLE_MEMBER_RECHECK_MS, resolveRuntimeAuthRecoveryResultDisposition } from './resolveRuntimeAuthRecoveryResultDisposition';
 
 import {
   isProvenRuntimeAuthRecoverySuccess,
@@ -8,7 +8,8 @@ import {
 
 describe('resolveRuntimeAuthRecoveryResultDisposition', () => {
   it.each([
-    { activeProfileId: 'primary', expectedRetryAtMs: 604_800_000 },
+    // The current member's week-long reset is capped by the bounded recheck.
+    { activeProfileId: 'primary', expectedRetryAtMs: 3_000 + NO_ELIGIBLE_MEMBER_RECHECK_MS },
     { activeProfileId: 'backup', expectedRetryAtMs: 63_000 },
   ])('scopes a classification reset to the current member ($activeProfileId)', ({ activeProfileId, expectedRetryAtMs }) => {
     expect(resolveRuntimeAuthRecoveryResultDisposition({

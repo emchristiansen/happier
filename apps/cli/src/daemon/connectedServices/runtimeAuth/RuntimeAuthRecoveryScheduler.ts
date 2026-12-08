@@ -37,7 +37,10 @@ import {
   readRuntimeAuthRecoverySwitchResult,
   resolveRuntimeAuthRecoveryProof,
 } from './resolveRuntimeAuthRecoveryOutcome';
-import { resolveRuntimeAuthRecoveryResultDisposition } from './resolveRuntimeAuthRecoveryResultDisposition';
+import {
+  NO_ELIGIBLE_MEMBER_RECHECK_MS,
+  resolveRuntimeAuthRecoveryResultDisposition,
+} from './resolveRuntimeAuthRecoveryResultDisposition';
 import { buildRuntimeAuthRecoveryKey } from './recoveryKey/runtimeAuthRecoveryKey';
 import {
   projectedRuntimeAuthRetryAtMs,
@@ -1357,12 +1360,57 @@ function isRuntimeAuthLimitResetIntent(intent: RuntimeAuthRecoveryIntent): boole
     && intent.classification.resetsAtMs >= 0;
 }
 
+// A credential revision that moved under an apply (`credential_revision_superseded`) or was not yet
+// readable (`credential_revision_missing`) belongs to that moment, not to the session: the next
+// attempt reads the current revision. Waiting on it never ends a recovery (Eric, 2026-12-05; 13
+// Codex sessions were dead-lettered on 5/5 superseded attempts on 2026-12-07).
 function isRuntimeAuthDurableWaitIntent(intent: RuntimeAuthRecoveryIntent): boolean {
   return intent.lastError === 'no_eligible_member'
     || intent.lastError === RUNTIME_AUTH_RECOVERY_ACCOUNT_ATTEMPT_FAILED
+    || (intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError))
     || intent.lastError === 'quota_proof_unavailable'
     || intent.lastError === 'switch_limit_reached'
     || intent.lastError === 'awaiting_limit_reset';
+}
+
+// The waits that end when some member of the recovery's group has room.
+const GROUP_MEMBER_ROOM_WAIT_ERRORS: ReadonlySet<string> = new Set([
+  'no_eligible_member',
+  'quota_proof_unavailable',
+]);
+const RUNTIME_AUTH_RECOVERY_MEMBER_GAINED_ROOM_WAKE_REASON = 'member_gained_room';
+const RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON = 'session_moved_to_member';
+
+function isWaitingForGroupMemberRoom(
+  intent: RuntimeAuthRecoveryIntent,
+  group: Readonly<{ serviceId: string; groupId: string }>,
+): boolean {
+  return intent.status === 'waiting'
+    && intent.serviceId === group.serviceId
+    && intent.groupId === group.groupId
+    && intent.lastError !== null
+    && GROUP_MEMBER_ROOM_WAIT_ERRORS.has(intent.lastError);
+}
+
+function isMovedOffWaitingMember(
+  intent: RuntimeAuthRecoveryIntent,
+  member: Readonly<{ serviceId: string; groupId: string; profileId: string }>,
+): boolean {
+  return intent.status === 'waiting'
+    && intent.serviceId === member.serviceId
+    && intent.groupId === member.groupId
+    && intent.profileId !== member.profileId;
+}
+
+// The capped deadline of a wait restored at hydrate, until that wait is claimed and while it still holds
+// the saved deadline.
+function readRestoredWaitCap(
+  caps: ReadonlyMap<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>,
+  intent: RuntimeAuthRecoveryIntent,
+): number | null {
+  if (intent.status !== 'waiting' || intent.nextRetryAtMs === null) return null;
+  const cap = caps.get(buildRecoveryKeyForIntent(intent));
+  return cap && cap.savedNextRetryAtMs === intent.nextRetryAtMs ? cap.cappedNextRetryAtMs : null;
 }
 
 type RuntimeAuthPendingProofTarget = Readonly<{
@@ -1434,6 +1482,10 @@ export class RuntimeAuthRecoveryScheduler {
   private pendingVisibleEventRetryDelayMs = 10_000;
   private pendingVisibleEventDrainError: ((error: unknown) => void) | null = null;
   private disposed = false;
+  // Restored group-member-room waits whose saved deadline lies past the recheck cap, keyed by recovery
+  // key: the saved deadline and the capped one armed instead. The cap applies to the restored wait only:
+  // claiming that wait (markChecking) retires it, and a deadline other than the saved one never matches it.
+  private readonly restoredWaitCaps = new Map<string, Readonly<{ savedNextRetryAtMs: number; cappedNextRetryAtMs: number }>>();
 
   constructor(private readonly deps: RuntimeAuthRecoverySchedulerDeps) {
     this.baseBackoffMs = normalizePositiveInteger(deps.baseBackoffMs, DEFAULT_RUNTIME_AUTH_RECOVERY_BASE_BACKOFF_MS);
@@ -1493,7 +1545,7 @@ export class RuntimeAuthRecoveryScheduler {
         : intent.status === 'recovered'
           ? 'cancelled'
           : intent.status,
-      getNextRetryAtMs: (intent) => intent.nextRetryAtMs ?? (
+      getNextRetryAtMs: (intent) => readRestoredWaitCap(this.restoredWaitCaps, intent) ?? intent.nextRetryAtMs ?? (
         intent.status === 'waiting' && intent.lastSettledTransition === 'working'
           && intent.attemptId && restoredInitialAttemptIds.has(intent.attemptId)
           ? deps.nowMs() : null
@@ -1503,13 +1555,16 @@ export class RuntimeAuthRecoveryScheduler {
         : intent.attemptCount,
       // Proof observations do not run recovery attempts. The durable scheduler
       // treats zero as no attempt ceiling; targeted recovery keeps its budget.
+      // A credential-revision wait has no ceiling in any recovery, a limit-reset one included.
       getMaxAttempts: (intent) => observeProofWithoutRecovery(intent)
         ? 0
-        : deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
-          ? intent.maxAttempts
-          : isRuntimeAuthDurableWaitIntent(intent)
-            ? Number.MAX_SAFE_INTEGER
-            : intent.maxAttempts,
+        : intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError)
+          ? Number.MAX_SAFE_INTEGER
+          : deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
+            ? intent.maxAttempts
+            : isRuntimeAuthDurableWaitIntent(intent)
+              ? Number.MAX_SAFE_INTEGER
+              : intent.maxAttempts,
       observeBeforeEffectClaim: (intent, reason) => {
         const resetAtMs = intent.classification.resetsAtMs;
         if (reason === 'timer' && intent.status === 'waiting' && intent.lastError === 'awaiting_limit_reset'
@@ -1537,6 +1592,9 @@ export class RuntimeAuthRecoveryScheduler {
       terminalRecordRetentionMs: DEFAULT_RUNTIME_AUTH_RECOVERY_TERMINAL_RECORD_RETENTION_MS,
       getTerminalPruneReferenceMs: (intent) => intent.terminalAtMs ?? intent.armedAtMs,
       markChecking: (intent, attemptCount) => {
+        // Claiming the restored wait ends it: the cap belongs to that one wait, and a later draw may
+        // write the same saved deadline back as its own.
+        this.restoredWaitCaps.delete(buildRecoveryKeyForIntent(intent));
         const limitResetIntent = deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent);
         // Budget reads are clock-independent. Decide whether this claim owns a
         // provider trial once, so crossing the reset cannot charge policy checks.
@@ -2065,6 +2123,17 @@ export class RuntimeAuthRecoveryScheduler {
 
   /** Arms persisted waits; recovery runs asynchronously through the normal timer gate. */
   hydrate(): ReadonlyArray<RuntimeAuthRecoveryIntent> {
+    // A wait saved before the recheck cap existed, or by a draw whose event hooks this process
+    // will not replay, gets the same backstop as a new draw: it draws again within the cap.
+    const capAtMs = this.deps.nowMs() + NO_ELIGIBLE_MEMBER_RECHECK_MS;
+    for (const intent of this.scheduler.hydratePassive()) {
+      if (intent.groupId === null || intent.nextRetryAtMs === null || intent.nextRetryAtMs <= capAtMs) continue;
+      if (!isWaitingForGroupMemberRoom(intent, { serviceId: intent.serviceId, groupId: intent.groupId })) continue;
+      this.restoredWaitCaps.set(buildRecoveryKeyForIntent(intent), {
+        savedNextRetryAtMs: intent.nextRetryAtMs,
+        cappedNextRetryAtMs: capAtMs,
+      });
+    }
     return this.scheduler.hydrate();
   }
 
@@ -2238,6 +2307,63 @@ export class RuntimeAuthRecoveryScheduler {
       reason: input.reason,
       ...(input.attemptId !== undefined ? { expectedCurrent: (intent: RuntimeAuthRecoveryIntent) => intent.attemptId === input.attemptId } : {}),
     });
+  }
+
+  /**
+   * A member of this group gained room. Every recovery of the group that is waiting for a member with
+   * room draws again now instead of sleeping to the earliest guaranteed reset (Eric, 2026-12-05: a
+   * session in a group never idles on a limit while another member has room). The redraw decides
+   * eligibility; a wake that finds nobody re-arms the same durable wait. Wakes run one after another
+   * so the redraws see each other's placements, and each is fenced to the intent it read.
+   */
+  async wakeGroupWaiters(input: Readonly<{ serviceId: string; groupId: string }>): Promise<ReadonlyArray<string>> {
+    const woken: string[] = [];
+    for (const intent of this.scheduler.hydratePassive()) {
+      if (!isWaitingForGroupMemberRoom(intent, input)) continue;
+      const recoveryKey = buildRecoveryKeyForIntent(intent);
+      const result = await this.scheduler.wakeByKey({
+        recoveryKey,
+        reason: RUNTIME_AUTH_RECOVERY_MEMBER_GAINED_ROOM_WAKE_REASON,
+        expectedCurrent: (current) => current.attemptId === intent.attemptId && isWaitingForGroupMemberRoom(current, input),
+      });
+      if (result.status !== 'inactive') woken.push(intent.sessionId);
+    }
+    return woken;
+  }
+
+  /** The groups of this service that have a recovery waiting for a member with room. */
+  listGroupIdsWaitingForMemberRoom(input: Readonly<{ serviceId: string }>): ReadonlyArray<string> {
+    const groupIds = new Set<string>();
+    for (const intent of this.scheduler.hydratePassive()) {
+      if (intent.serviceId !== input.serviceId || intent.groupId === null) continue;
+      if (isWaitingForGroupMemberRoom(intent, { serviceId: input.serviceId, groupId: intent.groupId })) groupIds.add(intent.groupId);
+    }
+    return [...groupIds];
+  }
+
+  /**
+   * The session's runner now runs on `profileId` of the group its recovery waits in, put there by a
+   * restart or respawn rather than by the recovery. The recovery draws again now: its owner adopts the
+   * live member, settles the wait and resumes the interrupted turn, instead of the session idling on
+   * a good account with a waiting recovery until its timer.
+   */
+  async wakeAfterSessionMovedToMember(input: Readonly<{
+    sessionId: string;
+    serviceId: string;
+    groupId: string;
+    profileId: string;
+  }>): Promise<ReadonlyArray<string>> {
+    const woken: string[] = [];
+    for (const intent of this.readForSession(input.sessionId)) {
+      if (!isMovedOffWaitingMember(intent, input)) continue;
+      const result = await this.scheduler.wakeByKey({
+        recoveryKey: buildRecoveryKeyForIntent(intent),
+        reason: RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON,
+        expectedCurrent: (current) => current.attemptId === intent.attemptId && isMovedOffWaitingMember(current, input),
+      });
+      if (result.status !== 'inactive') woken.push(intent.sessionId);
+    }
+    return woken;
   }
 
   async cancel(input: Readonly<{ sessionId: string }>): Promise<RuntimeAuthRecoveryIntent | null> {
