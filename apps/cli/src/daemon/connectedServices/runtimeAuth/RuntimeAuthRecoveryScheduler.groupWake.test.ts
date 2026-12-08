@@ -105,6 +105,45 @@ describe('runtime-auth recovery waiting for a group member with room', () => {
   });
 });
 
+describe('runtime-auth recovery waits a member with room can end (pool-only rule, 2026-12-08)', () => {
+  it('wakes a superseded group wait and a direct wait of the same service when a member gains room', async () => {
+    let nowMs = 1_000;
+    let roomOn: string | null = null;
+    const draws: string[] = [];
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => nowMs, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: async ({ sessionId }) => {
+        draws.push(sessionId);
+        if (roomOn !== null) return { status: 'switched', activeProfileId: roomOn, generation: 4, restartRequested: true };
+        return sessionId === 'superseded'
+          ? { status: 'generation_apply_failed', activeProfileId: 'other', generation: 3, errorCode: 'credential_revision_superseded' }
+          : { status: 'not_group_selection' };
+      },
+    });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 'superseded', switchesThisTurn: 0, classification: usageLimit('team') });
+      const direct = { ...usageLimit('team'), groupId: null } as ConnectedServiceRuntimeFailureClassification;
+      await scheduler.beginClassifiedFailure({ sessionId: 'direct', switchesThisTurn: 0, classification: direct });
+      await scheduler.wake({ sessionId: 'superseded', reason: 'manual' });
+      await scheduler.wake({ sessionId: 'direct', reason: 'manual' });
+      expect(scheduler.read('superseded')).toMatchObject({ status: 'waiting', lastError: 'credential_revision_superseded' });
+      expect(scheduler.read('direct')).toMatchObject({ status: 'waiting', lastError: 'awaiting_limit_reset' });
+      expect([...scheduler.listGroupIdsWaitingForMemberRoom({ serviceId: 'openai-codex' })]).toEqual(expect.arrayContaining(['team', null]));
+
+      nowMs = 2_000;
+      roomOn = 'fresh';
+      draws.length = 0;
+      const woken = await scheduler.wakeGroupWaiters({ serviceId: 'openai-codex', groupId: 'team' });
+      expect([...woken].sort()).toEqual(['direct', 'superseded']);
+      expect(draws.sort()).toEqual(['direct', 'superseded']);
+      expect(scheduler.read('superseded')?.status).not.toBe('waiting');
+      expect(scheduler.read('direct')?.status).not.toBe('waiting');
+    } finally {
+      scheduler.dispose();
+    }
+  });
+});
+
 // Persisted JSON is the storage boundary a restarted daemon reads; the scheduler normalizes each row.
 function createSerializedStore(): TransactionalRecoveryStore<RuntimeAuthRecoveryIntent> & Readonly<{
   rewrite: (key: string, edit: (row: Record<string, unknown>) => Record<string, unknown>) => void;

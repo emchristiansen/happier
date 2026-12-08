@@ -423,6 +423,7 @@ import {
 import type { ConnectedServiceRuntimeFailureClassification } from './connectedServices/runtimeAuth/types';
 import { createRecoveryIntentFileStore } from './connectedServices/recoveryScheduler/recoveryIntentFileStore';
 import {
+  refuseSingleAccountBindings,
   switchSessionConnectedServiceAuth,
   type SessionConnectedServiceAuthSwitchDiagnostics,
   type ConnectedServiceResumeContinuityProofDiagnostics,
@@ -599,6 +600,11 @@ import { PerSessionAssignmentRuntime, type PerSessionSpawnCustody } from './conn
 import { buildPerSessionSpawnErrorResult } from './connectedServices/buildPerSessionSpawnErrorResult';
 import { ConnectedServicePerSessionSpawnError } from './connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import {
+  bindConnectedServicesToProviderPools,
+  ConnectedServiceProviderPoolError,
+} from './connectedServices/accountGroups/providerPool/providerPool';
+import { migrateDirectBindingsToProviderPools } from './connectedServices/accountGroups/providerPool/migrateDirectBindingsToProviderPools';
+import {
   collectPerSessionLiveDecisions,
   collectPerSessionLiveSubjectIds,
   collectPerSessionProvedSharedConversions,
@@ -606,6 +612,7 @@ import {
 } from './connectedServices/accountGroups/perSession/collectPerSessionLiveDecisions';
 import {
   PerSessionFailoverCoordinator,
+  PerSessionFailoverDaemonState,
   type PerSessionApplyBinding,
 } from './connectedServices/accountGroups/perSession/PerSessionFailoverCoordinator';
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
@@ -2125,6 +2132,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         },
       });
+      // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
+      const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
@@ -3267,6 +3276,46 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             }
           },
         });
+        // One-off development repair for sessions bound directly to a single account before every
+        // session was bound to its provider's pool (Eric, 2026-12-08); not a compatibility shim.
+        void serverConnectedStartupSteps.runAtStartup({
+          name: 'connectedServiceDirectBindingPoolRepair',
+          run: async () => {
+            try {
+              const outcomes = await migrateDirectBindingsToProviderPools({
+                sessions: [...pidToTrackedSession.values()],
+                listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
+                runExclusiveForSession: (lockSessionId, operation) =>
+                  connectedServiceSessionAuthSwitchLocks.runExclusive(lockSessionId, operation),
+                registerCurrentTargets: registerCurrentConnectedServiceTrackedSessionTargets,
+                persistSpawnOptions: async (tracked) => {
+                  if (!tracked.spawnOptions) return;
+                  await refreshSessionMarkerRespawn({
+                    pid: tracked.pid,
+                    spawnOptions: tracked.spawnOptions,
+                    encryptionMaterial: credentials.encryption ?? undefined,
+                  });
+                },
+              });
+              for (const outcome of outcomes) {
+                if (outcome.kind === 'rebound') {
+                  logger.warn('[DAEMON RUN] Rebound a directly bound session to its provider pool', {
+                    sessionId: outcome.sessionId, pid: outcome.pid, serviceIds: outcome.rewrittenServiceIds,
+                  });
+                } else {
+                  logger.warn('[DAEMON RUN] Could not rebind a directly bound session: its service has no single pool', {
+                    sessionId: outcome.sessionId, pid: outcome.pid, errorCode: outcome.error.errorCode,
+                    serviceId: outcome.error.serviceId, groupIds: outcome.error.groupIds,
+                  });
+                }
+              }
+              return 'settled';
+            } catch (error) {
+              logger.debug('[DAEMON RUN] Direct-binding pool repair failed; retried when the server is reachable', error);
+              return 'awaiting_server';
+            }
+          },
+        });
         connectedServiceMaterializedHomeCleanupLoopHandle?.trigger();
         // Only the running daemon prunes the logs dir (utils/logs/logRetention.ts): once now, then hourly.
         logRetentionLoopHandle = startLogRetentionLoop({
@@ -4313,6 +4362,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       ).stateMode,
                       descriptor: await getConnectedServiceStateSharingDescriptor(catalogAgentId),
                     }) === 'shared';
+                    // A session is only ever bound to its provider's one account pool (Eric, 2026-12-08):
+                    // a single-account binding becomes that pool, starting on the named account.
+                    const poolBindings = await bindConnectedServicesToProviderPools({
+                      bindingsRaw: normalizedOptions.connectedServices,
+                      listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
+                    });
+                    if (poolBindings.kind === 'rewritten') {
+                      // Mapped explicitly, and said so: the caller asked for one account; the session gets its pool.
+                      logger.warn('[DAEMON RUN] A spawn named a single account; bound to the provider pool instead', {
+                        agentId: catalogAgentId, serviceIds: poolBindings.rewrittenServiceIds,
+                      });
+                      normalizedOptions = { ...normalizedOptions, connectedServices: poolBindings.bindings };
+                    }
                     connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
                       agentId: catalogAgentId,
                       sessionDirectory: resolvedDirectory,
@@ -4423,6 +4485,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                         })),
                       });
                       return buildConnectedServiceMaterializationSpawnErrorResult(error);
+                    }
+                    if (error instanceof ConnectedServiceProviderPoolError) {
+                      logger.warn('[DAEMON RUN] The service has no single account pool; refusing the spawn', {
+                        agentId: catalogAgentId, errorCode: error.errorCode, serviceId: error.serviceId, groupIds: error.groupIds,
+                      });
+                      return {
+                        type: 'error',
+                        errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED,
+                        errorMessage: `Connected service ${error.serviceId} needs exactly one account pool (${error.errorCode}).`,
+                      };
                     }
                     if (error instanceof ConnectedServicePerSessionSpawnError) {
                       logger.warn('[DAEMON RUN] Per-session account assignment refused the spawn', {
@@ -7221,6 +7293,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               perSessionBinding: assignment.binding,
             }),
             ledger: perSessionAssignmentRuntime.spawnDeps.ledger,
+            daemonState: perSessionFailoverDaemonState,
             releaseUnappliedDecision: async (decisionId) => await perSessionAssignmentRuntime.release(decisionId),
             ownerMachineId: machineId,
             reservationApi: api.connectedServiceAssignmentReservations,
@@ -7256,6 +7329,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resolveRegisteredRuntimeAuthFailureSource: resolveRegisteredRuntimeAuthFailureSourceForSession,
             resolveCurrentRuntimeAuthFailureSource: resolveCurrentRuntimeAuthFailureSourceForSession,
             resolveProviderQualifiedRuntimeAuthFailureSource,
+            listConnectedServiceAuthGroups: async (input) => await api.listConnectedServiceAuthGroups(input),
             runtimeAuthApply,
             temporaryThrottleRecovery: {
               enable: async (temporaryThrottleInput) => await temporaryThrottleRecovery.enable({
@@ -7937,6 +8011,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       inspectSessionQuotaRecovery: ({ sessionId, requestId }) => guardedQuotaRecovery.inspect(sessionId, requestId),
       beginQuotaFailureSource: (failure) => guardedQuotaRecovery.beginFailureSource(failure),
       handleSessionConnectedServiceAuthSwitch: async (input, drawForService) => {
+        const singleAccountRefusal = refuseSingleAccountBindings(input.bindings);
+        if (singleAccountRefusal) return singleAccountRefusal;
         const ownedDecisions = new Set<string>();
         const execute = async (quotaRecoveryGuard?: QuotaRecoveryGuard) => {
         let diagnostics: SessionConnectedServiceAuthSwitchDiagnostics | undefined;

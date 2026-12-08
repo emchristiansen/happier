@@ -20,7 +20,9 @@ import {
   readClaudeRuntimeAuthSharedGroupSurfaceMetadata,
 } from './claudeRuntimeAuthSharedGroupSurfaceMetadata';
 import { resolveClaudeConnectedServiceCandidatePersistedSessionFile } from './resolveClaudeConnectedServiceCandidatePersistedSessionFile';
-import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { createConnectedServiceGroupMutationCurrentnessValidator, isPerSessionSwitchTargetCurrent } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { CONNECTED_SERVICE_MATERIALIZATION_REASONS } from '@/daemon/connectedServices/materialize/providerMaterializerTypes';
+import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 
 function readCredentialRecord(value: unknown): ConnectedServiceCredentialRecordV1 | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -111,6 +113,8 @@ function buildSelection(params: Readonly<{
     kind: 'profile',
     serviceId: params.serviceId,
     profileId: params.profileId,
+    // A per-session member's profile selection keeps the revision the switch read.
+    credentialRevision: params.credentialRevision ?? null,
     record: params.record,
   };
 }
@@ -240,6 +244,24 @@ export const materializeClaudeConnectedServiceRuntimeAuthSelection: ConnectedSer
     previousRoot: continuityContext.targetMaterializedEnv?.CLAUDE_CONFIG_DIR ?? continuityContext.targetMaterializedRoot,
     managedRoots: [join(activeServerDir, 'daemon', 'connected-services', 'homes')],
   });
+  // The switch's normalized pool binding names the per-session target (its committed assignment); the
+  // base selection was already rewritten to that member's profile and carries no pool (as for Codex).
+  const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]);
+  const perSessionGroup = params.input.groupMetadata;
+  if (perSessionTargetProfileId && !perSessionGroup) {
+    throw new Error('connected_service_group_target_missing');
+  }
+  if (perSessionTargetProfileId && perSessionGroup && !await isPerSessionSwitchTargetCurrent({
+    validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
+    serviceId: params.input.serviceId, groupId: perSessionGroup.groupId, generation: perSessionGroup.generation,
+    profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
+    readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]),
+  })) {
+    return { ...params.baseSelection, materializationDiagnostics: [{
+      code: 'claude_connected_service_per_session_target_superseded', providerId: 'claude', serviceId: params.input.serviceId,
+      severity: 'blocking', reason: CONNECTED_SERVICE_MATERIALIZATION_REASONS.authoritativeGroupTargetSuperseded,
+    }] };
+  }
   const materialized = await materializeClaudeConnectedServiceSelection({
     activeServerDir,
     serviceId: params.input.serviceId,

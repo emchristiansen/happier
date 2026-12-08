@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import type { ConnectedServiceRuntimeAuthSelectionMaterializer } from '@/daemon/connectedServices/sessionAuthSwitch/runtimeAuthSelectionMaterializerTypes';
 import type { ConnectedServiceResolvedSelection } from '@/daemon/connectedServices/materialize/materializeConnectedServicesForSpawn';
 import { resolveConnectedServicePreviousStateRoot } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
-import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { createConnectedServiceGroupMutationCurrentnessValidator, isPerSessionSwitchTargetCurrent } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { CONNECTED_SERVICE_MATERIALIZATION_REASONS } from '@/daemon/connectedServices/materialize/providerMaterializerTypes';
+import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { resolveTrackedConnectedServiceSwitchContinuityContext } from '@/daemon/connectedServices/sessionAuthSwitch/resolveTrackedConnectedServiceSwitchContinuityContext';
 import { configuration } from '@/configuration';
@@ -34,7 +36,14 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
     if (params.input.next.selection === 'group' && !group) {
       throw new Error('connected_service_group_target_missing');
     }
-    const selection: ConnectedServiceResolvedSelection = params.input.next.selection === 'group' && group
+    // A per-session pool's target is the session's own member: it is materialized in that member's
+    // own home, exactly as at spawn (resolveConnectedServiceAuthForSpawn), never in the shared group
+    // home, which other sessions of the pool run on other members.
+    const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]);
+    const selection: ConnectedServiceResolvedSelection = perSessionTargetProfileId
+      ? { kind: 'profile', serviceId: 'openai-codex', record: record.data,
+          profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision }
+      : params.input.next.selection === 'group' && group
       ? { kind: 'group', serviceId: 'openai-codex', record: record.data, policy: null,
           groupId: group.groupId, activeProfileId: group.activeProfileId,
           fallbackProfileId: group.fallbackProfileId, generation: group.generation,
@@ -49,6 +58,17 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
     if (params.input.mode === 'preflight') {
       return { ...params.baseSelection, targetMaterializedRoot: targetRoot,
         targetMaterializedEnv: { CODEX_HOME: join(targetRoot, 'codex-home') } };
+    }
+    if (perSessionTargetProfileId && group && !await isPerSessionSwitchTargetCurrent({
+      validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
+      serviceId: 'openai-codex', groupId: group.groupId, generation: group.generation,
+      profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
+      readAssignedProfileId: () => resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]),
+    })) {
+      return { ...params.baseSelection, materializationDiagnostics: [{
+        code: 'codex_connected_service_per_session_target_superseded', providerId: 'codex', serviceId: 'openai-codex',
+        severity: 'blocking', reason: CONNECTED_SERVICE_MATERIALIZATION_REASONS.authoritativeGroupTargetSuperseded,
+      }] };
     }
     const previousContext = resolveTrackedConnectedServiceSwitchContinuityContext({
       agentId: 'codex', baseDir: join(configuration.happyHomeDir, 'daemon', 'connected-services', 'materialized'),

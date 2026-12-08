@@ -2,17 +2,17 @@ import { parseArgs } from 'node:util';
 import { SessionSwitchAccountRequestSchema } from '@/daemon/connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { printJsonEnvelope } from '@/cli/output/jsonEnvelope';
 
-export const SWITCH_ACCOUNT_USAGE = 'happier session switch-account <session> --service <id> (--group <groupId> | --profile <profileId>) [--json]';
+export const SWITCH_ACCOUNT_USAGE = 'happier session switch-account <session> --service <id> --group <groupId> [--json]';
 
 export async function cmdSessionSwitchAccount(argv: string[]) {
   const { values, positionals } = parseArgs({
     args: argv.slice(1), allowPositionals: true, strict: true,
-    options: { service: { type: 'string' }, group: { type: 'string' }, profile: { type: 'string' }, json: { type: 'boolean' } },
+    options: { service: { type: 'string' }, group: { type: 'string' }, json: { type: 'boolean' } },
   });
-  if (positionals.length !== 1 || (values.group === undefined) === (values.profile === undefined)) throw new Error(SWITCH_ACCOUNT_USAGE);
+  if (positionals.length !== 1 || values.group === undefined) throw new Error(SWITCH_ACCOUNT_USAGE);
   const request = SessionSwitchAccountRequestSchema.parse({
     sessionId: positionals[0], serviceId: values.service,
-    target: values.group === undefined ? { selection: 'profile', profileId: values.profile } : { selection: 'group', groupId: values.group },
+    target: { selection: 'group', groupId: values.group },
   });
   const { requestDaemonSessionSwitchAccount } = await import('@/daemon/controlClient');
   const result = await requestDaemonSessionSwitchAccount(request);

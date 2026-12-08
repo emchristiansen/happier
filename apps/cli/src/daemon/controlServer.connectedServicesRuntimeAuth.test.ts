@@ -69,6 +69,9 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
       expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
       const missing = await app.inject({ method: 'POST', url, headers, payload: { ...payload, sessionId: 'missing' } });
       expect(missing.json()).toEqual({ ok: false, errorCode: 'session_not_found' });
+      const singleAccount = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'profile', profileId: 'work' } } });
+      expect(singleAccount.statusCode).toBe(400);
       expect(handler).not.toHaveBeenCalled();
       const success = await app.inject({ method: 'POST', url, payload, headers });
       expect(success.json()).toEqual({ ok: true, profileId: 'available' });
