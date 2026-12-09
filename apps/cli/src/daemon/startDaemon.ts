@@ -14,6 +14,7 @@ import { getReleaseRingCatalogEntry } from '@happier-dev/release-runtime/release
 import {
   AGENT_IDS,
   AGENTS_CORE,
+  isConnectedServicePerSessionPoolSupported,
   resolveAgentIdFromSessionMetadata,
   resolveAgentNativeSpawnDefinitiveRejection,
 } from '@happier-dev/agents';
@@ -457,7 +458,7 @@ import {
   type ConnectedServiceSwitchDeferralQueue,
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
-import { requestPlannedRunnerRestart } from './plannedRunnerRestart/requestPlannedRunnerRestart';
+import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
 import type { PlannedRunnerRestartNotSignaledReason } from './plannedRunnerRestart/types';
 import {
@@ -623,6 +624,8 @@ import {
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
 import { readConnectedServiceProfileCredentialHealth } from './connectedServices/accountGroups/switching/profileCredentialHealth';
 import { createPerSessionStaleQuotaRefresher } from './connectedServices/accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
+import { createHeldAccountRereader, HELD_ACCOUNT_REREAD_PERIOD_MS } from './connectedServices/accountGroups/perSession/rereadHeldMembers';
+import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from './connectedServices/accountGroups/holds/connectedServiceMemberHolds';
 import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import { restoreConnectedServicePerSessionAssignmentFromPersisted } from './connectedServices/perSessionInput/connectedServiceAssignmentInputGuards';
 import {
@@ -2169,6 +2172,50 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         },
       });
+      // An account held by a usage limit that named no reset gets no turns, so nothing reads it; it is
+      // read again every HELD_ACCOUNT_REREAD_PERIOD_MS, and released only when that read shows room.
+      // Each hold change and each re-read is one structured line the account watch can show.
+      const heldAccountRereader = createHeldAccountRereader({
+        listGroups: async () => (await Promise.all(ConnectedServiceIdSchema.options
+          .filter((serviceId) => isConnectedServicePerSessionPoolSupported(serviceId))
+          .map(async (serviceId) => await api.listConnectedServiceAuthGroups({ serviceId })))).flat(),
+        buildState: async (group) => buildPerSessionGroupSwitchState({
+          group,
+          accountUsageStore: providerAccountUsageStore,
+          runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
+          nowMs: Date.now(),
+          // A hold is a usage limit, which neither member holds nor sign-in health decide.
+          memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+          credentialHealth: { status: 'unreadable', cause: 'held_account_reread_reads_quota_only' },
+        }),
+        probe: async (probeInput) => connectedServiceQuotasCoordinator
+          ? await connectedServiceQuotasCoordinator.probeGroupQuotaSnapshots(probeInput)
+          : null,
+        quotaFreshnessMs: resolvePositiveIntEnv(
+          process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
+          5 * 60_000,
+          { min: 1_000, max: 60 * 60_000 },
+        ),
+        nowMs: () => Date.now(),
+        log: (event) => {
+          if (event.event === 'held_account_reread_failed') {
+            const { error } = event;
+            logger.warn(`[ConnectedServices] ${event.event}`, {
+              kind: error.kind, serviceId: error.serviceId, groupId: error.groupId, profileIds: error.profileIds,
+              cause: serializeAxiosErrorForLog(error.cause),
+            });
+            return;
+          }
+          logger.infoFile(`[ConnectedServices] ${event.event}`, event);
+        },
+      });
+      const heldAccountRereadTimer = setInterval(() => {
+        if (isDaemonShutdownRequested()) return;
+        void heldAccountRereader.rereadOnce().catch((error: unknown) => {
+          logger.warn('[ConnectedServices] Held-account re-read failed; the next period reads again', serializeAxiosErrorForLog(error));
+        });
+      }, HELD_ACCOUNT_REREAD_PERIOD_MS);
+      heldAccountRereadTimer.unref?.();
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
@@ -2960,7 +3007,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resolveCredentialBoundary: snapshot.resolveCredentialBoundary,
             applyLiveCredentialBoundary: async (input) => {
               if (!connectedServiceRefreshCoordinator) return;
-              await connectedServiceRefreshCoordinator.handleExternalCredentialUpdate(input);
+              await connectedServiceRefreshCoordinator.handleExternalCredentialUpdate({
+                ...input, registeredRuntimeIdentityKey: target.runtimeIdentityKey,
+              });
             },
             executionAuthority: 'passive_projection',
             isCurrent,
@@ -6003,8 +6052,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         let observeConnectedServiceRestartProcessMissing: ((tracked: TrackedSession) => Promise<void>) | null = null;
 
+        const reconnectRevisionsBySession = new Map<string, Set<string>>();
         const connectedServiceTurnDeferralQueue = createConnectedServiceSwitchDeferralQueue({
           timeoutMs: CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS,
+          hasTrackedActiveTurn: (id) => getCurrentChildren().some((tracked) => tracked.happySessionId === id && Boolean(tracked.activeTurnId)),
           disableDeferral: String(process.env.HAPPIER_CONNECTED_SERVICES_DISABLE_TURN_DEFERRAL ?? '').trim() === '1',
           emitSessionEvent: (sessionId, event) => {
             void commitConnectedServiceAccountSwitchSessionEvent({
@@ -6087,16 +6138,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           onSignalFailureLogMessage: string;
           awaitPreviousRunnerRetirement?: boolean;
           shouldSignal?: () => boolean | Promise<boolean>;
-        }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason }>> => {
-          // Record before the restart waits for the turn boundary (exactly-once): the marker's respawn
-          // descriptor carries the target bindings and its restart intent says a restart is owed. A daemon
-          // that stops first leaves both, and the next daemon re-requests the restart
-          // (resumeDeferredConnectedServiceRestarts). The restart settles the record (respawn success,
-          // terminal or a refused signal clears the intent).
-          await recordConnectedServiceRestartIntent(input.tracked);
+        }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason; activityDisabledReason?: SessionRunnerRestartDisabledReason }>> => {
           // K5:gated_restart connected-service restarts route through the generic planned runner
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
-          const restart = await requestPlannedRunnerRestart({
+          const refreshRestart = input.restartDiagnostic.trigger === 'refresh_triggered_restart'
+            || input.restartDiagnostic.trigger === 'reconnect_propagation';
+          const request = () => requestPlannedRunnerRestart({
             completionWaiters: sessionRunnerRestartCompletionWaiters,
             awaitCompletion: input.awaitPreviousRunnerRetirement,
             observeRunnerRetirement: observePlannedRunnerRetirement,
@@ -6107,6 +6154,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               kind: 'connected_service_switch',
               source: input.source,
               policy: input.policy,
+              requireTurnBoundary: refreshRestart,
               target: input.target,
               turnDeferralQueue: connectedServiceTurnDeferralQueue,
             },
@@ -6127,6 +6175,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 delayMs: input.restartSignalDelayMs,
                 shouldSignal,
                 isShutdownRequested: () => shutdownInitiated,
+                isTurnOpen: refreshRestart
+                  ? () => connectedServiceTurnDeferralQueue.isTurnInFlight(input.sessionId)
+                  : undefined,
                 restartDiagnostic: input.restartDiagnostic,
                 recordRestartDiagnostic: recordConnectedServiceRestartDiagnostic,
                 restartAmplificationGuard: connectedServiceRestartAmplificationGuard,
@@ -6165,6 +6216,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             onSignalFailureLogMessage: input.onSignalFailureLogMessage,
             logDebug: (message, payload) => logger.debug(message, payload),
             logWarn: (message, payload) => logger.warn(message, payload),
+          });
+          // A daemon stopping during a boundary wait leaves the target bindings and intent for recovery.
+          const restart = await requestRestartAtTurnBoundary({
+            recordIntent: () => recordConnectedServiceRestartIntent(input.tracked),
+            request,
+            retryForSuccessor: () => refreshRestart && !isDaemonShuttingDown(),
           });
           if (!input.awaitPreviousRunnerRetirement) return restart;
           if (!restart.signaled) {
@@ -6660,6 +6717,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             }
             if (!stillLive && !wasConnectedServicesRestartRequested) {
+              reconnectRevisionsBySession.delete(trackedBeforeExit.happySessionId);
               connectedServiceRuntimeAuthSwitchAttempts.clearSession(trackedBeforeExit.happySessionId);
               connectedServiceSessionAuthSwitchCore.clearSession(trackedBeforeExit.happySessionId);
             }
@@ -8575,14 +8633,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         }
         const lifecycleObservedAtMs = Date.now();
         const commitQuotaNativeCompletion = guardedQuotaRecovery.prepareNativeCompletion(input);
-        // A starting turn must be visible to restart gates before the awaited marker write; turn
-        // ends are recorded once the marker is settled, before any slower recovery cleanup, so a
-        // pending or failed cleanup cannot leave the session looking busy.
-        const isTurnStart = input.event === 'prompt_or_steer' || input.event === 'task_started';
+        // Publish foreground custody in event order, independently of marker and recovery completion.
+        const event = input.event;
+        const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
         if (isTurnStart) {
           connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
             sessionId: input.sessionId,
             event: input.event,
+            turnId: input.turnId,
           });
         }
         const trackedTurnResult = await applyTrackedSessionTurnLifecycle({
@@ -8590,13 +8648,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           sessionId: input.sessionId,
           event: input.event,
           ...(input.turnId ? { turnId: input.turnId } : {}),
+          onTurnBoundary: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId }),
         });
-        if (!isTurnStart) {
-          connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
-            sessionId: input.sessionId,
-            event: input.event,
-          });
-        }
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();
           await temporaryThrottleRecoveryScheduler.recordTurnLifecycle({ ...input, observedAtMs: lifecycleObservedAtMs });
@@ -8911,7 +8964,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         true,
       );
       const restartAfterAuthUpdated = createConnectedServicesAuthUpdatedRestartHandler({
-            pidToTrackedSession,
+            pidToTrackedSession, reconnectRevisionsBySession,
             restartEnabled: restartOnAuthUpdate,
             resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
             stopSessionForCredentialDeletion: async ({ tracked }) => {

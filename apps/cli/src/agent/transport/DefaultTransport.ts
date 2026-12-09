@@ -40,7 +40,7 @@ const DEFAULT_TIMEOUTS = {
 export class DefaultTransport implements TransportHandler {
   readonly agentName: string;
 
-  constructor(agentName: string = 'generic-acp') {
+  constructor(agentName: string = 'generic-acp', readonly requiresPromptStopReason = false) {
     this.agentName = agentName;
   }
 

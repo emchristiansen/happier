@@ -372,14 +372,35 @@ function windowsProveQuotaRecovery(
     ...(snapshot.placementMeters ?? []),
     ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
   ];
-  if (failureLimitId) {
-    const matching = meters.filter((meter) => isQuotaMeter(meter) && meter.providerLimitId === failureLimitId);
-    if (matching.length > 0) return matching.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter));
-    if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
-  }
+  // One rule: a read proves recovery only from windows it can read, and an unreadable window never
+  // proves anything.
+  // - A failure that named its limit (and a read whose windows carry limit ids) ends only when that
+  //   window is readable and has room; other unreadable windows do not block. While the named window
+  //   stays unreadable the account stays held (rereadHeldMembers logs that as its own outcome).
+  // - A failure that named no limit, or a read whose windows carry no limit ids at all, ends when
+  //   every window the read can read has room; an unreadable window does not block.
   const usageMeters = meters.filter(isQuotaMeter);
-  return usageMeters.length > 0 && usageMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
+  const readable = usageMeters.filter(isReadableMeter);
+  if (failureLimitId && meters.some((meter) => meter.providerLimitId?.trim())) {
+    const matching = readable.filter((meter) => meter.providerLimitId === failureLimitId);
+    return matching.length > 0 && matching.every(meterHasRemainingQuota);
+  }
+  return readable.length > 0 && readable.every((meter) => meterHasRemainingQuota(meter)
     && (!failureLimitId || previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
+}
+
+/** Whether a read can read the failure's named window (rereadHeldMembers reports why a hold stays). */
+export function quotaSnapshotReadsLimitWindow(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, limitId: string): boolean {
+  return [
+    ...(snapshot.meters ?? []),
+    ...(snapshot.placementMeters ?? []),
+    ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
+  ].some((meter) => isQuotaMeter(meter) && meter.providerLimitId === limitId && isReadableMeter(meter));
+}
+
+/** A window the read could read: reported reliable and with a remaining share. */
+function isReadableMeter(meter: Readonly<{ reliable?: boolean; remainingPct: number | null }>): boolean {
+  return meter.reliable !== false && typeof meter.remainingPct === 'number' && Number.isFinite(meter.remainingPct);
 }
 
 function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{

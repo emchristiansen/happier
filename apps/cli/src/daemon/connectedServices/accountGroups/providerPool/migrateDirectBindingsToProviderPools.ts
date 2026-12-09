@@ -42,8 +42,12 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   /** Persists the rewritten spawn options (the session marker's respawn descriptor). */
   persistSpawnOptions: (tracked: TrackedSession) => Promise<void>;
   /**
-   * The relay may still hold a direct binding after the daemon's local repair succeeded.
-   * Read the stored copy independently so the next pass can finish an interrupted write.
+   * The session's bindings as its server-stored metadata holds them; null when it holds none. Read
+   * for every session with an id. It is the only record of the binding of a runner the daemon did
+   * not spawn and that has not reported yet (2026-12-08: 13 Claude role sessions stayed
+   * single-account), and it can stay single-account while the daemon's own copies are pools: on
+   * 2026-12-08 Claude sessions on ericchristiansen-holdmod showed `groupId: null` in /v2/sessions
+   * while the daemon held pool bindings, and the repair, which then skipped the server copy, left it.
    */
   readStoredSessionBindings: (sessionId: string) => Promise<unknown>;
   /**
@@ -70,14 +74,14 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   const outcomes: DirectBindingPoolMigrationOutcome[] = [];
   for (const tracked of input.sessions) {
     const sessionId = tracked.happySessionId ?? null;
+    // Every copy is read, the server's too: the copies diverge, and the server's is the one
+    // /v2/sessions reports and a runner's next webhook brings back.
+    const stored = sessionId ? await input.readStoredSessionBindings(sessionId) : null;
     const direct = [
       ...listDirectConnectedServiceBindings(tracked.spawnOptions?.connectedServices),
       ...listDirectConnectedServiceBindings(tracked.happySessionMetadataFromLocalWebhook?.connectedServices),
     ];
-    if (sessionId) {
-      const stored = await input.readStoredSessionBindings(sessionId);
-      direct.push(...listDirectConnectedServiceBindings(stored));
-    }
+    direct.push(...listDirectConnectedServiceBindings(stored));
     if (direct.length === 0) continue;
     // Pool reads (network) happen before the lock; inside it every lookup is answered from the cache.
     try {

@@ -270,6 +270,36 @@ describe('repairing a direct binding stored on the relay', () => {
   });
 });
 
+describe('a server copy that fell off the pool while the daemon holds pool bindings (2026-12-08, groupId null)', () => {
+  it('rewrites the server-stored single-account binding even though spawn options and metadata are pools', async () => {
+    const pooled = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all' } } };
+    const direct = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'spare' } } };
+    const session = {
+      startedBy: 'daemon', happySessionId: 'sess-fell-off', pid: 51,
+      spawnOptions: { directory: '/tmp', connectedServices: pooled },
+      happySessionMetadataFromLocalWebhook: { connectedServices: pooled },
+    } as unknown as TrackedSession;
+    let serverCopy: unknown = direct;
+    const outcomes = await migrateDirectBindingsToProviderPools({
+      sessions: [session],
+      listConnectedServiceAuthGroups: async () => [claudeAll],
+      runExclusiveForSession: async (_sessionId, operation) => await operation(),
+      readStoredSessionBindings: async () => serverCopy,
+      registerCurrentTargets: () => {},
+      persistSpawnOptions: async () => { throw new Error('the respawn descriptor is already a pool binding'); },
+      rewriteStoredSessionBindings: async ({ rewrite }) => {
+        const next = rewrite(serverCopy);
+        if (next) serverCopy = next;
+      },
+    });
+    expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-fell-off', pid: 51, rewrittenServiceIds: ['claude-subscription'] }]);
+    expect(serverCopy).toEqual({
+      v: 1,
+      bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'spare' } },
+    });
+  });
+});
+
 describe('the server copy is rewritten from the copy its update reads (2026-12-08 write-back race)', () => {
   it('leaves a stored binding a switch already moved to the pool, though the daemon read the old direct one', async () => {
     const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-race', pid: 41 };

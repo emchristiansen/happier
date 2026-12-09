@@ -7,7 +7,7 @@ import { createConnectedServiceSwitchDeferralQueue } from '@/daemon/connectedSer
 import { requestConnectedServiceSessionRestartSignal } from '@/daemon/connectedServices/sessionAuthSwitch/requestConnectedServiceSessionRestartSignal';
 import { resolveSessionRunnerActivityDisabledReason } from '@/daemon/sessionRunnerRuntime/resolveActivityDisabledReason';
 import { createRestartCompletionWaiters } from './completionWaiters';
-import { requestPlannedRunnerRestart } from './requestPlannedRunnerRestart';
+import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './requestPlannedRunnerRestart';
 import { restartSessionRunnerOnCurrentRuntime } from './restartSessionRunnerOnCurrentRuntime';
 import { restartStaleSessionRunnersAfterDaemonStart } from './restartStaleRunnersAfterDaemonStart';
 import { applyTrackedSessionTurnLifecycle } from '@/daemon/sessions/applyTrackedSessionTurnLifecycle';
@@ -225,4 +225,126 @@ it('keeps a real owned process alive during a turn and signals it after exact se
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await exited;
   }
+});
+
+it.each([false, true])('defers an automatic Antigravity refresh across stale terminals with disableDeferral=%s', async (disableDeferral) => {
+  vi.useFakeTimers();
+  const probe = createHarness();
+  const sessionId = probe.tracked.happySessionId!;
+  const queue = createConnectedServiceSwitchDeferralQueue({
+    timeoutMs: 60_000, disableDeferral,
+    hasTrackedActiveTurn: () => Boolean(probe.tracked.activeTurnId),
+  });
+  const runSwitch = vi.fn(async () => {});
+  const pending = queue.requestSwitch({
+    sessionId, policy: 'defer_until_turn_boundary', source: 'automatic', requireTurnBoundary: true,
+    target: { serviceId: 'antigravity', profileId: 'work', groupId: 'primary', generation: 1 },
+    runSwitch,
+  });
+  const terminal = (turnId: string) => applyTrackedSessionTurnLifecycle({
+    trackedSessions: [probe.tracked], sessionId, event: 'assistant_message_end', turnId,
+    updateSessionMarkerActiveTurn: async () => true,
+    onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end' }),
+  });
+  await terminal('previous-turn');
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  expect(runSwitch).not.toHaveBeenCalled();
+  await terminal(probe.tracked.activeTurnId!);
+  await pending;
+  expect(runSwitch).toHaveBeenCalledTimes(1);
+});
+
+it.each(['idless', 'untracked', 'failed submission', 'missing marker'] as const)(
+  'releases a pending switch when the terminal is %s', async (scenario) => {
+    const { tracked } = createHarness();
+    delete tracked.activeTurnId;
+    const sessionId = tracked.happySessionId!;
+    const queue = createConnectedServiceSwitchDeferralQueue({
+      timeoutMs: 60_000, disableDeferral: false, hasTrackedActiveTurn: () => Boolean(tracked.activeTurnId),
+    });
+    queue.recordTurnLifecycleEvent({ sessionId, event: 'prompt_or_steer' });
+    if (scenario === 'missing marker') tracked.activeTurnId = 'turn';
+    const runSwitch = vi.fn(async () => {});
+    const pending = queue.requestSwitch({
+      sessionId, policy: 'defer_until_turn_boundary', source: 'automatic',
+      target: { serviceId: 'antigravity', profileId: 'work', groupId: '', generation: 0 },
+      runSwitch,
+    });
+    await applyTrackedSessionTurnLifecycle({
+      trackedSessions: scenario === 'untracked' ? [] : [tracked], sessionId, event: 'assistant_message_end',
+      ...(scenario === 'idless' ? {} : { turnId: 'turn' }),
+      updateSessionMarkerActiveTurn: async () => false,
+      onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end' }),
+    });
+    expect(queue.isTurnInFlight(sessionId)).toBe(false);
+    await pending;
+    expect(runSwitch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('records and queues one refresh attempt per boundary when a successor opens during authorization', async () => {
+  vi.useFakeTimers();
+  const { tracked, queue, kill } = createHarness();
+  const sessionId = tracked.happySessionId!;
+  const event = (event: 'task_started' | 'assistant_message_end') => queue.recordTurnLifecycleEvent({ sessionId, event });
+  event('task_started');
+  const requestSwitch = vi.spyOn(queue, 'requestSwitch');
+  const recordIntent = vi.fn(async () => {});
+  const waiters = createRestartCompletionWaiters({ timeoutMs: 60_000 });
+  const restartRequestedPids = new Set<number>();
+  const authorize = vi.fn(async () => true).mockImplementationOnce(async () => { event('task_started'); return true; });
+  const restart = requestRestartAtTurnBoundary({
+    recordIntent, retryForSuccessor: () => true,
+    request: () => requestPlannedRunnerRestart({
+      sessionId, tracked, reason: 'connected_service_switch', completionWaiters: waiters,
+      restartRequestedPids, pidToTrackedSession: new Map([[tracked.pid, tracked]]),
+      deferral: { kind: 'connected_service_switch', policy: 'defer_until_turn_boundary', source: 'automatic',
+        requireTurnBoundary: true, turnDeferralQueue: queue,
+        target: { serviceId: 'antigravity', profileId: 'work', groupId: '', generation: 0 } },
+      isProcessSafeToSignal: authorize,
+      requestSignal: ({ shouldSignal, onSignalFailure, onProcessAlreadyMissing }) =>
+        requestConnectedServiceSessionRestartSignal({
+          pid: tracked.pid, delayMs: 0, shouldSignal, onSignalFailure, onProcessAlreadyMissing,
+          isTurnOpen: () => queue.isTurnInFlight(sessionId),
+        }),
+      logDebug: () => {},
+    }),
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requestSwitch).toHaveBeenCalledTimes(1);
+  event('assistant_message_end');
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(requestSwitch).toHaveBeenCalledTimes(2);
+  expect(recordIntent).toHaveBeenCalledTimes(2);
+  expect(authorize).toHaveBeenCalledTimes(1);
+  expect(kill).not.toHaveBeenCalled();
+  event('assistant_message_end');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await restart).toMatchObject({ signaled: true });
+  expect(requestSwitch).toHaveBeenCalledTimes(2);
+  expect(recordIntent).toHaveBeenCalledTimes(2);
+  expect(kill).toHaveBeenCalledTimes(1);
+  waiters.settle(sessionId, tracked.pid, { ok: true });
+});
+
+it('ignores a duplicate exact end during a successor submission even while the old marker is writing', async () => {
+  const { tracked, queue } = createHarness();
+  const sessionId = tracked.happySessionId!;
+  const firstTurnId = tracked.activeTurnId!;
+  queue.recordTurnLifecycleEvent({ sessionId, event: 'task_started', turnId: firstTurnId });
+  let finishMarker!: (ok: boolean) => void;
+  const marker = new Promise<boolean>((resolve) => { finishMarker = resolve; });
+  const terminal = (turnId: string) => applyTrackedSessionTurnLifecycle({
+    trackedSessions: [tracked], sessionId, event: 'assistant_message_end', turnId,
+    updateSessionMarkerActiveTurn: () => marker,
+    onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end', turnId }),
+  });
+  const write = terminal(firstTurnId);
+  queue.recordTurnLifecycleEvent({ sessionId, event: 'prompt_or_steer' });
+  finishMarker(true);
+  await write;
+  await terminal(firstTurnId);
+  expect(queue.isTurnInFlight(sessionId)).toBe(true);
+  await terminal('failed-before-task-started');
+  expect(queue.isTurnInFlight(sessionId)).toBe(false);
 });

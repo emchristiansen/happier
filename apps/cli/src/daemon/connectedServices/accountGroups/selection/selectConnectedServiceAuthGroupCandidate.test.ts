@@ -1130,7 +1130,8 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
     expect(result.excluded).toContainEqual({
       profileId: 'just-failed',
       reason: 'quota_exhausted',
-      retryAtMs: 1_550,
+      // A usage limit with no declared reset holds until evidence ends it; no time is predicted.
+      retryAtMs: null,
     });
   });
 
@@ -1282,7 +1283,7 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
     ]));
   });
 
-  it('temporarily excludes recently observed usage-limit failures when no reset timestamp was available', () => {
+  it('excludes a usage-limit failure that named no reset until evidence ends it, not for the cooldown only', () => {
     const result = selectConnectedServiceAuthGroupCandidate({
       nowMs: 1_000,
       quotaFreshnessMs: 60_000,
@@ -1305,8 +1306,22 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
     expect(result.excluded).toContainEqual({
       profileId: 'recently-limited',
       reason: 'quota_exhausted',
-      retryAtMs: 1_250,
+      retryAtMs: null,
     });
+    // Long after the cooldown (500 ms) it still stands: elapsed time is not evidence (2026-12-08).
+    const later = selectConnectedServiceAuthGroupCandidate({
+      nowMs: 1_000_000,
+      quotaFreshnessMs: 60_000_000,
+      activeProfileId: 'active',
+      policy: { ...basePolicy, strategy: 'least_limited', cooldownMs: 500 },
+      members: [member('recently-limited', 1, 1), member('healthy', 2, 2)],
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, memberStatesByProfileId: new Map([
+        ['recently-limited', { lastFailureKind: 'usage_limit', lastObservedAtMs: 750 }],
+        ['healthy', { quotaSnapshot: { capturedAtMs: 900, effectiveMeterId: 'daily', effectiveRemainingPercent: 30 } }],
+      ]),
+    });
+    expect(later.selected?.profileId).toBe('healthy');
+    expect(later.excluded).toContainEqual({ profileId: 'recently-limited', reason: 'quota_exhausted', retryAtMs: null });
   });
 
   it('does not let unknown quota outrank known healthy quota', () => {

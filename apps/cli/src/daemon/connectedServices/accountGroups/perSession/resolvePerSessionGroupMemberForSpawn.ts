@@ -120,11 +120,10 @@ export function isPerSessionMemberEligible(
   const snapshot = rawSnapshot ? scopeConnectedServiceAuthGroupQuotaSnapshotToModels(rawSnapshot, requiredModelIds) : rawSnapshot;
   if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
-  // A usage-limit failure that named its reset marks the member spent until then (the provider's own
-  // reset, recorded on the member as `quotaExhaustedUntilMs`/`providerResetsAtMs`). That is known
-  // exhaustion, not a transient hint: no strategy may draw the member before the reset, whichever
-  // blocker the selection happened to report first (a capacity limit can overlap it). Only fresh
-  // positive quota evidence clears it, exactly as the selection reconciles it.
+  // A recorded usage limit is known exhaustion, not a transient hint: no strategy may draw the member
+  // while it stands (hasRecordedUsageLimitAwaitingReset: until its declared reset, or, with none, until
+  // fresh quota proves room), whichever blocker the selection happened to report first (a capacity
+  // limit can overlap it). Only fresh positive quota evidence clears it, as the selection reconciles it.
   const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
     state: state.memberStatesByProfileId.get(profileId) ?? null,
     quotaSnapshot: snapshot ?? null,
@@ -186,7 +185,11 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 
   // Resume: the same session's own assignment, revalidated.
   const eligible = (profileId: string) => isPerSessionMemberEligible(input.state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
-  const ownTarget = resolvePerSessionTargetProfileId(input.selection);
+  // A decision a later one replaced is no session's target (PerSessionAssignmentLedger.isReplaced):
+  // reusing it made every switch's currentness check refuse it as superseded, without end.
+  const replaced = (decisionId: string | undefined) => Boolean(decisionId && input.deps?.ledger.isReplaced(decisionId));
+  const ownDecisionId = input.selection.materializedAssignment?.decisionId ?? input.selection.member?.decisionId;
+  const ownTarget = replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
   if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
       return {
@@ -212,7 +215,8 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 
   // Replay of an unadopted spawn decision for this session and group.
   const replay = deps.ledger.list().find((entry) => entry.origin === 'spawn' && entry.sessionId === sessionId
-    && entry.serviceId === input.serviceId && entry.groupId === input.groupId && entry.state === 'pending');
+    && entry.serviceId === input.serviceId && entry.groupId === input.groupId && entry.state === 'pending'
+    && !deps.ledger.isReplaced(entry.decisionId));
   const replayEligible = !ownTarget && replay && eligible(replay.proposal.profileId);
   if (replayEligible && replay.proposal.custody !== 'proposed') {
     return {

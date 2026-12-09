@@ -70,7 +70,7 @@ describe('applyTrackedSessionTurnLifecycle', () => {
     expect(updateSessionMarkerActiveTurn).not.toHaveBeenCalled();
   });
 
-  it('does not publish volatile turn state when the exact session marker was not updated', async () => {
+  it('keeps the observed successor live when its marker is unavailable', async () => {
     const current = tracked({ activeTurnId: 'session-turn:existing' });
     const updateSessionMarkerActiveTurn = vi.fn(async () => false);
 
@@ -82,12 +82,12 @@ describe('applyTrackedSessionTurnLifecycle', () => {
       updateSessionMarkerActiveTurn,
     })).resolves.toEqual({
       status: 'ignored_marker_not_updated',
-      activeTurnId: 'session-turn:existing',
+      activeTurnId: 'session-turn:replacement',
     });
-    expect(current.activeTurnId).toBe('session-turn:existing');
+    expect(current.activeTurnId).toBe('session-turn:replacement');
   });
 
-  it('preserves volatile turn state when marker persistence fails', async () => {
+  it('releases the matching live turn even when terminal marker persistence fails', async () => {
     const current = tracked({ activeTurnId: 'session-turn:existing' });
     const updateSessionMarkerActiveTurn = vi.fn(async () => {
       throw new Error('marker write failed');
@@ -100,6 +100,6 @@ describe('applyTrackedSessionTurnLifecycle', () => {
       turnId: 'session-turn:existing',
       updateSessionMarkerActiveTurn,
     })).rejects.toThrow('marker write failed');
-    expect(current.activeTurnId).toBe('session-turn:existing');
+    expect(current.activeTurnId).toBeUndefined();
   });
 });
