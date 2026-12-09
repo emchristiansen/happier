@@ -2135,6 +2135,32 @@ describe('pendingQueueV2Transport', () => {
         );
     });
 
+    it('takes the typed delivery status of the exact row over persisted fields the server overrides', async () => {
+        // Server `mapPendingMessageRow` reports a queued row whose requested action it cannot parse
+        // as blocked `unsupported_action`, while the persisted fields still say queued.
+        const malformedActionRow = {
+            localId: 'malformed-action',
+            messageRole: 'user',
+            content: { t: 'encrypted', c: 'cipher' },
+            requestedActionMalformed: true,
+            status: 'queued',
+            deliveryStatus: { status: 'blocked', reason: 'unsupported_action' },
+            position: 0,
+            createdAt: 1_700_000_000_000,
+            updatedAt: 1_700_000_000_000,
+            discardedAt: null,
+            discardedReason: null,
+            authorAccountId: 'account-1',
+        };
+        mockGet.mockResolvedValueOnce({ data: { pending: [malformedActionRow] } });
+
+        await expect(readPendingQueueV2DeliveryByLocalIdFromServer({
+            token: 'token',
+            sessionId: 'session-1',
+            localId: 'malformed-action',
+        })).resolves.toEqual({ status: 'blocked', reason: 'unsupported_action' });
+    });
+
     describe('on a session holding a row the app handed to an external terminal', () => {
         // The exact shape `GET /v2/sessions/:id/pending` sends (server `toPendingJson`) for a row
         // enqueued with `deliveryMode: 'external_handoff'`: persisted fields and typed status together.
@@ -2281,6 +2307,31 @@ describe('pendingQueueV2Transport', () => {
                 token: 'token',
                 sessionId: 'session-1',
             })).resolves.toEqual(['delivering-local']);
+        });
+
+        it('reads each exact row of a mixed projection: the blocked row as blocked, the handed-off row as handed off', async () => {
+            const pending = [
+                handoffRow,
+                serverPendingRow({
+                    localId: 'blocked-local',
+                    deliveryState: 'blocked',
+                    deliveryBlockedReason: 'runtime_disposed_before_delivery',
+                    deliveryStatus: { status: 'blocked', reason: 'runtime_disposed_before_delivery' },
+                }),
+            ];
+            mockGet.mockResolvedValueOnce({ data: { pending } });
+            await expect(readPendingQueueV2DeliveryByLocalIdFromServer({
+                token: 'token',
+                sessionId: 'session-1',
+                localId: 'blocked-local',
+            })).resolves.toEqual({ status: 'blocked', reason: 'runtime_disposed_before_delivery' });
+
+            mockGet.mockResolvedValueOnce({ data: { pending } });
+            await expect(readPendingQueueV2DeliveryByLocalIdFromServer({
+                token: 'token',
+                sessionId: 'session-1',
+                localId: 'handoff-local',
+            })).resolves.toEqual({ status: 'external_handoff' });
         });
 
         it('activates a queued send-now row beside it but never the handed-off row', async () => {
