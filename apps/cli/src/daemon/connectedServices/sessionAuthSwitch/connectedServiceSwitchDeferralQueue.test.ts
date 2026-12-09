@@ -42,6 +42,24 @@ describe('connectedServiceSwitchDeferralQueue', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('checks the live tracked turn again before executing a pending boundary switch', async () => {
+    let trackedTurnOpen = true;
+    const queue = createConnectedServiceSwitchDeferralQueue({
+      timeoutMs: 60_000, disableDeferral: false, hasTrackedActiveTurn: () => trackedTurnOpen,
+    });
+    const runSwitch = vi.fn(async () => {});
+    const sessionId = 'session';
+    const pending = queue.requestSwitch({
+      sessionId, policy: 'defer_until_turn_boundary', source: 'automatic', target: target(), runSwitch,
+    });
+    queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end', turnId: 'old' });
+    expect(runSwitch).not.toHaveBeenCalled();
+    trackedTurnOpen = false;
+    queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end', turnId: 'current' });
+    await pending;
+    expect(runSwitch).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects a pending caller at shutdown and refuses a successor after its boundary', async () => {
     const queue = createConnectedServiceSwitchDeferralQueue({ timeoutMs: 60_000, disableDeferral: false });
     const runSwitch = vi.fn(async () => {});

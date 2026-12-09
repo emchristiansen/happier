@@ -4133,7 +4133,7 @@ export class AcpBackend implements AgentBackend {
 
   /** Apply foreground idle heuristics only when no provider continuation owns completion and its prompt response has settled. */
   private emitIdleStatus(): void {
-    if (this.providerTurn) return;
+    if (this.providerTurn || this.transport.requiresPromptStopReason) return;
     if (
       this.waitingForResponse &&
       this.pendingPromptResponseTurnGeneration === this.turnGeneration

@@ -456,3 +456,22 @@ describe('requestConnectedServiceSessionRestartSignal', () => {
     expect(kill).not.toHaveBeenCalled();
   });
 });
+
+it('leaves the runner alive when a new turn opens during refresh signal authorization', async () => {
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+  let open = false;
+  try {
+    const result = await requestConnectedServiceSessionRestartSignal({
+      pid: 123, delayMs: 0, isTurnOpen: () => open,
+      shouldSignal: () => {
+        queueMicrotask(() => { open = true; });
+        return true;
+      },
+      onSignalFailure: () => {},
+    });
+    expect(kill).not.toHaveBeenCalled();
+    expect(result.status).toBe('skipped_active_turn');
+  } finally {
+    kill.mockRestore();
+  }
+});
