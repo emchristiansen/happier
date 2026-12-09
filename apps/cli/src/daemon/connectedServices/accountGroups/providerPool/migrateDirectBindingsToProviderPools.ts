@@ -20,9 +20,10 @@ import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, Connected
 import type { TrackedSession } from '@/daemon/types';
 
 import {
-  bindConnectedServicesToProviderPools,
   ConnectedServiceProviderPoolError,
   listDirectConnectedServiceBindings,
+  resolveProviderPool,
+  rewriteDirectBindingsOntoPools,
   type ListProviderPools,
 } from './providerPool';
 
@@ -46,8 +47,15 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
    * only record of the session's binding (2026-12-08: 13 Claude role sessions stayed single-account).
    */
   readStoredSessionBindings: (sessionId: string) => Promise<unknown>;
-  /** Persists a session's rewritten bindings to its server-stored metadata. */
-  persistSessionBindings: (input: Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>) => Promise<void>;
+  /**
+   * Rewrites a session's server-stored bindings inside the server's metadata update: `rewrite` is
+   * handed the stored copy the update read and returns its replacement, or null to leave it. So a
+   * switch that rewrote the stored binding meanwhile is never overwritten from an older copy.
+   */
+  rewriteStoredSessionBindings: (input: Readonly<{
+    sessionId: string;
+    rewrite: (storedBindingsRaw: unknown) => ConnectedServiceBindingsV1 | null;
+  }>) => Promise<void>;
   /** Re-registers the tracked sessions' runtime targets after at least one binding changed. */
   registerCurrentTargets: () => void;
 }>): Promise<ReadonlyArray<DirectBindingPoolMigrationOutcome>> {
@@ -80,47 +88,46 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
       throw error;
     }
     const rewriteUnderLock = async (): Promise<DirectBindingPoolMigrationOutcome | null> => {
+      let pools: Map<ConnectedServiceId, ConnectedServiceAuthGroupV1>;
       try {
-        const spawnOptions = tracked.spawnOptions;
-        const spawnRewrite = spawnOptions
-          ? await bindConnectedServicesToProviderPools({ bindingsRaw: spawnOptions.connectedServices, listConnectedServiceAuthGroups: cachedPools })
-          : { kind: 'unchanged' as const };
-        const metadata = tracked.happySessionMetadataFromLocalWebhook;
-        const metadataRewrite = metadata
-          ? await bindConnectedServicesToProviderPools({ bindingsRaw: metadata.connectedServices, listConnectedServiceAuthGroups: cachedPools })
-          : { kind: 'unchanged' as const };
-        const storedRewrite = !metadata && stored !== null
-          ? await bindConnectedServicesToProviderPools({ bindingsRaw: stored, listConnectedServiceAuthGroups: cachedPools })
-          : { kind: 'unchanged' as const };
-        if (spawnRewrite.kind === 'rewritten' && spawnOptions) {
-          tracked.spawnOptions = { ...spawnOptions, connectedServices: spawnRewrite.bindings };
-          await input.persistSpawnOptions(tracked);
+        // Every lookup here is answered from the cache filled before the lock.
+        pools = new Map();
+        for (const binding of direct) {
+          pools.set(binding.serviceId, await resolveProviderPool({ serviceId: binding.serviceId, listConnectedServiceAuthGroups: cachedPools }));
         }
-        if (metadataRewrite.kind === 'rewritten' && metadata) {
-          tracked.happySessionMetadataFromLocalWebhook = { ...metadata, connectedServices: metadataRewrite.bindings };
-        }
-        // The server's copy: the metadata's rewrite; with no metadata held, the stored copy's rewrite,
-        // or the spawn options' when the server holds no binding either.
-        const storedBindings = metadataRewrite.kind === 'rewritten'
-          ? metadataRewrite.bindings
-          : storedRewrite.kind === 'rewritten'
-            ? storedRewrite.bindings
-            : !metadata && stored === null && spawnRewrite.kind === 'rewritten' ? spawnRewrite.bindings : null;
-        if (sessionId && storedBindings) {
-          await input.persistSessionBindings({ sessionId, bindings: storedBindings });
-        }
-        const rewrittenServiceIds = [...new Set([
-          ...(spawnRewrite.kind === 'rewritten' ? spawnRewrite.rewrittenServiceIds : []),
-          ...(metadataRewrite.kind === 'rewritten' ? metadataRewrite.rewrittenServiceIds : []),
-          ...(storedRewrite.kind === 'rewritten' ? storedRewrite.rewrittenServiceIds : []),
-        ])];
-        return rewrittenServiceIds.length > 0
-          ? { kind: 'rebound', sessionId, pid: tracked.pid, rewrittenServiceIds }
-          : null;
       } catch (error) {
         if (!(error instanceof ConnectedServiceProviderPoolError)) throw error;
         return { kind: 'refused', sessionId, pid: tracked.pid, error };
       }
+      const rewrittenServiceIds = new Set<string>();
+      const spawnOptions = tracked.spawnOptions;
+      const spawnRewrite = spawnOptions ? rewriteDirectBindingsOntoPools(spawnOptions.connectedServices, pools) : null;
+      if (spawnOptions && spawnRewrite?.kind === 'rewritten') {
+        tracked.spawnOptions = { ...spawnOptions, connectedServices: spawnRewrite.bindings };
+        await input.persistSpawnOptions(tracked);
+        spawnRewrite.rewrittenServiceIds.forEach((serviceId) => rewrittenServiceIds.add(serviceId));
+      }
+      const metadata = tracked.happySessionMetadataFromLocalWebhook;
+      const metadataRewrite = metadata ? rewriteDirectBindingsOntoPools(metadata.connectedServices, pools) : null;
+      if (metadata && metadataRewrite?.kind === 'rewritten') {
+        tracked.happySessionMetadataFromLocalWebhook = { ...metadata, connectedServices: metadataRewrite.bindings };
+        metadataRewrite.rewrittenServiceIds.forEach((serviceId) => rewrittenServiceIds.add(serviceId));
+      }
+      if (sessionId) {
+        // The server's copy is rewritten from the copy its own update reads, never from ours.
+        await input.rewriteStoredSessionBindings({
+          sessionId,
+          rewrite: (storedBindingsRaw) => {
+            const storedRewrite = rewriteDirectBindingsOntoPools(storedBindingsRaw, pools);
+            if (storedRewrite.kind !== 'rewritten') return null;
+            storedRewrite.rewrittenServiceIds.forEach((serviceId) => rewrittenServiceIds.add(serviceId));
+            return storedRewrite.bindings;
+          },
+        });
+      }
+      return rewrittenServiceIds.size > 0
+        ? { kind: 'rebound', sessionId, pid: tracked.pid, rewrittenServiceIds: [...rewrittenServiceIds] }
+        : null;
     };
     const outcome = sessionId
       ? await input.runExclusiveForSession(sessionId, rewriteUnderLock)

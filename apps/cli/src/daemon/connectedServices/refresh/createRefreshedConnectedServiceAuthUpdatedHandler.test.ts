@@ -102,6 +102,25 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
     });
   });
 
+  it('excludes a session refused for holding no pool binding, without throwing, and restarts the others', async () => {
+    const restartAfterAuthUpdated = vi.fn(async (_event: AuthUpdatedEvent) => {});
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth: applyResults({
+        s1: { ok: false, errorCode: 'single_account_binding_refused' },
+        s2: { ok: true, action: 'restart_requested' },
+      }),
+      restartAfterAuthUpdated,
+      onRestartRequired: vi.fn(),
+      ...unlockedSessions(),
+    });
+
+    await expect(handler(refreshEvent('claude-subscription', 'work', [
+      spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId: 'claude-subscription', profileId: 'work' }),
+      spawnTarget({ pid: 2, sessionId: 's2', agentId: 'claude', serviceId: 'claude-subscription', profileId: 'work' }),
+    ]))).resolves.toBeDefined();
+    expect(restartAfterAuthUpdated).toHaveBeenCalledTimes(1);
+  });
+
   it('still throws for other application failures, before any restart', async () => {
     const restartAfterAuthUpdated = vi.fn(async (_event: AuthUpdatedEvent) => {});
     const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
