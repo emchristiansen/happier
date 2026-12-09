@@ -20,6 +20,8 @@ type LaunchAttempt = {
   nonce: string;
   state: 'expected' | 'preparing' | 'credential_refused';
   admittedAuth?: Readonly<{ materializationId: string; credentials: ConnectedServiceSpawnAdmission }>;
+  /** Told when the target spawn takes `admittedAuth` over (and with it its pool reservations). */
+  onAdmittedAuthClaimed?: () => void;
 };
 const attempts = new Map<string, LaunchAttempt>();
 
@@ -27,8 +29,9 @@ export async function runFirstTransitionLaunch<T>(
   launch: Launch,
   start: (spawnNonce: string) => Promise<T>,
   admittedAuth?: LaunchAttempt['admittedAuth'],
+  onAdmittedAuthClaimed?: () => void,
 ): Promise<T> {
-  const attempt: LaunchAttempt = { launch, nonce: randomUUID(), state: 'expected', admittedAuth };
+  const attempt: LaunchAttempt = { launch, nonce: randomUUID(), state: 'expected', admittedAuth, onAdmittedAuthClaimed };
   attempts.set(launch.sessionId, attempt);
   try {
     return await start(attempt.nonce);
@@ -59,6 +62,7 @@ export function observeTransitionTargetSpawn(
   attempts.set(sessionId, attempt);
   const admittedAuth = attempt.admittedAuth;
   delete attempt.admittedAuth;
+  if (admittedAuth) attempt.onAdmittedAuthClaimed?.();
   return {
     admittedAuth,
     credentialRefused: () => {

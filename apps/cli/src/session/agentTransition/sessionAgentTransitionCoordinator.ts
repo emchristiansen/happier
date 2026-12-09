@@ -36,6 +36,7 @@ import {
   admitConnectedServiceAuthForSpawn,
   type ConnectedServiceSpawnAdmission,
 } from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
+import type { PerSessionSpawnAssignmentDeps } from '@/daemon/connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import { isConnectedServiceUxDiagnosticSpawnErrorDetail } from '@happier-dev/protocol';
 import { isAuthenticationError } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
@@ -298,6 +299,8 @@ async function admitInputAndActivateTarget(params: Readonly<{
   firstLaunchAgentId?: AgentId;
   allowFirstLaunchCredentialRecovery?: boolean;
   admittedAuth?: Parameters<typeof runFirstTransitionLaunch>[2];
+  /** Called when the target spawn takes `admittedAuth` over; from then its reservations are the spawn's. */
+  onAdmittedAuthClaimed?: () => void;
   /** Proof that the target current view is committed; the source of every arm here. */
   committed: SessionAgentTransitionCurrentViewCommitted;
 }>): Promise<SessionAgentTransitionResultV1> {
@@ -388,7 +391,7 @@ async function admitInputAndActivateTarget(params: Readonly<{
           metadataVersion: committedSession.metadataVersion,
           pendingVersion: committedSession.pendingVersion,
           allowCredentialRecovery: params.allowFirstLaunchCredentialRecovery,
-        }, launch, params.admittedAuth)
+        }, launch, params.admittedAuth, params.onAdmittedAuthClaimed)
       : await launch();
     if (!resumed.ok) {
       logger.debug('[AGENT TRANSITION] Target activation failed', { code: resumed.code, message: resumed.message });
@@ -532,11 +535,54 @@ async function reconcileAlreadyTargetedSession(params: Readonly<{
   });
 }
 
+/**
+ * The per-session pool reservations a transition's admission made. They are the transition's own
+ * until the target spawn claims them (`observeTransitionTargetSpawn`); every exit before that, a
+ * return or a throw, releases them, exactly once. Reservations made by an earlier launch are never
+ * in this set (`perSessionSpawnDecisionIds` lists only the ones this admission created).
+ */
+class AdmittedPoolReservation {
+  private held: ConnectedServiceSpawnAdmission | null = null;
+  private claimed = false;
+
+  constructor(private readonly perSessionAssignment: PerSessionSpawnAssignmentDeps | null | undefined) {}
+
+  hold(admitted: ConnectedServiceSpawnAdmission): void {
+    this.held = admitted;
+  }
+
+  readonly claimedBySpawn = (): void => {
+    this.claimed = true;
+  };
+
+  async release(): Promise<void> {
+    const held = this.held;
+    this.held = null;
+    if (!held || this.claimed) return;
+    for (const decisionId of held.perSessionSpawnDecisionIds) {
+      await this.perSessionAssignment?.releaseAfterDefinitePreLaunchFailure(decisionId).catch(() => false);
+    }
+  }
+}
+
 export async function runSessionAgentTransition(params: Readonly<{
   credentials: Credentials;
   request: SessionAgentTransitionRequestV1;
   deps?: SessionAgentTransitionCoordinatorDeps;
 }>): Promise<SessionAgentTransitionResultV1> {
+  const reservation = new AdmittedPoolReservation(params.deps?.connectedServiceAdmission?.perSessionAssignment);
+  try {
+    return await runSessionAgentTransitionHoldingReservation(params, reservation);
+  } finally {
+    await reservation.release();
+  }
+}
+
+async function runSessionAgentTransitionHoldingReservation(params: Readonly<{
+  credentials: Credentials;
+  request: SessionAgentTransitionRequestV1;
+  deps?: SessionAgentTransitionCoordinatorDeps;
+}>, reservation: AdmittedPoolReservation): Promise<SessionAgentTransitionResultV1> {
   const now = params.deps?.now ?? Date.now;
   const localAgentNativeResumeRecordStore =
     params.deps?.localAgentNativeResumeRecordStore ?? createLocalAgentNativeResumeRecordStore();
@@ -673,23 +719,10 @@ export async function runSessionAgentTransition(params: Readonly<{
     });
     return null;
   });
-  // Admission may reserve per-session pool members (durable decisions). Until the target launch takes
-  // them over (`admitInputAndActivateTarget`), they are this attempt's own: a definite pre-launch exit
-  // releases them, exactly once.
+  // Admission may reserve per-session pool members; the reservation (owned by the caller,
+  // `runSessionAgentTransition`) releases them on every exit unless the target spawn claimed them.
   const admission = params.deps?.connectedServiceAdmission;
   let admittedAuth: ConnectedServiceSpawnAdmission | null = null;
-  let admittedDecisionsSettled = false;
-  const releaseAdmittedDecisions = async (): Promise<void> => {
-    if (admittedDecisionsSettled || !admittedAuth) return;
-    admittedDecisionsSettled = true;
-    for (const decisionId of admittedAuth.perSessionSpawnDecisionIds) {
-      await admission?.perSessionAssignment?.releaseAfterDefinitePreLaunchFailure(decisionId).catch(() => false);
-    }
-  };
-  const preLaunchExit = async <T>(result: T): Promise<T> => {
-    await releaseAdmittedDecisions();
-    return result;
-  };
   const admit = async (subject: ConnectedServiceMaterializationIdentityV1) => await admitConnectedServiceAuthForSpawn({
     ...admission!,
     authGroupSwitchCoordinator: admission!.createAuthGroupSwitchCoordinator?.(request.sessionId),
@@ -731,22 +764,22 @@ export async function runSessionAgentTransition(params: Readonly<{
     let subject = recorded?.auth?.materializationIdentity ?? freshIdentity;
     try {
       admittedAuth = await admit(subject);
+      if (admittedAuth) reservation.hold(admittedAuth);
       returnPlan = await planReturn();
       const planned = identityFor(returnPlan);
       if (planned && planned.id !== subject.id) {
         // The plan chose another materialization: re-key the reservation under it, once.
-        await releaseAdmittedDecisions();
-        admittedDecisionsSettled = false;
+        await reservation.release();
         admittedAuth = null;
         subject = planned;
         admittedAuth = await admit(subject);
+        if (admittedAuth) reservation.hold(admittedAuth);
         returnPlan = await planReturn();
         if (identityFor(returnPlan)?.id !== subject.id) {
-          return await preLaunchExit(effects.rejected('connected_account_unavailable'));
+          return effects.rejected('connected_account_unavailable');
         }
       }
     } catch (error) {
-      await releaseAdmittedDecisions();
       const detail = buildConnectedServiceCredentialSpawnErrorResult({ agentId: targetAgentId, error })?.errorDetail;
       return effects.rejected('connected_account_unavailable',
         isConnectedServiceUxDiagnosticSpawnErrorDetail(detail) ? detail.uxDiagnostic : undefined);
@@ -760,7 +793,7 @@ export async function runSessionAgentTransition(params: Readonly<{
     ? resolveConfiguredAcpBackendFromAccountSettings(accountSettings, targetBackendTarget.backendId) : null;
   if (configuredBackend && accountSettings) {
     try { materializeConfiguredAcpEnvironment({ backend: configuredBackend, accountSettings, credentials: params.credentials }); }
-    catch { return await preLaunchExit(effects.rejected('target_unavailable')); }
+    catch { return effects.rejected('target_unavailable'); }
   }
 
   // Sanitize the exact submitted input through the canonical owner before any
@@ -789,7 +822,7 @@ export async function runSessionAgentTransition(params: Readonly<{
     idOrPrefix: request.sessionId,
     timeoutMs: idleTimeoutMs,
   });
-  if (!idle.ok) return await preLaunchExit(effects.rejected('source_not_idle'));
+  if (!idle.ok) return effects.rejected('source_not_idle');
 
   /* ---------------------------------------------------------------- 7.2 */
 
@@ -802,8 +835,8 @@ export async function runSessionAgentTransition(params: Readonly<{
     if (isAuthenticationError(error)) throw error;
     return null;
   });
-  if (!preStopSession) return await preLaunchExit(effects.rejected('forbidden'));
-  if (preStopSession.metadataVersion !== rawSession.metadataVersion) return await preLaunchExit(effects.rejected('stale_selection'));
+  if (!preStopSession) return effects.rejected('forbidden');
+  if (preStopSession.metadataVersion !== rawSession.metadataVersion) return effects.rejected('stale_selection');
 
   // 7.2 step 4. The departing Agent's native pair is both current and committed
   // at this instant — the version check above just proved the preflight bytes
@@ -836,7 +869,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // by identity resolution before it can address a runner. That pre-attempt
   // refusal proves the source remains untouched and still running.
   if (stop === null) return effects.outcomeUnknown();
-  if (!stop.ok) return await preLaunchExit(effects.rejected('source_stop_failed'));
+  if (!stop.ok) return effects.rejected('source_stop_failed');
   // Section 7.2 step 6: only the fully confirmed stopped outcome permits
   // proceeding, and every unconfirmed one surfaces as `outcome_unknown` — the
   // source may already be gone, so `rejected`'s `sourceEffect: 'none'`, which
@@ -876,8 +909,8 @@ export async function runSessionAgentTransition(params: Readonly<{
   // a bounded source read failure at a KNOWN depth, not an indeterminate
   // outcome: the Session is still the source Agent and resume-source is safe.
   // Reporting `outcome_unknown` would withhold a recovery the daemon can prove.
-  if (!stoppedSession) return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
-  if (stoppedSession.active === true) return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
+  if (!stoppedSession) return stopped.sourceStopped('context_unavailable');
+  if (stoppedSession.active === true) return stopped.sourceStopped('cutover_conflict');
 
   // The target view is projected from THIS row's plaintext, not from the
   // preflight metadata decrypted before the stop. The CAS versions committed
@@ -892,7 +925,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   }));
   // Same depth as the failed read above: bounded source read failure, nothing
   // written, source still the source Agent.
-  if (!stoppedMetadata) return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
+  if (!stoppedMetadata) return stopped.sourceStopped('context_unavailable');
   // Reading the current bytes is what makes the version meaningful, so the
   // current-Agent check has to move with it: adopting this row's version means
   // the CAS can no longer refuse a transition that committed its own cutover
@@ -900,7 +933,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // the current-target or metadata-version check).
   const stoppedIdentity = resolveSessionPersistedRuntimeIdentity(stoppedMetadata);
   if (!stoppedIdentity || buildBackendTargetKey(stoppedIdentity.backendTarget) !== currentBackendTargetKey) {
-    return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
+    return stopped.sourceStopped('cutover_conflict');
   }
 
   // 7.3 step 1: native eligibility FIRST, before any context decision. The
@@ -939,7 +972,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // is the trivially satisfiable case, and used to stop the source and then
   // fail the switch with `context_unavailable`.
   if (seed.status === 'unavailable') {
-    return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
+    return stopped.sourceStopped('context_unavailable');
   }
 
   const nowMs = now();
@@ -1072,7 +1105,7 @@ export async function runSessionAgentTransition(params: Readonly<{
       || buildBackendTargetKey(refreshedIdentity.backendTarget) !== currentBackendTargetKey
       || (refreshed as { archivedAt?: unknown }).archivedAt != null
     ) {
-      return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
+      return stopped.sourceStopped('cutover_conflict');
     }
     attempt = await commitCutover(refreshed, refreshedMetadata);
   }
@@ -1083,7 +1116,7 @@ export async function runSessionAgentTransition(params: Readonly<{
     return stopped.outcomeUnknown();
   }
   if (!cutover.response.ok && cutover.response.effect === 'none') {
-    return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
+    return stopped.sourceStopped('cutover_conflict');
   }
   if (!cutover.response.ok) {
     return stopped.cutoverCommitted().committed('divider_unavailable');
@@ -1104,6 +1137,6 @@ export async function runSessionAgentTransition(params: Readonly<{
     ...(admittedAuth && materializationIdentity ? { admittedAuth: {
       materializationId: materializationIdentity.id,
       credentials: admittedAuth,
-    } } : {}),
+    }, onAdmittedAuthClaimed: reservation.claimedBySpawn } : {}),
   });
 }

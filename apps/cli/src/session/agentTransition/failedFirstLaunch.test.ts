@@ -8,6 +8,28 @@ import {
   runFirstTransitionLaunch,
 } from './failedFirstLaunch';
 
+describe('first transition launch admitted-auth custody', () => {
+  it('tells the coordinator once, when the target spawn takes the admitted auth over', async () => {
+    const launch = { sessionId: 'claim-session', agentId: 'codex', localId: 'input', metadataVersion: 1, pendingVersion: 1 };
+    const claimed = vi.fn();
+    const admittedAuth = { materializationId: 'csm_target', credentials: {} as never };
+    await runFirstTransitionLaunch(launch, async nonce => {
+      expect(claimed).not.toHaveBeenCalled();
+      const scope = observeTransitionTargetSpawn(launch.sessionId, nonce);
+      expect(scope?.admittedAuth).toBe(admittedAuth);
+      scope?.finish();
+    }, admittedAuth, claimed);
+    expect(claimed).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report a claim when the launch never reaches a spawn', async () => {
+    const launch = { sessionId: 'unclaimed-session', agentId: 'codex', localId: 'input', metadataVersion: 1, pendingVersion: 1 };
+    const claimed = vi.fn();
+    await runFirstTransitionLaunch(launch, async () => ({ ok: false }), { materializationId: 'csm_target', credentials: {} as never }, claimed);
+    expect(claimed).not.toHaveBeenCalled();
+  });
+});
+
 describe('first transition launch account recovery', () => {
   it.each([
     ['the same input refused before provider open', undefined, 'original-input', true, 'retry_original_transition'],

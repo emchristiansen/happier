@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import { ApiClient } from '@/api/api';
+import { createHttpStatusError } from '@/api/client/httpStatusError';
 import { installAxiosFastifyAdapter } from '@/testkit/http/axiosAdapter';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 
@@ -212,6 +213,16 @@ async function providePerSessionCodexPool(exhaustedModelByProfileId: Readonly<Re
     ledger, release, runtimeQuotaSnapshots,
     perSessionAssignment: { ...spawnDeps, releaseAfterDefinitePreLaunchFailure: release, uniformSample: () => 0 },
   };
+}
+
+/** The pool ledger as the target launch sees it (the transition may release an unclaimed reservation after). */
+function readLedgerAtLaunch(pool: Readonly<{ ledger: PerSessionAssignmentLedger }>) {
+  const seen: ReturnType<PerSessionAssignmentLedger['list']>[] = [];
+  mocks.requestInactiveSessionResume.mockImplementation(async () => {
+    seen.push(pool.ledger.list());
+    return { ok: true };
+  });
+  return { map: <T>(read: (entry: ReturnType<PerSessionAssignmentLedger['list']>[number]) => T) => (seen[0] ?? []).map(read) };
 }
 
 const SESSION_ID = 'session-1';
@@ -1068,6 +1079,7 @@ describe('runSessionAgentTransition', () => {
           it('reserves the member under the materialization identity the target launches with', async () => {
             const pool = await providePerSessionCodexPool();
             primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const atLaunch = readLedgerAtLaunch(pool);
             const result = await runSessionAgentTransition({
               credentials,
               deps: { connectedServiceAdmission: {
@@ -1081,8 +1093,7 @@ describe('runSessionAgentTransition', () => {
             const cutover = mocks.commitSessionAgentTransitionCutover.mock.calls[0]?.[0];
             const written = JSON.parse(cutover.currentView.metadataCiphertext) as Record<string, unknown>;
             const identity = written.connectedServiceMaterializationIdentityV1 as { id: string };
-            expect(pool.ledger.list().map((entry) => entry.sessionId)).toEqual([identity.id]);
-            expect(pool.release).not.toHaveBeenCalled();
+            expect(atLaunch.map((entry) => entry.sessionId)).toEqual([identity.id]);
           });
 
           it('admits only a member that can serve the selected model', async () => {
@@ -1090,6 +1101,7 @@ describe('runSessionAgentTransition', () => {
             // both scoped meters apply and no member is eligible.
             const pool = await providePerSessionCodexPool({ a: 'gpt-5.2-codex-max', b: 'gpt-5.1-mini' });
             primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const atLaunch = readLedgerAtLaunch(pool);
             const result = await runSessionAgentTransition({
               credentials,
               deps: { connectedServiceAdmission: {
@@ -1100,7 +1112,45 @@ describe('runSessionAgentTransition', () => {
               request: codexPoolSelection('gpt-5.1-mini'),
             });
             expect(result.type).toBe('accepted');
-            expect(pool.ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['a']);
+            expect(atLaunch.map((entry) => entry.proposal.profileId)).toEqual(['a']);
+          });
+
+          // The target never launches on these exits: the reservation this attempt made is released,
+          // exactly once, and only it.
+          it.each([
+            ['the pre-stop session read fails authentication', () => {
+              let reads = 0;
+              mocks.fetchSessionByIdCompat.mockImplementation(async () => {
+                reads += 1;
+                throw createHttpStatusError(401, 'expired');
+              });
+              return () => expect(reads).toBe(1);
+            }],
+            ['the source stop is unconfirmed', () => {
+              mocks.requestSessionStop.mockResolvedValue({ ok: true, sessionId: SESSION_ID, stopped: false });
+              return () => {};
+            }],
+            ['the input is suppressed after cutover', () => {
+              mocks.enqueuePendingQueueV2MessageViaHttp.mockResolvedValue({ didWrite: false, terminal: false, suppressed: true });
+              return () => expect(mocks.commitSessionAgentTransitionCutover).toHaveBeenCalled();
+            }],
+          ] as const)('releases the reservation it made when %s', async (_case, arrange) => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const check = arrange();
+            await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            }).catch(() => null);
+            check();
+            expect(mocks.requestInactiveSessionResume).not.toHaveBeenCalled();
+            expect(pool.release).toHaveBeenCalledTimes(1);
+            expect(pool.ledger.list()).toEqual([]);
           });
         });
 
