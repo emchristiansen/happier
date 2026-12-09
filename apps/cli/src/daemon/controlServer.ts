@@ -123,6 +123,8 @@ import {
   type ConnectedServiceTurnLifecycleResult,
   NATIVE_PROVIDER_TURN_SOURCE_HEADER,
   TURN_COMPLETION_CONTRACT_HEADER,
+  RUNNER_BOUNDARY_SOURCE_HEADER,
+  type RunnerBoundarySource,
   readTurnCompletionContract,
   type TurnCompletionContract,
   readNativeProviderTurnSource,
@@ -900,6 +902,7 @@ export function createDaemonControlApp({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -1394,10 +1397,13 @@ export function createDaemonControlApp({
       };
     }
     const nativeProviderSource = readNativeProviderTurnSource(request.headers[NATIVE_PROVIDER_TURN_SOURCE_HEADER]);
+    const runnerBoundarySource = request.headers[RUNNER_BOUNDARY_SOURCE_HEADER];
     const turnCompletionContract = readTurnCompletionContract(request.headers[TURN_COMPLETION_CONTRACT_HEADER]);
     const result = await handleConnectedServiceTurnLifecycle({
       sessionId: request.body.sessionId,
       event: request.body.event,
+      ...(runnerBoundarySource === 'runner' || runnerBoundarySource === 'acp' ? { runnerBoundarySource } : {}),
+      ...(request.body.acpPromptStopReason ? { acpPromptStopReason: request.body.acpPromptStopReason } : {}),
       ...(request.body.terminalStatus ? { terminalStatus: request.body.terminalStatus } : {}),
       ...(nativeProviderSource ? { nativeProviderSource } : {}),
       ...(turnCompletionContract ? { turnCompletionContract } : {}),
@@ -2532,6 +2538,7 @@ export function startDaemonControlServer({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
