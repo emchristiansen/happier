@@ -23,6 +23,7 @@ import type {
   LoadSessionRequest,
   PromptRequest,
   PromptResponse,
+  StopReason,
   SetSessionModeRequest,
   SetSessionConfigOptionRequest,
   ContentBlock,
@@ -1603,7 +1604,7 @@ export class AcpBackend implements AgentBackend {
 	      const hasNonZeroCode = typeof code === 'number' && Number.isFinite(code) && code !== 0;
 	      const hasUnknownExit = code === null && !hasSignal;
 
-	      if (!this.disposed && (hasSignal || hasNonZeroCode || hasUnknownExit)) {
+	      if (!this.disposed && (this.waitingForResponse || hasSignal || hasNonZeroCode || hasUnknownExit)) {
 	        logger.debug(`[AcpBackend] Process exited with code ${code}, signal ${signal}`);
 	        const detail = hasSignal ? `Signal: ${signal}` : `Exit code: ${typeof code === 'number' ? code : 1}`;
 	        this.lastProcessExitDetail = detail;
@@ -3250,7 +3251,7 @@ export class AcpBackend implements AgentBackend {
   }
 
   /** Close the current generation before resolving waiters, then let the journal retry continuations waiting on that foreground owner. */
-  private finalizeTurnOutcome(outcome: AcpTurnOutcome): void {
+  private finalizeTurnOutcome(outcome: AcpTurnOutcome, acpPromptStopReason?: StopReason): void {
     this.clearResponseCompletionTimeout();
     if (this.postPromptCompletionIdleTimeout) {
       clearTimeout(this.postPromptCompletionIdleTimeout);
@@ -3281,7 +3282,7 @@ export class AcpBackend implements AgentBackend {
     this.providerTurn = null;
 
     if (outcome.kind !== 'timed_out') {
-      this.emit({ type: 'status', status: 'idle', turnFinished: true });
+      this.emit({ type: 'status', status: 'idle', turnFinished: true, ...(acpPromptStopReason ? { acpPromptStopReason } : {}) });
     }
 
     if (this.idleResolver) {
@@ -3322,7 +3323,7 @@ export class AcpBackend implements AgentBackend {
       return false;
     }
 
-    this.finalizeTurnOutcome(mapStopReasonToAcpTurnOutcome(stopReason));
+    this.finalizeTurnOutcome(mapStopReasonToAcpTurnOutcome(stopReason), stopReason);
     return true;
   }
 
