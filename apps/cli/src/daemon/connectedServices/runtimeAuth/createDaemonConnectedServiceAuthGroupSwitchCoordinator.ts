@@ -1,3 +1,4 @@
+import type { ConnectedServiceProfileHealth } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import {
   ConnectedServiceMemberHeldAtSwitchAdmissionError,
   readConfiguredConnectedServiceMemberHolds,
@@ -34,7 +35,7 @@ import {
   buildConnectedServiceAuthGroupSwitchStateFromAccountUsage,
   type AccountUsageStoreForAuthGroupSwitchState,
 } from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchStateFromAccountUsage';
-import { buildObservedFailureMemberRuntimeState } from '../accountGroups/memberRuntimeState';
+import { buildObservedFailureMemberRuntimeState, hasAuthenticationFailure } from '../accountGroups/memberRuntimeState';
 import type { AcceptedConnectedServiceAccountVerificationByServiceId } from '../accountTransitions/acceptedConnectedServiceAccountVerification';
 import { createConnectedServiceAuthGenerationApplyFailureError } from './connectedServiceAuthGenerationApplyFailure';
 import type { ConnectedServiceSessionAuthSwitchReason } from './connectedServiceSessionAuthSwitchCore';
@@ -244,6 +245,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
     reason: string;
     deadlineAtMs?: number;
   }>) => Promise<ConnectedServiceGroupQuotaProbeResult | void>;
+  resolveProjectedCredentialHealth?: (serviceId: ConnectedServiceId, profileId: string) => ConnectedServiceProfileHealth;
   resolveCredentialRevision?: (
     serviceId: ConnectedServiceId,
     profileId: string | null,
@@ -321,13 +323,38 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
           unresolvedState.activeProfileId,
         ) ?? null,
       };
-      if (typeof params.api.listConnectedServiceProfiles !== 'function') return state;
+      // The pushed projection is current and costs no read: it supplies each member's health status
+      // and drops a member whose profile is confirmed gone (upstream #1003).
+      const projected = params.resolveProjectedCredentialHealth;
+      let members = state.members;
+      let memberStatesByProfileId = state.memberStatesByProfileId;
+      if (projected) {
+        const next = new Map(memberStatesByProfileId);
+        members = members.filter(({ profileId }) => {
+          const health = projected(serviceId, profileId);
+          if (health.kind === 'present_but_unusable' || health.kind === 'usable') {
+            next.set(profileId, { ...next.get(profileId), credentialHealthStatus: health.status });
+          }
+          return health.kind !== 'confirmed_missing';
+        });
+        memberStatesByProfileId = next;
+      }
+      // The projection carries no refresh history, so only the profile list can prove a recorded
+      // authentication failure over (applyProfileCredentialHealthToMemberStates). Read it when there
+      // is no projection, or when a member still carries such a failure.
+      const needsProfileList = !projected || members.some(({ profileId }) => (
+        hasAuthenticationFailure(memberStatesByProfileId.get(profileId) ?? {})
+      ));
+      if (!needsProfileList || typeof params.api.listConnectedServiceProfiles !== 'function') {
+        return { ...state, members, memberStatesByProfileId };
+      }
       const listConnectedServiceProfiles = params.api.listConnectedServiceProfiles.bind(params.api);
       return {
         ...state,
+        members,
         memberStatesByProfileId: applyProfileCredentialHealthToMemberStates({
-          profileIds: state.members.map((member) => member.profileId),
-          memberStatesByProfileId: state.memberStatesByProfileId,
+          profileIds: members.map((member) => member.profileId),
+          memberStatesByProfileId,
           credentialHealth: await readConnectedServiceProfileCredentialHealth({
             serviceId,
             listConnectedServiceProfiles,

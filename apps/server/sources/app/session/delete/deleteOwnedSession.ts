@@ -1,5 +1,6 @@
 import { setImmediate } from 'node:timers/promises';
 import { deleteSessionHistoryBatch, type HistoryBatch } from './deleteSessionHistoryBatch';
+import type { Prisma } from '@prisma/client';
 import { afterTx, inTx } from '@/storage/inTx';
 import { log } from '@/utils/logging/log';
 import { markAccountChanged } from '@/app/changes/markAccountChanged';
@@ -15,7 +16,7 @@ export async function deleteOwnedSession(params: {
     sessionId: string;
     ownerAccountId?: string | null;
     reason: 'user_request' | 'retention_policy';
-    sessionWhereGuard?: Record<string, unknown>;
+    sessionWhereGuard?: Prisma.SessionWhereInput;
 }): Promise<boolean> {
     let deletedMessages = 0;
     let deletedReports = 0;

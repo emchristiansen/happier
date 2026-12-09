@@ -100,6 +100,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
             ? { content: { t: 'plain', v: record }, credentialRevision: 'csr_1123456789ABCDEFGHJKMNPQRS' }
           : path === '/v3/connect/openai-codex/profiles/work/credential/health'
             ? { profileId: 'work', status: 'connected', health: null }
+          : path === '/v2/connect/openai-codex/profiles' ? { serviceId: 'openai-codex', profiles: [{ profileId: 'work', status: 'connected' }] }
           : null;
         if (!data) throw new Error(`Unexpected fixture HTTP request: ${path}`);
         return { config, status: 200, statusText: 'OK', headers: {}, data };

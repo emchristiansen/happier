@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { Manager } from 'socket.io-client';
 import { serializeOutboundError } from './outboundErrorSerialization';
@@ -6,7 +6,7 @@ import { serializeOutboundError } from './outboundErrorSerialization';
 import {
     blockPendingQueueV2Delivery,
     enqueuePendingQueueV2MessageViaHttp,
-    readBlockedPendingQueueV2DeliveryByLocalIdFromServer,
+    readPendingQueueV2DeliveryByLocalIdFromServer,
     readPendingQueueV2ActivationEligibilityFromServer,
     listPendingQueueV2LocalIdsFromServer,
     listPendingQueueV2ActionableLocalIdsFromServer,
@@ -30,6 +30,11 @@ const { mockGet, mockPost, mockPatch } = vi.hoisted(() => ({
     mockPatch: vi.fn(),
 }));
 
+// The file logger keeps its own unref'd flush timer; keep it out of the timer-count assertions.
+vi.mock('@/ui/logger', () => ({
+    logger: new Proxy({}, { get: () => () => undefined }),
+}));
+
 vi.mock('axios', () => ({
     default: {
         get: mockGet,
@@ -40,6 +45,147 @@ vi.mock('axios', () => ({
         ),
     },
 }));
+
+/** Creates a daemon bootstrap enqueue request bound to the supplied runner lifecycle. */
+function firstInputRequest(signal = new AbortController().signal) {
+    return {
+        token: 'token',
+        sessionId: 'session-1',
+        body: {
+            localId: 'bootstrap-1',
+            ciphertext: 'cipher',
+            requestedAction: { v: 1, kind: 'send_now' } as const,
+        },
+        firstInput: { signal },
+    };
+}
+
+describe('daemon first input acknowledgement', () => {
+    beforeEach(() => {
+        mockPost.mockReset();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    it('waits for typed overload, rate limiting and connection loss before retrying the same write', async () => {
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, response: {
+            status: 503, data: { error: 'transaction-unavailable', retryAfterMs: 1_750 },
+            headers: { 'Retry-After': '2' },
+        } });
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, response: {
+            status: 429, headers: { 'Retry-After': '3' },
+        } });
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, code: 'ECONNRESET' });
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, code: 'ERR_BAD_RESPONSE', message: 'stream has been aborted' });
+        mockPost.mockResolvedValueOnce({ data: { didWrite: true } });
+
+        const result = enqueuePendingQueueV2MessageViaHttp(firstInputRequest()).catch((error: unknown) => error);
+        for (const [index, delayMs] of [1_750, 3_000, 2_000, 4_000].entries()) {
+            await vi.advanceTimersByTimeAsync(delayMs - 1);
+            expect(mockPost).toHaveBeenCalledTimes(index + 1);
+            await vi.advanceTimersByTimeAsync(1);
+        }
+        expect(await result).toMatchObject({ didWrite: true });
+        expect(mockPost.mock.calls.map(([, body]) => body)).toEqual(Array(5).fill(firstInputRequest().body));
+    });
+
+    it.each([400, 401, 403, 404, 409, 500])('surfaces a permanent HTTP %i response without retrying', async (status) => {
+        const error = { isAxiosError: true, response: { status, data: { error: 'requested-action-conflict' } } };
+        mockPost.mockRejectedValueOnce(error);
+
+        await expect(enqueuePendingQueueV2MessageViaHttp(firstInputRequest())).rejects.toBe(error);
+        expect(mockPost).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each([408, 425])('retries HTTP %i after Retry-After with the same enqueue body', async (status) => {
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, response: {
+            status, headers: { 'Retry-After': '2' },
+        } });
+        mockPost.mockResolvedValueOnce({ data: { didWrite: true } });
+        const request = firstInputRequest();
+
+        const result = enqueuePendingQueueV2MessageViaHttp(request).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(mockPost.mock.calls.map(([, body]) => body)).toEqual([request.body]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await result).toMatchObject({ didWrite: true });
+        expect(mockPost.mock.calls.map(([, body]) => body)).toEqual([request.body, request.body]);
+    });
+
+    it('retries an ambiguous internal server failure and accepts an empty success without write evidence', async () => {
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500, data: { error: 'internal' } } });
+        mockPost.mockResolvedValueOnce({ data: '' });
+
+        await Promise.all([
+            expect(enqueuePendingQueueV2MessageViaHttp(firstInputRequest()))
+                .resolves.toEqual({ didWrite: null, terminal: false, suppressed: false }),
+            vi.advanceTimersByTimeAsync(500),
+        ]);
+    });
+
+    it('rejects a mismatched terminal acknowledgement without retrying', async () => {
+        mockPost.mockResolvedValueOnce({ data: {
+            didWrite: false,
+            terminal: true,
+            message: { id: 'message-1', seq: 1, localId: 'other-input', requestedAction: { v: 1, kind: 'send_now' } },
+        } });
+
+        await expect(enqueuePendingQueueV2MessageViaHttp(firstInputRequest())).rejects.toThrow('Invalid Pending enqueue terminal proof');
+        expect(mockPost).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('clears the outstanding backoff on abort', async () => {
+        const controller = new AbortController();
+        mockPost.mockRejectedValueOnce({ isAxiosError: true, code: 'ECONNABORTED' });
+
+        const result = enqueuePendingQueueV2MessageViaHttp(firstInputRequest(controller.signal)).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(1);
+        controller.abort();
+        expect(await result).toMatchObject({ name: 'AbortError' });
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets the first request finish after the ordinary enqueue timeout', async () => {
+        mockPost.mockImplementation(async (_url, _body, { timeout }: { timeout: number }) => {
+            const responseAt = 11_000;
+            await new Promise((resolve) => setTimeout(resolve, Math.min(timeout, responseAt)));
+            if (timeout < responseAt) {
+                throw Object.assign(new Error('Request timed out'), { isAxiosError: true, code: 'ECONNABORTED' });
+            }
+            return { data: { didWrite: true } };
+        });
+
+        const result = enqueuePendingQueueV2MessageViaHttp(firstInputRequest());
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect(mockPost).toHaveBeenCalledTimes(1);
+        await expect(result).resolves.toMatchObject({ didWrite: true });
+    });
+
+    it('limits the last request to the remaining budget and reports exhaustion', async () => {
+        vi.stubEnv('HAPPIER_FIRST_INPUT_ADMISSION_BUDGET_MS', '600');
+        mockPost.mockImplementation(async (_url, _body, { timeout }: { timeout: number }) => {
+            if (mockPost.mock.calls.length > 1) await new Promise((resolve) => setTimeout(resolve, timeout));
+            throw Object.assign(new Error('Request timed out'), { isAxiosError: true, code: 'ECONNABORTED' });
+        });
+
+        await Promise.all([
+            expect(enqueuePendingQueueV2MessageViaHttp(firstInputRequest())).rejects.toThrow(/first input.*600 ms/i),
+            vi.advanceTimersByTimeAsync(600),
+        ]);
+        expect(mockPost.mock.calls.map(([, , config]) => config.timeout)).toEqual([600, 100]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+});
 
 describe('pendingQueueV2Transport', () => {
     beforeEach(() => {
@@ -186,6 +332,8 @@ describe('pendingQueueV2Transport', () => {
         );
     });
 
+
+
     it('rejects whitespace-only enqueue identity before transport', async () => {
         await expect(enqueuePendingQueueV2MessageViaHttp({
             token: 'token',
@@ -222,7 +370,7 @@ describe('pendingQueueV2Transport', () => {
             sessionId: 'session-1',
             localId: ' \t ',
         })).rejects.toThrow('Pending localId must not be blank');
-        await expect(readBlockedPendingQueueV2DeliveryByLocalIdFromServer({
+        await expect(readPendingQueueV2DeliveryByLocalIdFromServer({
             token: 'token',
             sessionId: 'session-1',
             localId: ' \t ',
@@ -1460,6 +1608,26 @@ describe('pendingQueueV2Transport', () => {
         expect(mockPost).not.toHaveBeenCalled();
     });
 
+    it.each([true, false])('settles native handoff with no transcript row (didResolve=%s)', async (didResolve) => {
+        const socket = {
+            connected: true,
+            emitWithAck: vi.fn().mockResolvedValue({
+                ok: true, didResolve, pendingCount: 0, pendingBlockedCount: 0, pendingVersion: 10,
+            }),
+            timeout: vi.fn().mockReturnThis(),
+        };
+
+        await expect(resolveAcceptedPendingQueueV2Delivery({
+            socket: socket as any,
+            sessionId: 'session-1',
+            localId: 'handed-off',
+            delivery: 'terminal_handoff',
+        })).resolves.toMatchObject({ didResolve, message: null });
+        expect(socket.emitWithAck).toHaveBeenCalledWith('pending-delivery-accepted-v1', {
+            v: 2, sessionId: 'session-1', localId: 'handed-off', outcome: 'handed_off',
+        });
+    });
+
     it('preserves didResolve false for a successful no-op accepted delivery', async () => {
         const socket = {
             connected: true,
@@ -1908,7 +2076,7 @@ describe('pendingQueueV2Transport', () => {
         ['local-id reader', () => listPendingQueueV2LocalIdsFromServer({ token: 'token', sessionId: 'session-1' })],
         ['delivery-status reader', () => listPendingQueueV2DeliveryStatusesFromServer({ token: 'token', sessionId: 'session-1' })],
         ['provider-delivery reader', () => listPendingQueueV2ProviderDeliveryLocalIdsFromServer({ token: 'token', sessionId: 'session-1' })],
-        ['blocked-delivery reader', () => readBlockedPendingQueueV2DeliveryByLocalIdFromServer({ token: 'token', sessionId: 'session-1', localId: 'target' })],
+        ['single-row delivery-status reader', () => readPendingQueueV2DeliveryByLocalIdFromServer({ token: 'token', sessionId: 'session-1', localId: 'target' })],
     ])('uses the same strict canonical projection parser for the %s', async (_case, readProjection) => {
         const invalidProjections = [
             {},
@@ -1928,7 +2096,11 @@ describe('pendingQueueV2Transport', () => {
         }
     });
 
-    it('reads blocked provider delivery state for a specific local id', async () => {
+    it.each([
+        ['blocked-local', { status: 'blocked', reason: 'runtime_disposed_before_delivery' }],
+        ['delivering-local', { status: 'delivering', detail: 'awaiting_acceptance' }],
+        ['missing-local', null],
+    ])('reads the delivery status for %s from one projection', async (localId, expected) => {
         mockGet.mockResolvedValueOnce({
             data: {
                 pending: [
@@ -1946,14 +2118,13 @@ describe('pendingQueueV2Transport', () => {
             },
         });
 
-        await expect(readBlockedPendingQueueV2DeliveryByLocalIdFromServer({
+        await expect(readPendingQueueV2DeliveryByLocalIdFromServer({
             token: 'token',
             sessionId: 'session/with spaces',
-            localId: 'blocked-local',
-        })).resolves.toEqual({
-            localId: 'blocked-local',
-            reason: 'runtime_disposed_before_delivery',
-        });
+            localId,
+        })).resolves.toEqual(expected);
+
+        expect(mockGet).toHaveBeenCalledOnce();
 
         expect(mockGet).toHaveBeenCalledWith(
             expect.stringContaining('/v2/sessions/session%2Fwith%20spaces/pending'),
@@ -1962,32 +2133,6 @@ describe('pendingQueueV2Transport', () => {
                 timeout: 10_000,
             }),
         );
-    });
-
-    it('takes the typed delivery status over persisted fields the server overrides', async () => {
-        // Server `mapPendingMessageRow` reports a queued row whose requested action it cannot parse
-        // as blocked `unsupported_action`, while the persisted fields still say queued.
-        const malformedActionRow = {
-            localId: 'malformed-action',
-            messageRole: 'user',
-            content: { t: 'encrypted', c: 'cipher' },
-            requestedActionMalformed: true,
-            status: 'queued',
-            deliveryStatus: { status: 'blocked', reason: 'unsupported_action' },
-            position: 0,
-            createdAt: 1_700_000_000_000,
-            updatedAt: 1_700_000_000_000,
-            discardedAt: null,
-            discardedReason: null,
-            authorAccountId: 'account-1',
-        };
-        mockGet.mockResolvedValueOnce({ data: { pending: [malformedActionRow] } });
-
-        await expect(readBlockedPendingQueueV2DeliveryByLocalIdFromServer({
-            token: 'token',
-            sessionId: 'session-1',
-            localId: 'malformed-action',
-        })).resolves.toEqual({ localId: 'malformed-action', reason: 'unsupported_action' });
     });
 
     describe('on a session holding a row the app handed to an external terminal', () => {
@@ -2136,31 +2281,6 @@ describe('pendingQueueV2Transport', () => {
                 token: 'token',
                 sessionId: 'session-1',
             })).resolves.toEqual(['delivering-local']);
-        });
-
-        it('reads a blocked row beside it and reports the handed-off row as not blocked', async () => {
-            const pending = [
-                handoffRow,
-                serverPendingRow({
-                    localId: 'blocked-local',
-                    deliveryState: 'blocked',
-                    deliveryBlockedReason: 'runtime_disposed_before_delivery',
-                    deliveryStatus: { status: 'blocked', reason: 'runtime_disposed_before_delivery' },
-                }),
-            ];
-            mockGet.mockResolvedValueOnce({ data: { pending } });
-            await expect(readBlockedPendingQueueV2DeliveryByLocalIdFromServer({
-                token: 'token',
-                sessionId: 'session-1',
-                localId: 'blocked-local',
-            })).resolves.toEqual({ localId: 'blocked-local', reason: 'runtime_disposed_before_delivery' });
-
-            mockGet.mockResolvedValueOnce({ data: { pending } });
-            await expect(readBlockedPendingQueueV2DeliveryByLocalIdFromServer({
-                token: 'token',
-                sessionId: 'session-1',
-                localId: 'handoff-local',
-            })).resolves.toBeNull();
         });
 
         it('activates a queued send-now row beside it but never the handed-off row', async () => {
