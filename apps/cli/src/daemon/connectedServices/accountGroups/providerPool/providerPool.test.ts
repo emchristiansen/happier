@@ -230,9 +230,15 @@ it('rewrites under the session lock from the binding current there, also in the 
 });
 
 describe('repairing a direct binding stored on the relay', () => {
-  it.each([false, true])('repairs a stored direct binding with pooled webhook present = %s', async (webhook) => {
+  it.each([
+    { webhook: false, spawn: false },
+    { webhook: true, spawn: false },
+    { webhook: true, spawn: true },
+  ])('repairs a stored direct binding with pooled webhook=$webhook and direct spawn=$spawn', async ({ webhook, spawn }) => {
+    const direct = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } } as const;
     const member = { assignment: 'per_session', profileId: 'work', decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 } as const;
     const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31,
+      ...(spawn ? { spawnOptions: { directory: '/project', connectedServices: direct } } : {}),
       ...(webhook ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', connectedServices: {
         v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work', member } },
       } }) } : {}),
@@ -243,12 +249,16 @@ describe('repairing a direct binding stored on the relay', () => {
       listConnectedServiceAuthGroups: async () => [claudeAll],
       runExclusiveForSession: async (_sessionId, operation) => await operation(),
       readStoredSessionBindings: async (sessionId) => sessionId === 'sess-role'
-        ? { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } }
-        : null,
+        ? direct : null,
       registerCurrentTargets: () => {},
-      persistSpawnOptions: async () => { throw new Error('a runner without spawn options has no respawn descriptor to write'); },
+      persistSpawnOptions: async (tracked) => {
+        expect(spawn).toBe(true);
+        expect(tracked.spawnOptions?.connectedServices).toEqual({
+          v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } },
+        });
+      },
       rewriteStoredSessionBindings: async ({ sessionId, rewrite }) => {
-        const next = rewrite({ v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } });
+        const next = rewrite(direct);
         if (next) storedOnServer.push({ sessionId, bindings: next });
       },
     });

@@ -15,10 +15,10 @@
  * lookups are made once per service for the whole pass, before any lock is taken.
  */
 
-import { ConnectedServiceBindingsV1Schema, type ConnectedServiceAuthGroupV1, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
+import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
-import { resolveTrackedConnectedServiceBindingsRaw } from '../../trackedSessionConnectedServiceBindings';
+import { readLiveConnectedServiceBinding } from '../../trackedSessionConnectedServiceBindings';
 
 import {
   ConnectedServiceProviderPoolError,
@@ -119,10 +119,9 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
           rewrite: (storedBindingsRaw) => {
             const storedRewrite = rewriteDirectBindingsOntoPools(storedBindingsRaw, pools);
             if (storedRewrite.kind !== 'rewritten') return null;
-            const trackedBindings = ConnectedServiceBindingsV1Schema.safeParse(resolveTrackedConnectedServiceBindingsRaw(tracked));
             for (const serviceId of storedRewrite.rewrittenServiceIds) {
               rewrittenServiceIds.add(serviceId);
-              const local = trackedBindings.success ? trackedBindings.data.bindingsByServiceId[serviceId] : undefined;
+              const local = readLiveConnectedServiceBinding(tracked, serviceId);
               const repaired = storedRewrite.bindings.bindingsByServiceId[serviceId];
               if (local?.source === 'connected' && local.selection === 'group'
                   && repaired?.source === 'connected' && repaired.selection === 'group'

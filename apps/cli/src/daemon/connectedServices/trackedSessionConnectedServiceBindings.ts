@@ -1,4 +1,4 @@
-import type { ConnectedServiceId } from '@happier-dev/protocol';
+import { ConnectedServiceBindingsV1Schema, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
 
@@ -13,6 +13,19 @@ export function resolveTrackedConnectedServiceBindingsRaw(
   tracked: TrackedConnectedServiceBindingSource,
 ): unknown {
   return tracked.spawnOptions?.connectedServices ?? tracked.happySessionMetadataFromLocalWebhook?.connectedServices;
+}
+
+/** The webhook records the adopted binding; recovery falls back to the launch copy when metadata is unavailable or invalid. */
+export function readLiveConnectedServiceBinding(
+  tracked: Readonly<{
+    happySessionMetadataFromLocalWebhook?: Readonly<{ connectedServices?: unknown }> | null;
+    spawnOptions?: Readonly<{ connectedServices?: unknown }> | null;
+  }>,
+  serviceId: ConnectedServiceId,
+) {
+  const webhook = ConnectedServiceBindingsV1Schema.safeParse(tracked.happySessionMetadataFromLocalWebhook?.connectedServices);
+  const current = webhook.success ? webhook : ConnectedServiceBindingsV1Schema.safeParse(tracked.spawnOptions?.connectedServices);
+  return current.success ? current.data.bindingsByServiceId[serviceId] : undefined;
 }
 
 export function hasTrackedConnectedServiceGroupBinding(input: Readonly<{

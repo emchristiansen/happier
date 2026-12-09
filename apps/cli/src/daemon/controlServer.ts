@@ -1,4 +1,4 @@
-import { resolveTrackedConnectedServiceBindingsRaw } from './connectedServices/trackedSessionConnectedServiceBindings';
+import { readLiveConnectedServiceBinding } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
@@ -81,7 +81,6 @@ import { continueSessionWithReplay } from '@/session/replay/continueWithReplay';
 import { readAuthenticationStatus } from '@/api/client/httpStatusError';
 import {
   CONNECTED_SERVICE_INTERNAL_ASSIGNMENT_FIELD_FORBIDDEN_ERROR,
-  ConnectedServiceBindingsV1Schema,
   ConnectedServiceIdSchema,
   ConnectedServiceQuotaRecoveryCreditConsumeRequestV1Schema,
   ConnectedServiceQuotaSnapshotV1Schema,
@@ -1098,8 +1097,7 @@ export function createDaemonControlApp({
     if (!tracked) return { ok: false, errorCode: 'session_not_found' };
     const backend = resolveTrackedSessionBackendTarget(tracked);
     if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
-    const current = ConnectedServiceBindingsV1Schema.safeParse(resolveTrackedConnectedServiceBindingsRaw(tracked));
-    const binding = current.success ? current.data.bindingsByServiceId[serviceId] : undefined;
+    const binding = readLiveConnectedServiceBinding(tracked, serviceId);
     if (binding?.source === 'connected' && binding.selection === 'group' && binding.groupId === target.groupId) {
       const profileId = binding.member?.profileId ?? binding.appliedProfileId;
       return profileId ? { ok: true, profileId } : { ok: true, profileId: null, groupId: target.groupId };

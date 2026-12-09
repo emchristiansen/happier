@@ -1,5 +1,6 @@
 import { ConnectedServiceBindingsV1Schema, type ConnectedServiceId } from '@happier-dev/protocol';
 
+import { readLiveConnectedServiceBinding } from '../../trackedSessionConnectedServiceBindings';
 import { findConnectedServiceChildSelection } from '../../connectedServiceChildEnvironment';
 import { readConnectedServiceMaterializationIdentityV1 } from '../../materialize/createConnectedServiceMaterializationIdentity';
 import type { PerSessionSessionBinding } from './PerSessionFailoverCoordinator';
@@ -37,12 +38,7 @@ export function readPerSessionSessionBinding(
   );
   const subjectId = identity?.id ?? tracked.happySessionId ?? null;
   if (!subjectId) return null;
-  const fromMetadata = ConnectedServiceBindingsV1Schema.safeParse(metadata?.connectedServices);
-  const parsed = fromMetadata.success
-    ? fromMetadata
-    : ConnectedServiceBindingsV1Schema.safeParse(tracked.spawnOptions?.connectedServices);
-  if (!parsed.success) return null;
-  const binding = parsed.data.bindingsByServiceId[serviceId];
+  const binding = readLiveConnectedServiceBinding(tracked, serviceId);
   if (!binding || binding.source !== 'connected') return null;
   const runner = readTrackedLauncherIdentity(tracked);
   if (binding.selection !== 'group') {
