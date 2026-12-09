@@ -38,7 +38,7 @@ describe('durable runtime-auth wait presentation', () => {
       });
       const projections: unknown[] = [];
       await scheduler.drainPendingVisibleEvents(async (delivery) => {
-        const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: delivery.recoveryIntent });
+        const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: delivery.recoveryIntent, nowMs: delivery.nowMs });
         projections.push(updater?.({ unrelated: 'preserved' }));
       });
       expect(projections).toEqual([expect.objectContaining({
@@ -68,7 +68,7 @@ describe('durable runtime-auth wait presentation', () => {
       expect(diagnostics.some((event) => event.event === 'runtime_auth_recovery_delayed' && event.transcriptEvent)).toBe(true);
       const delayedProjections: unknown[] = [];
       await scheduler.drainPendingVisibleEvents(async (delivery) => {
-        const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: delivery.recoveryIntent });
+        const updater = buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: delivery.recoveryIntent, nowMs: delivery.nowMs });
         delayedProjections.push(updater?.({}));
       });
       expect(delayedProjections).toEqual([expect.objectContaining({

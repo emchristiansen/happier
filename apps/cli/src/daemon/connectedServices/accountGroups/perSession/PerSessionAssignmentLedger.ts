@@ -124,7 +124,7 @@ export class PerSessionAssignmentLedger {
     const snapshot: LedgerSnapshot = { v: 1, entriesByDecisionId: Object.fromEntries(this.entries) };
     await mkdir(dirname(this.filePath), { recursive: true });
     try {
-      await writeFile(tmpPath, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+      await writeFile(tmpPath, JSON.stringify(snapshot), { mode: 0o600 });
       await rename(tmpPath, this.filePath);
       if (process.platform !== 'win32') await chmod(this.filePath, 0o600).catch(() => {});
     } finally {
@@ -132,24 +132,23 @@ export class PerSessionAssignmentLedger {
     }
   }
 
-  private async mutate<T>(mutation: () => T): Promise<T> {
-    let result!: T;
+  private async mutate(mutation: () => boolean): Promise<boolean> {
+    let changed = false;
     const run = this.writeQueue.catch(() => undefined).then(async () => {
-      result = await withJsonOwnerFileLock({
+      await withJsonOwnerFileLock({
         lockPath: `${this.filePath}.lock`,
         timeoutMs: 10_000,
         staleAfterMs: 30_000,
         errorCode: 'per_session_assignment_ledger_lock_timeout',
       }, async () => {
         this.loadFresh();
-        const value = mutation();
-        await this.persist();
-        return value;
+        changed = mutation();
+        if (changed) await this.persist();
       });
     });
     this.writeQueue = run.catch(() => undefined);
     await run;
-    return result;
+    return changed;
   }
 
   async recordProposal(
@@ -178,6 +177,7 @@ export class PerSessionAssignmentLedger {
           ? { replacesDecisionIds: input.replacesDecisionIds ?? previous!.replacesDecisionIds! }
           : {}),
       });
+      return true;
     });
   }
 
@@ -204,11 +204,14 @@ export class PerSessionAssignmentLedger {
   async markLaunchAttempted(decisionIds: ReadonlyArray<string>, nowMs: number): Promise<void> {
     if (decisionIds.length === 0) return;
     await this.mutate(() => {
+      let changed = false;
       for (const decisionId of decisionIds) {
         const entry = this.entries.get(decisionId);
         if (!entry || entry.launchAttemptedAtMs !== undefined) continue;
         this.entries.set(decisionId, { ...entry, launchAttemptedAtMs: nowMs, updatedAtMs: nowMs });
+        changed = true;
       }
+      return changed;
     });
   }
 
@@ -216,12 +219,15 @@ export class PerSessionAssignmentLedger {
   async recordLaunchedRunner(decisionIds: ReadonlyArray<string>, runner: PerSessionAssignmentRunner, nowMs: number): Promise<void> {
     if (decisionIds.length === 0) return;
     await this.mutate(() => {
+      let changed = false;
       for (const decisionId of decisionIds) {
         const entry = this.entries.get(decisionId);
         if (!entry) continue;
         const { launchedReporter: _supersededReporter, ...rest } = entry;
         this.entries.set(decisionId, { ...rest, launchedRunner: runner, updatedAtMs: nowMs });
+        changed = true;
       }
+      return changed;
     });
   }
 
@@ -238,6 +244,7 @@ export class PerSessionAssignmentLedger {
   }>): Promise<void> {
     if (input.spawnDecisionIds.length === 0 && input.launchedDecisionIds.length === 0) return;
     await this.mutate(() => {
+      let changed = false;
       for (const decisionId of new Set([...input.spawnDecisionIds, ...input.launchedDecisionIds])) {
         const entry = this.entries.get(decisionId);
         if (!entry) continue;
@@ -248,7 +255,9 @@ export class PerSessionAssignmentLedger {
           launchedRunner: input.runner,
           updatedAtMs: input.nowMs,
         });
+        changed = true;
       }
+      return changed;
     });
   }
 
@@ -264,8 +273,8 @@ export class PerSessionAssignmentLedger {
   }>): Promise<string[]> {
     const { launcher, reporter } = input;
     if (!launcher.processInstanceFingerprint || !reporter.processInstanceFingerprint || launcher.pid === reporter.pid) return [];
-    return await this.mutate(() => {
-      const bound: string[] = [];
+    const bound: string[] = [];
+    await this.mutate(() => {
       for (const [decisionId, entry] of this.entries) {
         const launched = entry.launchedRunner ?? entry.runner;
         if (!launched || launched.pid !== launcher.pid
@@ -275,15 +284,18 @@ export class PerSessionAssignmentLedger {
         this.entries.set(decisionId, { ...entry, launchedReporter: reporter, updatedAtMs: input.nowMs });
         bound.push(decisionId);
       }
-      return bound;
+      return bound.length > 0;
     });
+    return bound;
   }
 
   /** Records the live runner observed carrying a decision (never launch evidence). */
   async recordCarrierRunner(decisionId: string, runner: PerSessionAssignmentRunner, nowMs: number): Promise<void> {
     await this.mutate(() => {
       const entry = this.entries.get(decisionId);
-      if (entry) this.entries.set(decisionId, { ...entry, carrierRunner: runner, updatedAtMs: nowMs });
+      if (!entry) return false;
+      this.entries.set(decisionId, { ...entry, carrierRunner: runner, updatedAtMs: nowMs });
+      return true;
     });
   }
 
@@ -300,17 +312,19 @@ export class PerSessionAssignmentLedger {
   async markReservationReleased(decisionId: string, nowMs: number): Promise<void> {
     await this.mutate(() => {
       const entry = this.entries.get(decisionId);
-      if (!entry || entry.reservationReleasedAtMs !== undefined) return;
+      if (!entry || entry.reservationReleasedAtMs !== undefined) return false;
       this.entries.set(decisionId, { ...entry, reservationReleasedAtMs: nowMs, updatedAtMs: nowMs });
+      return true;
     });
   }
 
   async remove(decisionId: string): Promise<PerSessionAssignmentLedgerEntry | null> {
-    return await this.mutate(() => {
-      const entry = this.entries.get(decisionId) ?? null;
-      this.entries.delete(decisionId);
-      return entry;
+    let removed: PerSessionAssignmentLedgerEntry | null = null;
+    await this.mutate(() => {
+      removed = this.entries.get(decisionId) ?? null;
+      return this.entries.delete(decisionId);
     });
+    return removed;
   }
 
   list(): PerSessionAssignmentLedgerEntry[] {
@@ -321,6 +335,14 @@ export class PerSessionAssignmentLedger {
   get(decisionId: string): PerSessionAssignmentLedgerEntry | null {
     this.loadFresh();
     return this.entries.get(decisionId) ?? null;
+  }
+
+  /**
+   * Whether a later decision replaces this one (`replacesDecisionIds`). A replaced decision is no
+   * session's target, whatever its own state still says: nothing may resume, replay or apply it.
+   */
+  isReplaced(decisionId: string): boolean {
+    return this.list().some((entry) => entry.replacesDecisionIds?.includes(decisionId) === true);
   }
 
   /**

@@ -5,8 +5,11 @@ export type ConnectedServiceRuntimeFallbackCapability = Readonly<{
     groupConfigurationSupported: boolean;
     runtimeFallbackSupported: boolean;
     quotaResetSupported: boolean;
+    /** Some agent declares per-session pools for this service (`perSessionPoolServiceIds`). */
+    perSessionPoolSupported: boolean;
     groupConfigurationSupportingAgentIds: ReadonlyArray<AgentId>;
     runtimeFallbackSupportingAgentIds: ReadonlyArray<AgentId>;
+    perSessionPoolSupportingAgentIds: ReadonlyArray<AgentId>;
 }>;
 
 export function supportsAgentConnectedServiceSessionAuthSwitchTransition(input: Readonly<{
@@ -36,6 +39,7 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
 ): ConnectedServiceRuntimeFallbackCapability {
     const groupConfigurationSupportingAgentIds = new Set<AgentId>();
     const runtimeFallbackSupportingAgentIds = new Set<AgentId>();
+    const perSessionPoolSupportingAgentIds = new Set<AgentId>();
     let quotaResetSupported = false;
 
     for (const [agentId, agentCore] of Object.entries(AGENTS_CORE) as Array<[AgentId, AgentCore]>) {
@@ -62,14 +66,19 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
             runtimeFallbackSupportingAgentIds.add(agentId);
             quotaResetSupported ||= agentCore.connectedServices?.quotaResetServiceIds?.includes(serviceId) === true;
         }
+        if (agentCore.connectedServices?.perSessionPoolServiceIds?.includes(serviceId) === true) {
+            perSessionPoolSupportingAgentIds.add(agentId);
+        }
     }
 
     return {
         groupConfigurationSupported: groupConfigurationSupportingAgentIds.size > 0,
         runtimeFallbackSupported: runtimeFallbackSupportingAgentIds.size > 0,
         quotaResetSupported,
+        perSessionPoolSupported: perSessionPoolSupportingAgentIds.size > 0,
         groupConfigurationSupportingAgentIds: Array.from(groupConfigurationSupportingAgentIds),
         runtimeFallbackSupportingAgentIds: Array.from(runtimeFallbackSupportingAgentIds),
+        perSessionPoolSupportingAgentIds: Array.from(perSessionPoolSupportingAgentIds),
     };
 }
 
@@ -79,4 +88,20 @@ export function isConnectedServiceAccountGroupConfigurationSupported(serviceId: 
 
 export function isConnectedServiceRuntimeFallbackSupported(serviceId: ConnectedServiceId): boolean {
     return resolveConnectedServiceRuntimeFallbackCapability(serviceId).runtimeFallbackSupported;
+}
+
+/** Whether a pool of this service may use a per-session strategy (per_session_softmax, per_session_uniform). */
+export function isConnectedServicePerSessionPoolSupported(serviceId: ConnectedServiceId): boolean {
+    return resolveConnectedServiceRuntimeFallbackCapability(serviceId).perSessionPoolSupported;
+}
+
+/** Every service some agent declares per-session pools for, once each, in manifest order. */
+export function listConnectedServicePerSessionPoolServiceIds(): ReadonlyArray<ConnectedServiceId> {
+    const serviceIds: ConnectedServiceId[] = [];
+    for (const agentCore of Object.values(AGENTS_CORE) as AgentCore[]) {
+        for (const serviceId of agentCore.connectedServices?.perSessionPoolServiceIds ?? []) {
+            if (!serviceIds.includes(serviceId)) serviceIds.push(serviceId);
+        }
+    }
+    return serviceIds;
 }

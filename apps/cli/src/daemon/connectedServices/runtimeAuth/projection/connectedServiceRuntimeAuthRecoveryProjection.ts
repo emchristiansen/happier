@@ -9,6 +9,7 @@ import {
 } from '@happier-dev/protocol';
 
 import { buildConnectedServiceUxDiagnostic } from '../../diagnostics/connectedServiceUxDiagnostics';
+import type { RuntimeAuthRecoveryIntent } from '../RuntimeAuthRecoveryScheduler';
 import type { ConnectedServiceRuntimeFailureClassification } from '../types';
 import type { ConnectedServiceRuntimeAuthFailureStatusNote } from '../resolveConnectedServiceRuntimeAuthFailureStatusMessage';
 
@@ -26,6 +27,15 @@ export type ConnectedServiceRuntimeAuthRecoveryProjection = Readonly<{
   nextRetryAtMs?: number | null;
   terminal?: boolean;
 }>;
+
+// Unchanged proof polls rearm locally and leave the first durable deadline on disk.
+export function projectedRuntimeAuthRetryAtMs(
+  intent: Pick<RuntimeAuthRecoveryIntent, 'status' | 'nextRetryAtMs'>,
+  nowMs: number,
+): number | null {
+  if (intent.status === 'resumed_awaiting_proof' && intent.nextRetryAtMs !== null && intent.nextRetryAtMs <= nowMs) return null;
+  return intent.nextRetryAtMs;
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -13,6 +13,7 @@ import {
 } from '@happier-dev/protocol';
 
 import type { ApiClient } from '@/api/api';
+import { produceSingleAccountHomeAsCaller } from '@/testkit/connectedServices/produceSingleAccountHomeAsCaller';
 import { CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE } from '@/backends/claude/connectedServices/nativeAuth/claudeCodeCredentialScopes';
 import { configuration } from '@/configuration';
 import { removeTempDir } from '@/testkit/fs/tempDir';
@@ -27,7 +28,7 @@ import {
   DEFAULT_MANIFEST_NAME,
   readConnectedServiceStateSharingManifest,
 } from './stateSharing/connectedServiceStateSharingManifest';
-import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings } from './resolveConnectedServiceAuthForSpawn';
 import {
   NEW_CALLER_SPAWN_NATIVE_SOURCE,
   resolveExistingSessionSpawnNativeSource,
@@ -36,9 +37,9 @@ import {
 /**
  * A session launched directly from native source A is later switched and restarted, or respawned,
  * by the daemon, whose own environment names B. The daemon re-produces the session's homes through
- * the same public spawn resolver a new spawn uses. A continuation of the existing session must keep
+ * the same spawn resolver body a new spawn uses. A continuation of the existing session must keep
  * A; a genuinely new caller still produces from its own source and still conflicts with a home
- * recording another. Real direct producer, switch materializer, spawn resolver and provider
+ * recording another. Real caller-side production (the direct launch's resolver arguments), switch materializer, spawn resolver and provider
  * materializers; server HTTP and the authenticated session read are synthetic.
  */
 const { syntheticApi } = vi.hoisted(() => ({ syntheticApi: { current: null as unknown } }));
@@ -169,8 +170,6 @@ async function createFixture(prefix: string) {
   };
   syntheticApi.current = api;
 
-  const { resolveDirectConnectedServiceEnvironment } = await import('@/cli/connectedServices/resolveDirectConnectedServiceEnvironment');
-
   /** The direct producer, run with the caller's own environment. */
   const directLaunch = async (input: Readonly<{
     agentId: 'claude' | 'codex';
@@ -180,16 +179,21 @@ async function createFixture(prefix: string) {
     env: Readonly<Record<string, string>>;
   }>) => {
     vi.stubEnv(input.agentId === 'claude' ? 'HAPPIER_CLAUDE_PATH' : 'HAPPIER_CODEX_PATH', providerCli);
+    // A Happier-launched parent session exports its native config dir; the caller here names its own.
+    vi.stubEnv('HAPPIER_CLAUDE_NATIVE_CONFIG_DIR', '');
     for (const [key, value] of Object.entries(input.env)) vi.stubEnv(key, value);
     try {
-      return await settle(() => resolveDirectConnectedServiceEnvironment({
+      // The subject is one account's own home (two of them across a switch), which no pool form
+      // expresses; the direct CLI launch now binds pools only, so the caller produces the home here.
+      return await settle(() => produceSingleAccountHomeAsCaller({
         agentId: input.agentId,
         credentials,
+        api,
         accountSettings: sharedSettings,
         directory: dir,
         sessionId: input.sessionId,
         connectedServices: input.bindings,
-        sessionMetadata: { connectedServiceMaterializationIdentityV1: input.identity },
+        identity: input.identity,
       }));
     } finally {
       vi.unstubAllEnvs();
@@ -201,6 +205,7 @@ async function createFixture(prefix: string) {
    * runner respawn), exactly as `spawnSession` resolves it: the daemon's own environment, and the
    * native source derived from its authenticated read of the session.
    */
+  // Exact bindings: the continued home is one account's own, as the caller produced it (no pool form).
   const daemonSpawn = async (input: Readonly<{
     agentId: 'claude' | 'codex';
     sessionId: string;
@@ -208,7 +213,7 @@ async function createFixture(prefix: string) {
     identity: ConnectedServiceMaterializationIdentityV1;
     daemonEnv: NodeJS.ProcessEnv;
     persistedMetadata: Record<string, unknown> | null;
-  }>) => await settle(() => resolveConnectedServiceAuthForSpawn({
+  }>) => await settle(() => resolveConnectedServiceAuthForSpawnOfExactBindings({
     agentId: input.agentId,
     sessionDirectory: dir,
     connectedServicesBindingsRaw: input.bindings,
@@ -236,7 +241,7 @@ async function createFixture(prefix: string) {
     daemonEnv: NodeJS.ProcessEnv;
   }>) => {
     const identity = createConnectedServiceMaterializationIdentity();
-    return await settle(() => resolveConnectedServiceAuthForSpawn({
+    return await settle(() => resolveConnectedServiceAuthForSpawnOfExactBindings({
       agentId: input.agentId,
       sessionDirectory: dir,
       connectedServicesBindingsRaw: input.bindings,

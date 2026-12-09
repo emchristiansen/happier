@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { AGENTS_CORE } from '../manifest.js';
 import {
     isConnectedServiceAccountGroupConfigurationSupported,
+    isConnectedServicePerSessionPoolSupported,
     isConnectedServiceRuntimeFallbackSupported,
+    listConnectedServicePerSessionPoolServiceIds,
     resolveConnectedServiceRuntimeFallbackCapability,
     supportsAgentConnectedServiceSessionAuthSwitchTransition,
 } from './runtimeFallbackCapability.js';
@@ -55,5 +57,35 @@ describe('runtime fallback capability', () => {
 
     it('fails closed for services with no runtime fallback implementation', () => {
         expect(isConnectedServiceRuntimeFallbackSupported('github')).toBe(false);
+    });
+});
+
+describe('per-session pool capability', () => {
+    it('is declared by each provider that runs its sessions on a per-session pool, antigravity included', () => {
+        for (const serviceId of ['claude-subscription', 'openai-codex', 'antigravity'] as const) {
+            expect(resolveConnectedServiceRuntimeFallbackCapability(serviceId).perSessionPoolSupported).toBe(true);
+            expect(isConnectedServicePerSessionPoolSupported(serviceId)).toBe(true);
+        }
+        expect(resolveConnectedServiceRuntimeFallbackCapability('antigravity').perSessionPoolSupportingAgentIds).toEqual(['agy']);
+    });
+
+    it('is absent for services no agent declares it for', () => {
+        for (const serviceId of ['anthropic', 'openai', 'gemini', 'github'] as const) {
+            expect(isConnectedServicePerSessionPoolSupported(serviceId)).toBe(false);
+        }
+    });
+
+    it('lists the per-session pool services once each, in manifest order', () => {
+        expect(listConnectedServicePerSessionPoolServiceIds()).toEqual(['claude-subscription', 'openai-codex', 'antigravity']);
+    });
+
+    it('needs the agent that declares it to switch accounts inside one connected group', () => {
+        for (const [agentId, agentCore] of Object.entries(AGENTS_CORE)) {
+            for (const serviceId of agentCore.connectedServices?.perSessionPoolServiceIds ?? []) {
+                expect({ agentId, serviceId, sameGroup: supportsAgentConnectedServiceSessionAuthSwitchTransition({
+                    agentCore, serviceId, transition: 'same_connected_group',
+                }) }).toEqual({ agentId, serviceId, sameGroup: true });
+            }
+        }
     });
 });

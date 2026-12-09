@@ -48,7 +48,7 @@ function isCurrentGenerationSession(session: LocalGenerationSession): boolean {
 }
 
 type RecipientResult = Readonly<{
-  disposition: 'applied_hot' | 'restart_requested' | 'failed' | 'unavailable';
+  disposition: 'applied_hot' | 'restart_requested' | 'not_a_recipient' | 'failed' | 'unavailable';
   reconciliationDisposition: ConnectedServiceAuthGenerationReconciliationDisposition;
   errorCode: string | null;
   providerAdoptedTarget?: ConnectedServiceProviderAdoptedGenerationTarget;
@@ -391,6 +391,8 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
         ...result,
         disposition: result.reconciliationDisposition === 'converged'
           ? 'applied_hot'
+          : result.reconciliationDisposition === 'not_a_recipient'
+            ? 'not_a_recipient'
           : result.reconciliationDisposition === 'deferred_restart'
             ? result.restartRequested === true
               ? 'restart_requested'
@@ -459,7 +461,7 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
       session.activity === 'live' && isCurrentGenerationSession(session)
     )).every((session) => {
       const result = resultsBySessionId[session.sessionId];
-      return result?.reconciliationDisposition === 'converged';
+      return result?.reconciliationDisposition === 'converged' || result?.reconciliationDisposition === 'not_a_recipient';
     });
     const outcome: ConnectedServiceAuthGroupGenerationConsumptionOutcome = acknowledgeable
       ? 'adopted_current'

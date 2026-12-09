@@ -25,6 +25,7 @@ import {
   type ConnectedServiceMemberHoldView,
 } from '../holds/connectedServiceMemberHolds';
 import { isSameConnectedServiceAccountTarget } from '../../sessionAuthSwitch/connectedServiceAuthSwitchOutcome';
+import { isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import type { ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1 } from '@happier-dev/protocol';
 import {
   buildGenerationApplyResult,
@@ -134,6 +135,14 @@ type QuotaProbeSelection = Readonly<{
   status: 'waiting';
   result: Extract<ConnectedServiceAuthGroupSwitchResult, { status: 'quota_proof_unavailable' }>;
 }>);
+
+/** A pending spawn may request a model that the existing group sessions do not yet use. */
+function requiredGroupModels(state: ConnectedServiceAuthGroupSwitchState, requested: readonly string[] | undefined) {
+  return requested?.length ? [...new Set([...(state.requiredModelIds ?? []), ...requested])] : state.requiredModelIds;
+}
+
+/** A shared-generation application refused because the pool assigns each session its own member. */
+export const PER_SESSION_POOL_HAS_NO_SHARED_GENERATION = 'per_session_pool_has_no_shared_generation';
 
 export class ConnectedServiceAuthGroupSwitchCoordinator {
   private readonly switchTimestampsBySessionKey = new Map<string, number[]>();
@@ -303,6 +312,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
    * committed, persisted, or selected by the boundary itself.
    */
   private async selectPreparedCandidate(input: Readonly<{
+    requiredModelIds?: readonly string[];
     state: ConnectedServiceAuthGroupSwitchState;
     activeProfileId: string | null | undefined;
     reason: string;
@@ -314,6 +324,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     let memberHolds = input.state.memberHolds;
     for (;;) {
       const selected = selectConnectedServiceAuthGroupCandidate({
+        group: input.state,
         lastSwitchReason: input.state.lastSwitchReason,
         lastSwitchAt: input.state.lastSwitchAt,
         nowMs: this.deps.nowMs(),
@@ -325,6 +336,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         unavailableProfileIds,
         switchReason: input.reason,
         requiredModelIds: input.state.requiredModelIds,
+        placementModelIds: requiredGroupModels(input.state, input.requiredModelIds),
         quotaProbeDeferredUntilMsByProfileId: input.state.quotaProbeDeferredUntilMsByProfileId,
         ...(input.providerLimitId === undefined ? {} : { providerLimitId: input.providerLimitId }),
         ...(input.allowCurrentProfileRetry === undefined
@@ -452,6 +464,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
   }
 
   private async resolveStateAfterGenerationConflict(input: Readonly<{
+    requiredModelIds?: readonly string[];
     error: unknown;
     sessionId?: string;
     serviceId: string;
@@ -495,6 +508,8 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       return { kind: 'retry', state: observed };
     }
     const observedGenerationSelection = selectConnectedServiceAuthGroupCandidate({
+      group: observed,
+      placementModelIds: requiredGroupModels(observed, input.requiredModelIds),
       lastSwitchReason: observed.lastSwitchReason,
       lastSwitchAt: observed.lastSwitchAt,
       nowMs: this.deps.nowMs(),
@@ -1051,6 +1066,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     if (probe.status === 'waiting') return complete(probe.result);
     const loaded = probe.state;
     const selected = selectConnectedServiceAuthGroupCandidate({
+      group: loaded,
       nowMs: this.deps.nowMs(),
       quotaFreshnessMs: this.deps.quotaFreshnessMs,
       activeProfileId: loaded.activeProfileId,
@@ -1117,6 +1133,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
   }
 
   async switchBeforeTurn(input: Readonly<{
+    requiredModelIds?: readonly string[];
     sessionId?: string;
     serviceId: string;
     groupId: string;
@@ -1147,6 +1164,19 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     holdAdmission?: ConnectedServiceMemberHoldAdmission;
   }>): Promise<ObservedGenerationApplyResult> {
     const startedAtMs = this.deps.nowMs();
+    // A per-session pool has no shared generation to apply to a session: each session runs on its
+    // own member, and the pool's shared pointer says nothing about any one session
+    // (PerSessionFailoverCoordinator). Applying it moved sessions onto codex-all's shared, held
+    // member (2026-12-08 13:41). Refused before any preflight, hold read or write.
+    const pool = await this.deps.loadState({ serviceId: input.serviceId, groupId: input.groupId });
+    if (isPerSessionConnectedServiceAuthGroupStrategy(pool.policy.strategy)) {
+      return buildGenerationApplyResult({
+        activeProfileId: input.activeProfileId,
+        generation: input.generation,
+        reason: input.reason,
+        failure: { errorCode: PER_SESSION_POOL_HAS_NO_SHARED_GENERATION },
+      });
+    }
     const result = await this.applyObservedGeneration(buildLeaseCompletion({
       sessionId: input.sessionId,
       serviceId: input.serviceId,
@@ -1341,6 +1371,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           didProbeForSelection = true;
           const currentLoadedActiveProfileId = normalizeProfileId(loaded.activeProfileId);
           const observedGenerationSelection = selectConnectedServiceAuthGroupCandidate({
+            group: loaded,
             lastSwitchReason: loaded.lastSwitchReason,
             lastSwitchAt: loaded.lastSwitchAt,
             nowMs: this.deps.nowMs(),
@@ -1352,6 +1383,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             switchReason: input.reason,
             providerLimitId: input.providerLimitId,
             requiredModelIds: loaded.requiredModelIds,
+            placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
             acceptLastKnownQuota: loaded.lastSwitchReason === 'manual',
             allowCurrentProfileRetry: input.allowCurrentProfileRetry === true,
             quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
@@ -1454,6 +1486,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         const loadedActiveProfileId = normalizeProfileId(loaded.activeProfileId);
         if (observedProfileId && loadedActiveProfileId && observedProfileId !== loadedActiveProfileId) {
           const observedGenerationSelection = selectConnectedServiceAuthGroupCandidate({
+            group: loaded,
             lastSwitchReason: loaded.lastSwitchReason,
             lastSwitchAt: loaded.lastSwitchAt,
             nowMs: this.deps.nowMs(),
@@ -1465,6 +1498,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             switchReason: input.reason,
             providerLimitId: input.providerLimitId,
             requiredModelIds: loaded.requiredModelIds,
+            placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
             allowCurrentProfileRetry,
             quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
           });
@@ -1544,6 +1578,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           })
         : false;
       let selected = await this.selectPreparedCandidate({
+        requiredModelIds: input.requiredModelIds,
         state: loaded,
         activeProfileId: trigger === 'pre_turn' ? loaded.activeProfileId : selectionActiveProfileId,
         reason: input.reason,
@@ -1565,6 +1600,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           // The exception is evidence-gated: without a current positive quota snapshot, retain the
           // normal classified-failure exclusion instead of retrying an unproven exhausted account.
           selected = await this.selectPreparedCandidate({
+            requiredModelIds: input.requiredModelIds,
             state: loaded,
             activeProfileId: selectionActiveProfileId,
             reason: input.reason,
@@ -1578,6 +1614,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         && this.deps.consumeAvailableRecoveryCreditForProfile) {
         const unavailableProfileIds = new Set(selected.excluded.filter((entry) => entry.reason === 'credential_unavailable').map((entry) => entry.profileId));
         const resetCandidates = () => resolveConnectedServiceAuthGroupQuotaResetCandidates({
+          group: loaded,
           lastSwitchReason: loaded.lastSwitchReason,
           lastSwitchAt: loaded.lastSwitchAt,
           nowMs: this.deps.nowMs(), quotaFreshnessMs: this.deps.quotaFreshnessMs,
@@ -1585,6 +1622,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           members: loaded.members, memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
           providerLimitId: input.providerLimitId,
           requiredModelIds: loaded.requiredModelIds,
+          placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
           unavailableProfileIds,
           quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
         });
@@ -1598,6 +1636,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             });
           }
           selected = await this.selectPreparedCandidate({
+            requiredModelIds: input.requiredModelIds,
             state: loaded, activeProfileId: loaded.activeProfileId, reason: input.reason, allowCurrentProfileRetry: true,
             ...(input.providerLimitId === undefined ? {} : { providerLimitId: input.providerLimitId }),
           });
@@ -1612,6 +1651,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           });
           if (chosen?.profileId === loaded.activeProfileId && !quotaRecovery) {
             selected = await this.selectPreparedCandidate({
+              requiredModelIds: input.requiredModelIds,
               state: loaded,
               activeProfileId: loaded.activeProfileId,
               reason: input.reason,
@@ -1628,6 +1668,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           if (prepared?.status === 'ineligible') {
             unavailableProfileIds.add(candidate.profileId);
             selected = selectConnectedServiceAuthGroupCandidate({
+              group: loaded,
               lastSwitchReason: loaded.lastSwitchReason,
               lastSwitchAt: loaded.lastSwitchAt,
               nowMs: this.deps.nowMs(), quotaFreshnessMs: this.deps.quotaFreshnessMs,
@@ -1635,6 +1676,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
               policy: loaded.policy, members: loaded.members, memberStatesByProfileId: loaded.memberStatesByProfileId, memberHolds: loaded.memberHolds,
               providerLimitId: input.providerLimitId,
               requiredModelIds: loaded.requiredModelIds,
+              placementModelIds: requiredGroupModels(loaded, input.requiredModelIds),
               unavailableProfileIds,
               quotaProbeDeferredUntilMsByProfileId: loaded.quotaProbeDeferredUntilMsByProfileId,
             });
@@ -1805,6 +1847,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           break;
         } catch (error) {
           const resolvedConflict = await this.resolveStateAfterGenerationConflict({
+            requiredModelIds: input.requiredModelIds,
             error,
             ...(input.sessionId ? { sessionId: input.sessionId } : {}),
             serviceId: input.serviceId,
@@ -1835,6 +1878,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             commitSelectionActiveProfileId = resolvedConflict.selectionActiveProfileId
               ?? (trigger === 'pre_turn' ? commitLoaded.activeProfileId : commitSelectionActiveProfileId);
             const retrySelected = await this.selectPreparedCandidate({
+              requiredModelIds: input.requiredModelIds,
               state: commitLoaded,
               activeProfileId: commitSelectionActiveProfileId,
               reason: input.reason,

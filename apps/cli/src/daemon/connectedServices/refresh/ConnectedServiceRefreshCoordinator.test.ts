@@ -6,6 +6,12 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createIsolatedConnectedServicesTestDir,
+  createIsolatedProviderHomeEnv,
+  removeIsolatedConnectedServicesTestDirs,
+} from '@/testkit/connectedServices/isolatedConnectedServicesTestDirs';
+
 import { AxiosError, AxiosHeaders } from 'axios';
 
 import { sealAccountScopedBlobCiphertext } from '@happier-dev/protocol';
@@ -36,6 +42,23 @@ import { ConnectedServiceSessionAuthSwitchLockRegistry } from '../runtimeAuth/co
 import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends/catalog';
 import { computeConnectedServiceAccessTokenFingerprint } from './credentialFreshness/tokenFingerprint';
 import { ConnectedServiceQuotasCoordinator } from '../quotas/ConnectedServiceQuotasCoordinator';
+
+// Every provider home these tests materialize lives in a temp HOME of its own: a fallback to the
+// process environment lands there, never in the real ~/.codex or ~/.claude. Each test's temp folders
+// are removed after it (links are removed, never followed), and a test fails if it left a link into
+// a real provider home or a folder behind (2026-12-08: 131 leftover folders, 1,157 live-home links).
+beforeEach(async () => {
+  const isolatedHome = await createIsolatedProviderHomeEnv();
+  vi.stubEnv('HOME', isolatedHome.HOME);
+  vi.stubEnv('CODEX_HOME', isolatedHome.CODEX_HOME);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', isolatedHome.CLAUDE_CONFIG_DIR);
+  vi.stubEnv('HAPPIER_CLAUDE_NATIVE_CONFIG_DIR', '');
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  const leftover = await removeIsolatedConnectedServicesTestDirs();
+  expect(leftover).toEqual({ liveHomeLinks: [], remaining: [] });
+});
 
 /** Credential health actually read as connected; refresh behavior under unread health is tested separately. */
 function readConnectedCredentialHealth() {
@@ -74,7 +97,7 @@ async function seedAdmittedCodexHomeSource(
   activeServerDir: string,
   selection: ConnectedServiceHomeSelection = { kind: 'profile', profileId: 'work' },
 ): Promise<void> {
-  const source = await mkdtemp(join(tmpdir(), 'happier-admitted-codex-source-'));
+  const source = await createIsolatedConnectedServicesTestDir('happier-admitted-codex-source-');
   await writeConnectedServiceStateSharingManifest(resolveCodexHomeForMaterialization(activeServerDir, selection), {
     v: 1, requestedStateMode: 'isolated', effectiveStateMode: 'isolated', lastSyncAtMs: 0,
     configEntries: [], stateEntries: [], sessionFileMappings: [], diagnostics: [],
@@ -236,7 +259,7 @@ afterEach(() => {
   });
 
   it.each([false, true])('observes pending registration without duplicate work and clears settled reads (reject=%s)', async (rejectRead) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-refresh-pending-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-refresh-pending-');
     let finishPendingRead!: () => void;
     const pendingRead = new Promise<null>((resolve, reject) => {
       finishPendingRead = () => rejectRead ? reject(new Error('credential read failed')) : resolve(null);
@@ -348,8 +371,8 @@ afterEach(() => {
   });
 
   it('refreshes an expiring openai-codex credential and re-materializes for active spawn targets', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -455,8 +478,8 @@ afterEach(() => {
   });
 
   it.each(['active', 'idle'] as const)('refreshes an %s stored plaintext profile before expiry', async (usage) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-plain-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-plain-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-plain-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-plain-');
 
     const credentials = {
       token: 'happy-token',
@@ -565,8 +588,8 @@ afterEach(() => {
   });
 
   it('fails closed before lease or provider I/O when a legacy-unfenced credential needs refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-legacy-unfenced-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-legacy-unfenced-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-legacy-unfenced-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-legacy-unfenced-');
     const now = 1_000_000;
     const record = buildConnectedServiceCredentialRecord({
       now,
@@ -627,8 +650,8 @@ afterEach(() => {
   });
 
   it('falls back to plaintext credentials when the account-mode probe errors', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-plain-fallback-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-plain-fallback-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-plain-fallback-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-plain-fallback-');
 
     const credentials = {
       token: 'happy-token',
@@ -721,8 +744,8 @@ afterEach(() => {
   });
 
   it('falls back to sealed credentials when the account-mode probe errors and plaintext read fails', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-sealed-fallback-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-sealed-fallback-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-sealed-fallback-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-sealed-fallback-');
 
     const credentials = {
       token: 'happy-token',
@@ -835,9 +858,9 @@ afterEach(() => {
   });
 
   it('uses active account settings when refresh re-materializes Codex auth', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
-    const sourceCodexHome = await mkdtemp(join(tmpdir(), 'happier-source-codex-home-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
+    const sourceCodexHome = await createIsolatedConnectedServicesTestDir('happier-source-codex-home-refresh-');
     await writeFile(join(sourceCodexHome, 'config.toml'), 'model = "gpt-5.2-codex"\n');
 
     const credentials = {
@@ -956,8 +979,8 @@ afterEach(() => {
   });
 
   it('invokes onAuthUpdated callback with affected targets after refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -1047,8 +1070,8 @@ afterEach(() => {
   });
 
   it('rematerializes affected local targets when an external credential update is observed', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-external-update-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-external-update-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-external-update-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-external-update-');
 
     const credentials = {
       token: 'happy-token',
@@ -1138,8 +1161,8 @@ afterEach(() => {
   });
 
   it('routes credential deletion directly to lifecycle invalidation without resolving the deleted credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-external-delete-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-external-delete-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-external-delete-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-external-delete-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
@@ -1191,8 +1214,8 @@ afterEach(() => {
   });
 
   it('applies replacement lifecycle policy even for passive projection reconciliation', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-passive-replace-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-passive-replace-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-passive-replace-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-passive-replace-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
@@ -1269,8 +1292,8 @@ afterEach(() => {
   });
 
   it('rematerializes into the selected stable profile home without an orphan run or sha256 auth home', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-identity-root-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-identity-root-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-identity-root-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-identity-root-');
 
     const credentials = {
       token: 'happy-token',
@@ -1356,10 +1379,10 @@ afterEach(() => {
   });
 
   it('rematerializes with the tracked session directory so Claude workspace trust targets the session cwd (RD-MAT-6)', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-session-dir-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-session-dir-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-session-dir-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-session-dir-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-');
 
     // The user's own home carries the trust grant for the session directory; the refresh-driven
     // rematerialization must project it into the target home FOR THAT DIRECTORY — not for the
@@ -1458,10 +1481,10 @@ afterEach(() => {
   });
 
   it('rematerializes active Claude homes after a runtime-auth forced refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-runtime-auth-remat-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-runtime-auth-remat-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-runtime-auth-remat-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-runtime-auth-remat-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-');
 
     const credentials = {
       token: 'happy-token',
@@ -1578,10 +1601,10 @@ afterEach(() => {
   });
 
   it('repairs a stale live Claude home even when the store credential is outside the refresh window', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-home-freshness-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-home-freshness-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-freshness-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-home-freshness-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-home-freshness-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-home-freshness-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-freshness-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-home-freshness-');
 
     const credentials = {
       token: 'happy-token',
@@ -1703,10 +1726,10 @@ afterEach(() => {
   });
 
   it('consults the injected lifecycle descriptor materializedHomeMaintenance hook, not a hardcoded provider (RR-9)', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-home-hook-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-home-hook-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-hook-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-home-hook-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-home-hook-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-home-hook-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-hook-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-home-hook-');
 
     const credentials = {
       token: 'happy-token',
@@ -1821,10 +1844,10 @@ afterEach(() => {
   });
 
   it('redistributes a clock-valid Claude home when its access token differs from the store credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-home-fingerprint-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-home-fingerprint-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-fingerprint-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-home-fingerprint-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-home-fingerprint-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-home-fingerprint-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-fingerprint-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-home-fingerprint-');
 
     const credentials = {
       token: 'happy-token',
@@ -1953,10 +1976,10 @@ afterEach(() => {
     clock?: () => number,
     resolveLifecycleDescriptor?: typeof resolveConnectedServiceCredentialLifecycleDescriptor,
   ) {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-group-owner-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-group-owner-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-group-owner-'));
-    const sessionDirectory = await mkdtemp(join(tmpdir(), 'happier-connected-services-project-group-owner-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-group-owner-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-group-owner-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-group-owner-');
+    const sessionDirectory = await createIsolatedConnectedServicesTestDir('happier-connected-services-project-group-owner-');
 
     const credentials = {
       token: 'happy-token',
@@ -2132,6 +2155,99 @@ afterEach(() => {
       },
     };
   }
+
+  it.each(['write failed', 'acknowledgment lost', 'lease refused'] as const)('recovers without rotating again after a persistence failure (%s)', async (failure) => {
+    const { coordinator, api } = await buildGroupHomeOwnershipHarness();
+    const provider = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        access_token: 'rotated-access',
+        refresh_token: 'rotated-refresh',
+        expires_in: 3600,
+      }),
+    }));
+    vi.stubGlobal('fetch', provider);
+    const write = vi.mocked(api.registerConnectedServiceCredentialSealed);
+    const persist = write.getMockImplementation();
+    if (!persist) throw new Error('Missing credential store fixture');
+    write.mockImplementationOnce(async (input) => {
+      if (failure === 'lease refused') {
+        return {
+          error: 'connect_credential_mutation_superseded',
+          reason: 'refresh_lease_lost',
+          credentialRevision: input.expectedCredentialRevision ?? null,
+        };
+      }
+      if (failure === 'acknowledgment lost') await persist(input);
+      throw Object.assign(new Error('Store unavailable'), { status: 503 });
+    });
+    const binding = { serviceId: 'claude-subscription', profileId: 'workA', force: true } as const;
+    const firstAttempt = coordinator.refreshConnectedServiceCredentialForSpawnPreflight(binding);
+    if (failure === 'lease refused') {
+      await expect(firstAttempt).resolves.toMatchObject({ status: 'lease_not_acquired', credential: null });
+    } else {
+      await expect(firstAttempt).rejects.toMatchObject({ name: 'ConnectedServiceCredentialPersistenceError', httpStatus: 503 });
+    }
+    const requestsAfterRotation = provider.mock.calls.length;
+    expect(requestsAfterRotation).toBeGreaterThan(0);
+    const recovered = await coordinator.refreshConnectedServiceCredentialForSpawnPreflight(binding);
+    expect(provider.mock.calls.length).toBe(requestsAfterRotation);
+    expect(write).toHaveBeenCalledTimes(failure === 'acknowledgment lost' ? 1 : 2);
+    expect(recovered).toMatchObject({
+      status: 'refreshed',
+      credential: { oauth: { accessToken: 'rotated-access', refreshToken: 'rotated-refresh' } },
+    });
+  });
+
+  it('renews the refresh lease while the store write is still pending', async () => {
+    const { coordinator, api } = await buildGroupHomeOwnershipHarness();
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 3600 }),
+    })));
+    const acquire = vi.mocked(api.acquireConnectedServiceRefreshLease);
+    const write = vi.mocked(api.registerConnectedServiceCredentialSealed);
+    const acquireLease = acquire.getMockImplementation();
+    const persist = write.getMockImplementation();
+    if (!acquireLease || !persist) throw new Error('Missing credential store fixture');
+    let leaseUntil = 0;
+    let leaseMs = 0;
+    acquire.mockImplementation(async (input) => {
+      leaseMs = input.leaseMs;
+      leaseUntil = Date.now() + leaseMs;
+      return { ...await acquireLease(input), leaseUntil };
+    });
+    let startWrite!: () => void;
+    let finishWrite!: () => void;
+    const started = new Promise<void>((resolve) => { startWrite = resolve; });
+    const mayFinish = new Promise<void>((resolve) => { finishWrite = resolve; });
+    write.mockImplementationOnce(async (input) => {
+      startWrite();
+      await mayFinish;
+      if (Date.now() >= leaseUntil) {
+        return {
+          error: 'connect_credential_mutation_superseded',
+          reason: 'refresh_lease_lost',
+          credentialRevision: input.expectedCredentialRevision ?? null,
+        };
+      }
+      return persist(input);
+    });
+
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const rotation = coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
+        serviceId: 'claude-subscription', profileId: 'workA', force: true,
+      });
+      await Promise.race([started, rotation]);
+      await vi.advanceTimersByTimeAsync(leaseMs + 1);
+      finishWrite();
+      expect((await rotation).status).toBe('refreshed');
+    } finally {
+      finishWrite();
+      vi.useRealTimers();
+    }
+  });
 
   it('distributes a spawn-preflight rotation to registered targets (RR-1: rotate+distribute is one transaction)', async () => {
     const harness = await buildGroupHomeOwnershipHarness();
@@ -2814,9 +2930,9 @@ afterEach(() => {
   });
 
   it('reports runtime-auth refresh as failed when the failing active Claude home cannot be rematerialized', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-runtime-auth-remat-blocked-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-runtime-auth-remat-blocked-'));
-    const sourceHomeDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-source-home-blocked-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-runtime-auth-remat-blocked-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-runtime-auth-remat-blocked-');
+    const sourceHomeDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-source-home-blocked-');
 
     const credentials = {
       token: 'happy-token',
@@ -2943,8 +3059,8 @@ afterEach(() => {
   });
 
   it('reports runtime-auth refresh as failed when the requested live session has no registered rematerialization target', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-runtime-auth-missing-target-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-runtime-auth-missing-target-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-runtime-auth-missing-target-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-runtime-auth-missing-target-');
 
     const credentials = {
       token: 'happy-token',
@@ -3068,8 +3184,8 @@ afterEach(() => {
   });
 
   it('does not restart affected Claude targets when external credential rematerialization is blocking', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-external-update-blocked-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-external-update-blocked-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-external-update-blocked-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-external-update-blocked-');
 
     const credentials = {
       token: 'happy-token',
@@ -3183,8 +3299,8 @@ afterEach(() => {
   });
 
   it('does not restart a multi-service target when any rematerialized binding is blocking', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-external-update-multi-blocked-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-external-update-multi-blocked-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-external-update-multi-blocked-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-external-update-multi-blocked-');
 
     const credentials = {
       token: 'happy-token',
@@ -3314,8 +3430,8 @@ afterEach(() => {
   });
 
   it('clears a stale id token but preserves friendly account email when the refresh response omits id_token', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -3411,8 +3527,8 @@ afterEach(() => {
   });
 
   it.each([false, true])('refreshes Codex bridge tokens without rolling back a superseding pool cutover (cutover=%s)', async (cutover) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -3584,8 +3700,8 @@ afterEach(() => {
   });
 
   it('refreshes Codex bridge tokens into the selected stable profile home', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-target-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-bridge-target-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-target-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-bridge-target-');
 
     const credentials = {
       token: 'happy-token',
@@ -3694,8 +3810,8 @@ afterEach(() => {
   });
 
   it('returns the CURRENT Codex access token without rotating when valid and forceRefresh is not set (F6)', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-noforce-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-bridge-noforce-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-noforce-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-bridge-noforce-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(11) },
@@ -3786,8 +3902,8 @@ afterEach(() => {
   });
 
   it('does not cold-cache adopt a future-dated Codex token contradicted by canonical credential health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-health-gate-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-bridge-health-gate-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-health-gate-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-bridge-health-gate-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(19) },
@@ -3882,8 +3998,8 @@ afterEach(() => {
   });
 
   it('adopts a newer current Codex token despite stale predecessor reauth health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-newer-token-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-bridge-newer-token-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-newer-token-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-bridge-newer-token-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(20) },
@@ -3968,8 +4084,8 @@ afterEach(() => {
   it('serves the session-owned Codex profile and IGNORES a caller-named foreign profile (identity-only authz)', async () => {
     // Identity-only authz: the caller cannot pick which credential is served. A request naming a
     // foreign `victim-profile` serves the session's OWN `owner-profile` token, never the victim's.
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-authz-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-bridge-authz-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-authz-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-bridge-authz-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(12) },
@@ -4059,8 +4175,8 @@ afterEach(() => {
   });
 
   it('accepts Codex bridge requests for the session-owned profile binding', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-authz-ok-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-bridge-authz-ok-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-authz-ok-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-bridge-authz-ok-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(13) },
@@ -4144,8 +4260,8 @@ afterEach(() => {
   });
 
   it('rejects Codex bridge requests from unknown sessions', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-bridge-authz-unknown-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-bridge-authz-unknown-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-bridge-authz-unknown-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-bridge-authz-unknown-');
     const credentials = {
       token: 'happy-token',
       encryption: { type: 'legacy', secret: new Uint8Array(32).fill(14) },
@@ -4184,8 +4300,8 @@ afterEach(() => {
   });
 
   it('waits and re-reads credentials when another daemon owns the refresh lease for spawn preflight', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-lease-wait-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-lease-wait-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-lease-wait-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-lease-wait-');
 
     const credentials = {
       token: 'happy-token',
@@ -4293,8 +4409,8 @@ afterEach(() => {
   it.each(['expired', 'empty_token', 'non_oauth'] as const)(
     'does not adopt a changed but unusable %s credential after losing the refresh lease',
     async (candidateKind) => {
-      const baseDir = await mkdtemp(join(tmpdir(), `happier-connected-services-refresh-lease-unusable-${candidateKind}-`));
-      const activeServerDir = await mkdtemp(join(tmpdir(), `happier-connected-services-server-lease-unusable-${candidateKind}-`));
+      const baseDir = await createIsolatedConnectedServicesTestDir(`happier-connected-services-refresh-lease-unusable-${candidateKind}-`);
+      const activeServerDir = await createIsolatedConnectedServicesTestDir(`happier-connected-services-server-lease-unusable-${candidateKind}-`);
       const credentials = {
         token: 'happy-token',
         encryption: { type: 'legacy', secret: new Uint8Array(32).fill(17) },
@@ -4409,8 +4525,8 @@ afterEach(() => {
   );
 
   it('re-reads the canonical credential after a two-controller lease handoff and never submits the consumed predecessor', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-two-controller-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-two-controller-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-two-controller-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-two-controller-');
     const now = 1_000_000;
     const credentials: Credentials = {
       token: 'happy-token',
@@ -4550,8 +4666,8 @@ afterEach(() => {
   });
 
   it('rejects a post-persist same-token credential that moved beyond the minted revision', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-post-persist-aba-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-post-persist-aba-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-post-persist-aba-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-post-persist-aba-');
     const now = 1_000_000;
     const sourceRevision = 'csr_abcdefghijklmnopqrstuv';
     const mintedRevision = 'csr_bcdefghijklmnopqrstuvw';
@@ -4634,8 +4750,8 @@ afterEach(() => {
   });
 
   it('does not adopt a changed credential that expires while the lease is being acquired', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-lease-clock-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-lease-clock-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-lease-clock-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-lease-clock-');
     let clock = 1_000_000;
     const initialNow = clock;
     const credentials = {
@@ -4734,8 +4850,8 @@ afterEach(() => {
   });
 
   it('serializes forced refreshes for the same binding inside one daemon process', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-singleflight-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-singleflight-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-singleflight-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-singleflight-');
 
     const credentials = {
       token: 'happy-token',
@@ -4826,8 +4942,8 @@ afterEach(() => {
   });
 
   it('shares a forced refresh result with joiners while leaf I/O owns timeout behavior', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-singleflight-timeout-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-singleflight-timeout-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-singleflight-timeout-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-singleflight-timeout-');
 
     const credentials = {
       token: 'happy-token',
@@ -4928,8 +5044,8 @@ afterEach(() => {
   });
 
   it('keeps a joining spawn preflight behind completion when the shared result failed to rotate a credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-join-not-needed-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-join-not-needed-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-join-not-needed-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-join-not-needed-');
     const now = 1_000_000;
     const credentials = {
       token: 'happy-token',
@@ -5025,8 +5141,8 @@ afterEach(() => {
   });
 
   it('does not satisfy a forced refresh from an in-flight non-forced not-needed refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-force-class-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-force-class-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-force-class-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-force-class-');
 
     const credentials = {
       token: 'happy-token',
@@ -5133,8 +5249,8 @@ afterEach(() => {
   });
 
   it('coalesces a concurrent forced and non-forced refresh of the same near-expiry binding into one rotation', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-coalesce-rotation-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-coalesce-rotation-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-coalesce-rotation-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-coalesce-rotation-');
 
     const credentials = {
       token: 'happy-token',
@@ -5247,8 +5363,8 @@ afterEach(() => {
   });
 
   it('runs a forced refresh after an in-flight forced refresh adopts the first rotation', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-forced-join-forced-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-forced-join-forced-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-forced-join-forced-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-forced-join-forced-');
 
     const credentials = {
       token: 'happy-token',
@@ -5340,8 +5456,8 @@ afterEach(() => {
   });
 
   it('still allows a sequential forced refresh after a prior refresh completes', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-sequential-forced-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-sequential-forced-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-sequential-forced-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-sequential-forced-');
 
     const credentials = {
       token: 'happy-token',
@@ -5432,8 +5548,8 @@ afterEach(() => {
   });
 
   it('refreshes distinct bindings concurrently without cross-binding serialization', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-distinct-bindings-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-distinct-bindings-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-distinct-bindings-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-distinct-bindings-');
 
     const credentials = {
       token: 'happy-token',
@@ -5522,8 +5638,8 @@ afterEach(() => {
   });
 
   it('propagates a refresh rejection to every coalesced joiner of the same binding', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-error-propagation-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-error-propagation-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-error-propagation-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-error-propagation-');
 
     const credentials = {
       token: 'happy-token',
@@ -5664,8 +5780,8 @@ afterEach(() => {
   });
 
   it('persists reauth-required credential health for invalid provider refresh grants without raw provider bodies', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-invalid-grant-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-invalid-grant-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-invalid-grant-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-invalid-grant-');
 
     const credentials = {
       token: 'happy-token',
@@ -5837,8 +5953,8 @@ afterEach(() => {
   });
 
   it('does not harvest a Claude Code refresh token from a materialized profile home before persisting invalid-grant health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-claude-harvest-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-claude-harvest-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-claude-harvest-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-claude-harvest-');
 
     const credentials = {
       token: 'happy-token',
@@ -5983,8 +6099,8 @@ afterEach(() => {
   });
 
   it('warns when credential health persistence fails after refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-health-warn-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-health-warn-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-health-warn-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-health-warn-');
 
     const credentials = {
       token: 'happy-token',
@@ -6089,8 +6205,8 @@ afterEach(() => {
   });
 
   it('reprobes scheduled reconnect-required credentials and clears health after a successful refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-needs-reauth-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-needs-reauth-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-needs-reauth-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-needs-reauth-');
 
     const credentials = {
       token: 'happy-token',
@@ -6191,8 +6307,8 @@ afterEach(() => {
   });
 
   it('backs off scheduled reconnect-required reprobes after a failed probe', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-needs-reauth-backoff-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-needs-reauth-backoff-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-needs-reauth-backoff-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-needs-reauth-backoff-');
 
     const credentials = {
       token: 'happy-token',
@@ -6293,8 +6409,8 @@ afterEach(() => {
   });
 
   it('returns an honest blocked-health spawn preflight result before the expiry-window shortcut', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-spawn-health-gate-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-spawn-health-gate-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-spawn-health-gate-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-spawn-health-gate-');
 
     const credentials = {
       token: 'happy-token',
@@ -6379,8 +6495,8 @@ afterEach(() => {
   });
 
   it('honors forced Claude spawn preflight refresh for future-dated OAuth credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-forced-claude-spawn-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-forced-claude-spawn-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-forced-claude-spawn-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-forced-claude-spawn-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -6477,8 +6593,8 @@ afterEach(() => {
   });
 
   it('redacts profile-health read failures before refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-spawn-health-read-redaction-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-spawn-health-read-redaction-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-spawn-health-read-redaction-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-spawn-health-read-redaction-');
 
     const credentials = {
       token: 'happy-token',
@@ -6589,8 +6705,8 @@ afterEach(() => {
       for (const entry of entries) {
         for (const expiry of expiries) {
           it(`${entry}: ${healthCase.name}, with ${expiry.name}`, async () => {
-            const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-unread-health-'));
-            const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-unread-health-'));
+            const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-unread-health-');
+            const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-unread-health-');
             const credentials = {
               token: 'happy-token',
               encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
@@ -6672,8 +6788,8 @@ afterEach(() => {
   });
 
   it('lets forced quota-bridge refresh bypass reconnect-required backoff and clear health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-quota-health-gate-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-quota-health-gate-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-quota-health-gate-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-quota-health-gate-');
 
     const credentials = {
       token: 'happy-token',
@@ -6770,8 +6886,8 @@ afterEach(() => {
   });
 
   it('refreshes the active group profile and re-materializes the selected group home for tracked group spawn targets', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -6902,8 +7018,8 @@ afterEach(() => {
   });
 
   it('continues refreshing other bindings when one binding refresh fails', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-');
 
     const credentials = {
       token: 'happy-token',
@@ -7058,8 +7174,8 @@ afterEach(() => {
 
   it.each(['missing', 'joined', 'present', 'unavailable', 'different_user'] as const)(
     'enriches unexpired provider context through the credential authority (%s)', async (context) => {
-      const baseDir = await mkdtemp(join(tmpdir(), 'happier-context-enrichment-'));
-      const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-context-server-'));
+      const baseDir = await createIsolatedConnectedServicesTestDir('happier-context-enrichment-');
+      const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-context-server-');
       const now = 1_000_000;
       const credentials = {
         token: 'happy-token',
@@ -7182,8 +7298,8 @@ afterEach(() => {
   );
 
   it('preserves stored OAuth scope and token type when refresh omits them', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-scope-preserve-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-scope-preserve-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-scope-preserve-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-scope-preserve-');
     const now = 1_000_000;
     const credentials = {
       token: 'happy-token',
@@ -7268,8 +7384,8 @@ afterEach(() => {
   });
 
   it('updates stored OAuth scope and token type when refresh returns replacements', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-refresh-scope-update-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-refresh-scope-update-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-scope-update-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-scope-update-');
     const now = 1_000_000;
     const credentials = {
       token: 'happy-token',

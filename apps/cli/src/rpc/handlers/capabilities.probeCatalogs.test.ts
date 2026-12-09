@@ -17,7 +17,7 @@ import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
 import { createEncryptedRpcTestClient } from './encryptedRpc.testkit';
 import { registerCapabilitiesHandlers } from './capabilities';
-// Load the real lazy RPC dependencies before starting the credential fixture's request clock.
+// Load the real lazy RPC dependencies before starting the credential or cancellation request clocks.
 import '@/api/api';
 import * as openCodeServer from '@/backends/opencode/server/openCodeManagedServer';
 import { openCodePreflightSessionControlsProbeAdapter } from '@/backends/opencode/preflight/openCodePreflightSessionControlsProbeAdapter';

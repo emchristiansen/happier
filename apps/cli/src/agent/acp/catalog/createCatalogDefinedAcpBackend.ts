@@ -57,7 +57,7 @@ export function createCatalogDefinedAcpBackend(
     permissionMode: options.permissionMode,
     getPermissionMode: options.getPermissionMode,
     providerTurnSource: options.providerTurnSource,
-    transportHandler: resolveAcpCatalogTransportHandler(config.transportProfile, agentId),
+    transportHandler: resolveAcpCatalogTransportHandler(config.transportProfile, agentId, config.requiresPromptStopReason),
     declaredSessionLoadSupport: config.supportsLoadSession,
   });
 

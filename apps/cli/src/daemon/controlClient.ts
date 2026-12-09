@@ -1,3 +1,4 @@
+import { SessionSwitchAccountResultSchema, type SessionSwitchAccountRequest } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 /**
  * HTTP client helpers for daemon communication
  * Used by CLI commands to interact with running daemon
@@ -47,6 +48,8 @@ import {
   type ConnectedServiceTurnLifecycleResult,
   NATIVE_PROVIDER_TURN_SOURCE_HEADER,
   TURN_COMPLETION_CONTRACT_HEADER,
+  RUNNER_BOUNDARY_SOURCE_HEADER,
+  type RunnerBoundarySource,
   type TurnCompletionContract,
   NativeProviderTurnSourceSchema,
   type NativeProviderTurnSource,
@@ -126,6 +129,7 @@ type DaemonPostOptions = DaemonControlRequestOptions & {
   authScope?: DaemonPostAuthScope;
   nativeProviderSource?: NativeProviderTurnSource;
   turnCompletionContract?: TurnCompletionContract;
+  runnerBoundarySource?: RunnerBoundarySource;
 };
 
 const DEFAULT_DAEMON_HTTP_TIMEOUT_MS = 10_000;
@@ -493,6 +497,9 @@ async function daemonPost(path: string, body?: any, options: DaemonPostOptions =
       }
       headers[NATIVE_PROVIDER_TURN_SOURCE_HEADER] = JSON.stringify(NativeProviderTurnSourceSchema.parse(options.nativeProviderSource));
     }
+    if (path === '/connected-service-turn-lifecycle') {
+      headers[RUNNER_BOUNDARY_SOURCE_HEADER] = options.runnerBoundarySource ?? 'runner';
+    }
     if (options.turnCompletionContract) {
       if (path !== '/connected-service-turn-lifecycle') throw new Error('Turn completion contract is scoped to turn lifecycle');
       headers[TURN_COMPLETION_CONTRACT_HEADER] = options.turnCompletionContract;
@@ -611,6 +618,12 @@ export function resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs(
   );
 }
 
+export async function requestDaemonSessionSwitchAccount(body: SessionSwitchAccountRequest) {
+  const result = await daemonPost('/session/switch-account', body, { timeoutMs: resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs() });
+  const decoded = SessionSwitchAccountResultSchema.safeParse(result);
+  return decoded.success ? decoded.data : { ok: false as const, errorCode: 'daemon_switch_unavailable' };
+}
+
 export async function requestDaemonSessionConnectedServiceAuthSwitch(
   body: Readonly<{
     sessionId: string;
@@ -683,11 +696,13 @@ export async function notifyDaemonConnectedServiceTurnLifecycle(
   options: DaemonControlRequestOptions & {
     nativeProviderSource?: NativeProviderTurnSource;
     turnCompletionContract?: TurnCompletionContract;
+    runnerBoundarySource?: RunnerBoundarySource;
   } = {},
 ): Promise<ConnectedServiceTurnLifecycleResult | { error?: string }> {
   const response = await daemonPost('/connected-service-turn-lifecycle', {
     sessionId: body.sessionId,
     event: body.event,
+    ...(body.acpPromptStopReason ? { acpPromptStopReason: body.acpPromptStopReason } : {}),
     ...(body.terminalStatus ? { terminalStatus: body.terminalStatus } : {}),
     ...(body.turnId ? { turnId: body.turnId } : {}),
     ...(body.requestedAction ? { requestedAction: body.requestedAction } : {}),

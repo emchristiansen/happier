@@ -72,9 +72,11 @@ function applyResults(
 }
 
 describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
-  it('reports an untyped policy refusal without throwing or authorizing a restart', async () => {
+  it('turns a refused live application into a restart requirement, without throwing, and reports a target it cannot capture', async () => {
     // Regression: this used to throw connected_service_refreshed_auth_application_failed:
     // hot_apply_restart_required, which escaped the account changes sync before its cursor saved.
+    // A refused live application is applied by a restart; with no captured runner there is nothing
+    // to restart, which is reported by its own reason.
     const restartAfterAuthUpdated = vi.fn(async (_event: AuthUpdatedEvent) => {});
     const onRestartRequired = vi.fn();
     const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
@@ -98,8 +100,32 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       serviceId: 'claude-subscription',
       profileId: 'work',
       errorCode: 'hot_apply_restart_required',
-      reason: 'policy_refusal',
+      restartRequirement: {
+        kind: 'restart_resume', source: 'live_apply_refused', serviceId: 'claude-subscription',
+        profileId: 'work', groupId: null, generation: null, credentialRevision: null,
+      },
+      runtimeIdentityKey: 'runtime-1',
+      reason: 'restart_target_identity_missing',
     });
+  });
+
+  it('excludes a session refused for holding no pool binding, without throwing, and restarts the others', async () => {
+    const restartAfterAuthUpdated = vi.fn(async (_event: AuthUpdatedEvent) => {});
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth: applyResults({
+        s1: { ok: false, errorCode: 'single_account_binding_refused' },
+        s2: { ok: true, action: 'restart_requested' },
+      }),
+      restartAfterAuthUpdated,
+      onRestartRequired: vi.fn(),
+      ...unlockedSessions(),
+    });
+
+    await expect(handler(refreshEvent('claude-subscription', 'work', [
+      spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId: 'claude-subscription', profileId: 'work' }),
+      spawnTarget({ pid: 2, sessionId: 's2', agentId: 'claude', serviceId: 'claude-subscription', profileId: 'work' }),
+    ]))).resolves.toBeDefined();
+    expect(restartAfterAuthUpdated).toHaveBeenCalledTimes(1);
   });
 
   it('still throws for other application failures, before any restart', async () => {
@@ -137,8 +163,10 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
     ]));
 
     expect(result).toEqual({ appliedRuntimeIdentityKeys: new Set(['runtime-1']) });
-    expect(onRestartRequired).toHaveBeenCalledTimes(1);
+    // Both refusals of a live application become restart requirements.
+    expect(onRestartRequired).toHaveBeenCalledTimes(2);
     expect(onRestartRequired).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's2', pid: 2 }));
+    expect(onRestartRequired).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's3', pid: 3 }));
   });
 
   describe('with the real restart handler and lifecycle descriptors', () => {
@@ -505,6 +533,33 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       expect(outcome).toEqual({ appliedRuntimeIdentityKeys: new Set() });
     });
   });
+  describe('a refused live application is applied by restarting the runner (2026-12-08)', () => {
+    it.each(['hot_apply_restart_required', 'restart_disallowed_by_execution_policy'])('requests the restart through the real Claude descriptor: %s', async (errorCode) => {
+      const { resolveConnectedServiceCredentialLifecycleDescriptor } = await import('@/backends/catalog');
+      const serviceId = 'claude-subscription' as const;
+      const revision = 'csr_abcdefghijklmnopqrstuv' as const;
+      const tracked: TrackedSession = { pid: 1, startedBy: 'daemon', happySessionId: 's1' };
+      const requestRestartSignal = vi.fn(async (_params: RestartSignalParams) => ({ signaled: true }));
+      const restart = createConnectedServicesAuthUpdatedRestartHandler({
+        pidToTrackedSession: new Map([[1, tracked]]),
+        resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
+        resolveProcessGroupPid: () => 1, requestRestartSignal, restartSignalDelayMs: 0,
+      });
+      const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+        applyRefreshedAuth: async () => ({ ok: false, errorCode }),
+        captureRestartTarget: () => ({ tracked, isCurrent: async () => true }),
+        restartAfterAuthUpdated: restart, onRestartRequired: vi.fn(), ...unlockedSessions(),
+      });
+      await handler({
+        ...refreshEvent(serviceId, 'work', [spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId, profileId: 'work' })]),
+        credentialRevision: revision,
+      });
+      // Before: logged as policy_refusal and dropped; the runner kept its old home.
+      expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+      expect(requestRestartSignal.mock.calls[0]?.[0]).toMatchObject({ tracked, sessionId: 's1', target: { serviceId, profileId: 'work', credentialRevision: revision } });
+    });
+  });
+
   describe('post-hot-apply restart requirements', () => {
     const serviceId = 'claude-subscription' as const;
     const revision = 'csr_abcdefghijklmnopqrstuv' as const;

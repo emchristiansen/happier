@@ -151,7 +151,11 @@ function proofMatchesSelectedConnectedIdentity(params: Readonly<{
     if (selected.selection === 'group') {
       return proven.selection === 'group' && proven.groupId === selected.groupId;
     }
-    return proven.selection !== 'group' && proven.profileId === selected.profileId;
+    if (proven.selection !== 'group') return proven.profileId === selected.profileId;
+    // A run that names one account is bound to its provider's one pool, never to the account
+    // (Eric, 2026-12-08; resolveConnectedServiceAuthForSpawn maps it). The pool proves the run when it
+    // starts on the named account, or when the pool chooses its own member (a shared pool).
+    return proven.initialProfileId === undefined || proven.initialProfileId === selected.profileId;
   });
 }
 

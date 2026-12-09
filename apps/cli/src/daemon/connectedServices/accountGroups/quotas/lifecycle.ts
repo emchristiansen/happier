@@ -103,6 +103,7 @@ function readMemberRuntimeStates(input: Readonly<{
     const projectedState = projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(
       snapshot,
       input.group.policy.quotaLimitSelection,
+      input.group,
     );
     if (!projectedState) return { status: 'insufficient_evidence' };
     memberStatesByProfileId.set(
@@ -155,6 +156,7 @@ export function evaluateConnectedServiceAuthGroupQuotaLifecycle(input: Readonly<
   if (policy.strategy === 'manual') return noEdge({ status: 'unblocked' });
 
   const selection = selectConnectedServiceAuthGroupCandidate({
+    group: input.group,
     lastSwitchReason: input.group.state.lastSwitchReason,
     lastSwitchAt: input.group.state.lastSwitchAt,
     nowMs: input.nowMs,

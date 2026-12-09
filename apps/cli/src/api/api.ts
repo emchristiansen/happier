@@ -32,8 +32,11 @@ import { HttpStatusError } from './client/httpStatusError';
 import { resolveServerHttpBaseUrl } from './client/serverHttpBaseUrl';
 import {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
+  ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   createConnectedServiceCredentialApi,
+  throwConnectedServiceGroupGenerationConflictIfPresent,
   getConfirmedAccountEncryptionMode,
   type ConnectedServiceAuthGroupApi,
   type ConnectedServiceCredentialHealthApi,
@@ -67,6 +70,7 @@ import {
   CONNECTED_SERVICE_AUTH_GROUP_SWITCH_REASON_HEADER,
   CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
   appendConnectedServiceAuthGroupReaderCapabilities,
+  ConnectedServiceAuthGroupPatchRequestV1Schema,
   ConnectedServiceAuthGroupErrorResponseV1Schema,
   ConnectedServiceAuthGroupResponseV1Schema,
   ConnectedServiceCredentialHealthV1Schema,
@@ -113,6 +117,8 @@ import { lazySchema } from '@happier-dev/protocol';
 
 export {
   ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
+  ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   ConnectedServiceCredentialHealthReadUnavailableError,
   ConnectedServiceCredentialUnsupportedFormatError,
@@ -1069,6 +1075,38 @@ export class ApiClient {
     return await this.connectedServiceCredentialApi.listConnectedServiceAuthGroups(params);
   }
 
+  async updateConnectedServiceAuthGroupPolicy(params: {
+    serviceId: ConnectedServiceId;
+    groupId: string;
+    expectedGeneration: number;
+    softSwitchRemainingPercent: number;
+  }): Promise<ConnectedServiceAuthGroupV1> {
+    const serverUrl = resolveServerHttpBaseUrl();
+    const serviceId = encodeURIComponent(params.serviceId);
+    const groupId = encodeURIComponent(params.groupId);
+    const body = ConnectedServiceAuthGroupPatchRequestV1Schema.parse({
+      expectedGeneration: params.expectedGeneration,
+      policy: { softSwitchRemainingPercent: params.softSwitchRemainingPercent },
+    });
+    try {
+      const response = await axios.patch(
+        appendConnectedServiceAuthGroupReaderCapabilities(`${serverUrl}/v3/connect/${serviceId}/groups/${groupId}`),
+        body,
+        {
+          headers: {
+            Authorization: `Bearer ${this.credential.token}`,
+            [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
+          },
+          timeout: resolveConnectedServicesServerApiTimeoutMs(),
+        },
+      );
+      return ConnectedServiceAuthGroupResponseV1Schema.parse(response.data).group;
+    } catch (error) {
+      throwConnectedServiceGroupGenerationConflictIfPresent(error);
+      throw error;
+    }
+  }
+
   async updateConnectedServiceAuthGroupActiveProfile(params: {
     serviceId: ConnectedServiceId;
     groupId: string;
@@ -1177,6 +1215,12 @@ export class ApiClient {
       }
       return parsed.data.group;
     } catch (error: unknown) {
+      // Older strict member schemas return the generic validation response for the new guard.
+      if (axios.isAxiosError(error) && error.response?.status === 400
+        && readResponseErrorCode(error.response.data) === 'invalid-params'
+        && memberStates.some((member) => member.expectedCredentialRevision !== undefined)) {
+        throw new ConnectedServiceAuthGroupGuardedMemberPatchRejectedError();
+      }
       if (axios.isAxiosError(error) && error.response?.status === 409) {
         const parsed = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(error.response.data);
         if (parsed.success && parsed.data.error === 'connect_group_generation_conflict' && parsed.data.generation !== undefined) {
@@ -1188,6 +1232,9 @@ export class ApiClient {
           && parsed.data.runtimeStateRevision !== undefined
         ) {
           throw new ConnectedServiceAuthGroupRuntimeStateRevisionConflictError(parsed.data.runtimeStateRevision);
+        }
+        if (parsed.success && parsed.data.error === 'connect_group_member_credential_revision_conflict') {
+          throw new ConnectedServiceAuthGroupMemberCredentialRevisionConflictError();
         }
       }
       logServerEndpointFailure({

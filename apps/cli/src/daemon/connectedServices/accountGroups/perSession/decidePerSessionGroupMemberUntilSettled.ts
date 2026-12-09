@@ -19,7 +19,19 @@ export async function decidePerSessionGroupMemberUntilSettled(
   input: DecidePerSessionGroupMemberInput,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<SettledPerSessionAssignmentDecision> {
-  let decision = await decidePerSessionGroupMember(input);
+  return await settleUnresolvedPerSessionDecision(input, await decidePerSessionGroupMember(input), wait);
+}
+
+/**
+ * Continues one decision whose first pass left its reservation unsettled (`custody_unresolved`),
+ * retrying the same durable proposal under the same deadline (R4). The first pass is the caller's.
+ */
+export async function settleUnresolvedPerSessionDecision(
+  input: DecidePerSessionGroupMemberInput,
+  firstPass: PerSessionAssignmentDecision,
+  wait: (ms: number) => Promise<void>,
+): Promise<SettledPerSessionAssignmentDecision> {
+  let decision = firstPass;
   while (decision.kind === 'custody_unresolved') {
     const remainingMs = decision.deadlineAtMs - input.nowMs();
     if (remainingMs > 0) await wait(Math.min(PER_SESSION_CUSTODY_RETRY_INTERVAL_MS, remainingMs));

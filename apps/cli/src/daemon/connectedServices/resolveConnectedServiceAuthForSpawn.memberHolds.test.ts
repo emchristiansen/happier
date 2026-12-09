@@ -15,7 +15,7 @@ import {
 } from './accountGroups/holds/connectedServiceMemberHolds';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from './connectedServiceSpawnNativeSource';
-import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings } from './resolveConnectedServiceAuthForSpawn';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from './runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
 
 const NOW = 2_000_000_000_000;
@@ -94,7 +94,7 @@ async function spawnWith(input: Readonly<{
       restartSession: async () => {},
     } as unknown as Parameters<typeof createDaemonConnectedServiceAuthGroupSwitchCoordinator>[0])
     : null;
-  const outcome = await resolveConnectedServiceAuthForSpawn({
+  const outcome = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     agentId: 'claude',
     connectedServicesBindingsRaw: {
       v: 1,
@@ -114,7 +114,7 @@ async function spawnWith(input: Readonly<{
     processEnv: { HOME: join(dir, 'home') },
     readMemberHolds,
     authGroupSwitchCoordinator,
-  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawn>[0]).then(
+  } as unknown as Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0]).then(
     () => ({ kind: 'resolved' as const, error: null }),
     (error: unknown) => ({ kind: 'refused' as const, error }),
   );

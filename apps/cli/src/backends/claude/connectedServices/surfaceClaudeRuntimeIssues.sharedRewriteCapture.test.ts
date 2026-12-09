@@ -106,6 +106,7 @@ describe('request identity capture against the real shared group writer', () => 
         resolveTargetCredential: async () => ({ credentialRevision: move.credentialRevision as never, record: credential(move.profileId, 'b') }),
         validateCurrentness: async () => ({ current: true }),
         readMemberHolds: async () => ({ status: 'readable', holdsByProfileId: new Map() } as never),
+        isPerSessionPool: async () => false,
         nowMs: () => Date.now(),
         recordGroupGenerationApplied: () => {},
       }),

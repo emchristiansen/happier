@@ -540,7 +540,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
     expect(removeSessionMarker).not.toHaveBeenCalledWith(43213);
   });
 
-  it('reattaches a live marker and clears a stale connected-service restart intent without replaying it', async () => {
+  it('reattaches a live marker and returns its pending connected-service restart intent, keeping the durable record', async () => {
     vi.mocked(listSessionMarkers).mockResolvedValue([
       {
         pid: 24680,
@@ -583,9 +583,13 @@ describe('reattachTrackedSessionsFromMarkers', () => {
       vendorResumeId: 'claude-live-thread',
       reattachedFromDiskMarker: true,
     }));
-    expect(result.connectedServiceRestartIntents).toEqual([]);
+    // The intent is settled only by the restart it records (respawn success or a refused signal), so a
+    // daemon restart before the turn ends re-requests the restart instead of losing it.
+    expect(result.connectedServiceRestartIntents).toEqual([
+      { sessionId: 'session-live-restart', pid: 24680, requestedAtMs: 1_000 },
+    ]);
     expect(result.recoveredLiveSessionIds).toEqual(['session-live-restart']);
-    expect(clearSessionMarkerConnectedServiceRestartIntent).toHaveBeenCalledWith(24680);
+    expect(clearSessionMarkerConnectedServiceRestartIntent).not.toHaveBeenCalledWith(24680);
     expect(removeSessionMarker).not.toHaveBeenCalledWith(24680);
   });
 
