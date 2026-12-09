@@ -338,6 +338,14 @@ export class PerSessionAssignmentLedger {
   }
 
   /**
+   * Whether a later decision replaces this one (`replacesDecisionIds`). A replaced decision is no
+   * session's target, whatever its own state still says: nothing may resume, replay or apply it.
+   */
+  isReplaced(decisionId: string): boolean {
+    return this.list().some((entry) => entry.replacesDecisionIds?.includes(decisionId) === true);
+  }
+
+  /**
    * Live local decisions per member for degraded selection (pending and applied both count) until
    * their reservation is released.
    */

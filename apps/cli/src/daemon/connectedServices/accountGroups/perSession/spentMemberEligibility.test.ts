@@ -86,6 +86,7 @@ async function drawAt(strategy: (typeof STRATEGIES)[number], sample: number, swi
     currentProfileId: switchReason ? 'a' : null,
     reservationApi: null,
     localReservationCountsByProfileId: () => new Map<string, number>(),
+    recentFailedAttemptCountsByProfileId: new Map<string, number>(),
     uniformSample: () => sample,
     persistProposal: async (_proposal: PerSessionAssignmentProposal) => {},
     deadlineAtMs: NOW + 60_000,
@@ -130,9 +131,67 @@ describe('a spent or held member is never drawn', () => {
     expect(isPerSessionMemberEligible(overlapping, 'b', RESET_AT_MS + 1, QUOTA_FRESHNESS_MS, [], true)).toBe(true);
   });
 
-  it('a usage-limit failure with no reset keeps only the policy cooldown, which per_session_uniform failover treats as a hint', () => {
-    const state = switchState('per_session_uniform', null);
-    expect(isPerSessionMemberEligible(state, 'b', NOW, QUOTA_FRESHNESS_MS, [], false)).toBe(false);
-    expect(isPerSessionMemberEligible(state, 'b', NOW, QUOTA_FRESHNESS_MS, [], true)).toBe(true);
+  it.each(STRATEGIES)('%s: a usage-limit failure with no reset stands after the cooldown, until fresh quota proves room', (strategy) => {
+    // 2026-12-08: Claude names no reset for a spent weekly window; the member was drawn again 30 s
+    // (cooldownMs) after each usage limit.
+    const state = switchState(strategy, null);
+    const afterCooldown = NOW + 24 * 60 * 60 * 1000;
+    for (const transientExclusionsAllowed of [false, true]) {
+      expect(isPerSessionMemberEligible(state, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], transientExclusionsAllowed)).toBe(false);
+    }
+    // A quota read after the failure that shows room on every window ends it.
+    const memberStatesByProfileId = new Map(state.memberStatesByProfileId);
+    memberStatesByProfileId.set('b', {
+      ...memberStatesByProfileId.get('b'),
+      quotaSnapshot: {
+        capturedAtMs: afterCooldown - 1_000,
+        effectiveRemainingPercent: 40,
+        meters: [
+          { meterId: 'five_hour', limitCategory: 'usage_limit', remainingPct: 80, resetAtMs: afterCooldown + 3_600_000, providerLimitId: null },
+          { meterId: 'seven_day', limitCategory: 'usage_limit', remainingPct: 40, resetAtMs: afterCooldown + 86_400_000, providerLimitId: null },
+        ],
+      },
+    });
+    const proved = { ...state, memberStatesByProfileId } as ConnectedServiceAuthGroupSwitchState;
+    expect(isPerSessionMemberEligible(proved, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], false)).toBe(true);
+  });
+
+  it.each(STRATEGIES)('%s: a reading that leaves the weekly window unknown does not end a usage limit', (strategy) => {
+    const state = switchState(strategy, null);
+    const afterCooldown = NOW + 60_000;
+    const memberStatesByProfileId = new Map(state.memberStatesByProfileId);
+    memberStatesByProfileId.set('b', {
+      ...memberStatesByProfileId.get('b'),
+      quotaSnapshot: {
+        capturedAtMs: afterCooldown - 1_000,
+        effectiveRemainingPercent: 80,
+        meters: [
+          { meterId: 'five_hour', limitCategory: 'usage_limit', remainingPct: 80, resetAtMs: afterCooldown + 3_600_000, providerLimitId: null },
+          { meterId: 'seven_day', limitCategory: 'usage_limit', remainingPct: null, resetAtMs: null, providerLimitId: null, reliable: false },
+        ],
+      },
+    });
+    const unknownWeek = { ...state, memberStatesByProfileId } as ConnectedServiceAuthGroupSwitchState;
+    expect(isPerSessionMemberEligible(unknownWeek, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], true)).toBe(false);
+  });
+
+  it('per_session_uniform failover never restarts its hop onto a member whose usage limit stands', async () => {
+    // a just failed; b hit a usage limit that named no reset a day ago and nothing has proved room
+    // since; c is held. Before this rule b was drawn once its 30 s cooldown had passed.
+    const policy = policyOf('per_session_uniform');
+    const members = ['a', 'b', 'c'].map((profileId, index) => ({ profileId, priority: index + 1, createdAtMs: index, enabled: true }));
+    const memberStatesByProfileId = new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>([
+      ['a', {}], ['b', spentState(policy, null)],
+    ]);
+    const decision = await decidePerSessionGroupMember({
+      serviceId: 'openai-codex', groupId: 'codex-all', sessionId: 'session-1', ownerMachineId: 'machine-1',
+      decisionId: 'decision-restart', policy, members, memberStatesByProfileId, memberHolds: heldC,
+      quotaFreshnessMs: QUOTA_FRESHNESS_MS, nowMs: () => NOW + 24 * 60 * 60 * 1000, currentProfileId: 'a',
+      reservationApi: null, localReservationCountsByProfileId: () => new Map<string, number>(),
+      recentFailedAttemptCountsByProfileId: new Map<string, number>(),
+      uniformSample: () => 0, persistProposal: async (_proposal: PerSessionAssignmentProposal) => {},
+      deadlineAtMs: NOW + 24 * 60 * 60 * 1000 + 60_000, switchReason: 'usage_limit',
+    });
+    expect(decision.kind).not.toBe('assigned');
   });
 });

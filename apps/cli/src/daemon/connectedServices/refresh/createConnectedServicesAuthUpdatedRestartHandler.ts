@@ -245,7 +245,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
       }
       if (required) {
         const requirement = required.requirement;
-        if (requirement.kind !== 'restart_resume' || requirement.source !== 'failed_adapter_hot_apply'
+        if (requirement.kind !== 'restart_resume' || (requirement.source !== 'failed_adapter_hot_apply' && requirement.source !== 'live_apply_refused')
           || !required.sessionId || !required.runtimeIdentityKey || !requirement.profileId || !requirement.credentialRevision
           || requirement.serviceId !== event.binding.serviceId || requirement.profileId !== event.binding.profileId
           || (requirement.groupId !== null && (requirement.generation === null || !Number.isSafeInteger(requirement.generation)))

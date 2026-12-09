@@ -226,6 +226,48 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
     expect(secondBinding.materializedAssignment.decisionId).toBe(firstBinding.materializedAssignment.decisionId);
   });
 
+  it('never replays a spawn decision a later decision of the session replaced, so its switch is not refused as superseded (2026-12-08)', async () => {
+    const f = await fixture();
+    recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
+    const spawn = (now: number) => resolveConnectedServiceAuthForSpawnOfExactBindings({
+      nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+      agentId: 'claude',
+      connectedServicesBindingsRaw: {
+        v: 1,
+        bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', initialProfileId: 'a' },
+        },
+      },
+      materializationKey: 'session-3',
+      activeServerDir: f.activeServerDir,
+      baseDir: f.baseDir,
+      credentials,
+      api: f.api,
+      processEnv: f.processEnv,
+      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots,
+      quotaFreshnessMs: 300_000,
+      nowMs: () => now,
+      sessionId: 'session-3',
+      perSessionAssignment: f.deps(() => 0.99),
+    });
+    const first = await spawn(NOW);
+    const firstDecisionId = (first!.connectedServicesBindings.bindingsByServiceId['claude-subscription'] as Record<string, any>)
+      .materializedAssignment.decisionId as string;
+    // A recovery replaced that pending target (its application failed); the spawn entry stays pending.
+    const replacing = f.ledger.get(firstDecisionId)!;
+    await f.ledger.recordProposal({
+      decisionId: 'recovery-session-3-x', sessionId: 'session-3', serviceId: 'claude-subscription', groupId: 'pool',
+      origin: 'recovery', proposal: { ...replacing.proposal, decisionId: 'recovery-session-3-x' },
+      replacesDecisionIds: [firstDecisionId], nowMs: NOW,
+    });
+    const second = await spawn(NOW + 1_000);
+    const secondBinding = second!.connectedServicesBindings.bindingsByServiceId['claude-subscription'] as Record<string, any>;
+    // Before: the replaced decision was replayed, and readPerSessionCommittedTargetProfileId (null for a
+    // replaced decision) made every switch's currentness check fail as credential_revision_superseded.
+    expect(secondBinding.materializedAssignment.decisionId).not.toBe(firstDecisionId);
+    expect(f.ledger.isReplaced(secondBinding.materializedAssignment.decisionId)).toBe(false);
+  });
+
   describe('member holds (composition with t_1b770ae5 HOLD-01/02)', () => {
     const heldView = (...profileIds: string[]): ConnectedServiceMemberHoldView => ({
       status: 'readable',

@@ -23,6 +23,6 @@ export function readPerSessionCommittedTargetProfileId(input: Readonly<{
   const ledger = new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(input.activeServerDir));
   const entry = ledger.get(decisionId);
   if (!entry) return null;
-  if (ledger.list().some((other) => other.replacesDecisionIds?.includes(decisionId))) return null;
+  if (ledger.isReplaced(decisionId)) return null;
   return entry.proposal.profileId;
 }

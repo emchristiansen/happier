@@ -302,13 +302,17 @@ function resolveRecentLimiterRetry(params: Readonly<{
   state: ConnectedServiceAuthGroupMemberRuntimeState | null;
   policy: ConnectedServiceAuthGroupPolicyV1;
   nowMs: number;
-}>): Readonly<{ reason: 'quota_exhausted' | 'capacity_limited'; retryAtMs: number }> | null {
+}>): Readonly<{ reason: 'quota_exhausted' | 'capacity_limited'; retryAtMs: number | null }> | null {
   const state = params.state;
   if (!state) return null;
   const lastFailureKind = state.lastFailureKind;
+  // A usage limit is known exhaustion, not a transient hint: it holds until evidence ends it
+  // (hasRecordedUsageLimitAwaitingReset), never when a cooldown elapses.
+  if (hasRecordedUsageLimitAwaitingReset(state, params.nowMs)) {
+    return { reason: 'quota_exhausted', retryAtMs: recordedUsageLimitRetryAtMs(state) };
+  }
   if (
-    lastFailureKind !== 'usage_limit'
-    && lastFailureKind !== 'rate_limit'
+    lastFailureKind !== 'rate_limit'
     && lastFailureKind !== 'capacity'
   ) {
     return null;
@@ -371,10 +375,19 @@ export function hasSpentUsageWindowAwaitingReset(snapshot: ConnectedServiceAuthG
 }
 
 /**
- * Whether the member's recorded runtime state holds a usage-limit failure whose provider-declared
- * reset is still ahead: the failure recorded `providerResetsAtMs` and set `quotaExhaustedUntilMs` from
- * it (`buildObservedFailureMemberRuntimeState`), and both are in the future. A failure with no
- * declared reset never satisfies this; it keeps only the policy cooldown.
+ * Whether the member's recorded runtime state holds a usage limit that nothing has ended yet. One
+ * rule: a usage limit the provider reported holds until evidence ends it, and elapsed time is never
+ * that evidence. It ends when
+ * - fresh quota read after the failure proves every window has room again
+ *   (`reconcileMemberRuntimeStateWithFreshQuotaEvidence` clears `lastFailureKind`; callers pass the
+ *   reconciled state), or a successful turn on the member clears it; or
+ * - the provider's declared reset (`providerResetsAtMs`) has passed.
+ *
+ * A failure that named no reset (Claude reports none for its weekly window) therefore keeps the
+ * member out until a quota read proves room, instead of for the policy cooldown only: on 2026-12-08
+ * a member whose weekly window was spent was drawn again 30 s after each usage limit (cooldownMs),
+ * twice by `session switch-account --group`. A failure whose declared reset is still ahead keeps
+ * the member out until then, whichever failure was recorded after it.
  */
 export function hasRecordedUsageLimitAwaitingReset(
   state: ConnectedServiceAuthGroupMemberRuntimeState | null | undefined,
@@ -382,8 +395,17 @@ export function hasRecordedUsageLimitAwaitingReset(
 ): boolean {
   const providerResetsAtMs = numberOrNull(state?.providerResetsAtMs);
   const quotaExhaustedUntilMs = numberOrNull(state?.quotaExhaustedUntilMs);
-  return providerResetsAtMs !== null && providerResetsAtMs > nowMs
-    && quotaExhaustedUntilMs !== null && quotaExhaustedUntilMs > nowMs;
+  if (providerResetsAtMs !== null && providerResetsAtMs > nowMs
+    && quotaExhaustedUntilMs !== null && quotaExhaustedUntilMs > nowMs) return true;
+  // Every recorded failure carries its observation time (buildObservedFailureMemberRuntimeState);
+  // without one, no reading can be placed after it, and nothing is held.
+  return state?.lastFailureKind === 'usage_limit' && numberOrNull(state.lastObservedAtMs) !== null
+    && (providerResetsAtMs === null || providerResetsAtMs > nowMs);
+}
+
+/** When a recorded usage limit ends by itself: its declared reset, or null when only evidence can end it. */
+function recordedUsageLimitRetryAtMs(state: ConnectedServiceAuthGroupMemberRuntimeState): number | null {
+  return numberOrNull(state.providerResetsAtMs);
 }
 
 /** A reset is a quota remedy, not a fallback for every reason a pool cannot select. */
@@ -1230,11 +1252,20 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
     return Boolean(snapshot) && resolveConnectedServiceAuthGroupQuotaUsability(snapshot!) === 'credits_only';
   };
+  // A usage limit nothing has ended is known exhaustion, never a transient hint.
+  const usageLimitStands = (profileId: string) => {
+    const state = params.memberStatesByProfileId.get(profileId) ?? null;
+    const freshSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs) ? state?.quotaSnapshot ?? null : null;
+    return hasRecordedUsageLimitAwaitingReset(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      state, quotaSnapshot: freshSnapshot, quotaFreshnessMs: params.quotaFreshnessMs, policy: params.policy, nowMs: params.nowMs,
+    }), params.nowMs);
+  };
   // Failover hops indefinitely: quota readings lag, so eligibility is only a hint. When every other
-  // member is excluded for a transient reason only (cooldown, spent quota, capacity), the hop starts
-  // over from that full set (never the member that just failed, never disabled, held or credential-dead).
+  // member is excluded for a transient reason only (cooldown, a reading of spent quota with no
+  // reset ahead, capacity), the hop starts over from that full set (never the member that just
+  // failed, never disabled, held or credential-dead, never one whose usage limit stands).
   if (candidates.length === 0 && params.switchReason) {
-    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs)).map((entry) => entry.profileId));
+    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs) && !usageLimitStands(entry.profileId)).map((entry) => entry.profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
