@@ -1,5 +1,6 @@
 import { parseIntEnv } from "@/config/env";
 import { delay } from "@/utils/runtime/delay";
+import { AsyncLock } from "@/utils/runtime/lock";
 import { db } from "@/storage/db";
 import { getDbProviderFromEnv, isPrismaErrorCode, type TransactionClient } from "@/storage/prisma";
 import { isRetryableSqliteWriteError } from "@/storage/sqliteRetryClassifier";
@@ -13,14 +14,10 @@ import {
 
 export type Tx = TransactionClient;
 
-export type InTxOptions = Readonly<{
-    deadlineAtMs?: number;
-}>;
-
 /**
- * Why `inTx` stopped waiting for a connection. On SQLite a caller with no deadline never stops
- * waiting for the write connection (it acquires it or its caller gives up), so this reason arises
- * only where a retry count or budget applies: a caller deadline on SQLite, or Postgres and MySQL.
+ * Why `inTx` stopped waiting for a connection. On SQLite a caller never stops waiting for the write
+ * connection (it keeps its turn until it acquires it), so this reason arises only where a retry
+ * count applies: Postgres and MySQL.
  */
 export type TransactionAcquisitionUnavailableReason = Readonly<{ kind: "retries-exhausted" }>;
 
@@ -34,16 +31,6 @@ export class TransactionAcquisitionUnavailableError extends Error {
         this.name = "TransactionAcquisitionUnavailableError";
         this.cause = cause;
         this.reason = reason;
-    }
-}
-
-export class TransactionDeadlineExceededError extends Error {
-    readonly cause: unknown;
-
-    constructor(cause: unknown) {
-        super("Database transaction request deadline expired");
-        this.name = "TransactionDeadlineExceededError";
-        this.cause = cause;
     }
 }
 
@@ -237,40 +224,122 @@ export function afterTx(tx: Tx, callback: AfterTxCallback) {
     callbacks.push({ callback, registration });
 }
 
-function resolveBoundedTransactionOptions(params: Readonly<{
-    deadlineAtMs: number;
-    maxWaitMs: number;
-    timeoutMs: number;
-}>): Readonly<{ maxWait: number; timeout: number }> {
-    const remainingMs = Math.floor(params.deadlineAtMs - Date.now());
-    if (remainingMs < 2) throw new TransactionDeadlineExceededError(null);
-    const maxWait = Math.max(1, Math.min(params.maxWaitMs, Math.floor(remainingMs / 3)));
-    return {
-        maxWait,
-        timeout: Math.max(1, Math.min(params.timeoutMs, remainingMs - maxWait)),
-    };
-}
+/**
+ * The order in which `inTx` transactions use the SQLite server's one write connection: first come,
+ * first served. Every SQLite `inTx` call takes its place here on arrival and keeps it until its
+ * transaction has committed or failed, retries included; then the next caller in arrival order goes.
+ *
+ * Without it, each caller asked Prisma's pool for the connection in windows of `maxWait`, and a
+ * caller whose window ended went to the back and asked again. Under load the queue took longer to
+ * drain than one window, so who got the connection was decided by who asked last, not who asked
+ * first, and the pending-delivery claim, then the only caller with a short deadline, almost never
+ * won (2026-12-09, 14:10 to 15:31 PST: no message delivered to any session).
+ *
+ * Holding the turn across a retry costs nothing: a retryable error means the database refused this
+ * process's writer, so no other caller in this process could have written meanwhile. Writes made
+ * outside `inTx` (single statements on the write client) do not take a turn; they are short, and the
+ * turn's holder keeps its turn while it waits for them.
+ */
+const sqliteWriteTurns = new AsyncLock();
 
-export function isTransactionDeadlineExceededError(error: unknown): error is TransactionDeadlineExceededError {
-    return error instanceof TransactionDeadlineExceededError;
-}
+type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTxCallback[] }>;
 
-export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions = {}): Promise<T> {
+export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     const provider = getDbProviderFromEnv(process.env, "postgres");
     const sqliteTransactionConfig = provider === "sqlite" ? readSqliteTransactionConfigFromEnv(process.env) : null;
-    // Postgres serialization failures and deadlocks (P2034) clear on retry. The default of 3
-    // is too few when many transactions contend on one Account row (markAccountChanged bumps
-    // Account.seq), as when a server pod shuts down and drops every socket at once.
-    const maxRetries = sqliteTransactionConfig?.maxRetries
-        ?? readTransactionMaxRetriesFromEnv(process.env, DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES);
-    const startedAtMs = Date.now();
-    let counter = 0;
-    let transactionCallbackEntered = false;
     // The SQLite write connection is one connection: record who waits for it and who holds it, so
     // that a waiter can tell a slow database (the connection keeps changing hands) from a stuck one,
     // and so that a long wait names its holder. V8 formats this stack only if it is ever read.
     const registration = sqliteTransactionConfig ? new Error("inTx call site") : null;
     if (registration) Error.captureStackTrace(registration, inTx);
+
+    let committed: CommittedTransaction<T>;
+    if (sqliteTransactionConfig && registration) {
+        // The wait for the first attempt starts on arrival, so the slow-wait log covers the wait for a turn.
+        const firstWait = beginWriteConnectionWait(registration);
+        committed = await sqliteWriteTurns.inLock(async () => await attemptUntilCommitted({
+            fn,
+            provider,
+            sqliteTransactionConfig,
+            registration,
+            firstWait,
+        }));
+    } else {
+        committed = await attemptUntilCommitted({
+            fn,
+            provider,
+            sqliteTransactionConfig: null,
+            registration: null,
+            firstWait: null,
+        });
+    }
+
+    // After the turn is released: a callback that starts another `inTx` must not wait behind its own caller.
+    for (let scheduled of committed.callbacks) {
+        try {
+            const returned = scheduled.callback();
+            if (isThenable(returned)) {
+                // Not awaited, so after-commit callbacks keep their timing and order relative to the caller.
+                void returned.then(undefined, (error: unknown) => {
+                    reportAfterCommitCallbackFailure(scheduled, "rejected", error);
+                });
+            }
+        } catch (error) {
+            reportAfterCommitCallbackFailure(scheduled, "threw", error);
+        }
+    }
+    return committed.result;
+}
+
+type WriteConnectionWait = Readonly<{
+    token: WriteConnectionToken;
+    slowWaitLog: ReturnType<typeof setTimeout>;
+}>;
+
+function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
+    const token = writeConnectionActivity.beginWait(registration);
+    const slowWaitLog = setTimeout(() => {
+        if (!writeConnectionActivity.isWaiting(token)) return;
+        // Information only: the next stall names the transaction that holds the connection.
+        warn(
+            {
+                module: "storage",
+                event: "sqlite-write-connection-slow-wait",
+                waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
+                waiterCallSite: writeConnectionActivity.callSiteOf(token),
+                holders: writeConnectionActivity.holders(),
+                quietForMs: writeConnectionActivity.quietForMs(),
+            },
+            "A transaction has waited for the SQLite write connection past the slow-wait threshold",
+        );
+    }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
+    slowWaitLog.unref?.();
+    return { token, slowWaitLog };
+}
+
+function endWriteConnectionWait(wait: WriteConnectionWait): void {
+    clearTimeout(wait.slowWaitLog);
+    writeConnectionActivity.settled(wait.token);
+}
+
+async function attemptUntilCommitted<T>(params: Readonly<{
+    fn: (tx: Tx) => Promise<T>;
+    provider: string;
+    sqliteTransactionConfig: SqliteTransactionConfig | null;
+    registration: Error | null;
+    firstWait: WriteConnectionWait | null;
+}>): Promise<CommittedTransaction<T>> {
+    const { fn, provider, sqliteTransactionConfig, registration } = params;
+    // Postgres serialization failures and deadlocks (P2034) clear on retry. The default of 3
+    // is too few when many transactions contend on one Account row (markAccountChanged bumps
+    // Account.seq), as when a server pod shuts down and drops every socket at once.
+    const maxRetries = sqliteTransactionConfig?.maxRetries
+        ?? readTransactionMaxRetriesFromEnv(process.env, DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES);
+    // On SQLite this is when the caller's turn began: the time spent waiting for a turn spends no retry budget.
+    const startedAtMs = Date.now();
+    let counter = 0;
+    let transactionCallbackEntered = false;
+    let pendingFirstWait = params.firstWait;
     let writeToken: WriteConnectionToken | null = null;
     let noProgressReported = false;
     let wrapped = async (tx: Tx) => {
@@ -283,86 +352,35 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
     }
     while (true) {
         transactionCallbackEntered = false;
+        const attemptWait = pendingFirstWait ?? (registration ? beginWriteConnectionWait(registration) : null);
+        pendingFirstWait = null;
+        writeToken = attemptWait?.token ?? null;
         try {
-            const bounded = options.deadlineAtMs === undefined
-                ? null
-                : resolveBoundedTransactionOptions({
-                    deadlineAtMs: options.deadlineAtMs,
-                    maxWaitMs: sqliteTransactionConfig?.maxWaitMs ?? 2_000,
-                    timeoutMs: sqliteTransactionConfig?.timeoutMs ?? 10_000,
-                });
             const txOpts = sqliteTransactionConfig
                 ? {
-                    timeout: bounded?.timeout ?? sqliteTransactionConfig.timeoutMs,
-                    maxWait: bounded?.maxWait ?? sqliteTransactionConfig.maxWaitMs,
+                    timeout: sqliteTransactionConfig.timeoutMs,
+                    maxWait: sqliteTransactionConfig.maxWaitMs,
                 }
                 : {
                     isolationLevel: "Serializable" as const,
-                    timeout: bounded?.timeout ?? 10_000,
-                    ...(bounded ? { maxWait: bounded.maxWait } : {}),
+                    timeout: 10_000,
                 };
-            // Registered only now, with nothing that can throw before the `try` that settles it, so
-            // a call that never reaches the connection (an expired deadline) leaves no waiter behind.
-            const attemptToken = registration ? writeConnectionActivity.beginWait(registration) : null;
-            writeToken = attemptToken;
-            const slowWaitLog = attemptToken ? setTimeout(() => {
-                if (!writeConnectionActivity.isWaiting(attemptToken)) return;
-                // Information only: the next stall names the transaction that holds the connection.
-                warn(
-                    {
-                        module: "storage",
-                        event: "sqlite-write-connection-slow-wait",
-                        waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
-                        waiterCallSite: writeConnectionActivity.callSiteOf(attemptToken),
-                        holders: writeConnectionActivity.holders(),
-                        quietForMs: writeConnectionActivity.quietForMs(),
-                    },
-                    "A transaction has waited for the SQLite write connection past the slow-wait threshold",
-                );
-            }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS) : null;
-            slowWaitLog?.unref?.();
-            let result: Awaited<ReturnType<typeof wrapped>>;
             try {
-                result = await db.$transaction(wrapped, txOpts);
+                return await db.$transaction(wrapped, txOpts);
             } finally {
-                if (slowWaitLog) clearTimeout(slowWaitLog);
-                if (attemptToken) writeConnectionActivity.settled(attemptToken);
+                if (attemptWait) endWriteConnectionWait(attemptWait);
             }
-            for (let scheduled of result.callbacks) {
-                try {
-                    const returned = scheduled.callback();
-                    if (isThenable(returned)) {
-                        // Not awaited, so after-commit callbacks keep their timing and order relative to the caller.
-                        void returned.then(undefined, (error: unknown) => {
-                            reportAfterCommitCallbackFailure(scheduled, "rejected", error);
-                        });
-                    }
-                } catch (error) {
-                    reportAfterCommitCallbackFailure(scheduled, "threw", error);
-                }
-            }
-            return result.result;
         } catch (e) {
             const acquisitionTimeout = isTransactionAcquisitionTimeout(e) && !transactionCallbackEntered;
             const retryable = acquisitionTimeout || isRetryableTransactionError({ provider, err: e });
-            if (
-                options.deadlineAtMs !== undefined
-                && transactionCallbackEntered
-                && (
-                    Date.now() >= options.deadlineAtMs
-                    || isPrismaErrorCode(e, "P2028")
-                )
-            ) {
-                throw new TransactionDeadlineExceededError(e);
-            }
             if (acquisitionTimeout && sqliteTransactionConfig) {
                 writeConnectionActivity.recordAcquisitionTimeout();
-            }
-            if (acquisitionTimeout && sqliteTransactionConfig && options.deadlineAtMs === undefined) {
                 // Waiting for the write connection is a wait, not a failure: nothing fails on elapsed time.
-                // Ask again without spending a retry, until the connection is acquired or the caller gives
-                // up. When the connection has not changed hands for longer than any `inTx` holder may keep
-                // it, report that once for this call as a typed diagnostic, and keep waiting.
+                // The caller holds its turn, so only a write made outside `inTx`, or a statement a timed-out
+                // transaction left running, can hold the connection now. Ask again without spending a retry,
+                // until the connection is acquired. When the connection has not changed hands for longer than
+                // any `inTx` holder may keep it, report that once for this call as a typed diagnostic, and
+                // keep waiting.
                 const holdBoundMs = sqliteTransactionConfig.timeoutMs + sqliteTransactionConfig.maxWaitMs;
                 const quietForMs = writeConnectionActivity.quietForMs();
                 if (quietForMs >= holdBoundMs && !noProgressReported) {
@@ -398,25 +416,13 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions =
                         startedAtMs,
                     })
                 ) {
-                    if (acquisitionTimeout) {
-                        throw new TransactionAcquisitionUnavailableError(e, { kind: "retries-exhausted" });
-                    }
                     throw e;
-                }
-                if (
-                    options.deadlineAtMs !== undefined
-                    && Date.now() + retryDelayMs >= options.deadlineAtMs
-                ) {
-                    throw new TransactionDeadlineExceededError(e);
                 }
                 counter = nextAttempt;
                 await delay(retryDelayMs);
                 continue;
             }
             if (acquisitionTimeout) {
-                if (options.deadlineAtMs !== undefined) {
-                    throw new TransactionDeadlineExceededError(e);
-                }
                 throw new TransactionAcquisitionUnavailableError(e, { kind: "retries-exhausted" });
             }
             throw e;

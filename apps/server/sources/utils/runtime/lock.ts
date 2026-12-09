@@ -1,32 +1,13 @@
-export class LockAdmissionDeadlineExceededError extends Error {
-    constructor() {
-        super("Lock admission deadline expired before the operation could start");
-        this.name = "LockAdmissionDeadlineExceededError";
-    }
-}
-
-export function isLockAdmissionDeadlineExceededError(
-    error: unknown,
-): error is LockAdmissionDeadlineExceededError {
-    return error instanceof LockAdmissionDeadlineExceededError;
-}
-
-type LockWaiter = Readonly<{
-    resolve: () => void;
-    reject: (error: unknown) => void;
-    timeout: ReturnType<typeof setTimeout> | null;
-    deadlineAtMs: number | undefined;
-}>;
-
+/**
+ * A one-permit lock that admits its waiters strictly in arrival order. A waiter keeps its place until
+ * it is admitted: nothing removes it from the queue, and no clock decides whether it runs.
+ */
 export class AsyncLock {
     private permits: number = 1;
-    private promiseResolverQueue: LockWaiter[] = [];
+    private promiseResolverQueue: Array<() => void> = [];
 
-    async inLock<T>(
-        func: () => Promise<T> | T,
-        options: Readonly<{ deadlineAtMs?: number }> = {},
-    ): Promise<T> {
-        await this.lock(options);
+    async inLock<T>(func: () => Promise<T> | T): Promise<T> {
+        await this.lock();
         try {
             return await func();
         } finally {
@@ -34,51 +15,26 @@ export class AsyncLock {
         }
     }
 
-    private async lock(options: Readonly<{ deadlineAtMs?: number }>) {
-        const deadlineAtMs = options.deadlineAtMs;
-        if (deadlineAtMs !== undefined && deadlineAtMs <= Date.now()) {
-            throw new LockAdmissionDeadlineExceededError();
-        }
+    private async lock() {
         if (this.permits > 0) {
             this.permits = this.permits - 1;
             return;
         }
-        await new Promise<void>((resolve, reject) => {
-            let waiter: LockWaiter;
-            const timeout = deadlineAtMs === undefined
-                ? null
-                : setTimeout(() => {
-                    const index = this.promiseResolverQueue.indexOf(waiter);
-                    if (index < 0) return;
-                    this.promiseResolverQueue.splice(index, 1);
-                    reject(new LockAdmissionDeadlineExceededError());
-                }, Math.max(0, deadlineAtMs - Date.now()));
-            waiter = { resolve, reject, timeout, deadlineAtMs };
-            this.promiseResolverQueue.push(waiter);
+        await new Promise<void>((resolve) => {
+            this.promiseResolverQueue.push(resolve);
         });
     }
 
     private unlock() {
+        const next = this.promiseResolverQueue.shift();
+        if (next) {
+            // The permit passes straight to the oldest waiter, so a newcomer can never take it first.
+            next();
+            return;
+        }
         this.permits += 1;
-        if (this.permits > 1 && this.promiseResolverQueue.length > 0) {
-            throw new Error('this.permits should never be > 0 when there is someone waiting.');
-        } else if (this.permits === 1) {
-            // Expiry and unlock timers can become runnable in the same event-loop turn. Recheck the
-            // absolute deadline while handing off so an expired waiter cannot start merely because
-            // unlock happened to run before its timer callback.
-            while (this.promiseResolverQueue.length > 0) {
-                const nextWaiter = this.promiseResolverQueue.shift();
-                if (nextWaiter) {
-                    if (nextWaiter.timeout !== null) clearTimeout(nextWaiter.timeout);
-                    if (nextWaiter.deadlineAtMs !== undefined && nextWaiter.deadlineAtMs <= Date.now()) {
-                        nextWaiter.reject(new LockAdmissionDeadlineExceededError());
-                        continue;
-                    }
-                    this.permits -= 1;
-                    nextWaiter.resolve();
-                    return;
-                }
-            }
+        if (this.permits > 1) {
+            throw new Error('this.permits should never be > 1.');
         }
     }
 }

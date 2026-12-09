@@ -1,6 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeSocket, getSocketHandler } from "../testkit/socketHarness";
-import { LockAdmissionDeadlineExceededError } from "@/utils/runtime/lock";
 import type { CurrentPublisherResult, PublisherBinding } from "@/app/presence/sessionPublisherPresence";
 import {
     isTransactionAcquisitionUnavailableError,
@@ -37,7 +36,6 @@ const runAsCurrentPublisher = async <T>(params: {
 const runAsCurrentPublisherInTx = async <T>(params: {
     socket: object;
     binding: PublisherBinding;
-    deadlineAtMs: number;
     action: (publisher: typeof currentPublisher, tx: Tx) => Promise<T>;
 }) => ({
     status: "current" as const,
@@ -1510,7 +1508,7 @@ describe("sessionUpdateHandler", () => {
         expect(buildNewMessageUpdate).not.toHaveBeenCalled();
     });
 
-    it("returns typed transaction unavailability before the ACK deadline when the socket mutation queue is held and never starts materialization later", async () => {
+    it("answers typed transaction unavailability before the runner's ACK timeout while the socket mutation queue is held, then completes the claim in its place without a second answer", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);
         try {
@@ -1556,18 +1554,21 @@ describe("sessionUpdateHandler", () => {
                 retryAfterMs: expect.any(Number),
             });
             expect(materializerCallsAtDeadline).toBe(0);
-            expect(materializeNextPendingMessageForCurrentPublisher).not.toHaveBeenCalled();
+            // The claim kept its place behind the held message and ran once it was released; the runner's
+            // next request rejoins what it committed, so its own result is not sent after the refusal.
+            expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
+            expect(callback).toHaveBeenCalledOnce();
         } finally {
             vi.useRealTimers();
         }
     });
 
-    it("returns typed transaction unavailability when the publisher queue admission deadline expires", async () => {
+    it("returns typed transaction unavailability when the publisher transaction cannot acquire a connection", async () => {
         const deadlinePresence = {
             resolveCurrentPublisher,
             runAsCurrentPublisher,
             runAsCurrentPublisherInTx: vi.fn(async () => {
-                throw new LockAdmissionDeadlineExceededError();
+                throw new TransactionAcquisitionUnavailableError(null, { kind: "retries-exhausted" });
             }),
         };
         const socket = createFakeSocket();
