@@ -10360,10 +10360,24 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
 
               machineConnectionStateCleanup = connectedApiMachine.onConnectionStateChange((state) => {
+                const wasOnline = daemonServerWorkOnline;
                 daemonServerWorkOnline = state.phase === 'online';
                 if (daemonServerWorkOnline) {
                   runtimeAuthRecoveryStorm.recordSuccess();
                   connectedServiceQuotasCoordinator?.notifyQuotaPersistenceConnectivityChanged();
+                }
+                // A failure recorded while the server was unreachable is re-evaluated when it returns:
+                // its cause may have been the outage itself (incident 2026-12-09, relay down 03:13 to 05:11).
+                if (daemonServerWorkOnline && !wasOnline && runtimeAuthRecoveryScheduler && !shutdownInitiated) {
+                  void runtimeAuthRecoveryScheduler.wakeArmedPoolWaitsAfterServerReconnect().then((woken) => {
+                    if (woken.length > 0) {
+                      logger.debug('[DAEMON RUN] Woke runtime-auth recoveries after the server connection returned', { sessionIds: woken });
+                    }
+                  }).catch((error) => {
+                    logger.warn('[DAEMON RUN] Failed to wake runtime-auth recoveries after the server connection returned; they keep their durable timer', {
+                      error: serializeAxiosErrorForLog(error),
+                    });
+                  });
                 }
                 void daemonConnectivityCoordinator!.applyState(state).catch((error) => {
                   logger.warn('[DAEMON RUN] Failed to apply daemon connectivity state', error);
