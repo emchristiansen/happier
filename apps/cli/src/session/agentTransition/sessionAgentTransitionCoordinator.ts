@@ -17,6 +17,7 @@ import {
   rejectUndispatchedSessionAgentTransition,
   sanitizeSessionUserMessageSendMeta,
   type ConnectedServiceBindingsV1,
+  type ConnectedServiceMaterializationIdentityV1,
   type SessionAgentTransitionCurrentViewCommitted,
   type SessionAgentTransitionRequestV1,
   type SessionAgentTransitionResultV1,
@@ -672,26 +673,37 @@ export async function runSessionAgentTransition(params: Readonly<{
     });
     return null;
   });
+  // Admission may reserve per-session pool members (durable decisions). Until the target launch takes
+  // them over (`admitInputAndActivateTarget`), they are this attempt's own: a definite pre-launch exit
+  // releases them, exactly once.
+  const admission = params.deps?.connectedServiceAdmission;
   let admittedAuth: ConnectedServiceSpawnAdmission | null = null;
-  if (targetBinding && request.selection.connectedServices) {
-    const admission = params.deps?.connectedServiceAdmission;
-    if (!admission) return effects.rejected('connected_account_unavailable');
-    try {
-      admittedAuth = await admitConnectedServiceAuthForSpawn({
-        ...admission,
-        authGroupSwitchCoordinator: admission.createAuthGroupSwitchCoordinator?.(request.sessionId),
-        sessionId: request.sessionId,
-        agentId: targetAgentId,
-        credentials: params.credentials,
-        connectedServicesBindingsRaw: targetBinding.connectedServices,
-      });
-    } catch (error) {
-      const detail = buildConnectedServiceCredentialSpawnErrorResult({ agentId: targetAgentId, error })?.errorDetail;
-      return effects.rejected('connected_account_unavailable',
-        isConnectedServiceUxDiagnosticSpawnErrorDetail(detail) ? detail.uxDiagnostic : undefined);
+  let admittedDecisionsSettled = false;
+  const releaseAdmittedDecisions = async (): Promise<void> => {
+    if (admittedDecisionsSettled || !admittedAuth) return;
+    admittedDecisionsSettled = true;
+    for (const decisionId of admittedAuth.perSessionSpawnDecisionIds) {
+      await admission?.perSessionAssignment?.releaseAfterDefinitePreLaunchFailure(decisionId).catch(() => false);
     }
-  }
-  const returnPlan = targetBackendTarget.kind === 'configuredAcpBackend' ? null : await resolveAgentNativeReturnPlan({
+  };
+  const preLaunchExit = async <T>(result: T): Promise<T> => {
+    await releaseAdmittedDecisions();
+    return result;
+  };
+  const admit = async (subject: ConnectedServiceMaterializationIdentityV1) => await admitConnectedServiceAuthForSpawn({
+    ...admission!,
+    authGroupSwitchCoordinator: admission!.createAuthGroupSwitchCoordinator?.(request.sessionId),
+    sessionId: request.sessionId,
+    agentId: targetAgentId,
+    credentials: params.credentials,
+    connectedServicesBindingsRaw: targetBinding!.connectedServices,
+    // The decision is keyed by the identity the target is materialized under, the one a later
+    // account switch reads from the launched session (startDaemon prepareSessionSwitchAccount).
+    connectedServiceMaterializationIdentityV1: subject,
+    // The chosen member must serve the selected model: the target reuses this admission.
+    ...(request.selection.modelId ? { modelId: request.selection.modelId } : {}),
+  });
+  const planReturn = async () => targetBackendTarget.kind === 'configuredAcpBackend' ? null : await resolveAgentNativeReturnPlan({
     store: localAgentNativeResumeRecordStore,
     sessionId: request.sessionId,
     targetAgentId,
@@ -703,14 +715,52 @@ export async function runSessionAgentTransition(params: Readonly<{
       ),
     } : {}),
   });
+  const identityFor = (plan: Awaited<ReturnType<typeof planReturn>>) =>
+    (request.selection.connectedServices ? plan?.record?.auth?.materializationIdentity : null)
+      ?? targetBinding?.connectedServiceMaterializationIdentityV1;
+  let returnPlan: Awaited<ReturnType<typeof planReturn>>;
+  if (targetBinding && request.selection.connectedServices) {
+    if (!admission) return effects.rejected('connected_account_unavailable');
+    const freshIdentity = targetBinding.connectedServiceMaterializationIdentityV1;
+    // A native return reuses its recorded materialization, so its recorded identity is the first
+    // subject; the plan then confirms the admitted accounts match the record.
+    const recorded = targetBackendTarget.kind === 'configuredAcpBackend' ? undefined
+      : await localAgentNativeResumeRecordStore.readAgentNativeResumeRecord({
+        happierSessionId: request.sessionId, agentId: targetAgentId,
+      }, { requireConclusiveAbsence: true }).catch(() => undefined);
+    let subject = recorded?.auth?.materializationIdentity ?? freshIdentity;
+    try {
+      admittedAuth = await admit(subject);
+      returnPlan = await planReturn();
+      const planned = identityFor(returnPlan);
+      if (planned && planned.id !== subject.id) {
+        // The plan chose another materialization: re-key the reservation under it, once.
+        await releaseAdmittedDecisions();
+        admittedDecisionsSettled = false;
+        admittedAuth = null;
+        subject = planned;
+        admittedAuth = await admit(subject);
+        returnPlan = await planReturn();
+        if (identityFor(returnPlan)?.id !== subject.id) {
+          return await preLaunchExit(effects.rejected('connected_account_unavailable'));
+        }
+      }
+    } catch (error) {
+      await releaseAdmittedDecisions();
+      const detail = buildConnectedServiceCredentialSpawnErrorResult({ agentId: targetAgentId, error })?.errorDetail;
+      return effects.rejected('connected_account_unavailable',
+        isConnectedServiceUxDiagnosticSpawnErrorDetail(detail) ? detail.uxDiagnostic : undefined);
+    }
+  } else {
+    returnPlan = await planReturn();
+  }
   const nativeReturn = returnPlan?.record;
-  const materializationIdentity = (request.selection.connectedServices ? nativeReturn?.auth?.materializationIdentity : null)
-    ?? targetBinding?.connectedServiceMaterializationIdentityV1;
+  const materializationIdentity = identityFor(returnPlan);
   const configuredBackend = targetBackendTarget.kind === 'configuredAcpBackend' && accountSettings
     ? resolveConfiguredAcpBackendFromAccountSettings(accountSettings, targetBackendTarget.backendId) : null;
   if (configuredBackend && accountSettings) {
     try { materializeConfiguredAcpEnvironment({ backend: configuredBackend, accountSettings, credentials: params.credentials }); }
-    catch { return effects.rejected('target_unavailable'); }
+    catch { return await preLaunchExit(effects.rejected('target_unavailable')); }
   }
 
   // Sanitize the exact submitted input through the canonical owner before any
@@ -739,7 +789,7 @@ export async function runSessionAgentTransition(params: Readonly<{
     idOrPrefix: request.sessionId,
     timeoutMs: idleTimeoutMs,
   });
-  if (!idle.ok) return effects.rejected('source_not_idle');
+  if (!idle.ok) return await preLaunchExit(effects.rejected('source_not_idle'));
 
   /* ---------------------------------------------------------------- 7.2 */
 
@@ -752,8 +802,8 @@ export async function runSessionAgentTransition(params: Readonly<{
     if (isAuthenticationError(error)) throw error;
     return null;
   });
-  if (!preStopSession) return effects.rejected('forbidden');
-  if (preStopSession.metadataVersion !== rawSession.metadataVersion) return effects.rejected('stale_selection');
+  if (!preStopSession) return await preLaunchExit(effects.rejected('forbidden'));
+  if (preStopSession.metadataVersion !== rawSession.metadataVersion) return await preLaunchExit(effects.rejected('stale_selection'));
 
   // 7.2 step 4. The departing Agent's native pair is both current and committed
   // at this instant — the version check above just proved the preflight bytes
@@ -786,7 +836,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // by identity resolution before it can address a runner. That pre-attempt
   // refusal proves the source remains untouched and still running.
   if (stop === null) return effects.outcomeUnknown();
-  if (!stop.ok) return effects.rejected('source_stop_failed');
+  if (!stop.ok) return await preLaunchExit(effects.rejected('source_stop_failed'));
   // Section 7.2 step 6: only the fully confirmed stopped outcome permits
   // proceeding, and every unconfirmed one surfaces as `outcome_unknown` — the
   // source may already be gone, so `rejected`'s `sourceEffect: 'none'`, which
@@ -826,8 +876,8 @@ export async function runSessionAgentTransition(params: Readonly<{
   // a bounded source read failure at a KNOWN depth, not an indeterminate
   // outcome: the Session is still the source Agent and resume-source is safe.
   // Reporting `outcome_unknown` would withhold a recovery the daemon can prove.
-  if (!stoppedSession) return stopped.sourceStopped('context_unavailable');
-  if (stoppedSession.active === true) return stopped.sourceStopped('cutover_conflict');
+  if (!stoppedSession) return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
+  if (stoppedSession.active === true) return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
 
   // The target view is projected from THIS row's plaintext, not from the
   // preflight metadata decrypted before the stop. The CAS versions committed
@@ -842,7 +892,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   }));
   // Same depth as the failed read above: bounded source read failure, nothing
   // written, source still the source Agent.
-  if (!stoppedMetadata) return stopped.sourceStopped('context_unavailable');
+  if (!stoppedMetadata) return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
   // Reading the current bytes is what makes the version meaningful, so the
   // current-Agent check has to move with it: adopting this row's version means
   // the CAS can no longer refuse a transition that committed its own cutover
@@ -850,7 +900,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // the current-target or metadata-version check).
   const stoppedIdentity = resolveSessionPersistedRuntimeIdentity(stoppedMetadata);
   if (!stoppedIdentity || buildBackendTargetKey(stoppedIdentity.backendTarget) !== currentBackendTargetKey) {
-    return stopped.sourceStopped('cutover_conflict');
+    return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
   }
 
   // 7.3 step 1: native eligibility FIRST, before any context decision. The
@@ -889,7 +939,7 @@ export async function runSessionAgentTransition(params: Readonly<{
   // is the trivially satisfiable case, and used to stop the source and then
   // fail the switch with `context_unavailable`.
   if (seed.status === 'unavailable') {
-    return stopped.sourceStopped('context_unavailable');
+    return await preLaunchExit(stopped.sourceStopped('context_unavailable'));
   }
 
   const nowMs = now();
@@ -1022,7 +1072,7 @@ export async function runSessionAgentTransition(params: Readonly<{
       || buildBackendTargetKey(refreshedIdentity.backendTarget) !== currentBackendTargetKey
       || (refreshed as { archivedAt?: unknown }).archivedAt != null
     ) {
-      return stopped.sourceStopped('cutover_conflict');
+      return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
     }
     attempt = await commitCutover(refreshed, refreshedMetadata);
   }
@@ -1033,7 +1083,7 @@ export async function runSessionAgentTransition(params: Readonly<{
     return stopped.outcomeUnknown();
   }
   if (!cutover.response.ok && cutover.response.effect === 'none') {
-    return stopped.sourceStopped('cutover_conflict');
+    return await preLaunchExit(stopped.sourceStopped('cutover_conflict'));
   }
   if (!cutover.response.ok) {
     return stopped.cutoverCommitted().committed('divider_unavailable');

@@ -16,6 +16,12 @@ import {
   type SessionStopOutcome,
 } from '@happier-dev/protocol';
 import type { SessionAgentTransitionRequestV1 } from '@happier-dev/protocol';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } from '@/daemon/connectedServices/accountGroups/perSession/PerSessionAssignmentLedger';
+import { PerSessionAssignmentRuntime } from '@/daemon/connectedServices/accountGroups/perSession/PerSessionAssignmentRuntime';
+import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '@/daemon/connectedServices/accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 
 /**
  * Coordinator contract tests.
@@ -144,6 +150,68 @@ function provideProviderPool(serviceId: ConnectedServiceId, profileId: string) {
   vi.spyOn(ApiClient.prototype, 'getConnectedServiceAuthGroup').mockResolvedValue(group as never);
   vi.spyOn(ApiClient.prototype, 'readConnectedServiceCredentialHealth')
     .mockResolvedValue({ kind: 'found', status: 'connected', health: null });
+}
+
+/**
+ * A per-session Codex pool of members `a` and `b`, admitted through the real per-session ledger.
+ * `exhaustedModelByProfileId` gives a member a spent model-scoped meter, so it cannot serve that
+ * model (every scoped meter applies when no model is named).
+ */
+async function providePerSessionCodexPool(exhaustedModelByProfileId: Readonly<Record<string, string>> = {}) {
+  const serviceId = 'openai-codex' as const;
+  const member = (profileId: string, priority: number) => ({
+    v: 1 as const, serviceId, groupId: 'pool', profileId, enabled: true, priority,
+    state: { v: 1 as const }, createdAt: 1, updatedAt: 1,
+  });
+  const pool = {
+    v: 1 as const, serviceId, groupId: 'pool', activeProfileId: 'a', displayName: null,
+    runtimeStateRevision: 0, generation: 1,
+    policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, strategy: 'per_session_softmax' }),
+    state: { v: 1 as const }, members: [member('a', 1), member('b', 2)], createdAt: 1, updatedAt: 1,
+  };
+  vi.spyOn(ApiClient.prototype, 'getAccountEncryptionMode').mockResolvedValue('plain');
+  vi.spyOn(ApiClient.prototype, 'listConnectedServiceAuthGroups').mockResolvedValue([pool] as never);
+  vi.spyOn(ApiClient.prototype, 'getConnectedServiceAuthGroup').mockResolvedValue(pool as never);
+  vi.spyOn(ApiClient.prototype, 'readConnectedServiceCredentialHealth')
+    .mockResolvedValue({ kind: 'found', status: 'connected', health: null });
+  vi.spyOn(ApiClient.prototype, 'getConnectedServiceCredentialPlain').mockImplementation(async ({ profileId }) => ({
+    revisionSemantics: 'legacy_unfenced', credentialRevision: null,
+    content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
+      now: 0, serviceId, profileId, kind: 'token',
+      token: { token: 'fixture', providerAccountId: null, providerEmail: null },
+    }) },
+  }));
+  const nowMs = Date.now();
+  const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+  for (const profileId of ['a', 'b']) {
+    const exhaustedModel = exhaustedModelByProfileId[profileId];
+    runtimeQuotaSnapshots.recordSnapshot({
+      serviceId, groupId: 'pool', profileId,
+      snapshot: {
+        v: 1, serviceId, profileId, fetchedAt: nowMs - 1, staleAfterMs: 300_000,
+        planLabel: 'Pro', accountLabel: `${profileId}@example.test`,
+        meters: [
+          { meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'unknown',
+            utilizationPct: 10, remainingPct: 90, resetsAt: nowMs + 600_000, status: 'ok', details: {} },
+          ...(exhaustedModel ? [{ meterId: `weekly-${exhaustedModel}`, label: exhaustedModel, used: null, limit: null,
+            unit: 'unknown' as const, utilizationPct: 100, remainingPct: 0, resetsAt: nowMs + 600_000,
+            status: 'ok' as const, details: {}, modelId: exhaustedModel }] : []),
+        ],
+      } as never,
+    });
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'transition-per-session-'));
+  const ledger = new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(dir));
+  const runtime = new PerSessionAssignmentRuntime({
+    ledger, ownerMachineId: 'machine-1', reservationApi: null, nowMs: () => Date.now(),
+    listLiveDecisions: () => [], listLiveSubjectIds: () => new Set(), probeRunnerPresence: async () => 'present',
+  });
+  const spawnDeps = runtime.spawnDeps;
+  const release = vi.fn(spawnDeps.releaseAfterDefinitePreLaunchFailure);
+  return {
+    ledger, release, runtimeQuotaSnapshots,
+    perSessionAssignment: { ...spawnDeps, releaseAfterDefinitePreLaunchFailure: release, uniformSample: () => 0 },
+  };
 }
 
 const SESSION_ID = 'session-1';
@@ -967,6 +1035,73 @@ describe('runSessionAgentTransition', () => {
           expect(written.connectedServiceMaterializationIdentityV1).toBeDefined();
           expect(written.connectedServiceMaterializationIdentityV1).not.toMatchObject({ id: 'csm_source' });
           expect(read).toHaveBeenCalledWith({ serviceId: 'openai-codex', profileId: 'codex2' });
+        });
+
+        describe('on a per-session pool', () => {
+          const codexPoolSelection = (modelId?: string) => request({
+            selection: {
+              v: 1, agentId: 'codex', ...(modelId ? { modelId } : {}),
+              connectedServices: { v: 1, bindingsByServiceId: {
+                'openai-codex': { source: 'connected', selection: 'group', groupId: 'pool' },
+              } },
+            },
+          });
+
+          it('releases the member it reserved, exactly once, when the source is busy', async () => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            mocks.waitForSessionIdle.mockResolvedValue({ ok: false, sessionId: SESSION_ID, idle: false, observedAt: 1 });
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            });
+            expect(result).toMatchObject({ type: 'rejected', code: 'source_not_idle' });
+            expect(pool.release).toHaveBeenCalledTimes(1);
+            expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+          });
+
+          it('reserves the member under the materialization identity the target launches with', async () => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            });
+            expect(result.type).toBe('accepted');
+            const cutover = mocks.commitSessionAgentTransitionCutover.mock.calls[0]?.[0];
+            const written = JSON.parse(cutover.currentView.metadataCiphertext) as Record<string, unknown>;
+            const identity = written.connectedServiceMaterializationIdentityV1 as { id: string };
+            expect(pool.ledger.list().map((entry) => entry.sessionId)).toEqual([identity.id]);
+            expect(pool.release).not.toHaveBeenCalled();
+          });
+
+          it('admits only a member that can serve the selected model', async () => {
+            // a cannot serve gpt-5.2-codex-max; b cannot serve gpt-5.1-mini. Without the model,
+            // both scoped meters apply and no member is eligible.
+            const pool = await providePerSessionCodexPool({ a: 'gpt-5.2-codex-max', b: 'gpt-5.1-mini' });
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection('gpt-5.1-mini'),
+            });
+            expect(result.type).toBe('accepted');
+            expect(pool.ledger.list().map((entry) => entry.proposal.profileId)).toEqual(['a']);
+          });
         });
 
         it('keeps the source running when the daemon has no connected-account admission port', async () => {
