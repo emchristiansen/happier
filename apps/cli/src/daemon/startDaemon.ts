@@ -6289,7 +6289,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             groupId: generationInput.groupId,
             activeProfileId,
             perSessionBinding: generationInput.perSessionBinding ?? null,
-            currentBindingsRaw: tracked.spawnOptions?.connectedServices,
+            currentBindingsRaw: resolveTrackedConnectedServiceBindingsRaw(tracked),
           });
           if (switchBinding.kind === 'refused') {
             return { ok: false, errorCode: switchBinding.errorCode };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
 import { resolveAppliedGenerationSwitchBinding } from './resolveAppliedGenerationSwitchBinding';
 
 const perSessionPoolBinding = {
@@ -30,5 +31,17 @@ describe('resolveAppliedGenerationSwitchBinding', () => {
     expect(resolveAppliedGenerationSwitchBinding({
       serviceId: 'claude-subscription', groupId: 'claude-all', activeProfileId: 'm2', perSessionBinding: recovery, currentBindingsRaw: null,
     })).toEqual({ kind: 'binding', binding: recovery });
+  });
+});
+
+describe('a pool-bound session the daemon holds no spawn options for (#151 repaired it through its metadata)', () => {
+  it('re-applies the pool binding its metadata holds, read through the daemon\'s tracked-binding reader', () => {
+    const roleSession = {
+      happySessionMetadataFromLocalWebhook: { connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': perSessionPoolBinding } } },
+    } as unknown as Parameters<typeof resolveTrackedConnectedServiceBindingsRaw>[0];
+    expect(resolveAppliedGenerationSwitchBinding({
+      serviceId: 'claude-subscription', groupId: null, activeProfileId: 'emchristiansen-holdmod', perSessionBinding: null,
+      currentBindingsRaw: resolveTrackedConnectedServiceBindingsRaw(roleSession),
+    })).toEqual({ kind: 'binding', binding: perSessionPoolBinding });
   });
 });
