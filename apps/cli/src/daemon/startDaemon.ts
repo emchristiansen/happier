@@ -8632,15 +8632,15 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         }
         const lifecycleObservedAtMs = Date.now();
-        const isAcpSettlement = input.event === 'acp_prompt_completed' || input.event === 'acp_turn_settled';
+        const event = input.event;
+        const isAcpSettlement = event === 'acp_prompt_completed' || event === 'acp_turn_settled';
         const commitQuotaNativeCompletion = isAcpSettlement ? null : guardedQuotaRecovery.prepareNativeCompletion(input);
         // Publish foreground custody in event order, independently of marker and recovery completion.
-        const event = input.event;
         const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
         if (isTurnStart) {
           connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
             sessionId: input.sessionId,
-            event: input.event,
+            event,
             turnId: input.turnId,
           });
         }
@@ -8649,7 +8649,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           sessionId: input.sessionId,
           runnerBoundarySource: input.runnerBoundarySource,
           acpPromptStopReason: input.acpPromptStopReason,
-          event: input.event,
+          event,
           ...(input.turnId ? { turnId: input.turnId } : {}),
           onTurnBoundary: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId }),
         });
@@ -8664,7 +8664,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // A stale completion the exact-turn owner rejected must not certify the current attempt.
         const providerActivity = await recordTurnLifecycleProviderActivity({
           sessionId: input.sessionId,
-          event: input.event,
+          event,
           ...(input.terminalStatus ? { terminalStatus: input.terminalStatus } : {}),
           turnLifecycle: trackedTurnResult,
           completionContract: input.turnCompletionContract ?? null,
@@ -8694,7 +8694,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           sessionId: input.sessionId,
           event: {
             kind: 'turn_lifecycle',
-            event: input.event,
+            event,
             ...(input.terminalStatus ? { terminalStatus: input.terminalStatus } : {}),
           },
         });
