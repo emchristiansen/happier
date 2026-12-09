@@ -1,3 +1,4 @@
+import type { StopReason } from '@agentclientprotocol/sdk';
 import type { ACPMessageData, ACPProvider, SessionEventMessage } from '@/api/session/sessionMessageTypes';
 import type { Metadata } from '@/api/types';
 import type { SessionTurnLifecycle, SessionTurnLifecycleController } from '@/agent/runtime/session/turn/types';
@@ -30,6 +31,8 @@ export type AcpReplayHistorySessionClient = AcpReplaySidechainSessionClient & Re
 }>;
 
 export type AcpRuntimeSessionClient = AcpReplayHistorySessionClient & Readonly<{
+  useAcpPromptBoundaries?: () => void;
+  reportAcpPromptCompletion?: (turnId: string, stopReason: StopReason) => void;
   keepAlive: (thinking: boolean, mode: 'local' | 'remote') => void;
   sendSessionEvent?: (event: SessionEventMessage, id?: string) => void;
   sendAgentMessage: (
@@ -38,5 +41,5 @@ export type AcpRuntimeSessionClient = AcpReplayHistorySessionClient & Readonly<{
     opts?: { localId?: string; meta?: Record<string, unknown> },
   ) => void;
   getMetadataSnapshot?: () => Metadata | null;
-  sessionTurnLifecycle?: SessionTurnLifecycle & Pick<SessionTurnLifecycleController, 'observeProviderTurnEvent'>;
+  sessionTurnLifecycle?: SessionTurnLifecycle & Pick<SessionTurnLifecycleController, 'observeProviderTurnEvent'> & { getActiveTurnId?: () => string | null };
 }>;

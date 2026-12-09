@@ -1281,7 +1281,7 @@ describe('AcpBackend.waitForResponseComplete', () => {
           kind: 'completed',
           stopReason: 'end_turn',
         });
-        expect(finalStatuses).toContainEqual({ type: 'status', status: 'idle', turnFinished: true });
+        expect(finalStatuses).toContainEqual({ type: 'status', status: 'idle', turnFinished: true, acpPromptStopReason: 'end_turn' });
       } finally {
         await backendForCleanup?.dispose().catch(() => {});
       }

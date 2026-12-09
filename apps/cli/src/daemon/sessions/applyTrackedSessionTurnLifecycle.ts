@@ -1,9 +1,14 @@
+import type { StopReason } from '@agentclientprotocol/sdk';
+import { hasBuiltInAcpConfig } from '@happier-dev/agents';
+import { logger } from '@/ui/logger';
+import { resolveTrackedSessionCatalogAgentId } from './resolveTrackedSessionCatalogAgentId';
+import type { RunnerBoundarySource } from '../connectedServices/connectedServiceTurnLifecycleContract';
 import type { TrackedSession } from '../types';
 import { updateSessionMarkerActiveTurn } from '../sessionRegistry';
 import { z } from 'zod';
 import { lazySchema } from '@happier-dev/protocol';
 
-type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled';
+type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed';
 
 export const TrackedSessionTurnLifecycleResultSchema = lazySchema(() => z.object({
   status: z.enum([
@@ -12,6 +17,7 @@ export const TrackedSessionTurnLifecycleResultSchema = lazySchema(() => z.object
     'ignored_session_not_found',
     'ignored_session_ambiguous',
     'ignored_turn_mismatch',
+    'ignored_missing_prompt_completion',
     'ignored_marker_not_updated',
   ]),
   activeTurnId: z.string().nullable(),
@@ -26,14 +32,24 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   event: TurnLifecycleEvent;
   turnId?: string;
   updateSessionMarkerActiveTurn?: typeof updateSessionMarkerActiveTurn;
+  runnerBoundarySource?: RunnerBoundarySource;
+  acpPromptStopReason?: StopReason;
   onTurnBoundary?: () => void;
 }>): Promise<TrackedSessionTurnLifecycleResult> {
   const matches = Array.from(input.trackedSessions).filter(
     (tracked) => tracked.happySessionId === input.sessionId,
   );
-  const isTerminal = input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
-  if (matches.length !== 1 && isTerminal && !matches.some((session) => session.activeTurnId)) {
+  const isPromptCompletion = input.event === 'acp_prompt_completed';
+  const isTerminal = isPromptCompletion || input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
+  const requiresPromptCompletion = input.runnerBoundarySource === 'acp' ||
+    matches.some((session) => hasBuiltInAcpConfig(resolveTrackedSessionCatalogAgentId(session)));
+  const notifyBoundary = (branch: string) => {
+    logger.debug('[DAEMON RUN] Observed restart turn boundary', { sessionId: input.sessionId, turnId: input.turnId, event: input.event, branch });
     input.onTurnBoundary?.();
+  };
+  const allowIdleFallback = isTerminal && !isPromptCompletion && !requiresPromptCompletion;
+  if (matches.length !== 1 && allowIdleFallback && input.runnerBoundarySource === 'runner' && !matches.some((session) => session.activeTurnId)) {
+    notifyBoundary('untracked_or_ambiguous_idle');
   }
   if (matches.length === 0) {
     return { status: 'ignored_session_not_found', activeTurnId: null };
@@ -45,13 +61,16 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   const tracked = matches[0]!;
   const currentActiveTurnId = tracked.activeTurnId ?? null;
   const turnId = typeof input.turnId === 'string' ? input.turnId.trim() : '';
+  if ((isPromptCompletion && !input.acpPromptStopReason) || (isTerminal && requiresPromptCompletion && !isPromptCompletion)) {
+    return { status: 'ignored_missing_prompt_completion', activeTurnId: currentActiveTurnId };
+  }
   if (!turnId) {
-    if (isTerminal && !currentActiveTurnId) input.onTurnBoundary?.();
+    if (allowIdleFallback && !currentActiveTurnId) notifyBoundary('missing_turn_id_idle');
     return { status: 'ignored_missing_exact_turn', activeTurnId: currentActiveTurnId };
   }
 
   if (isTerminal && currentActiveTurnId !== turnId) {
-    if (!currentActiveTurnId) input.onTurnBoundary?.();
+    if (allowIdleFallback && !currentActiveTurnId) notifyBoundary('unmatched_turn_idle');
     return { status: 'ignored_turn_mismatch', activeTurnId: currentActiveTurnId };
   }
 
@@ -68,7 +87,7 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
     });
   } finally {
     // Deliver in arrival order so a slow marker write cannot release a later anonymous prompt.
-    if (isTerminal) input.onTurnBoundary?.();
+    if (isTerminal) notifyBoundary('matched_active_turn');
   }
   const markerUpdated = await markerWrite;
   const activeTurnId = tracked.activeTurnId ?? null;

@@ -34,7 +34,8 @@ export type ConnectedServiceTurnLifecycleEvent =
   | 'prompt_or_steer'
   | 'task_started'
   | 'assistant_message_end'
-  | 'turn_cancelled';
+  | 'turn_cancelled'
+  | 'acp_prompt_completed';
 
 type ConnectedServiceSwitchRequest = Readonly<{
   sessionId: string;

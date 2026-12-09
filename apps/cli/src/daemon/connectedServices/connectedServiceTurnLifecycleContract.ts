@@ -9,6 +9,9 @@ import {
 } from '../sessions/applyTrackedSessionTurnLifecycle';
 import { lazySchema } from '@happier-dev/protocol';
 
+export const RUNNER_BOUNDARY_SOURCE_HEADER = 'x-happier-runner-boundary-source';
+export type RunnerBoundarySource = 'acp' | 'runner';
+
 export const NATIVE_PROVIDER_TURN_SOURCE_HEADER = 'x-happier-native-provider-source';
 
 /**
@@ -50,7 +53,9 @@ export const ConnectedServiceTurnLifecycleRequestBodySchema = lazySchema(() => z
     'assistant_message_end',
     'turn_cancelled',
     'provider_identity_observed',
+    'acp_prompt_completed',
   ]),
+  acpPromptStopReason: z.enum(['end_turn', 'cancelled', 'max_tokens', 'max_turn_requests', 'refusal']).optional(),
   terminalStatus: z.enum(['completed', 'failed']).optional(),
   turnId: z.string().trim().min(1).max(512).optional(),
   requestedAction: PendingRequestedActionV1Schema.optional(),
@@ -70,7 +75,9 @@ export const ConnectedServiceTurnLifecycleRequestBodySchema = lazySchema(() => z
     runnerPid: z.number().int().positive().optional(),
     launchHome: z.enum(['group', 'member']).optional(),
   }).strict().optional(),
-}).strict());
+}).strict().refine((body) => body.event !== 'acp_prompt_completed' || (body.turnId && body.acpPromptStopReason), {
+  message: 'ACP prompt completion requires the exact turn ID and provider stop reason',
+}));
 
 export type ConnectedServiceTurnLifecycleRequestBody =
   z.infer<typeof ConnectedServiceTurnLifecycleRequestBodySchema>;

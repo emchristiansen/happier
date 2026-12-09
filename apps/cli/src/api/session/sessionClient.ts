@@ -1,3 +1,4 @@
+import type { StopReason } from '@agentclientprotocol/sdk';
 import { logger } from '@/ui/logger'
 import { readSessionTranscriptStorage } from '@/agent/runtime/readSessionTranscriptStorage';
 import { buildSessionEventContent } from './sessionEventContent';
@@ -5813,11 +5814,22 @@ export class ApiSessionClient extends EventEmitter {
         this.resultBoundTurnCompletion = turnId ? { turnId, contract } : null;
     }
 
+    private acpPromptBoundaries = false;
+
+    useAcpPromptBoundaries(): void {
+        this.acpPromptBoundaries = true;
+    }
+
+    reportAcpPromptCompletion(turnId: string, stopReason: StopReason): void {
+        void this.notifyDaemonConnectedServiceTurnLifecycle('acp_prompt_completed', undefined, turnId, undefined, stopReason);
+    }
+
     private async notifyDaemonConnectedServiceTurnLifecycle(
-        event: 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled',
+        event: 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed',
         terminalStatus?: 'completed' | 'failed',
         turnId?: string,
         requestedAction?: PendingRequestedActionV1,
+        acpPromptStopReason?: StopReason,
     ): Promise<ConnectedServiceTurnLifecycleResult | null> {
         if (!this.startedByDaemonProcess) return null;
         if (event === 'assistant_message_end' && terminalStatus === 'completed') {
@@ -5836,6 +5848,7 @@ export class ApiSessionClient extends EventEmitter {
                     sessionId: this.sessionId,
                     event,
                     ...(terminalStatus ? { terminalStatus } : {}),
+                    ...(acpPromptStopReason ? { acpPromptStopReason } : {}),
                     ...(turnId ? { turnId } : {}),
                     ...(requestedAction
                         ? {
@@ -5854,6 +5867,7 @@ export class ApiSessionClient extends EventEmitter {
                 const options = {
                     ...(nativeProviderSource ? { nativeProviderSource } : {}),
                     ...(turnCompletionContract ? { turnCompletionContract } : {}),
+                    ...(this.acpPromptBoundaries ? { runnerBoundarySource: 'acp' as const } : {}),
                 };
                 const result = Object.keys(options).length > 0
                     ? await notifyDaemonConnectedServiceTurnLifecycle(body, options)

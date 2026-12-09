@@ -271,7 +271,7 @@ it.each(['idless', 'untracked', 'failed submission', 'missing marker'] as const)
       runSwitch,
     });
     await applyTrackedSessionTurnLifecycle({
-      trackedSessions: scenario === 'untracked' ? [] : [tracked], sessionId, event: 'assistant_message_end',
+      trackedSessions: scenario === 'untracked' ? [] : [tracked], runnerBoundarySource: 'runner', sessionId, event: 'assistant_message_end',
       ...(scenario === 'idless' ? {} : { turnId: 'turn' }),
       updateSessionMarkerActiveTurn: async () => false,
       onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end' }),
@@ -347,4 +347,44 @@ it('ignores a duplicate exact end during a successor submission even while the o
   expect(queue.isTurnInFlight(sessionId)).toBe(true);
   await terminal('failed-before-task-started');
   expect(queue.isTurnInFlight(sessionId)).toBe(false);
+});
+
+it('keeps an ACP restart pending through runner terminals until the matching prompt response', async () => {
+  const { tracked } = createHarness();
+  tracked.spawnOptions!.backendTarget = { kind: 'builtInAgent', agentId: 'agy' };
+  const sessionId = tracked.happySessionId!;
+  const turnId = tracked.activeTurnId!;
+  const queue = createConnectedServiceSwitchDeferralQueue({
+    timeoutMs: 60_000, disableDeferral: false, hasTrackedActiveTurn: () => Boolean(tracked.activeTurnId),
+  });
+  queue.recordTurnLifecycleEvent({ sessionId, event: 'task_started', turnId });
+  const runSwitch = vi.fn(async () => {});
+  const pending = queue.requestSwitch({
+    sessionId, policy: 'defer_until_turn_boundary', source: 'automatic', requireTurnBoundary: true,
+    target: { serviceId: 'antigravity', profileId: 'work', groupId: 'primary', generation: 1 },
+    runSwitch,
+  });
+  const report = (event: 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed', id?: string) =>
+    applyTrackedSessionTurnLifecycle({
+      trackedSessions: [tracked], sessionId, event, turnId: id,
+      acpPromptStopReason: event === 'acp_prompt_completed' ? 'end_turn' : undefined,
+      updateSessionMarkerActiveTurn: async () => true,
+      onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event, turnId: id }),
+    });
+  await report('assistant_message_end', turnId);
+  await report('turn_cancelled', turnId);
+  expect(runSwitch).not.toHaveBeenCalled();
+  expect(tracked.activeTurnId).toBe(turnId);
+  delete tracked.activeTurnId;
+  await report('assistant_message_end');
+  await report('turn_cancelled', turnId);
+  await report('acp_prompt_completed', turnId);
+  expect(runSwitch).not.toHaveBeenCalled();
+  tracked.activeTurnId = turnId;
+  await report('acp_prompt_completed', 'stale');
+  expect(runSwitch).not.toHaveBeenCalled();
+  await report('acp_prompt_completed', turnId);
+  await report('acp_prompt_completed', turnId);
+  await pending;
+  expect(runSwitch).toHaveBeenCalledTimes(1);
 });

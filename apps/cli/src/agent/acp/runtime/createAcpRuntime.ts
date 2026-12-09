@@ -588,6 +588,7 @@ export function createAcpRuntime(params: {
   };
   turnAssistantPreviewTracker?: TurnAssistantPreviewTracker;
 }): AcpRuntime {
+  params.session.useAcpPromptBoundaries?.();
   let backend: AcpRuntimeBackend | null = null;
   let backendPromise: Promise<AcpRuntimeBackend> | null = null;
   let messageForwarder: ReturnType<typeof createAcpAgentMessageForwarder> | null = null;
@@ -604,6 +605,7 @@ export function createAcpRuntime(params: {
     accumulatedThinkingText: string;
     isResponseInProgress: boolean;
     taskStartedSent: boolean;
+    canonicalTurnId: string | null;
     turnAborted: boolean;
     pendingTurnOutcome: AcpTurnOutcome | null;
     turnInFlight: boolean;
@@ -620,6 +622,7 @@ export function createAcpRuntime(params: {
     accumulatedThinkingText: '',
     isResponseInProgress: false,
     taskStartedSent: false,
+    canonicalTurnId: null,
     turnAborted: false,
     pendingTurnOutcome: null,
     turnInFlight: false,
@@ -861,7 +864,10 @@ export function createAcpRuntime(params: {
       session: {
         keepAlive: params.session.keepAlive.bind(params.session),
         sendAgentMessage: (provider, body) => {
-          void enqueueTurnSettlement(() => { params.session.sendAgentMessage(provider, body); }).catch((error) => {
+          void enqueueTurnSettlement(() => {
+            params.session.sendAgentMessage(provider, body);
+            turn.canonicalTurnId = params.session.sessionTurnLifecycle?.getActiveTurnId?.() ?? null;
+          }).catch((error) => {
             logger.infoFile(`[${params.provider}] Failed to publish ACP task start`, error);
           });
         },
@@ -1192,8 +1198,9 @@ export function createAcpRuntime(params: {
     return Promise.resolve(turn.providerTurnId);
   };
 
-  const completeCapturedTurn = async (turn: TerminalTurnSnapshot): Promise<void> => {
-    await beginCapturedLifecycleTurn(turn);
+  const completeCapturedTurn = async (turn: TerminalTurnSnapshot, state: RuntimeTurnState): Promise<void> => {
+    const startedId = await beginCapturedLifecycleTurn(turn);
+    if (!turn.taskStartedSent && params.session.sessionTurnLifecycle) state.canonicalTurnId = startedId;
     if (!turn.providerTurnId) return;
     params.session.sendAgentMessage(params.provider, { type: 'task_complete', id: turn.providerTurnId });
     await recordSessionTurnCompleted({
@@ -1424,10 +1431,11 @@ export function createAcpRuntime(params: {
         if (turn.pendingTurnOutcome && turn.pendingTurnOutcome.kind !== 'completed') {
           const providerTurnId = turn.currentTurnId ??= randomUUID();
           if (!turn.taskStartedSent && params.session.sessionTurnLifecycle) {
-            await params.session.sessionTurnLifecycle.beginTurn({
+            const handle = await params.session.sessionTurnLifecycle.beginTurn({
               provider: params.provider,
               providerTurnId,
             });
+            turn.canonicalTurnId = handle.turnId;
           }
           const markerType = turn.pendingTurnOutcome.kind === 'aborted' ? 'turn_cancelled' : 'turn_aborted';
           params.session.sendAgentMessage(params.provider, { type: markerType, id: providerTurnId });
@@ -1468,7 +1476,7 @@ export function createAcpRuntime(params: {
         }
 
         if (!turn.turnAborted) {
-          await completeCapturedTurn(terminalTurn);
+          await completeCapturedTurn(terminalTurn, turn);
         }
       } catch (error) {
         if (!turn.turnAborted) {
@@ -1651,7 +1659,10 @@ export function createAcpRuntime(params: {
         if (msg.status === 'idle' && (!turnState.turnInFlight || msg.turnFinished)) {
           const turn = turnState;
           const completion = msg.turnFinished ? waitForTurnResponse(b, turn) : undefined;
-          void flushCapturedTurn(turn, completion).catch((error) => {
+          const stopReason = msg.acpPromptStopReason;
+          void flushCapturedTurn(turn, completion).then(() => {
+            if (stopReason && turn.canonicalTurnId) params.session.reportAcpPromptCompletion?.(turn.canonicalTurnId, stopReason);
+          }).catch((error) => {
             logger.infoFile(`[${params.provider}] Failed to settle provider turn`, error);
           });
         }
