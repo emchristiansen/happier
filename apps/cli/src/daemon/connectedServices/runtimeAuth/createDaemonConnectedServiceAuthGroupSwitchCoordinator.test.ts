@@ -531,6 +531,39 @@ describe('createDaemonConnectedServiceAuthGroupSwitchCoordinator', () => {
     expect(listConnectedServiceProfiles).not.toHaveBeenCalled();
   });
 
+  it('reads profile health when the projection is cold, and never selects a reconnect-required backup', async () => {
+    let current: ConnectedServiceAuthGroupV1 = group('primary', 1);
+    const listConnectedServiceProfiles = vi.fn(async () => ({
+      serviceId: 'openai-codex' as const,
+      profiles: [
+        { profileId: 'primary', status: 'connected' as const },
+        { profileId: 'backup', status: 'needs_reauth' as const },
+      ],
+    }));
+    const updateConnectedServiceAuthGroupActiveProfile = vi.fn(async () => (current = group('backup', 2)));
+    const api = {
+      listConnectedServiceProfiles,
+      getConnectedServiceAuthGroup: async () => current,
+      updateConnectedServiceAuthGroupActiveProfile,
+      updateConnectedServiceAuthGroupRuntimeState: async () => current,
+    };
+    const coordinator = createTestDaemonConnectedServiceAuthGroupSwitchCoordinator({
+      api,
+      // Before the first snapshot the daemon's projection answers `unknown` for every member.
+      resolveProjectedCredentialHealth: () => ({ kind: 'unknown' }),
+      runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+      quotaFreshnessMs: 60_000,
+      nowMs: () => 1_000,
+      restartSession: async () => {},
+    });
+    const result = await coordinator.switchAfterClassifiedFailure({
+      serviceId: 'openai-codex', groupId: 'main', reason: 'usage_limit',
+    });
+    expect(listConnectedServiceProfiles).toHaveBeenCalled();
+    expect(result).not.toMatchObject({ status: 'switched' });
+    expect(updateConnectedServiceAuthGroupActiveProfile).not.toHaveBeenCalled();
+  });
+
   it('records runtime auth_failed as credential-unhealthy before selecting a fresh-quota candidate', async () => {
     let currentGroup = claudeIncidentGroup({ activeProfileId: 'batiplus_ai', generation: 205 });
     const snapshots = new Map<string, ProviderAccountUsageSnapshotV1>([

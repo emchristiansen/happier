@@ -328,12 +328,17 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       const projected = params.resolveProjectedCredentialHealth;
       let members = state.members;
       let memberStatesByProfileId = state.memberStatesByProfileId;
+      // A member whose projected health is unresolved (`unknown`, as every member is before the first
+      // snapshot) has no health from the projection; only the profile list can supply it.
+      let projectionLeftHealthUnresolved = false;
       if (projected) {
         const next = new Map(memberStatesByProfileId);
         members = members.filter(({ profileId }) => {
           const health = projected(serviceId, profileId);
           if (health.kind === 'present_but_unusable' || health.kind === 'usable') {
             next.set(profileId, { ...next.get(profileId), credentialHealthStatus: health.status });
+          } else if (health.kind !== 'confirmed_missing') {
+            projectionLeftHealthUnresolved = true;
           }
           return health.kind !== 'confirmed_missing';
         });
@@ -341,8 +346,9 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       }
       // The projection carries no refresh history, so only the profile list can prove a recorded
       // authentication failure over (applyProfileCredentialHealthToMemberStates). Read it when there
-      // is no projection, or when a member still carries such a failure.
-      const needsProfileList = !projected || members.some(({ profileId }) => (
+      // is no projection, when it left a member's health unresolved, or when a member still carries
+      // such a failure.
+      const needsProfileList = !projected || projectionLeftHealthUnresolved || members.some(({ profileId }) => (
         hasAuthenticationFailure(memberStatesByProfileId.get(profileId) ?? {})
       ));
       if (!needsProfileList || typeof params.api.listConnectedServiceProfiles !== 'function') {
