@@ -72,8 +72,6 @@ async function ensureConnectedOpenCodeBrokerAssetsBeforeSpawn(
 export async function startManagedOpenCodeServer(params: Readonly<{
   hostname?: string;
   port?: number;
-  timeoutMs?: number;
-  signal?: AbortSignal;
   onCleanup?: (cleanup: () => Promise<void>) => void;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
@@ -96,7 +94,11 @@ export async function startManagedOpenCodeServer(params: Readonly<{
      */
     authPassword?: string;
   }>) => void | Promise<void>;
-}> = {}): Promise<{
+} & (
+  | { timeoutMs?: number; signal?: AbortSignal }
+  // The caller owns the startup deadline and can extend it without restarting the process.
+  | { timeoutMs: null; signal: AbortSignal }
+)> = {}): Promise<{
   baseUrl: string;
   pid: number;
   close: () => Promise<void>;
@@ -112,7 +114,7 @@ export async function startManagedOpenCodeServer(params: Readonly<{
     ? Math.floor(params.port)
     : await resolveEphemeralPort(hostname);
   params.signal?.throwIfAborted();
-  const timeoutMs = typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
+  const timeoutMs = params.timeoutMs === null ? null : typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
     ? Math.floor(params.timeoutMs)
     : resolveOpenCodeManagedServerStartTimeoutMsFromEnv(processEnv);
 
@@ -247,11 +249,11 @@ export async function startManagedOpenCodeServer(params: Readonly<{
   let detectedApiGeneration = launch.apiGeneration;
   await new Promise<void>((resolve, reject) => {
     const tag = randomUUID();
-    const timer = setTimeout(() => {
+    const timer = timeoutMs === null ? undefined : setTimeout(() => {
       void close().catch(() => undefined);
       reject(new Error(`Timeout waiting for OpenCode server to start after ${timeoutMs}ms (${tag}). Log: ${logPath}. Output:\n${readStartupOutput()}`));
     }, timeoutMs);
-    timer.unref?.();
+    timer?.unref?.();
 
     proc.on('exit', (code, signal) => {
       clearTimeout(timer);

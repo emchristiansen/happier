@@ -1,8 +1,9 @@
+import { controlCodexRpcClock } from '@/backends/codex/appServer/testkit/controlCodexRpcClock';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import axios from 'axios';
 import { openSqliteDatabaseSync } from '@/utils/sqlite/sqliteSync';
@@ -16,12 +17,17 @@ import { createCodexAppServerProcessEnv, writeFakeCodexAppServerThreadListScript
 import { pageCodexTranscript } from './pageCodexTranscript';
 import { readAfterCodexTranscript } from './readAfterCodexTranscript';
 
+// The fake app-server handles every RPC itself and has no child processes.
+// Disposal still signals the real server and observes its exit on every page.
+vi.mock('ps-list', () => ({ default: async () => [] }));
+
 // Native startup locks are per OS user; keep fixture processes separate from live Agents.
 const startupHome = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
+beforeEach(() => { controlCodexRpcClock(); });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-history-startup-test-')); });
 afterAll(async () => { await rm(startupHome.path, { recursive: true, force: true }); });
 
