@@ -72,7 +72,7 @@ export class HeldAccountRereadProbeError extends Error {
     readonly profileIds: ReadonlyArray<string>,
     options: Readonly<{ cause: unknown }>,
   ) {
-    super(`held-account re-read probe failed (/)`, options);
+    super(`held-account re-read probe failed (${serviceId}/${groupId})`, options);
     this.name = 'HeldAccountRereadProbeError';
   }
 }
@@ -113,12 +113,7 @@ export function resolveHeldAccountReason(input: Readonly<{
     : { kind: 'usage_limit_until_evidence' };
 }
 
-/**
- * Re-reads every account of the per-session pools that is held until evidence, whose last read is at
- * least `HELD_ACCOUNT_REREAD_PERIOD_MS` old, and logs each hold change. The caller runs `rereadOnce`
- * once per period; a read whose answer shows room releases the account through the ordinary
- * reconcile, and nothing else releases it.
- */
+/** What one re-read found for a member: not read, released, or held and why. */
 function rereadOutcome(input: Readonly<{
   result: HeldAccountProbeResult | null;
   profileId: string;
@@ -134,6 +129,12 @@ function rereadOutcome(input: Readonly<{
   return { kind: 'still_held', reason: input.reason };
 }
 
+/**
+ * Re-reads every account of the per-session pools that is held until evidence, whose last read is at
+ * least `HELD_ACCOUNT_REREAD_PERIOD_MS` old, and logs each hold change. The caller runs `rereadOnce`
+ * once per period; a read whose answer shows room releases the account through the ordinary
+ * reconcile, and nothing else releases it.
+ */
 export function createHeldAccountRereader(deps: Readonly<{
   listGroups: () => Promise<ReadonlyArray<ConnectedServiceAuthGroupV1>>;
   buildState: (group: ConnectedServiceAuthGroupV1) => Promise<ConnectedServiceAuthGroupSwitchState>;

@@ -2200,13 +2200,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         log: (event) => {
           if (event.event === 'held_account_reread_failed') {
             const { error } = event;
-            logger.warn(`[ConnectedServices] `, {
+            logger.warn(`[ConnectedServices] ${event.event}`, {
               kind: error.kind, serviceId: error.serviceId, groupId: error.groupId, profileIds: error.profileIds,
               cause: serializeAxiosErrorForLog(error.cause),
             });
             return;
           }
-          logger.infoFile(`[ConnectedServices] `, event);
+          logger.infoFile(`[ConnectedServices] ${event.event}`, event);
         },
       });
       const heldAccountRereadTimer = setInterval(() => {
