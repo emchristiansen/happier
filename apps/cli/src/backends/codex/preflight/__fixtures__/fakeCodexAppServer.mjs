@@ -3,7 +3,7 @@ import readline from 'node:readline';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Version discovery launches this executable separately from the server.
+// Version discovery is a separate invocation and never starts the RPC server.
 if (process.argv.includes('--version')) {
   process.stdout.write('fake-codex\n');
   process.exit(0);
