@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemberHolds';
+import { listConnectedServicePerSessionPoolServiceIds } from '@happier-dev/agents';
 
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -429,13 +430,15 @@ it('never retries a refused application as the same target: the next recovery dr
     expect(retriedTarget).not.toBe('a');
   });
 
-  it('places five sessions that hit their limits at once each on its own draw, spread over the members with room', async () => {
+  // Every provider that declares per-session pools, antigravity included: the next one needs no code here.
+  it.each(listConnectedServicePerSessionPoolServiceIds())('places five %s sessions that hit their limits at once each on its own draw, spread over the members with room', async (serviceId) => {
     const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-five-'));
     const ledger = new PerSessionAssignmentLedger(join(dir, 'ledger.json'));
     const source: ConnectedServiceAuthGroupV1 = {
       ...group(uniformPolicy),
+      serviceId,
       members: ['spent', 'm1', 'm2', 'm3', 'm4'].map((profileId, priority) => ({
-        v: 1 as const, serviceId: 'claude-subscription' as const, groupId: 'pool', profileId,
+        v: 1 as const, serviceId, groupId: 'pool', profileId,
         enabled: true, priority, state: { v: 1 as const }, createdAt: priority, updatedAt: priority,
       })),
       activeProfileId: 'spent',
@@ -477,7 +480,7 @@ it('never retries a refused application as the same target: the next recovery dr
     };
     // One coordinator per failure call, as the daemon builds them, sharing the daemon state.
     const results = await Promise.all(sessionIds.map((sessionId) => new PerSessionFailoverCoordinator(deps).switchAfterClassifiedFailure({
-      sessionId, serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
+      sessionId, serviceId, groupId: 'pool', reason: 'usage_limit', observedProfileId: 'spent',
     })));
     expect(results.every((result) => result.status === 'switched')).toBe(true);
     const placed = [...targets.values()];

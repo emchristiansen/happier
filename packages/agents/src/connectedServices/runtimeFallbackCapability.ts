@@ -1,6 +1,3 @@
-        if (agentCore.connectedServices?.perSessionPoolServiceIds?.includes(serviceId) === true) {
-            perSessionPoolSupportingAgentIds.add(agentId);
-        }
 import type { AgentCore, AgentId, AgentSessionAuthSwitchTransition, ConnectedServiceId } from '../types.js';
 import { AGENTS_CORE } from '../manifest.js';
 
@@ -68,6 +65,9 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
         if (sameConnectedGroupSupported) {
             runtimeFallbackSupportingAgentIds.add(agentId);
             quotaResetSupported ||= agentCore.connectedServices?.quotaResetServiceIds?.includes(serviceId) === true;
+        }
+        if (agentCore.connectedServices?.perSessionPoolServiceIds?.includes(serviceId) === true) {
+            perSessionPoolSupportingAgentIds.add(agentId);
         }
     }
 

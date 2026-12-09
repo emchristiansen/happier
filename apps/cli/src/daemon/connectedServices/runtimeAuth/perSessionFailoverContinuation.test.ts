@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
+import { classifyAgyRuntimeQuotaFailure } from '@/backends/agy/connectedServices/classifyAgyRuntimeQuotaFailure';
 import {
   resolveConnectedServiceContinuationInterruptionForSwitch,
   resolveContinuationResumePromptMode,
@@ -75,7 +76,7 @@ type Provider = Readonly<{
   label: string;
   serviceId: ConnectedServiceId;
   groupId: string;
-  agentId: 'codex' | 'claude';
+  agentId: 'codex' | 'claude' | 'agy';
   /** What the provider's runner classifies on its member home, before the shared member-home marking. */
   observe: (profileId: string) => ConnectedServiceRuntimeFailureClassification;
 }>;
@@ -108,6 +109,23 @@ const CLAUDE: Provider = {
     kind: 'usage_limit', serviceId: 'claude-subscription', profileId, groupId: null, credentialRevision: CREDENTIAL_REVISION,
     resetsAtMs: null, retryAfterMs: null, planType: null, rateLimits: null, source: 'structured_provider_error',
   }),
+};
+
+/** Antigravity: the runner's own classifier, on the exact diagnostic Antigravity ACP renders at its quota. */
+const AGY: Provider = {
+  label: 'Antigravity',
+  serviceId: 'antigravity',
+  groupId: 'all',
+  agentId: 'agy',
+  observe: (profileId) => {
+    const classification = classifyAgyRuntimeQuotaFailure({
+      target: { agentId: 'agy' },
+      error: 'Usage Limit Reached\n\nYou have reached your current quota for this period.',
+      selection: { kind: 'profile', serviceId: 'antigravity', profileId, credentialRevision: CREDENTIAL_REVISION },
+    });
+    if (!classification) throw new Error('expected an Antigravity usage-limit classification');
+    return classification;
+  },
 };
 
 type Deferred = Readonly<{ promise: Promise<void>; resolve: () => void }>;
@@ -335,7 +353,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   return { recovery, recover, tracked, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
 }
 
-describe.each([CODEX, CLAUDE])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
+describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
   beforeEach(() => {
     vi.resetAllMocks();
   });

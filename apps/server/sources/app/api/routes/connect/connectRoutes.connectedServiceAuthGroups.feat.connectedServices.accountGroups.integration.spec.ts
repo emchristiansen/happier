@@ -3323,17 +3323,17 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(featureOff.json()).toEqual({ error: "connect_group_invalid" });
 
             process.env[SOFTMAX_ENV_KEY] = "1";
-            const codex = await app.inject({ method: "POST", url: `/v3/connect/gemini/groups?${capabilityQuery}`, headers: authHeaders(user.id),
+            const gemini = await app.inject({ method: "POST", url: `/v3/connect/gemini/groups?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { groupId: "gemini-spread", members: [{ profileId: "work" }], policy: { strategy: "per_session_softmax" } },
             });
-            expect(codex.statusCode).toBe(400);
-            expect(codex.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
+            expect(gemini.statusCode).toBe(400);
+            expect(gemini.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
             await seedAuthGroup({ accountId: user.id, serviceId: "gemini", groupId: "gemini-existing", memberProfileIds: ["work"], activeProfileId: "work" });
-            const codexPatch = await app.inject({ method: "PATCH", url: `/v3/connect/gemini/groups/gemini-existing?${capabilityQuery}`, headers: authHeaders(user.id),
+            const geminiPatch = await app.inject({ method: "PATCH", url: `/v3/connect/gemini/groups/gemini-existing?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { expectedGeneration: 0, policy: { strategy: "per_session_softmax" } },
             });
-            expect(codexPatch.statusCode).toBe(400);
-            expect(codexPatch.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
+            expect(geminiPatch.statusCode).toBe(400);
+            expect(geminiPatch.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
 
             const claude = await app.inject({ method: "POST", url: `/v3/connect/claude-subscription/groups?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { groupId: "spread", members: [{ profileId: "a" }], policy: softmaxPolicy },
