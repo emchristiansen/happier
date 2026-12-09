@@ -27,10 +27,15 @@ type HotApplyServiceResult = Readonly<{
   errorCode?: string;
 }>;
 
-/** A failed adapter explicitly requires restart/resume; policy refusals never produce this. */
+/** A live application that did not take, applied instead by restarting the runner and resuming. */
 export type HotApplyRestartRequirement = Readonly<{
   kind: 'restart_resume';
-  source: 'failed_adapter_hot_apply';
+  /**
+   * Why the live application did not take: the adapter's hot apply failed, or the switch refused a
+   * live application (`hot_apply_restart_required`, `restart_disallowed_by_execution_policy`).
+   * Either way a runner restart applies the credential.
+   */
+  source: 'failed_adapter_hot_apply' | 'live_apply_refused';
   serviceId: ConnectedServiceId;
   profileId: string | null;
   groupId: string | null;

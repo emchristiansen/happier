@@ -42,9 +42,11 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   persistSpawnOptions: (tracked: TrackedSession) => Promise<void>;
   /**
    * The session's bindings as its server-stored metadata holds them; null when it holds none. Read
-   * only when the daemon holds no metadata of its own for the session (a runner it did not spawn and
-   * that has not reported yet, e.g. a terminal-launched role session): the server copy is then the
-   * only record of the session's binding (2026-12-08: 13 Claude role sessions stayed single-account).
+   * for every session with an id. It is the only record of the binding of a runner the daemon did
+   * not spawn and that has not reported yet (2026-12-08: 13 Claude role sessions stayed
+   * single-account), and it can stay single-account while the daemon's own copies are pools: on
+   * 2026-12-08 Claude sessions on ericchristiansen-holdmod showed `groupId: null` in /v2/sessions
+   * while the daemon held pool bindings, and the repair, which then skipped the server copy, left it.
    */
   readStoredSessionBindings: (sessionId: string) => Promise<unknown>;
   /**
@@ -71,9 +73,9 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   const outcomes: DirectBindingPoolMigrationOutcome[] = [];
   for (const tracked of input.sessions) {
     const sessionId = tracked.happySessionId ?? null;
-    const stored = sessionId && !tracked.happySessionMetadataFromLocalWebhook
-      ? await input.readStoredSessionBindings(sessionId)
-      : null;
+    // Every copy is read, the server's too: the copies diverge, and the server's is the one
+    // /v2/sessions reports and a runner's next webhook brings back.
+    const stored = sessionId ? await input.readStoredSessionBindings(sessionId) : null;
     const direct = [
       ...listDirectConnectedServiceBindings(tracked.spawnOptions?.connectedServices),
       ...listDirectConnectedServiceBindings(tracked.happySessionMetadataFromLocalWebhook?.connectedServices),
