@@ -156,7 +156,7 @@ describe('a spent or held member is never drawn', () => {
     expect(isPerSessionMemberEligible(proved, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], false)).toBe(true);
   });
 
-  it.each(STRATEGIES)('%s: a reading that leaves the weekly window unknown does not end a usage limit', (strategy) => {
+  it.each(STRATEGIES)('%s: a read ends a usage limit from the windows it can read; an unreadable window does not block (n1489)', (strategy) => {
     const state = switchState(strategy, null);
     const afterCooldown = NOW + 60_000;
     const memberStatesByProfileId = new Map(state.memberStatesByProfileId);
@@ -172,7 +172,21 @@ describe('a spent or held member is never drawn', () => {
       },
     });
     const unknownWeek = { ...state, memberStatesByProfileId } as ConnectedServiceAuthGroupSwitchState;
-    expect(isPerSessionMemberEligible(unknownWeek, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], true)).toBe(false);
+    expect(isPerSessionMemberEligible(unknownWeek, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], false)).toBe(true);
+    // A window it can read that is spent still holds it.
+    const spentStates = new Map(memberStatesByProfileId);
+    spentStates.set('b', {
+      ...spentStates.get('b'),
+      quotaSnapshot: {
+        capturedAtMs: afterCooldown - 1_000,
+        effectiveRemainingPercent: 0,
+        meters: [
+          { meterId: 'five_hour', limitCategory: 'usage_limit', remainingPct: 0, resetAtMs: afterCooldown + 3_600_000, providerLimitId: null },
+          { meterId: 'seven_day', limitCategory: 'usage_limit', remainingPct: null, resetAtMs: null, providerLimitId: null, reliable: false },
+        ],
+      },
+    });
+    expect(isPerSessionMemberEligible({ ...state, memberStatesByProfileId: spentStates } as ConnectedServiceAuthGroupSwitchState, 'b', afterCooldown, QUOTA_FRESHNESS_MS, [], false)).toBe(false);
   });
 
   it('per_session_uniform failover never restarts its hop onto a member whose usage limit stands', async () => {

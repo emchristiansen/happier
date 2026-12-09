@@ -372,14 +372,24 @@ function windowsProveQuotaRecovery(
     ...(snapshot.placementMeters ?? []),
     ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter),
   ];
-  if (failureLimitId) {
-    const matching = meters.filter((meter) => isQuotaMeter(meter) && meter.providerLimitId === failureLimitId);
-    if (matching.length > 0) return matching.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter));
-    if (meters.some((meter) => meter.providerLimitId?.trim())) return false;
-  }
+  // One rule: the read proves recovery from the windows it can read. When the failure named its
+  // limit and the read can read that window, that window decides. When it cannot (the window is
+  // missing or unreadable), every window the read can read must have room, and an unreadable window
+  // does not block. Before 2026-12-08 an unreadable window, or a failure limit id no meter carried,
+  // kept a usage limit that named no reset for ever (the hold then ends only by evidence).
   const usageMeters = meters.filter(isQuotaMeter);
-  return usageMeters.length > 0 && usageMeters.every((meter) => meter.reliable !== false && meterHasRemainingQuota(meter)
+  const readable = usageMeters.filter(isReadableMeter);
+  if (failureLimitId) {
+    const matching = readable.filter((meter) => meter.providerLimitId === failureLimitId);
+    if (matching.length > 0) return matching.every(meterHasRemainingQuota);
+  }
+  return readable.length > 0 && readable.every((meter) => meterHasRemainingQuota(meter)
     && (!failureLimitId || previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
+}
+
+/** A window the read could read: reported reliable and with a remaining share. */
+function isReadableMeter(meter: Readonly<{ reliable?: boolean; remainingPct: number | null }>): boolean {
+  return meter.reliable !== false && typeof meter.remainingPct === 'number' && Number.isFinite(meter.remainingPct);
 }
 
 function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{

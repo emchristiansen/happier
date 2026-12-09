@@ -14,6 +14,7 @@ import { getReleaseRingCatalogEntry } from '@happier-dev/release-runtime/release
 import {
   AGENT_IDS,
   AGENTS_CORE,
+  isConnectedServicePerSessionPoolSupported,
   resolveAgentIdFromSessionMetadata,
   resolveAgentNativeSpawnDefinitiveRejection,
 } from '@happier-dev/agents';
@@ -623,6 +624,8 @@ import {
 import { buildPerSessionGroupSwitchState } from './connectedServices/accountGroups/perSession/buildPerSessionGroupSwitchState';
 import { readConnectedServiceProfileCredentialHealth } from './connectedServices/accountGroups/switching/profileCredentialHealth';
 import { createPerSessionStaleQuotaRefresher } from './connectedServices/accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
+import { createHeldAccountRereader, HELD_ACCOUNT_REREAD_PERIOD_MS } from './connectedServices/accountGroups/perSession/rereadHeldMembers';
+import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from './connectedServices/accountGroups/holds/connectedServiceMemberHolds';
 import { readPerSessionSessionBinding } from './connectedServices/accountGroups/perSession/readPerSessionSessionBinding';
 import { restoreConnectedServicePerSessionAssignmentFromPersisted } from './connectedServices/perSessionInput/connectedServiceAssignmentInputGuards';
 import {
@@ -2169,6 +2172,41 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         },
       });
+      // An account held by a usage limit that named no reset gets no turns, so nothing reads it; it is
+      // read again every HELD_ACCOUNT_REREAD_PERIOD_MS, and released only when that read shows room.
+      // Each hold change and each re-read is one structured line the account watch can show.
+      const heldAccountRereader = createHeldAccountRereader({
+        listGroups: async () => (await Promise.all(ConnectedServiceIdSchema.options
+          .filter((serviceId) => isConnectedServicePerSessionPoolSupported(serviceId))
+          .map(async (serviceId) => await api.listConnectedServiceAuthGroups({ serviceId })))).flat(),
+        buildState: async (group) => buildPerSessionGroupSwitchState({
+          group,
+          accountUsageStore: providerAccountUsageStore,
+          runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
+          nowMs: Date.now(),
+          // A hold is a usage limit, which neither member holds nor sign-in health decide.
+          memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+          credentialHealth: { status: 'unreadable', cause: 'held_account_reread_reads_quota_only' },
+        }),
+        probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
+        quotaFreshnessMs: resolvePositiveIntEnv(
+          process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
+          5 * 60_000,
+          { min: 1_000, max: 60 * 60_000 },
+        ),
+        nowMs: () => Date.now(),
+        log: (event) => {
+          const { cause, ...detail } = 'cause' in event ? event : { ...event, cause: undefined };
+          logger.infoFile(`[ConnectedServices] ${event.event}`, cause === undefined ? detail : { ...detail, error: serializeAxiosErrorForLog(cause) });
+        },
+      });
+      const heldAccountRereadTimer = setInterval(() => {
+        if (isDaemonShutdownRequested()) return;
+        void heldAccountRereader.rereadOnce().catch((error: unknown) => {
+          logger.warn('[ConnectedServices] Held-account re-read failed; the next period reads again', serializeAxiosErrorForLog(error));
+        });
+      }, HELD_ACCOUNT_REREAD_PERIOD_MS);
+      heldAccountRereadTimer.unref?.();
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
