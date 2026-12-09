@@ -72,6 +72,9 @@ export function createClaudePendingAwareInputConsumer(
                     blockPendingMessageDelivery: session.client.blockPendingMessageDelivery.bind(session.client),
                 }
                 : {}),
+            ...(typeof session.client.bindPendingBatchRiders === 'function'
+                ? { bindPendingBatchRiders: session.client.bindPendingBatchRiders.bind(session.client) }
+                : {}),
             waitForPendingEligibilityUpdate: (signal) => session.client.waitForPendingEligibilityUpdate(signal),
             ...(typeof session.client.waitForMetadataUpdate === 'function'
                 ? { waitForMetadataUpdate: (signal?: AbortSignal) => session.client.waitForMetadataUpdate(signal) }

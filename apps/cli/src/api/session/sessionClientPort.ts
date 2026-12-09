@@ -187,6 +187,11 @@ export interface SessionClientPort {
   markResultBoundTurnCompletion?(contract: TurnCompletionContract): void;
   hasPendingProviderInputAcceptance?(localId: string): boolean;
   hasCanonicalPendingProviderInputDelivery?(localId: string): boolean;
+  /** Bind claimed rows that ride inside the provider input carried by `carrierLocalId`. */
+  bindPendingBatchRiders?(params: Readonly<{
+    carrierLocalId: string;
+    riderLocalIds: readonly string[];
+  }>): void;
   blockPendingMessageDelivery?(params: Readonly<{
     localIds: readonly string[] | null | undefined;
     reason: PendingQueueDeliveryBlockedReason;

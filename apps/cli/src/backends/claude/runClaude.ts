@@ -1077,6 +1077,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         const baseQueuedText = structuredRouting?.queuedText ?? message.content.text;
         const deliveryAttribution = {
             providerPromptMeta: message.meta,
+            sentAtMs: message.createdAt ?? null,
             userMessageSeq: deliveryInfo?.seq ?? null,
             userMessageLocalId: message.localId ?? null,
             providerAcceptancePending: deliveryInfo?.providerAcceptancePending === true,
@@ -2029,6 +2030,7 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                     const baseQueuedText = structuredRouting?.queuedText ?? message.content.text;
                     const deliveryAttribution = {
                         providerPromptMeta: message.meta,
+                        sentAtMs: message.createdAt ?? null,
                         userMessageSeq: deliveryInfo?.seq ?? null,
                         userMessageLocalId: message.localId ?? null,
                         providerAcceptancePending: deliveryInfo?.providerAcceptancePending === true,
