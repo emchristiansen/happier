@@ -259,7 +259,7 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(f.recordFailure).toHaveBeenCalledWith(expect.objectContaining({ observedProfileId: 'a' }));
   });
 
-  it('still supersedes a failure of an account neither served, replaced nor targeted', async () => {
+  it('still supersedes a failure of an account neither served, replaced nor targeted, keeping the pending target recorded', async () => {
     const f = await fixture({
       binding: {
         subjectId: 'csm_1',
@@ -268,7 +268,9 @@ describe('PerSessionFailoverCoordinator', () => {
       },
     });
     const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, observedProfileId: 'c' });
-    expect(result).toMatchObject({ status: 'observed_generation', activeProfileId: 'a' });
+    // The result's active account is what the recovery records as its proof target: it stays the
+    // pending replacement b, never its predecessor a.
+    expect(result).toMatchObject({ status: 'observed_generation', activeProfileId: 'b' });
     expect(f.applyAssignment).not.toHaveBeenCalled();
   });
 

@@ -355,9 +355,11 @@ export class PerSessionFailoverCoordinator {
     if (input.observedProfileId
       && input.observedProfileId !== servingProfileId
       && input.observedProfileId !== pendingTarget?.profileId) {
+      // The account the session is moving to stays the recorded proof target: a foreign report never
+      // replaces the pending target with the account it replaces.
       return {
         status: 'observed_generation',
-        activeProfileId: servingProfileId ?? pendingTarget?.profileId ?? null,
+        activeProfileId: binding.currentProfileId ?? pendingTarget?.profileId ?? null,
         generation: state.generation,
       };
     }

@@ -151,3 +151,99 @@ describe('the server connection returning wakes armed pool recovery waits', () =
     }
   });
 });
+
+describe('the reconnect wake spends no budget and never repeats a run', () => {
+  it('leaves a budgeted pool recovery (auth_expired) to its own deadline', async () => {
+    const clock = { now: 1_000 };
+    let attempts = 0;
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => clock.now, maxAttempts: 2, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      providerOutcomePendingWaitMs: 10 * 60_000,
+      recover: async () => { attempts += 1; return switchedAwaitingTurn; },
+    });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 'auth-expired', switchesThisTurn: 0,
+        classification: { ...usageLimit('claude-all'), kind: 'auth_expired' } as ConnectedServiceRuntimeFailureClassification,
+      });
+      await scheduler.wake({ sessionId: 'auth-expired', reason: 'manual' });
+      const before = scheduler.read('auth-expired');
+      expect(before?.nextRetryAtMs).not.toBeNull();
+      expect(attempts).toBe(1);
+      // A reconnect before that deadline.
+      clock.now += 1_000;
+      await expect(scheduler.wakeArmedPoolWaitsAfterServerReconnect()).resolves.toEqual([]);
+      expect(attempts).toBe(1);
+      expect(scheduler.read('auth-expired')).toMatchObject({
+        attemptCount: before!.attemptCount, nextRetryAtMs: before!.nextRetryAtMs,
+      });
+    } finally {
+      scheduler.dispose();
+    }
+  });
+
+  it('does not run a recovery again that its timer ran and re-armed while the sweep was busy', async () => {
+    const clock = { now: 1_000 };
+    const draws: string[] = [];
+    let holdNextFirst = false;
+    let releaseFirst: () => void = () => {};
+    let reportFirstHeld: () => void = () => {};
+    const firstHeld = new Promise<void>((resolve) => { reportFirstHeld = resolve; });
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => clock.now, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      providerOutcomePendingWaitMs: 10 * 60_000,
+      recover: async ({ sessionId }) => {
+        draws.push(sessionId);
+        if (sessionId === 'first' && holdNextFirst) {
+          holdNextFirst = false;
+          await new Promise<void>((resolve) => { releaseFirst = resolve; reportFirstHeld(); });
+        }
+        return switchedAwaitingTurn;
+      },
+    });
+    try {
+      for (const sessionId of ['first', 'second']) {
+        await scheduler.beginClassifiedFailure({ sessionId, switchesThisTurn: 0, classification: usageLimit('claude-all') });
+        await scheduler.wake({ sessionId, reason: 'manual' });
+      }
+      const secondArmed = scheduler.read('second')!;
+      draws.length = 0;
+      holdNextFirst = true;
+      clock.now += 1_000;
+      const sweep = scheduler.wakeArmedPoolWaitsAfterServerReconnect();
+      await firstHeld;
+      // While the sweep is busy with `first`, `second`'s own timer runs it and arms a new wait.
+      clock.now += 1_000;
+      await scheduler.wake({ sessionId: 'second', reason: 'manual' });
+      const secondRearmed = scheduler.read('second')!;
+      expect(secondRearmed.attemptId).toBe(secondArmed.attemptId);
+      expect(secondRearmed.nextRetryAtMs).not.toBe(secondArmed.nextRetryAtMs);
+      releaseFirst();
+      await expect(sweep).resolves.toEqual(['first']);
+      expect(draws.filter((id) => id === 'second')).toHaveLength(1);
+      expect(scheduler.read('second')?.nextRetryAtMs).toBe(secondRearmed.nextRetryAtMs);
+    } finally {
+      scheduler.dispose();
+    }
+  });
+});
+
+describe('the pending proof target a recovery records', () => {
+  it('is the account the per-session coordinator reports as active for a foreign failure', async () => {
+    const clock = { now: 1_000 };
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => clock.now, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      providerOutcomePendingWaitMs: 10 * 60_000,
+      // With A to B pending and C reporting, the coordinator answers observed_generation with the
+      // pending replacement B (PerSessionFailoverCoordinator.test.ts).
+      recover: async () => ({ status: 'switch_attempted', result: { status: 'observed_generation', activeProfileId: 'b', generation: 3 } }),
+    });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 'pending-b', switchesThisTurn: 0, classification: usageLimit('claude-all') });
+      await scheduler.wake({ sessionId: 'pending-b', reason: 'manual' });
+      expect(scheduler.read('pending-b')).toMatchObject({ pendingTargetProfileId: 'b' });
+    } finally {
+      scheduler.dispose();
+    }
+  });
+});

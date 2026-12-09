@@ -663,6 +663,80 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     }
   });
 
+  // Incident 2026-12-09: adulting's 05:27:24 report started no recovery and left no trace.
+  it('logs the authorization verdict and reason of a report that starts no recovery', async () => {
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const sourceAuthorization = {
+      status: 'recovery_superseded' as const,
+      reason: 'source_tuple_mismatch' as const,
+      serviceId: 'claude-subscription',
+      groupId: 'claude-all',
+      profileId: 'mcortex-eric',
+    };
+    const beginClassifiedFailure = vi.fn();
+    const handleConnectedServiceRuntimeAuthFailure = vi.fn(async () => ({
+      status: 'recovery_superseded' as const,
+      reason: 'source_tuple_mismatch' as const,
+    }));
+    const app = createDaemonControlApp({
+      getChildren: () => [],
+      machineId: 'machine',
+      stopSession: async () => ({ status: 'not_found' as const }),
+      spawnSession: async () => ({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED,
+        errorMessage: 'unused',
+      }),
+      requestShutdown: () => {},
+      onHappySessionWebhook: () => {},
+      controlToken: 'token',
+      authorizeConnectedServiceRuntimeAuthFailure: async () => sourceAuthorization,
+      handleConnectedServiceRuntimeAuthFailure,
+      runtimeAuthRecoveryScheduler: {
+        beginClassifiedFailure,
+      } as unknown as NonNullable<Parameters<typeof createDaemonControlApp>[0]['runtimeAuthRecoveryScheduler']>,
+    });
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/connected-service-runtime-auth/failure',
+        headers: { 'x-happier-daemon-token': 'token' },
+        payload: {
+          reportId: 'runtime-auth-report:refused-without-recovery',
+          sessionId: 'sess_refused',
+          switchesThisTurn: 0,
+          classification: {
+            kind: 'usage_limit',
+            serviceId: 'claude-subscription',
+            profileId: 'mcortex-eric',
+            groupId: 'claude-all',
+            resetsAtMs: null,
+            planType: null,
+            rateLimits: null,
+            source: 'stable_provider_message',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(beginClassifiedFailure).not.toHaveBeenCalled();
+      expect(infoSpy).toHaveBeenCalledWith(
+        '[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery',
+        expect.objectContaining({
+          sessionId: 'sess_refused',
+          serviceId: 'claude-subscription',
+          failureKind: 'usage_limit',
+          authorization: 'recovery_superseded',
+          reason: 'source_tuple_mismatch',
+        }),
+      );
+    } finally {
+      infoSpy.mockRestore();
+      await app.close();
+    }
+  });
+
   it('uses the exact authorized live binding for durable intake and recovery handling', async () => {
     const sourceAuthorization = {
       status: 'authorized' as const,

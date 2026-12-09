@@ -1424,11 +1424,26 @@ const RUNTIME_AUTH_RECOVERY_MEMBER_GAINED_ROOM_WAKE_REASON = 'member_gained_room
 const RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON = 'session_moved_to_member';
 const RUNTIME_AUTH_RECOVERY_SERVER_RECONNECTED_WAKE_REASON = 'server_reconnected';
 
-/** A pool recovery waiting on an armed deadline: the scheduler, not an in-band attempt, owns it. */
+/**
+ * A pool usage-limit recovery waiting on an armed deadline: the scheduler, not an in-band attempt,
+ * owns it. Only these are woken on reconnect: they have no attempt ceiling, so an early draw spends
+ * nothing; a budgeted recovery (auth_expired, say) keeps its own deadline.
+ */
 function isArmedPoolRecoveryWait(intent: RuntimeAuthRecoveryIntent): boolean {
-  return intent.groupId !== null
+  return isPoolUsageLimitRecoveryIntent(intent)
     && isWaitingRuntimeAuthRecoveryStatus(intent.status)
     && intent.nextRetryAtMs !== null;
+}
+
+/**
+ * The same wait the sweep observed: its attempt, status and deadline. A timer that ran the recovery
+ * meanwhile and armed a new wait (same attempt, new deadline) is not it. The scheduler checks this
+ * inside the claim, so a sweep never runs a recovery its timer already ran.
+ */
+function isSameObservedWait(observed: RuntimeAuthRecoveryIntent, current: RuntimeAuthRecoveryIntent): boolean {
+  return current.attemptId === observed.attemptId
+    && current.status === observed.status
+    && current.nextRetryAtMs === observed.nextRetryAtMs;
 }
 
 /**
@@ -2446,7 +2461,7 @@ export class RuntimeAuthRecoveryScheduler {
       const result = await this.scheduler.wakeByKey({
         recoveryKey: buildRecoveryKeyForIntent(intent),
         reason: RUNTIME_AUTH_RECOVERY_SERVER_RECONNECTED_WAKE_REASON,
-        expectedCurrent: (current) => current.attemptId === intent.attemptId && isArmedPoolRecoveryWait(current),
+        expectedCurrent: (current) => isSameObservedWait(intent, current) && isArmedPoolRecoveryWait(current),
       });
       if (result.status !== 'inactive') woken.push(intent.sessionId);
     }
