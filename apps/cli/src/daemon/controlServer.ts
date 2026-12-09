@@ -531,6 +531,18 @@ export function createRuntimeAuthFailureReportIntake({
     const deferToScheduler = adoptedSuccessor && Boolean(runtimeAuthRecoveryScheduler?.beginClassifiedFailure);
     const isRuntimeAuthRecoveryOwnedFailure = deferToScheduler || !isTemporaryRetryOwnedConnectedServiceRuntimeFailure(classification);
     if (sourceAuthorization && sourceAuthorization.status !== 'authorized' && !deferToScheduler) {
+      // Such a report starts no recovery. Say so, with the verdict: a usage limit refused here leaves
+      // its session on the spent account, and a silent refusal cannot be told apart from no report
+      // (incident 2026-12-09, adulting's 05:27:24 report left no trace).
+      logger.info('[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery', {
+        sessionId,
+        serviceId: classification.serviceId,
+        groupId: classification.groupId,
+        profileId: classification.profileId,
+        failureKind: classification.kind,
+        authorization: sourceAuthorization.status,
+        ...('reason' in sourceAuthorization ? { reason: sourceAuthorization.reason } : {}),
+      });
       const result = await handleConnectedServiceRuntimeAuthFailure({
         sessionId,
         switchesThisTurn,

@@ -2331,7 +2331,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
   it('keeps an exhausted runtime-auth recovery dead-letter when in-band handling returns only generic verification', async () => {
     const reportId = 'runtime-auth-report:exhausted-generic-verification';
     const recoveryClassification: ConnectedServiceRuntimeFailureClassification = {
-      kind: 'usage_limit',
+      kind: 'auth_expired',
       serviceId: 'openai-codex',
       profileId: 'primary',
       groupId: 'main',
@@ -3076,7 +3076,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     const reportId = `runtime-auth-report:terminal-${name}`;
     const sessionId = 'sess_1';
     const classification = {
-      kind: 'usage_limit',
+      kind: 'auth_expired',
       serviceId: 'openai-codex',
       profileId: 'primary',
       groupId: 'main',

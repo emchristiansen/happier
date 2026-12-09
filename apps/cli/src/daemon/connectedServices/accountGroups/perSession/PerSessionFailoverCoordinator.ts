@@ -329,8 +329,15 @@ export class PerSessionFailoverCoordinator {
     }
     const binding = this.deps.readSessionBinding({ sessionId, serviceId, groupId: input.groupId });
     const pendingTarget = binding?.materializedAssignment ?? null;
-    // The account the report is about: its own observation, else the proved serving member.
-    const failedProfileId = input.observedProfileId?.trim() || binding?.currentProfileId || null;
+    // The account the session's runner serves on: its proved applied member; with only a pending
+    // target, the account that target replaces, because the runner keeps serving that account until
+    // the target's restart is adopted (incident 2026-12-09, runtime-engineer: a binding holding only a
+    // failover target from ericchristiansen-holdmod judged holdmod's own usage limit to be about an
+    // account the session did not serve, and never moved it). A pending first spawn names no source
+    // and serves on no proved account.
+    const servingProfileId = binding?.currentProfileId ?? pendingTarget?.fromProfileId ?? null;
+    // The account the report is about: its own observation, else the serving account.
+    const failedProfileId = input.observedProfileId?.trim() || servingProfileId || null;
     if (failedProfileId) {
       await this.deps.recordFailure({ ...input, observedProfileId: failedProfileId });
       this.recordFailedAttempt(this.sessionKey(input), failedProfileId);
@@ -346,11 +353,11 @@ export class PerSessionFailoverCoordinator {
 
     // A failure for an account the session neither serves on nor targets is superseded (spec A.4).
     if (input.observedProfileId
-      && input.observedProfileId !== binding.currentProfileId
+      && input.observedProfileId !== servingProfileId
       && input.observedProfileId !== pendingTarget?.profileId) {
       return {
         status: 'observed_generation',
-        activeProfileId: binding.currentProfileId ?? pendingTarget?.profileId ?? null,
+        activeProfileId: servingProfileId ?? pendingTarget?.profileId ?? null,
         generation: state.generation,
       };
     }

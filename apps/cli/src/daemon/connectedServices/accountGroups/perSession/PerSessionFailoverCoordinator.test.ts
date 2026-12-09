@@ -242,6 +242,36 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(f.applyAssignment).not.toHaveBeenCalled();
   });
 
+  // Incident 2026-12-09 (runtime-engineer): the binding held only a failover target drawn away from
+  // holdmod, with no applied member. The runner still served holdmod; holdmod's usage limit was judged
+  // to be about an account the session did not serve (observed_generation), so it never moved.
+  it('treats a failure of the account a pending failover target replaces as the session\'s own', async () => {
+    const f = await fixture({
+      binding: {
+        subjectId: 'csm_1',
+        materializedAssignment: { profileId: 'b', decisionId: 'recovery-old', reason: 'failover', fromProfileId: 'a', materializedAtMs: 2 },
+        currentProfileId: null,
+      },
+    });
+    const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, observedProfileId: 'a' });
+    expect(result).not.toMatchObject({ status: 'observed_generation' });
+    expect(result).toMatchObject({ status: 'switched', activeProfileId: 'b' });
+    expect(f.recordFailure).toHaveBeenCalledWith(expect.objectContaining({ observedProfileId: 'a' }));
+  });
+
+  it('still supersedes a failure of an account neither served, replaced nor targeted', async () => {
+    const f = await fixture({
+      binding: {
+        subjectId: 'csm_1',
+        materializedAssignment: { profileId: 'b', decisionId: 'recovery-old', reason: 'failover', fromProfileId: 'a', materializedAtMs: 2 },
+        currentProfileId: null,
+      },
+    });
+    const result = await f.coordinator.switchAfterClassifiedFailure({ ...failure, observedProfileId: 'c' });
+    expect(result).toMatchObject({ status: 'observed_generation', activeProfileId: 'a' });
+    expect(f.applyAssignment).not.toHaveBeenCalled();
+  });
+
   it('respects autoSwitch:false without choosing or applying', async () => {
     const f = await fixture({ policy: { strategy: 'per_session_softmax', autoSwitch: false, recoveryMode: 'switch_then_resume' } });
     const result = await f.coordinator.switchAfterClassifiedFailure(failure);

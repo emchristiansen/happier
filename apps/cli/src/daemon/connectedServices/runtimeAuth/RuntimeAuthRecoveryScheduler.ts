@@ -563,7 +563,8 @@ function buildDegradedRecoveryOutcome(input: Readonly<{
   | { status: 'terminal'; lastError: string; intent: RuntimeAuthRecoveryIntent } {
   const preTickAttemptCount = Math.max(0, input.intent.attemptCount - 1);
   const degradedAttemptCount = (input.intent.degradedAttemptCount ?? 0) + 1;
-  if (degradedAttemptCount >= input.maxDegradedAttempts) {
+  // An outage, however long, does not end a pool usage-limit recovery; the connection's return wakes it.
+  if (degradedAttemptCount >= input.maxDegradedAttempts && !isPoolUsageLimitRecoveryIntent(input.intent)) {
     const terminalReason = 'degraded_recovery_attempts_exhausted';
     return {
       status: 'terminal',
@@ -1386,6 +1387,17 @@ function isRuntimeAuthDurableWaitIntent(intent: RuntimeAuthRecoveryIntent): bool
   return intent.lastError !== null && isRuntimeAuthDurableWaitIntentError(intent.lastError);
 }
 
+// A usage limit in a pool ends when the session runs on another member, or when its own member's
+// limit ends; how many attempts were made decides neither, so its recovery has no attempt ceiling. It
+// waits, and every event that can change its cause draws again: its backoff timer, a member gaining
+// room, the runner moving to another member, the server connection returning (incident 2026-12-09:
+// after the relay returned at 05:11, runtime-engineer, the orchestrator and inference-engineer were
+// dead-lettered at 5/5 attempts while their switches waited for a provider turn that the recovering
+// server had not yet delivered, and nothing ever moved them again).
+function isPoolUsageLimitRecoveryIntent(intent: RuntimeAuthRecoveryIntent): boolean {
+  return intent.groupId !== null && intent.classification.kind === 'usage_limit';
+}
+
 // The waits that a member of the provider's pool with room can end: every durable wait except the
 // switch limit, which counts this session's own switches and does not end when a member gains room.
 // A superseded or missing credential revision (`credential_revision_superseded`, retryable apply
@@ -1410,6 +1422,14 @@ function isRuntimeAuthDurableWaitIntentError(lastError: string): boolean {
 }
 const RUNTIME_AUTH_RECOVERY_MEMBER_GAINED_ROOM_WAKE_REASON = 'member_gained_room';
 const RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON = 'session_moved_to_member';
+const RUNTIME_AUTH_RECOVERY_SERVER_RECONNECTED_WAKE_REASON = 'server_reconnected';
+
+/** A pool recovery waiting on an armed deadline: the scheduler, not an in-band attempt, owns it. */
+function isArmedPoolRecoveryWait(intent: RuntimeAuthRecoveryIntent): boolean {
+  return intent.groupId !== null
+    && isWaitingRuntimeAuthRecoveryStatus(intent.status)
+    && intent.nextRetryAtMs !== null;
+}
 
 /**
  * A waiting recovery of this service that a member of `group` with room can end: one waiting in that
@@ -1589,10 +1609,12 @@ export class RuntimeAuthRecoveryScheduler {
         : intent.attemptCount,
       // Proof observations do not run recovery attempts. The durable scheduler
       // treats zero as no attempt ceiling; targeted recovery keeps its budget.
-      // A credential-revision wait has no ceiling in any recovery, a limit-reset one included.
+      // A credential-revision wait has no ceiling in any recovery, a limit-reset one included,
+      // and neither has a pool usage-limit recovery.
       getMaxAttempts: (intent) => observeProofWithoutRecovery(intent)
         ? 0
-        : intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError)
+        : (intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError))
+          || isPoolUsageLimitRecoveryIntent(intent)
           ? Number.MAX_SAFE_INTEGER
           : deps.retryAfterLimitReset && isRuntimeAuthLimitResetIntent(intent)
             ? intent.maxAttempts
@@ -2403,6 +2425,28 @@ export class RuntimeAuthRecoveryScheduler {
         recoveryKey: buildRecoveryKeyForIntent(intent),
         reason: RUNTIME_AUTH_RECOVERY_SESSION_MOVED_WAKE_REASON,
         expectedCurrent: (current) => current.attemptId === intent.attemptId && isMovedOffWaitingMember(current, input),
+      });
+      if (result.status !== 'inactive') woken.push(intent.sessionId);
+    }
+    return woken;
+  }
+
+  /**
+   * The daemon's server connection returned after an outage. Every armed wait of a pool recovery draws
+   * again now: what the outage refused (the switch's session writes, the delivery of the resumed turn,
+   * a quota read) can succeed now, so the wait's cause may have ended (incident 2026-12-09: the relay
+   * was down 03:13 to 05:11 and four role sessions sat on spent accounts). An initial in-band attempt,
+   * which has no armed deadline, keeps its owner. Wakes run one after another, each fenced to the
+   * intent it read; a wake that finds the cause unchanged re-arms the same durable wait.
+   */
+  async wakeArmedPoolWaitsAfterServerReconnect(): Promise<ReadonlyArray<string>> {
+    const woken: string[] = [];
+    for (const intent of this.scheduler.hydratePassive()) {
+      if (!isArmedPoolRecoveryWait(intent)) continue;
+      const result = await this.scheduler.wakeByKey({
+        recoveryKey: buildRecoveryKeyForIntent(intent),
+        reason: RUNTIME_AUTH_RECOVERY_SERVER_RECONNECTED_WAKE_REASON,
+        expectedCurrent: (current) => current.attemptId === intent.attemptId && isArmedPoolRecoveryWait(current),
       });
       if (result.status !== 'inactive') woken.push(intent.sessionId);
     }
