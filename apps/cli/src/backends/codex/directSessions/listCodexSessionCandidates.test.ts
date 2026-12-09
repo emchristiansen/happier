@@ -3,6 +3,8 @@ import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProv
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
+import { createDeferred } from '@/testkit/async/deferred';
+import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +21,9 @@ import {
 import { listCodexSessionCandidates } from './listCodexSessionCandidates';
 import { listCodexDirectSessionCandidatesViaRollouts } from './listCodexDirectSessionCandidatesViaRollouts';
 import { readCodexAppServerStartupRpcTimeoutMs } from '@/backends/codex/appServer/client/codexAppServerRpcTimeout';
+
+// The fixture executables serve their own RPCs and do not spawn descendants.
+vi.mock('ps-list', () => ({ default: async () => [] }));
 
 // As in native-history tests, keep fixture startup locks out of the live OS user's home.
 const startupHome = vi.hoisted(() => ({ path: '' }));
@@ -58,7 +63,7 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
   );
 }
 
-async function createMutableAppServerListing() {
+async function createMutableAppServerListing(listBudgetMs = 5000) {
   const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-snapshot-'));
   const codexHome = join(root, 'codex-home');
   await mkdir(codexHome, { recursive: true });
@@ -91,7 +96,7 @@ async function createMutableAppServerListing() {
     source: { kind: 'codexHome', home: 'user' },
     env: createDirectSessionsEnv(codexHome, {
       HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '5000',
+      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(listBudgetMs),
       HAPPIER_DIRECT_SESSIONS_RECENT_ACTIVITY_WINDOW_MS: '5000',
     }),
     activeServerDir: join(root, 'servers', 'cloud'),
@@ -678,7 +683,22 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('drops a failed refresh snapshot, reports incomplete fallback, and recovers on retry', async () => {
-    const fixture = await createMutableAppServerListing();
+    // Keep only this fixture's foreground clock stopped so the fallback awaits the failed refresh,
+    // including disposal and removal from the in-flight map, before the fixture switches to success.
+    const listBudgetMs = 509;
+    const schedule = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      const timer = schedule(callback, delay, ...args);
+      if (delay === listBudgetMs) clearTimeout(timer);
+      return timer;
+    });
+    const invalidated = createDeferred<void>();
+    const warn = logger.warnFile.bind(logger);
+    vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
+      warn(message, ...args);
+      if (message === '[directSessions.codex] App-server listing refresh failed; using incomplete rollout discovery') invalidated.resolve();
+    });
+    const fixture = await createMutableAppServerListing(listBudgetMs);
     expect((await fixture.list()).candidates[0]?.title).toBe('Native title');
     await writeFile(fixture.statePath, JSON.stringify({ fail: true }));
     const now = Date.now.bind(Date);
@@ -686,10 +706,10 @@ describe('listCodexSessionCandidates', () => {
 
     // This call starts the refresh while returning the previous successful snapshot.
     await fixture.list();
-    await waitForCondition(async () => {
-      const result = await fixture.list();
-      return result.candidates.length === 0 && result.searchIncomplete === true;
-    }, { timeoutMs: 5000, intervalMs: 25, label: 'failed native refresh to invalidate its snapshot' });
+    await invalidated.promise;
+    const fallback = await fixture.list();
+    expect(fallback.candidates).toHaveLength(0);
+    expect(fallback.searchIncomplete).toBe(true);
 
     await writeFile(fixture.statePath, JSON.stringify({ fail: false }));
     const recovered = await fixture.list();
