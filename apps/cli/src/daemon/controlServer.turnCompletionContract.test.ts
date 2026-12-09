@@ -52,6 +52,7 @@ it('requires a stop reason and exact turn for the ACP prompt completion event', 
     payload: { sessionId: 's', event: 'acp_prompt_completed', ...fields },
   });
   try {
+    expect((await post({ event: 'acp_turn_settled' })).statusCode).toBe(400);
     expect((await post({ turnId: 't' })).statusCode).toBe(400);
     expect((await post({ acpPromptStopReason: 'end_turn' })).statusCode).toBe(400);
     expect(handler).not.toHaveBeenCalled();
@@ -59,6 +60,8 @@ it('requires a stop reason and exact turn for the ACP prompt completion event', 
     expect(handler).toHaveBeenCalledExactlyOnceWith({
       sessionId: 's', event: 'acp_prompt_completed', turnId: 't', acpPromptStopReason: 'end_turn', runnerBoundarySource: 'acp',
     });
+    expect((await post({ event: 'acp_turn_settled', turnId: 't' })).statusCode).toBe(200);
+    expect(handler).toHaveBeenLastCalledWith({ sessionId: 's', event: 'acp_turn_settled', turnId: 't', runnerBoundarySource: 'acp' });
   } finally {
     await server.close();
   }

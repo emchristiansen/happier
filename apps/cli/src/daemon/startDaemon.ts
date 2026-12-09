@@ -8632,7 +8632,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         }
         const lifecycleObservedAtMs = Date.now();
-        const commitQuotaNativeCompletion = input.event === 'acp_prompt_completed' ? null : guardedQuotaRecovery.prepareNativeCompletion(input);
+        const isAcpSettlement = input.event === 'acp_prompt_completed' || input.event === 'acp_turn_settled';
+        const commitQuotaNativeCompletion = isAcpSettlement ? null : guardedQuotaRecovery.prepareNativeCompletion(input);
         // Publish foreground custody in event order, independently of marker and recovery completion.
         const event = input.event;
         const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
@@ -8652,7 +8653,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ...(input.turnId ? { turnId: input.turnId } : {}),
           onTurnBoundary: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId }),
         });
-        if (input.event === 'acp_prompt_completed') return connectedServiceTurnLifecycleContinue(trackedTurnResult);
+        if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();
           await temporaryThrottleRecoveryScheduler.recordTurnLifecycle({ ...input, observedAtMs: lifecycleObservedAtMs });

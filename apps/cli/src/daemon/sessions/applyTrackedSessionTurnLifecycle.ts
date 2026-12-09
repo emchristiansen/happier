@@ -8,7 +8,7 @@ import { updateSessionMarkerActiveTurn } from '../sessionRegistry';
 import { z } from 'zod';
 import { lazySchema } from '@happier-dev/protocol';
 
-type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed';
+type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed' | 'acp_turn_settled';
 
 export const TrackedSessionTurnLifecycleResultSchema = lazySchema(() => z.object({
   status: z.enum([
@@ -39,7 +39,7 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   const matches = Array.from(input.trackedSessions).filter(
     (tracked) => tracked.happySessionId === input.sessionId,
   );
-  const isPromptCompletion = input.event === 'acp_prompt_completed';
+  const isPromptCompletion = input.event === 'acp_prompt_completed' || input.event === 'acp_turn_settled';
   const isTerminal = isPromptCompletion || input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
   const requiresPromptCompletion = input.runnerBoundarySource === 'acp' ||
     matches.some((session) => hasBuiltInAcpConfig(resolveTrackedSessionCatalogAgentId(session)));
@@ -61,9 +61,6 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   const tracked = matches[0]!;
   const currentActiveTurnId = tracked.activeTurnId ?? null;
   const turnId = typeof input.turnId === 'string' ? input.turnId.trim() : '';
-  if ((isPromptCompletion && !input.acpPromptStopReason) || (isTerminal && requiresPromptCompletion && !isPromptCompletion)) {
-    return { status: 'ignored_missing_prompt_completion', activeTurnId: currentActiveTurnId };
-  }
   if (!turnId) {
     if (allowIdleFallback && !currentActiveTurnId) notifyBoundary('missing_turn_id_idle');
     return { status: 'ignored_missing_exact_turn', activeTurnId: currentActiveTurnId };
@@ -74,9 +71,15 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
     return { status: 'ignored_turn_mismatch', activeTurnId: currentActiveTurnId };
   }
 
-  const nextActiveTurnId = isTerminal ? null : turnId;
+  if (input.event === 'acp_prompt_completed' && !input.acpPromptStopReason) {
+    return { status: 'ignored_missing_prompt_completion', activeTurnId: currentActiveTurnId };
+  }
+  // The runner terminal proves turn ownership to recovery while ACP retains restart custody.
+  const closesTurn = isTerminal && (!requiresPromptCompletion || isPromptCompletion);
+
+  const nextActiveTurnId = closesTurn ? null : turnId;
   // Foreground custody follows the observed turn even when the durable marker is unavailable.
-  if (isTerminal) delete tracked.activeTurnId;
+  if (closesTurn) delete tracked.activeTurnId;
   else tracked.activeTurnId = turnId;
   let markerWrite: Promise<boolean>;
   try {
@@ -87,7 +90,7 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
     });
   } finally {
     // Deliver in arrival order so a slow marker write cannot release a later anonymous prompt.
-    if (isTerminal) notifyBoundary('matched_active_turn');
+    if (closesTurn) notifyBoundary('matched_active_turn');
   }
   const markerUpdated = await markerWrite;
   const activeTurnId = tracked.activeTurnId ?? null;

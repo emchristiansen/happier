@@ -14,6 +14,7 @@ import {
   type AcpPromptSubmissionEvidence,
   type SessionConfigOption,
 } from '@/agent/acp/AcpBackend';
+import type { StopReason } from '@agentclientprotocol/sdk';
 import type { AcpTurnOutcome } from '@/agent/acp/backend/turn/_types';
 import type { MessageBuffer } from '@/ui/ink/messageBuffer';
 import {
@@ -606,6 +607,7 @@ export function createAcpRuntime(params: {
     isResponseInProgress: boolean;
     taskStartedSent: boolean;
     canonicalTurnId: string | null;
+    settlementReported: boolean;
     turnAborted: boolean;
     pendingTurnOutcome: AcpTurnOutcome | null;
     turnInFlight: boolean;
@@ -623,6 +625,7 @@ export function createAcpRuntime(params: {
     isResponseInProgress: false,
     taskStartedSent: false,
     canonicalTurnId: null,
+    settlementReported: false,
     turnAborted: false,
     pendingTurnOutcome: null,
     turnInFlight: false,
@@ -856,6 +859,12 @@ export function createAcpRuntime(params: {
   const ensureCurrentTurnId = (): string => {
     if (!turnState.currentTurnId) turnState.currentTurnId = randomUUID();
     return turnState.currentTurnId;
+  };
+
+  const reportTerminalSettlement = (turn: RuntimeTurnState, stopReason?: StopReason): void => {
+    if (!turn.canonicalTurnId || turn.settlementReported) return;
+    turn.settlementReported = true;
+    params.session.reportAcpTurnSettlement?.(turn.canonicalTurnId, stopReason);
   };
 
   const publishTaskStarted = (): void => {
@@ -1177,12 +1186,14 @@ export function createAcpRuntime(params: {
   };
 
   type TerminalTurnSnapshot = Readonly<{
+    state: RuntimeTurnState;
     providerTurnId: string | null;
     turnInFlight: boolean;
     taskStartedSent: boolean;
   }>;
 
   const captureTerminalTurn = (turn: RuntimeTurnState = turnState): TerminalTurnSnapshot => ({
+    state: turn,
     providerTurnId: turn.currentTurnId ?? (turn.turnInFlight ? (turn.currentTurnId ??= randomUUID()) : null),
     turnInFlight: turn.turnInFlight || turn.currentTurnId !== null,
     taskStartedSent: turn.taskStartedSent,
@@ -1193,14 +1204,16 @@ export function createAcpRuntime(params: {
       return params.session.sessionTurnLifecycle.beginTurn({
         provider: params.provider,
         ...(turn.providerTurnId ? { providerTurnId: turn.providerTurnId } : {}),
-      }).then((handle) => handle.turnId);
+      }).then((handle) => {
+        turn.state.canonicalTurnId = handle.turnId;
+        return handle.turnId;
+      });
     }
     return Promise.resolve(turn.providerTurnId);
   };
 
-  const completeCapturedTurn = async (turn: TerminalTurnSnapshot, state: RuntimeTurnState): Promise<void> => {
-    const startedId = await beginCapturedLifecycleTurn(turn);
-    if (!turn.taskStartedSent && params.session.sessionTurnLifecycle) state.canonicalTurnId = startedId;
+  const completeCapturedTurn = async (turn: TerminalTurnSnapshot): Promise<void> => {
+    await beginCapturedLifecycleTurn(turn);
     if (!turn.providerTurnId) return;
     params.session.sendAgentMessage(params.provider, { type: 'task_complete', id: turn.providerTurnId });
     await recordSessionTurnCompleted({
@@ -1252,6 +1265,7 @@ export function createAcpRuntime(params: {
       allocateTurnWhenIdle: true,
       onFailureTurn: ({ turnId, issue }) => {
         failureTurnId = turnId;
+        turn.state.canonicalTurnId = turnId;
         notifyAcceptedTurnFailure(detailRaw, issue);
       },
     });
@@ -1377,7 +1391,7 @@ export function createAcpRuntime(params: {
       params.onThinkingChange(false);
       params.session.keepAlive(false, 'remote');
     }
-    return enqueueTurnSettlement(() => settlePromptFailure(detailRaw, turn));
+    return enqueueTurnSettlement(() => settlePromptFailure(detailRaw, turn)).finally(() => reportTerminalSettlement(turn));
   };
 
   /** Retire the captured turn before awaiting completion so late settlement cannot borrow a successor's transcript identity. */
@@ -1476,7 +1490,7 @@ export function createAcpRuntime(params: {
         }
 
         if (!turn.turnAborted) {
-          await completeCapturedTurn(terminalTurn, turn);
+          await completeCapturedTurn(terminalTurn);
         }
       } catch (error) {
         if (!turn.turnAborted) {
@@ -1498,6 +1512,9 @@ export function createAcpRuntime(params: {
     const turn = hostCallerTurn ?? turnState;
     hostCallerTurn = null;
     await flushCapturedTurn(turn);
+    // Some backends resolve their completion waiter without sending a terminal status event.
+    // A host flush by itself cannot establish that the provider finished.
+    void turn.responseCompletion?.then(() => reportTerminalSettlement(turn), () => {});
     return { assistantText: turn.modelOutputState.turnText || null };
   };
 
@@ -1649,7 +1666,7 @@ export function createAcpRuntime(params: {
             params.turnAssistantPreviewTracker?.reset();
           }).catch((error) => {
             logger.debug(`[${params.provider}] Failed to persist primary session runtime issue (non-fatal)`, error);
-          });
+          }).finally(() => reportTerminalSettlement(turn));
           void abortPendingAcpPermissionRequests(params.permissionHandler, 'ACP runtime status:error', (error) => {
             logger.debug(`[${params.provider}] Failed to abort pending permission requests after status:error`, error);
           });
@@ -1660,8 +1677,8 @@ export function createAcpRuntime(params: {
           const turn = turnState;
           const completion = msg.turnFinished ? waitForTurnResponse(b, turn) : undefined;
           const stopReason = msg.acpPromptStopReason;
-          void flushCapturedTurn(turn, completion).then(() => {
-            if (stopReason && turn.canonicalTurnId) params.session.reportAcpPromptCompletion?.(turn.canonicalTurnId, stopReason);
+          void flushCapturedTurn(turn, completion).finally(() => {
+            if (msg.turnFinished || stopReason) reportTerminalSettlement(turn, stopReason);
           }).catch((error) => {
             logger.infoFile(`[${params.provider}] Failed to settle provider turn`, error);
           });
@@ -2500,6 +2517,7 @@ export function createAcpRuntime(params: {
         resetTurnState();
       }
       turnState.turnInFlight = true;
+      turnState.canonicalTurnId ??= params.session.sessionTurnLifecycle?.getActiveTurnId?.() ?? null;
       hostCallerTurn = turnState;
       publishInFlightSteerCapabilities(true);
       ensureCurrentTurnId();
@@ -2530,6 +2548,7 @@ export function createAcpRuntime(params: {
         if (turnState === turn) await flushCapturedTurn(turn);
         else await pendingTurnSettlement;
       }
+      reportTerminalSettlement(turn);
     },
 
     async reset(): Promise<void> {

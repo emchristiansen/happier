@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { admitTurnLifecycleProviderActivity } from '@/daemon/connectedServices/recovery/providerActivityProofRecorder';
 import { once } from 'node:events';
 import { spawnInlineNodeTestProcess, isPidAlive } from '@/testkit/process/spawn';
 
@@ -349,7 +350,7 @@ it('ignores a duplicate exact end during a successor submission even while the o
   expect(queue.isTurnInFlight(sessionId)).toBe(false);
 });
 
-it('keeps an ACP restart pending through runner terminals until the matching prompt response', async () => {
+it.each(['acp_prompt_completed', 'acp_turn_settled'] as const)('keeps an ACP restart pending through runner terminals until matching %s', async (settlement) => {
   const { tracked } = createHarness();
   tracked.spawnOptions!.backendTarget = { kind: 'builtInAgent', agentId: 'agy' };
   const sessionId = tracked.happySessionId!;
@@ -364,15 +365,23 @@ it('keeps an ACP restart pending through runner terminals until the matching pro
     target: { serviceId: 'antigravity', profileId: 'work', groupId: 'primary', generation: 1 },
     runSwitch,
   });
-  const report = (event: 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed', id?: string) =>
+  const report = (event: 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed' | 'acp_turn_settled', id?: string) =>
     applyTrackedSessionTurnLifecycle({
       trackedSessions: [tracked], sessionId, event, turnId: id,
       acpPromptStopReason: event === 'acp_prompt_completed' ? 'end_turn' : undefined,
       updateSessionMarkerActiveTurn: async () => true,
       onTurnBoundary: () => queue.recordTurnLifecycleEvent({ sessionId, event, turnId: id }),
     });
-  await report('assistant_message_end', turnId);
-  await report('turn_cancelled', turnId);
+  for (const event of ['assistant_message_end', 'turn_cancelled'] as const) {
+    const stale = await report(event, 'stale');
+    const exact = await report(event, turnId);
+    expect(stale).toEqual({ status: 'ignored_turn_mismatch', activeTurnId: turnId });
+    expect(exact).toEqual({ status: 'recorded', activeTurnId: turnId });
+    if (event === 'assistant_message_end') {
+      expect(admitTurnLifecycleProviderActivity({ event, turnLifecycle: stale })).toEqual({ admitted: false, reason: 'turn_mismatch' });
+      expect(admitTurnLifecycleProviderActivity({ event, turnLifecycle: exact })).toEqual({ admitted: true, turnOwnership: 'exact_turn' });
+    }
+  }
   expect(runSwitch).not.toHaveBeenCalled();
   expect(tracked.activeTurnId).toBe(turnId);
   delete tracked.activeTurnId;
@@ -383,8 +392,8 @@ it('keeps an ACP restart pending through runner terminals until the matching pro
   tracked.activeTurnId = turnId;
   await report('acp_prompt_completed', 'stale');
   expect(runSwitch).not.toHaveBeenCalled();
-  await report('acp_prompt_completed', turnId);
-  await report('acp_prompt_completed', turnId);
+  await report(settlement, turnId);
+  await report(settlement, turnId);
   await pending;
   expect(runSwitch).toHaveBeenCalledTimes(1);
 });

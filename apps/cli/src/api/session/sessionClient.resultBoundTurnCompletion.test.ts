@@ -130,7 +130,7 @@ describe('ApiSessionClient result-bound turn completion contract', () => {
         ]);
     });
 
-    it('carries ACP prompt completion for the original turn after a runner cancellation', async () => {
+    it.each(['end_turn', undefined] as const)('carries ACP settlement for the original turn after cancellation (stop reason %s)', async (reason) => {
         const { client, settle, notifyPrivate } = createBoundaryClient();
         client.useAcpPromptBoundaries();
         const turn = await client.sessionTurnLifecycle.beginTurn({ provider: 'agy' });
@@ -140,11 +140,11 @@ describe('ApiSessionClient result-bound turn completion contract', () => {
             expect.objectContaining({ event: 'turn_cancelled', turnId: turn.turnId }),
             { runnerBoundarySource: 'acp' },
         );
-        client.reportAcpPromptCompletion(turn.turnId, 'end_turn');
+        client.reportAcpTurnSettlement(turn.turnId, reason);
         // Drain the serialized daemon transport behind the prompt completion.
         await notifyPrivate('prompt_or_steer');
         expect(notifyDaemonConnectedServiceTurnLifecycleMock).toHaveBeenCalledWith(
-            { sessionId: 's1', event: 'acp_prompt_completed', acpPromptStopReason: 'end_turn', turnId: turn.turnId },
+            { sessionId: 's1', turnId: turn.turnId, ...(reason ? { event: 'acp_prompt_completed', acpPromptStopReason: reason } : { event: 'acp_turn_settled' }) },
             { runnerBoundarySource: 'acp' },
         );
     });

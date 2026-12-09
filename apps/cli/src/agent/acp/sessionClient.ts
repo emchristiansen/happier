@@ -32,7 +32,7 @@ export type AcpReplayHistorySessionClient = AcpReplaySidechainSessionClient & Re
 
 export type AcpRuntimeSessionClient = AcpReplayHistorySessionClient & Readonly<{
   useAcpPromptBoundaries?: () => void;
-  reportAcpPromptCompletion?: (turnId: string, stopReason: StopReason) => void;
+  reportAcpTurnSettlement?: (turnId: string, stopReason?: StopReason) => void;
   keepAlive: (thinking: boolean, mode: 'local' | 'remote') => void;
   sendSessionEvent?: (event: SessionEventMessage, id?: string) => void;
   sendAgentMessage: (

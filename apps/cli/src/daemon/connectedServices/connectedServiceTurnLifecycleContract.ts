@@ -54,6 +54,7 @@ export const ConnectedServiceTurnLifecycleRequestBodySchema = lazySchema(() => z
     'turn_cancelled',
     'provider_identity_observed',
     'acp_prompt_completed',
+    'acp_turn_settled',
   ]),
   acpPromptStopReason: z.enum(['end_turn', 'cancelled', 'max_tokens', 'max_turn_requests', 'refusal']).optional(),
   terminalStatus: z.enum(['completed', 'failed']).optional(),
@@ -77,6 +78,8 @@ export const ConnectedServiceTurnLifecycleRequestBodySchema = lazySchema(() => z
   }).strict().optional(),
 }).strict().refine((body) => body.event !== 'acp_prompt_completed' || (body.turnId && body.acpPromptStopReason), {
   message: 'ACP prompt completion requires the exact turn ID and provider stop reason',
+}).refine((body) => body.event !== 'acp_turn_settled' || body.turnId, {
+  message: 'ACP terminal settlement requires the exact turn ID',
 }));
 
 export type ConnectedServiceTurnLifecycleRequestBody =

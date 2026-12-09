@@ -63,12 +63,12 @@ describe('createAcpRuntime provider activity ingress', () => {
         now: () => Date.now(),
         turnStallWarnMs: 1000, onTurnStallNotice: (notice) => { notices.push(notice); },
       });
-      const reportAcpPromptCompletion = vi.fn();
+      const reportAcpTurnSettlement = vi.fn();
       const runtime = createTestAcpRuntime({
         provider: 'customAcp', directory: dir, messageBuffer: new MessageBuffer(), mcpServers: {},
         permissionHandler: createApprovedPermissionHandler(), onThinkingChange: () => {},
         ensureBackend: async () => backend,
-        session: createBasicSessionClientWithOverrides({ sessionTurnLifecycle: lifecycle, reportAcpPromptCompletion }),
+        session: createBasicSessionClientWithOverrides({ sessionTurnLifecycle: lifecycle, reportAcpTurnSettlement }),
       });
       let sending: Promise<void> | null = null;
       try {
@@ -93,11 +93,11 @@ describe('createAcpRuntime provider activity ingress', () => {
         expect(notices).toHaveLength(1);
         // The runner can report a terminal while the native tool still awaits its result.
         await lifecycle.cancelTurn({ provider: 'customAcp' });
-        expect(reportAcpPromptCompletion).not.toHaveBeenCalled();
+        expect(reportAcpTurnSettlement).not.toHaveBeenCalled();
         approveWrite({ decision: 'approved' });
         await sending;
         await runtime.flushTurn();
-        expect(reportAcpPromptCompletion.mock.calls).toEqual([[handle.turnId, 'end_turn']]);
+        expect(reportAcpTurnSettlement.mock.calls).toEqual([[handle.turnId, 'end_turn']]);
       } finally {
         approveWrite({ decision: 'approved' });
         await sending?.catch(() => {});

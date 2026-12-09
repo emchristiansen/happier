@@ -1604,7 +1604,7 @@ export class AcpBackend implements AgentBackend {
 	      const hasNonZeroCode = typeof code === 'number' && Number.isFinite(code) && code !== 0;
 	      const hasUnknownExit = code === null && !hasSignal;
 
-	      if (!this.disposed && (hasSignal || hasNonZeroCode || hasUnknownExit)) {
+	      if (!this.disposed && (this.waitingForResponse || hasSignal || hasNonZeroCode || hasUnknownExit)) {
 	        logger.debug(`[AcpBackend] Process exited with code ${code}, signal ${signal}`);
 	        const detail = hasSignal ? `Signal: ${signal}` : `Exit code: ${typeof code === 'number' ? code : 1}`;
 	        this.lastProcessExitDetail = detail;

@@ -5820,12 +5820,12 @@ export class ApiSessionClient extends EventEmitter {
         this.acpPromptBoundaries = true;
     }
 
-    reportAcpPromptCompletion(turnId: string, stopReason: StopReason): void {
-        void this.notifyDaemonConnectedServiceTurnLifecycle('acp_prompt_completed', undefined, turnId, undefined, stopReason);
+    reportAcpTurnSettlement(turnId: string, stopReason?: StopReason): void {
+        void this.notifyDaemonConnectedServiceTurnLifecycle(stopReason ? 'acp_prompt_completed' : 'acp_turn_settled', undefined, turnId, undefined, stopReason);
     }
 
     private async notifyDaemonConnectedServiceTurnLifecycle(
-        event: 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed',
+        event: 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed' | 'acp_turn_settled',
         terminalStatus?: 'completed' | 'failed',
         turnId?: string,
         requestedAction?: PendingRequestedActionV1,
