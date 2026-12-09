@@ -21,6 +21,17 @@ import type {
   PlannedRunnerRestartSignalResult,
 } from './types';
 
+/** A refused signal clears its intent, so each successor needs a fresh intent and boundary wait. */
+export async function requestRestartAtTurnBoundary<T extends { activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
+  input: Readonly<{ recordIntent: () => Promise<void>; request: () => Promise<T>; retryForSuccessor: () => boolean }>,
+): Promise<T> {
+  for (;;) {
+    await input.recordIntent();
+    const result = await input.request();
+    if (result.activityDisabledReason !== 'turn_in_progress' || !input.retryForSuccessor()) return result;
+  }
+}
+
 async function runWithDeferral(input: Readonly<{
   sessionId: string;
   deferral: PlannedRunnerRestartDeferral;
@@ -34,6 +45,7 @@ async function runWithDeferral(input: Readonly<{
     source: input.deferral.source,
     policy: input.deferral.policy,
     target: input.deferral.target,
+    ...(input.deferral.requireTurnBoundary ? { requireTurnBoundary: true } : {}),
     runSwitch: input.runSwitch,
   });
 }
@@ -205,6 +217,10 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
         if (signalResult.status === 'skipped_stale_owner' && !notSignaledReason) {
           notSignaledReason = 'stale_owner';
         }
+        if (signalResult.status === 'skipped_active_turn') {
+          notSignaledReason = 'activity_in_progress';
+          activityDisabledReason = 'turn_in_progress';
+        }
         if (signalResult.status === 'skipped_duplicate_restart') {
           notSignaledReason = 'duplicate_restart';
         }
@@ -214,6 +230,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
         if (
           !ownerStillCurrent
           || signalResult.status === 'skipped_stale_owner'
+          || signalResult.status === 'skipped_active_turn'
           || signalResult.status === 'skipped_duplicate_restart'
           || signalResult.status === 'skipped_terminal_restart'
         ) {

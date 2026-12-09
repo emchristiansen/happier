@@ -36,6 +36,7 @@ export type PlannedRunnerRestartSignalResult = Readonly<{
     | 'requested'
     | 'process_already_missing'
     | 'skipped_stale_owner'
+    | 'skipped_active_turn'
     | 'skipped_duplicate_restart'
     | 'skipped_terminal_restart';
 }>;
@@ -69,6 +70,7 @@ export type PlannedRunnerRestartDeferralQueue = Readonly<{
     policy: PlannedRunnerRestartPolicy;
     source: PlannedRunnerRestartSource;
     target: ConnectedServiceSwitchTarget;
+    requireTurnBoundary?: boolean;
     runSwitch: () => Promise<unknown>;
   }>) => Promise<unknown>;
 }>;
@@ -80,6 +82,7 @@ export type PlannedRunnerRestartDeferral =
     source: PlannedRunnerRestartSource;
     policy: PlannedRunnerRestartPolicy;
     target: ConnectedServiceSwitchTarget;
+    requireTurnBoundary?: boolean;
     turnDeferralQueue: PlannedRunnerRestartDeferralQueue;
   }>;
 

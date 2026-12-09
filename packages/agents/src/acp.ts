@@ -12,6 +12,7 @@ export type BuiltInAcpConfig = Readonly<{
     args: ReadonlyArray<string>;
   }>;
   transportProfile: BuiltInAcpTransportProfile;
+  requiresPromptStopReason?: boolean;
   supportsLoadSession: boolean;
   supportsModes: BuiltInAcpYesNoAuto;
   supportsModels: BuiltInAcpYesNoAuto;
@@ -79,6 +80,7 @@ export const BUILT_IN_ACP_CONFIG: Readonly<Partial<Record<AgentId, BuiltInAcpCon
     // The interactive CLI remains `agy`; the CLI catalog replaces this launch
     // command with the ensured managed registry artifact for ACP sessions.
     launcher: { command: providerLauncherCommand('agy'), args: [] },
+    requiresPromptStopReason: true,
     transportProfile: 'generic',
     supportsLoadSession: true,
     supportsModes: 'auto',
