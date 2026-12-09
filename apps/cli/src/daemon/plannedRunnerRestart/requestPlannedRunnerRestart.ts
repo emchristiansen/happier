@@ -21,6 +21,17 @@ import type {
   PlannedRunnerRestartSignalResult,
 } from './types';
 
+/** A refused signal clears its intent, so each successor needs a fresh intent and boundary wait. */
+export async function requestRestartAtTurnBoundary<T extends { activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
+  input: Readonly<{ recordIntent: () => Promise<void>; request: () => Promise<T>; retryForSuccessor: () => boolean }>,
+): Promise<T> {
+  for (;;) {
+    await input.recordIntent();
+    const result = await input.request();
+    if (result.activityDisabledReason !== 'turn_in_progress' || !input.retryForSuccessor()) return result;
+  }
+}
+
 async function runWithDeferral(input: Readonly<{
   sessionId: string;
   deferral: PlannedRunnerRestartDeferral;

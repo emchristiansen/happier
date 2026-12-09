@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectedServiceId } from '@happier-dev/protocol';
 import type { CatalogAgentId } from '@/backends/types';
+import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends/catalog';
 import { agent as openCodeAgent } from '@/backends/opencode';
 import { agent as piAgent } from '@/backends/pi';
 import type { ConnectedServiceCredentialLifecycleDescriptor } from '@/daemon/connectedServices/credentials/lifecycleTypes';
@@ -113,6 +114,37 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
       },
     };
   }
+
+  it('restarts once per reconnect revision across overlapping propagation and runner replacement', async () => {
+    const tracked = new Map([[1, createTrackedSession({ pid: 1, sessionId: 's1' })]]);
+    const signal = createDeferred<{ signaled: boolean }>();
+    const requestRestartSignal = vi.fn(async (_input: RestartSignalParams) => signal.promise);
+    const handler = createConnectedServicesAuthUpdatedRestartHandler({
+      pidToTrackedSession: tracked, requestRestartSignal,
+      resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
+      resolveProcessGroupPid: (session) => session.pid, restartSignalDelayMs: 0,
+    });
+    const reconnect = (pid: number, credentialRevision: string) => handler({
+      binding: { serviceId: 'antigravity', profileId: 'work' },
+      affectedTargets: [{ pid, agentId: 'agy' }], credentialRevision,
+      trigger: 'reconnect_propagation', mutation: 'replaced',
+    });
+    requestRestartSignal.mockResolvedValueOnce({ signaled: false });
+    await reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    requestRestartSignal.mockClear();
+    await Promise.all([reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa'), reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa')]);
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    signal.resolve({ signaled: true });
+    await signal.promise;
+    tracked.delete(1);
+    tracked.set(2, createTrackedSession({ pid: 2, sessionId: 's1' }));
+    await reconnect(2, 'csr_aaaaaaaaaaaaaaaaaaaaaa');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    await reconnect(2, 'csr_bbbbbbbbbbbbbbbbbbbbbb');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(2);
+    expect(requestRestartSignal.mock.lastCall?.[0].target.credentialRevision).toBe('csr_bbbbbbbbbbbbbbbbbbbbbb');
+  });
 
   function createPlannedRestartRequester(restartRequestedPids: Set<number>, pidToTrackedSession: Map<number, TrackedSession>) {
     const completionWaiters = createRestartCompletionWaiters({ timeoutMs: 60_000 });

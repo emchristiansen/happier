@@ -1118,17 +1118,15 @@ export class ConnectedServiceRefreshCoordinator {
     profileId: string;
     credentialBoundary: ConnectedServiceProjectedCredentialBoundary;
     executionAuthority: ConnectedServiceExecutionAuthorityV1;
+    registeredRuntimeIdentityKey?: string;
   }>): Promise<void> {
     const profileId = String(input.profileId ?? '').trim();
     if (!profileId) return;
     const binding = { serviceId: input.serviceId, profileId } satisfies BoundProfile;
+    const matchesRegistration = (target: SpawnTarget) => input.registeredRuntimeIdentityKey === undefined
+      || target.runtimeIdentityKey === input.registeredRuntimeIdentityKey;
     if (input.credentialBoundary.status === 'absent') {
-      const affectedTargets = this.runtimeRegistry.listRefreshTargets().filter((target) =>
-        target.bindings.some((candidate) => (
-          candidate.serviceId === binding.serviceId
-          && candidate.profileId === binding.profileId
-        )),
-      );
+      const affectedTargets = this.captureHomePlan(binding, matchesRegistration).targets;
       if (affectedTargets.length === 0) return;
       await this.params.onAuthUpdated?.({
         binding,
@@ -1141,7 +1139,9 @@ export class ConnectedServiceRefreshCoordinator {
     }
     // A projected revision carries no health evidence, so rematerialization reads exact health for
     // every binding it writes, this one included.
-    const rematerialization = await this.rematerializeTargetsForBindingDetailed(binding, READ_HEALTH_AT_REMATERIALIZATION);
+    const plan = this.captureHomePlan(binding, matchesRegistration);
+    const rematerialization = await this.withHomeOwnership(binding, plan, () =>
+      this.rematerializeTargetsForPlan(binding, plan.targets, READ_HEALTH_AT_REMATERIALIZATION));
     const affectedTargets = rematerialization.rematerializedTargets;
     if (affectedTargets.length > 0) {
       await this.params.onAuthUpdated?.({
@@ -2202,12 +2202,12 @@ export class ConnectedServiceRefreshCoordinator {
     );
   }
 
-  private captureHomePlan(binding: BoundProfile): Readonly<{
+  private captureHomePlan(binding: BoundProfile, include?: (target: SpawnTarget) => boolean): Readonly<{
     targets: ReadonlyArray<SpawnTarget>;
     homeIdentities: ReadonlyArray<string>;
   }> {
     const targets = this.runtimeRegistry.listRefreshTargets().filter((target) =>
-      target.bindings.some((b) => b.serviceId === binding.serviceId && b.profileId === binding.profileId),
+      (!include || include(target)) && target.bindings.some((b) => b.serviceId === binding.serviceId && b.profileId === binding.profileId),
     );
     const homeIdentities = new Set<string>();
     for (const target of targets) {

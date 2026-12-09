@@ -79,6 +79,8 @@ type PendingSwitch = {
 };
 
 type SessionTurnState = {
+  turnId?: string;
+  lastEndedTurnId?: string;
   inFlight: boolean;
   lastEvent: ConnectedServiceTurnLifecycleEvent | null;
   hasProviderActivityThisTurn: boolean;
@@ -162,7 +164,7 @@ function createDeferredPromise(): Readonly<{
 
 export type ConnectedServiceSwitchDeferralQueue = Readonly<{
   requestSwitch: (input: ConnectedServiceSwitchRequest) => Promise<unknown>;
-  recordTurnLifecycleEvent: (input: Readonly<{ sessionId: string; event: ConnectedServiceTurnLifecycleEvent }>) => void;
+  recordTurnLifecycleEvent: (input: Readonly<{ sessionId: string; event: ConnectedServiceTurnLifecycleEvent; turnId?: string }>) => void;
   isTurnInFlight: (sessionId: string) => boolean;
   getTurnLifecycleState: (sessionId: string) => Readonly<{
     inFlight: boolean;
@@ -371,12 +373,15 @@ export function createConnectedServiceSwitchDeferralQueue(
   const recordTurnLifecycleEvent = (input: Readonly<{
     sessionId: string;
     event: ConnectedServiceTurnLifecycleEvent;
+    turnId?: string;
   }>): void => {
     const sessionId = String(input.sessionId ?? '').trim();
     if (!sessionId) return;
     const state = readTurnState(sessionId);
-    state.lastEvent = input.event;
+    const turnId = input.turnId?.trim();
     if (input.event === 'prompt_or_steer' || input.event === 'task_started') {
+      state.lastEvent = input.event;
+      if (turnId) state.turnId = turnId;
       state.inFlight = true;
       if (input.event === 'prompt_or_steer') {
         state.hasProviderActivityThisTurn = false;
@@ -386,16 +391,17 @@ export function createConnectedServiceSwitchDeferralQueue(
       }
       return;
     }
+    // A runner can report an exact turn before the session appears in the tracked registry.
+    if (state.inFlight && turnId) {
+      if (state.turnId && state.turnId !== turnId) return;
+      if (!state.turnId && state.lastEndedTurnId === turnId) return;
+    }
+    state.lastEvent = input.event;
+    state.lastEndedTurnId = turnId ?? state.turnId;
+    delete state.turnId;
     state.inFlight = false;
     const pending = pendingBySessionId.get(sessionId);
-    if (!pending) return;
-    if (input.event === 'assistant_message_end') {
-      void executePendingSwitch(pending, 'completed_at_boundary');
-      return;
-    }
-    // A cancelled turn still gives the deferred switch its safe boundary. Treat the switch as
-    // completed at the boundary so the transcript does not claim it was cancelled right before the
-    // real restart/switch attempt is emitted.
+    if (!pending || isTurnInFlight(sessionId)) return;
     void executePendingSwitch(pending, 'completed_at_boundary');
   };
 

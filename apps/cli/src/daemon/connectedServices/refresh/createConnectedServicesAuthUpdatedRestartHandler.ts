@@ -111,6 +111,7 @@ function resolveConnectedServiceBindingGroupMetadata(input: Readonly<{
 
 export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonly<{
   pidToTrackedSession: Map<number, TrackedSession>;
+  reconnectRevisionsBySession?: Map<string, Set<string>>;
   resolveLifecycleDescriptor: (agentId: CatalogAgentId) => Promise<ConnectedServiceCredentialLifecycleDescriptor>;
   /**
    * K3: the handler hands the resolved tracked session, its session id, and the
@@ -164,8 +165,12 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
   requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
   mutation?: 'replaced' | 'deleted';
+  credentialRevision?: string | null;
   trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
 }>) => Promise<void> {
+  // Registrations replay the same projected credential, including after a runner changes PID.
+  // Keep the reservation across respawn only if the signal was accepted.
+  const reconnectRevisionsBySession = params.reconnectRevisionsBySession ?? new Map<string, Set<string>>();
   return async (event) => {
     const trigger = event.trigger ?? 'refresh_triggered_restart';
     const emitBlocked = (
@@ -314,6 +319,18 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
       // Schedule without retaining refresh custody until a future turn boundary. This call may join
       // another owner's restart, so its own no-signal result grants no reservation cleanup authority.
       let restartRequest: Promise<Readonly<{ signaled: boolean; notSignaledReason?: string }>>;
+      const credentialRevision = required?.requirement.credentialRevision
+        ?? (trigger === 'reconnect_propagation' ? event.credentialRevision : null);
+      let reconnects: Set<string> | undefined;
+      const reconnectKey = trigger === 'reconnect_propagation' && credentialRevision && tracked.happySessionId
+        ? JSON.stringify([event.binding.serviceId, event.binding.profileId, credentialRevision])
+        : null;
+      if (reconnectKey !== null && tracked.happySessionId) {
+        reconnects = reconnectRevisionsBySession.get(tracked.happySessionId) ?? new Set();
+        reconnectRevisionsBySession.set(tracked.happySessionId, reconnects);
+        if (reconnects.has(reconnectKey)) continue;
+        reconnects.add(reconnectKey);
+      }
       try {
         // K5:gated_restart credential refresh inherits canonical deferral and reachability checks.
         restartRequest = params.requestRestartSignal({
@@ -325,8 +342,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
             profileId: event.binding.profileId,
             groupId: bindingGroupMetadata.groupId ?? '',
             generation: bindingGroupMetadata.generation,
-            ...(required?.requirement.credentialRevision == null
-              ? {} : { credentialRevision: required.requirement.credentialRevision }),
+            ...(credentialRevision == null ? {} : { credentialRevision }),
           },
           processGroupPid,
           delayMs: params.restartSignalDelayMs,
@@ -348,15 +364,18 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
           },
         });
       } catch (error) {
+        if (reconnectKey !== null) reconnects?.delete(reconnectKey);
         params.onRestartSignalFailure?.(error, target);
         if (required) emitBlocked(target, tracked, processGroupPid, 'restart_request_failed');
         continue;
       }
       void restartRequest.then(({ signaled, notSignaledReason }) => {
         if (!signaled) {
+          if (reconnectKey !== null) reconnects?.delete(reconnectKey);
           if (required) emitBlocked(target, tracked, processGroupPid, 'restart_not_signaled', notSignaledReason);
         }
       }).catch((error) => {
+        if (reconnectKey !== null) reconnects?.delete(reconnectKey);
         params.onRestartSignalFailure?.(error, target);
         if (required) emitBlocked(target, tracked, processGroupPid, 'restart_request_failed');
       });

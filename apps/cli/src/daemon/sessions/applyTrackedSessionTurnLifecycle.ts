@@ -26,11 +26,15 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   event: TurnLifecycleEvent;
   turnId?: string;
   updateSessionMarkerActiveTurn?: typeof updateSessionMarkerActiveTurn;
-  onRecordedTerminal?: () => void;
+  onTurnBoundary?: () => void;
 }>): Promise<TrackedSessionTurnLifecycleResult> {
   const matches = Array.from(input.trackedSessions).filter(
     (tracked) => tracked.happySessionId === input.sessionId,
   );
+  const isTerminal = input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
+  if (matches.length !== 1 && isTerminal && !matches.some((session) => session.activeTurnId)) {
+    input.onTurnBoundary?.();
+  }
   if (matches.length === 0) {
     return { status: 'ignored_session_not_found', activeTurnId: null };
   }
@@ -42,29 +46,35 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   const currentActiveTurnId = tracked.activeTurnId ?? null;
   const turnId = typeof input.turnId === 'string' ? input.turnId.trim() : '';
   if (!turnId) {
+    if (isTerminal && !currentActiveTurnId) input.onTurnBoundary?.();
     return { status: 'ignored_missing_exact_turn', activeTurnId: currentActiveTurnId };
   }
 
-  const isTerminal = input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
   if (isTerminal && currentActiveTurnId !== turnId) {
+    if (!currentActiveTurnId) input.onTurnBoundary?.();
     return { status: 'ignored_turn_mismatch', activeTurnId: currentActiveTurnId };
   }
 
   const nextActiveTurnId = isTerminal ? null : turnId;
-  const markerUpdated = await (input.updateSessionMarkerActiveTurn ?? updateSessionMarkerActiveTurn)({
-    pid: tracked.sessionRunnerPid ?? tracked.pid,
-    sessionId: input.sessionId,
-    activeTurnId: nextActiveTurnId,
-  });
-  if (!markerUpdated) {
-    return { status: 'ignored_marker_not_updated', activeTurnId: currentActiveTurnId };
+  // Foreground custody follows the observed turn even when the durable marker is unavailable.
+  if (isTerminal) delete tracked.activeTurnId;
+  else tracked.activeTurnId = turnId;
+  let markerWrite: Promise<boolean>;
+  try {
+    markerWrite = (input.updateSessionMarkerActiveTurn ?? updateSessionMarkerActiveTurn)({
+      pid: tracked.sessionRunnerPid ?? tracked.pid,
+      sessionId: input.sessionId,
+      activeTurnId: nextActiveTurnId,
+    });
+  } finally {
+    // Deliver in arrival order so a slow marker write cannot release a later anonymous prompt.
+    if (isTerminal) input.onTurnBoundary?.();
   }
-
-  if (nextActiveTurnId) {
-    tracked.activeTurnId = nextActiveTurnId;
-  } else {
-    delete tracked.activeTurnId;
-    input.onRecordedTerminal?.();
-  }
-  return { status: 'recorded', activeTurnId: nextActiveTurnId };
+  const markerUpdated = await markerWrite;
+  const activeTurnId = tracked.activeTurnId ?? null;
+  if (activeTurnId !== nextActiveTurnId) return { status: 'ignored_turn_mismatch', activeTurnId };
+  return {
+    status: markerUpdated ? 'recorded' : 'ignored_marker_not_updated',
+    activeTurnId,
+  };
 }

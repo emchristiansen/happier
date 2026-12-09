@@ -457,7 +457,7 @@ import {
   type ConnectedServiceSwitchDeferralQueue,
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
-import { requestPlannedRunnerRestart } from './plannedRunnerRestart/requestPlannedRunnerRestart';
+import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
 import type { PlannedRunnerRestartNotSignaledReason } from './plannedRunnerRestart/types';
 import {
@@ -2960,7 +2960,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resolveCredentialBoundary: snapshot.resolveCredentialBoundary,
             applyLiveCredentialBoundary: async (input) => {
               if (!connectedServiceRefreshCoordinator) return;
-              await connectedServiceRefreshCoordinator.handleExternalCredentialUpdate(input);
+              await connectedServiceRefreshCoordinator.handleExternalCredentialUpdate({
+                ...input, registeredRuntimeIdentityKey: target.runtimeIdentityKey,
+              });
             },
             executionAuthority: 'passive_projection',
             isCurrent,
@@ -6003,6 +6005,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         let observeConnectedServiceRestartProcessMissing: ((tracked: TrackedSession) => Promise<void>) | null = null;
 
+        const reconnectRevisionsBySession = new Map<string, Set<string>>();
         const connectedServiceTurnDeferralQueue = createConnectedServiceSwitchDeferralQueue({
           timeoutMs: CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS,
           hasTrackedActiveTurn: (id) => getCurrentChildren().some((tracked) => tracked.happySessionId === id && Boolean(tracked.activeTurnId)),
@@ -6089,17 +6092,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           awaitPreviousRunnerRetirement?: boolean;
           shouldSignal?: () => boolean | Promise<boolean>;
         }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason; activityDisabledReason?: SessionRunnerRestartDisabledReason }>> => {
-          // Record before the restart waits for the turn boundary (exactly-once): the marker's respawn
-          // descriptor carries the target bindings and its restart intent says a restart is owed. A daemon
-          // that stops first leaves both, and the next daemon re-requests the restart
-          // (resumeDeferredConnectedServiceRestarts). The restart settles the record (respawn success,
-          // terminal or a refused signal clears the intent).
-          await recordConnectedServiceRestartIntent(input.tracked);
           // K5:gated_restart connected-service restarts route through the generic planned runner
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
           const refreshRestart = input.restartDiagnostic.trigger === 'refresh_triggered_restart'
             || input.restartDiagnostic.trigger === 'reconnect_propagation';
-          const restart = await requestPlannedRunnerRestart({
+          const request = () => requestPlannedRunnerRestart({
             completionWaiters: sessionRunnerRestartCompletionWaiters,
             awaitCompletion: input.awaitPreviousRunnerRetirement,
             observeRunnerRetirement: observePlannedRunnerRetirement,
@@ -6172,6 +6169,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             onSignalFailureLogMessage: input.onSignalFailureLogMessage,
             logDebug: (message, payload) => logger.debug(message, payload),
             logWarn: (message, payload) => logger.warn(message, payload),
+          });
+          // A daemon stopping during a boundary wait leaves the target bindings and intent for recovery.
+          const restart = await requestRestartAtTurnBoundary({
+            recordIntent: () => recordConnectedServiceRestartIntent(input.tracked),
+            request,
+            retryForSuccessor: () => refreshRestart && !isDaemonShuttingDown(),
           });
           if (!input.awaitPreviousRunnerRetirement) return restart;
           if (!restart.signaled) {
@@ -6667,6 +6670,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             }
             if (!stillLive && !wasConnectedServicesRestartRequested) {
+              reconnectRevisionsBySession.delete(trackedBeforeExit.happySessionId);
               connectedServiceRuntimeAuthSwitchAttempts.clearSession(trackedBeforeExit.happySessionId);
               connectedServiceSessionAuthSwitchCore.clearSession(trackedBeforeExit.happySessionId);
             }
@@ -8582,15 +8586,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         }
         const lifecycleObservedAtMs = Date.now();
         const commitQuotaNativeCompletion = guardedQuotaRecovery.prepareNativeCompletion(input);
-        // A starting turn must be visible to restart gates before the awaited marker write; turn
-        // ends are recorded once the marker is settled, before any slower recovery cleanup, so a
-        // pending or failed cleanup cannot leave the session looking busy.
+        // Publish foreground custody in event order, independently of marker and recovery completion.
         const event = input.event;
         const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
         if (isTurnStart) {
           connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
             sessionId: input.sessionId,
             event: input.event,
+            turnId: input.turnId,
           });
         }
         const trackedTurnResult = await applyTrackedSessionTurnLifecycle({
@@ -8598,7 +8601,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           sessionId: input.sessionId,
           event: input.event,
           ...(input.turnId ? { turnId: input.turnId } : {}),
-          onRecordedTerminal: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event }),
+          onTurnBoundary: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId }),
         });
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();
@@ -8914,7 +8917,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         true,
       );
       const restartAfterAuthUpdated = createConnectedServicesAuthUpdatedRestartHandler({
-            pidToTrackedSession,
+            pidToTrackedSession, reconnectRevisionsBySession,
             restartEnabled: restartOnAuthUpdate,
             resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
             stopSessionForCredentialDeletion: async ({ tracked }) => {
@@ -8946,7 +8949,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // reachability re-verified at respawn (no raw mid-turn SIGTERM). The canonical
               // planned owner alone admits requests, reserves the pid, and observes retirement.
               // A joined/cancelled caller cannot release another owner's reservation.
-              const requestAtBoundary = () => requestConnectedServiceRestartWithDeferral({
+              return await requestConnectedServiceRestartWithDeferral({
                 sessionId: signalParams.sessionId ?? signalParams.tracked.happySessionId ?? '',
                 tracked: signalParams.tracked,
                 source: 'automatic',
@@ -8968,12 +8971,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 transcriptEventOwner: 'restart_signal',
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service credential-refreshed session',
               });
-              // A successor can start during identity checks or the signal delay.
-              let restart = await requestAtBoundary();
-              while (restart.activityDisabledReason === 'turn_in_progress' && !shutdownInitiated) {
-                restart = await requestAtBoundary();
-              }
-              return restart;
             },
             resolveProcessGroupPid: resolveConnectedServiceRestartProcessGroupPid,
             restartSignalDelayMs: resolvePositiveIntEnv(

@@ -16,6 +16,7 @@ import {
   reconcileConnectedServiceDirectCredentialRevisions,
 } from '../accountGroups/generation/reconcileConnectedServiceAuthGroupGenerations';
 import { resolveConnectedServiceAuthForSpawnOfExactBindings } from '../resolveConnectedServiceAuthForSpawn';
+import { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '@/daemon/connectedServices/connectedServiceSpawnNativeSource';
 import {
   ConnectedServiceExternalCredentialUpdateRefusedError,
@@ -59,7 +60,7 @@ type Producer = 'delta' | 'registration';
  * reconcilers into the real `handleExternalCredentialUpdate`. Server state and HTTP are synthetic;
  * the projected replacement for A is a setup token, so no later refresh could check its health.
  */
-async function applyExternalRevision(params: Readonly<{ producer: Producer; health: Health; boundary?: 'present' | 'absent' }>) {
+async function applyExternalRevision(params: Readonly<{ producer: Producer; health: Health; boundary?: 'present' | 'absent'; otherSession?: boolean }>) {
   const dir = await mkdtemp(join(tmpdir(), 'happier-external-revision-health-'));
   const source = join(dir, 'source');
   await mkdir(source, { recursive: true });
@@ -103,7 +104,9 @@ async function applyExternalRevision(params: Readonly<{ producer: Producer; heal
     updateConnectedServiceCredentialHealth: vi.fn(async () => {}),
   };
   const onAuthUpdated = vi.fn(async (_update: unknown) => {});
+  const runtimeRegistry = new ConnectedServiceRuntimeRegistry();
   const coordinator = new ConnectedServiceRefreshCoordinator({
+    runtimeRegistry,
     api: api as unknown as ApiClient,
     credentials,
     machineIdProvider: () => 'synthetic-machine',
@@ -140,6 +143,10 @@ async function applyExternalRevision(params: Readonly<{ producer: Producer; heal
     connectedServiceSelectionsEnv: auth!.env,
   } as unknown as Parameters<typeof coordinator.registerSpawnTarget>[0]);
 
+  if (params.otherSession) coordinator.registerSpawnTarget({
+    pid: 12, sessionId: 'other', agentId: 'claude', materializationKey: 'other',
+    connectedServicesBindingsRaw: bindings, connectedServiceSelectionsEnv: auth!.env,
+  });
   phase = 'update';
   if (params.health === 'missing_reader') delete api.readConnectedServiceCredentialHealth;
   const boundary = params.boundary === 'absent'
@@ -162,7 +169,11 @@ async function applyExternalRevision(params: Readonly<{ producer: Producer; heal
     }],
   };
   const applyLiveCredentialBoundary = async (input: Parameters<typeof coordinator.handleExternalCredentialUpdate>[0]) => {
-    await coordinator.handleExternalCredentialUpdate(input);
+    await coordinator.handleExternalCredentialUpdate({
+      ...input,
+      ...(params.producer === 'registration'
+        ? { registeredRuntimeIdentityKey: runtimeRegistry.getBySessionId('session')!.runtimeIdentityKey } : {}),
+    });
   };
   const reconcile = async () => params.producer === 'delta'
     ? await reconcileConnectedServiceDirectCredentialRevisions({
@@ -278,6 +289,16 @@ async function forcedAdoptionUnderReconnectRequiredHealth() {
 }
 
 describe('ConnectedServiceRefreshCoordinator external credential revision health', () => {
+  it('replays a registration only to the registered runner sharing a reconnected profile', async () => {
+    vi.stubGlobal('fetch', providerFetch);
+    const { outcome, onAuthUpdated } = await applyExternalRevision({
+      producer: 'registration', health: 'connected', otherSession: true,
+    });
+    expect(outcome.kind).toBe('applied');
+    expect(onAuthUpdated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      affectedTargets: [expect.objectContaining({ pid: 11, sessionId: 'session' })],
+    }));
+  });
   const providerFetch = vi.fn(async () => {
     throw new Error('no provider request is permitted');
   });

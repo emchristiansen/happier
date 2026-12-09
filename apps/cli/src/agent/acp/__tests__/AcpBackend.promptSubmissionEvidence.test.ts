@@ -8,14 +8,17 @@ import {
 import { createAcpTestTransportHandler } from '../testkit/subprocessHarness';
 import type { AgentBackend } from '@/agent/core';
 import { AcpReplayCapture } from '../history/acpReplayCapture';
+import { resolveAcpCatalogTransportHandler } from '../catalog/transport/resolveAcpCatalogTransportHandler';
+import { getBuiltInAcpConfig } from '@happier-dev/agents';
+import { createDeferred } from '@/testkit/async/deferred';
 
-function createBackend(agentName = 'test'): AcpBackend {
+function createBackend(agentName = 'test', transportHandler = createAcpTestTransportHandler({ agentName, idleTimeoutMs: 1 })): AcpBackend {
   return new AcpBackend({
     agentName,
     cwd: process.cwd(),
     command: process.execPath,
     args: [],
-    transportHandler: createAcpTestTransportHandler({ agentName, idleTimeoutMs: 1 }),
+    transportHandler,
   });
 }
 
@@ -533,7 +536,9 @@ describe('AcpBackend prompt submission evidence', () => {
 
 it('keeps an Antigravity turn open between tool calls after a prompt acknowledgement without a stop reason', async () => {
   vi.useFakeTimers();
-  const backend = createBackend('agy');
+  const config = getBuiltInAcpConfig('agy')!;
+  const transport = resolveAcpCatalogTransportHandler(config.transportProfile, 'agy', config.requiresPromptStopReason);
+  const backend = createBackend('other-agent-with-same-transport', transport);
   const peer = installPromptPeer(backend, async () => ({} as PromptResponse));
   const finished = vi.fn();
   backend.onMessage((message) => {
@@ -551,6 +556,41 @@ it('keeps an Antigravity turn open between tool calls after a prompt acknowledge
     expect(finished).not.toHaveBeenCalled();
     await backend.cancel('test-session');
     await expect(backend.waitForResponseComplete()).rejects.toThrow(/cancel/i);
+  } finally {
+    vi.useRealTimers();
+    await backend.dispose();
+  }
+});
+
+it('settles a real Antigravity transport turn exactly once on the post-tool prompt reply', async () => {
+  vi.useFakeTimers();
+  const config = getBuiltInAcpConfig('agy')!;
+  const transport = resolveAcpCatalogTransportHandler(config.transportProfile, 'agy', config.requiresPromptStopReason);
+  expect(transport.requiresPromptStopReason).toBe(true);
+  const backend = createBackend('agy', transport);
+  const response = createDeferred<PromptResponse>();
+  const dispatched = createDeferred<void>();
+  const peer = installPromptPeer(backend, () => { dispatched.resolve(); return response.promise; });
+  const finished = vi.fn();
+  backend.onMessage((message) => {
+    if (message.type === 'status' && message.status === 'idle' && message.turnFinished) finished();
+  });
+  try {
+    const prompt = backend.sendPrompt('test-session', 'work');
+    await dispatched.promise;
+    await peer.handleSessionUpdate({ sessionId: 'test-session', update: {
+      sessionUpdate: 'tool_call', toolCallId: 'one', title: 'Read', status: 'in_progress',
+    } });
+    await prompt;
+    await peer.handleSessionUpdate({ sessionId: 'test-session', update: {
+      sessionUpdate: 'tool_call_update', toolCallId: 'one', status: 'completed',
+    } });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(finished).not.toHaveBeenCalled();
+    response.resolve({ stopReason: 'end_turn' });
+    await backend.waitForResponseComplete();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(finished).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
     await backend.dispose();
