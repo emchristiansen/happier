@@ -26,6 +26,7 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   event: TurnLifecycleEvent;
   turnId?: string;
   updateSessionMarkerActiveTurn?: typeof updateSessionMarkerActiveTurn;
+  onRecordedTerminal?: () => void;
 }>): Promise<TrackedSessionTurnLifecycleResult> {
   const matches = Array.from(input.trackedSessions).filter(
     (tracked) => tracked.happySessionId === input.sessionId,
@@ -63,6 +64,7 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
     tracked.activeTurnId = nextActiveTurnId;
   } else {
     delete tracked.activeTurnId;
+    input.onRecordedTerminal?.();
   }
   return { status: 'recorded', activeTurnId: nextActiveTurnId };
 }

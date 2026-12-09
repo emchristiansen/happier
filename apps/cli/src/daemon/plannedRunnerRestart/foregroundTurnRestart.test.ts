@@ -226,3 +226,30 @@ it('keeps a real owned process alive during a turn and signals it after exact se
     await exited;
   }
 });
+
+it.each([false, true])('defers an automatic Antigravity refresh across stale terminals with disableDeferral=%s', async (disableDeferral) => {
+  vi.useFakeTimers();
+  const probe = createHarness();
+  const sessionId = probe.tracked.happySessionId!;
+  const queue = createConnectedServiceSwitchDeferralQueue({
+    timeoutMs: 60_000, disableDeferral,
+    hasTrackedActiveTurn: () => Boolean(probe.tracked.activeTurnId),
+  });
+  const runSwitch = vi.fn(async () => {});
+  const pending = queue.requestSwitch({
+    sessionId, policy: 'defer_until_turn_boundary', source: 'automatic', requireTurnBoundary: true,
+    target: { serviceId: 'antigravity', profileId: 'work', groupId: 'primary', generation: 1 },
+    runSwitch,
+  });
+  const terminal = (turnId: string) => applyTrackedSessionTurnLifecycle({
+    trackedSessions: [probe.tracked], sessionId, event: 'assistant_message_end', turnId,
+    updateSessionMarkerActiveTurn: async () => true,
+    onRecordedTerminal: () => queue.recordTurnLifecycleEvent({ sessionId, event: 'assistant_message_end' }),
+  });
+  await terminal('previous-turn');
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  expect(runSwitch).not.toHaveBeenCalled();
+  await terminal(probe.tracked.activeTurnId!);
+  await pending;
+  expect(runSwitch).toHaveBeenCalledTimes(1);
+});

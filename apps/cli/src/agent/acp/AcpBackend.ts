@@ -4133,7 +4133,9 @@ export class AcpBackend implements AgentBackend {
 
   /** Apply foreground idle heuristics only when no provider continuation owns completion and its prompt response has settled. */
   private emitIdleStatus(): void {
-    if (this.providerTurn) return;
+    // Antigravity can continue with another tool after a quiet interval.
+    // Its prompt stop reason, cancellation and failure paths settle the turn directly.
+    if (this.providerTurn || this.options.agentName === 'agy') return;
     if (
       this.waitingForResponse &&
       this.pendingPromptResponseTurnGeneration === this.turnGeneration

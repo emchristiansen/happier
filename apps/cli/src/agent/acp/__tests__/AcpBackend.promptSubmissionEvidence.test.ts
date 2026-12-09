@@ -60,8 +60,8 @@ async function readPromiseState(
 }
 
 describe('AcpBackend prompt submission evidence', () => {
-  it('observes live raw provider updates independently of transcript output and excludes replay, foreign and closed turns', async () => {
-    const backend = createBackend();
+  it.each(['test', 'agy'])('observes live %s provider updates independently of transcript output and excludes replay, foreign and closed turns', async (agentName) => {
+    const backend = createBackend(agentName);
     let observations = 0;
     const unsubscribe = (backend as AgentBackend).onProviderTurnEvent?.(() => { observations += 1; });
     let settlePrompt!: (response: PromptResponse) => void;
@@ -529,4 +529,30 @@ describe('AcpBackend prompt submission evidence', () => {
     },
   );
 
+});
+
+it('keeps an Antigravity turn open between tool calls after a prompt acknowledgement without a stop reason', async () => {
+  vi.useFakeTimers();
+  const backend = createBackend('agy');
+  const peer = installPromptPeer(backend, async () => ({} as PromptResponse));
+  const finished = vi.fn();
+  backend.onMessage((message) => {
+    if (message.type === 'status' && message.status === 'idle' && message.turnFinished) finished();
+  });
+  try {
+    await backend.sendPrompt('test-session', 'work');
+    for (const update of [
+      { sessionUpdate: 'tool_call', toolCallId: 'one', title: 'Read', status: 'in_progress' },
+      { sessionUpdate: 'tool_call_update', toolCallId: 'one', status: 'completed' },
+    ]) {
+      await peer.handleSessionUpdate({ sessionId: 'test-session', update });
+    }
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(finished).not.toHaveBeenCalled();
+    await backend.cancel('test-session');
+    await expect(backend.waitForResponseComplete()).rejects.toThrow(/cancel/i);
+  } finally {
+    vi.useRealTimers();
+    await backend.dispose();
+  }
 });

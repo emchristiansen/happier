@@ -38,6 +38,7 @@ export type ConnectedServiceTurnLifecycleEvent =
 
 type ConnectedServiceSwitchRequest = Readonly<{
   sessionId: string;
+  requireTurnBoundary?: boolean;
   policy: ConnectedServiceSwitchDeferralPolicy;
   source: ConnectedServiceSwitchSource;
   target: ConnectedServiceSwitchTarget;
@@ -53,6 +54,7 @@ type ConnectedServiceSwitchDeferralQueueParams = Readonly<{
    */
   timeoutMs: number;
   disableDeferral: boolean;
+  hasTrackedActiveTurn?: (sessionId: string) => boolean;
   emitSessionEvent?: (sessionId: string, event: unknown) => void;
   nowMs?: () => number;
 }>;
@@ -285,12 +287,8 @@ export function createConnectedServiceSwitchDeferralQueue(
   };
 
   const shouldRunImmediately = (input: ConnectedServiceSwitchRequest): boolean => {
-    if (params.disableDeferral) return true;
-    const state = readTurnState(input.sessionId);
-    if (input.policy === 'defer_until_idle') {
-      return state.inFlight !== true;
-    }
-    return state.inFlight !== true;
+    if (params.disableDeferral && !input.requireTurnBoundary) return true;
+    return !isTurnInFlight(input.sessionId);
   };
 
   const requestSwitch = async (input: ConnectedServiceSwitchRequest): Promise<unknown> => {
@@ -404,7 +402,8 @@ export function createConnectedServiceSwitchDeferralQueue(
   const isTurnInFlight = (sessionId: string): boolean => {
     const normalizedSessionId = String(sessionId ?? '').trim();
     if (!normalizedSessionId) return false;
-    return turnStateBySessionId.get(normalizedSessionId)?.inFlight === true;
+    return turnStateBySessionId.get(normalizedSessionId)?.inFlight === true
+      || params.hasTrackedActiveTurn?.(normalizedSessionId) === true;
   };
 
   const getTurnLifecycleState = (sessionId: string): Readonly<{
