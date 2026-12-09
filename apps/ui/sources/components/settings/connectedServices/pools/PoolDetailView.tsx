@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { isConnectedServicePerSessionPoolSupported } from '@happier-dev/agents';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useUnistyles } from 'react-native-unistyles';
 
@@ -41,7 +42,6 @@ import { sync } from '@/sync/sync';
 import { useProfile, useSettings } from '@/sync/store/hooks';
 import { t } from '@/text';
 import {
-    CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
     CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT,
     CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE,
     ConnectedServiceAuthGroupIdSchema,
@@ -263,7 +263,7 @@ export const PoolDetailView = React.memo(function PoolDetailView() {
     const groupId = parsedGroupId.success ? parsedGroupId.data : '';
     const perSessionSoftmaxSupported = poolPerSessionSoftmaxEnabled
         && serviceId !== null
-        && (CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as ReadonlyArray<string>).includes(serviceId);
+        && isConnectedServicePerSessionPoolSupported(serviceId);
     const credentials = auth.credentials ?? null;
     const serviceLabel = serviceId ? resolveConnectedServiceDisplayName(serviceId, t) : t('connectedServices.fallbackName');
     const svc = serviceId ? (profile.connectedServicesV2.find((candidate) => candidate.serviceId === serviceId) ?? null) : null;

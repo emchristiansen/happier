@@ -61,7 +61,9 @@ export {
 } from './runtimeInput.js';
 export {
   isConnectedServiceAccountGroupConfigurationSupported,
+  isConnectedServicePerSessionPoolSupported,
   isConnectedServiceRuntimeFallbackSupported,
+  listConnectedServicePerSessionPoolServiceIds,
   resolveConnectedServiceRuntimeFallbackCapability,
   supportsAgentConnectedServiceSessionAuthSwitchTransition,
 } from './connectedServices/runtimeFallbackCapability.js';

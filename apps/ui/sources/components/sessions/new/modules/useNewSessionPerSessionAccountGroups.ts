@@ -1,14 +1,15 @@
 import * as React from 'react';
 
-import {
-    CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
-    type ConnectedServiceAuthGroupV1,
-} from '@happier-dev/protocol';
+import { listConnectedServicePerSessionPoolServiceIds } from '@happier-dev/agents';
+import { type ConnectedServiceAuthGroupV1 } from '@happier-dev/protocol';
 
 import { useConnectedServiceAuthGroupsQuery } from '@/hooks/server/connectedServices/useConnectedServiceAuthGroupsQuery';
 import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
 
 export type NewSessionAccountGroupsByServiceId = Readonly<Record<string, ReadonlyArray<ConnectedServiceAuthGroupV1> | undefined>>;
+
+/** Read once from the agent manifest, so the per-service hook calls below keep one order. */
+const PER_SESSION_POOL_SERVICE_IDS = listConnectedServicePerSessionPoolServiceIds();
 
 /**
  * Authoritative V3 groups for the services that support per-session pools, read only when the launch
@@ -26,8 +27,8 @@ export function useNewSessionPerSessionAccountGroups(params: Readonly<{
         scopeKind: 'spawn',
         serverId: params.targetServerId,
     });
-    // The per-session service list is a frozen constant, so this per-service hook call order is stable.
-    const queries = CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS.map((serviceId) => {
+    // The per-session service list is a module constant, so this per-service hook call order is stable.
+    const queries = PER_SESSION_POOL_SERVICE_IDS.map((serviceId) => {
         const enabled = params.accountGroupsFeatureEnabled
             && perSessionSoftmaxEnabled
             && params.supportedConnectedServiceIds.includes(serviceId);

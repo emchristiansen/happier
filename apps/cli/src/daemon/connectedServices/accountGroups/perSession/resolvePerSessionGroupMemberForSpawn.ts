@@ -1,5 +1,5 @@
+import { isConnectedServicePerSessionPoolSupported } from '@happier-dev/agents';
 import {
-  CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
   type ConnectedServiceGroupMaterializedAssignmentV1,
   type ConnectedServiceGroupMemberAssignmentV1,
   type ConnectedServiceId,
@@ -173,9 +173,9 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   /** Fresh group state for re-evaluating eligibility after a definite reservation conflict. */
   reloadState?: () => Promise<ConnectedServiceAuthGroupSwitchState | null>;
 }>): Promise<PerSessionSpawnAssignment> {
-  if (!(CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(input.serviceId)) {
+  if (!isConnectedServicePerSessionPoolSupported(input.serviceId)) {
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
-      `per-session strategies are supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
+      `no agent declares per-session pools for this service (${input.serviceId}/${input.groupId})`);
   }
   if (!input.sessionId) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_session_required',
