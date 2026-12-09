@@ -90,26 +90,27 @@ export type ProviderPoolBindingRewrite =
   | Readonly<{ kind: 'rewritten'; bindings: ConnectedServiceBindingsV1; rewrittenServiceIds: readonly ConnectedServiceId[] }>;
 
 /**
- * Rewrites every direct (single-account) binding in `bindingsRaw` to its service's one pool.
+ * Rewrites every direct (single-account) binding in `bindingsRaw` to its service's pool, taken from
+ * `poolsByServiceId` (already resolved). Synchronous, so it can run inside a server metadata update on
+ * the copy that update is handed. A direct binding whose service has no resolved pool is left as it is
+ * (`unresolvedServiceIds`): its pool is resolved and the rewrite run again.
  *
  * The named account is kept as the pool's start member (`initialProfileId`) when the pool assigns
  * members per session and the account is one of its enabled members; a shared pool chooses its own
- * active member, so the name is dropped there. Throws `ConnectedServiceProviderPoolError` when a
- * service with a direct binding has no pool or more than one.
+ * active member, so the name is dropped there.
  */
-export async function bindConnectedServicesToProviderPools(input: Readonly<{
-  bindingsRaw: unknown;
-  listConnectedServiceAuthGroups: ListProviderPools;
-}>): Promise<ProviderPoolBindingRewrite> {
-  const direct = listDirectConnectedServiceBindings(input.bindingsRaw);
-  if (direct.length === 0) return { kind: 'unchanged' };
-  const parsed = ConnectedServiceBindingsV1Schema.parse(input.bindingsRaw);
+export function rewriteDirectBindingsOntoPools(
+  bindingsRaw: unknown,
+  poolsByServiceId: ReadonlyMap<ConnectedServiceId, ConnectedServiceAuthGroupV1>,
+): ProviderPoolBindingRewrite & Readonly<{ unresolvedServiceIds: readonly ConnectedServiceId[] }> {
+  const direct = listDirectConnectedServiceBindings(bindingsRaw);
+  const unresolvedServiceIds = direct.filter((binding) => !poolsByServiceId.has(binding.serviceId)).map((binding) => binding.serviceId);
+  const rewritable = direct.filter((binding) => poolsByServiceId.has(binding.serviceId));
+  if (rewritable.length === 0) return { kind: 'unchanged', unresolvedServiceIds };
+  const parsed = ConnectedServiceBindingsV1Schema.parse(bindingsRaw);
   const bindingsByServiceId: ConnectedServiceBindingsV1['bindingsByServiceId'] = { ...parsed.bindingsByServiceId };
-  for (const binding of direct) {
-    const pool = await resolveProviderPool({
-      serviceId: binding.serviceId,
-      listConnectedServiceAuthGroups: input.listConnectedServiceAuthGroups,
-    });
+  for (const binding of rewritable) {
+    const pool = poolsByServiceId.get(binding.serviceId)!;
     const startsOnNamedMember = isPerSessionConnectedServiceAuthGroupStrategy(pool.policy.strategy)
       && isEnabledProviderPoolMember(pool, binding.profileId);
     bindingsByServiceId[binding.serviceId] = {
@@ -122,6 +123,29 @@ export async function bindConnectedServicesToProviderPools(input: Readonly<{
   return {
     kind: 'rewritten',
     bindings: { ...parsed, bindingsByServiceId },
-    rewrittenServiceIds: direct.map((binding) => binding.serviceId),
+    rewrittenServiceIds: rewritable.map((binding) => binding.serviceId),
+    unresolvedServiceIds,
   };
+}
+
+/**
+ * Rewrites every direct (single-account) binding in `bindingsRaw` to its service's one pool (see
+ * rewriteDirectBindingsOntoPools). Throws `ConnectedServiceProviderPoolError` when a service with a
+ * direct binding has no pool or more than one.
+ */
+export async function bindConnectedServicesToProviderPools(input: Readonly<{
+  bindingsRaw: unknown;
+  listConnectedServiceAuthGroups: ListProviderPools;
+}>): Promise<ProviderPoolBindingRewrite> {
+  const pools = new Map<ConnectedServiceId, ConnectedServiceAuthGroupV1>();
+  for (const binding of listDirectConnectedServiceBindings(input.bindingsRaw)) {
+    pools.set(binding.serviceId, await resolveProviderPool({
+      serviceId: binding.serviceId,
+      listConnectedServiceAuthGroups: input.listConnectedServiceAuthGroups,
+    }));
+  }
+  const rewrite = rewriteDirectBindingsOntoPools(input.bindingsRaw, pools);
+  return rewrite.kind === 'rewritten'
+    ? { kind: 'rewritten', bindings: rewrite.bindings, rewrittenServiceIds: rewrite.rewrittenServiceIds }
+    : { kind: 'unchanged' };
 }

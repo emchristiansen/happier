@@ -232,6 +232,13 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
             logger.warn('[ConnectedServiceRefresh] Refreshed credential application refused: runner has no replacement launch', { sessionId });
             return;
           }
+          if (result.errorCode === 'single_account_binding_refused') {
+            // The session holds no pool binding to re-apply; it is never rebound to one account. Its
+            // home already holds the refreshed credential; other sessions of this update go on.
+            excludedFromGenericRestart.add(sessionId);
+            logger.warn('[ConnectedServiceRefresh] Refreshed credential application refused: session has no pool binding', { sessionId });
+            return;
+          }
           if (result.errorCode === 'hot_apply_restart_required') {
             excludedFromGenericRestart.add(sessionId);
             reportRestartRequired(event, target, sessionId);
