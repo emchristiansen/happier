@@ -7,7 +7,7 @@ import {
   type ConnectedServiceAuthGroupMemberRuntimeState,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
-import type { PerSessionMemberQuotaProbe } from './refreshStaleMemberQuotaBeforeDraw';
+import { quotaSnapshotReadsLimitWindow } from '../memberRuntimeState';
 
 /**
  * How often an account held by a usage limit that named no reset is read again.
@@ -31,12 +31,68 @@ export type HeldAccountReason =
   | Readonly<{ kind: 'usage_limit_until_declared_reset'; resetsAtMs: number }>
   | Readonly<{ kind: 'usage_limit_until_evidence' }>;
 
+/** What a held-account read was answered with, as the daemon's group quota probe reports it. */
+export type HeldAccountProbeResult = Readonly<{
+  completedProfileIds: ReadonlyArray<string>;
+  deferredProfiles?: ReadonlyArray<Readonly<{ profileId: string; retryAtMs: number }>>;
+  reason?: 'deadline_exceeded' | 'probe_unavailable';
+  retryAtMs?: number;
+}>;
+
+/** Reads members' quota now; null when this daemon has no quota probe to read with. */
+export type HeldAccountProbe = (input: Readonly<{
+  serviceId: ConnectedServiceId;
+  groupId: string;
+  profileIds: ReadonlyArray<string>;
+  reason: 'held_account_reread';
+}>) => Promise<HeldAccountProbeResult | null>;
+
+/** Why a due re-read read nothing for a member. */
+export type HeldAccountNotReadReason =
+  | Readonly<{ kind: 'probe_owner_unavailable' }>
+  | Readonly<{ kind: 'deferred'; retryAtMs: number }>
+  | Readonly<{ kind: 'deadline_exceeded' }>
+  | Readonly<{ kind: 'probe_unavailable'; retryAtMs: number | null }>
+  | Readonly<{ kind: 'not_answered' }>;
+
+/** What one re-read found for a member. */
+export type HeldAccountRereadOutcome =
+  | Readonly<{ kind: 'released' }>
+  | Readonly<{ kind: 'still_held'; reason: HeldAccountReason }>
+  /** The failure named this window and the read could not read it: the hold stays until it can. */
+  | Readonly<{ kind: 'limit_window_unreadable'; limitId: string }>
+  | Readonly<{ kind: 'not_read'; reason: HeldAccountNotReadReason }>;
+
+/** The group's quota probe threw while re-reading held members. */
+export class HeldAccountRereadProbeError extends Error {
+  readonly kind = 'probe_threw' as const;
+  constructor(
+    readonly serviceId: ConnectedServiceId,
+    readonly groupId: string,
+    readonly profileIds: ReadonlyArray<string>,
+    options: Readonly<{ cause: unknown }>,
+  ) {
+    super(`held-account re-read probe failed (/)`, options);
+    this.name = 'HeldAccountRereadProbeError';
+  }
+}
+
 /** One structured line per change of a member's hold, and one per re-read. */
 export type HeldAccountEvent =
   | Readonly<{ event: 'held_account_hold_started'; serviceId: ConnectedServiceId; groupId: string; profileId: string; reason: HeldAccountReason }>
   | Readonly<{ event: 'held_account_hold_ended'; serviceId: ConnectedServiceId; groupId: string; profileId: string; previousReason: HeldAccountReason }>
-  | Readonly<{ event: 'held_account_reread'; serviceId: ConnectedServiceId; groupId: string; profileId: string; outcome: 'released' | 'still_held' }>
-  | Readonly<{ event: 'held_account_reread_failed'; serviceId: ConnectedServiceId; groupId: string; profileIds: ReadonlyArray<string>; cause: unknown }>;
+  | Readonly<{ event: 'held_account_reread'; serviceId: ConnectedServiceId; groupId: string; profileId: string; outcome: HeldAccountRereadOutcome }>
+  | Readonly<{ event: 'held_account_reread_failed'; error: HeldAccountRereadProbeError }>;
+
+function notReadReason(result: HeldAccountProbeResult | null, profileId: string): HeldAccountNotReadReason | null {
+  if (result === null) return { kind: 'probe_owner_unavailable' };
+  if (result.completedProfileIds.includes(profileId)) return null;
+  const deferred = result.deferredProfiles?.find((entry) => entry.profileId === profileId);
+  if (deferred) return { kind: 'deferred', retryAtMs: deferred.retryAtMs };
+  if (result.reason === 'deadline_exceeded') return { kind: 'deadline_exceeded' };
+  if (result.reason === 'probe_unavailable') return { kind: 'probe_unavailable', retryAtMs: result.retryAtMs ?? null };
+  return { kind: 'not_answered' };
+}
 
 /** The member's hold, read from its state reconciled with its fresh quota (as every draw reads it). */
 export function resolveHeldAccountReason(input: Readonly<{
@@ -63,10 +119,25 @@ export function resolveHeldAccountReason(input: Readonly<{
  * once per period; a read whose answer shows room releases the account through the ordinary
  * reconcile, and nothing else releases it.
  */
+function rereadOutcome(input: Readonly<{
+  result: HeldAccountProbeResult | null;
+  profileId: string;
+  reason: HeldAccountReason | null;
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null;
+}>): HeldAccountRereadOutcome {
+  const notRead = notReadReason(input.result, input.profileId);
+  if (notRead) return { kind: 'not_read', reason: notRead };
+  if (!input.reason) return { kind: 'released' };
+  const limitId = input.state?.lastFailureProviderLimitId?.trim();
+  const snapshot = input.state?.quotaSnapshot;
+  if (limitId && snapshot && !quotaSnapshotReadsLimitWindow(snapshot, limitId)) return { kind: 'limit_window_unreadable', limitId };
+  return { kind: 'still_held', reason: input.reason };
+}
+
 export function createHeldAccountRereader(deps: Readonly<{
   listGroups: () => Promise<ReadonlyArray<ConnectedServiceAuthGroupV1>>;
   buildState: (group: ConnectedServiceAuthGroupV1) => Promise<ConnectedServiceAuthGroupSwitchState>;
-  probe: PerSessionMemberQuotaProbe;
+  probe: HeldAccountProbe;
   quotaFreshnessMs: number;
   nowMs: () => number;
   log: (event: HeldAccountEvent) => void;
@@ -109,17 +180,19 @@ export function createHeldAccountRereader(deps: Readonly<{
           return capturedAtMs === undefined || nowMs - capturedAtMs >= HELD_ACCOUNT_REREAD_PERIOD_MS;
         }).map(([profileId]) => profileId);
         if (due.length === 0) continue;
+        let result: HeldAccountProbeResult | null;
         try {
-          await deps.probe({ serviceId, groupId: group.groupId, profileIds: due, reason: 'held_account_reread' });
+          result = await deps.probe({ serviceId, groupId: group.groupId, profileIds: due, reason: 'held_account_reread' });
         } catch (cause) {
-          deps.log({ event: 'held_account_reread_failed', serviceId, groupId: group.groupId, profileIds: due, cause });
+          deps.log({ event: 'held_account_reread_failed', error: new HeldAccountRereadProbeError(serviceId, group.groupId, due, { cause }) });
           continue;
         }
-        const after = reasonsOf(await deps.buildState(group), deps.nowMs());
+        const afterState = await deps.buildState(group);
+        const after = reasonsOf(afterState, deps.nowMs());
         for (const profileId of due) {
           deps.log({
             event: 'held_account_reread', serviceId, groupId: group.groupId, profileId,
-            outcome: after.get(profileId) ? 'still_held' : 'released',
+            outcome: rereadOutcome({ result, profileId, reason: after.get(profileId) ?? null, state: afterState.memberStatesByProfileId.get(profileId) ?? null }),
           });
         }
         recordChanges(group, after);

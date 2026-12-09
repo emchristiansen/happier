@@ -2188,7 +2188,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
           credentialHealth: { status: 'unreadable', cause: 'held_account_reread_reads_quota_only' },
         }),
-        probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
+        probe: async (probeInput) => connectedServiceQuotasCoordinator
+          ? await connectedServiceQuotasCoordinator.probeGroupQuotaSnapshots(probeInput)
+          : null,
         quotaFreshnessMs: resolvePositiveIntEnv(
           process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
           5 * 60_000,
@@ -2196,8 +2198,15 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         ),
         nowMs: () => Date.now(),
         log: (event) => {
-          const { cause, ...detail } = 'cause' in event ? event : { ...event, cause: undefined };
-          logger.infoFile(`[ConnectedServices] ${event.event}`, cause === undefined ? detail : { ...detail, error: serializeAxiosErrorForLog(cause) });
+          if (event.event === 'held_account_reread_failed') {
+            const { error } = event;
+            logger.warn(`[ConnectedServices] `, {
+              kind: error.kind, serviceId: error.serviceId, groupId: error.groupId, profileIds: error.profileIds,
+              cause: serializeAxiosErrorForLog(error.cause),
+            });
+            return;
+          }
+          logger.infoFile(`[ConnectedServices] `, event);
         },
       });
       const heldAccountRereadTimer = setInterval(() => {
