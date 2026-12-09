@@ -1,7 +1,8 @@
+import { controlCodexRpcClock } from '@/backends/codex/appServer/testkit/controlCodexRpcClock';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import axios from 'axios';
 import { openSqliteDatabaseSync } from '@/utils/sqlite/sqliteSync';
@@ -25,6 +26,7 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
+beforeEach(() => { controlCodexRpcClock(); });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-history-startup-test-')); });
 afterAll(async () => { await rm(startupHome.path, { recursive: true, force: true }); });
 
