@@ -15,9 +15,10 @@
  * lookups are made once per service for the whole pass, before any lock is taken.
  */
 
-import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
+import { ConnectedServiceBindingsV1Schema, type ConnectedServiceAuthGroupV1, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
+import { resolveTrackedConnectedServiceBindingsRaw } from '../../trackedSessionConnectedServiceBindings';
 
 import {
   ConnectedServiceProviderPoolError,
@@ -41,10 +42,8 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   /** Persists the rewritten spawn options (the session marker's respawn descriptor). */
   persistSpawnOptions: (tracked: TrackedSession) => Promise<void>;
   /**
-   * The session's bindings as its server-stored metadata holds them; null when it holds none. Read
-   * only when the daemon holds no metadata of its own for the session (a runner it did not spawn and
-   * that has not reported yet, e.g. a terminal-launched role session): the server copy is then the
-   * only record of the session's binding (2026-12-08: 13 Claude role sessions stayed single-account).
+   * The relay may still hold a direct binding after the daemon's local repair succeeded.
+   * Read the stored copy independently so the next pass can finish an interrupted write.
    */
   readStoredSessionBindings: (sessionId: string) => Promise<unknown>;
   /**
@@ -71,14 +70,14 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
   const outcomes: DirectBindingPoolMigrationOutcome[] = [];
   for (const tracked of input.sessions) {
     const sessionId = tracked.happySessionId ?? null;
-    const stored = sessionId && !tracked.happySessionMetadataFromLocalWebhook
-      ? await input.readStoredSessionBindings(sessionId)
-      : null;
     const direct = [
       ...listDirectConnectedServiceBindings(tracked.spawnOptions?.connectedServices),
       ...listDirectConnectedServiceBindings(tracked.happySessionMetadataFromLocalWebhook?.connectedServices),
-      ...listDirectConnectedServiceBindings(stored),
     ];
+    if (sessionId) {
+      const stored = await input.readStoredSessionBindings(sessionId);
+      direct.push(...listDirectConnectedServiceBindings(stored));
+    }
     if (direct.length === 0) continue;
     // Pool reads (network) happen before the lock; inside it every lookup is answered from the cache.
     try {
@@ -120,7 +119,18 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
           rewrite: (storedBindingsRaw) => {
             const storedRewrite = rewriteDirectBindingsOntoPools(storedBindingsRaw, pools);
             if (storedRewrite.kind !== 'rewritten') return null;
-            storedRewrite.rewrittenServiceIds.forEach((serviceId) => rewrittenServiceIds.add(serviceId));
+            const trackedBindings = ConnectedServiceBindingsV1Schema.safeParse(resolveTrackedConnectedServiceBindingsRaw(tracked));
+            for (const serviceId of storedRewrite.rewrittenServiceIds) {
+              rewrittenServiceIds.add(serviceId);
+              const local = trackedBindings.success ? trackedBindings.data.bindingsByServiceId[serviceId] : undefined;
+              const repaired = storedRewrite.bindings.bindingsByServiceId[serviceId];
+              if (local?.source === 'connected' && local.selection === 'group'
+                  && repaired?.source === 'connected' && repaired.selection === 'group'
+                  && local.groupId === repaired.groupId && repaired.initialProfileId
+                  && (local.member?.profileId ?? local.appliedProfileId) === repaired.initialProfileId) {
+                storedRewrite.bindings.bindingsByServiceId[serviceId] = local;
+              }
+            }
             return storedRewrite.bindings;
           },
         });

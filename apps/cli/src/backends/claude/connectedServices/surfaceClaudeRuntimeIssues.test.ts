@@ -2166,6 +2166,11 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     expect(reported).toMatchObject({ profileId: 'alpha', credentialRevision: 'csr_7123456789ABCDEFGHJKMNPQRS' });
     expect(reported?.groupId ?? null).toBe(expectedGroupId);
     expect(reported?.groupGeneration ?? null).toBeNull();
+    expect(session.client.sessionTurnLifecycle.failTurn).toHaveBeenCalledWith(expect.objectContaining({
+      issue: expect.objectContaining({ usageLimit: expect.objectContaining({
+        connectedService: { serviceId: 'claude-subscription', profileId: 'alpha', groupId: expectedGroupId },
+      }) }),
+    }));
     // The member-home form carries the runner's explicit marker; any other report never does.
     expect((reported as { perSessionMemberHome?: true } | undefined)?.perSessionMemberHome ?? null)
       .toBe(expectedGroupId === null ? null : true);
