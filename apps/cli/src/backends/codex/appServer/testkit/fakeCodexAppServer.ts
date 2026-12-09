@@ -141,6 +141,7 @@ export async function writeFakeCodexAppServerThreadListScript(params: Readonly<{
     initializeName?: string;
     nativeItemsPath?: string;
     requestsPath?: string;
+    threadListGateUrl?: string;
 }>): Promise<string> {
     return await writeFakeCodexAppServerScript({
         dir: params.dir,
@@ -161,6 +162,7 @@ export async function writeFakeCodexAppServerThreadListScript(params: Readonly<{
             '  if (!line.trim()) continue;',
             '  const msg = JSON.parse(line);',
             '  if (requestsPath && msg.method) await import("node:fs/promises").then(({ appendFile }) => appendFile(requestsPath, JSON.stringify(msg) + "\\n"));',
+            ...(params.threadListGateUrl ? [`  if (msg.method === "thread/list") await fetch(${JSON.stringify(params.threadListGateUrl)});`] : []),
             '  if (msg.method === "initialize") {',
             `    process.stdout.write(JSON.stringify({ id: msg.id, result: { serverInfo: { name: ${JSON.stringify(params.initializeName ?? 'fake-codex-app-server')}, version: "0.0.0" } } }) + "\\n");`,
             '    continue;',

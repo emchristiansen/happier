@@ -6,6 +6,9 @@ import { join } from 'node:path';
 
 import type { AgentMessage } from '@/agent/core';
 import { PiRpcBackend } from './PiRpcBackend';
+import { withCatalogProbeLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
+import { shareCatalogProbe } from '@/capabilities/probes/shareCatalogProbe';
+import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 
 function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -80,6 +83,45 @@ describe('PiRpcBackend (command discovery)', () => {
     if (tempDir) {
       rmSync(tempDir, { recursive: true, force: true });
       tempDir = null;
+    }
+  });
+
+  it('serves a waiter joining at minute four when Pi replies at minute five and a half', async () => {
+    tempDir = makeTempDir('happier-pi-catalog-waiters-');
+    const gate = await holdProviderRequest();
+    const script = join(tempDir, 'command.mjs');
+    // The fake Pi holds get_commands until the test releases the provider gate.
+    writeFileSync(script, `import readline from 'node:readline';
+      for await (const line of readline.createInterface({input:process.stdin})) {
+        const request = JSON.parse(line);
+        if (request.type !== 'get_commands') continue;
+        await (await fetch(${JSON.stringify(gate.url)})).text();
+        console.log(JSON.stringify({id:request.id,type:'response',command:request.type,success:true,data:{commands:[{name:'late'}]}}));
+      }`);
+    backend = new PiRpcBackend({ cwd: tempDir, command: process.execPath, args: [script] });
+    const pi = backend;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const lifetimes: AbortSignal[] = [];
+    const request = (timeoutMs: number) => withCatalogProbeLifecycle({ timeoutMs }, waiter =>
+      shareCatalogProbe('pi-late', waiter, async lifetime => {
+        lifetimes.push(lifetime.signal);
+        return { ok: true, result: await pi.discoverCommands(lifetime) };
+      })).catch((error: unknown) => error);
+    try {
+      const first = request(300_000);
+      await Promise.race([gate.firstRequest, first.then(result => { throw new Error(String(result)); })]);
+      await vi.advanceTimersByTimeAsync(240_000);
+      const second = request(120_000);
+      // Minute five passes: the first waiter leaves, and the shared lifetime runs on to minute six.
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(await first).toMatchObject({ message: 'Native catalog probe timed out' });
+      expect(lifetimes).toHaveLength(1);
+      expect(lifetimes[0].aborted).toBe(false);
+      gate.release();
+      expect(await second).toEqual({ ok: true, result: [{ name: 'late' }] });
+    } finally {
+      vi.useRealTimers();
+      await gate.close();
     }
   });
 
