@@ -14,6 +14,7 @@ import { routeSessionUsageLimitRecoveryCheckNow } from './sessionUsageLimitRecov
 import { createSessionUsageLimitRecoveryRuntime } from './createSessionUsageLimitRecoveryRuntime';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { createSessionTurnLifecycle } from '@/agent/runtime/session/turn/lifecycle';
+import { getSessionStatus } from '@/session/services/getSessionStatus';
 import { resetServerFeaturesClientForTests } from '@/features/serverFeaturesClient';
 import * as accountSettingsCache from '@/settings/accountSettings/accountSettingsCache';
 import { DEFAULT_USAGE_LIMIT_CHECK_NOW_THROTTLE_MS } from './usageLimitCheckNowRateLimiter';
@@ -94,10 +95,12 @@ function createLiveFixture(options: Readonly<{
     rawSession.metadataVersion += 1;
     return updated.result;
   };
+  const notifyUsageLimitWaitResumeCancelled = vi.fn(async () => {});
   const runtime = createSessionUsageLimitRecoveryRuntime({ sessionId: fixtureSessionId, getMetadata: () => metadata,
     updateMetadata, getCredentials: async () => credentials,
-    getAccountSettings: () => options.settings ?? null });
+    getAccountSettings: () => options.settings ?? null, notifyUsageLimitWaitResumeCancelled });
   return { runtime, rawSession, sessionId: fixtureSessionId, getMetadata: () => metadata, updateMetadata, updateMetadataWithResult,
+    notifyUsageLimitWaitResumeCancelled,
     readRecovery: () => SessionUsageLimitRecoveryV1Schema.parse(metadata.sessionUsageLimitRecoveryV1) };
 }
 
@@ -121,6 +124,88 @@ async function createQuotaProbeServer(root: string, usedPercent: number, resetAt
 }
 
 describe('generic usage-limit continuation through the session control boundary', () => {
+  // One timestamp separates stale recoveries from recoveries armed after success.
+  const COMPLETED_AT_MS = 200;
+  const ARMED_BEFORE_COMPLETION_MS = COMPLETED_AT_MS - 100;
+  const ARMED_AFTER_COMPLETION_MS = COMPLETED_AT_MS + 1;
+  const DAEMON_ATTEMPT_ID = 'previous-account';
+  it.each([
+    { owner: 'daemon', status: 'exhausted', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'waiting', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'exhausted', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'exhausted' },
+    { owner: 'daemon', status: 'waiting', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'waiting' },
+    { owner: 'session', status: 'waiting', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'waiting' },
+    { owner: 'session', status: 'waiting', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+  ] as const)('reports $expected for a $status $owner recovery armed at $armedAtMs after completion', async ({
+    owner, status, armedAtMs, expected,
+  }) => {
+    const fixture = createLiveFixture({ metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status, issueFingerprint: 'quota-interruption',
+      ...(owner === 'daemon' ? { runtimeAuthRecoveryAttemptId: DAEMON_ATTEMPT_ID } : {}),
+      armedAtMs, resetAtMs: null, nextCheckAtMs: 300, attemptCount: 1, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    let cleanup: Promise<void> | undefined;
+    const turns = createSessionTurnLifecycle({
+      sessionId: fixture.sessionId,
+      now: () => 150,
+      enqueueSessionTurn: async () => {},
+      onTurnCompleted: (observedAt) => { cleanup = fixture.runtime.observeSupersession({ kind: 'turn_completed', observedAtMs: observedAt }); },
+    });
+    try {
+      await turns.beginTurn({ provider: 'codex' });
+      await turns.completeTurn({ provider: 'codex', observedAt: COMPLETED_AT_MS });
+      await cleanup;
+      expect(await getSessionStatus({ credentials, idOrPrefix: fixture.sessionId, live: false })).toMatchObject({
+        ok: true, usageLimitRecovery: { state: 'present', recovery: { status: expected, armedAtMs } },
+      });
+      expect(fixture.readRecovery().nextCheckAtMs).toBe(expected === 'cancelled' ? null : 300);
+      expect(fixture.notifyUsageLimitWaitResumeCancelled.mock.calls).toEqual(
+        owner === 'daemon' && expected === 'cancelled'
+          ? [[{ sessionId: fixture.sessionId, attemptId: DAEMON_ATTEMPT_ID }]]
+          : [],
+      );
+    } finally {
+      turns.dispose();
+      fixture.runtime.dispose();
+    }
+  });
+
+  // A turn that completed while no live observer ran (before this runtime started) is read from the
+  // server's latest turn when the runtime restores.
+  it.each([
+    { owner: 'daemon', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'waiting', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'session', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'session', status: 'waiting', latestTurnStatus: 'completed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'cancelled' },
+    { owner: 'daemon', status: 'exhausted', latestTurnStatus: 'completed', armedAtMs: ARMED_AFTER_COMPLETION_MS, expected: 'exhausted' },
+    { owner: 'daemon', status: 'waiting', latestTurnStatus: 'failed', armedAtMs: ARMED_BEFORE_COMPLETION_MS, expected: 'waiting' },
+  ] as const)('restores a $status $owner recovery armed at $armedAtMs as $expected when the latest turn $latestTurnStatus', async ({
+    owner, status, latestTurnStatus, armedAtMs, expected,
+  }) => {
+    const fixture = createLiveFixture({ metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status, issueFingerprint: 'quota-interruption',
+      ...(owner === 'daemon' ? { runtimeAuthRecoveryAttemptId: DAEMON_ATTEMPT_ID } : {}),
+      armedAtMs, resetAtMs: null, nextCheckAtMs: 300, attemptCount: 1, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    fixture.rawSession.latestTurnStatus = latestTurnStatus;
+    fixture.rawSession.latestTurnStatusObservedAt = COMPLETED_AT_MS;
+    try {
+      await fixture.runtime.restore();
+      expect(await getSessionStatus({ credentials, idOrPrefix: fixture.sessionId, live: false })).toMatchObject({
+        ok: true, usageLimitRecovery: { state: 'present', recovery: { status: expected, armedAtMs } },
+      });
+      expect(fixture.notifyUsageLimitWaitResumeCancelled.mock.calls).toEqual(
+        owner === 'daemon' && expected === 'cancelled'
+          ? [[{ sessionId: fixture.sessionId, attemptId: DAEMON_ATTEMPT_ID }]]
+          : [],
+      );
+    } finally {
+      fixture.runtime.dispose();
+    }
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     network.enqueue.mockResolvedValue({ didWrite: true, terminal: false });
@@ -275,7 +360,7 @@ describe('generic usage-limit continuation through the session control boundary'
     }));
     const runtime = createSessionUsageLimitRecoveryRuntime({ sessionId: liveSessionId, getMetadata: () => metadata,
       updateMetadata: async (update) => { metadata = update(metadata); }, getCredentials: async () => credentials,
-      getAccountSettings: () => null });
+      getAccountSettings: () => null, notifyUsageLimitWaitResumeCancelled: vi.fn(async () => {}) });
     try {
       expect(await runtime.controls.enableUsageLimitWaitResume({ sessionId: liveSessionId })).toMatchObject({ ok: true });
       expect(await runtime.controls.checkUsageLimitRecoveryNow({ sessionId: liveSessionId })).toMatchObject({ ok: true, status: 'resumed' });
@@ -481,6 +566,56 @@ describe('generic usage-limit continuation through the session control boundary'
       await vi.advanceTimersByTimeAsync(1);
       expect(network.enqueue).not.toHaveBeenCalled();
       expect(fixture.readRecovery().status).toBe('waiting');
+    } finally { fixture.runtime.dispose(); }
+  });
+
+  it('keeps restoring a pending recovery when the latest-turn lookup fails transiently', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(300);
+    const untimedIssue: SessionRuntimeIssueV1 = { ...issue, usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
+    const fixture = createLiveFixture({ issue: untimedIssue, metadata: { sessionUsageLimitRecoveryV1: {
+      v: 1, status: 'checking', issueFingerprint: buildUsageLimitIssueFingerprint(untimedIssue),
+      armedAtMs: 100, resetAtMs: null, nextCheckAtMs: null, attemptCount: 0, maxAttempts: 3,
+      lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+    } } });
+    network.fetchSessionById.mockRejectedValueOnce(new axios.AxiosError('Service Unavailable', 'ERR_BAD_RESPONSE',
+      undefined, undefined, { status: 503, statusText: 'Service Unavailable', data: null, headers: {}, config: { headers: new axios.AxiosHeaders() } }));
+    try {
+      await fixture.runtime.restore();
+      expect(fixture.readRecovery()).toMatchObject({ status: 'waiting', nextCheckAtMs: 600_100 });
+      const lookupsAfterRestore = network.fetchSessionById.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(600_000);
+      // The scheduled wake ran: it looked the session up again.
+      expect(network.fetchSessionById.mock.calls.length).toBeGreaterThan(lookupsAfterRestore);
+    } finally { fixture.runtime.dispose(); }
+  });
+
+  it('restores a newer wait stored while the latest-turn lookup ran', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(300);
+    const untimedIssue: SessionRuntimeIssueV1 = { ...issue, usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
+    const recovery = (issueFingerprint: string, armedAtMs: number) => ({
+      v: 1 as const, status: 'checking' as const, issueFingerprint, armedAtMs, resetAtMs: null, nextCheckAtMs: null,
+      attemptCount: 0, maxAttempts: 3, lastProbeError: null, resumePromptMode: 'standard' as const, selectedAuth: { kind: 'native' as const },
+    });
+    // A was armed before the completed turn; B, a newer session-owned wait, after it.
+    const fixture = createLiveFixture({ issue: untimedIssue, metadata: { sessionUsageLimitRecoveryV1: recovery('wait-a', 100) } });
+    fixture.rawSession.latestTurnStatus = 'completed';
+    fixture.rawSession.latestTurnStatusObservedAt = 150;
+    const lookup = network.fetchSessionById.getMockImplementation()!;
+    network.fetchSessionById.mockImplementationOnce(async (...args: Parameters<typeof lookup>) => {
+      await fixture.updateMetadata((metadata) => ({ ...metadata,
+        sessionUsageLimitRecoveryV1: recovery(buildUsageLimitIssueFingerprint(untimedIssue), 200) }));
+      return await lookup(...args);
+    });
+    try {
+      await fixture.runtime.restore();
+      expect(fixture.readRecovery()).toMatchObject({ issueFingerprint: buildUsageLimitIssueFingerprint(untimedIssue),
+        armedAtMs: 200, status: 'waiting', nextCheckAtMs: expect.any(Number) });
+      const lookupsAfterRestore = network.fetchSessionById.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(fixture.readRecovery().nextCheckAtMs! - 300);
+      // B's wake ran: it looked the session up again.
+      expect(network.fetchSessionById.mock.calls.length).toBeGreaterThan(lookupsAfterRestore);
     } finally { fixture.runtime.dispose(); }
   });
 

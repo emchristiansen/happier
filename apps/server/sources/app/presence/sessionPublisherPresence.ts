@@ -28,6 +28,9 @@ import { applyLatestSessionTurnEndInTx, selectSessionActivityBadgeInputs } from 
 import { didSessionActivityBadgeContributionChange } from "@/app/activity/accountActivityBadge";
 import { AsyncLock } from "@/utils/runtime/lock";
 import type { Tx } from "@/storage/inTx";
+import { publishSessionPublisherLifecycleUpdate } from "@/app/session/runtimeActivity/publishPublisherLifecycleUpdate";
+import { describeLoggableError } from "@/utils/logging/describeLoggableError";
+import { warn } from "@/utils/logging/log";
 import { readPendingActivationWakeInTx, type PendingActivationWake } from "./pendingActivationWake";
 
 export interface PublisherBinding {
@@ -88,6 +91,28 @@ export type CurrentPublisherResult =
     | { status: "superseded" }
     | { status: "rejected"; reason: "not_found" | "unauthorized" | "archived" };
 
+/**
+ * What resolving the current publisher did to the session's reachability. A current publisher whose
+ * session the presence timeout marked inactive is made active again in the same transaction; the
+ * participants are told after that transaction commits.
+ */
+type CurrentPublisherReachability =
+    | Readonly<{ kind: "unchanged" }>
+    | Readonly<{ kind: "reactivated"; activeAt: Date; participantCursors: readonly SessionParticipantCursor[] }>;
+
+type ResolvedCurrentPublisher = Readonly<{
+    result: CurrentPublisherResult;
+    reachability: CurrentPublisherReachability;
+}>;
+
+/** One session as the presence timeout read it: the fence and publisher generation it would expire. */
+export interface PresenceTimeoutCandidate {
+    readonly sessionId: string;
+    readonly lastActiveAt: Date;
+    readonly publisherGeneration: bigint;
+    readonly publisherGenerationLastActiveAt: Date | null;
+}
+
 interface Registration {
     binding: PublisherBinding;
     committedFence: Date;
@@ -142,6 +167,12 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         binding: PublisherBinding;
         publisherGeneration: bigint;
     }>>();
+    // The socket that most recently registered as each session's publisher on this server process,
+    // until it disconnects. It is the server's own knowledge of which publishers are connected now,
+    // and the presence timeout consults it before trusting the database fence (see
+    // `holdsCurrentPublisherConnection`). Entries are removed on disconnect, so it holds only
+    // connected sockets.
+    const currentPublisherSocketBySession = new Map<string, object>();
 
     const serialize = async <T>(
         socket: object,
@@ -221,6 +252,15 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     }>): Promise<RegisterPublisherResult> => {
         const result = await registerWithRetry(params.binding, params.completeSnapshot, params.observedAt);
         if (result.status === "registered") {
+            const previous = registrations.get(params.socket);
+            if (
+                previous
+                && previous.binding.sessionId !== params.binding.sessionId
+                && currentPublisherSocketBySession.get(previous.binding.sessionId) === params.socket
+            ) {
+                currentPublisherSocketBySession.delete(previous.binding.sessionId);
+            }
+            currentPublisherSocketBySession.set(params.binding.sessionId, params.socket);
             registrations.set(params.socket, {
                 binding: { ...params.binding },
                 committedFence: new Date(result.committedFence.getTime()),
@@ -655,15 +695,19 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         socket: object;
         binding: PublisherBinding;
         tx: Tx;
-    }>): Promise<CurrentPublisherResult> => {
+    }>): Promise<ResolvedCurrentPublisher> => {
+        const unchanged = (result: CurrentPublisherResult): ResolvedCurrentPublisher => ({
+            result,
+            reachability: { kind: "unchanged" },
+        });
         const registration = registrations.get(params.socket);
-        if (!registration) return { status: "unregistered" };
+        if (!registration) return unchanged({ status: "unregistered" });
         if (
             registration.binding.accountId !== params.binding.accountId
             || registration.binding.machineId !== params.binding.machineId
             || registration.binding.sessionId !== params.binding.sessionId
         ) {
-            return { status: "superseded" };
+            return unchanged({ status: "superseded" });
         }
         const session = await params.tx.session.findUnique({
                 where: { id: registration.binding.sessionId },
@@ -680,32 +724,101 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     updatedAt: true,
                 },
             });
-            if (!session) return { status: "rejected", reason: "not_found" };
+            if (!session) return unchanged({ status: "rejected", reason: "not_found" });
             if (!await hasCurrentSessionScopedMachineAccessInTx({ tx: params.tx, ...registration.binding })) {
-                return { status: "rejected", reason: "unauthorized" };
+                return unchanged({ status: "rejected", reason: "unauthorized" });
             }
-            if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
+            if (session.archivedAt !== null) return unchanged({ status: "rejected", reason: "archived" });
+            // A replaced publisher is refused. Every path that replaces or retires a publisher moves the
+            // session away from this registration's exact (generation, fence) pair: a newer registration
+            // bumps `publisherGeneration` and the fence, an explicit close or machine stop clears
+            // `publisherGenerationLastActiveAt`, and so does an accepted released-UI Stop.
             if (
-                !session.active
-                || session.publisherGeneration !== registration.publisherGeneration
+                session.publisherGeneration !== registration.publisherGeneration
                 || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
                 || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
             ) {
-                return { status: "superseded" };
+                return unchanged({ status: "superseded" });
+            }
+            let reachability: CurrentPublisherReachability = { kind: "unchanged" };
+            let sessionUpdatedAt = session.updatedAt;
+            if (!session.active) {
+                // The pair still matches, so nothing replaced this publisher: only the presence timeout
+                // makes a session inactive while leaving the generation and both fences untouched. This
+                // socket is still connected and registered, so the timeout read a stale fence (the
+                // server could not write heartbeats), not a dead publisher. Make the session active
+                // again, under the same exact-pair condition the timed-out heartbeat recovery in
+                // `touchPublisher` uses, instead of refusing the live socket. A socket that asked to
+                // close is not revived.
+                if (closeResults.has(params.socket)) return unchanged({ status: "superseded" });
+                const reactivated = await params.tx.session.updateMany({
+                    where: {
+                        id: registration.binding.sessionId,
+                        active: false,
+                        archivedAt: null,
+                        lastActiveAt: registration.committedFence,
+                        publisherGeneration: registration.publisherGeneration,
+                        publisherGenerationLastActiveAt: registration.committedFence,
+                    },
+                    data: { active: true },
+                });
+                if (reactivated.count === 0) return unchanged({ status: "superseded" });
+                const participantCursors = await markSessionParticipantsChanged({
+                    tx: params.tx,
+                    sessionId: registration.binding.sessionId,
+                });
+                const reread = await params.tx.session.findUniqueOrThrow({
+                    where: { id: registration.binding.sessionId },
+                    select: { updatedAt: true },
+                });
+                sessionUpdatedAt = reread.updatedAt;
+                reachability = {
+                    kind: "reactivated",
+                    activeAt: new Date(registration.committedFence.getTime()),
+                    participantCursors,
+                };
             }
         return {
+            result: {
                 status: "current",
                 runtimeActivityProjectionRead: readStoredSessionRuntimeActivityProjectionResult(session),
                 committedFence: new Date(registration.committedFence.getTime()),
-                sessionUpdatedAt: session.updatedAt,
-            };
+                sessionUpdatedAt,
+            },
+            reachability,
+        };
+    };
+
+    /** Tells the participants, after the commit, that a current publisher's session is active again. */
+    const publishReachability = async (
+        sessionId: string,
+        reachability: CurrentPublisherReachability,
+    ): Promise<void> => {
+        if (reachability.kind !== "reactivated") return;
+        try {
+            await publishSessionPublisherLifecycleUpdate({
+                sessionId,
+                participantCursors: reachability.participantCursors,
+                active: true,
+                activeAt: reachability.activeAt.getTime(),
+            });
+        } catch (error) {
+            // The reactivation is committed and its participant change cursors are durable; this is
+            // only the live fanout, so a failure must not fail the publisher's own operation.
+            warn(
+                { module: "session-publisher-presence", sessionId, error: describeLoggableError(error) },
+                "Failed to publish a current publisher's reactivation",
+            );
+        }
     };
 
     const resolveCurrentPublisherOnce = async (params: Readonly<{
         socket: object;
         binding: PublisherBinding;
     }>): Promise<CurrentPublisherResult> => {
-        return await inTx(async (tx) => await resolveCurrentPublisherInTx({ ...params, tx }));
+        const resolved = await inTx(async (tx) => await resolveCurrentPublisherInTx({ ...params, tx }));
+        await publishReachability(params.binding.sessionId, resolved.reachability);
+        return resolved.result;
     };
 
     const resolveCurrentPublisher = async (params: Readonly<{
@@ -737,15 +850,41 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             tx: Tx,
         ) => Promise<T>;
     }>): Promise<Exclude<CurrentPublisherResult, { status: "current" }> | { status: "current"; value: T }> => {
-        return await serialize(params.socket, async () => await inTx(async (tx) => {
-            const publisher = await resolveCurrentPublisherInTx({
-                socket: params.socket,
-                binding: params.binding,
-                tx,
-            });
-            if (publisher.status !== "current") return publisher;
-            return { status: "current" as const, value: await params.action(publisher, tx) };
-        }, { deadlineAtMs: params.deadlineAtMs }), { deadlineAtMs: params.deadlineAtMs });
+        return await serialize(params.socket, async () => {
+            const committed = await inTx(async (tx) => {
+                const resolved = await resolveCurrentPublisherInTx({
+                    socket: params.socket,
+                    binding: params.binding,
+                    tx,
+                });
+                const publisher = resolved.result;
+                if (publisher.status !== "current") return { outcome: publisher, reachability: resolved.reachability };
+                return {
+                    outcome: { status: "current" as const, value: await params.action(publisher, tx) },
+                    reachability: resolved.reachability,
+                };
+            }, { deadlineAtMs: params.deadlineAtMs });
+            await publishReachability(params.binding.sessionId, committed.reachability);
+            return committed.outcome;
+        }, { deadlineAtMs: params.deadlineAtMs });
+    };
+
+    /**
+     * True when this server process holds the connected socket of the session's current publisher,
+     * judged against what the presence timeout read: the socket's registration holds the same
+     * publisher generation and the same fence as the row. Such a session is reachable whatever the
+     * age of its fence, because the fence ages whenever the server cannot write heartbeats. A
+     * session whose publisher is connected elsewhere, or not at all, gets `false`, and the fence
+     * decides.
+     */
+    const holdsCurrentPublisherConnection = (candidate: PresenceTimeoutCandidate): boolean => {
+        const socket = currentPublisherSocketBySession.get(candidate.sessionId);
+        if (!socket || disconnectedSockets.has(socket) || closeResults.has(socket)) return false;
+        const registration = registrations.get(socket);
+        if (!registration || registration.binding.sessionId !== candidate.sessionId) return false;
+        return registration.publisherGeneration === candidate.publisherGeneration
+            && registration.committedFence.getTime() === candidate.lastActiveAt.getTime()
+            && candidate.publisherGenerationLastActiveAt?.getTime() === registration.committedFence.getTime();
     };
 
     const publishSnapshotOnce = async (params: Readonly<{
@@ -845,6 +984,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         runAsCurrentPublisher,
         runAsCurrentPublisherInTx,
         publishSnapshot,
+        holdsCurrentPublisherConnection,
         forgetDisconnectedPublisher: async (params: Readonly<{ socket: object }>) => await serialize(params.socket, async () => {
             try {
                 const registration = registrations.get(params.socket);
@@ -885,6 +1025,10 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     return { ...activity, participantCursors };
                 });
             } finally {
+                const departing = registrations.get(params.socket);
+                if (departing && currentPublisherSocketBySession.get(departing.binding.sessionId) === params.socket) {
+                    currentPublisherSocketBySession.delete(departing.binding.sessionId);
+                }
                 registrations.delete(params.socket);
                 registrationAttempts.delete(params.socket);
                 closeResults.delete(params.socket);

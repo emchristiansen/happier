@@ -617,6 +617,7 @@ export type RecordObservedFailureStateOutcome =
 export type ConnectedServiceAuthGroupSwitchPipelineTrigger = 'classified_failure' | 'pre_turn';
 
 export type ConnectedServiceAuthGroupSwitchPipelineRequest = Readonly<{
+  requiredModelIds?: readonly string[];
   sessionId?: string;
   serviceId: string;
   groupId: string;

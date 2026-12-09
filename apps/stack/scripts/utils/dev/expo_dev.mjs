@@ -439,6 +439,7 @@ export async function ensureDevExpoServer({
   expoTailscale = false,
   quiet = false,
   publicationBarrier = null,
+  restartNowMs = Date.now,
   getProcessIdentityLine = getPsEnvLine,
   getProcessGroupIdForCleanup = getProcessGroupId,
   killOwnedProcessGroup = killProcessGroupOwnedByStack,
@@ -850,7 +851,7 @@ export async function ensureDevExpoServer({
         const nextAttempt = resolveNextExpoRestartAttempt({
           restartAttempt,
           certifiedAtMs: trackedSpawn.certifiedAtMs,
-          exitedAtMs: Date.now(),
+          exitedAtMs: restartNowMs(),
           policy: restartPolicy,
         });
         if (nextAttempt > restartPolicy.maxAttempts) {
@@ -928,7 +929,8 @@ export async function ensureDevExpoServer({
     });
     if (!ready.ok) {
       await stopExpoProcessTree(trackedSpawn.currentProc, { ownedListenerPids: ready.ownedListenerPids });
-      const error = new Error(`[expo] owned Metro did not become ready on port ${metroPort}: ${ready.reason}`);
+      const detail = ready.observation?.reason ? ` (${ready.observation.reason})` : '';
+      const error = new Error(`[expo] owned Metro did not become ready on port ${metroPort}: ${ready.reason}${detail}`);
       error.code = 'EEXPOMETRONOTREADY';
       error.reason = ready.reason;
       throw error;
@@ -944,7 +946,7 @@ export async function ensureDevExpoServer({
       port: ready.port,
     });
     assertCurrentCertificate(certificate);
-    trackedSpawn.certifiedAtMs = Date.now();
+    trackedSpawn.certifiedAtMs = restartNowMs();
     return certificate;
   };
 

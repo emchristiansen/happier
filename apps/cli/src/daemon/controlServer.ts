@@ -1,3 +1,5 @@
+import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
+import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 /**
@@ -121,6 +123,8 @@ import {
   type ConnectedServiceTurnLifecycleResult,
   NATIVE_PROVIDER_TURN_SOURCE_HEADER,
   TURN_COMPLETION_CONTRACT_HEADER,
+  RUNNER_BOUNDARY_SOURCE_HEADER,
+  type RunnerBoundarySource,
   readTurnCompletionContract,
   type TurnCompletionContract,
   readNativeProviderTurnSource,
@@ -144,6 +148,7 @@ import {
   SESSION_STARTED_READINESS_NOT_READY_ERROR_CODES,
   type SessionStartedRunnerReport,
 } from './sessionStartedReadiness';
+import { ConnectedServiceNativeSourceProvenanceError } from './connectedServices/materialize/providerMaterializerTypes';
 import { lazySchema } from '@happier-dev/protocol';
 import {
   rejectConnectedServiceInternalAssignmentInput,
@@ -753,6 +758,11 @@ export function createRuntimeAuthFailureReportIntake({
         }),
         kind: classification.kind,
         error: diagnostic,
+        // Which homes a native-source refusal looked at (paths are not secrets; the sanitized
+        // message above redacts them, which hid the refused home on 2026-12-08).
+        ...(error instanceof ConnectedServiceNativeSourceProvenanceError
+          ? { nativeSourceProvenance: { code: error.code, refusedHome: error.targetRoot, ...(error.provenance ?? {}) } }
+          : {}),
       });
       if (canSettleRecoveryAttempt && runtimeAuthRecoveryScheduler?.enqueueHandlerFailure) {
         try {
@@ -892,6 +902,7 @@ export function createDaemonControlApp({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -900,7 +911,7 @@ export function createDaemonControlApp({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;
@@ -1076,6 +1087,23 @@ export function createDaemonControlApp({
       return { ok: false as const, errorCode: 'quota_recovery_inspection_unavailable' as const };
     }
     return inspectSessionQuotaRecovery(request.body);
+  });
+
+  typed.post('/session/switch-account', {
+    schema: { body: SessionSwitchAccountRequestSchema },
+    preHandler: requireAuth,
+  }, async (request, reply) => {
+    if (!handleSessionConnectedServiceAuthSwitch) return reply.code(501).send({ ok: false, errorCode: 'handler_unavailable' });
+    const { sessionId, serviceId, target } = request.body;
+    const tracked = getChildren().find(child => child.happySessionId === sessionId);
+    if (!tracked) return { ok: false, errorCode: 'session_not_found' };
+    const backend = resolveTrackedSessionBackendTarget(tracked);
+    if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
+    return handleSessionConnectedServiceAuthSwitch({
+      sessionId,
+      agentId: backend.agentId,
+      bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', ...target } } },
+    }, serviceId);
   });
 
   typed.post('/connected-service-auth/session/switch', {
@@ -1369,10 +1397,13 @@ export function createDaemonControlApp({
       };
     }
     const nativeProviderSource = readNativeProviderTurnSource(request.headers[NATIVE_PROVIDER_TURN_SOURCE_HEADER]);
+    const runnerBoundarySource = request.headers[RUNNER_BOUNDARY_SOURCE_HEADER];
     const turnCompletionContract = readTurnCompletionContract(request.headers[TURN_COMPLETION_CONTRACT_HEADER]);
     const result = await handleConnectedServiceTurnLifecycle({
       sessionId: request.body.sessionId,
       event: request.body.event,
+      ...(runnerBoundarySource === 'runner' || runnerBoundarySource === 'acp' ? { runnerBoundarySource } : {}),
+      ...(request.body.acpPromptStopReason ? { acpPromptStopReason: request.body.acpPromptStopReason } : {}),
       ...(request.body.terminalStatus ? { terminalStatus: request.body.terminalStatus } : {}),
       ...(nativeProviderSource ? { nativeProviderSource } : {}),
       ...(turnCompletionContract ? { turnCompletionContract } : {}),
@@ -2507,6 +2538,7 @@ export function startDaemonControlServer({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -2515,7 +2547,7 @@ export function startDaemonControlServer({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;

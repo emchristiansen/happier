@@ -612,8 +612,6 @@ export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() =
 export const ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema = lazySchema(() => z.number().finite().min(0.1).max(100));
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE = 1.5;
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
-/** Services that may use a per-session strategy (per_session_softmax, per_session_uniform) in version 1. */
-export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription', 'openai-codex'] as const);
 
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
     .object({
@@ -892,6 +890,12 @@ const ConnectedServiceAuthGroupMemberRuntimeStatePatchV1Schema = lazySchema(() =
     .object({
         profileId: ConnectedServiceProfileIdSchema,
         state: ConnectedServiceAuthGroupMemberStateV1Schema,
+        /**
+         * Commit this member's state only while its stored credential still has this revision. A
+         * writer whose change is proved by one credential (an answered quota read lifting an
+         * authentication failure) names it, so a credential stored since keeps its own state.
+         */
+        expectedCredentialRevision: ConnectedServiceCredentialRevisionV1Schema.optional(),
     })
     .strict());
 
@@ -937,6 +941,7 @@ export const ConnectedServiceAuthGroupErrorCodeV1Schema = lazySchema(() => z.enu
     'connect_group_generation_required',
     'connect_group_runtime_state_revision_conflict',
     'connect_group_runtime_state_revision_required',
+    'connect_group_member_credential_revision_conflict',
     'connect_group_fallback_disabled',
     'connect_group_runtime_fallback_unsupported',
     'connect_credential_referenced_by_group',

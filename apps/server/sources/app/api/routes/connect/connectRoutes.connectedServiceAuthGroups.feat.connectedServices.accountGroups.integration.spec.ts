@@ -2955,6 +2955,63 @@ describe("connectRoutes connected service auth groups (integration)", () => {
         });
     });
 
+    it("commits a member state bound to a credential revision only while that credential is stored", async () => {
+        const user = await createAccount("pk-groups-runtime-state-credential-revision");
+        await createConnectedProfile(user.id, "openai-codex", "work");
+        const app = await createReadyApp();
+        expect((await app.inject({
+            method: "POST",
+            url: "/v3/connect/openai-codex/groups",
+            headers: authHeaders(user.id),
+            payload: { groupId: "codex-main", members: [{ profileId: "work" }], activeProfileId: "work" },
+        })).statusCode).toBe(200);
+        const credentialA = "csr_AAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const credentialB = "csr_BBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        const storeCredential = async (credentialRevision: string) => {
+            await db.serviceAccountToken.updateMany({
+                where: { accountId: user.id, vendor: "openai-codex", profileId: "work" },
+                data: { metadata: { kind: "oauth", credentialRevision } },
+            });
+        };
+        const clearBoundTo = (credentialRevision: string, expectedRuntimeStateRevision: number) => app.inject({
+            method: "PATCH",
+            url: "/v3/connect/openai-codex/groups/codex-main/runtime-state",
+            headers: authHeaders(user.id),
+            payload: {
+                expectedGeneration: 0,
+                expectedRuntimeStateRevision,
+                memberStates: [{ profileId: "work", state: {}, expectedCredentialRevision: credentialRevision }],
+            },
+        });
+        // Seed an authentication failure.
+        expect((await app.inject({
+            method: "PATCH",
+            url: "/v3/connect/openai-codex/groups/codex-main/runtime-state",
+            headers: authHeaders(user.id),
+            payload: {
+                expectedGeneration: 0,
+                expectedRuntimeStateRevision: 0,
+                memberStates: [{ profileId: "work", state: { credentialHealthStatus: "needs_reauth", authInvalidUntilMs: 40,
+                    lastFailureKind: "auth_expired", lastObservedAtMs: 30 } }],
+            },
+        })).statusCode).toBe(200);
+
+        // Credential A answered, then B replaced it before the clear: the group revision is unchanged.
+        await storeCredential(credentialB);
+        const rejected = await clearBoundTo(credentialA, 1);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toEqual({ error: "connect_group_member_credential_revision_conflict" });
+        const group = await app.inject({ method: "GET", url: "/v3/connect/openai-codex/groups/codex-main", headers: authHeaders(user.id) });
+        expect(group.json()).toEqual({ group: expect.objectContaining({ runtimeStateRevision: 1,
+            members: [expect.objectContaining({ profileId: "work", state: expect.objectContaining({ credentialHealthStatus: "needs_reauth" }) })] }) });
+
+        // The stored credential answering commits the clear.
+        const accepted = await clearBoundTo(credentialB, 1);
+        expect(accepted.statusCode).toBe(200);
+        expect(accepted.json()).toEqual({ group: expect.objectContaining({ runtimeStateRevision: 2,
+            members: [expect.objectContaining({ profileId: "work", state: {} })] }) });
+    });
+
     it("rejects a second same-generation runtime writer with a stale runtime-state revision", async () => {
         const user = await createAccount("pk-groups-runtime-state-revision-conflict");
         await createConnectedProfile(user.id, "openai-codex", "work");
@@ -3254,10 +3311,10 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             return create.json().group as { generation: number; policy: Record<string, unknown> };
         }
 
-        it("requires the server feature and a claude-subscription pool", async () => {
+        it("requires the server feature and a service some agent declares per-session pools for", async () => {
             const user = await createAccount("pk-softmax-gates");
             await createConnectedProfile(user.id, "claude-subscription", "a");
-            await createConnectedProfile(user.id, "openai-codex", "work");
+            await createConnectedProfile(user.id, "gemini", "work");
             const app = await createReadyApp();
             const featureOff = await app.inject({ method: "POST", url: `/v3/connect/claude-subscription/groups?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { groupId: "spread", members: [{ profileId: "a" }], policy: softmaxPolicy },
@@ -3266,17 +3323,17 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(featureOff.json()).toEqual({ error: "connect_group_invalid" });
 
             process.env[SOFTMAX_ENV_KEY] = "1";
-            const codex = await app.inject({ method: "POST", url: `/v3/connect/openai-codex/groups?${capabilityQuery}`, headers: authHeaders(user.id),
-                payload: { groupId: "codex-spread", members: [{ profileId: "work" }], policy: { strategy: "per_session_softmax" } },
+            const gemini = await app.inject({ method: "POST", url: `/v3/connect/gemini/groups?${capabilityQuery}`, headers: authHeaders(user.id),
+                payload: { groupId: "gemini-spread", members: [{ profileId: "work" }], policy: { strategy: "per_session_softmax" } },
             });
-            expect(codex.statusCode).toBe(400);
-            expect(codex.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
-            await seedAuthGroup({ accountId: user.id, serviceId: "openai-codex", groupId: "codex-existing", memberProfileIds: ["work"], activeProfileId: "work" });
-            const codexPatch = await app.inject({ method: "PATCH", url: `/v3/connect/openai-codex/groups/codex-existing?${capabilityQuery}`, headers: authHeaders(user.id),
+            expect(gemini.statusCode).toBe(400);
+            expect(gemini.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
+            await seedAuthGroup({ accountId: user.id, serviceId: "gemini", groupId: "gemini-existing", memberProfileIds: ["work"], activeProfileId: "work" });
+            const geminiPatch = await app.inject({ method: "PATCH", url: `/v3/connect/gemini/groups/gemini-existing?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { expectedGeneration: 0, policy: { strategy: "per_session_softmax" } },
             });
-            expect(codexPatch.statusCode).toBe(400);
-            expect(codexPatch.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
+            expect(geminiPatch.statusCode).toBe(400);
+            expect(geminiPatch.json()).toEqual({ error: "connect_group_strategy_unsupported_for_service" });
 
             const claude = await app.inject({ method: "POST", url: `/v3/connect/claude-subscription/groups?${capabilityQuery}`, headers: authHeaders(user.id),
                 payload: { groupId: "spread", members: [{ profileId: "a" }], policy: softmaxPolicy },
@@ -3285,11 +3342,12 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(claude.json().group.policy).toMatchObject(softmaxPolicy);
         });
 
-        it("accepts per_session_uniform for claude-subscription and openai-codex pools, and rejects softmax fields on it", async () => {
+        it("accepts per_session_uniform for claude-subscription, openai-codex and antigravity pools, and rejects softmax fields on it", async () => {
             process.env[SOFTMAX_ENV_KEY] = "1";
             const user = await createAccount("pk-uniform");
             await createConnectedProfile(user.id, "claude-subscription", "a");
             await createConnectedProfile(user.id, "openai-codex", "work");
+            await createConnectedProfile(user.id, "antigravity", "agy-main");
             const app = await createReadyApp();
             const post = (serviceId: string, groupId: string, profileId: string, policy: Record<string, unknown>) =>
                 app.inject({ method: "POST", url: `/v3/connect/${serviceId}/groups?${capabilityQuery}`, headers: authHeaders(user.id),
@@ -3300,6 +3358,9 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             const codex = await post("openai-codex", "uniform-codex", "work", { strategy: "per_session_uniform" });
             expect(codex.statusCode).toBe(200);
             expect(codex.json().group.policy.strategy).toBe("per_session_uniform");
+            const antigravity = await post("antigravity", "all", "agy-main", { strategy: "per_session_uniform" });
+            expect(antigravity.statusCode).toBe(200);
+            expect(antigravity.json().group.policy.strategy).toBe("per_session_uniform");
             const withSoftmax = await post("claude-subscription", "uniform-bad", "a", { strategy: "per_session_uniform", softmaxTemperature: 2 });
             expect(withSoftmax.statusCode).toBe(400);
             expect(withSoftmax.json()).toEqual({ error: "connect_group_policy_field_invalid_for_strategy" });

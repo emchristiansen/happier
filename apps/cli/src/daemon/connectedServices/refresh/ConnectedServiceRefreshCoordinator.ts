@@ -10,6 +10,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 
 import type { ApiClient } from '@/api/api';
+import { readHttpStatus } from '@/api/client/httpStatusError';
 import { serializeAxiosErrorForLog } from '@/api/client/serializeAxiosErrorForLog';
 import type { CatalogAgentId } from '@/backends/types';
 import type { Credentials } from '@/persistence';
@@ -339,7 +340,21 @@ type BridgeTokenRequest<TResponse> = Readonly<{
   hooks: ConnectedServiceBridgeRefreshProfileHooks<TResponse>;
 }>;
 
+export class ConnectedServiceCredentialPersistenceError extends Error {
+  constructor(binding: BoundProfile, readonly httpStatus: number | null) {
+    super(`Credential persistence failed for ${binding.serviceId}/${binding.profileId} (HTTP status ${httpStatus ?? 'unavailable'})`);
+    this.name = 'ConnectedServiceCredentialPersistenceError';
+  }
+}
+
+type RevisionedCredentialSource = Extract<ConnectedServiceCredentialSource, { revisionSemantics: 'revisioned' }>;
+
 export class ConnectedServiceRefreshCoordinator {
+  // A failed or unconfirmed store write must retry the rotation under its original revision fence.
+  private readonly pendingRotations = new Map<string, {
+    sourceRevision: string;
+    updated: ConnectedServiceCredentialRecordV1;
+  }>();
   private readonly scheduledBindingTasks = new Map<string, {
     binding: BoundProfile;
     startedAtMs: number;
@@ -578,6 +593,7 @@ export class ConnectedServiceRefreshCoordinator {
         .catch((error: unknown) => {
           this.logScheduling('binding_completed', () => ({
             ...this.scheduledBindingObservation(binding, now), outcome: 'failure', errorValuesOmitted: true,
+            ...(error instanceof ConnectedServiceCredentialPersistenceError ? { persistenceHttpStatus: error.httpStatus } : {}),
           }));
           if (schedulingBudgetExpired) {
             logger.warn('[ConnectedServiceRefresh] Pending scheduled binding failed', {
@@ -1102,17 +1118,15 @@ export class ConnectedServiceRefreshCoordinator {
     profileId: string;
     credentialBoundary: ConnectedServiceProjectedCredentialBoundary;
     executionAuthority: ConnectedServiceExecutionAuthorityV1;
+    registeredRuntimeIdentityKey?: string;
   }>): Promise<void> {
     const profileId = String(input.profileId ?? '').trim();
     if (!profileId) return;
     const binding = { serviceId: input.serviceId, profileId } satisfies BoundProfile;
+    const matchesRegistration = (target: SpawnTarget) => input.registeredRuntimeIdentityKey === undefined
+      || target.runtimeIdentityKey === input.registeredRuntimeIdentityKey;
     if (input.credentialBoundary.status === 'absent') {
-      const affectedTargets = this.runtimeRegistry.listRefreshTargets().filter((target) =>
-        target.bindings.some((candidate) => (
-          candidate.serviceId === binding.serviceId
-          && candidate.profileId === binding.profileId
-        )),
-      );
+      const affectedTargets = this.captureHomePlan(binding, matchesRegistration).targets;
       if (affectedTargets.length === 0) return;
       await this.params.onAuthUpdated?.({
         binding,
@@ -1125,7 +1139,9 @@ export class ConnectedServiceRefreshCoordinator {
     }
     // A projected revision carries no health evidence, so rematerialization reads exact health for
     // every binding it writes, this one included.
-    const rematerialization = await this.rematerializeTargetsForBindingDetailed(binding, READ_HEALTH_AT_REMATERIALIZATION);
+    const plan = this.captureHomePlan(binding, matchesRegistration);
+    const rematerialization = await this.withHomeOwnership(binding, plan, () =>
+      this.rematerializeTargetsForPlan(binding, plan.targets, READ_HEALTH_AT_REMATERIALIZATION));
     const affectedTargets = rematerialization.rematerializedTargets;
     if (affectedTargets.length > 0) {
       await this.params.onAuthUpdated?.({
@@ -1617,6 +1633,14 @@ export class ConnectedServiceRefreshCoordinator {
       }
       isCredentialHealthReprobe = true;
     }
+    const key = bindingKey(binding);
+    const pending = this.pendingRotations.get(key);
+    if (pending && source.revisionSemantics === 'revisioned' && source.credentialRevision !== pending.sourceRevision) {
+      this.pendingRotations.delete(key);
+      if (isDeepStrictEqual(source.record, pending.updated)) {
+        return this.finishPersistedRefresh(binding, source, options.reason, now, false);
+      }
+    }
     const descriptor = getConnectedAccountDescriptor(binding.serviceId);
     const providerContextOnly = options.ensureProviderContext === true
       && !options.force && !isCredentialHealthReprobe
@@ -1624,7 +1648,7 @@ export class ConnectedServiceRefreshCoordinator {
     const needsProviderContext = providerContextOnly
       && connectedServiceUsageRequiresOrganizationId(binding.serviceId) && descriptor?.oauth?.resolveRefreshCredentialEvidence
       && !readConnectedServiceCredentialOrganizationId(record);
-    if (!options.force && !isCredentialHealthReprobe && !needsProviderContext) {
+    if (!this.pendingRotations.has(key) && !options.force && !isCredentialHealthReprobe && !needsProviderContext) {
       if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) {
         return {
           status: 'not_needed',
@@ -1768,6 +1792,14 @@ export class ConnectedServiceRefreshCoordinator {
       };
     }
 
+    const refreshLeaseOwnerId = lease.ownerId ?? ownerId ?? machineId;
+    const retained = this.pendingRotations.get(key);
+    if (retained && retained.sourceRevision !== leasedSource.credentialRevision) {
+      this.pendingRotations.delete(key);
+      if (isDeepStrictEqual(leasedSource.record, retained.updated)) {
+        return this.finishPersistedRefresh(binding, leasedSource, options.reason, now, false);
+      }
+    }
     const leasedExpiresAt = this.resolveExpiresAtForSource(leasedSource);
     const leasedObservedAtMs = this.params.now();
     if (
@@ -1840,25 +1872,48 @@ export class ConnectedServiceRefreshCoordinator {
       });
     }, renewalEveryMs);
     (renewalTimer as unknown as { unref?: () => void }).unref?.();
-    this.observeScheduledStage(binding, 'provider_refresh');
     try {
-      if (providerContextOnly) {
-        const evidence = readConnectedServiceCredentialOrganizationId(refreshRecord)
-          ? null
-          : await descriptor?.oauth?.resolveRefreshCredentialEvidence?.({
-            accessToken: refreshRecord.oauth.accessToken,
-            expectedProviderAccountId: refreshRecord.oauth.providerAccountId,
-            fetcher: fetch,
-            signal: buildRefreshAbortSignal(),
-          });
-        const candidate = evidence?.status === 'accepted' ? buildUpdatedOauthRecord({
-          now, record: refreshRecord,
-          next: { ...refreshRecord.oauth, expiresAt: refreshRecord.expiresAt, raw: evidence.raw,
-            providerAccountId: evidence.providerAccountId, providerEmail: evidence.providerEmail },
-        }) : null;
-        if (!candidate || candidate.kind !== 'oauth' || !readConnectedServiceCredentialOrganizationId(candidate)) {
-          if (evidence) logger.infoFile('[connected-services] Provider credential context was not attested', {
-            serviceId: binding.serviceId, profileId: binding.profileId, status: evidence.status,
+      if (retained?.sourceRevision === leasedSource.credentialRevision) {
+        return await this.persistRotation(binding, leasedSource, retained.updated, refreshLeaseOwnerId, options.reason, now, false);
+      }
+      this.observeScheduledStage(binding, 'provider_refresh');
+      try {
+        if (providerContextOnly) {
+          const evidence = readConnectedServiceCredentialOrganizationId(refreshRecord)
+            ? null
+            : await descriptor?.oauth?.resolveRefreshCredentialEvidence?.({
+              accessToken: refreshRecord.oauth.accessToken,
+              expectedProviderAccountId: refreshRecord.oauth.providerAccountId,
+              fetcher: fetch,
+              signal: buildRefreshAbortSignal(),
+            });
+          const candidate = evidence?.status === 'accepted' ? buildUpdatedOauthRecord({
+            now, record: refreshRecord,
+            next: { ...refreshRecord.oauth, expiresAt: refreshRecord.expiresAt, raw: evidence.raw,
+              providerAccountId: evidence.providerAccountId, providerEmail: evidence.providerEmail },
+          }) : null;
+          if (!candidate || candidate.kind !== 'oauth' || !readConnectedServiceCredentialOrganizationId(candidate)) {
+            if (evidence) logger.infoFile('[connected-services] Provider credential context was not attested', {
+              serviceId: binding.serviceId, profileId: binding.profileId, status: evidence.status,
+            });
+            return {
+              status: 'not_needed', credential: refreshRecord, credentialRevision: leasedSource.credentialRevision,
+              mutationKind: 'provider_context',
+              diagnostic: buildRefreshDiagnostic({ binding, reason: options.reason, status: 'not_needed',
+                expiresAt: refreshRecord.expiresAt, now, refreshWindowMs: this.params.refreshWindowMs }),
+            };
+          }
+          refreshed = { ...candidate.oauth, expiresAt: candidate.expiresAt };
+        } else refreshed = await refreshConnectedAccountOauthTokens({
+          serviceId: binding.serviceId,
+          refreshToken: refreshRecord.oauth.refreshToken,
+          expectedProviderAccountId: refreshRecord.oauth.providerAccountId,
+          now,
+        });
+      } catch (error) {
+        if (providerContextOnly) {
+          logger.infoFile('[connected-services] Provider credential context lookup failed', {
+            serviceId: binding.serviceId, profileId: binding.profileId,
           });
           return {
             status: 'not_needed', credential: refreshRecord, credentialRevision: leasedSource.credentialRevision,
@@ -1867,40 +1922,36 @@ export class ConnectedServiceRefreshCoordinator {
               expiresAt: refreshRecord.expiresAt, now, refreshWindowMs: this.params.refreshWindowMs }),
           };
         }
-        refreshed = { ...candidate.oauth, expiresAt: candidate.expiresAt };
-      } else refreshed = await refreshConnectedAccountOauthTokens({
-        serviceId: binding.serviceId,
-        refreshToken: refreshRecord.oauth.refreshToken,
-        expectedProviderAccountId: refreshRecord.oauth.providerAccountId,
-        now,
-      });
-    } catch (error) {
-      if (providerContextOnly) {
-        logger.infoFile('[connected-services] Provider credential context lookup failed', {
-          serviceId: binding.serviceId, profileId: binding.profileId,
-        });
+        const refreshError = error instanceof ConnectedServiceOauthRefreshError ? error : null;
+        const category = refreshError?.category ?? 'unknown';
+        if (isCredentialHealthReprobe && !isReauthRequiredFailure(category)) {
+          // Only a successful rotation or conclusive auth failure can clear the needs_reauth latch.
+          // Transient provider, network, and malformed-response errors preserve the latch.
+          return {
+            status: 'blocked_by_credential_health',
+            credential: null,
+            credentialRevision: leasedSource.credentialRevision,
+            diagnostic: buildRefreshDiagnostic({
+              binding,
+              reason: options.reason,
+              status: 'blocked_by_credential_health',
+              category,
+              providerStatus: refreshError?.status,
+              providerErrorCode: refreshError?.providerErrorCode,
+              expiresAt,
+              now,
+              refreshWindowMs: this.params.refreshWindowMs,
+            }),
+          };
+        }
         return {
-          status: 'not_needed', credential: refreshRecord, credentialRevision: leasedSource.credentialRevision,
-          mutationKind: 'provider_context',
-          diagnostic: buildRefreshDiagnostic({ binding, reason: options.reason, status: 'not_needed',
-            expiresAt: refreshRecord.expiresAt, now, refreshWindowMs: this.params.refreshWindowMs }),
-        };
-      }
-      const refreshError = error instanceof ConnectedServiceOauthRefreshError ? error : null;
-      const category = refreshError?.category ?? 'unknown';
-      if (isCredentialHealthReprobe && !isReauthRequiredFailure(category)) {
-        // A forced reprobe is only allowed to clear a needs_reauth latch after a
-        // successful rotation or a conclusive auth failure. A transient provider,
-        // network, or malformed-response error must leave the existing latch in
-        // place so it cannot be downgraded to retryable health by this attempt.
-        return {
-          status: 'blocked_by_credential_health',
+          status: 'refresh_failed',
           credential: null,
           credentialRevision: leasedSource.credentialRevision,
           diagnostic: buildRefreshDiagnostic({
             binding,
             reason: options.reason,
-            status: 'blocked_by_credential_health',
+            status: 'refresh_failed',
             category,
             providerStatus: refreshError?.status,
             providerErrorCode: refreshError?.providerErrorCode,
@@ -1910,92 +1961,54 @@ export class ConnectedServiceRefreshCoordinator {
           }),
         };
       }
-      return {
-        status: 'refresh_failed',
-        credential: null,
-        credentialRevision: leasedSource.credentialRevision,
-        diagnostic: buildRefreshDiagnostic({
-          binding,
-          reason: options.reason,
-          status: 'refresh_failed',
-          category,
-          providerStatus: refreshError?.status,
-          providerErrorCode: refreshError?.providerErrorCode,
-          expiresAt,
-          now,
-          refreshWindowMs: this.params.refreshWindowMs,
-        }),
-      };
-    } finally {
-      clearInterval(renewalTimer);
       this.observeScheduledStage(binding, 'lease_renewal_settlement');
       await renewalInFlight;
-    }
-    if (!leaseAuthority) {
-      return {
-        status: 'lease_not_acquired',
-        credential: null,
-        credentialRevision: leasedSource.credentialRevision,
-        diagnostic: buildRefreshDiagnostic({
-          binding,
-          reason: options.reason,
+      const updated = buildUpdatedOauthRecord({ now, record: refreshRecord, next: refreshed });
+      if (!providerContextOnly) {
+        this.pendingRotations.set(key, { sourceRevision: leasedSource.credentialRevision, updated });
+      }
+      if (!leaseAuthority) {
+        return {
           status: 'lease_not_acquired',
-          expiresAt: leasedExpiresAt,
-          now: this.params.now(),
-          refreshWindowMs: this.params.refreshWindowMs,
-        }),
-      };
+          credential: null,
+          credentialRevision: leasedSource.credentialRevision,
+          diagnostic: buildRefreshDiagnostic({
+            binding,
+            reason: options.reason,
+            status: 'lease_not_acquired',
+            expiresAt: leasedExpiresAt,
+            now: this.params.now(),
+            refreshWindowMs: this.params.refreshWindowMs,
+          }),
+        };
+      }
+      return await this.persistRotation(binding, leasedSource, updated, refreshLeaseOwnerId, options.reason, now, providerContextOnly);
+    } finally {
+      clearInterval(renewalTimer);
+      await renewalInFlight;
     }
-    const next = {
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken,
-      idToken: refreshed.idToken,
-      scope: refreshed.scope,
-      tokenType: refreshed.tokenType,
-      providerAccountId: refreshed.providerAccountId,
-      providerEmail: refreshed.providerEmail,
-      raw: refreshed.raw,
-      expiresAt: refreshed.expiresAt,
-    };
+  }
 
-    const updated = buildUpdatedOauthRecord({
-      now,
-      record: refreshRecord,
-      next,
-    });
-
+  private async persistRotation(
+    binding: BoundProfile,
+    source: RevisionedCredentialSource,
+    updated: ConnectedServiceCredentialRecordV1,
+    refreshLeaseOwnerId: string,
+    reason: ConnectedServiceRefreshReason,
+    now: number,
+    providerContextOnly: boolean,
+  ): Promise<ConnectedServiceCredentialRefreshResult> {
     this.observeScheduledStage(binding, 'credential_persistence');
     const persisted = await persistRefreshedCredential({
       api: this.params.api,
       credentials: this.params.credentials,
       binding,
-      source: leasedSource,
+      source,
       updated,
-      refreshLeaseOwnerId: lease.ownerId ?? ownerId ?? machineId,
+      refreshLeaseOwnerId,
+    }).catch((error: unknown) => {
+      throw new ConnectedServiceCredentialPersistenceError(binding, readHttpStatus(error));
     });
-    if (persisted && 'error' in persisted) {
-      this.observeScheduledStage(binding, 'persisted_credential_read');
-      const current = await readCredentialForRefresh({
-        api: this.params.api,
-        credentials: this.params.credentials,
-        binding,
-      });
-      return {
-        status: 'lease_not_acquired',
-        credential: current?.record ?? null,
-        ...(current?.revisionSemantics === 'revisioned'
-          ? { credentialRevision: current.credentialRevision }
-          : {}),
-        diagnostic: buildRefreshDiagnostic({
-          binding,
-          reason: options.reason,
-          status: 'lease_not_acquired',
-          expiresAt: current ? this.resolveExpiresAtForSource(current) : null,
-          now: this.params.now(),
-          refreshWindowMs: this.params.refreshWindowMs,
-        }),
-      };
-    }
     this.observeScheduledStage(binding, 'persisted_credential_read');
     const settledSource = await readCredentialForRefresh({
       api: this.params.api,
@@ -2004,19 +2017,22 @@ export class ConnectedServiceRefreshCoordinator {
     });
     if (
       !persisted
-      || !settledSource
+      || 'error' in persisted
+      || settledSource?.revisionSemantics !== 'revisioned'
       || settledSource.credentialRevision !== persisted.credentialRevision
       || !isDeepStrictEqual(settledSource.record, updated)
     ) {
       return {
         status: 'lease_not_acquired',
-        credential: settledSource?.record ?? null,
+        credential: settledSource && (providerContextOnly || (
+          settledSource.revisionSemantics === 'revisioned' && settledSource.credentialRevision !== source.credentialRevision
+        )) ? settledSource.record : null,
         ...(settledSource?.revisionSemantics === 'revisioned'
           ? { credentialRevision: settledSource.credentialRevision }
           : {}),
         diagnostic: buildRefreshDiagnostic({
           binding,
-          reason: options.reason,
+          reason,
           status: 'lease_not_acquired',
           expiresAt: settledSource ? this.resolveExpiresAtForSource(settledSource) : null,
           now: this.params.now(),
@@ -2024,6 +2040,17 @@ export class ConnectedServiceRefreshCoordinator {
         }),
       };
     }
+    this.pendingRotations.delete(bindingKey(binding));
+    return this.finishPersistedRefresh(binding, settledSource, reason, now, providerContextOnly);
+  }
+
+  private async finishPersistedRefresh(
+    binding: BoundProfile,
+    settledSource: RevisionedCredentialSource,
+    reason: ConnectedServiceRefreshReason,
+    now: number,
+    providerContextOnly: boolean,
+  ): Promise<ConnectedServiceCredentialRefreshResult> {
     if (!providerContextOnly) await clearRegisteredGroupMemberRuntimeStateWithPositiveEvidence({
       api: this.params.api,
       runtimeRegistry: this.runtimeRegistry,
@@ -2037,9 +2064,9 @@ export class ConnectedServiceRefreshCoordinator {
       ...(providerContextOnly ? { mutationKind: 'provider_context' as const } : {}),
       diagnostic: buildRefreshDiagnostic({
         binding,
-        reason: options.reason,
+        reason,
         status: 'refreshed',
-        expiresAt: updated.expiresAt,
+        expiresAt: settledSource.record.expiresAt,
         now,
         refreshWindowMs: this.params.refreshWindowMs,
       }),
@@ -2175,12 +2202,12 @@ export class ConnectedServiceRefreshCoordinator {
     );
   }
 
-  private captureHomePlan(binding: BoundProfile): Readonly<{
+  private captureHomePlan(binding: BoundProfile, include?: (target: SpawnTarget) => boolean): Readonly<{
     targets: ReadonlyArray<SpawnTarget>;
     homeIdentities: ReadonlyArray<string>;
   }> {
     const targets = this.runtimeRegistry.listRefreshTargets().filter((target) =>
-      target.bindings.some((b) => b.serviceId === binding.serviceId && b.profileId === binding.profileId),
+      (!include || include(target)) && target.bindings.some((b) => b.serviceId === binding.serviceId && b.profileId === binding.profileId),
     );
     const homeIdentities = new Set<string>();
     for (const target of targets) {

@@ -62,6 +62,7 @@ describe('built-in ACP config', () => {
     expect(getBuiltInAcpConfig('agy')).toEqual({
       agentId: 'agy',
       launcher: { command: 'agy', args: [] },
+      requiresPromptStopReason: true,
       transportProfile: 'generic',
       supportsLoadSession: true,
       supportsModes: 'auto',

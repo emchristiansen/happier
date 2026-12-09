@@ -26,6 +26,23 @@ describe('mapClaudeRateLimitEventToUsageDetails', () => {
     });
   });
 
+  it.each([
+    // Exact notices of 2026-12-05.
+    ["You've hit your 5-hour limit · resets 8:40pm (America/Los_Angeles)", 'account', undefined],
+    ["You've hit your weekly limit · resets Dec 11, 6pm", 'account', undefined],
+    ["You've hit your session limit · resets 2:20pm (America/Los_Angeles)", 'account', undefined],
+    ["You've hit your Fable limit · resets Dec 8, 2pm (America/Los_Angeles)", 'model', 'seven_day_fable'],
+    // A window word that names no known model stays account-wide (#130 read, follow-up 3).
+    ["You've hit your monthly limit · resets Jan 1", 'account', undefined],
+  ] as const)('classifies the limit notice %j as a usage limit (%s scope)', (text, quotaScope, providerLimitId) => {
+    const details = mapClaudeProviderFailureToUsageDetails({
+      type: 'result', subtype: 'error_during_execution', is_error: true, result: text, errors: [text],
+    });
+    expect(details).toMatchObject({ limitCategory: 'usage_limit', quotaScope });
+    expect(details?.providerLimitId).toBe(providerLimitId);
+    expect(classifyClaudeConnectedServiceRuntimeAuthFailure({ details })).toMatchObject({ kind: 'usage_limit' });
+  });
+
   it('admits an actual failed SDK result whose rejection evidence is in result and errors', () => {
     expect(mapClaudeProviderFailureToUsageDetails({
       type: 'result', subtype: 'error_during_execution', is_error: true,

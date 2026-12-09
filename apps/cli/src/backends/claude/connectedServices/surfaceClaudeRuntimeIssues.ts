@@ -24,6 +24,10 @@ import {
     findConnectedServiceChildSelection,
     type ConnectedServiceChildSelection,
 } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
+import {
+    resolvePerSessionMemberHomeGroupId,
+    withPerSessionMemberHomeReport,
+} from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { buildNativeProviderAccountUsageSourceProfileId } from '@/daemon/connectedServices/accountUsage/nativeSourceIdentity';
 import { createConnectedServiceQuotaSnapshotDeliveryOutbox } from '@/daemon/connectedServices/quotas/connectedServiceQuotaSnapshotDeliveryOutbox';
 import { deliverConnectedServiceQuotaSnapshotToDaemon } from '@/daemon/connectedServices/quotas/deliverConnectedServiceQuotaSnapshotToDaemon';
@@ -183,34 +187,21 @@ function resolveClaudeProviderIdentityReport(
     const selection = resolveClaudeRuntimeIssueSelection(session);
     if (!selection || selection.serviceId !== 'claude-subscription') return null;
     if (selection.kind === 'group') return { groupId: selection.groupId, launchHome: 'group' };
-    if (selection.kind !== 'profile') return null;
-    const binding = findConnectedServiceBindingSelectionFromSessionMetadata(session.client, 'claude-subscription');
-    if (binding?.source !== 'connected' || binding.selection !== 'group') return null;
-    // The launched member is either the still-applied member (it keeps serving, and its failures stay
-    // attributable, while another target is pending: R19-PENDING-SOURCE-01) or the pending member-home
-    // target this runner was launched for. A group-home pending target is never a member home.
-    const pending = binding.materializedAssignment;
-    const launchedOnMemberHome = binding.member?.profileId === selection.profileId
-        || (pending !== undefined && pending.home !== 'group' && pending.profileId === selection.profileId);
-    return launchedOnMemberHome ? { groupId: binding.groupId, launchHome: 'member' } : null;
+    const groupId = resolvePerSessionMemberHomeGroupId({ session: session.client, launchSelection: selection });
+    return groupId === null ? null : { groupId, launchHome: 'member' };
 }
 
 /**
- * A per_session_softmax runner reports a failure in its member home's exact form: the session
- * binding's group, its own profile and credential revision, and no group generation (no shared
- * generation applies to a member's own home). The daemon verifies that form against the runner's
- * registered member-home binding. Any other session is reported as before.
+ * A per-session member-home runner reports a failure in its member home's exact form, through the
+ * path every runner shares (`withPerSessionMemberHomeReport`). Any other session is reported as before.
  */
 function withPerSessionMemberHomeGroup<T extends Readonly<{ profileId?: string | null; groupId?: string | null }>>(
     session: RuntimeIssueSession,
     classification: T,
 ): T {
-    if (classification.groupId) return classification;
-    const report = resolveClaudeProviderIdentityReport(session);
     const selection = resolveClaudeRuntimeIssueSelection(session);
-    if (report?.launchHome !== 'member' || selection?.kind !== 'profile') return classification;
-    if (!classification.profileId || classification.profileId !== selection.profileId) return classification;
-    return { ...classification, groupId: report.groupId, perSessionMemberHome: true };
+    if (!selection || selection.serviceId !== 'claude-subscription') return classification;
+    return withPerSessionMemberHomeReport({ session: session.client, launchSelection: selection, classification });
 }
 
 /** Every launcher feeds its existing trusted raw channel here; history never reconciles live identity. */
@@ -230,11 +221,24 @@ export function observeClaudeRuntimeAuthTranscript(
         }
     }
     const report = resolveClaudeProviderIdentityReport(session);
-    if (!report) return;
-    const { groupId } = report;
     routeClaudeAttachment(value, {
         onUsageLimitNote(note) {
             if (!session.sessionId || note.sourceSessionId !== session.sessionId) return;
+            if (!report) {
+                // Never silent (incident 2026-12-06): a limit notice this runner cannot attribute to a
+                // connected-service home is not reported from here; say so, with what it was launched on.
+                const selection = resolveClaudeRuntimeIssueSelection(session);
+                logger.warnFile('[claude] Usage-limit note not reported: runner has no attributable connected-service home', {
+                    sessionId: session.client.sessionId,
+                    usageLimitNoteKind: note.kind,
+                    observedAtMs: note.timestampMs,
+                    launchSelection: selection
+                        ? { serviceId: selection.serviceId, kind: selection.kind,
+                            profileId: selection.kind === 'profile' ? selection.profileId : selection.activeProfileId }
+                        : null,
+                });
+                return;
+            }
             if (note.kind === 'near_limit') {
                 const issued = requestContextBySession.get(session);
                 const identity = issued?.identity ?? Promise.resolve({
@@ -263,13 +267,13 @@ export function observeClaudeRuntimeAuthTranscript(
                 });
         },
         onCredentialOrganization(event) {
-            if (!session.sessionId || event.sourceSessionId !== session.sessionId) return;
+            if (!report || !session.sessionId || event.sourceSessionId !== session.sessionId) return;
             void notifyDaemonConnectedServiceTurnLifecycle({
                 sessionId: session.client.sessionId,
                 event: 'provider_identity_observed',
                 providerIdentity: {
                     serviceId: 'claude-subscription',
-                    groupId,
+                    groupId: report.groupId,
                     providerOrganizationId: event.organizationId,
                     observedAtMs: event.timestampMs,
                     sourceSessionId: event.sourceSessionId,

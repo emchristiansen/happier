@@ -1,3 +1,4 @@
+import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import axios, { type AxiosAdapter } from 'axios';
 import { existsSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
 import { createEncryptedRpcTestClient } from './encryptedRpc.testkit';
 import { registerCapabilitiesHandlers } from './capabilities';
-// Load the real lazy RPC dependencies before starting the credential fixture's request clock.
+// Load the real lazy RPC dependencies before starting the credential or cancellation request clocks.
 import '@/api/api';
 import '@/backends/codex/preflight/codexPreflightSessionControlsProbeAdapter';
 import { createDeferred } from '@/testkit/async/deferred';
@@ -26,9 +27,13 @@ import { writeExecutableShim } from '@/testkit/fs/executableShim';
 vi.mock('ps-list', () => ({ default: async () => [] }));
 
 const startupHome = vi.hoisted(() => ({ path: '' }));
+const cancellationHome = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
-  return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
+  return {
+    ...actual,
+    userInfo: () => ({ ...actual.userInfo(), homedir: cancellationHome.path || startupHome.path || actual.userInfo().homedir }),
+  };
 });
 beforeAll(async () => { startupHome.path = await fsPromises.mkdtemp(join(tmpdir(), 'catalog-startup-')); });
 afterAll(async () => { await fsPromises.rm(startupHome.path, { recursive: true, force: true }); });
@@ -272,6 +277,8 @@ describe('capabilities.invoke pre-session catalogs', () => {
       const credentialKeys = ['privateKeyFile', 'legacyPrivateKeyFile'] as const;
       const credentialDescriptors = credentialKeys.map((key) => Object.getOwnPropertyDescriptor(configuration, key)!);
       credentialKeys.forEach((key) => Object.defineProperty(configuration, key, { value: join(cwd, key), configurable: true }));
+      const gate = await holdProviderRequest();
+      cancellationHome.path = cwd;
       const controller = new AbortController();
       const startupPath = join(cwd, 'native-startups');
       const { manager } = createEncryptedRpcTestClient({ scopePrefix: 'catalog-cancellation', registerHandlers: registerCapabilitiesHandlers });
@@ -281,7 +288,7 @@ describe('capabilities.invoke pre-session catalogs', () => {
           environmentVariables: {
             HAPPIER_CODEX_APP_SERVER_BIN: fileURLToPath(new URL('../../backends/codex/preflight/__fixtures__/fakeCodexAppServer.mjs', import.meta.url)),
             HAPPIER_TEST_CATALOG_START_FILE: startupPath,
-            HAPPIER_TEST_CATALOG_DELAY_MS: '1000',
+            HAPPIER_TEST_CATALOG_GATE: gate.url,
             HAPPIER_TEST_CATALOG_SHUTDOWN_DELAY_MS: '250',
           },
         },
@@ -291,7 +298,10 @@ describe('capabilities.invoke pre-session catalogs', () => {
       try {
         pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request, { signal: controller.signal });
         if (shared) other = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, request);
-        await vi.waitFor(() => expect(existsSync(startupPath)).toBe(true));
+        await Promise.race([gate.firstRequest, pending.then(result => {
+          throw new Error(`Catalog settled before the provider received skills/list: ${JSON.stringify(result)}`);
+        })]);
+        expect(existsSync(startupPath)).toBe(true);
         const startedPids = (await readFile(startupPath, 'utf8')).trim().split('\n').map(Number);
         controller.abort();
         // A new request arriving during the old launch's shutdown needs a fresh launch.
@@ -299,13 +309,17 @@ describe('capabilities.invoke pre-session catalogs', () => {
         await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'preflight-catalog-unavailable' } });
         if (shared) expect(() => process.kill(startedPids[0], 0)).not.toThrow();
         else expect(() => process.kill(startedPids[0], 0)).toThrow();
+        gate.release();
         if (other) await expect(other).resolves.toMatchObject({ ok: true, result: { skills: { supported: true } } });
         const pids = (await readFile(startupPath, 'utf8')).trim().split('\n').map(Number);
         expect(pids).toHaveLength(shared ? 1 : 2);
         for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
       } finally {
         controller.abort();
+        gate.release();
         await Promise.allSettled([pending, other]);
+        await gate.close();
+        cancellationHome.path = '';
         credentialKeys.forEach((key, index) => Object.defineProperty(configuration, key, credentialDescriptors[index]));
       }
     });

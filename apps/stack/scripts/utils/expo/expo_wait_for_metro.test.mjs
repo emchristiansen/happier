@@ -125,12 +125,12 @@ test('waitForExpoMetroRunning preserves unsupported ownership evidence as inconc
   const result = await waitForExpoMetroRunning({
     port: 8081,
     ownerPid: 100,
-    timeoutMs: 1,
+    timeoutMs: 5000,
     intervalMs: 1,
   }, {
     looksLikeExpoMetroImpl: async () => true,
     listListenPidsWithStatusImpl: async () => ({ status: 'unsupported', pids: [], reason: 'unsupported-platform' }),
-    delayImpl: async () => {},
+    delayImpl: async () => assert.fail('unsupported ownership cannot become ready by polling'),
     nowMsImpl: (() => {
       let now = 0;
       return () => { now += 1; return now; };

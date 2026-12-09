@@ -1,5 +1,6 @@
 import { isClaudeSidechainRuntimeEvidence } from '../utils/sessionHookAttribution';
 import type { ConnectedServiceLimitCategoryV1 } from '@happier-dev/protocol';
+import { resolveKnownModelFamily } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 
 import { parseProviderResetAt, parseProviderTimestampMs } from '@/daemon/connectedServices/quotas/normalization';
 
@@ -167,9 +168,40 @@ function containsRateLimitEvidence(value: unknown): boolean {
   ].some(containsRateLimitEvidence);
 }
 
+/**
+ * Claude Code's limit notice, as its sessions print it (2026-12-05): "You've hit your 5-hour limit ·
+ * resets 8:40pm (America/Los_Angeles)", "You've hit your session limit · …", "You've hit your weekly
+ * limit · resets Dec 11, 6pm", "You've hit your Fable limit · resets Dec 8, 2pm …", and the bare
+ * "You've hit your limit". The word before "limit" names the window.
+ */
+const CLAUDE_LIMIT_NOTICE_PATTERN = /hit\s+your\s+(?:([a-z0-9][a-z0-9.-]*)\s+)?limit\b/iu;
+
+type ClaudeLimitNotice =
+  | Readonly<{ kind: 'account_window' }>
+  | Readonly<{ kind: 'model_window'; model: string }>;
+
+function parseClaudeLimitNotice(text: string): ClaudeLimitNotice | null {
+  const match = CLAUDE_LIMIT_NOTICE_PATTERN.exec(text);
+  if (!match) return null;
+  // A window is one model's only when its word is a model family the catalog knows ("Fable");
+  // every other word (5-hour, session, weekly, or one never seen before) limits the whole account.
+  const model = match[1] ? resolveKnownModelFamily(match[1]) : null;
+  return model === null ? { kind: 'account_window' } : { kind: 'model_window', model };
+}
+
+function readClaudeLimitNotice(value: unknown): ClaudeLimitNotice | null {
+  const candidates: string[] = [];
+  collectClaudeEvidenceText(value, candidates);
+  for (const candidate of candidates) {
+    const notice = parseClaudeLimitNotice(candidate);
+    if (notice) return notice;
+  }
+  return null;
+}
+
 function containsClaudeUsageLimitEvidence(value: unknown): boolean {
   if (typeof value === 'string') {
-    return /usage\s+limit|limit\s+reached/iu.test(value);
+    return /usage\s+limit|limit\s+reached/iu.test(value) || parseClaudeLimitNotice(value) !== null;
   }
   if (Array.isArray(value)) {
     return value.some(containsClaudeUsageLimitEvidence);
@@ -367,7 +399,11 @@ function mapSyntheticClaudeApiErrorToUsageDetails(record: Record<string, unknown
   const timing = resolveClaudeUsageLimitResetTiming(record, Date.now());
   const resetAtMs = readSyntheticResetAtMs(records) ?? timing.resetAtMs;
   const retryAfterMs = readSyntheticRetryAfterMs(records) ?? timing.retryAfterMs;
-  const providerLimitId = readSyntheticProviderLimitId(records);
+  const limitNotice = readClaudeLimitNotice(record);
+  // A model window's notice ("Fable limit") names Claude's model-scoped weekly window, the meter the
+  // usage read reports as `seven_day_<model>` (quotaFetcher.ts); it limits only that model's sessions.
+  const providerLimitId = readSyntheticProviderLimitId(records)
+    ?? (limitNotice?.kind === 'model_window' ? `seven_day_${limitNotice.model}` : undefined);
 
   return {
     v: 1,
@@ -375,8 +411,8 @@ function mapSyntheticClaudeApiErrorToUsageDetails(record: Record<string, unknown
     retryAfterMs,
     ...(hasProviderCapacityEvidence
       ? { limitCategory: 'capacity' as const }
-      : hasDeclaredUsageLimit ? { limitCategory: 'usage_limit' as const } : {}),
-    quotaScope: 'account',
+      : hasDeclaredUsageLimit || limitNotice !== null ? { limitCategory: 'usage_limit' as const } : {}),
+    quotaScope: limitNotice?.kind === 'model_window' ? 'model' : 'account',
     recoverability: 'wait',
     ...(providerLimitId ? { providerLimitId } : {}),
     planType: null,

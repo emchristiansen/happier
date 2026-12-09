@@ -1,3 +1,5 @@
+import { createDeferred } from '@/testkit/async/deferred';
+import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
@@ -6,7 +8,7 @@ import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCodexAgentRuntimeDescriptorV1 } from '@happier-dev/protocol';
 import { waitForCondition } from '@/testkit/async/waitFor';
@@ -28,6 +30,12 @@ const startupHome = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
+});
+// Each provider executable in the mixed-home and stalled-list fixtures has no descendants.
+const fixtureProcesses = vi.hoisted(() => ({ standalone: false }));
+vi.mock('ps-list', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('ps-list')>();
+  return { ...actual, default: () => fixtureProcesses.standalone ? Promise.resolve([]) : actual.default() };
 });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-list-startup-test-')); });
 
@@ -99,6 +107,7 @@ async function createMutableAppServerListing(listBudgetMs = 5000) {
 
 describe('listCodexSessionCandidates', () => {
   afterEach(() => {
+    fixtureProcesses.standalone = false;
     vi.resetModules();
     vi.restoreAllMocks();
     vi.unmock('node:fs/promises');
@@ -871,6 +880,7 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('lists mixed connected-service homes from rollout files regardless of app-server authority', async () => {
+    fixtureProcesses.standalone = true;
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-partial-app-server-'));
     const activeServerDir = join(root, 'servers', 'cloud');
     const homesRoot = join(activeServerDir, 'daemon', 'connected-services', 'homes', 'svc_1');
@@ -1206,17 +1216,29 @@ describe('listCodexSessionCandidates', () => {
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-timeout-dispose-'));
     const codexHome = join(root, 'codex-home');
     await mkdir(codexHome, { recursive: true });
-    const readyFile = join(root, 'ready.json');
+    fixtureProcesses.standalone = true;
+    const gate = await holdProviderRequest();
+    let cleanupPid: number | undefined;
+    let expireRefresh: (() => void) | undefined;
+    onTestFinished(async () => {
+      try {
+        expireRefresh?.();
+        if (cleanupPid !== undefined) {
+          try { process.kill(cleanupPid, 'SIGTERM'); } catch { /* Already exited. */ }
+        }
+      } finally {
+        await gate.close();
+      }
+    });
     const fakeAppServer = await writeFakeCodexAppServerScript({
       dir: root,
-      importLines: ['import { rename, writeFile } from "node:fs/promises";'],
+      importLines: ['import { get } from "node:http";'],
       bodyLines: [
         'for await (const line of rl) {',
         '  if (!line.trim()) continue;',
         '  const msg = JSON.parse(line);',
         `  if (msg.method === ${JSON.stringify(stalledMethod)}) {`,
-        `    await writeFile(${JSON.stringify(`${readyFile}.tmp`)}, JSON.stringify({ pid: process.pid, method: msg.method }));`,
-        `    await rename(${JSON.stringify(`${readyFile}.tmp`)}, ${JSON.stringify(readyFile)});`,
+        `    get(${JSON.stringify(gate.url)} + '/?pid=' + process.pid + '&method=' + msg.method);`,
         '    await new Promise(() => {});',
         '  }',
         '  if (msg.method === "initialize") {',
@@ -1229,65 +1251,53 @@ describe('listCodexSessionCandidates', () => {
     // Control only the refresh clock boundary; filesystem, protocol and process lifecycle stay real.
     const refreshTimeoutMs = 211;
     const schedule = globalThis.setTimeout;
-    let expireRefresh: (() => void) | undefined;
-    const timeout = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
       const timer = schedule(callback, delay, ...args);
       if (delay === refreshTimeoutMs) {
         clearTimeout(timer);
+        refreshTimer = timer;
         expireRefresh = () => { callback(...args); };
       }
       return timer;
     });
-    let pid = Number.NaN;
-    try {
-      const result = await listCodexSessionCandidates({
-        source: { kind: 'codexHome', home: 'user' },
-        env: createDirectSessionsEnv(codexHome, {
-          HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '100',
-          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_REFRESH_TIMEOUT_MS: String(refreshTimeoutMs),
-        }),
-        activeServerDir: join(root, 'servers', 'cloud'),
-        limit: 10,
-      });
-      expect(result.candidates).toEqual([]);
-      await waitForCondition(async () => {
-        try {
-          const ready = JSON.parse(await readFile(readyFile, 'utf8'));
-          pid = ready.pid;
-          return Number.isSafeInteger(pid) && ready.method === stalledMethod;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-          throw error;
-        }
-      }, {
-        timeoutMs: 5_000,
-        intervalMs: 25,
-        label: `Codex app-server to enter ${stalledMethod}`,
-      });
-      expect(() => process.kill(pid, 0)).not.toThrow();
-      expect(expireRefresh).toBeTypeOf('function');
-      expireRefresh!();
-      await waitForCondition(() => {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch {
-          return true;
-        }
-      }, {
-        timeoutMs: 5_000,
-        intervalMs: 25,
-        label: 'timed-out Codex app-server subprocess to exit',
-      });
-    } finally {
-      timeout.mockRestore();
-      expireRefresh?.();
-      // A failing lifecycle assertion must still release this fixture's subprocess.
-      if (Number.isSafeInteger(pid)) {
-        try { process.kill(pid, 'SIGTERM'); } catch { /* Already exited. */ }
-      }
+    const refreshFinished = createDeferred();
+    const clear = globalThis.clearTimeout;
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
+      clear(timer);
+      if (refreshTimer !== undefined && timer === refreshTimer) refreshFinished.resolve();
+    });
+    const requestOrEnd = Promise.race([
+      gate.firstRequest,
+      refreshFinished.promise.then(() => undefined),
+    ]);
+    const result = await listCodexSessionCandidates({
+      source: { kind: 'codexHome', home: 'user' },
+      env: createDirectSessionsEnv(codexHome, {
+        HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
+        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '100',
+        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_REFRESH_TIMEOUT_MS: String(refreshTimeoutMs),
+      }),
+      activeServerDir: join(root, 'servers', 'cloud'),
+      limit: 10,
+    });
+    expect(result.candidates).toEqual([]);
+    const ready = await requestOrEnd;
+    if (!ready) throw new Error(`Refresh finished before the fixture reported ${stalledMethod}`);
+    expect(ready.searchParams.get('method')).toBe(stalledMethod);
+    const rawPid = ready.searchParams.get('pid');
+    const pid = Number(rawPid);
+    if (rawPid === null || !Number.isSafeInteger(pid) || pid <= 0) {
+      throw new Error(`Invalid fixture PID: ${rawPid}`);
     }
+    cleanupPid = pid;
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    expect(expireRefresh).toBeTypeOf('function');
+    expireRefresh!();
+    expireRefresh = undefined;
+    await refreshFinished.promise;
+    expect(() => process.kill(pid, 0)).toThrow();
+    cleanupPid = undefined;
   });
 });
 

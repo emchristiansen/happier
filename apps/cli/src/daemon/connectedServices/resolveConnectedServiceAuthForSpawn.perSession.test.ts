@@ -1,3 +1,10 @@
+import { resolveCodexConnectedServiceSwitchContinuity } from '@/backends/codex/connectedServices/resolveCodexConnectedServiceSwitchContinuity';
+import type { TrackedSession } from '@/daemon/types';
+import type { ConnectedServiceBindingsV1 } from '@happier-dev/protocol';
+import { parseConnectedServiceBindingSelections } from './parseConnectedServicesBindings';
+import { prepareSessionSwitchAccount } from './sessionAuthSwitch/prepareSessionSwitchAccount';
+import { switchSessionConnectedServiceAuth } from './sessionAuthSwitch/switchSessionConnectedServiceAuth';
+import { ConnectedServiceSessionAuthSwitchLockRegistry, createConnectedServiceSessionAuthSwitchCore } from './runtimeAuth/connectedServiceSessionAuthSwitchCore';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +28,7 @@ import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } fro
 import { PerSessionAssignmentRuntime } from './accountGroups/perSession/PerSessionAssignmentRuntime';
 import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from './descriptors/connectedAccountDescriptors';
 import { resolveConnectedServiceSelectionHomeDir } from './homes/resolveConnectedServiceHomeDir';
-import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { resolveConnectedServiceAuthForSpawnOfExactBindings, resolveSessionAccountSwitchBinding } from './resolveConnectedServiceAuthForSpawn';
 import { ConnectedServicePerSessionSpawnError } from './accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import {
   ConnectedServiceGroupMemberHeldForSpawnError,
@@ -116,13 +123,17 @@ async function fixture(strategy: 'per_session_softmax' | 'priority' = 'per_sessi
 }
 
 function recordScores(store: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore, scores: Record<string, number>) {
+  recordServiceScores(store, scores, 'claude-subscription', 'pool');
+}
+
+function recordServiceScores(store: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore, scores: Record<string, number>, serviceId: 'openai-codex' | 'claude-subscription', groupId: string) {
   for (const [profileId, remaining] of Object.entries(scores)) {
     store.recordSnapshot({
-      serviceId: 'claude-subscription',
-      groupId: 'pool',
+      serviceId,
+      groupId,
       profileId,
       snapshot: {
-        v: 1, serviceId: 'claude-subscription', profileId, fetchedAt: NOW - 1, staleAfterMs: 300_000,
+        v: 1, serviceId, profileId, fetchedAt: NOW - 1, staleAfterMs: 300_000,
         planLabel: 'Max', accountLabel: `${profileId}@example.test`,
         meters: [{
           meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'unknown',
@@ -137,7 +148,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('materializes the drawn member through its own member home without moving the shared pointer (T1, T2)', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    const result = await resolveConnectedServiceAuthForSpawn({
+    const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -184,7 +195,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('starts an explicitly named member (T8) and replays the same decision on a retried spawn', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    const spawn = () => resolveConnectedServiceAuthForSpawn({
+    const spawn = () => resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -215,6 +226,48 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
     expect(secondBinding.materializedAssignment.decisionId).toBe(firstBinding.materializedAssignment.decisionId);
   });
 
+  it('never replays a spawn decision a later decision of the session replaced, so its switch is not refused as superseded (2026-12-08)', async () => {
+    const f = await fixture();
+    recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
+    const spawn = (now: number) => resolveConnectedServiceAuthForSpawnOfExactBindings({
+      nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+      agentId: 'claude',
+      connectedServicesBindingsRaw: {
+        v: 1,
+        bindingsByServiceId: {
+          'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', initialProfileId: 'a' },
+        },
+      },
+      materializationKey: 'session-3',
+      activeServerDir: f.activeServerDir,
+      baseDir: f.baseDir,
+      credentials,
+      api: f.api,
+      processEnv: f.processEnv,
+      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots,
+      quotaFreshnessMs: 300_000,
+      nowMs: () => now,
+      sessionId: 'session-3',
+      perSessionAssignment: f.deps(() => 0.99),
+    });
+    const first = await spawn(NOW);
+    const firstDecisionId = (first!.connectedServicesBindings.bindingsByServiceId['claude-subscription'] as Record<string, any>)
+      .materializedAssignment.decisionId as string;
+    // A recovery replaced that pending target (its application failed); the spawn entry stays pending.
+    const replacing = f.ledger.get(firstDecisionId)!;
+    await f.ledger.recordProposal({
+      decisionId: 'recovery-session-3-x', sessionId: 'session-3', serviceId: 'claude-subscription', groupId: 'pool',
+      origin: 'recovery', proposal: { ...replacing.proposal, decisionId: 'recovery-session-3-x' },
+      replacesDecisionIds: [firstDecisionId], nowMs: NOW,
+    });
+    const second = await spawn(NOW + 1_000);
+    const secondBinding = second!.connectedServicesBindings.bindingsByServiceId['claude-subscription'] as Record<string, any>;
+    // Before: the replaced decision was replayed, and readPerSessionCommittedTargetProfileId (null for a
+    // replaced decision) made every switch's currentness check fail as credential_revision_superseded.
+    expect(secondBinding.materializedAssignment.decisionId).not.toBe(firstDecisionId);
+    expect(f.ledger.isReplaced(secondBinding.materializedAssignment.decisionId)).toBe(false);
+  });
+
   describe('member holds (composition with t_1b770ae5 HOLD-01/02)', () => {
     const heldView = (...profileIds: string[]): ConnectedServiceMemberHoldView => ({
       status: 'readable',
@@ -224,7 +277,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       }])),
     });
     const spawnWith = (f: Awaited<ReturnType<typeof fixture>>, readMemberHolds: () => Promise<ConnectedServiceMemberHoldView>, binding: Record<string, unknown> = {}) =>
-      resolveConnectedServiceAuthForSpawn({
+      resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -245,11 +298,79 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         readMemberHolds,
       });
 
+    it.each([
+      ['codex', 'openai-codex', 'codex-all'],
+      ['claude', 'claude-subscription', 'claude-all'],
+    ] as const)('switches a fixed %s session to an unheld group member and preserves the binding on resume', async (agentId, serviceId, groupId) => {
+      const f = await fixture();
+      recordServiceScores(f.runtimeQuotaSnapshots, { a: 90, b: 80 }, serviceId, groupId);
+      const source = perSessionGroup('per_session_softmax');
+      const group = { ...source, serviceId, groupId, members: source.members.map(member => ({ ...member, serviceId, groupId })) };
+      const api = Object.assign(f.api, {
+        getConnectedServiceAuthGroup: async () => group,
+        listConnectedServiceProfiles: async () => ({ profiles: group.members.map(({ profileId }) => ({ profileId, status: 'connected' })) }),
+      });
+      const sessionId = 'existing-session';
+      const resume = agentId === 'claude' ? 'existing-vendor-transcript' : undefined;
+      const target: ConnectedServiceBindingsV1 = { v: 1, bindingsByServiceId: {
+        [serviceId]: { source: 'connected', selection: 'group', groupId },
+      } };
+      const tracked: TrackedSession = {
+        happySessionId: sessionId, pid: 123, startedBy: 'daemon', vendorResumeId: resume,
+        spawnOptions: { backendTarget: { kind: 'builtInAgent', agentId }, directory: f.baseDir, resume,
+          connectedServices: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'profile', profileId: 'a' } } } },
+      };
+      const spawn = {
+        api, accountUsageStore: null, runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000,
+        nowMs: NOW, sessionId, predictiveSoftSwitchMode: 'unsupported' as const, perSessionAssignment: f.deps(() => 0),
+        perSessionSubjectId: sessionId, clock: () => NOW, perSessionDeadlineAtMs: NOW + 30_000,
+        perSessionRequiredModelIds: [], readMemberHolds: async () => heldView('a'),
+      };
+      const persistSessionBindings = vi.fn();
+      const restartSession = vi.fn();
+      const hotApply = vi.fn(async () => ({ ok: true as const }));
+      const result = await switchSessionConnectedServiceAuth({
+        core: createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() }),
+        request: { sessionId, agentId, bindings: target }, getChildren: () => [tracked], api,
+        prepareAccountSwitch: async () => prepareSessionSwitchAccount({ serviceId, bindings: target, spawn }),
+        postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'fixture observes persistence and runtime handoff' },
+        resolveContinuity: async (input) => {
+          if (agentId === 'claude') return { mode: 'restart_rematerialize', checkedReplacementContext: { sessionDirectory: f.baseDir, vendorResumeId: resume } };
+          const continuity = await resolveCodexConnectedServiceSwitchContinuity({
+            sessionId, agentId, serviceId, previousBinding: input.previous, nextBinding: input.next,
+            fromBindings: input.previousBindings, toBindings: input.normalizedBindings, vendorResumeId: resume,
+          });
+          if (continuity.mode === 'hot_apply') return { mode: 'hot_apply' };
+          throw new Error('Expected native Codex account adoption');
+        },
+        hotApply, registerHotApplyTargets: vi.fn(), emitSessionEvent: vi.fn(), persistSessionBindings, restartSession,
+      });
+      if (!result.ok) throw new Error(result.errorCode);
+      if (agentId === 'codex') {
+        expect(result.action).toBe('hot_applied');
+        expect(hotApply).toHaveBeenCalledWith(expect.objectContaining({ tracked }));
+        expect(restartSession).not.toHaveBeenCalled();
+      } else {
+        expect(result.action).toBe('restart_requested');
+        expect(restartSession).toHaveBeenCalledWith(tracked);
+      }
+      expect(tracked.happySessionId).toBe(sessionId);
+      expect(tracked.spawnOptions?.resume).toBe(resume);
+      const saved = persistSessionBindings.mock.calls[0]?.[0];
+      expect(saved).toMatchObject({ sessionId, normalizedBindings: { bindingsByServiceId: { [serviceId]: {
+        selection: 'group', groupId, profileId: 'b', materializedAssignment: { profileId: 'b' },
+      } } } });
+      const selections = parseConnectedServiceBindingSelections(saved.normalizedBindings);
+      const resumed = await resolveSessionAccountSwitchBinding({ ...spawn, selections });
+      expect(resumed.bindings.bindingsByServiceId[serviceId]).toMatchObject({ selection: 'group', groupId, materializedAssignment: { profileId: 'b' } });
+      expect(f.ledger.list()).toHaveLength(1);
+    });
+
     it('never draws a held member', async () => {
       for (const sample of [0.0001, 0.5, 0.9999]) {
         const f = await fixture();
         recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-        const result = await resolveConnectedServiceAuthForSpawn({
+        const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
           nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE, agentId: 'claude',
           connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool' } } },
           materializationKey: 'session-held', activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api,
@@ -265,7 +386,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       const f = await fixture();
       recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
       const log = vi.fn();
-      const error = await resolveConnectedServiceAuthForSpawn({
+      const error = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -329,7 +450,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         },
         deleteAssignmentReservation: async () => ({ kind: 'ok' as const, reservationRevision: 2, deleted: true }),
       };
-      const result = await resolveConnectedServiceAuthForSpawn({
+      const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE, agentId: 'claude',
         connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', initialProfileId: 'a' } } },
         materializationKey: 'session-ack', activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api,
@@ -375,7 +496,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
 
   it('refuses a spawn when no member has a known score instead of imputing quota', async () => {
     const f = await fixture();
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -403,7 +524,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
     // Credential read fails after the decision was made: nothing can have launched.
     vi.mocked((f.api as unknown as { getConnectedServiceCredentialSealed: () => unknown }).getConnectedServiceCredentialSealed)
       .mockRejectedValue(new Error('credential store unavailable'));
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -435,7 +556,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         },
       },
     });
-    const spawnOwned = async (f: Awaited<ReturnType<typeof fixture>>, member: string) => await resolveConnectedServiceAuthForSpawn({
+    const spawnOwned = async (f: Awaited<ReturnType<typeof fixture>>, member: string) => await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: ownedBinding(member),
@@ -488,7 +609,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   it('fails closed when the daemon supplies no per-session facilities', async () => {
     const f = await fixture();
     recordScores(f.runtimeQuotaSnapshots, { a: 30, b: 90 });
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {

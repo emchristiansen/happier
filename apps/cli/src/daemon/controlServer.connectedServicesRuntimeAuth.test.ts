@@ -53,6 +53,36 @@ function createDeferred<T>(): Readonly<{
 }
 
 describe('createDaemonControlApp connected-service runtime auth handling', () => {
+  it('requires local daemon authentication and derives the switch agent from the live session', async () => {
+    const handler = vi.fn(async () => ({ ok: true, profileId: 'available' }));
+    const app = createDaemonControlApp({
+      machineId: 'machine', controlToken: 'test-control',
+      getChildren: () => [{ happySessionId: 'live', pid: 123, startedBy: 'daemon',
+        spawnOptions: { directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' } } }],
+      stopSession: async () => ({ status: 'not_found' }), spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
+      requestShutdown: () => {}, onHappySessionWebhook: () => {}, handleSessionConnectedServiceAuthSwitch: handler,
+    });
+    const payload = { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } };
+    const url = '/session/switch-account';
+    const headers = { 'x-happier-daemon-token': 'test-control' };
+    try {
+      expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+      const missing = await app.inject({ method: 'POST', url, headers, payload: { ...payload, sessionId: 'missing' } });
+      expect(missing.json()).toEqual({ ok: false, errorCode: 'session_not_found' });
+      const singleAccount = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'profile', profileId: 'work' } } });
+      expect(singleAccount.statusCode).toBe(400);
+      expect(handler).not.toHaveBeenCalled();
+      const success = await app.inject({ method: 'POST', url, payload, headers });
+      expect(success.json()).toEqual({ ok: true, profileId: 'available' });
+      expect(handler).toHaveBeenCalledWith({ sessionId: 'live', agentId: 'codex', bindings: { v: 1,
+        bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all' } },
+      } }, 'openai-codex');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('returns typed reconnect-required bridge failure instead of HTTP 500', async () => {
     const handleCodexChatGptAuthTokensRefresh = vi.fn(async () => {
       throw new ConnectedServiceCredentialRefreshError({

@@ -1,3 +1,4 @@
+import { writeListenerMarkerLsof } from '../../testkit/listener_marker_lsof.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, chmod, readFile } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { ensureDevExpoServer } from './expo_dev.mjs';
 import { getExpoStatePaths, writePidState } from '../expo/expo.mjs';
-import { buildStackHarnessEnv, writeFakeBin } from '../../testkit/core/fake_bin_harness.mjs';
+import { buildStackHarnessEnv } from '../../testkit/core/fake_bin_harness.mjs';
 import { buildStackFixtureEnv } from '../../testkit/core/env_scope.mjs';
 
 test('ensureDevExpoServer runs the UI workspace build preflight before starting Expo', async () => {
@@ -25,17 +26,7 @@ test('ensureDevExpoServer runs the UI workspace build preflight before starting 
     ].join('\n') + '\n', 'utf-8');
 
     const expoBin = join(uiDir, 'node_modules', '.bin', 'expo');
-    const { binDir } = writeFakeBin({
-      root: tmp,
-      name: 'lsof',
-      content: `#!/bin/sh
-port=''
-for arg in "$@"; do case "$arg" in -iTCP:*) port="\${arg#-iTCP:}" ;; esac; done
-owner_file="\${TEST_EXPO_LISTENER_DIR:-}/listener-$port"
-if [ -f "$owner_file" ]; then /bin/cat "$owner_file"; exit 0; fi
-exit 1
-`,
-    });
+    const { binDir } = writeListenerMarkerLsof(tmp);
     await writeFile(
       expoBin,
       [
@@ -45,7 +36,7 @@ exit 1
         "console.log(fs.existsSync(marker) ? 'preflight-ok' : 'preflight-missing');",
         "const http = require('node:http');",
         "const port = Number(process.env.RCT_METRO_PORT);",
-        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid)));",
+        "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n'));",
       ].join('\n') + '\n',
       'utf-8'
     );
@@ -178,24 +169,14 @@ test('automatic API URL restart completes workspace preflight before stopping th
       `writeFileSync(${JSON.stringify(marker)}, 'prepared\\n', 'utf-8');`,
     ].join('\n') + '\n', 'utf-8');
 
-    const { binDir } = writeFakeBin({
-      root: tmp,
-      name: 'lsof',
-      content: `#!/bin/sh
-port=''
-for arg in "$@"; do case "$arg" in -iTCP:*) port="\${arg#-iTCP:}" ;; esac; done
-owner_file="\${TEST_EXPO_LISTENER_DIR:-}/listener-$port"
-if [ -f "$owner_file" ]; then /bin/cat "$owner_file"; exit 0; fi
-exit 1
-`,
-    });
+    const { binDir } = writeListenerMarkerLsof(tmp);
     const expoBin = join(uiDir, 'node_modules', '.bin', 'expo');
     await writeFile(expoBin, [
       '#!/usr/bin/env node',
       "const fs = require('node:fs');",
       "const http = require('node:http');",
       'const port = Number(process.env.RCT_METRO_PORT);',
-      "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid)));",
+      "http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok')).listen(port, '127.0.0.1', () => fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n'));",
     ].join('\n') + '\n', 'utf-8');
     await chmod(expoBin, 0o755);
     await writeRunningExpoState({ tmp, uiDir, apiServerUrl: 'http://127.0.0.1:3012' });

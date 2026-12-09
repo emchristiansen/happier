@@ -1,3 +1,5 @@
+import { applyGroupPlacement } from './groupPlacement';
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -34,6 +36,10 @@ import {
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
   resolveConnectedServiceAuthGroupQuotaUsability,
 } from '../quotas/quotaUsability';
+import {
+  connectedServiceModelUnavailabilityApplies,
+  scopeConnectedServiceAuthGroupMemberStatesToModels,
+} from '../quotas/modelScopedQuota';
 
 export {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
@@ -73,7 +79,15 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;
+  /** Raw placement windows are independent of the configured eligibility meters. */
+  placementMeters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
+  /** Account-wide meters: they limit every session on the account. */
   meters?: ReadonlyArray<ConnectedServiceAuthGroupQuotaMeterSnapshot>;
+  /**
+   * Meters that limit only sessions of one model (quotas/modelScopedQuota.ts). They count only once
+   * a selection scopes the snapshot to its requested models; absent when the account reports none.
+   */
+  modelScopedMeters?: ReadonlyArray<Readonly<{ modelScope: string; meter: ConnectedServiceAuthGroupQuotaMeterSnapshot }>>;
   exhausted?: boolean;
   planUnavailable?: boolean;
   /** Provider credit headroom (Codex credits, Claude extra usage); absent when the account reports none. */
@@ -122,6 +136,12 @@ export type ConnectedServiceAuthGroupCandidateSelection = Readonly<{
 export type ConnectedServiceAuthGroupPerSessionSelectionInput = Readonly<{
   /** Live pending/applied reservation counts, excluding the decision being made. */
   reservationCountsByProfileId: ReadonlyMap<string, number>;
+  /**
+   * This session's recent failed attempts on each member. A member that fails every session it gets
+   * never holds a reservation, so reservations alone would make it the least loaded member and the
+   * favourite of every redraw; its failures count as load instead (#130 read, follow-up 1).
+   */
+  recentFailedAttemptCountsByProfileId: ReadonlyMap<string, number>;
   /** Uniform sample in [0, 1): CSPRNG in production, injected in tests. */
   uniformSample: number;
   /** Reservation coordination unavailable: local counts only and τ_degraded = 2τ. */
@@ -282,13 +302,17 @@ function resolveRecentLimiterRetry(params: Readonly<{
   state: ConnectedServiceAuthGroupMemberRuntimeState | null;
   policy: ConnectedServiceAuthGroupPolicyV1;
   nowMs: number;
-}>): Readonly<{ reason: 'quota_exhausted' | 'capacity_limited'; retryAtMs: number }> | null {
+}>): Readonly<{ reason: 'quota_exhausted' | 'capacity_limited'; retryAtMs: number | null }> | null {
   const state = params.state;
   if (!state) return null;
   const lastFailureKind = state.lastFailureKind;
+  // A usage limit is known exhaustion, not a transient hint: it holds until evidence ends it
+  // (hasRecordedUsageLimitAwaitingReset), never when a cooldown elapses.
+  if (hasRecordedUsageLimitAwaitingReset(state, params.nowMs)) {
+    return { reason: 'quota_exhausted', retryAtMs: recordedUsageLimitRetryAtMs(state) };
+  }
   if (
-    lastFailureKind !== 'usage_limit'
-    && lastFailureKind !== 'rate_limit'
+    lastFailureKind !== 'rate_limit'
     && lastFailureKind !== 'capacity'
   ) {
     return null;
@@ -348,6 +372,40 @@ function ageElapsedExhaustedAllowances(
 export function hasSpentUsageWindowAwaitingReset(snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null | undefined, nowMs: number): boolean {
   return (snapshot?.meters ?? []).some((meter) => isQuotaMeter(meter) && meterIsExhausted(meter)
     && meter.resetAtMs !== null && meter.resetAtMs > nowMs);
+}
+
+/**
+ * Whether the member's recorded runtime state holds a usage limit that nothing has ended yet. One
+ * rule: a usage limit the provider reported holds until evidence ends it, and elapsed time is never
+ * that evidence. It ends when
+ * - fresh quota read after the failure proves every window has room again
+ *   (`reconcileMemberRuntimeStateWithFreshQuotaEvidence` clears `lastFailureKind`; callers pass the
+ *   reconciled state), or a successful turn on the member clears it; or
+ * - the provider's declared reset (`providerResetsAtMs`) has passed.
+ *
+ * A failure that named no reset (Claude reports none for its weekly window) therefore keeps the
+ * member out until a quota read proves room, instead of for the policy cooldown only: on 2026-12-08
+ * a member whose weekly window was spent was drawn again 30 s after each usage limit (cooldownMs),
+ * twice by `session switch-account --group`. A failure whose declared reset is still ahead keeps
+ * the member out until then, whichever failure was recorded after it.
+ */
+export function hasRecordedUsageLimitAwaitingReset(
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null | undefined,
+  nowMs: number,
+): boolean {
+  const providerResetsAtMs = numberOrNull(state?.providerResetsAtMs);
+  const quotaExhaustedUntilMs = numberOrNull(state?.quotaExhaustedUntilMs);
+  if (providerResetsAtMs !== null && providerResetsAtMs > nowMs
+    && quotaExhaustedUntilMs !== null && quotaExhaustedUntilMs > nowMs) return true;
+  // Every recorded failure carries its observation time (buildObservedFailureMemberRuntimeState);
+  // without one, no reading can be placed after it, and nothing is held.
+  return state?.lastFailureKind === 'usage_limit' && numberOrNull(state.lastObservedAtMs) !== null
+    && (providerResetsAtMs === null || providerResetsAtMs > nowMs);
+}
+
+/** When a recorded usage limit ends by itself: its declared reset, or null when only evidence can end it. */
+function recordedUsageLimitRetryAtMs(state: ConnectedServiceAuthGroupMemberRuntimeState): number | null {
+  return numberOrNull(state.providerResetsAtMs);
 }
 
 /** A reset is a quota remedy, not a fallback for every reason a pool cannot select. */
@@ -674,7 +732,9 @@ function resolvePreferenceDeadline(
   return deadlines.length > 0 ? Math.min(...deadlines) : null;
 }
 
-export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
+export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
+  group?: PlacementGroup;
+  placementModelIds?: readonly string[];
   nowMs: number;
   quotaFreshnessMs: number;
   activeProfileId: string | null;
@@ -700,7 +760,28 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   acceptLastKnownQuota?: boolean;
   /** Treat a member with any spent allowance as exhausted even when provider credits remain (subscription-only pools). */
   creditsDoNotCountAsQuota?: boolean;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>;
+
+/**
+ * Quota is judged per requested model (quotas/modelScopedQuota.ts): each member's snapshot is scoped
+ * to `requiredModelIds` once, here, so every rule below reads the meters that limit this request.
+ */
+export function selectConnectedServiceAuthGroupCandidate(
+  params: ConnectedServiceAuthGroupCandidateSelectionInput,
+): ConnectedServiceAuthGroupCandidateSelection {
+  const { drawMembers, ...selection } = selectForModelScopedQuota({
+    ...params,
+    memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
+      params.memberStatesByProfileId,
+      params.requiredModelIds ?? [],
+    ),
+  });
+  return drawMembers ? applyGroupPlacement(params, drawMembers, selection) : selection;
+}
+
+type BaseDraw = ConnectedServiceAuthGroupCandidateSelection & { drawMembers?: readonly ConnectedServiceAuthGroupCandidate[] };
+
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): BaseDraw {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
@@ -808,11 +889,13 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       });
       continue;
     }
-    const requiredModelIds = [...(params.requiredModelIds ?? []), params.providerLimitId ?? ''];
-    const modelUnavailableUntilMs = requiredModelIds.reduce<number | null>((latest, modelId) => {
-      const untilMs = numberOrNull(effectiveState?.modelUnavailableUntilMsByModelId?.[modelId.trim()]);
-      return untilMs !== null && untilMs > params.nowMs ? Math.max(latest ?? untilMs, untilMs) : latest;
-    }, null);
+    const modelUnavailableUntilMs = Object.entries(effectiveState?.modelUnavailableUntilMsByModelId ?? {})
+      .reduce<number | null>((latest, [key, until]) => {
+        const untilMs = numberOrNull(until);
+        if (untilMs === null || untilMs <= params.nowMs) return latest;
+        if (!connectedServiceModelUnavailabilityApplies(key, params.requiredModelIds ?? [], params.providerLimitId ?? null)) return latest;
+        return Math.max(latest ?? untilMs, untilMs);
+      }, null);
     if (modelUnavailableUntilMs !== null && modelUnavailableUntilMs > params.nowMs) {
       excluded.push({ profileId: member.profileId, reason: 'plan_unavailable', retryAtMs: modelUnavailableUntilMs });
       decisionTraceCandidates.push({
@@ -979,32 +1062,36 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     });
   }
 
-  if (hardLimitRecovery) {
-    // Prefer fresh usable evidence. If probes cannot supply it, leave the failed member
-    // using the healthiest last-known account rather than waiting indefinitely for proof.
-    candidates.sort((left, right) => {
-      const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
-        params.nowMs, params.quotaFreshnessMs);
-      return Number(fresh(right.profileId)) - Number(fresh(left.profileId)) || compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'expiry_first') {
-    candidates.sort((left, right) => {
-      const leftAdequate = left.leastLimitedScore !== null && left.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      const rightAdequate = right.leastLimitedScore !== null && right.leastLimitedScore > params.policy.softSwitchRemainingPercent;
-      if (leftAdequate !== rightAdequate) return leftAdequate ? -1 : 1;
-      if (leftAdequate && rightAdequate) {
-        const deadlineDifference = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
-        if (deadlineDifference < 0 || deadlineDifference > 0) return deadlineDifference;
-      }
-      return compareLeastLimited(left, right);
-    });
-  } else if (params.policy.strategy === 'least_limited') {
-    candidates.sort(compareLeastLimited);
-  } else {
-    candidates.sort(comparePriority);
+  const fresh = (profileId: string) => isFreshQuotaSnapshot(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot,
+    params.nowMs, params.quotaFreshnessMs);
+  const adequate = (member: ConnectedServiceAuthGroupCandidate) =>
+    member.leastLimitedScore !== null && member.leastLimitedScore > params.policy.softSwitchRemainingPercent;
+  // The deployed strategy owns tier membership for both its ordinary order and the final placement draw.
+  function compareTier(left: ConnectedServiceAuthGroupCandidate, right: ConnectedServiceAuthGroupCandidate): number {
+    const creditTier = Number(left.creditsOnly === true) - Number(right.creditsOnly === true);
+    if (creditTier) return creditTier;
+    if (hardLimitRecovery) {
+      const freshness = Number(fresh(right.profileId)) - Number(fresh(left.profileId));
+      if (freshness) return freshness;
+    } else if (params.policy.strategy === 'expiry_first') {
+      const headroom = Number(adequate(right)) - Number(adequate(left));
+      if (headroom) return headroom;
+    }
+    if (hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited') {
+      return Number(left.leastLimitedScore === null) - Number(right.leastLimitedScore === null);
+    }
+    return 0;
   }
-  // Credits are the fallback for every strategy: a stable partition keeps each tier's strategy order.
-  candidates.sort((left, right) => Number(left.creditsOnly === true) - Number(right.creditsOnly === true));
+  candidates.sort((left, right) => {
+    const tier = compareTier(left, right);
+    if (tier) return tier;
+    if (!hardLimitRecovery && params.policy.strategy === 'expiry_first' && adequate(left)) {
+      const deadline = (left.preferenceDeadlineMs ?? Infinity) - (right.preferenceDeadlineMs ?? Infinity);
+      if (deadline) return deadline;
+    }
+    return hardLimitRecovery || params.policy.strategy === 'expiry_first' || params.policy.strategy === 'least_limited'
+      ? compareLeastLimited(left, right) : comparePriority(left, right);
+  });
 
   const priorityRestorePreferred = resolvePriorityRestorePreferredCandidate({
     members: params.members,
@@ -1025,6 +1112,8 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   });
 
   const selected = priorityRestorePreferred ?? softSwitchPreferred ?? candidates[0] ?? null;
+  const currentScore = softSwitchPreferred ? resolveCurrentCandidate(candidates, params.activeProfileId)?.leastLimitedScore : null;
+  const pinned = priorityRestorePreferred || (softSwitchPreferred && softSwitchPreferred.profileId === params.activeProfileId);
   const reason = selected ? 'selected' : 'no_eligible_members';
   if (selected) {
     const selectedTraceCandidate = decisionTraceCandidates.find((candidate) => candidate.profileId === selected.profileId);
@@ -1033,6 +1122,11 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
 
   return {
     selected,
+    // Explicit restore and sticky-current choices already identify a single destination.
+    drawMembers: params.group && selected && !pinned
+      ? candidates.filter(member => compareTier(member, selected) === 0
+        && (currentScore == null || (member.leastLimitedScore != null && member.leastLimitedScore > currentScore)))
+      : undefined,
     reason,
     excluded,
     decisionTrace: {
@@ -1054,7 +1148,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   const { temperature, offsetPercent } = resolveConnectedServiceAuthGroupSoftmaxParameters(params.policy, perSession.degraded);
@@ -1112,6 +1206,7 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: input.candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {
@@ -1127,9 +1222,13 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
 const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown', 'quota_exhausted', 'capacity_limited', 'quota_probe_deferred']);
 
 /**
- * per_session_uniform: every eligible member (the gate above already dropped disabled, held,
- * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members) is equally likely.
- * Unknown or stale quota is eligible; no score, reservation count or threshold weights the draw.
+ * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
+ * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
+ * least load are equally likely. Load is live sessions plus this session's recent failed attempts on
+ * the member. Unknown or stale quota is eligible; no score or threshold weights the draw, because
+ * quota readings lag. Load does not lag, so the draw spreads sessions instead of piling them on one
+ * member (2026-12-05: about ten sessions landed on one member and filled its 5-hour window), and a
+ * member that fails every session is not the favourite of every redraw.
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
@@ -1142,7 +1241,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     retryAtMs?: number | null;
     quotaEvidence: ConnectedServiceAuthGroupCandidateDecisionTraceEntry['quotaEvidence'];
   }>;
-}>): ConnectedServiceAuthGroupCandidateSelection {
+}>): BaseDraw {
   const { params } = input;
   const perSession = params.perSession!;
   let selected: ConnectedServiceAuthGroupCandidate | null = null;
@@ -1153,14 +1252,27 @@ function selectPerSessionUniformCandidate(input: Readonly<{
     const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
     return Boolean(snapshot) && resolveConnectedServiceAuthGroupQuotaUsability(snapshot!) === 'credits_only';
   };
+  // A usage limit nothing has ended is known exhaustion, never a transient hint.
+  const usageLimitStands = (profileId: string) => {
+    const state = params.memberStatesByProfileId.get(profileId) ?? null;
+    const freshSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs) ? state?.quotaSnapshot ?? null : null;
+    return hasRecordedUsageLimitAwaitingReset(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+      state, quotaSnapshot: freshSnapshot, quotaFreshnessMs: params.quotaFreshnessMs, policy: params.policy, nowMs: params.nowMs,
+    }), params.nowMs);
+  };
   // Failover hops indefinitely: quota readings lag, so eligibility is only a hint. When every other
-  // member is excluded for a transient reason only (cooldown, spent quota, capacity), the hop starts
-  // over from that full set (never the member that just failed, never disabled, held or credential-dead).
+  // member is excluded for a transient reason only (cooldown, a reading of spent quota with no
+  // reset ahead, capacity), the hop starts over from that full set (never the member that just
+  // failed, never disabled, held or credential-dead, never one whose usage limit stands).
   if (candidates.length === 0 && params.switchReason) {
-    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs)).map((entry) => entry.profileId));
+    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs) && !usageLimitStands(entry.profileId)).map((entry) => entry.profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {
+    const loadOf = (profileId: string) => (perSession.reservationCountsByProfileId.get(profileId) ?? 0)
+      + (perSession.recentFailedAttemptCountsByProfileId.get(profileId) ?? 0);
+    const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
+    candidates = candidates.filter((candidate) => loadOf(candidate.profileId) === leastLoad);
     if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {
       throw new RangeError(`uniform sample must be in [0, 1); received ${String(perSession.uniformSample)}`);
     }
@@ -1183,6 +1295,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   }
   return {
     selected,
+    drawMembers: candidates,
     reason,
     excluded: input.excluded,
     decisionTrace: {
