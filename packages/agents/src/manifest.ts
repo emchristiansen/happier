@@ -21,6 +21,7 @@ export const AGENTS_CORE = {
         connectedServices: {
             supportedServiceIds: ['claude-subscription', 'anthropic'],
             quotaResetServiceIds: ['claude-subscription'],
+            perSessionPoolServiceIds: ['claude-subscription'],
             sessionAuthSwitch: {
                 continuityMode: 'restart_same_home',
                 supportedTransitions: ['same_connected_group'],
@@ -82,6 +83,7 @@ export const AGENTS_CORE = {
         connectedServices: {
             supportedServiceIds: ['openai-codex', 'openai'],
             quotaResetServiceIds: ['openai-codex'],
+            perSessionPoolServiceIds: ['openai-codex'],
             sessionAuthSwitch: {
                 continuityMode: 'restart_shared_state_required',
                 supportedTransitions: ['same_connected_group'],
@@ -563,6 +565,7 @@ export const AGENTS_CORE = {
         cloudConnect: { vendorKey: 'antigravity', status: 'wired' },
         connectedServices: {
             supportedServiceIds: ['antigravity'],
+            perSessionPoolServiceIds: ['antigravity'],
             sessionAuthSwitch: {
                 continuityMode: 'restart_shared_state_required',
                 supportedTransitions: ['same_connected_group'],

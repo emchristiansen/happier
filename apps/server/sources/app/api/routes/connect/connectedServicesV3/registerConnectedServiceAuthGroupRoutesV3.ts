@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
     isConnectedServiceAccountGroupConfigurationSupported,
+    isConnectedServicePerSessionPoolSupported,
     isConnectedServiceRuntimeFallbackSupported,
     resolveConnectedServiceRuntimeFallbackCapability,
 } from "@happier-dev/agents";
@@ -12,7 +13,6 @@ import {
     CONNECTED_SERVICE_POOL_QUOTA_LIMIT_SELECTION_QUERY_KEY,
     CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY,
     CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY,
-    CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
     CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY,
     CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE,
     ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema,
@@ -120,8 +120,10 @@ const SOFTMAX_POLICY_FIELD_SCHEMAS = [
     ["softmaxOffsetPercent", ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema],
 ] as const;
 
+/** A per-session strategy is allowed for a service exactly when some agent declares per-session pools for it. */
 function isPerSessionSoftmaxSupportedForService(serviceId: string): boolean {
-    return (CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(serviceId);
+    const service = ConnectedServiceIdSchema.safeParse(serviceId);
+    return service.success && isConnectedServicePerSessionPoolSupported(service.data);
 }
 
 /**

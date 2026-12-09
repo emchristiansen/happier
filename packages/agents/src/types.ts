@@ -202,6 +202,13 @@ export type AgentCore = Readonly<{
     connectedServices?: Readonly<{
       supportedServiceIds: ReadonlyArray<ConnectedServiceId>;
       quotaResetServiceIds?: ReadonlyArray<ConnectedServiceId>;
+      /**
+       * Services whose pools this agent can run per session: each session draws its own member, runs on that
+       * member's own home, and on a usage limit fails over by a fresh per-session draw (strategies
+       * per_session_softmax and per_session_uniform). This is the one declaration the protocol's readers, the
+       * server and the daemon read; a service no agent lists here refuses a per-session strategy.
+       */
+      perSessionPoolServiceIds?: ReadonlyArray<ConnectedServiceId>;
       providerStateSharing?: ConnectedServicesProviderStateSharingCapability;
       sessionAuthSwitch?: Readonly<{
         continuityMode: 'hot_apply' | 'restart_same_home' | 'restart_shared_state_required';
