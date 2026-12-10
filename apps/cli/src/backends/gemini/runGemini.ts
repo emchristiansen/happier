@@ -434,6 +434,7 @@ export async function runGemini(opts: {
     }
     const queueDeliveryOptions = {
       providerPromptMeta: message.meta,
+      ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
       ...(pendingProviderAction ? { pendingProviderAction: pendingProviderAction === 'steer' ? 'send' as const : pendingProviderAction } : {}),
       ...(deliveryInfo?.pendingRequestedAction ? { pendingRequestedAction: deliveryInfo.pendingRequestedAction } : {}),
       userMessageLocalId: message.localId ?? null,
@@ -835,6 +836,9 @@ export async function runGemini(opts: {
 	          session.materializeNextPendingMessageSafely(materializeOpts),
 	        shouldAttemptPendingMaterialization: () => session.shouldAttemptPendingMaterialization?.() ?? true,
 	        reconcilePendingQueueState: (reconcileOpts) => session.reconcilePendingQueueState?.(reconcileOpts),
+	        ...(typeof session.bindPendingBatchRiders === 'function'
+	          ? { bindPendingBatchRiders: session.bindPendingBatchRiders.bind(session) }
+	          : {}),
 	        waitForPendingEligibilityUpdate: (signal) => session.waitForPendingEligibilityUpdate(signal),
 	        ...(typeof session.waitForMetadataUpdate === 'function'
 	          ? { waitForMetadataUpdate: (signal?: AbortSignal) => session.waitForMetadataUpdate(signal) }

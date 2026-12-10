@@ -39,6 +39,10 @@ export function createPermissionModeQueueState(opts: {
       }),
     {
       batcher: (messages) => combinePermissionModeQueuedPrompts(messages),
+      messageText: {
+        read: (prompt) => prompt.text,
+        replace: (prompt, text) => ({ ...prompt, text }),
+      },
     },
   );
 
