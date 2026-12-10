@@ -68,10 +68,11 @@ import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
  * `emitSocketWithAck`), and an answer is useful only while it waits. The claim itself is not bound by this: it keeps its turn for
  * the write connection and completes, and the runner's next request rejoins a claim it committed
  * (`tryRejoinProviderClaimInTx`), so no message is lost when the answer comes first. 9 s is the
- * request budget the claim used before 2026-12-09, when it also ended the claim; kept as the answer
- * time, 1 s inside the runner's timeout. Before changing it, read the runner's ACK timeout.
+ * request budget the claim used before 2026-12-09, when it also ended the claim. Raised to 55 s on 2026-12-09
+ * (hotfix): the runner now waits 60 s, and an answer 5 s inside that saves a retry under write load.
+ * Before changing it, read the runner's ACK timeout.
  */
-const PENDING_MATERIALIZATION_ANSWER_BY_MS = 9_000;
+const PENDING_MATERIALIZATION_ANSWER_BY_MS = 55_000;
 const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
