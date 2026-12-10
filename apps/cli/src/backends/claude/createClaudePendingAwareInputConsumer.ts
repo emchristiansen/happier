@@ -39,7 +39,10 @@ export function createClaudePendingAwareInputConsumer(
                 // Committed transcript messages queued locally must be processed before
                 // materializing additional server pending rows. This is ordering backpressure,
                 // not evidence that the durable queue is empty.
-                if (session.queue.size() > 0) {
+                // A claim that extends a batch names exactly the claimed rows the queue holds.
+                const extendsBatch = (materializeOpts?.batchHeldLocalIds?.length ?? 0) > 0
+                    && session.queue.claimedRowLocalIds().length === session.queue.size();
+                if (session.queue.size() > 0 && !extendsBatch) {
                     return { type: 'deferred' as const, reason: 'local_input_queued' as const };
                 }
                 const materialize = session.client.materializeNextPendingMessageSafely;

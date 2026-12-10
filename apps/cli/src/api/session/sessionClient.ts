@@ -2768,7 +2768,10 @@ export class ApiSessionClient extends EventEmitter {
         this.pendingCustodyOutcomeTimers.set(localId, timer);
     }
 
-    private async reconcileCanonicalPendingDeliveriesBeforeMaterialization(requestedLocalId?: string): Promise<boolean> {
+    private async reconcileCanonicalPendingDeliveriesBeforeMaterialization(
+        requestedLocalId?: string,
+        batchHeldLocalIds?: readonly string[],
+    ): Promise<boolean> {
         // Reconcile every retained claim, including blocked rows explicitly handled on the server.
         // An exact action may bypass unrelated claims but must reconcile its own local ID.
         const claimedLocalIds = requestedLocalId === undefined
@@ -2819,9 +2822,11 @@ export class ApiSessionClient extends EventEmitter {
             });
         }
 
-        return requestedLocalId === undefined
-            ? !this.hasMaterializationBlockingCanonicalPendingDelivery()
-            : !this.canonicalPendingDeliveryByLocalId.has(requestedLocalId);
+        if (requestedLocalId !== undefined) return !this.canonicalPendingDeliveryByLocalId.has(requestedLocalId);
+        // Rows the runner holds undispatched for the batch this claim would join do not hold it back.
+        const batchHeld = new Set(batchHeldLocalIds ?? []);
+        return this.listMaterializationBlockingCanonicalPendingDeliveryLocalIds()
+            .every((localId) => batchHeld.has(localId));
     }
 
     private hasMaterializationBlockingCanonicalPendingDelivery(): boolean {
@@ -8160,7 +8165,7 @@ export class ApiSessionClient extends EventEmitter {
             return { type: 'publisher_lost' };
         }
         reportPendingMaterializationDiagnosticPhase(opts.onDiagnosticPhase, 'materialize.delivery_reconcile');
-        if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization(opts.requestedLocalId)) {
+        if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization(opts.requestedLocalId, opts.batchHeldLocalIds)) {
             this.logMaterializationHeldByProviderCustody();
             return { type: 'no_pending' };
         }

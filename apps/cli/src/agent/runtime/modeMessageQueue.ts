@@ -88,6 +88,11 @@ export type CollectMessageQueueBatchOptions = Readonly<{
 const BATCHABLE_PENDING_PROVIDER_ACTIONS: ReadonlySet<PendingProviderAction> = new Set(['send', 'steer']);
 const BATCHABLE_PENDING_REQUESTED_ACTION_KINDS: ReadonlySet<string> = new Set(['enqueue', 'steer_if_active']);
 
+/** A Pending row claimed from the server and not yet handed to the provider. */
+function isClaimedRow(item: Readonly<{ isolate: boolean; providerAcceptancePending: boolean; pendingProviderAction?: PendingProviderAction }>): boolean {
+  return !item.isolate && item.providerAcceptancePending && item.pendingProviderAction !== undefined;
+}
+
 function normalizeSentAtMs(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
@@ -231,7 +236,11 @@ export class MessageQueue2<Mode, Message = string> {
     }
 
     const modeHash = this.modeHasher(mode);
-    this.queue = [];
+    // Claimed Pending rows have left durable server custody; dropping them here would strand them
+    // as `delivering`. They stay, oldest first, ahead of the isolated prompt, so they reach the
+    // provider before the clear or compact, as they would have one at a time. Unclaimed local input
+    // is still cleared.
+    this.queue = this.queue.filter((item) => item.providerAcceptancePending);
 
     this.queue.push({
       message,
@@ -269,7 +278,7 @@ export class MessageQueue2<Mode, Message = string> {
 
     const modeHash = this.modeHasher(mode);
 
-    this.queue.unshift({
+    const item: QueueItem<Mode, Message> = {
       message,
       mode,
       modeHash,
@@ -281,7 +290,11 @@ export class MessageQueue2<Mode, Message = string> {
       ...(opts?.providerPromptMeta == null ? {} : { providerPromptMeta: opts.providerPromptMeta }),
       ...(opts?.pendingProviderAction ? { pendingProviderAction: opts.pendingProviderAction } : {}),
       ...(opts?.pendingRequestedAction ? { pendingRequestedAction: opts.pendingRequestedAction } : {}),
-    });
+    };
+    // A claimed row goes ahead of local input but behind rows claimed before it: claims arrive in
+    // the server's delivery order, and a batch keeps that order.
+    const insertAt = isClaimedRow(item) ? this.queue.findIndex((queued) => !isClaimedRow(queued)) : 0;
+    this.queue.splice(insertAt === -1 ? this.queue.length : insertAt, 0, item);
 
     if (this.onMessageHandler) {
       this.onMessageHandler(message, mode);
@@ -380,6 +393,32 @@ export class MessageQueue2<Mode, Message = string> {
       sentAtMs: item.sentAtMs,
       meta: item.providerPromptMeta,
     };
+  }
+
+  /**
+   * Whether claiming one more Pending row could still join the batch the queue would deliver next:
+   * the queue holds only one run of batchable claimed rows sharing a mode and provider action,
+   * with fewer than `maxMessages` rows and rendered text under `maxTextBytes`. An empty queue, a
+   * row that must go alone, or unclaimed local input answers false, so claiming stops and order
+   * is kept.
+   */
+  claimedRowBatchHasRoom(limits: PendingQueueBatchLimits): boolean {
+    if (this.queue.length === 0 || this.queue.length >= limits.maxMessages) return false;
+    const first = this.queue[0];
+    for (const item of this.queue) {
+      if (
+        !this.isBatchableClaimedRow(item)
+        || item.modeHash !== first.modeHash
+        || item.pendingProviderAction !== first.pendingProviderAction
+      ) return false;
+    }
+    const text = renderPendingQueueBatchEnvelope(this.queue.map((item) => this.toEnvelopeEntry(item)));
+    return measurePendingQueueBatchTextBytes(text) < limits.maxTextBytes;
+  }
+
+  /** The localIds of claimed rows waiting in this queue, oldest first. */
+  claimedRowLocalIds(): string[] {
+    return this.queue.filter(isClaimedRow).flatMap((item) => item.userMessageLocalIds);
   }
 
   /**

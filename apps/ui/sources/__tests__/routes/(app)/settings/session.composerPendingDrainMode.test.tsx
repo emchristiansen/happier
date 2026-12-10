@@ -18,7 +18,6 @@ const installPendingQueueSettingsFixture = () => {
         agentInputHistoryScope: 'perSession',
         sessionMessageSendMode: 'server_pending',
         sessionBusySteerSendPolicy: 'steer_immediately',
-        sessionPendingQueueDrainMode: 'one_at_a_time',
         sessionPendingQueueDeliveryTiming: 'after_foreground_ready',
         alwaysShowContextSize: true,
         agentInputActionBarLayout: 'auto',
@@ -36,7 +35,7 @@ afterEach(() => {
 });
 
 describe('Session composer settings pending queue drain mode', () => {
-    // Pending rows are claimed one provider invocation at a time; there is no drain-all mode to choose.
+    // Pending rows are delivered in batches within fixed limits; there is no drain mode to choose.
     it('does not offer a pending drain-mode choice', async () => {
         const mod = await import('@/app/(app)/settings/session/composer');
         const SessionComposerSettingsScreen = mod.default;

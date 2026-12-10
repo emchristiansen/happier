@@ -40,6 +40,7 @@ vi.mock('./pendingQueueV2Transport', async (importOriginal) => {
   return {
     ...actual,
     blockPendingQueueV2Delivery: (...args: unknown[]) => blockPendingDeliveryMock(...args),
+    listPendingQueueV2DeliveryStatusesFromServer: async () => [],
   };
 });
 
@@ -138,5 +139,23 @@ describe('pending batch riders follow their carrier', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(settled).toEqual(['carrier']);
     expect(client.hasCanonicalPendingProviderInputDelivery('rider-1')).toBe(true);
+  });
+});
+
+describe('claims held for a batch', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('do not hold back the next claim, while any other unaccepted claim still does', async () => {
+    const { client } = await createBatchClient(['held-0', 'held-1']);
+    const gate = client as unknown as {
+      reconcileCanonicalPendingDeliveriesBeforeMaterialization(
+        requestedLocalId?: string, batchHeldLocalIds?: readonly string[],
+      ): Promise<boolean>;
+    };
+    await expect(gate.reconcileCanonicalPendingDeliveriesBeforeMaterialization()).resolves.toBe(false);
+    await expect(gate.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(false);
+    await expect(gate.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0', 'held-1'])).resolves.toBe(true);
   });
 });
