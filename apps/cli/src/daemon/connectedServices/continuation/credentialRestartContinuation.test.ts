@@ -63,7 +63,7 @@ describe('credential-refresh restart continuation', () => {
       }),
     });
 
-    expect(work).toEqual({
+    expect(work).toMatchObject({
       kind: 'interrupted',
       interruptedOriginId: 'session-turn:closed',
       evidence: 'server_runtime_activity',
@@ -84,7 +84,7 @@ describe('credential-refresh restart continuation', () => {
       readServerSession: async () => ({ latestTurnId: 'session-turn:open', latestTurnStatus: 'in_progress' }),
     });
 
-    expect(work).toEqual({ kind: 'interrupted', interruptedOriginId: 'session-turn:open', evidence: 'daemon_tracked_turn' });
+    expect(work).toMatchObject({ kind: 'interrupted', interruptedOriginId: 'session-turn:open', evidence: 'daemon_tracked_turn' });
     expect(result.status).toBe('enqueued');
   });
 
@@ -94,7 +94,7 @@ describe('credential-refresh restart continuation', () => {
       readServerSession: async () => ({ latestTurnId: 'session-turn:running', latestTurnStatus: 'in_progress' }),
     });
 
-    expect(work).toEqual({ kind: 'interrupted', interruptedOriginId: 'session-turn:running', evidence: 'server_turn_in_progress' });
+    expect(work).toMatchObject({ kind: 'interrupted', interruptedOriginId: 'session-turn:running', evidence: 'server_turn_in_progress' });
   });
 
   it('treats an unreadable server as interrupted work, never as idle', async () => {
@@ -103,7 +103,7 @@ describe('credential-refresh restart continuation', () => {
       readServerSession: async () => { throw new Error('server unavailable'); },
     });
 
-    expect(work).toEqual({
+    expect(work).toMatchObject({
       kind: 'interrupted',
       interruptedOriginId: 'credential-restart-runner:4242',
       evidence: 'server_unreadable',
@@ -127,7 +127,7 @@ describe('credential-refresh restart continuation', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it('uses one continuation identity per retired runner, so a repeated hand-off cannot queue twice', async () => {
+  it('derives the Pending local id from the retired runner and turn, so a repeat cannot queue a second continuation', async () => {
     const first = await restartAndContinue({
       trackedActiveTurnId: 'session-turn:open',
       readServerSession: async () => null,
@@ -137,6 +137,42 @@ describe('credential-refresh restart continuation', () => {
       readServerSession: async () => null,
     });
 
-    expect(first.result).toEqual(second.result);
+    expect(first.result.status).toBe('enqueued');
+    expect(second.result).toEqual(first.result);
+    expect(second.sendMessage.mock.calls[0]?.[0].localId).toBe(first.sendMessage.mock.calls[0]?.[0].localId);
+  });
+
+  it('does not follow a turn the replacement already started from new input', async () => {
+    const sendMessage = createSendMessage();
+    const work = await readCredentialRestartRunnerWork({
+      sessionId: 'session-1',
+      previousPid: 4242,
+      trackedActiveTurnId: null,
+      readServerSession: async () => ({
+        latestTurnId: 'session-turn:interrupted',
+        latestTurnStatus: 'completed',
+        runtimeActivityState: 'active',
+        runtimeActivityActiveCount: 1,
+      }),
+    });
+    const result = await continueSessionAfterCredentialRestart({
+      sessionId: 'session-1',
+      previousPid: 4242,
+      work,
+      resumePromptMode: 'standard',
+      customResumePrompt: null,
+      dispatcher: createConnectedServiceContinuationMessageDispatcher({
+        credentials,
+        sendMessage: sendMessage as unknown as typeof sendSessionMessage,
+      }),
+    });
+    const canAdmit = (sendMessage.mock.calls[0]?.[0] as unknown as {
+      canAdmit: (context: Readonly<{ rawSession: Record<string, unknown>; metadata: null }>) => boolean | Promise<boolean>;
+    }).canAdmit;
+
+    expect(result.status).toBe('enqueued');
+    expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:interrupted', latestTurnStatus: 'cancelled' }, metadata: null })).toBe(true);
+    expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:newer-user-input', latestTurnStatus: 'in_progress' }, metadata: null })).toBe(false);
+    expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:interrupted', archivedAt: 1 }, metadata: null })).toBe(false);
   });
 });

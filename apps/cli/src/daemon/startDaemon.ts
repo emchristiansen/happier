@@ -6131,19 +6131,20 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           const entry = credentialRestartWorkByPid.get(previousPid);
           credentialRestartWorkByPid.delete(previousPid);
           if (!entry || entry.sessionId !== sessionId) return;
+          const effectiveCredentials = (await readCredentials().catch(() => null)) ?? credentials;
           const result = await continueSessionAfterCredentialRestart({
             sessionId,
             previousPid,
             work: entry.work,
             resumePromptMode: await resolveContinuationResumePromptMode({
-              credentials,
+              credentials: effectiveCredentials,
               serviceId: ConnectedServiceIdSchema.safeParse(entry.serviceId).data,
               groupId: entry.groupId || null,
             }),
             customResumePrompt: readContinuationCustomResumePrompt(getActiveAccountSettingsSnapshot()?.settings ?? null),
-            dispatcher: createConnectedServiceContinuationMessageDispatcher({ credentials }),
+            dispatcher: createConnectedServiceContinuationMessageDispatcher({ credentials: effectiveCredentials }),
           });
-          logger.debug('[DAEMON RUN] Credential-restart continuation', {
+          logger.infoFile('[DAEMON RUN] Credential-restart continuation', {
             sessionId,
             previousPid,
             evidence: entry.work.evidence,
@@ -6889,6 +6890,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               connectedServicesRestartRequestedPids.add(toPid);
             }
             connectedServiceRestartAmplificationGuard.transferPid(fromPid, toPid);
+            const credentialRestartWork = credentialRestartWorkByPid.get(fromPid);
+            if (credentialRestartWork) {
+              credentialRestartWorkByPid.delete(fromPid);
+              credentialRestartWorkByPid.set(toPid, credentialRestartWork);
+            }
           },
           shouldPreserveSessionMarkerOnExit: async ({ pid, trackedSession }) => {
             if (connectedServicesRestartRequestedPids.has(pid)) return true;

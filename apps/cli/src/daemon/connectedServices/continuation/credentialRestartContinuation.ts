@@ -20,6 +20,11 @@ export type CredentialRestartInterruptionEvidence =
   /** The server could not be read; a missed continuation is a stuck session, so this counts as work. */
   | 'server_unreadable';
 
+/** The server's latest turn as read at the signal, which the continuation is fenced against. */
+export type CredentialRestartLatestTurnAtSignal =
+  | Readonly<{ kind: 'read'; turnId: string | null }>
+  | Readonly<{ kind: 'unread' }>;
+
 export type CredentialRestartRunnerWork =
   | Readonly<{ kind: 'idle' }>
   | Readonly<{
@@ -27,6 +32,7 @@ export type CredentialRestartRunnerWork =
       /** The turn the restart interrupted; the continuation's identity is derived from it. */
       interruptedOriginId: string;
       evidence: CredentialRestartInterruptionEvidence;
+      latestTurnAtSignal: CredentialRestartLatestTurnAtSignal;
     }>;
 
 /** The fields of the server's session record this decision reads. */
@@ -77,6 +83,9 @@ export async function readCredentialRestartRunnerWork(input: Readonly<{
       ?? nonEmpty(session?.latestTurnId)
       ?? `credential-restart-runner:${input.previousPid}`,
     evidence,
+    latestTurnAtSignal: session
+      ? { kind: 'read', turnId: nonEmpty(session.latestTurnId) }
+      : { kind: 'unread' },
   };
 }
 
@@ -98,7 +107,17 @@ export async function continueSessionAfterCredentialRestart(input: Readonly<{
   dispatcher: Pick<ReturnType<typeof createConnectedServiceContinuationMessageDispatcher>, 'enqueueInterruptedOriginContinuation'>;
 }>): Promise<CredentialRestartContinuationResult> {
   if (input.work.kind === 'idle') return { status: 'not_interrupted' };
+  const latestTurnAtSignal = input.work.latestTurnAtSignal;
   return await input.dispatcher.enqueueInterruptedOriginContinuation({
+    // A turn the replacement has already started (a user message it took) supersedes the
+    // interrupted work: the continuation must not follow it.
+    isCurrent: ({ rawSession }) => {
+      if (rawSession.archivedAt != null) return false;
+      const latestTurnId = nonEmpty(rawSession.latestTurnId);
+      return latestTurnAtSignal.kind === 'read'
+        ? latestTurnId === latestTurnAtSignal.turnId
+        : rawSession.latestTurnStatus !== 'in_progress';
+    },
     sessionId: input.sessionId,
     attemptId: `credential-restart:${input.previousPid}`,
     interruptedOriginId: input.work.interruptedOriginId,
