@@ -38,6 +38,22 @@ import {
 } from "@/app/session/pending/pendingPublisherAuthority";
 import { reconcilePendingActivationAuthorizationForRemovedRequestInTx } from "@/app/session/pending/pendingActivationAuthorization";
 
+/**
+ * How long a provider claim made inside an open steer pipeline may go without the runner holding it before it is
+ * offered again.
+ *
+ * Inside a steerable turn, claims are not rejoined (the provider queues steers natively), so a steer claim whose answer
+ * never reached the runner was held as "delivering" forever: codex-hard-28 lost a message this way on 2026-12-10, its
+ * claim answered at 08:21 after the runner's 90 s ACK timeout gave up, and every claim for three hours answered
+ * no_pending. A claim the runner does not list in `heldLocalIds` and older than this window is rejoined, so delivery
+ * stays at least once (Eric, 2026-11-30; duplicates are harmless, Eric, 2026-12-10).
+ * 120 s: the runner's materialize ACK timeout (DEFAULT_SOCKET_ACK_TIMEOUT_MS, 90 s, apps/cli
+ * session/transport/shared/sessionTimeouts.ts) plus 30 s for the answer to leave the server, so a claim whose answer
+ * may still arrive is not doubled. It is at least TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+ * Chosen by the runtime engineer on 2026-12-10; if the runner's ACK timeout changes, keep this above it.
+ */
+export const PENDING_CLAIM_ACCEPTANCE_WINDOW_MS = 120_000;
+
 type ParticipantCursor = SessionParticipantCursor;
 class PublisherAuthorityLostError extends Error {}
 
@@ -100,6 +116,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
     trustedPublisherFence: TrustedPendingPublisherFence;
     requestedLocalId?: string;
     heldLocalIds?: readonly string[];
+    /** Rejoin only a claim made before this time. */
+    claimedBefore?: Date;
     recordChange: (state: Awaited<ReturnType<typeof applyPendingSessionStateChange>>) => void;
 }>): Promise<MaterializeNextPendingMessageResult | null> {
         const tx = params.tx;
@@ -113,6 +131,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                             ...(params.requestedLocalId !== undefined ? { equals: params.requestedLocalId } : {}),
                             ...(params.heldLocalIds?.length ? { notIn: [...params.heldLocalIds] } : {}),
                         },
+                    } : {}),
+                    ...(params.claimedBefore !== undefined ? {
+                        OR: [
+                            { claimedAt: { lt: params.claimedBefore } },
+                            { claimedAt: null, updatedAt: { lt: params.claimedBefore } },
+                        ],
                     } : {}),
                 },
                 orderBy: [{ position: "asc" }, { createdAt: "asc" }, { localId: "asc" }],
@@ -319,13 +343,14 @@ async function materializeNextPendingMessageInTx(
             badgeAttentionChanged: Boolean(result.badgeAttentionChanged) || changes.some((change) => change.badgeAttentionChanged),
         };
     };
-    const rejoinUnresolvedClaim = () => tryRejoinProviderClaimInTx({
+    const rejoinUnresolvedClaim = (claimedBefore?: Date) => tryRejoinProviderClaimInTx({
         tx,
         actorUserId,
         sessionId,
         trustedPublisherFence: params.trustedPublisherFence,
         ...(requestedLocalId !== undefined ? { requestedLocalId } : {}),
         heldLocalIds: params.heldLocalIds,
+        ...(claimedBefore !== undefined ? { claimedBefore } : {}),
         recordChange: (state) => { changes.push(state); },
     });
     // An unresolved claim is normally rejoined before any new claim, so delivery stays one
@@ -333,10 +358,15 @@ async function materializeNextPendingMessageInTx(
     // and injects every queued steer together at its next input boundary, each with its own
     // acceptance evidence. While every unresolved claim is a steer and the turn is still
     // steerable, a further steer may be claimed; any other selection rejoins first (below).
+    // Inside the pipeline, a claim the runner does not list in `heldLocalIds` once PENDING_CLAIM_ACCEPTANCE_WINDOW_MS
+    // has passed never reached it, so it is rejoined: nothing else would ever offer it again. A caller that sends no
+    // `heldLocalIds` says nothing about what it holds, so its claims are not rejoined inside the pipeline.
     const steerPipelineOpen = foregroundState === "active_steerable"
         && await areAllUnresolvedClaimsSteers(tx, sessionId);
-    if (!steerPipelineOpen) {
-        const rejoined = await rejoinUnresolvedClaim();
+    if (!steerPipelineOpen || params.heldLocalIds !== undefined) {
+        const rejoined = await rejoinUnresolvedClaim(
+            steerPipelineOpen ? new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS) : undefined,
+        );
         if (rejoined !== null) return await finish(rejoined);
     }
     if (
