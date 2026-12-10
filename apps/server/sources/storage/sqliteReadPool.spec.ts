@@ -9,6 +9,8 @@ import {
     routeSqliteDbProperty,
     SQLITE_READ_POOL_MODEL_OPERATIONS,
     SQLITE_READ_POOL_PROMETHEUS_PREFIX,
+    WRITE_CLIENT_STATEMENT_METHODS,
+    type WriteConnectionAccess,
 } from "./sqliteReadPool";
 
 describe("resolveSqliteReadPoolConfigFromEnv", () => {
@@ -135,9 +137,11 @@ function callOperation(delegate: object, operation: string): Promise<unknown> {
     return (Reflect.get(delegate, operation) as () => Promise<unknown>)();
 }
 
-function routed(write: FakeClient, read: FakeClient | null): FakeClient {
+const DIRECT: WriteConnectionAccess = { kind: "direct" };
+
+function routed(write: FakeClient, read: FakeClient | null, writeAccess: WriteConnectionAccess = DIRECT): FakeClient {
     return new Proxy({} as FakeClient, {
-        get: (_target, prop) => routeSqliteDbProperty({ write, read, prop }),
+        get: (_target, prop) => routeSqliteDbProperty({ write, read, writeAccess, prop }),
     });
 }
 
@@ -236,6 +240,59 @@ describe("routeSqliteDbProperty", () => {
         ]);
     });
 });
+
+describe("routeSqliteDbProperty with write turns", () => {
+    // Records each statement the router hands to the write turns, and runs it as the turns would.
+    function turnRecorder() {
+        const sent: Array<Readonly<{ result: unknown; registration: Error }>> = [];
+        const access: WriteConnectionAccess = {
+            kind: "in-write-turn",
+            run: (statement, registration) => {
+                const result = statement();
+                sent.push({ result, registration });
+                return result;
+            },
+        };
+        return { sent, access };
+    }
+
+    it.each([true, false])("sends every write-client statement through a turn (read client: %s)", async (withReadClient) => {
+        const { sent, access } = turnRecorder();
+        const db = routed(fakeClient("write"), withReadClient ? fakeClient("read") : null, access);
+        const writeOperations = ["create", "update", "updateMany", "upsert", "delete", "deleteMany", "someFutureOperation"] as const;
+        for (const op of writeOperations) await db.account[op]();
+        for (const op of WRITE_CLIENT_STATEMENT_METHODS) await (Reflect.get(db, op) as () => Promise<unknown>)();
+        const readsOnWriteClient = withReadClient ? [] : [...SQLITE_READ_POOL_MODEL_OPERATIONS];
+        for (const op of readsOnWriteClient) await callOperation(db.account, op);
+
+        expect(await Promise.all(sent.map((entry) => entry.result))).toEqual([
+            ...writeOperations.map((op) => `write:account.${op}`),
+            ...[...WRITE_CLIENT_STATEMENT_METHODS].map((op) => `write:${op}`),
+            ...readsOnWriteClient.map((op) => `write:account.${op}`),
+        ]);
+    });
+
+    it("leaves read-pool reads out of the turns", async () => {
+        const { sent, access } = turnRecorder();
+        const db = routed(fakeClient("write"), fakeClient("read"), access);
+        for (const op of SQLITE_READ_POOL_MODEL_OPERATIONS) {
+            await expect(callOperation(db.account, op)).resolves.toBe(`read:account.${op}`);
+        }
+        expect(sent).toEqual([]);
+    });
+
+    it("names the caller of the statement, not the router", async () => {
+        const { sent, access } = turnRecorder();
+        const db = routed(fakeClient("write"), fakeClient("read"), access);
+        async function publisherHeartbeat(): Promise<unknown> {
+            return await db.account.updateMany();
+        }
+        await publisherHeartbeat();
+        const firstFrame = sent[0]!.registration.stack?.split("\n").find((line) => line.trimStart().startsWith("at "));
+        expect(firstFrame).toContain("publisherHeartbeat");
+    });
+});
+
 
 describe("prefixSqliteReadPoolPrometheusMetrics", () => {
     it("prefixes sample, HELP and TYPE lines and leaves blank lines alone", () => {

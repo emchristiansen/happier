@@ -6,7 +6,7 @@ vi.mock("@/utils/logging/log", async (importOriginal) => ({
     warn: warnMock,
 }));
 
-import { createSqliteWriteTurns } from "./sqliteWriteTurns";
+import { createSqliteWriteTurns, runOnSqliteWriteConnection, sqliteWriteTurns } from "./sqliteWriteTurns";
 
 const HOLD_BOUND_MS = 15_000;
 
@@ -217,5 +217,61 @@ describe("SQLite write turns", () => {
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
         await expect(next).resolves.toBe("next");
+    });
+});
+
+describe("SQLite write turn holder", () => {
+    it("names the writer that has the turn, and no one once the last turn ends", async () => {
+        const turns = createSqliteWriteTurns();
+        expect(turns.holder()).toEqual({ kind: "none" });
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        let firstEntered!: () => void;
+        const firstIn = new Promise<void>((resolve) => { firstEntered = resolve; });
+        let seenBySecond: ReturnType<typeof turns.holder> | null = null;
+        const first = turns.run({
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
+            callSite: () => "first writer",
+            writer: async () => {
+                firstEntered();
+                await firstGate;
+            },
+        });
+        const second = turns.run({
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
+            callSite: () => "second writer",
+            writer: async () => { seenBySecond = turns.holder(); },
+        });
+        await firstIn;
+        expect(turns.holder()).toMatchObject({ kind: "held", callSite: "first writer" });
+        releaseFirst();
+        await Promise.all([first, second]);
+        expect(seenBySecond).toMatchObject({ kind: "held", callSite: "second writer" });
+        expect(turns.holder()).toEqual({ kind: "none" });
+    });
+});
+
+describe("runOnSqliteWriteConnection", () => {
+    // Stands for a statement Prisma built and has not started (a PrismaPromise).
+    const unstarted = Object.freeze({ statement: "unstarted" });
+
+    it("runs a statement made outside any turn in a turn of its own", async () => {
+        let ranInTurn = false;
+        const result = runOnSqliteWriteConnection(() => {
+            ranInTurn = sqliteWriteTurns.holdsTurnHere();
+            return unstarted;
+        }, new Error("test call site"));
+        expect(result).toBeInstanceOf(Promise);
+        await expect(result).resolves.toBe(unstarted);
+        expect(ranInTurn).toBe(true);
+    });
+
+    it("hands back a statement made inside the caller's own turn as built, for a batch transaction", async () => {
+        const inside = await sqliteWriteTurns.run({
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
+            callSite: () => "batch writer",
+            writer: async () => [runOnSqliteWriteConnection(() => unstarted, new Error("test call site"))],
+        });
+        expect(inside[0]).toBe(unstarted);
     });
 });
