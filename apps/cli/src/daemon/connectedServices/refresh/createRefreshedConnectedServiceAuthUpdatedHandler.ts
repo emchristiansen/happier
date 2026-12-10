@@ -197,12 +197,19 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
       return { appliedRuntimeIdentityKeys: new Set<string>() };
     }
 
+    // ACP renews the current grant itself on request using the refresh token loaded at launch.
+    // The same renewal can also arrive through account-change projection as a replacement.
+    // Filter before both session auth application and the generic restart fallback.
+    const targets = event.binding.serviceId === 'antigravity'
+      ? event.affectedTargets.filter((target) => target.agentId !== 'agy')
+      : event.affectedTargets;
+
     // One attempt per session per notification, whether applied now or deferred.
     const attemptedSessionIds = new Set<string>();
     const applications: Promise<void>[] = [];
     const appliedRuntimeIdentityKeys = new Set<string>();
     const excludedFromGenericRestart = new Set<string>();
-    for (const target of event.affectedTargets) {
+    for (const target of targets) {
       const sessionId = String(target.sessionId ?? '').trim();
       if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
       const selection = target.selectionsByServiceId.get(event.binding.serviceId);
@@ -265,7 +272,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
           throw new Error(`connected_service_refreshed_auth_application_failed:${result.errorCode ?? 'unknown'}`);
         }
         if (result.action !== 'hot_applied') return;
-        for (const affectedTarget of event.affectedTargets) {
+        for (const affectedTarget of targets) {
           if (
             affectedTarget.sessionId === sessionId
             && affectedTarget.pid === target.pid
@@ -283,7 +290,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
     const failure = outcomes.find((outcome) => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
 
-    const genericTargets = event.affectedTargets.filter((target) => !excludedFromGenericRestart.has(String(target.sessionId ?? '').trim()));
+    const genericTargets = targets.filter((target) => !excludedFromGenericRestart.has(String(target.sessionId ?? '').trim()));
     if (genericTargets.length > 0) await params.restartAfterAuthUpdated({ ...event, affectedTargets: genericTargets });
     return { appliedRuntimeIdentityKeys };
   };
