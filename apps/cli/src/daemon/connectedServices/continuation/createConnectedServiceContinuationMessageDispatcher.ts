@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   buildUsageLimitIssueFingerprint,
   readPendingLocalId,
+  TIMEOUT_FLOOR_MS,
   type SessionContinuationResumePromptModeV1,
 } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
@@ -113,7 +114,9 @@ export function createConnectedServiceContinuationMessageDispatcher(
         ...(input.isCurrent ? { canAdmit: input.isCurrent } : {}),
         resumeInactiveSession: false,
         wait: false,
-        timeoutMs: 1,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 ms, which timed out the runner wake nudge before it could answer;
+        // with wait: false nothing else waits on it, and the nudge returns as soon as the runner answers.
+        timeoutMs: TIMEOUT_FLOOR_MS,
       });
       if (!sent.ok) {
         if (sent.code === 'session_archived') {

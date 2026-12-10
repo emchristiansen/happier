@@ -7,8 +7,8 @@ describe('resolveAutomationPollingConfig', () => {
     const config = resolveAutomationPollingConfig({} as NodeJS.ProcessEnv);
 
     expect(config).toEqual({
-      leaseDurationMs: 30_000,
-      heartbeatMs: 15_000,
+      leaseDurationMs: 120_000,
+      heartbeatMs: 60_000,
     });
   });
 
@@ -31,8 +31,8 @@ describe('resolveAutomationPollingConfig', () => {
     } as NodeJS.ProcessEnv);
 
     expect(config).toEqual({
-      leaseDurationMs: 30_000,
-      heartbeatMs: 15_000,
+      leaseDurationMs: 120_000,
+      heartbeatMs: 60_000,
     });
   });
 });

@@ -41,7 +41,7 @@ import { checkRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeA
 import { isCurrentUsageLimitRecoverySource } from './connectedServices/runtimeAuth/isCurrentUsageLimitRecoveryCredential';
 import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult } from './connectedServices/continuation/continueSessionAfterUsageLimitReset';
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
-import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
+import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, TIMEOUT_FLOOR_MS, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
 import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
@@ -351,6 +351,7 @@ import { createRefreshedConnectedServiceAuthUpdatedHandler } from './connectedSe
 import {
   ConnectedServiceQuotasCoordinator,
   DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS,
+  DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS,
 } from './connectedServices/quotas/ConnectedServiceQuotasCoordinator';
 import { createConnectedServiceAccountFetchers } from './connectedServices/quotas/createConnectedServiceQuotaFetchers';
 import {
@@ -922,7 +923,9 @@ function describeResumeFence(reason: string): string {
 }
 
 // Members of a retired runner's process group normally finish their own shutdown shortly after its root.
-const OWNED_RUNNER_GROUP_TAIL_RECONCILE_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: expiry yielded runner_unknown and refused resume and spawn, so
+// the caller retried; the wait returns as soon as the group is empty.
+const OWNED_RUNNER_GROUP_TAIL_RECONCILE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const OWNED_RUNNER_GROUP_TAIL_RECONCILE_POLL_MS = 25;
 
 function resolveConnectedServiceRestartProcessGroupPid(tracked: TrackedSession): number | null {
@@ -2584,7 +2587,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             || (metadata.happyHomeDir && metadata.happyHomeDir !== configuration.happyHomeDir)
             || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null;
           const terminal = SessionTerminalMetadataSchema.safeParse(metadata.terminal);
-          const tracked = correlateTrackedSessionReport({
+          const tracked = await correlateTrackedSessionReport({
             pidToTrackedSession,
             pidToAwaiter,
             pid,
@@ -6075,7 +6078,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         );
         const sessionRunnerRestartCompletionTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_DAEMON_SESSION_RUNNER_RESTART_COMPLETION_TIMEOUT_MS,
-          60_000,
+          TIMEOUT_FLOOR_MS,
           { min: 1_000, max: 10 * 60_000 },
         );
         // Restart exit watches span the whole completion window and each probe spawns a process listing, so
@@ -7607,7 +7610,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             reservationApi: api.connectedServiceAssignmentReservations,
             quotaFreshnessMs: perSessionQuotaFreshnessMs,
             nowMs: () => Date.now(),
-            deadlineMs: 30_000,
+            // Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s: a missed deadline failed the switch and the next runtime
+            // failure triggered another switch attempt.
+            deadlineMs: TIMEOUT_FLOOR_MS,
             log: logPerSessionEvent,
           });
           const routedSwitchCoordinator = {
@@ -9520,7 +9525,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             );
             const quotaFetchLeaseMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTA_FETCH_LEASE_MS,
-              30_000,
+              DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS,
+              // The lease covers a fetch; its default is the raised fetch timeout plus 30 s.
               { min: 1_000, max: 5 * 60_000 },
             );
             const quotaFetchLeaseContentionWaitMaxMs = resolvePositiveIntEnv(
@@ -9685,7 +9691,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // profile's credential provider-account id (canonical resolver). Best-effort under a bounded
               // timeout: any read failure yields null so the candidate stays suppressed.
               readPersistedSessionAccountIdentity: async (input) => {
-                const boundedMs = 2_000;
+                // Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s; expiry suppressed the candidate until the next fanout.
+                const boundedMs = TIMEOUT_FLOOR_MS;
                 const withTimeout = async <T>(work: Promise<T>): Promise<T | null> => {
                   let timer: ReturnType<typeof setTimeout> | null = null;
                   try {
@@ -10149,7 +10156,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       });
       const machineRegistrationTimeoutMs = resolvePositiveIntEnv(
         process.env.HAPPIER_DAEMON_MACHINE_REGISTRATION_TIMEOUT_MS,
-        10_000,
+        TIMEOUT_FLOOR_MS,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; expiry retried the registration.
         { min: 250, max: 120_000 },
       );
       const machineRegistrationRetryBaseDelayMs = resolvePositiveIntEnv(
@@ -10644,6 +10652,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 // A failure recorded while the server was unreachable is re-evaluated when it returns:
                 // its cause may have been the outage itself (incident 2026-12-09, relay down 03:13 to 05:11).
                 if (daemonServerWorkOnline && !wasOnline && runtimeAuthRecoveryScheduler && !shutdownInitiated) {
+                  // Pending visible events whose delivery failed during the outage are drained now, not after their back-off.
+                  runtimeAuthRecoveryScheduler.drainPendingVisibleEventsAfterServerReconnect();
                   void runtimeAuthRecoveryScheduler.wakeArmedPoolWaitsAfterServerReconnect().then((woken) => {
                     if (woken.length > 0) {
                       logger.debug('[DAEMON RUN] Woke runtime-auth recoveries after the server connection returned', { sessionIds: woken });

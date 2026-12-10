@@ -2,6 +2,7 @@ import { statSync, utimesSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import {
   buildServiceCommandEnv,
@@ -12,6 +13,10 @@ import {
 import type { DaemonServiceInstallPlan, DaemonServiceUninstallPlan, DaemonServicePlannedCommand } from './plan';
 import { commandExistsInPath } from './commandExistsInPath';
 import { readPositiveIntEnv } from '@/utils/readPositiveIntEnv';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s for each service-manager command; launchctl commands are
+// re-run by runLaunchctlWithRetry on failure.
+const DEFAULT_SERVICE_COMMAND_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type DaemonServiceCommandFailureMode = 'best-effort' | 'strict';
 
@@ -36,7 +41,7 @@ export function assertDaemonServiceCommandsAvailable(commands: readonly DaemonSe
 
 function runCommand(command: DaemonServicePlannedCommand): { ok: boolean; out: string | null } {
   try {
-    const timeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_COMMAND_TIMEOUT_MS', 30_000);
+    const timeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_COMMAND_TIMEOUT_MS', DEFAULT_SERVICE_COMMAND_TIMEOUT_MS);
     const res = spawnBackgroundSync(command.cmd, command.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: buildServiceCommandEnv({ cmd: command.cmd, args: command.args, env: process.env }),
@@ -211,6 +216,6 @@ export async function applyDaemonServiceUninstallPlan(
       ? removals.map((removal) => ({ ...removal, beforeCommandIndex: 0 }))
       : removals,
   }, {
-    commandTimeoutMs: readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_COMMAND_TIMEOUT_MS', 30_000),
+    commandTimeoutMs: readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_COMMAND_TIMEOUT_MS', DEFAULT_SERVICE_COMMAND_TIMEOUT_MS),
   });
 }

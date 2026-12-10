@@ -12,7 +12,7 @@ type SpawnDetachedDaemonStartSync = (
   options?: Parameters<typeof spawnDetachedDaemonStartSync>[0],
 ) => Promise<{ unref?: () => void }>;
 type ReadDaemonState = () => Promise<DaemonLocallyPersistedState | null>;
-type ConfirmReplacementDaemonState = (state: DaemonLocallyPersistedState) => Promise<boolean>;
+type ConfirmReplacementDaemonState = (state: DaemonLocallyPersistedState, deadlineAtMs: number) => Promise<boolean>;
 let nextSelfRestartCorrelationSequence = 0;
 const inFlightSelfRestarts = new Map<string, Promise<RequestDaemonSelfRestartResult>>();
 
@@ -39,7 +39,7 @@ function hasAuthenticatedPingDetails(state: DaemonLocallyPersistedState): boolea
   return Boolean(httpPort && controlToken);
 }
 
-async function confirmReplacementDaemonState(state: DaemonLocallyPersistedState): Promise<boolean> {
+async function confirmReplacementDaemonState(state: DaemonLocallyPersistedState, deadlineAtMs: number): Promise<boolean> {
   if (!isPidAlive(state.pid)) return false;
 
   const httpPort = typeof state.httpPort === 'number' && Number.isFinite(state.httpPort)
@@ -58,7 +58,9 @@ async function confirmReplacementDaemonState(state: DaemonLocallyPersistedState)
         'x-happier-daemon-token': controlToken,
       },
       body: '{}',
-      signal: AbortSignal.timeout(1_000),
+      // A probe inside the confirmation loop: it may take the time the loop has left, and no longer, so a hung
+      // replacement cannot outlast the loop's deadline. It was a fixed 1 s, under which a slow answer polled again.
+      signal: AbortSignal.timeout(Math.max(1, deadlineAtMs - Date.now())),
     });
     if (!response.ok) return false;
 
@@ -123,7 +125,7 @@ export async function waitForReplacementDaemon(params: Readonly<{
         lastObserved = { ...observed, reason: 'correlation_mismatch' };
       } else if (normalizedExpectedRuntimeId && !hasAuthenticatedPingDetails(daemonState)) {
         lastObserved = { ...observed, reason: 'authenticated_ping_unavailable' };
-      } else if (await confirmReplacementStateImpl(daemonState)) {
+      } else if (await confirmReplacementStateImpl(daemonState, deadline)) {
         return true;
       } else {
         lastObserved = { ...observed, reason: 'confirmation_failed' };

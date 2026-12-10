@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { readPendingLocalId } from '@happier-dev/protocol';
+import { readPendingLocalId, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
 
 import { createConnectedServiceContinuationMessageDispatcher } from './createConnectedServiceContinuationMessageDispatcher';
@@ -38,7 +38,7 @@ describe('createConnectedServiceContinuationMessageDispatcher', () => {
       pendingAdmissionMode: 'continuation_if_no_queued_user_input',
       resumeInactiveSession: false,
       wait: false,
-      timeoutMs: 1,
+      timeoutMs: TIMEOUT_FLOOR_MS,
     });
   });
 

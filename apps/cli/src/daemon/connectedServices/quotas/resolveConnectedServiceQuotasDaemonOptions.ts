@@ -1,4 +1,4 @@
-import { parseOptionalBooleanEnv } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, parseOptionalBooleanEnv } from '@happier-dev/protocol';
 
 function parseTimeoutMs(raw: unknown): number | null {
   const value = String(raw ?? '').trim();
@@ -35,7 +35,10 @@ export function resolveConnectedServiceQuotasDaemonOptions(env: NodeJS.ProcessEn
   groupSwitchCheckJitterMs: number;
 }> {
   const parsed = parseTimeoutMs(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_FETCH_TIMEOUT_MS);
-  const timeoutMs = parsed === null ? 15_000 : Math.max(1_000, Math.min(120_000, Math.trunc(parsed)));
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 15 s.
+  const timeoutMs = parsed === null
+    ? TIMEOUT_FLOOR_MS
+    : Math.max(1_000, Math.min(120_000, Math.trunc(parsed)));
 
   const discoveryEnabled = parseOptionalBooleanEnv(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_DISCOVERY_ENABLED);
   const discoveryIntervalParsed = parsePositiveInt(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_DISCOVERY_INTERVAL_MS);

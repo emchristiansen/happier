@@ -341,4 +341,56 @@ describe('createRuntimeAuthRecoverySchedulerForDaemon', () => {
       await rm(activeServerDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
     }
   });
+
+  it('backs off failed deliveries to the cap, never gives up, and drains at once on reconnect', async () => {
+    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-runtime-auth-delivery-backoff-'));
+    const recover = vi.fn(async () => ({ status: 'credential_refreshed' as const }));
+    try {
+      const composition = createRuntimeAuthRecoverySchedulerForDaemon({
+        activeServerDir,
+        nowMs: () => 1_000,
+        recover,
+      });
+      const intake = await composition.scheduler.beginClassifiedFailure({
+        reportId: 'runtime-auth-report:delivery-backoff',
+        sessionId: 'session-delivery-backoff',
+        switchesThisTurn: 0,
+        classification,
+      });
+      await composition.scheduler.enqueueHandlerFailure({
+        reportId: 'runtime-auth-report:delivery-backoff',
+        sessionId: 'session-delivery-backoff',
+        switchesThisTurn: 0,
+        classification,
+        error: Object.assign(new Error('network'), { code: 'ECONNRESET' }),
+        expectedAttemptId: intake.attemptId,
+      });
+
+      const startedAtMs: number[] = [];
+      const deliver = vi.fn(async () => {
+        startedAtMs.push(Date.now());
+        throw new Error('delivery timed out');
+      });
+      // A short base and cap stand in for the production 10 s base and 60 s cap.
+      composition.scheduler.schedulePendingVisibleEventDrain({ delayMs: 0, retryDelayMs: 4, retryMaxDelayMs: 32, deliver });
+
+      // Never gives up: retries continue well past the ten failures that used to stop the drain.
+      await vi.waitFor(() => expect(deliver.mock.calls.length).toBeGreaterThanOrEqual(12), { timeout: 20_000, interval: 10 });
+      const gaps = startedAtMs.slice(1).map((at, index) => at - startedAtMs[index]!);
+      // The delays grow to the cap and stay there.
+      expect(gaps[0]!).toBeGreaterThanOrEqual(3);
+      for (const gap of gaps.slice(5, 11)) expect(gap).toBeGreaterThanOrEqual(31);
+
+      // A returning server connection drains at once instead of waiting out a long back-off.
+      composition.scheduler.schedulePendingVisibleEventDrain({ delayMs: 0, retryDelayMs: 30_000, retryMaxDelayMs: 60_000, deliver });
+      const callsBeforeLongBackoff = deliver.mock.calls.length;
+      await vi.waitFor(() => expect(deliver.mock.calls.length).toBeGreaterThan(callsBeforeLongBackoff), { timeout: 5_000, interval: 10 });
+      const callsDuringLongBackoff = deliver.mock.calls.length;
+      composition.scheduler.drainPendingVisibleEventsAfterServerReconnect();
+      await vi.waitFor(() => expect(deliver.mock.calls.length).toBe(callsDuringLongBackoff + 1), { timeout: 5_000, interval: 10 });
+      composition.scheduler.dispose();
+    } finally {
+      await rm(activeServerDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
+    }
+  }, 60_000);
 });
