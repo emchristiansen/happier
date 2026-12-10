@@ -4864,6 +4864,47 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(client.hasCanonicalPendingProviderInputDelivery('watchdog-original')).toBe(false);
   });
 
+  // The re-offer loop of 2026-12-10: Claude was in a long turn, the 120 s timer reported every
+  // queued input uncertain, and the server re-offered each copy to the same busy provider.
+  it('does not report custody uncertain while the bound provider is in a turn, and does once the turn ends', async () => {
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult('queued-in-turn', 2));
+    blockPendingDeliveryMock.mockResolvedValueOnce({
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 1, pendingVersion: 3 },
+    });
+    await client.materializeNextPendingMessageSafely();
+    await client.sessionTurnLifecycle.beginTurn({ provider: 'claude' });
+    // Three timeouts pass while the provider holds the input in its turn.
+    await vi.advanceTimersByTimeAsync(3 * 120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    expect(client.hasCanonicalPendingProviderInputDelivery('queued-in-turn')).toBe(true);
+    await client.sessionTurnLifecycle.cancelTurn({ provider: 'claude' });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith({
+      token: 'tok', sessionId: 's1', localId: 'queued-in-turn', reason: 'delivery_outcome_uncertain',
+    });
+  });
+
+  it('does not report a re-offered copy uncertain while the provider it went to is still bound', async () => {
+    const copy = 'send-as-new-6e9d715b67cdd1c5dbaf0ffa88cc69cb8b258f1826257e2279ecd91a39ce68b6';
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult(copy, 2));
+    await client.materializeNextPendingMessageSafely();
+    // No turn is active: an original row would be reported uncertain here (the test above).
+    await vi.advanceTimersByTimeAsync(5 * 120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    expect(client.hasCanonicalPendingProviderInputDelivery(copy)).toBe(true);
+    confirmProviderInputAccepted(client, copy);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.hasPendingProviderInputAcceptance(copy)).toBe(true);
+  });
+
   it('allows exact B past held A without redispatching retained B or trusting an empty count', async () => {
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
     await waitForCurrentPendingInputContract(client);

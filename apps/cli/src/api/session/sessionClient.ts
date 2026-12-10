@@ -647,6 +647,12 @@ const SESSION_CLIENT_TOOL_CALL_CACHE_MAX_ENTRIES = 1_000;
 // Full reasoning: docs/pending-delivery.md, "Delivery is at least once, by intent".
 const PENDING_REOFFER_DELAY_MS = 60_000;
 const PENDING_CUSTODY_OUTCOME_TIMEOUT_MS = 120_000;
+/** The server names every re-offered copy of a Pending row with this prefix (reofferPendingRowAsNewInTx). */
+const PENDING_REOFFERED_COPY_LOCAL_ID_PREFIX = 'send-as-new-';
+
+function isPendingReofferedCopyLocalId(localId: string): boolean {
+    return localId.startsWith(PENDING_REOFFERED_COPY_LOCAL_ID_PREFIX);
+}
 // Keep equal to apps/server/sources/app/session/pending/pendingMessageService.ts
 // UNCERTAIN_DELIVERY_TOMBSTONE_REASONS: both retain identity for exact late acceptance.
 const UNCERTAIN_PENDING_DELIVERY_TOMBSTONE_REASONS: ReadonlySet<string> = new Set([
@@ -2735,6 +2741,11 @@ export class ApiSessionClient extends EventEmitter {
                 && !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId);
     }
 
+    /** The bound provider is current and its turn is active, so held input waits for its next input boundary. */
+    private isProviderHoldingInputInTurn(): boolean {
+        return this.sessionTurnLifecycle.hasActiveTurn() && this.isPendingDiscoveryProducerCurrent();
+    }
+
     private schedulePendingCustodyOutcomeTimeout(localId: string): void {
         if (this.closed || this.closeStarted || this.runtimeTerminationStarted
             || !this.needsPendingCustodyOutcomeWrite(localId)
@@ -2748,6 +2759,27 @@ export class ApiSessionClient extends EventEmitter {
             if (this.closed || this.closeStarted || this.runtimeTerminationStarted
                 || !this.needsPendingCustodyOutcomeWrite(localId)) return;
             const block = this.canonicalPendingDeliveryBlocks.get(localId);
+            if (!block && isPendingReofferedCopyLocalId(localId) && this.isPendingDiscoveryProducerCurrent()) {
+                // A re-offered copy is offered at most once to a live provider: if that provider
+                // still has not answered, another copy would go to the same provider. The copy
+                // stays in custody; when the provider is replaced or stops, turnover re-offers it.
+                logger.debug('[pendingQueue] re-offered copy held by its live provider', {
+                    sessionId: this.sessionId, localId, timeoutMs,
+                });
+                this.schedulePendingCustodyOutcomeTimeout(localId);
+                return;
+            }
+            if (!block && this.isProviderHoldingInputInTurn()) {
+                // A live provider in a turn takes queued input at its next input boundary, which
+                // can be many minutes away. Its silence is not an outcome: the clock starts again,
+                // so it runs only while the provider could have taken the input. A replaced or
+                // stopped provider ends the turn or the producer generation, and the timeout acts.
+                logger.debug('[pendingQueue] provider custody outcome deferred while the provider is in a turn', {
+                    sessionId: this.sessionId, localId, timeoutMs,
+                });
+                this.schedulePendingCustodyOutcomeTimeout(localId);
+                return;
+            }
             logger.infoFile(block ? '[pendingQueue] retrying provider delivery block' : '[pendingQueue] provider custody outcome timed out', {
                 sessionId: this.sessionId, localId, timeoutMs,
             });

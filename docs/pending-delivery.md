@@ -24,6 +24,11 @@ mistake. It is the intent."
   after 60 s. A late acceptance of the tombstone is settled and the replacement is
   kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
   releases its holds and re-wakes every 60 s while rows remain.
+- **Bounds on the runner's uncertainty report** (2026-12-10).
+  The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
+  While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.
+  A re-offered copy (`send-as-new-…`) is never reported uncertain while the provider it went to is still bound: one message gets at most one re-offer per live provider.
+  A replaced or stopped provider still releases both, through turnover.
 - **Why not exactly once.** It was tried twice and deadlocked. Upstream's
   `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
   was never switched on and was retired in July 2026. Queue V2 strict custody,
@@ -280,6 +285,9 @@ remains available and Pending does not automatically resend it. Inputs rejected
 before submission remain retryable. Matching acknowledgment echoes carry
 provider-only context and are excluded from the visible transcript. Locally
 handled commands retain their explicit local settlement.
+Both runtimes observe the acknowledgment when Claude emits it, at raw ingress.
+The Agent SDK runtime reads its stream ahead of its ordered loop (`readProviderIngressAhead`), because that loop awaits durable transcript commits at every tool-call boundary.
+Observed in order, a slow server delayed acknowledgments by up to 15 minutes, past the 120 s custody timeout, so accepted prompts were reported uncertain and re-offered again and again (2026-12-10).
 
 The same owner tracks which submitted prompts still await results, separately
 from delivery acknowledgement. An attributable result can finish those prompts
