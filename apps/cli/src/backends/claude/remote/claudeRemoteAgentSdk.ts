@@ -117,6 +117,7 @@ import {
     type ClaudeRemoteProviderPromptAcceptedHandler,
     type ClaudeRemoteProviderPromptTransportFailureHandler,
 } from './providerPromptAcceptance';
+import { readProviderIngressAhead } from './providerIngressReadAhead';
 import type { ClaudeAgentSdkResultFailureKind } from './surfaceClaudeAgentSdkResultFailure';
 import type { ClaudeSubscriptionAuthTokensRefreshSelection } from '../connectedServices/claudeSubscriptionAuthTokensRefreshBridgeContract';
 import {
@@ -1920,7 +1921,16 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         }
 
         let unpublishedLaunchEffort = ultracodeSetting === true ? 'xhigh' : queryOptions.effort;
-        for await (const message of response as any) {
+        // Prompt acknowledgments settle Pending when Claude emits them, not when this ordered
+        // loop reaches them: the loop awaits durable transcript commits at every tool-call
+        // boundary, and a slow server must not turn an accepted prompt into an uncertain one.
+        const acceptedPromptEchoes = new WeakSet<object>();
+        const ingress = readProviderIngressAhead<unknown>(response as AsyncIterable<unknown>, (message) => {
+            if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
+                acceptedPromptEchoes.add(message);
+            }
+        });
+        for await (const message of ingress as AsyncIterable<any>) {
             const observedModelId = isReplaySdkMessage(message) ? null : readClaudeMainChainAssistantModelId(message);
             if (observedModelId) {
                 const launchEffort = unpublishedLaunchEffort;
@@ -1930,7 +1940,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     ...(typeof launchEffort === 'string' ? { reasoningEffort: launchEffort } : {}),
                 });
             }
-            const isAcceptedPromptEcho = promptSettlements.observeProviderMessage(message);
+            const isAcceptedPromptEcho = Boolean(message && typeof message === 'object' && acceptedPromptEchoes.has(message));
             const inboundType = (() => {
                 if (!message || typeof message !== 'object') return 'unknown';
                 const raw = (message as any).type;
