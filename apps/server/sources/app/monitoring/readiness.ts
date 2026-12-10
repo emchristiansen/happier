@@ -1,4 +1,5 @@
 import type { FastifyReply } from "fastify";
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 
 import {
     dbReadinessChecksCounter,
@@ -11,7 +12,9 @@ import { isShutdown } from "@/utils/process/shutdown";
 const MONITORING_SERVICE_NAME = 'happier-server';
 const DB_READINESS_ERROR = 'Database connectivity failed';
 const DB_READINESS_TIMEOUT_MS_ENV = 'HAPPIER_DB_READINESS_TIMEOUT_MS';
-const DEFAULT_DB_READINESS_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s; a failed readiness can make an orchestrator restart or
+// reroute the server and probe again. An override under the floor is raised to it.
+const DEFAULT_DB_READINESS_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 type DbReadinessResult = "ok" | "error";
 type DbReadinessReason = "none" | "db_error" | "db_timeout" | "backpressure" | "unknown";
@@ -30,7 +33,7 @@ function resolveDbReadinessTimeoutMs(env: NodeJS.ProcessEnv = process.env): numb
     }
 
     const parsed = Number(configured);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_DB_READINESS_TIMEOUT_MS;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, parsed) : DEFAULT_DB_READINESS_TIMEOUT_MS;
 }
 
 let inFlightDbReadinessCheck: Promise<void> | null = null;

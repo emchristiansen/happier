@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { normalizePublicReleaseRingId, type PublicReleaseRingId } from '@happier-dev/release-runtime/releaseRings';
 import { expandHomeDirPath } from '../path/expandHomeDirPath.js';
 
@@ -285,7 +286,9 @@ export async function checkRelayRuntimeHealth(params: Readonly<{
 }>): Promise<RelayRuntimeHealthResult> {
   const host = String(params.host ?? '').trim() || '127.0.0.1';
   const port = Number.isFinite(params.port) ? Math.floor(params.port) : 3005;
-  const timeoutMs = Number.isFinite(params.timeoutMs) ? Math.max(1, Math.floor(params.timeoutMs)) : 30_000;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default for a caller that passes none was 30 s; the
+  // installer and relay host pass 120 s.
+  const timeoutMs = Number.isFinite(params.timeoutMs) ? Math.max(1, Math.floor(params.timeoutMs)) : TIMEOUT_FLOOR_MS;
   const url = buildRelayRuntimeUrl({ host, port, path: params.path ?? '/v1/version' });
 
   const sleep = async (ms: number): Promise<void> => {
@@ -311,7 +314,8 @@ export async function checkRelayRuntimeHealth(params: Readonly<{
     const remaining = timeoutMs - elapsed;
     if (remaining <= 0) return last;
 
-    const attemptTimeoutMs = Math.max(1, Math.min(1_000, remaining));
+    // One attempt may use the rest of the overall wait (it was 1 s); a closed port still answers at once.
+    const attemptTimeoutMs = Math.max(1, remaining);
     let portOpen = false;
     try {
       portOpen = await params.probePortOpen({ host, port, timeoutMs: attemptTimeoutMs });

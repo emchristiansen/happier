@@ -14,7 +14,7 @@ describe("githubOAuthProvider timeouts", () => {
 
     it("uses GITHUB_HTTP_TIMEOUT_SECONDS for the token exchange request", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",
@@ -33,12 +33,12 @@ describe("githubOAuthProvider timeouts", () => {
         );
 
         await githubOAuthProvider.exchangeCodeForAccessToken({ env, code: "code" });
-        expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 7_000);
+        expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 90_000);
     });
 
     it("includes redirect_uri in the token exchange body when configured", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",
@@ -57,8 +57,8 @@ describe("githubOAuthProvider timeouts", () => {
     });
 
     it("uses GITHUB_HTTP_TIMEOUT_SECONDS for the profile fetch request", async () => {
-        applyEnvValues({ GITHUB_HTTP_TIMEOUT_SECONDS: "5" });
-        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "7" };
+        applyEnvValues({ GITHUB_HTTP_TIMEOUT_SECONDS: "75" });
+        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "90" };
 
         const setTimeoutSpy = vi
             .spyOn(globalThis, "setTimeout")
@@ -73,12 +73,12 @@ describe("githubOAuthProvider timeouts", () => {
         );
 
         await githubOAuthProvider.fetchProfile({ env, accessToken: "t" });
-        expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 7_000);
+        expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 90_000);
     });
 
     it("throws a descriptive error when token exchange returns malformed JSON", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",
@@ -103,7 +103,7 @@ describe("githubOAuthProvider timeouts", () => {
 
     it("retains token response body details when JSON parsing fails after body consumption", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",
@@ -129,7 +129,7 @@ describe("githubOAuthProvider timeouts", () => {
     });
 
     it("throws a descriptive error when profile fetch returns malformed JSON", async () => {
-        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "7" };
+        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "90" };
 
         vi.stubGlobal(
             "fetch",
@@ -147,7 +147,7 @@ describe("githubOAuthProvider timeouts", () => {
     });
 
     it("retains profile response body details when JSON parsing fails after body consumption", async () => {
-        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "7" };
+        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "90" };
 
         let consumed = false;
         vi.stubGlobal(
@@ -170,7 +170,7 @@ describe("githubOAuthProvider timeouts", () => {
 
     it("parses token exchange JSON from text when clone is unavailable", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",
@@ -199,7 +199,7 @@ describe("githubOAuthProvider timeouts", () => {
     });
 
     it("parses profile JSON from text when clone is unavailable", async () => {
-        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "7" };
+        const env: NodeJS.ProcessEnv = { GITHUB_HTTP_TIMEOUT_SECONDS: "90" };
 
         let consumed = false;
         vi.stubGlobal(
@@ -249,7 +249,7 @@ describe("githubOAuthProvider timeouts", () => {
 
     it("uses GITHUB_OAUTH_TOKEN_URL and GITHUB_API_USER_URL when provided", async () => {
         const env: NodeJS.ProcessEnv = {
-            GITHUB_HTTP_TIMEOUT_SECONDS: "7",
+            GITHUB_HTTP_TIMEOUT_SECONDS: "90",
             GITHUB_CLIENT_ID: "cid",
             GITHUB_CLIENT_SECRET: "secret",
             GITHUB_REDIRECT_URL: "https://server.example.test/v1/oauth/github/callback",

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS, TIMEOUT_FLOOR_SECONDS } from '@happier-dev/protocol';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { spawnBackgroundSync } from '../process/index.js';
@@ -1285,7 +1286,8 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
       ? await resolveLocalRelayHealth({
         baseUrl,
         healthPath: defaults.healthPath,
-        timeoutMs: 1_500,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 1.5 s; the status call waits this long only if the relay hangs.
+        timeoutMs: TIMEOUT_FLOOR_MS,
       }).catch(() => false)
       : service.active === null
         ? null
@@ -1829,7 +1831,8 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
           knownHostsMode,
           relayUrl: requestedRelayUrl,
           healthPath: defaults.healthPath,
-          maxAttempts: 30,
+          // About 60 s of one-second polls (it was 30), so the remote wait meets the 60 s floor (Eric, 2026-12-09).
+          maxAttempts: TIMEOUT_FLOOR_SECONDS,
           sleepSeconds: 1,
         });
       if (legacyHealthMismatch) {

@@ -31,6 +31,7 @@ vi.mock("./rpcForwardTimeout", () => ({
 vi.mock("./rpcMethodAvailabilityGrace", () => ({
     resolveRpcMethodAvailabilityGraceMs: (method: string) => resolveRpcMethodAvailabilityGraceMsMock(method),
     resolveRpcMethodAvailabilityPollMs: () => resolveRpcMethodAvailabilityPollMsMock(),
+    nextRpcMethodAvailabilityPollMs: (previousPollMs: number) => previousPollMs,
 }));
 
 vi.mock("./resolveRpcCallTarget", () => ({

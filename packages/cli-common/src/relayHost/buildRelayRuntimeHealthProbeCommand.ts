@@ -1,3 +1,7 @@
+import { TIMEOUT_FLOOR_SECONDS } from '@happier-dev/protocol';
+
+// Each probe attempt waits up to TIMEOUT_FLOOR_SECONDS (Eric, 2026-12-09: timeouts are at least 60 s); curl's were
+// 2 s to connect and 3 s in all, wget's 3 s. A refused connection still fails at once, so the loop polls as before.
 function quoteShellArg(value: string): string {
   const text = String(value ?? '');
   return `'${text.replace(/'/gu, `'\"'\"'`)}'`;
@@ -33,9 +37,9 @@ export function buildRelayRuntimeHealthProbeCommand(params: Readonly<{
     `MAX=${maxAttempts}`,
     'while [ "$i" -lt "$MAX" ]; do',
       '  if command -v curl >/dev/null 2>&1; then',
-    `    if curl -fsS --connect-timeout 2 --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then echo ${RELAY_RUNTIME_HEALTH_OK_TOKEN}; exit 0; fi`,
+    `    if curl -fsS --connect-timeout ${TIMEOUT_FLOOR_SECONDS} --max-time ${TIMEOUT_FLOOR_SECONDS} "$HEALTH_URL" >/dev/null 2>&1; then echo ${RELAY_RUNTIME_HEALTH_OK_TOKEN}; exit 0; fi`,
     '  elif command -v wget >/dev/null 2>&1; then',
-    `    if wget -qO- --timeout=3 --tries=1 "$HEALTH_URL" >/dev/null 2>&1; then echo ${RELAY_RUNTIME_HEALTH_OK_TOKEN}; exit 0; fi`,
+    `    if wget -qO- --timeout=${TIMEOUT_FLOOR_SECONDS} --tries=1 "$HEALTH_URL" >/dev/null 2>&1; then echo ${RELAY_RUNTIME_HEALTH_OK_TOKEN}; exit 0; fi`,
     '  else',
     '    exit 3',
     '  fi',

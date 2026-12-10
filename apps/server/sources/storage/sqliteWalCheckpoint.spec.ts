@@ -60,17 +60,20 @@ describe("resolveSqliteWalCheckpointIntervalMsFromEnv", () => {
 });
 
 describe("resolveSqliteWalCheckpointBusyTimeoutMsFromEnv", () => {
-    it("defaults to a bounded wait for reader gaps", () => {
-        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({})).toBe(5_000);
+    it("defaults to a bounded wait for reader gaps at the 60 s floor", () => {
+        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({})).toBe(60_000);
     });
 
-    it("reads an explicit timeout and the HAPPY_ alias", () => {
+    it("reads an explicit timeout and the HAPPY_ alias, raising one under the floor to it", () => {
         expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-            HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "2500",
-        })).toBe(2500);
+            HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "90000",
+        })).toBe(90_000);
         expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-            HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "1500",
-        })).toBe(1500);
+            HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "75000",
+        })).toBe(75_000);
+        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
+            HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "1500",
+        })).toBe(60_000);
     });
 
     it("allows 0 for an explicitly opportunistic checkpoint", () => {

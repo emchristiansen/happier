@@ -19,7 +19,7 @@ describe("features/bugReportsFeature", () => {
             HAPPIER_FEATURE_BUG_REPORTS__PROVIDER_URL: "https://reports.enterprise.local",
             HAPPIER_FEATURE_BUG_REPORTS__DEFAULT_INCLUDE_DIAGNOSTICS: "0",
             HAPPIER_FEATURE_BUG_REPORTS__MAX_ARTIFACT_BYTES: "4096",
-            HAPPIER_FEATURE_BUG_REPORTS__UPLOAD_TIMEOUT_MS: "15000",
+            HAPPIER_FEATURE_BUG_REPORTS__UPLOAD_TIMEOUT_MS: "90000",
             HAPPIER_FEATURE_BUG_REPORTS__ACCEPTED_ARTIFACT_KINDS: "ui-mobile,daemon",
             HAPPIER_FEATURE_BUG_REPORTS__CONTEXT_WINDOW_MS: "45000",
         } as any);
@@ -28,7 +28,7 @@ describe("features/bugReportsFeature", () => {
         expect(result.capabilities?.bugReports?.providerUrl).toBe("https://reports.enterprise.local");
         expect(result.capabilities?.bugReports?.defaultIncludeDiagnostics).toBe(false);
         expect(result.capabilities?.bugReports?.maxArtifactBytes).toBe(4096);
-        expect(result.capabilities?.bugReports?.uploadTimeoutMs).toBe(15000);
+        expect(result.capabilities?.bugReports?.uploadTimeoutMs).toBe(90000);
         expect(result.capabilities?.bugReports?.contextWindowMs).toBe(45000);
         expect(result.capabilities?.bugReports?.acceptedArtifactKinds).toEqual(["ui-mobile", "daemon"]);
     });

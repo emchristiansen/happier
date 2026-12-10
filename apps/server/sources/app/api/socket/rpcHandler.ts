@@ -19,7 +19,11 @@ import {
 } from "@happier-dev/protocol/socketRpc";
 import { checkSessionAccess, requireAccessLevel } from "@/app/share/accessControl";
 import { resolveRpcForwardTimeoutMs } from "./rpcForwardTimeout";
-import { resolveRpcMethodAvailabilityGraceMs, resolveRpcMethodAvailabilityPollMs } from "./rpcMethodAvailabilityGrace";
+import {
+    nextRpcMethodAvailabilityPollMs,
+    resolveRpcMethodAvailabilityGraceMs,
+    resolveRpcMethodAvailabilityPollMs,
+} from "./rpcMethodAvailabilityGrace";
 import { createRpcRedisRegistryCoordinator, type RpcRedisRegistryConfig } from "./rpcRedisRegistryCoordinator";
 import { resolveRpcCallTarget } from "./resolveRpcCallTarget";
 import { canRegisterSessionScopedRpcMethod } from "./sessionScopedBinding";
@@ -118,7 +122,7 @@ async function waitForRpcTargetAvailability(params: Readonly<{
     lookupRedisSocketId?: () => Promise<string | null>;
 }>): Promise<Readonly<{ targetSocket: Socket | null; targetSocketId: string | null }>> {
     const graceMs = resolveRpcMethodAvailabilityGraceMs(params.method);
-    const pollMs = resolveRpcMethodAvailabilityPollMs();
+    let pollMs = resolveRpcMethodAvailabilityPollMs();
     const deadline = Date.now() + graceMs;
 
     const initialTargetSocketId =
@@ -139,6 +143,7 @@ async function waitForRpcTargetAvailability(params: Readonly<{
     ) {
         const remainingMs = deadline - Date.now();
         await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollMs, remainingMs)));
+        pollMs = nextRpcMethodAvailabilityPollMs(pollMs);
         targetSocketId = params.lookupRedisSocketId ? await params.lookupRedisSocketId() : null;
         targetSocket = params.lookupTargetSocket() ?? targetSocket ?? null;
     }

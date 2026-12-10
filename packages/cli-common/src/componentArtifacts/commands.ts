@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { rm, stat } from 'node:fs/promises';
@@ -252,7 +253,8 @@ export async function compileBunBinary({
     }
   }
   const startedAt = Date.now();
-  const timeoutMs = 5_000;
+  // Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s; a slow file system failed a build that had succeeded.
+  const timeoutMs = TIMEOUT_FLOOR_MS;
   while (Date.now() - startedAt < timeoutMs) {
     const info = await stat(outfile).catch(() => null);
     if (info?.isFile()) return;

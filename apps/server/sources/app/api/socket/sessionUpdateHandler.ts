@@ -1,4 +1,4 @@
-import { PendingMaterializeHeldLocalIdsSchema } from "@happier-dev/protocol";
+import { PendingMaterializeHeldLocalIdsSchema, TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { socketMessageAckCounter, websocketEventsCounter } from "@/app/monitoring/metrics2";
 import {
     buildMessageUpdatedUpdate,
@@ -59,6 +59,7 @@ import { db } from "@/storage/db";
 import type { createSessionPublisherPresence, CurrentPublisherResult } from "@/app/presence/sessionPublisherPresence";
 import { coordinateAcceptedPendingSettlement } from "@/app/session/pending/acceptedPendingSettlementCoordinator";
 import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
+import { resolvePendingTransactionRetryAfterMs } from "@/app/session/pending/pendingTransactionRetryAfter";
 
 /**
  * How long a pending materialization (the claim of a session's next pending message) may go unanswered
@@ -72,7 +73,6 @@ import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
  * time, 1 s inside the runner's timeout. Before changing it, read the runner's ACK timeout.
  */
 const PENDING_MATERIALIZATION_ANSWER_BY_MS = 9_000;
-const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
 
@@ -229,10 +229,14 @@ async function resolveAuthorizedCurrentTranscriptPublisher(
  * released `message` write. Released runners (0.2.x) emit agent output as soon as the socket
  * connects and register on their first heartbeat / Runtime Activity snapshot; an in-memory
  * registration does not survive a relay restart or reconnect. The budget runs from the message's
- * receipt, so time queued behind earlier messages on the same socket is part of it and every
- * answer stays below the released client's 10s socket ACK timeout.
+ * receipt, so time queued behind earlier messages on the same socket is part of it.
+ *
+ * Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s, chosen to answer inside the released client's 10 s socket
+ * ACK timeout; on expiry the runner is told `transaction-unavailable` and retries the same intent. Coupled to
+ * the client ACK timeout (`DEFAULT_SOCKET_ACK_TIMEOUT_MS`, apps/cli/src/session/transport/shared/sessionTimeouts.ts),
+ * which is raised beside it: until a client waits longer than this, its ACK times out before the answer.
  */
-const UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS = 5_000;
+const UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS = TIMEOUT_FLOOR_MS;
 
 async function resolveMessageTranscriptPublisher(params: Readonly<{
     socket: Socket;
@@ -1127,7 +1131,7 @@ export function sessionUpdateHandler(
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
-                    retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+                    retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 });
                 return;
             }
@@ -1160,7 +1164,7 @@ export function sessionUpdateHandler(
             respond({
                 ok: false,
                 error: "transaction-unavailable",
-                retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+                retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
             });
         }, PENDING_MATERIALIZATION_ANSWER_BY_MS);
         answerBy.unref?.();
@@ -1412,7 +1416,7 @@ export function sessionUpdateHandler(
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
-                    retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+                    retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 });
                 return;
             }

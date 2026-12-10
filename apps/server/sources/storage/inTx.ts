@@ -1,3 +1,5 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
+
 import { delay } from "@/utils/runtime/delay";
 import { sqliteWriteTurns, type SqliteWriteTurn } from "@/storage/sqliteWriteTurns";
 import {
@@ -316,7 +318,10 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                 }
                 : {
                     isolationLevel: "Serializable" as const,
-                    timeout: 10_000,
+                    // Eric, 2026-12-09: timeouts are at least 60 s. The timeout was 10 s and the acquisition wait
+                    // was Prisma's default of 2 s; both now wait the floor before failing.
+                    timeout: TIMEOUT_FLOOR_MS,
+                    maxWait: TIMEOUT_FLOOR_MS,
                 };
             try {
                 return await db.$transaction(wrapped, txOpts);

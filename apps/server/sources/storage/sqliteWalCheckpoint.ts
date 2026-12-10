@@ -1,3 +1,5 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
+
 import type { PrismaClientType } from "@/storage/prisma";
 import { sqliteMaintenanceDurationHistogram } from "@/app/monitoring/metrics2";
 import { log } from "@/utils/logging/log";
@@ -15,7 +17,11 @@ import { writeConnectionActivity, type WriteConnectionPressure } from "@/storage
 // SQLite connection without making any additional frame progress. The TRUNCATE step is also
 // skipped while transactions are already waiting for the write connection (see maintainSqliteWal).
 const DEFAULT_WAL_CHECKPOINT_INTERVAL_MS = 60_000;
-const DEFAULT_WAL_CHECKPOINT_BUSY_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s. A TRUNCATE checkpoint holds new writers for up to this
+// long, but it runs only when no transaction is waiting for the write connection; on expiry nothing fails and the
+// next checkpoint comes on the interval. The busy timeout of the maintenance connection is read back through the
+// self-host SQLite options, which raise any positive value to the floor, so this states the value in force.
+const DEFAULT_WAL_CHECKPOINT_BUSY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_INCREMENTAL_VACUUM_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_INCREMENTAL_VACUUM_PAGES = 1_000;
 
@@ -87,12 +93,12 @@ export function resolveSqliteWalCheckpointIntervalMsFromEnv(env: NodeJS.ProcessE
  * Resolve how long a TRUNCATE checkpoint may wait for reader/writer gaps.
  *
  * Env: `HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS` / `HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS`
- *  - unset            -> default (5s)
+ *  - unset            -> default (60s, the floor)
  *  - "0"              -> opportunistic only
- *  - positive integer -> that many ms
+ *  - positive integer -> that many ms, raised to the 60 s floor (Eric, 2026-12-09)
  */
 export function resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(env: NodeJS.ProcessEnv): number {
-    return parseUnsignedIntegerEnv({
+    const busyTimeoutMs = parseUnsignedIntegerEnv({
         env,
         primaryKey: "HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS",
         legacyKey: "HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS",
@@ -100,6 +106,7 @@ export function resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(env: NodeJS.Proce
         maxValue: MAX_SQLITE_BUSY_TIMEOUT_MS,
         allowZero: true,
     });
+    return busyTimeoutMs === 0 ? 0 : Math.max(TIMEOUT_FLOOR_MS, busyTimeoutMs);
 }
 
 /**
