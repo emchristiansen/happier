@@ -51,3 +51,16 @@ export const PENDING_QUEUE_BATCH_LIMITS: PendingQueueBatchLimits = {
 export function measurePendingQueueBatchTextBytes(text: string): number {
   return Buffer.byteLength(text, 'utf8');
 }
+
+/**
+ * How late a queued message may reach the provider before its text carries a late-delivery line.
+ *
+ * Eric asked on 2026-12-09 (09:50 and 10:33 PST) that a message delivered long after it was sent
+ * say so, and remind the recipient to push back on senders and to detach long tool calls or use
+ * subagents; the runtime engineer set the threshold to 5 minutes the same day, in line with the
+ * standing rule that a message read more than three minutes after it was sent means the reader is
+ * overloaded.
+ * Lateness is measured on the server's clock, from the row's send time to its claim for delivery.
+ * Before changing it, re-check that rule and how late deliveries run in practice.
+ */
+export const PENDING_QUEUE_LATE_DELIVERY_AFTER_MS = 5 * 60_000;
