@@ -2,6 +2,7 @@ import { TIMEOUT_FLOOR_MS, type FeaturesResponse as ServerFeatures } from '@happ
 
 import { normalizeBaseUrl, withAbortTimeout } from '@/diagnostics/httpClient';
 import { parseServerFeatures } from './serverFeaturesParse';
+import { cappedExponentialJitterDelay } from '@/utils/time';
 
 export type CliServerFeaturesSnapshot =
   | Readonly<{ status: 'ready'; features: ServerFeatures }>
@@ -54,8 +55,8 @@ function ttlForSnapshot(snapshot: CliServerFeaturesSnapshot, failureStreak: numb
   if (snapshot.status === 'ready') return READY_TTL_MS;
   if (snapshot.status === 'unsupported') return UNSUPPORTED_TTL_MS;
   const firstTtlMs = snapshot.reason === 'response_status' ? RESPONSE_ERROR_TTL_MS : TRANSIENT_TTL_MS;
-  const doublings = Math.min(Math.max(failureStreak - 1, 0), 30);
-  return Math.min(MAX_ERROR_TTL_MS, firstTtlMs * 2 ** doublings);
+  // Jittered so that clients that failed together do not all ask again in the same instant.
+  return cappedExponentialJitterDelay(Math.max(failureStreak, 1), firstTtlMs, MAX_ERROR_TTL_MS);
 }
 
 function writeSnapshot(key: string, snapshot: CliServerFeaturesSnapshot): CliServerFeaturesSnapshot {

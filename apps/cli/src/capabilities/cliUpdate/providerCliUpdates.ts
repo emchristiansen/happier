@@ -17,13 +17,13 @@ import type { Capability, CapabilitiesDetectContextBuilder } from '@/capabilitie
 import type { CapabilitiesInvokeResponse, CapabilityDetectRequest } from '@/capabilities/types';
 import { invokeProviderCliInstall } from '@/runtime/managedTools/invokeProviderCliInstall';
 import { logger } from '@/ui/logger';
+import { cappedExponentialJitterDelay } from '@/utils/time';
 
 // A failed latest-version lookup holds off the next one for this delay, doubling with each consecutive failure up to
 // the maximum; an explicit refresh (bypassCache) still asks at once. Eric, 2026-12-09: retries must never multiply load.
 // Before, failures were not cached at all, so a failing registry was asked again on every detect.
 const LATEST_VERSION_FIRST_FAILURE_BACKOFF_MS = 5_000;
 const LATEST_VERSION_MAX_FAILURE_BACKOFF_MS = TIMEOUT_FLOOR_MS;
-const LATEST_VERSION_MAX_FAILURE_DOUBLINGS = 30;
 
 type InstalledCli = Readonly<{
   command: string;
@@ -109,8 +109,8 @@ export function withProviderCliUpdates(cap: Capability, agentId: AgentId, deps: 
         return facts;
       } catch (error) {
         const count = (latestVersionFailures.get(key)?.count ?? 0) + 1;
-        const doublings = Math.min(count - 1, LATEST_VERSION_MAX_FAILURE_DOUBLINGS);
-        const backoffMs = Math.min(LATEST_VERSION_MAX_FAILURE_BACKOFF_MS, LATEST_VERSION_FIRST_FAILURE_BACKOFF_MS * 2 ** doublings);
+        // Jittered so that daemons that failed together do not all ask the registry again in the same instant.
+        const backoffMs = cappedExponentialJitterDelay(count, LATEST_VERSION_FIRST_FAILURE_BACKOFF_MS, LATEST_VERSION_MAX_FAILURE_BACKOFF_MS);
         latestVersionFailures.set(key, { count, retryAtMs: nowMs() + backoffMs });
         logger.debug(`[capabilities] latest version lookup failed for ${agentId}: ${error instanceof Error ? error.message : String(error)}`);
         return null;

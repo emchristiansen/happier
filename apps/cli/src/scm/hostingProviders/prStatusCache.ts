@@ -1,5 +1,6 @@
 import type { ScmHostingProvider, ScmPullRequestSummary } from '@happier-dev/protocol';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { cappedExponentialJitterDelay } from '@/utils/time';
 
 export type PrStatusCacheKey = Readonly<{
     repoRootPath: string;
@@ -42,7 +43,6 @@ const NETWORK_ERROR_TTL_MS = 10_000;
 // key doubles it, up to MAX_ERROR_TTL_MS. Eric, 2026-12-09: retries must never multiply load. Before, a network error
 // (a gh timeout included) was retried every 10 s per pull request for as long as it lasted.
 const MAX_ERROR_TTL_MS = TIMEOUT_FLOOR_MS;
-const MAX_ERROR_TTL_DOUBLINGS = 30;
 
 function buildKey(input: PrStatusCacheKey): string {
     return JSON.stringify({
@@ -99,8 +99,8 @@ export function createPrStatusCache(params?: Readonly<{
             const rawKey = buildKey(key);
             const errorCount = (consecutiveErrors.get(rawKey) ?? 0) + 1;
             consecutiveErrors.set(rawKey, errorCount);
-            const doublings = Math.min(errorCount - 1, MAX_ERROR_TTL_DOUBLINGS);
-            const ttlMs = Math.min(MAX_ERROR_TTL_MS, resolveFirstErrorTtlMs(error.kind) * 2 ** doublings);
+            // Jittered so that pull requests that failed together do not all refetch in the same instant.
+            const ttlMs = cappedExponentialJitterDelay(errorCount, resolveFirstErrorTtlMs(error.kind), MAX_ERROR_TTL_MS);
             entries.set(buildKey(key), {
                 kind: 'error',
                 errorKind: error.kind,

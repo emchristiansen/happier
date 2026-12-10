@@ -1,6 +1,6 @@
 import { FeaturesResponseSchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createServer } from 'node:http';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   fetchServerFeaturesSnapshot,
@@ -138,6 +138,9 @@ describe('fetchServerFeaturesSnapshot', () => {
   });
 
   it('doubles the error lifetime after each consecutive failure, up to 60 s', async () => {
+    // The upper end of the jitter, so the lifetimes are exact.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1);
+    onTestFinished(() => random.mockRestore());
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const fetchMock = vi.fn(async () => {

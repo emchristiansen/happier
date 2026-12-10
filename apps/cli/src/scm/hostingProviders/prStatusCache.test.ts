@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { ScmHostingProvider, ScmPullRequestSummary } from '@happier-dev/protocol';
 
@@ -63,6 +63,9 @@ describe('prStatusCache', () => {
     });
 
     it('doubles the error lifetime after each consecutive failure, up to 60 s, and resets after a success', async () => {
+        // The upper end of the jitter, so the lifetimes are exact.
+        const random = vi.spyOn(Math, 'random').mockReturnValue(1);
+        onTestFinished(() => random.mockRestore());
         const mod = await import('./prStatusCache');
         let now = 0;
         const cache = mod.createPrStatusCache({ now: () => now });

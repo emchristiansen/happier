@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { runCommandCapture } from '@happier-dev/cli-common/process';
 import { fetchProviderCliLatestVersion, installProviderCli } from '@happier-dev/cli-common/providers';
@@ -104,6 +104,9 @@ describe.skipIf(process.platform === 'win32')('withProviderCliUpdates', () => {
   });
 
   it('reports an unknown latest version and backs off the next lookup with a growing delay', async () => {
+    // The upper end of the jitter, so the lifetimes are exact.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1);
+    onTestFinished(() => random.mockRestore());
     let now = 0;
     const fetchLatestVersion = vi.fn(async () => {
       throw new Error('registry unavailable');
