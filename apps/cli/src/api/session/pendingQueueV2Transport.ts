@@ -8,6 +8,7 @@ import type { ClientToServerEvents, ServerToClientEvents } from '../types';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 import { createSocketAckError, emitSocketWithAck } from '@/session/transport/shared/socketAck';
 import {
+    TIMEOUT_FLOOR_MS,
     ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
     AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
@@ -559,7 +560,7 @@ async function fetchPendingQueueV2List(params: {
         `${serverUrl}/v2/sessions/${encodeURIComponent(params.sessionId)}/pending`,
         {
             headers: buildSessionRunnerHttpHeaders(params.token),
-            timeout: 10_000,
+            timeout: TIMEOUT_FLOOR_MS,
             ...(params.signal ? { signal: params.signal } : {}),
         },
     );
@@ -942,7 +943,7 @@ export async function listPendingQueueV2DeliveryStatusesFromServer(params: {
             try {
                 const response = await axios.get(
                     `${resolveServerHttpBaseUrl()}/v2/sessions/${encodeURIComponent(params.sessionId)}/pending/${encodeURIComponent(localId)}/status`,
-                    { headers: buildSessionRunnerHttpHeaders(params.token), timeout: 10_000 },
+                    { headers: buildSessionRunnerHttpHeaders(params.token), timeout: TIMEOUT_FLOOR_MS },
                 );
                 const status = parsePendingDeliveryStatusV1(response?.data?.deliveryStatus);
                 if (response?.data?.localId !== localId || !status) throw new Error('Invalid exact pending delivery status');
@@ -1006,7 +1007,7 @@ export async function discardPendingQueueV2Messages(params: {
             await axios.post(
                 `${serverUrl}/v2/sessions/${params.sessionId}/pending/${encodeURIComponent(localId)}/discard`,
                 { reason: params.reason },
-                { headers: buildSessionRunnerHttpHeaders(params.token), timeout: 10_000 },
+                { headers: buildSessionRunnerHttpHeaders(params.token), timeout: TIMEOUT_FLOOR_MS },
             );
             discarded += 1;
         } catch (error) {
@@ -1019,7 +1020,9 @@ export async function discardPendingQueueV2Messages(params: {
     return discarded;
 }
 
-const PENDING_ENQUEUE_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; an enqueue that timed out was retried. It also caps the
+// first-input retry back-off below, which now grows to the same 60 s.
+const PENDING_ENQUEUE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 // The Pending route can make four attempts with up to two seconds of acquisition
 // and ten seconds in each transaction. Allow time for retry jitter and publishing.
 const FIRST_INPUT_ENQUEUE_TIMEOUT_MS = 60_000;
@@ -1322,7 +1325,7 @@ async function postPendingQueueV2DeliveryAction(params: {
         params.body,
         {
             headers: buildSessionRunnerHttpHeaders(params.token, 'application/json'),
-            timeout: 10_000,
+            timeout: TIMEOUT_FLOOR_MS,
         },
     );
     // Handled receipts must tell an unreadable success body apart from a lost connection, so that
@@ -1480,7 +1483,7 @@ async function tryMaterializeNextViaHttp(params: {
         buildPendingMaterializeBody(params),
         {
             headers: buildSessionRunnerHttpHeaders(params.token, 'application/json'),
-            timeout: 10_000,
+            timeout: TIMEOUT_FLOOR_MS,
         },
     );
     const data = response?.data;
@@ -1690,7 +1693,7 @@ export async function requestPendingQueueV2SteerNow(params: {
         { requestedAction },
         {
             headers: buildSessionRunnerHttpHeaders(params.token, 'application/json'),
-            timeout: 10_000,
+            timeout: TIMEOUT_FLOOR_MS,
         },
     );
     const data = response?.data;

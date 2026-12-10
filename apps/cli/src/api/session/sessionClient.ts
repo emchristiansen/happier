@@ -84,7 +84,7 @@ import {
     bootstrapAccountSettingsContext,
     refreshActiveAccountSettingsFromServer,
 } from '@/settings/accountSettings/bootstrapAccountSettingsContext';
-import { AcceptedPendingSettlementResponseV1Schema, AccountSettingsV2GetResponseSchema } from '@happier-dev/protocol';
+import { AcceptedPendingSettlementResponseV1Schema, AccountSettingsV2GetResponseSchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import {
     getActiveAccountSettingsSnapshot,
     subscribeActiveAccountSettingsSnapshot,
@@ -632,7 +632,8 @@ type ConnectedSessionSetup = {
 // How long a `thinking=true` keepalive may persist against an already-terminal turn status
 // before the publisher self-heals it to idle. Comfortably longer than a new turn's
 // status-update lag, well under the UI's ~120s thinking-freshness window.
-const STUCK_THINKING_TERMINAL_KEEPALIVE_GUARD_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15_000; the floor still fits under the 120 s window.
+const STUCK_THINKING_TERMINAL_KEEPALIVE_GUARD_MS = TIMEOUT_FLOOR_MS;
 const SESSION_CLIENT_RECEIVED_MESSAGE_ID_CACHE_MAX_ENTRIES = 1_000;
 const SESSION_CLIENT_TOOL_CALL_CACHE_MAX_ENTRIES = 1_000;
 // DELIVERY IS AT LEAST ONCE, BY INTENT (Eric, 2026-11-30).
@@ -2109,7 +2110,7 @@ export class ApiSessionClient extends EventEmitter {
 
     async waitForProviderInputTerminalOutcome(
         localId: string,
-        timeoutMs = 10_000,
+        timeoutMs = TIMEOUT_FLOOR_MS,
         abortSignal?: AbortSignal,
     ): Promise<Readonly<{
         kind: 'accepted' | 'rejected_before_effect' | 'pending';
@@ -4861,7 +4862,7 @@ export class ApiSessionClient extends EventEmitter {
             return this.metadata;
         }
 
-        const timeoutMs = typeof opts?.timeoutMs === 'number' ? opts.timeoutMs : 15_000;
+        const timeoutMs = typeof opts?.timeoutMs === 'number' ? opts.timeoutMs : TIMEOUT_FLOOR_MS;
 
         if (this.metadataVersion < 0) {
             void this.syncSessionSnapshotFromServer({ reason: 'waitForMetadataUpdate' });
@@ -5060,7 +5061,7 @@ export class ApiSessionClient extends EventEmitter {
                 this.sessionMessageCommitRetry.complete(retryToken);
                 throw new Error(`Exact message commit ACK for ${localId} did not provide durable didWrite disposition`);
             }
-            const recovered = await this.recoverMaterializedLocalId(localId, { maxWaitMs: 12_000 });
+            const recovered = await this.recoverMaterializedLocalId(localId, { maxWaitMs: TIMEOUT_FLOOR_MS });
             if (recovered.status === 'unsupported') {
                 this.scheduleCommitRetry(retryToken);
                 logger.debug('[SOCKET] Persisted transcript commit confirmation unsupported by server after ACK timeout', {

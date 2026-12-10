@@ -9,6 +9,7 @@ import {
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError } from '@happier-dev/protocol/rpcErrors';
 import {
+  TIMEOUT_FLOOR_MS,
   HAPPIER_SESSION_MESSAGE_PROVENANCE_META_KEY,
   findSessionTurnByUserMessageSeq,
   SessionMessageProvenanceV1Schema,
@@ -209,6 +210,10 @@ type CurrentPromptDeliveryOutcome =
   | Readonly<{ kind: 'missing' }>;
 
 const CURRENT_PROMPT_DELIVERY_POLL_MS = 250;
+// Eric, 2026-12-09: timeouts are at least 60 s. The pending-queue wake probe and the direct wake nudge each capped
+// their RPC at 5_000; a slow probe was read as an unservable session and the send failed. Both still stay within
+// the caller's own timeoutMs.
+const PENDING_QUEUE_WAKE_RPC_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function formatBlockedPromptDeliveryFailure(reason: PendingQueueDeliveryBlockedReason): string {
   return `Current turn failed: pending delivery blocked (${reason})`;
@@ -634,7 +639,7 @@ export async function sendSessionMessage(params: Readonly<{
             ctx: sessionTarget.ctx,
             method,
             request,
-            timeoutMs: Math.min(5_000, params.timeoutMs),
+            timeoutMs: Math.min(PENDING_QUEUE_WAKE_RPC_TIMEOUT_MS, params.timeoutMs),
           }),
           isMethodUnavailable: (error) => isRpcMethodNotAvailableError(error) || isRpcMethodNotFoundError(error),
         })
@@ -665,7 +670,7 @@ export async function sendSessionMessage(params: Readonly<{
       ctx: sessionTarget.ctx,
       method: `${sessionId}:${SESSION_RPC_METHODS.SESSION_PENDING_QUEUE_WAKE_V1}`,
       request: { protocolVersion: 1 },
-      timeoutMs: Math.min(5_000, params.timeoutMs),
+      timeoutMs: Math.min(PENDING_QUEUE_WAKE_RPC_TIMEOUT_MS, params.timeoutMs),
     }).catch(() => undefined);
   }
 
