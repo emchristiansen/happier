@@ -86,6 +86,8 @@ export type CurrentPublisherResult =
         status: "current";
         runtimeActivityProjectionRead: StoredSessionRuntimeActivityProjectionResult;
         committedFence: Date;
+        /** The registration generation. Heartbeats move the fence; only a replacing registration moves this. */
+        publisherGeneration: bigint;
         sessionUpdatedAt: Date;
       }
     | { status: "unregistered" }
@@ -767,6 +769,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                         status: "current",
                         runtimeActivityProjectionRead: readStoredSessionRuntimeActivityProjectionResult(session),
                         committedFence: new Date(registration.committedFence.getTime()),
+                        publisherGeneration: registration.publisherGeneration,
                         sessionUpdatedAt: session.updatedAt,
                     },
                     reachability: { kind: "unchanged" },
@@ -816,6 +819,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 status: "current",
                 runtimeActivityProjectionRead: readStoredSessionRuntimeActivityProjectionResult(session),
                 committedFence: new Date(registration.committedFence.getTime()),
+                publisherGeneration: registration.publisherGeneration,
                 sessionUpdatedAt: reread.updatedAt,
             },
             reachability: {
