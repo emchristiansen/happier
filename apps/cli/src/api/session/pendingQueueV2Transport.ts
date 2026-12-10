@@ -46,6 +46,8 @@ export type PendingQueueMaterializedMessage = {
     content: SessionMessageContent | null;
     createdAt: number | null;
     updatedAt: number | null;
+    /** When the server made this claim; absent from a server that does not report it. */
+    claimedAt?: number | null;
     deliveryState?: PendingMaterializationDeliveryState | null;
     deliveryStateMalformed?: boolean;
     requestedAction?: PendingRequestedActionV1;
@@ -788,6 +790,7 @@ function parseMaterializedMessage(value: unknown): PendingQueueMaterializedMessa
         content: parsedContent.success ? parsedContent.data : null,
         createdAt: parseMaterializedMessageTimestamp(record.createdAt),
         updatedAt: parseMaterializedMessageTimestamp(record.updatedAt),
+        ...(typeof record.claimedAt === 'number' ? { claimedAt: parseMaterializedMessageTimestamp(record.claimedAt) } : {}),
         ...(parsedRequestedAction.success ? { requestedAction: parsedRequestedAction.data } : {}),
         ...(parsedProviderAction.success ? { providerAction: parsedProviderAction.data } : {}),
         deliveryState: deliveryState.deliveryState,

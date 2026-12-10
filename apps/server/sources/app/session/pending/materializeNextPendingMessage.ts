@@ -73,7 +73,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made (a rejoin reports the original claim). */ claimedAt: Date };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -118,6 +118,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    sentAt: true,
+                    claimedAt: true,
                     updatedAt: true,
                 },
             });
@@ -163,8 +165,9 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     content,
                     requestedAction: requestedAction.data,
                     providerAction,
-                    createdAt: claimed.createdAt,
+                    createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    claimedAt: claimed.claimedAt ?? claimed.updatedAt,
                 },
                 participantCursorsPending: [],
                 pendingCount: session.pendingCount,
@@ -455,6 +458,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    sentAt: true,
                     updatedAt: true,
                 },
             });
@@ -686,6 +690,9 @@ async function materializeNextPendingMessageInTx(
                 }
 
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
+                // The claim time is recorded and reported, so a reader is told how late a message is from
+                // its send time to this claim, both on the server's clock, however the row changes later.
+                const claimedAt = new Date();
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -697,6 +704,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        claimedAt,
                     },
                 });
                 if (claimed.count === 0) {
@@ -777,8 +785,9 @@ async function materializeNextPendingMessageInTx(
                         content,
                         requestedAction,
                         providerAction,
-                        createdAt: nextPending.createdAt,
+                        createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
+                        claimedAt,
                     },
                     participantCursorsPending,
                     pendingCount: session.pendingCount,
