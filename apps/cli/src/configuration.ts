@@ -487,6 +487,9 @@ class Configuration {
       { min: 10, max: 2_000, default: 50 },
     );
     // Default: 15s. Set to 0 to disable waiting.
+    // An exception to the 60 s floor (TIMEOUT_FLOOR_MS): the wait for a stopped session runner to exit, a grace after a
+    // deliberate stop.
+    // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
     this.daemonStopSessionWaitForExitMs = resolveIntEnvWithBounds(
       'HAPPIER_DAEMON_STOP_SESSION_WAIT_FOR_EXIT_MS',
       { min: 0, max: 60_000, default: 15_000 },

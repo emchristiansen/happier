@@ -2632,6 +2632,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const daemonSpawnAttemptRegistry = createDaemonSpawnAttemptRegistry({
           ttlMs: acceptedSpawnNonceTtlMs,
         });
+        // An exception to the 60 s floor (TIMEOUT_FLOOR_MS), as DEFAULT_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS in
+        // controlClient.ts: the grace in-flight spawns get when the daemon stops.
+        // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
         const shutdownSpawnDrainGraceMs = resolvePositiveIntEnv(
           process.env.HAPPIER_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS,
           10_000,
@@ -2652,6 +2655,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 	          await connectedServiceQuotasLoopHandle.stop();
 	          connectedServiceQuotasLoopHandle = null;
 	        };
+        // The three 2 s shutdown flushes below are an exception to the 60 s floor (TIMEOUT_FLOOR_MS): each bounds how long
+        // a deliberate shutdown waits to write pending state, and logs what did not drain.
+        // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 	        const flushConnectedServiceQuotaPersistenceForShutdown = async (): Promise<void> => {
 	          const result = await connectedServiceQuotaRuntime?.flushInBandQuotaPersistence(2_000);
           if (!result?.timedOut) return;
