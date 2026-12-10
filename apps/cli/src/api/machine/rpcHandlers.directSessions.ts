@@ -1,12 +1,14 @@
 import type { DirectSessionTakeoverRequest, DirectSessionTakeoverPersistRequest } from '@happier-dev/protocol';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import {
+  TIMEOUT_FLOOR_MS,
   DIRECT_SESSION_TAKEOVER_ACTION_IDS,
   DirectSessionAttachRequestSchema,
   DirectSessionCandidateDeleteRequestSchema,
   DirectSessionDetachRequestSchema,
   DirectSessionFollowPolicySetRequestSchema,
   DirectSessionLinkEnsureRequestSchema,
+  DirectSessionRetentionRequestSchema,
   DirectSessionStatusGetRequestSchema,
   DirectSessionTakeoverPersistRequestSchema,
   DirectSessionTakeoverRequestSchema,
@@ -14,13 +16,16 @@ import {
   DirectSessionsCandidatesListRequestSchema,
   DirectTranscriptPageRequestSchema,
   DirectTranscriptReadAfterRequestSchema,
+  LocalHistoryRpcRequestSchema,
   normalizeCodexBackendMode,
+  type LocalHistoryRpcResponse,
   type DirectSessionAttachResponse,
   type DirectSessionCandidateDeleteResponse,
   type DirectSessionDetachResponse,
   type DirectSessionFollowPolicySetResponse,
   type DirectSessionTranscriptDeltaEphemeral,
   type DirectSessionLinkEnsureResponse,
+  type DirectSessionRetentionResponse,
   type DirectSessionStatusGetResponse,
   type DirectSessionTakeoverPersistResponse,
   type DirectSessionTakeoverResponse,
@@ -32,7 +37,7 @@ import {
 
 import { readCredentials } from '@/persistence';
 import { listSessionMarkers } from '@/daemon/sessionRegistry';
-import { getDirectSessionProviderOps } from '@/backends/catalog';
+import { getDirectSessionProviderOps, readLocalHistoryKeptDueAtMsThroughCatalog } from '@/backends/catalog';
 import { DirectSessionsProviderUnavailableError } from '@/backends/directSessions/providerOps';
 
 import type { ActionOperationRunner } from '@/daemon/actionOperations/actionOperationRunner';
@@ -120,13 +125,15 @@ function resolveRecentActivityWindowMs(): number {
   return Math.max(1000, Math.min(60 * 60 * 1000, configured));
 }
 
+// Eric, 2026-12-09: timeouts are at least 60 s. The viewer lease default was 45_000 and its floor 1_000; both are now
+// the floor, so a slow renewal does not end a follow that the viewer then has to attach again.
 function resolveDirectSessionAttachLeaseTtlMs(requestedTtlMs: number | undefined): number {
   const raw = Number.parseInt(String(process.env.HAPPIER_DIRECT_SESSIONS_ATTACH_LEASE_TTL_MS ?? ''), 10);
-  const defaultTtlMs = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 45_000;
+  const defaultTtlMs = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
   const configured = typeof requestedTtlMs === 'number' && Number.isFinite(requestedTtlMs) && requestedTtlMs > 0
     ? Math.trunc(requestedTtlMs)
     : defaultTtlMs;
-  return Math.max(1_000, Math.min(15 * 60_000, configured));
+  return Math.max(TIMEOUT_FLOOR_MS, Math.min(15 * 60_000, configured));
 }
 
 function isPidAlive(pid: number): boolean {
@@ -144,9 +151,56 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
   stopSession?: (sessionId: string) => Promise<boolean>;
   actionOperations?: Readonly<{ runner: ActionOperationRunner; getScope: () => Promise<ActionOperationAccessScope> }>;
   emitDirectSessionTranscriptUpdate?: (payload: DirectSessionTranscriptDeltaEphemeral) => void;
+  publishKeptDueAtMs?: (dueAtMs: number | null) => Promise<void>;
 }>): void {
   const { rpcHandlerManager, emitDirectSessionTranscriptUpdate } = params;
   const followLeaseManager = createDirectSessionFollowLeaseManager();
+  const warnKeptNoticeFailure = () => {
+    logger.warn('[directSessions.rpc.localHistory] could not publish the next kept-session notice');
+  };
+
+  rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_DIRECT_SESSION_RETENTION, async (raw: unknown): Promise<DirectSessionRetentionResponse> => {
+    const parsed = DirectSessionRetentionRequestSchema.safeParse(raw);
+    if (!parsed.success) return { ok: false, errorCode: 'invalid_request' };
+    const validatedSource = validateDirectMachineSource({
+      providerId: parsed.data.providerId,
+      source: parsed.data.source,
+      env: process.env,
+    });
+    if (!validatedSource.ok) return { ok: false, errorCode: 'invalid_request' };
+    try {
+      const provider = await getDirectSessionProviderOps(parsed.data.providerId);
+      if (!provider.retention) return { ok: false, errorCode: 'provider_unavailable' };
+      const retention = await provider.retention({ ...parsed.data, source: validatedSource.source });
+      if (parsed.data.operation === 'write' && retention.writable && provider.localHistory && params.publishKeptDueAtMs) {
+        await readLocalHistoryKeptDueAtMsThroughCatalog().then(params.publishKeptDueAtMs).catch(warnKeptNoticeFailure);
+      }
+      return { ok: true, retention };
+    } catch (error) {
+      return { ok: false, errorCode: error instanceof DirectSessionsProviderUnavailableError ? 'provider_unavailable' : 'internal_error' };
+    }
+  });
+
+  rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_LOCAL_HISTORY, async (raw: unknown): Promise<LocalHistoryRpcResponse> => {
+    const parsed = LocalHistoryRpcRequestSchema.safeParse(raw);
+    if (!parsed.success) return { ok: false, errorCode: 'invalid_request' };
+    try {
+      const { providerId, source } = parsed.data;
+      const validatedSource = validateDirectMachineSource({ providerId, source, env: process.env });
+      if (!validatedSource.ok) return { ok: false, errorCode: 'invalid_request' };
+      const provider = await getDirectSessionProviderOps(providerId);
+      if (!provider.localHistory) return { ok: false, errorCode: 'provider_unavailable' };
+      const result = await provider.localHistory({ ...parsed.data, source: validatedSource.source });
+      if (result.ok && result.keptDueAtMs !== undefined) {
+        await params.publishKeptDueAtMs?.(result.keptDueAtMs).catch(warnKeptNoticeFailure);
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof DirectSessionsProviderUnavailableError) return { ok: false, errorCode: 'provider_unavailable' };
+      logger.debug('[directSessions.rpc.localHistory] operation failed', error);
+      return { ok: false, errorCode: 'internal_error' };
+    }
+  });
 
   rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_DIRECT_SESSION_ATTACH, async (raw: unknown) => {
     const parsed = DirectSessionAttachRequestSchema.safeParse(raw);

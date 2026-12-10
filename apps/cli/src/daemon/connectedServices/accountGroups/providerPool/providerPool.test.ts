@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ConnectedServiceAuthGroupV1Schema, type ConnectedServiceAuthGroupV1 } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 
 import {
   bindConnectedServicesToProviderPools,
@@ -228,29 +229,50 @@ it('rewrites under the session lock from the binding current there, also in the 
   });
 });
 
-describe('migrateDirectBindingsToProviderPools for a runner the daemon holds no metadata for (2026-12-08)', () => {
-  it('rewrites the server-stored single-account binding of a terminal-launched Claude role session to claude-all', async () => {
-    // A runner the daemon did not spawn: no spawn options, and it has not reported its metadata yet.
-    const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31 };
+describe('repairing a direct binding stored on the relay', () => {
+  it.each([
+    { webhook: 'absent', spawn: false },
+    { webhook: 'confirmed', spawn: false },
+    { webhook: 'confirmed', spawn: true },
+    { webhook: 'pending', spawn: false },
+  ] as const)('repairs a stored direct binding with $webhook webhook and direct spawn=$spawn', async ({ webhook, spawn }) => {
+    const direct = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } } as const;
+    const member = { assignment: 'per_session', profileId: 'work', decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+    const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31,
+      ...(spawn ? { spawnOptions: { directory: '/project', connectedServices: direct } } : {}),
+      ...(webhook !== 'absent' ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', connectedServices: {
+        v: 1, bindingsByServiceId: { 'claude-subscription': {
+          source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work',
+          ...(webhook === 'confirmed' ? { member } : {
+            appliedProfileId: 'work',
+            materializedAssignment: { profileId: 'spare', decisionId: 'pending', reason: 'initial_sampled', materializedAtMs: 2 },
+          }),
+        } },
+      } }) } : {}),
+    };
     const storedOnServer: Array<Readonly<{ sessionId: string; bindings: unknown }>> = [];
     const outcomes = await migrateDirectBindingsToProviderPools({
       sessions: [roleSession],
       listConnectedServiceAuthGroups: async () => [claudeAll],
       runExclusiveForSession: async (_sessionId, operation) => await operation(),
       readStoredSessionBindings: async (sessionId) => sessionId === 'sess-role'
-        ? { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } }
-        : null,
+        ? direct : null,
       registerCurrentTargets: () => {},
-      persistSpawnOptions: async () => { throw new Error('a runner without spawn options has no respawn descriptor to write'); },
+      persistSpawnOptions: async (tracked) => {
+        expect(spawn).toBe(true);
+        expect(tracked.spawnOptions?.connectedServices).toEqual({
+          v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } },
+        });
+      },
       rewriteStoredSessionBindings: async ({ sessionId, rewrite }) => {
-        const next = rewrite({ v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } });
+        const next = rewrite(direct);
         if (next) storedOnServer.push({ sessionId, bindings: next });
       },
     });
     expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-role', pid: 31, rewrittenServiceIds: ['claude-subscription'] }]);
     expect(storedOnServer).toEqual([{
       sessionId: 'sess-role',
-      bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work' } } },
+      bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work', ...(webhook === 'confirmed' ? { member } : {}) } } },
     }]);
   });
 });

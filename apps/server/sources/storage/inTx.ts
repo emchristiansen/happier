@@ -4,7 +4,6 @@ import { delay } from "@/utils/runtime/delay";
 import { sqliteWriteTurns, type SqliteWriteTurn } from "@/storage/sqliteWriteTurns";
 import {
     readSqliteTransactionConfigFromEnv,
-    readSqliteWriteTurnHoldBoundMs,
     readTransactionMaxRetriesFromEnv,
     type SqliteTransactionConfig,
 } from "@/storage/sqliteTransactionConfig";
@@ -204,7 +203,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
         // The wait for the first attempt starts on arrival, so the slow-wait log covers the wait for a turn.
         const firstWait = beginWriteConnectionWait(registration);
         committed = await sqliteWriteTurns.run({
-            holdBoundMs: readSqliteWriteTurnHoldBoundMs(sqliteTransactionConfig),
+            bound: { kind: "transaction-start", timeoutMs: sqliteTransactionConfig.timeoutMs },
             callSite: () => writeConnectionActivity.callSiteOf(firstWait.token) ?? readAfterTxCallSite(registration),
             writer: async (turn) => await attemptUntilCommitted({
                 fn,
@@ -297,6 +296,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     let noProgressReported = false;
     let wrapped = async (tx: Tx) => {
         transactionCallbackEntered = true;
+        params.turn?.transactionStarted();
         if (writeToken) writeConnectionActivity.acquired(writeToken);
         (tx as any)[symbol] = [];
         let result = await fn(tx);
@@ -327,6 +327,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                 return await db.$transaction(wrapped, txOpts);
             } finally {
                 if (attemptWait) endWriteConnectionWait(attemptWait);
+                params.turn?.transactionSettled();
             }
         } catch (e) {
             const acquisitionTimeout = isTransactionAcquisitionTimeout(e) && !transactionCallbackEntered;

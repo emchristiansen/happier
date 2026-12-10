@@ -22,7 +22,7 @@ import {
 import {
     resolveSqliteIncrementalVacuumIntervalMsFromEnv,
     resolveSqliteIncrementalVacuumPagesFromEnv,
-    resolveSqliteWalCheckpointBusyTimeoutMsFromEnv,
+    SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
     resolveSqliteWalCheckpointIntervalMsFromEnv,
     startSqliteIncrementalVacuumWorker,
     startSqliteWalCheckpointWorker,
@@ -55,6 +55,7 @@ import { startPresenceRedisWorker } from '@/app/presence/presenceRedisQueue';
 import { initializeServerSentry } from '@/app/monitoring/sentry';
 import { inferAndApplyTailscaleServePublicServerUrl } from '@/app/integrations/tailscale/tailscaleServePublicUrlInference';
 import { startRetentionWorker } from '@/app/retention/runtime/startRetentionWorker';
+import { startInstanceHeartbeat } from '@/app/monitoring/instanceHeartbeat';
 import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 import { initializeServerIdentityCache } from '@/app/serverIdentity/serverIdentity';
 import { isServerFeatureEnabledForRequest } from '@/app/features/catalog/serverFeatureGate';
@@ -199,9 +200,6 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
         sqliteIncrementalVacuumIntervalMs !== null && sqliteIncrementalVacuumIntervalMs > 0;
     const shouldStartSqliteMaintenanceClient =
         shouldStartSqliteWalCheckpointWorker || shouldStartSqliteIncrementalVacuumWorker;
-    const sqliteWalCheckpointBusyTimeoutMs = shouldStartSqliteMaintenanceClient
-        ? resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(process.env)
-        : null;
     const sqliteIncrementalVacuumPages = shouldStartSqliteIncrementalVacuumWorker
         ? resolveSqliteIncrementalVacuumPagesFromEnv(process.env)
         : null;
@@ -215,8 +213,8 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
             await sqliteWalCheckpointClient.$connect();
             await applySqliteRuntimePragmas(sqliteWalCheckpointClient, {
                 ...process.env,
-                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
-                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
+                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
+                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
             });
         }
     } catch (error) {
@@ -349,6 +347,12 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
             startDatabaseMetricsUpdater();
         }
         startTimeout(livePublishers);
+        const instanceHeartbeat = startInstanceHeartbeat({ flavor, dbProvider });
+        if (instanceHeartbeat) {
+            onShutdown('instance-heartbeat', async () => {
+                instanceHeartbeat.stop();
+            });
+        }
     }
 
     //

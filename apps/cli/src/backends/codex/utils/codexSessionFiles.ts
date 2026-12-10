@@ -7,7 +7,9 @@ import { resolveConfiguredCodexHome } from '@/backends/codex/utils/resolveConfig
 
 const CODEX_NATIVE_SEARCH_MAX_DEPTH = 8;
 const CODEX_ROLLOUT_SUFFIX_PATTERN = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl(?:\.zst)?$/i;
-const CODEX_ROLLOUT_ID_PATTERN = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$/i;
+const CODEX_UUID_SOURCE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const CODEX_UUID_PATTERN = new RegExp(`^${CODEX_UUID_SOURCE}$`, 'i');
+const CODEX_ROLLOUT_ID_PATTERN = new RegExp(`^(${CODEX_UUID_SOURCE})(?:_(${CODEX_UUID_SOURCE}))?$`, 'i');
 
 export type CodexRolloutFilename = Readonly<{
   sessionId: string;
@@ -23,6 +25,13 @@ export function isCodexRolloutFilePath(path: string): boolean {
 /** Codex indexes the logical plain path even while the physical rollout is compressed. */
 export function resolveCodexLogicalRolloutPath(path: string): string {
   return /\.jsonl\.zst$/i.test(path) ? path.slice(0, -4) : path;
+}
+
+/** A plain rollout takes precedence when Codex briefly has both physical variants. */
+export function isCodexRolloutCandidate(name: string, fileNames: ReadonlySet<string>, includeCompressed = true): boolean {
+  if (!name.startsWith('rollout-') || !isCodexRolloutFilePath(name)) return false;
+  const plain = resolveCodexLogicalRolloutPath(name);
+  return plain === name || (includeCompressed && !fileNames.has(plain));
 }
 
 /** Leave decoding and append-time materialization to Codex's native rollout owner. */
@@ -53,6 +62,12 @@ export function parseCodexRolloutFilename(filePath: string): CodexRolloutFilenam
   };
 }
 
+/** The immutable physical ID is the second UUID on a continuation, or the original suffix. */
+export function readCodexPhysicalRolloutId(filePath: string): string | undefined {
+  const name = parseCodexRolloutFilename(filePath);
+  return normalizeCodexRolloutIdentity(name?.turnId ?? name?.sessionId);
+}
+
 /**
  * Codex rollout file names are usually `rollout-<ISO-timestamp>-<sessionId>.jsonl`. Newer Codex
  * continuations can append a turn UUID to the thread UUID (`<sessionId>_<turnId>`); both forms are
@@ -67,12 +82,11 @@ export function isMatchingCodexRolloutFileName(name: string, vendorResumeId: str
 
 /** Matches discovered rollout identities while preserving exact boundaries for opaque IDs. */
 export function isMatchingCodexRolloutIdentity(candidateId: string | undefined, requestedId: string): boolean {
-  return candidateId === requestedId
-    || (isUuid(candidateId) && isUuid(requestedId) && candidateId.toLowerCase() === requestedId.toLowerCase());
+  return normalizeCodexRolloutIdentity(candidateId) === normalizeCodexRolloutIdentity(requestedId);
 }
 
-function isUuid(value: string | undefined): value is string {
-  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+function normalizeCodexRolloutIdentity(id: string | undefined): string | undefined {
+  return id !== undefined && CODEX_UUID_PATTERN.test(id) ? id.toLowerCase() : id;
 }
 
 /**
@@ -120,6 +134,7 @@ export async function findCodexRolloutFileById(params: Readonly<{
   sessionsRoot: string;
   vendorResumeId: string;
   includeCompressed?: boolean;
+  recordedFileName?: string;
 }>): Promise<string | null> {
   assertOrdinaryReaderPath(params.sessionsRoot);
   async function walk(currentDir: string, depth: number): Promise<string | null> {
@@ -139,7 +154,8 @@ export async function findCodexRolloutFileById(params: Readonly<{
         }
         if (!entry.isFile()) continue;
         if (params.includeCompressed === false && entryName !== resolveCodexLogicalRolloutPath(entryName)) continue;
-        if (isMatchingCodexRolloutFileName(entryName, params.vendorResumeId)) {
+        if (isMatchingCodexRolloutFileName(entryName, params.vendorResumeId)
+          && (!params.recordedFileName || resolveCodexLogicalRolloutPath(entryName) === params.recordedFileName)) {
           const plainName = resolveCodexLogicalRolloutPath(entryName);
           return join(currentDir, fileNames.has(plainName) ? plainName : entryName);
         }

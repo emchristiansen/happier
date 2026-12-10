@@ -1,9 +1,8 @@
-import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
-
 import type { PrismaClientType } from "@/storage/prisma";
 import { sqliteMaintenanceDurationHistogram } from "@/app/monitoring/metrics2";
 import { log } from "@/utils/logging/log";
 import { writeConnectionActivity, type WriteConnectionPressure } from "@/storage/writeConnectionActivity";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 
 // Active WAL checkpoint cadence for the light/sqlite server.
 //
@@ -12,24 +11,25 @@ import { writeConnectionActivity, type WriteConnectionPressure } from "@/storage
 // WAL grows without bound, every read slows down as it scans WAL frames, and writes
 // can eventually exceed Prisma's query timeout and surface as `Socket timeout`
 // errors. The maintenance loop first advances the WAL with a non-blocking PASSIVE
-// checkpoint. It requests a bounded TRUNCATE wait only when PASSIVE leaves a real
-// uncheckpointed backlog; a reset-only wait can otherwise block the sole primary
-// SQLite connection without making any additional frame progress. The TRUNCATE step is also
-// skipped while transactions are already waiting for the write connection (see maintainSqliteWal).
+// checkpoint. It asks for a TRUNCATE only when PASSIVE leaves a real uncheckpointed backlog,
+// and skips it while transactions are already waiting for the write connection (see maintainSqliteWal).
+// A TRUNCATE and an incremental vacuum each take a write turn like any other writer, and the
+// maintenance connection never busy-waits (SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS), so maintenance
+// never holds the write turn waiting for readers: what it cannot do at once waits for the next run.
 const DEFAULT_WAL_CHECKPOINT_INTERVAL_MS = 60_000;
-// Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s. A TRUNCATE checkpoint holds new writers for up to this
-// long, but it runs only when no transaction is waiting for the write connection; on expiry nothing fails and the
-// next checkpoint comes on the interval. The busy timeout of the maintenance connection is read back through the
-// self-host SQLite options, which raise any positive value to the floor, so this states the value in force.
-const DEFAULT_WAL_CHECKPOINT_BUSY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+/**
+ * The SQLite busy timeout of the maintenance connection: none. It was 5 s, and is not raised to Eric's 60 s floor
+ * (2026-12-09) because the wait would sit in the write turn: a TRUNCATE checkpoint waiting for readers holds every
+ * writer behind it, on the server's one write connection. With no busy wait, a checkpoint or vacuum that meets a
+ * reader or writer returns at once (SQLite reports it busy) and the next run tries again; nothing fails.
+ */
+export const SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS = 0;
 const DEFAULT_INCREMENTAL_VACUUM_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_INCREMENTAL_VACUUM_PAGES = 1_000;
 
 // `setInterval` stores its delay in a 32-bit signed int. A larger value is silently
 // coerced to 1ms (with a TimeoutOverflowWarning), which would turn this into a hot loop.
 const MAX_TIMER_INTERVAL_MS = 2_147_483_647;
-// SQLite's busy timeout API also takes a signed 32-bit millisecond value.
-const MAX_SQLITE_BUSY_TIMEOUT_MS = 2_147_483_647;
 const MAX_SQLITE_INCREMENTAL_VACUUM_PAGES = 2_147_483_647;
 
 export type SqliteWalCheckpointResult = Readonly<{
@@ -87,26 +87,6 @@ export function resolveSqliteWalCheckpointIntervalMsFromEnv(env: NodeJS.ProcessE
         maxValue: MAX_TIMER_INTERVAL_MS,
         allowZero: true,
     });
-}
-
-/**
- * Resolve how long a TRUNCATE checkpoint may wait for reader/writer gaps.
- *
- * Env: `HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS` / `HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS`
- *  - unset            -> default (60s, the floor)
- *  - "0"              -> opportunistic only
- *  - positive integer -> that many ms, raised to the 60 s floor (Eric, 2026-12-09)
- */
-export function resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(env: NodeJS.ProcessEnv): number {
-    const busyTimeoutMs = parseUnsignedIntegerEnv({
-        env,
-        primaryKey: "HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS",
-        legacyKey: "HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS",
-        defaultValue: DEFAULT_WAL_CHECKPOINT_BUSY_TIMEOUT_MS,
-        maxValue: MAX_SQLITE_BUSY_TIMEOUT_MS,
-        allowZero: true,
-    });
-    return busyTimeoutMs === 0 ? 0 : Math.max(TIMEOUT_FLOOR_MS, busyTimeoutMs);
 }
 
 /**
@@ -190,9 +170,9 @@ export async function maintainSqliteWal(
     // Read at the decision, after PASSIVE: contention that began while PASSIVE ran counts.
     const writePressure = readWritePressure();
     if (writePressure.kind === "contended") {
-        // A TRUNCATE checkpoint blocks new writers for up to its busy timeout. While transactions are
-        // already waiting for the write connection, that block lands on them; PASSIVE has advanced
-        // what it can, and the next calm run truncates the backlog.
+        // A TRUNCATE checkpoint takes a write turn. While transactions are already waiting for the write
+        // connection, it would queue behind them and then hold the next ones; PASSIVE has advanced what it
+        // can, and the next calm run truncates the backlog.
         log(
             {
                 module: "storage",
@@ -203,7 +183,9 @@ export async function maintainSqliteWal(
         );
         return passive;
     }
-    return checkpointSqliteWal(client);
+    // In a write turn: no writer of ours holds the connection while it runs, and with no busy wait it never holds
+    // the turn waiting for readers.
+    return await inWriteTurn(async () => await checkpointSqliteWal(client));
 }
 
 export type SqliteWalCheckpointWorkerHandle = Readonly<{ stop: () => Promise<void> }>;
@@ -316,7 +298,8 @@ export async function incrementalVacuumSqlite(client: PrismaClientType, pages: n
         maxValue: MAX_SQLITE_INCREMENTAL_VACUUM_PAGES,
         allowZero: false,
     });
-    await client.$executeRawUnsafe(`PRAGMA incremental_vacuum(${normalizedPages});`);
+    // A vacuum writes, so it takes a write turn like any other writer.
+    await inWriteTurn(async () => await client.$executeRawUnsafe(`PRAGMA incremental_vacuum(${normalizedPages});`));
 }
 
 export type StartSqliteIncrementalVacuumWorkerOptions = Readonly<{

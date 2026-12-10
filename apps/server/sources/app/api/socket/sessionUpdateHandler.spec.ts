@@ -1508,7 +1508,118 @@ describe("sessionUpdateHandler", () => {
         expect(buildNewMessageUpdate).not.toHaveBeenCalled();
     });
 
-    it("answers typed transaction unavailability before the runner's ACK timeout while the socket mutation queue is held, then completes the claim in its place without a second answer", async () => {
+    it("joins a retried materialization to the equal one still outstanding, and runs a different one on its own", async () => {
+        let releaseMessage!: () => void;
+        createSessionMessage.mockImplementationOnce(async () => await new Promise((resolve) => {
+            releaseMessage = () => resolve({ ok: false, error: "invalid-params" });
+        }));
+        const socket = createFakeSocket();
+        registerSessionUpdateHandler(
+            "user-1",
+            socket as any,
+            { connectionType: "session-scoped", socket: socket as any, userId: "user-1", sessionId: "s-retry" } as any,
+            {
+                presence: { resolveCurrentPublisher, runAsCurrentPublisher, runAsCurrentPublisherInTx },
+                binding: { accountId: "user-1", machineId: "machine-1", sessionId: "s-retry" },
+            },
+        );
+        const heldMessage = getSocketHandler(socket, "message")({
+            sid: "s-retry",
+            message: { t: "plain", v: { type: "agent", text: "held" } },
+        }, vi.fn());
+        // The held message holds the socket's queue once it reaches the write.
+        await vi.waitFor(() => expect(typeof releaseMessage).toBe("function"));
+
+        const request = {
+            sid: "s-retry",
+            deliveryState: "provider",
+            deliveryTiming: "after_foreground_ready",
+            foregroundState: "ready",
+        };
+        // The same request with its keys in another order is the same request.
+        const retried = {
+            foregroundState: "ready",
+            deliveryTiming: "after_foreground_ready",
+            deliveryState: "provider",
+            sid: "s-retry",
+        };
+        const different = { ...request, deliveryTiming: "after_runtime_idle" };
+        const first = vi.fn();
+        const retry = vi.fn();
+        const other = vi.fn();
+        const handler = getSocketHandler(socket, "pending-materialize-next");
+        const pending = [
+            handler(request, first),
+            handler(retried, retry),
+            handler(different, other),
+        ];
+
+        releaseMessage();
+        await Promise.all([heldMessage, ...pending]);
+
+        // One claim for the request and its retry, one for the different request.
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(2);
+        expect(first).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledWith(first.mock.calls[0]![0]);
+        expect(other).toHaveBeenCalledOnce();
+
+        // Once answered, the same request runs again.
+        const later = vi.fn();
+        await handler(request, later);
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(3);
+        expect(later).toHaveBeenCalledOnce();
+    });
+
+    it("answers every joined materialization with the claim's error, then runs the same request again", async () => {
+        let releaseMessage!: () => void;
+        createSessionMessage.mockImplementationOnce(async () => await new Promise((resolve) => {
+            releaseMessage = () => resolve({ ok: false, error: "invalid-params" });
+        }));
+        const socket = createFakeSocket();
+        registerSessionUpdateHandler(
+            "user-1",
+            socket as any,
+            { connectionType: "session-scoped", socket: socket as any, userId: "user-1", sessionId: "s-retry-error" } as any,
+            {
+                presence: { resolveCurrentPublisher, runAsCurrentPublisher, runAsCurrentPublisherInTx },
+                binding: { accountId: "user-1", machineId: "machine-1", sessionId: "s-retry-error" },
+            },
+        );
+        const heldMessage = getSocketHandler(socket, "message")({
+            sid: "s-retry-error",
+            message: { t: "plain", v: { type: "agent", text: "held" } },
+        }, vi.fn());
+        await vi.waitFor(() => expect(typeof releaseMessage).toBe("function"));
+
+        materializeNextPendingMessageForCurrentPublisher.mockRejectedValueOnce(new Error("claim failed"));
+        const request = {
+            sid: "s-retry-error",
+            deliveryState: "provider",
+            deliveryTiming: "after_foreground_ready",
+            foregroundState: "ready",
+        };
+        const first = vi.fn();
+        const retry = vi.fn();
+        const handler = getSocketHandler(socket, "pending-materialize-next");
+        const pending = [handler(request, first), handler(request, retry)];
+        releaseMessage();
+        await Promise.all([heldMessage, ...pending]);
+
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
+        expect(first).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledWith(first.mock.calls[0]![0]);
+        expect(first.mock.calls[0]![0]).toMatchObject({ ok: false });
+
+        // The error cleared the outstanding request: the same request makes a claim of its own.
+        const later = vi.fn();
+        await handler(request, later);
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(2);
+        expect(later).toHaveBeenCalledOnce();
+    });
+
+    it("sends no early refusal while the socket mutation queue is held, and answers once with the claim's own result when it completes in its place", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);
         try {
@@ -1541,23 +1652,21 @@ describe("sessionUpdateHandler", () => {
                 foregroundState: "ready",
             }, callback);
 
-            await vi.advanceTimersByTimeAsync(9_500);
-            const callbackAtDeadline = callback.mock.calls.map((call) => call[0]);
-            const materializerCallsAtDeadline = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
+            // Longer than the old 9 s answer-by refusal, still inside the runner's 90 s ACK timeout.
+            await vi.advanceTimersByTimeAsync(60_000);
+            const callbackWhileHeld = callback.mock.calls.length;
+            const materializerCallsWhileHeld = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
 
             releaseMessage();
             await vi.runAllTimersAsync();
             await Promise.all([heldMessage, materialization]);
-            expect(callbackAtDeadline).toContainEqual({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: expect.any(Number),
-            });
-            expect(materializerCallsAtDeadline).toBe(0);
-            // The claim kept its place behind the held message and ran once it was released; the runner's
-            // next request rejoins what it committed, so its own result is not sent after the refusal.
+            expect(callbackWhileHeld).toBe(0);
+            expect(materializerCallsWhileHeld).toBe(0);
+            // The claim kept its place behind the held message, ran once it was released, and its own
+            // result is the one answer.
             expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
             expect(callback).toHaveBeenCalledOnce();
+            expect(callback).toHaveBeenCalledWith({ ok: false, error: "internal" });
         } finally {
             vi.useRealTimers();
         }

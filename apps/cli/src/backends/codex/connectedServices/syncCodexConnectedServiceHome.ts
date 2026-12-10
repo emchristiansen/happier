@@ -11,6 +11,7 @@ import {
 
 import { codexConnectedServiceStateSharingDescriptor } from '@/backends/codex/connectedServices/codexConnectedServiceStateSharingDescriptor';
 import { resolveConfiguredCodexHome } from '@/backends/codex/utils/resolveConfiguredCodexHome';
+import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 import { isCodexRolloutFilePath, isMatchingCodexRolloutFileName, normalizeCodexVendorResumeId, parseCodexRolloutFilename } from '@/backends/codex/utils/codexSessionFiles';
 import { resolveConnectedServiceHomesDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { isConnectedServiceStateRootWithin } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
@@ -38,7 +39,8 @@ import {
   type CodexAdmittedNativeSource,
   type CodexHomeProvenance,
 } from './codexHomeNativeSource';
-import { resolveConfiguredCodexSqliteHome } from './codexStateFileNames';
+import { withCodexAppServerClient } from '../appServer/client/withCodexAppServerClient';
+import { resolveCodexSqliteLaunch } from './codexStateFileNames';
 import { isCodexFixedJsonlStateFile, reconcileCodexSharedJsonlState } from './reconcileCodexSharedJsonlState';
 
 const CODEX_IMPORTABLE_SESSION_HOME_ENTRIES = Object.freeze([
@@ -73,6 +75,35 @@ export type CodexConnectedServiceStateSharingDiagnostic = Readonly<{
 }>;
 
 /**
+ * The caller's Codex SQLite home, recorded as part of its admitted native source: its configuration
+ * when that decides it. Otherwise, for shared state, the native app-server's own answer (upstream
+ * #1006: a guessed index is never used where managed requirements may override the configuration;
+ * upstream asks only for shared state); for isolated state, which never uses the source SQLite home,
+ * the home its environment names (CODEX_SQLITE_HOME, else CODEX_HOME), so isolated admission never
+ * starts a native process.
+ */
+async function resolveCallerCodexSqliteHome(
+  processEnv: NodeJS.ProcessEnv,
+  stateMode: CodexStateMode,
+): Promise<string> {
+  const cwd = process.cwd();
+  const store = await resolveCodexSqliteLaunch({ env: processEnv, cwd });
+  if (store.sqliteHome) return resolve(store.sqliteHome);
+  if (stateMode === 'isolated') {
+    const named = processEnv.CODEX_SQLITE_HOME?.trim();
+    return named
+      ? resolve(cwd, expandHomeDirPath(named, processEnv))
+      : resolve(resolveConfiguredCodexHome(processEnv));
+  }
+  const sqliteHome = await withCodexAppServerClient({
+    processEnv, cwd, runtimeStore: store,
+    run: async client => await client.readRuntimeSqliteHome?.() ?? null,
+  });
+  if (!sqliteHome) throw new Error('Codex native source requires a resolved SQLite home');
+  return resolve(sqliteHome);
+}
+
+/**
  * Decide, before any lock, traversal or write, which native source this materialization may use.
  *
  * The admitted source belongs to the session's homes for their whole lifecycle: once the destination or
@@ -90,6 +121,7 @@ async function admitCodexNativeSource(params: Readonly<{
   previousCodexHome: string | null;
   processEnv: NodeJS.ProcessEnv;
   activeServerDir: string | null;
+  stateMode: CodexStateMode;
 }>): Promise<CodexAdmittedNativeSource> {
   const destination = await readCodexHomeProvenance(params.destinationCodexHome);
   const previous = params.previousCodexHome && resolve(params.previousCodexHome) !== resolve(params.destinationCodexHome)
@@ -101,9 +133,22 @@ async function admitCodexNativeSource(params: Readonly<{
     }
   };
   if (params.nativeSourceAuthority === 'caller_env') {
+    const requestedHome = resolve(resolveConfiguredCodexHome(params.processEnv));
+    // A different CODEX_HOME conflicts whatever its SQLite home is. Refuse it before resolving that
+    // SQLite home, which may need the native app-server (upstream #1006) and can fail on its own.
+    for (const recorded of [destination, previous]) {
+      if (recorded?.kind === 'recorded' && recorded.source.CODEX_HOME !== requestedHome) {
+        const namedSqlite = params.processEnv.CODEX_SQLITE_HOME?.trim();
+        throw new CodexConnectedServiceNativeSourceConflictError(params.destinationCodexHome, recorded.source, {
+          CODEX_HOME: requestedHome,
+          // As the caller named it; the home alone decides this conflict.
+          CODEX_SQLITE_HOME: namedSqlite ? resolve(namedSqlite) : requestedHome,
+        });
+      }
+    }
     const requested: CodexAdmittedNativeSource = {
-      CODEX_HOME: resolve(resolveConfiguredCodexHome(params.processEnv)),
-      CODEX_SQLITE_HOME: resolve(resolveConfiguredCodexSqliteHome(params.processEnv)),
+      CODEX_HOME: requestedHome,
+      CODEX_SQLITE_HOME: await resolveCallerCodexSqliteHome(params.processEnv, params.stateMode),
     };
     refuseUnless(destination, requested);
     refuseUnless(previous, requested);
@@ -212,7 +257,7 @@ export type SyncCodexConnectedServiceHomeResult = Readonly<{
   requestedStateMode: CodexStateMode;
   effectiveStateMode: CodexStateMode;
   diagnostics: readonly CodexConnectedServiceStateSharingDiagnostic[];
-  targetSqliteHome: string;
+  targetSqliteHome: string | null;
 }>;
 
 function resolveCodexHomeSharingSettings(
@@ -422,6 +467,7 @@ export async function syncCodexConnectedServiceHome(params: Readonly<{
     previousCodexHome: params.previousCodexHome ?? null,
     processEnv: params.processEnv ?? process.env,
     activeServerDir: params.activeServerDir ?? null,
+    stateMode: settings.stateMode,
   });
   const processEnv: NodeJS.ProcessEnv = params.nativeSourceAuthority === 'recorded'
     ? admittedSource

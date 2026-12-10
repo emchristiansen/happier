@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The test sets short HAPPIER_DB_TX_* values; read them without the production 60 s floor.
+vi.mock("@/storage/sqliteTransactionConfig", async (importOriginal) =>
+    (await import("@/testkit/sqliteTransactionConfigTestFloor")).withTestTimeoutFloor(importOriginal));
+
 import { applyEnvValues, restoreEnv, snapshotEnv } from "@/testkit/env";
 import { installDbModuleMock } from "../app/api/testkit/dbMocks";
 
@@ -130,5 +134,61 @@ describe("inTx gives the SQLite write connection to callers in arrival order", (
         expect(nested).not.toBeNull();
         await nested;
         expect(order).toEqual(["outer", "nested"]);
+    });
+
+    it("ends a turn its transaction timeout after inTx entered the callback when the body never settles", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            applyEnvValues({ HAPPY_DB_PROVIDER: "sqlite", HAPPIER_DB_TX_TIMEOUT_MS: "1000" });
+            const { inTx } = await import("./inTx");
+            // The mocked boundary awaits the callback, as Prisma does, so a body that never settles keeps
+            // its `$transaction` pending.
+            void inTx(async () => await new Promise<never>(() => {}));
+            const next = inTx(async () => "next");
+            let settled = false;
+            void next.then(() => { settled = true; });
+
+            await vi.advanceTimersByTimeAsync(999);
+            expect(settled).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            await expect(next).resolves.toBe("next");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not end a turn by its bound once the transaction settled, while the writer retries", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            applyEnvValues({ HAPPY_DB_PROVIDER: "sqlite", HAPPIER_DB_TX_TIMEOUT_MS: "1000", HAPPIER_DB_TX_MAX_WAIT_MS: "1000" });
+            const { inTx } = await import("./inTx");
+            const committed: string[] = [];
+            let attempts = 0;
+            transaction.mockImplementation(async (fn: any) => {
+                attempts += 1;
+                if (attempts === 1) {
+                    // The first attempt enters its callback, then fails with a retryable conflict.
+                    await fn({});
+                    throw Object.assign(new Error("Transaction failed due to a write conflict"), { code: "P2034" });
+                }
+                if (attempts <= 4) {
+                    // Three full acquisition windows, longer than the timeout, before the retry starts.
+                    await new Promise((resolve) => setTimeout(resolve, 1_000));
+                    throw Object.assign(
+                        new Error("Transaction API error: Unable to start a transaction in the given time."),
+                        { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
+                    );
+                }
+                return await fn({});
+            });
+            const first = inTx(async () => { if (attempts > 1) committed.push("first"); });
+            const second = inTx(async () => { committed.push("second"); });
+
+            await vi.advanceTimersByTimeAsync(5_000);
+            await Promise.all([first, second]);
+            expect(committed).toEqual(["first", "second"]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

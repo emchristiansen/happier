@@ -158,6 +158,7 @@ import {
 import type { CodexChatGptTokensRefreshBridgeResponse } from '../connectedServices/refreshCodexChatGptTokensForBridge';
 import type { CodexConnectedServiceAppliedIdentity } from '../connectedServices/runtimeAppliedIdentity';
 import { applyCodexConnectedServiceAuthGeneration } from '../connectedServices/applyCodexConnectedServiceAuthGeneration';
+import { reconcileCodexResumeRolloutPath } from '../connectedServices/reconcileCodexResumeRolloutPath';
 import { applyCodexAppServerChatGptAuthTokens } from '../connectedServices/authApplication/liveAppServerApply';
 import { isCodexAuthStoreProjectionCurrent } from '../connectedServices/writeCodexAuthStoreFile';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
@@ -1153,7 +1154,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
         pumpPendingWhileActive?: (opts: ActiveTurnPendingPumpOptions) => Promise<void>;
         shouldDrainPendingMessages?: () => boolean;
-        maxPopPerWake?: number;
         drainAfterStartOrLoad?: boolean;
     }>;
     onInFlightSteerAvailabilityChange?: (available: boolean) => void;
@@ -1175,6 +1175,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         persist: (message: RuntimeSessionMediaMessage) => Promise<RuntimeSessionMediaPersistResult> | RuntimeSessionMediaPersistResult;
     }>;
     createClient?: () => Promise<DisposableCodexAppServerClient>;
+    /**
+     * Called synchronously when the provider process exits on its own (never for a disposal this
+     * runtime made), after the exited turn's steerability is cleared and before its settlement.
+     */
+    onProviderExit?: (failure: Error) => void;
 }>): Readonly<{
     getSessionId: () => string | null;
     getPublishedSessionId: () => string | null;
@@ -1282,6 +1287,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
     };
     let clientPromise: Promise<DisposableCodexAppServerClient> | null = null;
+    // True from the attached provider process's exit until another client attaches. No turn of
+    // an exited provider is live: nothing may steer it, wait on it, or start a provider for it.
+    let providerExited = false;
     let directControlInputAbort = new AbortController();
 
     const cancelPendingDirectControlInput = (): void => {
@@ -1789,7 +1797,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return Boolean(
             pendingTurn
             && turnInFlight
-            && activeTurnAcceptsSteer,
+            && activeTurnAcceptsSteer
+            && !providerExited,
         );
     };
     let activeTurnPendingPumpController: AbortController | null = null;
@@ -1806,7 +1815,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         activeTurnPendingPumpController = controller;
         void params.pendingQueue.pumpPendingWhileActive({
             abortSignal: controller.signal,
-            maxPopPerWake: params.pendingQueue.maxPopPerWake,
             // Once the native turn exists, keep the consumer armed through terminal-settling
             // windows too. The server remains the sole owner of whether a row is eligible and
             // whether it resolves to steer or interrupt-and-send.
@@ -1828,6 +1836,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         params.onInFlightSteerAvailabilityChange?.(next);
     };
     const markActiveTurnSteerable = (): void => {
+        // Work queued before the provider exited may still run; it must not revive the turn.
+        if (providerExited) return;
         activeTurnAcceptsSteer = true;
         notifyActiveTurnLifecycleChanged();
         publishInFlightSteerAvailabilityIfChanged();
@@ -1984,6 +1994,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // already marked steerable; native reviews and compaction have neither signal.
         if (!candidate.providerPrompt && !activeTurnAcceptsSteer) return null;
         while (pendingTurn?.promise === candidate.promise) {
+            // Once the provider exited, its settlement may still wait in the bridge queue, but no
+            // turn id or steerability can follow.
+            if (providerExited || !turnInFlight) return null;
             const lifecycleChange = activeTurnLifecycleChange;
             const turnId = pendingTurn.turnId ?? latestPendingTurnId;
             if (turnId && canSteerPrompt()) return turnId;
@@ -4059,10 +4072,13 @@ export function createCodexAppServerRuntime(params: Readonly<{
         });
     };
 
+    let clientLifecycle: AbortController | undefined;
     const ensureClient = async (options: Readonly<{
         reattachRetainedThread?: boolean;
     }> = {}): Promise<DisposableCodexAppServerClient> => {
         if (!clientPromise) {
+            const lifecycle = new AbortController();
+            clientLifecycle = lifecycle;
             const retainedThreadId = options.reattachRetainedThread === false ? null : threadId;
             historyBoundary.beginHydration();
             clientPromise = (params.createClient
@@ -4074,15 +4090,56 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 }))
                 .then(async (client) => {
                     const attachedClientGeneration = clientLifecycleGeneration;
+                    providerExited = false;
                     client.onExit((failure) => {
                         if (attachedClientGeneration !== clientLifecycleGeneration) return;
+                        // The provider process is gone. Notifications it sent before exiting stay
+                        // queued and still apply (final output, a terminal event); only liveness ends.
+                        providerExited = true;
                         clientPromise = null;
+                        const exitedTurn = pendingTurn;
+                        logger.info('[codex-app-server] Provider process exited', {
+                            threadId: exitedTurn?.threadId ?? threadId,
+                            turnId: exitedTurn ? (exitedTurn.turnId ?? latestPendingTurnId) : null,
+                            hadActiveTurn: exitedTurn !== null,
+                            errorName: failure.name,
+                            errorMessage: failure.message,
+                        });
+                        if (exitedTurn) {
+                            // No input can reach a turn whose provider exited. Clear its steerability at
+                            // once, outside the serialized bridge queue: settlement below waits behind
+                            // earlier bridge work, and until then every claim would be steered at it.
+                            turnInFlight = false;
+                            clearActiveTurnSteerability();
+                        }
+                        params.onProviderExit?.(failure);
+                        // Queued even when idle: a turn start this provider sent before exiting may still be
+                        // queued, and the turn it adopts must be settled too.
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
                             if (attachedClientGeneration !== clientLifecycleGeneration) return;
                             if (!pendingTurn) return;
+                            // Settle the turn the provider was running, never a later one. When it was idle,
+                            // settle the turn its queued notifications adopted; as before this change, that
+                            // check cannot tell such a turn from one a replacement client started meanwhile.
+                            if (exitedTurn && pendingTurn.promise !== exitedTurn.promise) return;
+                            // A turn adopted after the exit is not in flight either.
+                            turnInFlight = false;
+                            clearActiveTurnSteerability();
+                            // Settle it only if nothing queued before the exit settled it already.
+                            if (scheduledPendingTurnFlushReason !== null) {
+                                // A terminal event arrived before the exit; it wins over the exit.
+                                await finishPendingTurn({
+                                    flushReason: scheduledPendingTurnFlushReason,
+                                    insideBridgeWork: true,
+                                });
+                                return;
+                            }
                             await abortPendingTurnWithFailure(failure);
                         }).catch((error) => {
-                            logger.debug('[codex-app-server] Failed to settle pending turn after app-server exit', error);
+                            logger.info('[codex-app-server] Failed to settle pending turn after provider exit', {
+                                errorName: error instanceof Error ? error.name : typeof error,
+                                errorMessage: error instanceof Error ? error.message : String(error),
+                            });
                         });
                     });
                     client.registerNotificationHandler('turn/started', (notificationParams) => {
@@ -4418,21 +4475,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         }
                     }
                     if (retainedThreadId) {
-                        return resumeThread(client, retainedThreadId, {
-                            preserveRequestedThreadId: true,
-                        }).then(async (resumedThread) => {
-                            await applyStartOrLoadResponse(
-                                client,
-                                resumedThread.nextThreadId,
-                                resumedThread.response,
-                            );
-                            return client;
-                        });
+                        try {
+                            const resumedThread = await resumeThread(client, retainedThreadId, {
+                                signal: lifecycle.signal,
+                                preserveRequestedThreadId: true,
+                            });
+                            lifecycle.signal.throwIfAborted();
+                            await applyStartOrLoadResponse(client, resumedThread.nextThreadId, resumedThread.response);
+                        } catch (error) {
+                            await client.dispose().catch(cleanupError => {
+                                logger.debug('[codex-app-server] Retained reattach cleanup failed', cleanupError);
+                            });
+                            throw error;
+                        }
                     }
                     return client;
                 })
                 .catch((error) => {
-                    clientPromise = null;
+                    if (clientLifecycle === lifecycle) clientPromise = null;
                     throw error;
                 });
         }
@@ -4449,6 +4509,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         if (options?.emitUndeliverablePrompts !== false) {
             abandonAllPendingProviderPrompts();
         }
+        const lifecycle = clientLifecycle;
+        lifecycle?.abort();
+        clientLifecycle = undefined;
         const activeClientPromise = clientPromise;
         clientPromise = null;
         if (!activeClientPromise) {
@@ -4462,8 +4525,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
             return;
         }
         try {
-            const client = await activeClientPromise;
-            await client.dispose(options?.pendingTurnError
+            const client = await activeClientPromise.catch(error => {
+                if (lifecycle?.signal.aborted && error instanceof Error && error.name === 'AbortError') return null;
+                throw error;
+            });
+            await client?.dispose(options?.pendingTurnError
                 ? { pendingRequestError: options.pendingTurnError }
                 : undefined);
         } finally {
@@ -4483,12 +4549,14 @@ export function createCodexAppServerRuntime(params: Readonly<{
             strictNativeResumeIdentity?: boolean;
             allowOversizedResponseRecovery?: boolean;
             includeTurns?: boolean;
+            signal?: AbortSignal;
         }>,
     ): Promise<Readonly<{ nextThreadId: string; response: unknown }>> => {
         historyBoundary.beginHydration();
-        const resumeRequestOptions = { timeoutMs: null } as const;
+        const signalOptions = options.signal ? { signal: options.signal } : {};
+        const resumeRequestOptions = { timeoutMs: null, ...signalOptions } as const;
         const recoveryReadRequestOptions = options.allowOversizedResponseRecovery
-            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv) }
+            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv), ...signalOptions }
             : undefined;
         const readResumedThreadHistory = async (): Promise<unknown> => {
             const startedAt = Date.now();
@@ -4535,6 +4603,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
             persistExtendedHistory: true,
             excludeTurns: options.includeTurns === true ? false : true,
         };
+        await reconcileCodexResumeRolloutPath({
+            env: runtimeEnv, vendorResumeId: requestedThreadId, cwd: params.directory,
+            sqliteHome: await client.readRuntimeSqliteHome?.(signalOptions) ?? null,
+        });
+        options.signal?.throwIfAborted();
         let response: unknown;
         try {
             response = await requestWithManagedPermissionFallback(client, 'thread/resume', 'thread', requestParams, resumeRequestOptions);
@@ -4772,7 +4845,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (params.pendingQueue?.drainAfterStartOrLoad === true) {
             await params.pendingQueue.drainPending({
-                maxPopPerWake: params.pendingQueue.maxPopPerWake,
                 shouldContinue: params.pendingQueue.shouldDrainPendingMessages,
                 logPrefix: '[CodexAppServer]',
                 reason: 'startOrLoad',
@@ -5094,6 +5166,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         if (!activeTurn) {
             throw new Error('Codex app-server steerPrompt requires an active turn');
         }
+        if (providerExited || !turnInFlight) {
+            // The turn's provider exited: refuse before any effect rather than start a new
+            // provider for a turn that no longer exists.
+            throw new CodexAppServerSteerUnavailableError();
+        }
         assertConnectedServiceAuthGroupAvailable();
         const client = await ensureClient();
         assertBoundSteerCurrent();
@@ -5253,6 +5330,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             abandonAllPendingProviderPrompts();
             markActiveTurnNonSteerable();
+            if (providerExited) {
+                // Nothing is left to interrupt, and interrupting would start another provider.
+                // The exit's own settlement ends this turn.
+                await activeTurn.promise.catch(() => undefined);
+                return;
+            }
             const client = await ensureClient();
             const interruptTurnId = (activeTurn.turnId ?? latestPendingTurnId) ?? (await waitForActiveTurnId(
                 activeTurn,

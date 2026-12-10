@@ -1,6 +1,7 @@
 import {
     query as agentSdkQuery,
     AbortError as AgentSdkAbortError,
+    type CanUseTool,
     type Query as AgentSdkQueryType,
     type SpawnOptions as AgentSdkSpawnOptions,
     type SpawnedProcess as AgentSdkSpawnedProcess,
@@ -19,6 +20,7 @@ import { recordToolTraceEvent } from '@/agent/tools/trace/toolTrace';
 import type { EnhancedMode } from '@/backends/claude/loop';
 import { mapToClaudeMode, resolveClaudeSdkPermissionModeFromEnhancedMode, shouldAllowClaudePermissionBypass } from '@/backends/claude/utils/permissionMode';
 import { resolveClaudeSettingSources } from '@/backends/claude/utils/resolveClaudeSettingSources';
+import type { ClaudeRemotePermissionOptions } from '@/backends/claude/utils/permissionHandler';
 import { getDefaultClaudeCodePathForAgentSdk } from '@/backends/claude/sdk/utils';
 import { normalizeAvailableCommands } from '@/agent/acp/commands/publishSlashCommands';
 import type { SessionHookData } from '@/backends/claude/utils/startHookServer';
@@ -115,6 +117,7 @@ import {
     type ClaudeRemoteProviderPromptAcceptedHandler,
     type ClaudeRemoteProviderPromptTransportFailureHandler,
 } from './providerPromptAcceptance';
+import { readProviderIngressAhead } from './providerIngressReadAhead';
 import type { ClaudeAgentSdkResultFailureKind } from './surfaceClaudeAgentSdkResultFailure';
 import type { ClaudeSubscriptionAuthTokensRefreshSelection } from '../connectedServices/claudeSubscriptionAuthTokensRefreshBridgeContract';
 import {
@@ -161,14 +164,7 @@ export async function claudeRemoteAgentSdk(opts: {
         toolName: string,
         input: unknown,
         mode: EnhancedMode,
-        options: {
-            signal: AbortSignal;
-            toolUseId?: string | null;
-            agentId?: string | null;
-            suggestions?: unknown;
-            blockedPath?: string | null;
-            decisionReason?: string | null;
-        },
+        options: ClaudeRemotePermissionOptions,
     ) => Promise<PermissionResult>;
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
     jsRuntime?: JsRuntime;
@@ -205,6 +201,7 @@ export async function claudeRemoteAgentSdk(opts: {
     onSessionReset?: () => void;
     setUserMessageSender?: (sender: ((message: SDKUserMessage) => void) | null) => void;
     onPromptAcceptedByProvider?: ClaudeRemoteProviderPromptAcceptedHandler | null;
+    onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onPromptTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
     /** Exact availability of the SDK streaming-input boundary for the active foreground turn. */
     onInFlightSteerAvailabilityChange?: ((available: boolean) => void) | null;
@@ -374,6 +371,7 @@ export async function claudeRemoteAgentSdk(opts: {
 
     const promptSettlements = createClaudeRemotePromptSettlementTracker({
         onAccepted: opts.onPromptAcceptedByProvider,
+        onHostPromptSubmitted: opts.onHostPromptSubmitted,
         onTransportFailure: opts.onPromptTransportFailure,
     });
     promptSettlements.track(initial);
@@ -606,14 +604,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         toolName: string,
         input: unknown,
         resolvedMode: EnhancedMode,
-        options: {
-            signal: AbortSignal;
-            toolUseId?: string | null;
-            agentId?: string | null;
-            suggestions?: unknown;
-            blockedPath?: string | null;
-            decisionReason?: string | null;
-        },
+        options: ClaudeRemotePermissionOptions,
     ): Promise<PermissionResult> => {
         if (!isSidechainSessionHook({ agentId: options.agentId })) opts.onProviderEvent?.();
         const result = await opts.canCallTool(toolName, input, resolvedMode, options);
@@ -646,32 +637,34 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         return result;
     };
 
-	    const builtHooks = buildClaudeAgentSdkHooks({
-	        cwd: opts.path,
-	        claudeConfigDir,
-	        getMode: () => mode,
-	        onSessionFound: (sessionId, data) => recordSessionFound(sessionId, data as any),
-	        onSessionHook: (data) => {
-	            if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();
-	            opts.onSessionHook?.(data);
-	            const activity = readClaudeSessionHookProviderTaskActivity(data);
-	            if (!activity) return;
-	            publishClaudeProviderTaskRuntimeActivity({
-	                ...runtimeActivityEffectParams,
-	                activity,
-	            });
-	        },
-	        canCallTool: (toolName, input, resolvedMode, options) =>
-	            canCallToolWithModeTransitions(toolName, input, resolvedMode, {
-	                signal: options.signal,
-	                toolUseId: options.toolUseId ?? null,
-                agentId: options.agentId ?? null,
-                suggestions: options.suggestions,
-                blockedPath: options.blockedPath ?? null,
-                decisionReason: options.decisionReason ?? null,
-            }),
+    const canUseTool = (
+        toolName: string,
+        input: Record<string, unknown>,
+        options: Parameters<CanUseTool>[2],
+    ): Promise<PermissionResult> => canCallToolWithModeTransitions(toolName, input, mode, {
+        signal: options.signal,
+        toolUseId: options.toolUseID,
+        agentId: options.agentID,
+        suggestions: options.suggestions,
+        blockedPath: options.blockedPath,
+        decisionReason: options.decisionReason,
+        nativePrompt: true,
     });
-    const hooks = builtHooks.hooks as any;
+    const { hooks } = buildClaudeAgentSdkHooks({
+        cwd: opts.path,
+        claudeConfigDir,
+        onSessionFound: (sessionId, data) => recordSessionFound(sessionId, data as SessionHookData),
+        onSessionHook: (data) => {
+            if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();
+            opts.onSessionHook?.(data);
+            const activity = readClaudeSessionHookProviderTaskActivity(data);
+            if (!activity) return;
+            publishClaudeProviderTaskRuntimeActivity({
+                ...runtimeActivityEffectParams,
+                activity,
+            });
+        },
+    });
 
     let syntheticUuidCounter = 0;
     const createSyntheticUuid = () => `happier_synth_${process.pid}_${++syntheticUuidCounter}`;
@@ -824,6 +817,10 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             maxThinkingTokens:
                 typeof mode.claudeRemoteMaxThinkingTokens === 'number' ? mode.claudeRemoteMaxThinkingTokens : undefined,
             hooks,
+            ...(typeof advancedOptions?.permissionPromptToolName === 'string'
+                && advancedOptions.permissionPromptToolName.trim().length > 0
+                ? { permissionPromptToolName: advancedOptions.permissionPromptToolName }
+                : { canUseTool }),
             ...(claudeSubscriptionRefreshSelection ? {
                 getOAuthToken: createClaudeSubscriptionAccessTokenRefreshCallback({
                     sessionId: daemonRefreshSessionId,
@@ -848,7 +845,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             'maxBudgetUsd',
             'sandbox',
             'additionalDirectories',
-            'permissionPromptToolName',
             'tools',
             'systemPrompt',
             'debug',
@@ -1925,7 +1921,16 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         }
 
         let unpublishedLaunchEffort = ultracodeSetting === true ? 'xhigh' : queryOptions.effort;
-        for await (const message of response as any) {
+        // Prompt acknowledgments settle Pending when Claude emits them, not when this ordered
+        // loop reaches them: the loop awaits durable transcript commits at every tool-call
+        // boundary, and a slow server must not turn an accepted prompt into an uncertain one.
+        const acceptedPromptEchoes = new WeakSet<object>();
+        const ingress = readProviderIngressAhead<unknown>(response as AsyncIterable<unknown>, (message) => {
+            if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
+                acceptedPromptEchoes.add(message);
+            }
+        });
+        for await (const message of ingress as AsyncIterable<any>) {
             const observedModelId = isReplaySdkMessage(message) ? null : readClaudeMainChainAssistantModelId(message);
             if (observedModelId) {
                 const launchEffort = unpublishedLaunchEffort;
@@ -1935,7 +1940,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     ...(typeof launchEffort === 'string' ? { reasoningEffort: launchEffort } : {}),
                 });
             }
-            const isAcceptedPromptEcho = promptSettlements.observeProviderMessage(message);
+            const isAcceptedPromptEcho = Boolean(message && typeof message === 'object' && acceptedPromptEchoes.has(message));
             const inboundType = (() => {
                 if (!message || typeof message !== 'object') return 'unknown';
                 const raw = (message as any).type;

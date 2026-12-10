@@ -22,6 +22,7 @@ import {
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/pipeline/switchPipeline';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '../../connectedServiceSpawnNativeSource';
 import { resolveConnectedServiceAuthForSpawn } from '../../resolveConnectedServiceAuthForSpawn';
+import { ConnectedServiceCredentialResolutionError } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from '../../runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
 
 const NOW = 2_000_000_000_000;
@@ -204,7 +205,8 @@ describe('member holds at switch admission (HOLD-01)', () => {
     );
     expect(f.credentialReads).not.toContain('B');
     expect(f.credentialReads).toEqual(['C']);
-    expect(String(outcome)).toContain('CREDENTIAL_READ:C');
+    // Upstream 28c9a474 wraps a failed credential read in its typed resolution error; the read reached C.
+    expect(outcome).toMatchObject({ constructor: ConnectedServiceCredentialResolutionError, profileId: 'C' });
   });
 });
 
