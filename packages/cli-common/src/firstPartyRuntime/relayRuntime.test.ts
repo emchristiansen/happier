@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   checkRelayRuntimeHealth,
   normalizeRelayRuntimeStatus,
+  observeRelayRuntimeHealth,
   resolveRelayRuntimeDefaults,
 } from './relayRuntime';
 
@@ -223,5 +224,42 @@ describe('checkRelayRuntimeHealth', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('observeRelayRuntimeHealth', () => {
+  it('looks once, allowing each probe the 60 s floor, and reports an unhealthy relay at once', async () => {
+    const probePortOpen = vi.fn(async (_params: { host: string; port: number; timeoutMs: number }) => true);
+    const fetchJson = vi.fn(async (_params: { url: string; timeoutMs: number }) => ({ ok: false, status: 503, body: {} }));
+
+    await expect(observeRelayRuntimeHealth({
+      host: '127.0.0.1',
+      port: 3005,
+      probePortOpen,
+      fetchJson,
+    })).resolves.toEqual({
+      reachable: false,
+      portOpen: true,
+      pingOk: false,
+      url: 'http://127.0.0.1:3005/v1/version',
+      statusCode: 503,
+      version: null,
+    });
+    expect(probePortOpen).toHaveBeenCalledTimes(1);
+    expect(probePortOpen).toHaveBeenCalledWith({ host: '127.0.0.1', port: 3005, timeoutMs: 60_000 });
+    expect(fetchJson).toHaveBeenCalledTimes(1);
+    expect(fetchJson).toHaveBeenCalledWith({ url: 'http://127.0.0.1:3005/v1/version', timeoutMs: 60_000 });
+  });
+
+  it('reports a closed port without asking the health endpoint', async () => {
+    const fetchJson = vi.fn(async () => ({ ok: true, status: 200, body: {} }));
+
+    await expect(observeRelayRuntimeHealth({
+      host: '127.0.0.1',
+      port: 3005,
+      probePortOpen: async () => false,
+      fetchJson,
+    })).resolves.toMatchObject({ reachable: false, portOpen: false });
+    expect(fetchJson).not.toHaveBeenCalled();
   });
 });
