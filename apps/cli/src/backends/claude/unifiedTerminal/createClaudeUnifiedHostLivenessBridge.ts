@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { TerminalHostAdapter, TerminalHostHandle, TerminalHostLiveness } from '@/integrations/terminalHost/_types';
 import { sanitizeTerminalHostDiagnosticText } from '@/integrations/terminalHost/sanitizeTerminalHostDiagnosticText';
 import { delayUnrefAbortable } from '@/utils/time';
@@ -14,7 +15,8 @@ const DEFAULT_HOST_LIVENESS_CONFIRM_DEAD_POLL_MS = 1_000;
 const DEFAULT_HOST_LIVENESS_MAX_JITTER_MS = 5_000;
 // Match the established unified terminal sustained-starvation attention window. This escalates
 // an unrecoverable probe outage without converting the absence of death evidence into death.
-const DEFAULT_HOST_LIVENESS_PROBE_FAILURE_STARVATION_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+const DEFAULT_HOST_LIVENESS_PROBE_FAILURE_STARVATION_MS = TIMEOUT_FLOOR_MS;
 
 function mergeDeadLivenessDiagnostics(
   pending: TerminalHostLiveness,

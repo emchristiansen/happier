@@ -9,11 +9,13 @@ import {
   readClaudeCodeNativeCredentialPayload,
   type ClaudeCodeNativeCredentialPayload,
 } from './claudeCodeNativeCredentialPayload';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const DEFAULT_CLAUDE_CODE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const HAPPIER_MANAGED_CLAUDE_CODE_KEYCHAIN_SERVICE_PATTERN = /^Claude Code-credentials-[a-f0-9]{8}$/;
 const KEYCHAIN_TIMESTAMP_PATTERN = /"mdat"<timedate>=[^\n"]*"(\d{14})Z\\000"/;
-const CLAUDE_CODE_KEYCHAIN_SECURITY_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 10 s); a keychain prompt can take the user longer than 10 s.
+const CLAUDE_CODE_KEYCHAIN_SECURITY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type ClaudeCodeMacOsKeychainCredentialReadResult = Readonly<{
   payload: ClaudeCodeNativeCredentialPayload;

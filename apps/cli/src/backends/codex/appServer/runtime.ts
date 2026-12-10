@@ -36,6 +36,11 @@ import { TurnChangeSetCollector } from '@/agent/tools/diff/turnChangeSetCollecto
 import { emitCanonicalTurnDiffTool } from '@/agent/runtime/emitCanonicalTurnDiffTool';
 import { logger } from '@/ui/logger';
 import { delay } from '@/utils/time';
+import {
+    CODEX_CANCEL_STARTUP_RETRY_WINDOW_MS,
+    resolveCodexCancelStartupRetryDelayMs,
+    resolveCodexStateRuntimeAttachRetryDelayMs,
+} from './codexAppServerRetryBackoff';
 import { createSerializedWorkQueueDiagnostics, type SerializedWorkDiagnosticContext } from '@/utils/serializedWorkQueueDiagnostics';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { markCodexTurnFailureSettled } from '../runtime/sessionTurnLifecycle';
@@ -184,9 +189,6 @@ type CodexAppServerStartOrLoadOptions = Readonly<{
     /** Lifetime of the caller request that supplied the initial goal, including bootstrap awaits. */
     initialGoalSignal?: AbortSignal;
 }>;
-
-const CODEX_APP_SERVER_STATE_RUNTIME_RETRY_INITIAL_DELAY_MS = 250;
-const CODEX_APP_SERVER_STATE_RUNTIME_RETRY_MAX_DELAY_MS = 10_000;
 
 function isRetryableCodexStateRuntimeInitializationFailure(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
@@ -740,9 +742,6 @@ function isNoActiveTurnToInterruptError(error: unknown): boolean {
     return /no\s+active\s+turn\s+to\s+interrupt/i.test(error.message);
 }
 
-const CODEX_APP_SERVER_CANCEL_STARTUP_RETRY_WINDOW_MS = 1_000;
-const CODEX_APP_SERVER_CANCEL_STARTUP_RETRY_INTERVAL_MS = 50;
-
 async function waitForPromiseSettlementWithin(
     promise: Promise<unknown>,
     timeoutMs: number,
@@ -767,9 +766,11 @@ async function requestCodexTurnInterruptWithStartupRetry(params: Readonly<{
     client: DisposableCodexAppServerClient;
     threadId: string;
     turnId: string;
-    waitForProviderTerminal: (waitKind: 'startup_gap' | 'ambiguous_request') => Promise<boolean>;
+    /** Waits for the turn to end on its own: `startupGapWaitMs` after a startup gap, else the caller's RPC timeout. */
+    waitForProviderTerminal: (wait: Readonly<{ kind: 'startup_gap'; waitMs: number }> | Readonly<{ kind: 'ambiguous_request' }>) => Promise<boolean>;
 }>): Promise<'requested' | 'providerTerminal'> {
     const startedAtMs = Date.now();
+    let startupGapAnswers = 0;
     for (;;) {
         try {
             await params.client.request('turn/interrupt', {
@@ -779,11 +780,14 @@ async function requestCodexTurnInterruptWithStartupRetry(params: Readonly<{
             return 'requested';
         } catch (error) {
             const startupGap = isNoActiveTurnToInterruptError(error);
-            if (await params.waitForProviderTerminal(startupGap ? 'startup_gap' : 'ambiguous_request')) {
+            if (startupGap) startupGapAnswers += 1;
+            if (await params.waitForProviderTerminal(startupGap
+                ? { kind: 'startup_gap', waitMs: resolveCodexCancelStartupRetryDelayMs(startupGapAnswers) }
+                : { kind: 'ambiguous_request' })) {
                 return 'providerTerminal';
             }
             if (!startupGap) throw error;
-            if (Date.now() - startedAtMs >= CODEX_APP_SERVER_CANCEL_STARTUP_RETRY_WINDOW_MS) {
+            if (Date.now() - startedAtMs >= CODEX_CANCEL_STARTUP_RETRY_WINDOW_MS) {
                 throw error;
             }
         }
@@ -4672,7 +4676,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         let client: DisposableCodexAppServerClient;
         let startOrLoadResult: Readonly<{ nextThreadId: string; response: unknown }>;
         let stateRuntimeRetryAttempt = 0;
-        let stateRuntimeRetryDelayMs = CODEX_APP_SERVER_STATE_RUNTIME_RETRY_INITIAL_DELAY_MS;
         while (true) {
             try {
                 client = await ensureClient({ reattachRetainedThread: false });
@@ -4736,15 +4739,15 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     throw error;
                 }
                 stateRuntimeRetryAttempt += 1;
+                const stateRuntimeRetryDelayMs = resolveCodexStateRuntimeAttachRetryDelayMs(stateRuntimeRetryAttempt);
+                if (stateRuntimeRetryDelayMs === null) {
+                    throw error;
+                }
                 logger.warn('[codex-app-server] Shared SQLite state runtime is temporarily unavailable; retrying attach', {
                     attempt: stateRuntimeRetryAttempt,
                     retryDelayMs: stateRuntimeRetryDelayMs,
                 });
                 await delay(stateRuntimeRetryDelayMs);
-                stateRuntimeRetryDelayMs = Math.min(
-                    stateRuntimeRetryDelayMs * 2,
-                    CODEX_APP_SERVER_STATE_RUNTIME_RETRY_MAX_DELAY_MS,
-                );
             }
         }
         await applyStartOrLoadResponse(
@@ -5269,11 +5272,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 client,
                 threadId: activeTurn.threadId,
                 turnId: interruptTurnId,
-                waitForProviderTerminal: async (waitKind) => await waitForPromiseSettlementWithin(
+                waitForProviderTerminal: async (wait) => await waitForPromiseSettlementWithin(
                     activeTurn.promise,
-                    waitKind === 'startup_gap'
-                        ? CODEX_APP_SERVER_CANCEL_STARTUP_RETRY_INTERVAL_MS
-                        : readCodexAppServerRpcTimeoutMs(runtimeEnv),
+                    wait.kind === 'startup_gap' ? wait.waitMs : readCodexAppServerRpcTimeoutMs(runtimeEnv),
                 ),
             });
             if (interrupt === 'providerTerminal') return;

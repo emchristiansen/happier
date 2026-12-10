@@ -15,6 +15,7 @@ import {
   serializePiBrokerSelections,
 } from './index';
 import { deriveConnectedServiceBrokerRefreshToken } from '@/daemon/connectedServices/broker/brokerRefreshCapabilityToken';
+import { PI_BROKER_LOAD_HANDSHAKE_MAX_ATTEMPTS } from './piBrokerExtensionSource';
 
 const REFRESH_TOKEN_SENTINEL = 'provider-refresh-token-MUST-NOT-LEAK';
 const MASTER_CONTROL_TOKEN_SENTINEL = 'master-control-token-MUST-NOT-LEAK';
@@ -218,10 +219,48 @@ describe('piBrokerExtensionSource (generated artifact, exercised live)', () => {
     // Pi invokes an extension factory once per process. A transient rejection must remain eligible
     // inside that same activation instead of leaving readiness to time out with no second producer.
     await loadPiBrokerExtension();
-    await vi.waitFor(() => expect(handshakeCalls).toBe(3), { timeout: 1_500 });
+    // Back-off: 250 ms then 500 ms, each with up to half again as jitter.
+    await vi.waitFor(() => expect(handshakeCalls).toBe(3), { timeout: 3_000 });
 
     // Acknowledgement consumes the activation proof, so the retry loop must settle.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(handshakeCalls).toBe(3);
+  });
+
+  it('backs off exponentially and stops after the bounded number of handshake attempts', async () => {
+    process.env[PI_BROKER_STATE_PATH_ENV] = await writeBrokerStateFile('tok');
+    process.env[PI_BROKER_SELECTIONS_ENV] = serializePiBrokerSelections({
+      openai: { serviceId: 'openai-codex', profileId: 'p', accountId: null, planType: null },
+    });
+    process.env[PI_BROKER_SELECTION_IDENTITY_ENV] =
+      `pi|connected|broker:${PI_BROKER_EXTENSION_VERSION}|openai-codex:p:`;
+    process.env.HAPPIER_PI_BROKER_LOAD_NONCE = 'pi-spawn-bounded';
+    const handshakeAtMs: number[] = [];
+    globalThis.fetch = vi.fn(async (input: unknown) => {
+      if (String(input).includes('/connected-service-auth/broker/loaded')) {
+        handshakeAtMs.push(Date.now());
+        throw new Error('simulated daemon outage');
+      }
+      return new Response('ok', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    vi.useFakeTimers();
+    try {
+      await loadPiBrokerExtension();
+      // Each retry delay is at most 1.5 x 60 s; run far past the whole bounded schedule.
+      for (let step = 0; step < PI_BROKER_LOAD_HANDSHAKE_MAX_ATTEMPTS + 5; step += 1) {
+        await vi.advanceTimersByTimeAsync(90_000);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(handshakeAtMs).toHaveLength(PI_BROKER_LOAD_HANDSHAKE_MAX_ATTEMPTS);
+    const gaps = handshakeAtMs.slice(1).map((at, index) => at - handshakeAtMs[index]!);
+    expect(gaps[0]).toBeGreaterThanOrEqual(250);
+    expect(gaps[0]).toBeLessThan(375 + 1);
+    expect(gaps[1]).toBeGreaterThanOrEqual(500);
+    for (const gap of gaps) expect(gap).toBeLessThanOrEqual(90_000);
+    expect(gaps[gaps.length - 1]).toBeGreaterThanOrEqual(60_000);
   });
 });

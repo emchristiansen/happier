@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { getAgentAuthProbeConfig, type AgentAuthProbeConfig, type AgentId } from '@happier-dev/agents';
 
 import { createCatalogCliAuthSpec } from '@/capabilities/cliAuth/createCatalogCliAuthSpec';
@@ -28,7 +29,7 @@ async function detectKiroAuthStatus(resolvedPath: string, args: ReadonlyArray<st
   const result = await runCliCommandBestEffort({
     resolvedPath,
     args: [...args],
-    timeoutMs: 2_000,
+    timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); an expired probe misreports the auth state.
   });
 
   if (!result.ok) {
@@ -60,7 +61,7 @@ async function detectDevinAuthStatus(
   const result = await runCliCommandBestEffort({
     resolvedPath,
     args: [...args],
-    timeoutMs: 2_000,
+    timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); an expired probe misreports the auth state.
   });
 
   if (reportsDevinLoggedOut(result.stdout, result.stderr)) {

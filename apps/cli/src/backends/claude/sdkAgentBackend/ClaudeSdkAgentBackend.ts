@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { randomUUID } from 'node:crypto';
 
 import type { AgentBackend, AgentMessage, AgentMessageHandler, SessionId, StartSessionResult } from '@/agent/core/AgentBackend';
@@ -106,7 +107,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
 
     await this.startSessionInternal({ resume });
 
-    const resolved = await this.waitForVendorSessionId({ timeoutMs: 2_000 });
+    const resolved = await this.waitForVendorSessionId({ timeoutMs: TIMEOUT_FLOOR_MS }); // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s).
     return { sessionId: resolved ?? (resume as SessionId) };
   }
 

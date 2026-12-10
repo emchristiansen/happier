@@ -6,6 +6,29 @@ import {
 import type { AcpTurnOutcome } from '@/agent/acp/backend/turn/_types';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { computeRestartDelayMs } from '@/subprocess/supervision/backoff';
+
+/**
+ * Delay before the next prompt attempt after `failedAttempt` failed ones (counted from 1).
+ * Eric, 2026-12-09: retries are bounded and back off, so that they never multiply load. The delay grew
+ * linearly (retryDelayMs x attempt); it now doubles from retryDelayMs, is capped at 60 s (TIMEOUT_FLOOR_MS), and
+ * adds up to half the delay as jitter. The attempt count (maxRetries) stays the bound.
+ */
+export function resolveGeminiPromptRetryDelayMs(
+  failedAttempt: number,
+  retryDelayMs: number,
+  random: () => number = Math.random,
+): number {
+  const baseDelayMs = Math.min(TIMEOUT_FLOOR_MS, retryDelayMs * 2 ** Math.max(0, failedAttempt - 1));
+  return computeRestartDelayMs({
+    attempt: failedAttempt,
+    baseDelayMs: retryDelayMs,
+    maxDelayMs: TIMEOUT_FLOOR_MS,
+    jitterMs: Math.floor(baseDelayMs / 2),
+    random,
+  });
+}
 
 export type GeminiPromptBackend =
   Pick<AcpBackend, 'sendPromptWithEvidence'>
@@ -189,7 +212,7 @@ export async function sendGeminiPromptWithRetry(params: {
               : 'stall_timeout',
         });
         params.messageBuffer.addMessage(`Gemini returned empty response, retrying (${attempt}/${maxRetries})...`, 'status');
-        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+        await new Promise((resolve) => setTimeout(resolve, resolveGeminiPromptRetryDelayMs(attempt, retryDelayMs)));
         continue;
       }
 

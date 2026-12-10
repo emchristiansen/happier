@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { userInfo } from 'node:os';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
@@ -20,10 +21,11 @@ type StartupConfiguration = Readonly<{
 /**
  * The version only selects warm-start admission; unknown keeps the global startup lock. An
  * app-server override need not terminate a separate `--version` invocation, so discovery must
- * not become an unbounded launch prerequisite. Like the 5s local shared-control endpoint lock,
- * this is far above a healthy local reply yet small beside the 60s startup RPC budget.
+ * not become an unbounded launch prerequisite.
+ * Eric, 2026-12-09: timeouts are at least 60 s. It was 5 s, which on a loaded host left the version unknown
+ * and kept the global startup lock; the probe runs before the startup RPC budget starts.
  */
-const CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS = 5_000;
+const CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * How long a stopped probe may take to release its output pipe. SIGKILL cannot be ignored, so a

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
@@ -15,7 +16,9 @@ function looksLikeFilePath(command: string): boolean {
 
 function readProbeTimeoutMs(env: NodeJS.ProcessEnv): number {
   const parsed = Number.parseInt(String(env.HAPPIER_CODEX_APP_SERVER_PROBE_TIMEOUT_MS ?? ''), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 1_500;
+  // Eric, 2026-12-09: timeouts are at least 60 s. It was 1.5 s, and an override could go lower; an expired probe reads as
+  // no app-server support.
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, Math.trunc(parsed)) : TIMEOUT_FLOOR_MS;
 }
 
 function supportsAppServerSubcommand(command: string, env: NodeJS.ProcessEnv): boolean {

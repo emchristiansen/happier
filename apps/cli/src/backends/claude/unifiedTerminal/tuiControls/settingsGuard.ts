@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import {
   chmod,
   mkdir,
@@ -26,7 +27,8 @@ import { resolveConfiguredClaudeConfigDir } from '@/backends/claude/utils/resolv
  */
 
 const DEFAULT_TRACKED_FILES = ['settings.json', 'settings.local.json', '.claude.json'] as const;
-const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 5 s; expiry throws). The stale-lock cutoff below is also 60 s.
+const DEFAULT_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_LOCK_STALE_MS = 60_000;
 const LOCK_DIR_NAME = '.happier-tui-control.lock';
 const JOURNAL_FILE_NAME = 'settings-journal.json';

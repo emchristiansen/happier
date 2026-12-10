@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { PreflightSessionControlsProbeAdapter } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import { withCodexAppServerControlClient } from '@/backends/codex/appServer/control/withCodexAppServerControlClient';
 import { readCodexAppServerSessionControls } from '@/backends/codex/appServer/sessionControlsMetadata';
@@ -16,7 +17,8 @@ async function readControls(params: Readonly<{
     const processEnv = {
         ...(params.processEnv ?? process.env),
         // Ensure slow `model/list` does not silently downgrade the UI to static models (which have no model options).
-        HAPPIER_CODEX_APP_SERVER_RPC_TIMEOUT_MS: String(Math.max(250, Math.min(60_000, Math.trunc(params.timeoutMs)))),
+        // Eric, 2026-12-09: timeouts are at least 60 s (the floor was 250 ms).
+        HAPPIER_CODEX_APP_SERVER_RPC_TIMEOUT_MS: String(Math.max(TIMEOUT_FLOOR_MS, Math.min(60_000, Math.trunc(params.timeoutMs)))),
     };
     const authMethod = readCodexEnvironmentAuthState(processEnv).method;
     const result = await withCodexAppServerControlClient({

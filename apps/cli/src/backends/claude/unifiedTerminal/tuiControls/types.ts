@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type {
   RuntimeConfigOutcomeChangeKeyV1,
   RuntimeConfigOutcomeStatusV1,
@@ -193,7 +194,8 @@ export const DEFAULT_CLAUDE_TUI_CONTROL_TIMINGS: ClaudeTuiControlTimings = Objec
   commandSettleMs: 350,
   modeCycleSettleMs: 200,
   verifyPollIntervalMs: 300,
-  verifyPollTimeoutMs: 4_500,
+  // Eric, 2026-12-09: timeouts are at least 60 s (was 4.5 s); a slow confirmation was reported delivered-unverified.
+  verifyPollTimeoutMs: TIMEOUT_FLOOR_MS,
 });
 
 export type ClaudeTuiControlControllerDeps = Readonly<{

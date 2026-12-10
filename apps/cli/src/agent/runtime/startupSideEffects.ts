@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
 import type { Metadata } from '@/api/types';
 import { configuration } from '@/configuration';
@@ -44,6 +45,18 @@ const inFlightDaemonSessionReports = new Map<string, InFlightDaemonSessionReport
  * daemon's server account check is slow.
  */
 export const DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS = SESSION_STARTED_READINESS_ANSWER_TIMEOUT_MS + 10_000;
+
+/**
+ * Per-attempt HTTP timeout for the report of a runner the daemon did not start.
+ * Eric, 2026-12-09: timeouts are at least 60 s. It was 2.5 s, which on a loaded host failed attempts to a live daemon.
+ */
+export const NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+
+/**
+ * Retry window for the report of a runner the daemon did not start: two full attempts.
+ * Eric, 2026-12-09: a retry budget exceeds the attempt timeouts it contains. It was 10 s, or 30 s with daemon autostart.
+ */
+export const NON_DAEMON_STARTED_REPORT_RETRY_WINDOW_MS = 2 * NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS;
 
 /**
  * Hard ceiling on how long a runner that requires the daemon's readiness acknowledgement keeps
@@ -124,11 +137,6 @@ export function resolveDaemonReportRetryDelayMs(input: Readonly<{
     const nominal = Math.min(cap, input.baseMs * DAEMON_REPORT_RETRY_FACTOR ** exponent);
     const random = Math.min(Math.max(input.random, 0), 1);
     return Math.round(nominal * (1 - DAEMON_REPORT_RETRY_JITTER_FRACTION * random));
-}
-
-function isTruthyEnvFlag(raw: string | undefined): boolean {
-    const normalized = (raw ?? '').trim().toLowerCase();
-    return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'y';
 }
 
 export function primeAgentStateForUi(session: ApiSessionClient, logPrefix: string): void {
@@ -230,25 +238,24 @@ async function runDaemonSessionReport(
         const revision = state.revision;
         const metadata = state.latestMetadata;
         const startedBy = String(metadata?.startedBy ?? '').trim().toLowerCase();
-        const daemonAutostartEnabled = isTruthyEnvFlag(process.env.HAPPIER_SESSION_AUTOSTART_DAEMON);
+        // Eric, 2026-12-09: timeouts are at least 60 s. The windows without a daemon start were 30 s (autostart) and 10 s;
+        // each must exceed the 60 s attempt timeout it contains, so both are now two attempts long.
         const defaultRetryTimeoutMs =
             startedBy === 'daemon'
                 ? 90_000
-                : daemonAutostartEnabled
-                    ? 30_000
-                    : 10_000;
+                : NON_DAEMON_STARTED_REPORT_RETRY_WINDOW_MS;
         const retryTimeoutMs =
             deps.retryTimeoutMs ??
             resolveDaemonReportRetryValue(process.env.HAPPIER_DAEMON_REPORT_SESSION_RETRY_TIMEOUT_MS, defaultRetryTimeoutMs, {
-                min: 0,
-                max: 120_000,
+                min: TIMEOUT_FLOOR_MS,
+                max: DAEMON_READINESS_ANSWERED_WAIT_CEILING_MS,
             });
-        const defaultReportAttemptTimeoutMs = startedBy === 'daemon' ? DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS : 2_500;
+        const defaultReportAttemptTimeoutMs = startedBy === 'daemon' ? DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS : NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS;
         const reportAttemptTimeoutMs =
             deps.reportAttemptTimeoutMs ??
             resolveDaemonReportRetryValue(process.env.HAPPIER_DAEMON_REPORT_SESSION_HTTP_TIMEOUT_MS, defaultReportAttemptTimeoutMs, {
-                min: 100,
-                max: 30_000,
+                min: TIMEOUT_FLOOR_MS,
+                max: 2 * TIMEOUT_FLOOR_MS,
             });
         // A runner that needs the acknowledgement never reports past the ceiling, whatever the answers.
         const remainingCeilingMs = (): number => state.requireDaemonAck

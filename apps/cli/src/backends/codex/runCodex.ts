@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { nativeProviderSourceFromMetadata } from '@/daemon/connectedServices/connectedServiceTurnLifecycleContract';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission';
 import { assertOrdinaryReaderPath } from '@/rpc/handlers/pathSecurity';
@@ -283,7 +284,7 @@ export function createCodexPendingInputSteerControl(opts: Readonly<{
         // The PATCH can publish a Pending wake before its HTTP acknowledgement returns.
         // Observe that delivery before claim settlement is allowed to clear its local outcome.
         const outcomeController = new AbortController();
-        const outcomePromise = session.waitForProviderInputTerminalOutcome(request.localId, 10_000, outcomeController.signal);
+        const outcomePromise = session.waitForProviderInputTerminalOutcome(request.localId, TIMEOUT_FLOOR_MS, outcomeController.signal); // Eric, 2026-12-09: timeouts are at least 60 s (was 10 s).
         let admission: PendingInputSteerNowAdmission = { kind: 'admission_uncertain' };
         const unobservedResult = (): SessionPendingInputInterruptAndRunResultV1 => admission.kind === 'admitted'
             ? { ok: true, status: 'admitted_delivery_unobserved', ...identity }

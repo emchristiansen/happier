@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { readFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -33,8 +34,10 @@ export function parseAgyNativeCredential(value: unknown, source: 'acp' | 'cli'):
 
 // Native CLI 1.3.3 uses a 500 ms detector budget, a 5 s Keyring read budget,
 // and a marker younger than one hour (os.Stat.ModTime, not its contents).
-const CLI_DETECTOR_BUDGET_MS = 500;
-const CLI_KEYRING_BUDGET_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. These were 500 ms and 5 s, copied from the native CLI; an expired
+// Keyring read reads as no credentials.
+const CLI_DETECTOR_BUDGET_MS = TIMEOUT_FLOOR_MS;
+const CLI_KEYRING_BUDGET_MS = TIMEOUT_FLOOR_MS;
 const CLI_KEYRING_MARKER_AGE_MS = 3_600_000;
 
 async function readCredentialCommand(command: string, args: string[], signal?: AbortSignal, timeoutMs?: number): Promise<{ status: number | null; contents: string }> {

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { TERMINAL_INPUT_QUIET_PERIOD_MS } from '@/agent/runtime/terminal/injection/arbiter';
 import type { TerminalHostAdapter, TerminalHostHandle } from '@/integrations/terminalHost/_types';
 import { delayUnrefAbortable } from '@/utils/time';
@@ -19,7 +20,9 @@ import {
 } from './tuiControls/screenState';
 
 const DEFAULT_STARTUP_READINESS_POLL_MS = 250;
-const DEFAULT_STARTUP_READINESS_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 15 s; expiry throws a readiness timeout that callers may answer
+// with a respawn. The live value comes from configuration.claudeUnifiedTerminalStartupReadinessTimeoutMs.
+const DEFAULT_STARTUP_READINESS_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 const DIAGNOSTICS_MAX_TAIL_LINES = 40;
 const DIAGNOSTICS_MAX_TAIL_CHARS = 2_000;

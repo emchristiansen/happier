@@ -2,9 +2,11 @@
 // © 2026 General Action, Inc. Apache-2.0
 
 import type { TerminalInputInjectionResult, TerminalTurnState } from '../_types';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export const TERMINAL_INPUT_QUIET_PERIOD_MS = 800;
-export const TERMINAL_INPUT_MAX_WAIT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 15 s). It also bases the prompt write timeout (promptWriteTimeout.ts).
+export const TERMINAL_INPUT_MAX_WAIT_MS = TIMEOUT_FLOOR_MS;
 
 export type TerminalInjectionReadinessState = Readonly<{
   nowMs: number;
