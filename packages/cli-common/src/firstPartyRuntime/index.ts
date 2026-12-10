@@ -131,6 +131,7 @@ export { resolveDesiredShimTargets } from './resolveDesiredShimTargets.js';
 export type { DesiredFirstPartyShimTarget } from './resolveDesiredShimTargets.js';
 export {
   checkRelayRuntimeHealth,
+  observeRelayRuntimeHealth,
   resolveConfiguredRelayRuntimeBinaryOverride,
   resolveConfiguredRelayRuntimePaths,
   normalizeRelayRuntimeStatus,

@@ -22,7 +22,7 @@ import {
 import {
     resolveSqliteIncrementalVacuumIntervalMsFromEnv,
     resolveSqliteIncrementalVacuumPagesFromEnv,
-    resolveSqliteWalCheckpointBusyTimeoutMsFromEnv,
+    SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
     resolveSqliteWalCheckpointIntervalMsFromEnv,
     startSqliteIncrementalVacuumWorker,
     startSqliteWalCheckpointWorker,
@@ -200,9 +200,6 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
         sqliteIncrementalVacuumIntervalMs !== null && sqliteIncrementalVacuumIntervalMs > 0;
     const shouldStartSqliteMaintenanceClient =
         shouldStartSqliteWalCheckpointWorker || shouldStartSqliteIncrementalVacuumWorker;
-    const sqliteWalCheckpointBusyTimeoutMs = shouldStartSqliteMaintenanceClient
-        ? resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(process.env)
-        : null;
     const sqliteIncrementalVacuumPages = shouldStartSqliteIncrementalVacuumWorker
         ? resolveSqliteIncrementalVacuumPagesFromEnv(process.env)
         : null;
@@ -216,8 +213,8 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
             await sqliteWalCheckpointClient.$connect();
             await applySqliteRuntimePragmas(sqliteWalCheckpointClient, {
                 ...process.env,
-                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
-                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
+                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
+                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
             });
         }
     } catch (error) {

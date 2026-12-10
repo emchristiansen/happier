@@ -1,3 +1,4 @@
+import { resolvePendingTransactionRetryAfterMs } from "@/app/session/pending/pendingTransactionRetryAfter";
 import { normalizeSessionMessageContentForStorage } from "@/app/session/normalizeSessionMessageContentForStorage";
 import type { SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
@@ -659,7 +660,7 @@ export async function enqueuePendingMessage(params: {
             return {
                 ok: false,
                 error: "transaction-unavailable",
-                retryAfterMs: 1_000,
+                retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 ...(params.diagnosticCorrelationId ? { correlationId: params.diagnosticCorrelationId } : {}),
             };
         }
@@ -1026,7 +1027,7 @@ export async function deletePendingMessage(params: {
             return {
                 ok: false,
                 error: "transaction-unavailable",
-                retryAfterMs: 1_000,
+                retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 ...(params.diagnosticCorrelationId ? { correlationId: params.diagnosticCorrelationId } : {}),
             };
         }
@@ -1432,7 +1433,7 @@ export async function resolveAcceptedPendingDelivery(params: {
             return {
                 ok: false,
                 error: "transaction-unavailable",
-                retryAfterMs: 1_000,
+                retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 ...(params.diagnosticCorrelationId ? { correlationId: params.diagnosticCorrelationId } : {}),
             };
         }

@@ -1,13 +1,20 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
+
 import { afterTx, inTx, type Tx } from "@/storage/inTx";
 import { markAccountChanged } from "@/app/changes/markAccountChanged";
 
 import { emitAutomationRunUpdated } from "./automationChangePublisher";
 import type { AutomationRunWithAutomation } from "./automationTypes";
 
+// Eric, 2026-12-09: timeouts are at least 60 s. The shortest lease was 5 s and the lease for a non-finite request
+// 30 s; a lease that ends early lets another machine claim the run while it still runs.
+const AUTOMATION_CLAIM_LEASE_MIN_MS = TIMEOUT_FLOOR_MS;
+const AUTOMATION_CLAIM_LEASE_MAX_MS = 15 * 60_000;
+
 export function resolveClaimLeaseExpiresAt(params: { now: Date; leaseDurationMs: number }): Date {
     const leaseMs = Number.isFinite(params.leaseDurationMs)
-        ? Math.min(Math.max(Math.floor(params.leaseDurationMs), 5_000), 15 * 60_000)
-        : 30_000;
+        ? Math.min(Math.max(Math.floor(params.leaseDurationMs), AUTOMATION_CLAIM_LEASE_MIN_MS), AUTOMATION_CLAIM_LEASE_MAX_MS)
+        : AUTOMATION_CLAIM_LEASE_MIN_MS;
     return new Date(params.now.getTime() + leaseMs);
 }
 

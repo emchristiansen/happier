@@ -458,7 +458,7 @@ describe("sessionUpdateHandler", () => {
         expect(callback).toHaveBeenCalledWith({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
         });
         expect(warn).toHaveBeenCalledWith(
             {
@@ -1703,7 +1703,7 @@ describe("sessionUpdateHandler", () => {
         expect(callback).toHaveBeenCalledWith({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
         });
         expect(materializeNextPendingMessageForCurrentPublisher).not.toHaveBeenCalled();
     });

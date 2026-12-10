@@ -6,6 +6,18 @@ vi.mock("@/utils/logging/log", () => loggingMocks);
 vi.mock("@/app/monitoring/metrics2", () => ({
     sqliteMaintenanceDurationHistogram: { observe: monitoringMocks.observe },
 }));
+// Records which maintenance statements ran inside a write turn.
+const turnMocks = vi.hoisted(() => ({ inTurn: false }));
+vi.mock("@/storage/sqliteWriteTurns", () => ({
+    inWriteTurn: async <T>(write: () => Promise<T>): Promise<T> => {
+        turnMocks.inTurn = true;
+        try {
+            return await write();
+        } finally {
+            turnMocks.inTurn = false;
+        }
+    },
+}));
 
 import type { PrismaClientType } from "@/storage/prisma";
 import {
@@ -14,8 +26,8 @@ import {
     incrementalVacuumSqlite,
     resolveSqliteIncrementalVacuumIntervalMsFromEnv,
     resolveSqliteIncrementalVacuumPagesFromEnv,
-    resolveSqliteWalCheckpointBusyTimeoutMsFromEnv,
     resolveSqliteWalCheckpointIntervalMsFromEnv,
+    SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
     startSqliteIncrementalVacuumWorker,
     startSqliteWalCheckpointWorker,
     type SqliteWalCheckpointResult,
@@ -59,42 +71,9 @@ describe("resolveSqliteWalCheckpointIntervalMsFromEnv", () => {
     });
 });
 
-describe("resolveSqliteWalCheckpointBusyTimeoutMsFromEnv", () => {
-    it("defaults to a bounded wait for reader gaps", () => {
-        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({})).toBe(5_000);
-    });
-
-    it("reads an explicit timeout and the HAPPY_ alias", () => {
-        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-            HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "2500",
-        })).toBe(2500);
-        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-            HAPPY_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "1500",
-        })).toBe(1500);
-    });
-
-    it("allows 0 for an explicitly opportunistic checkpoint", () => {
-        expect(resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-            HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "0",
-        })).toBe(0);
-    });
-
-    it("rejects invalid or unsafe timeout values", () => {
-        expect(() =>
-            resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-                HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "soon",
-            }),
-        ).toThrow();
-        expect(() =>
-            resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-                HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "99999999999999999999",
-            }),
-        ).toThrow();
-        expect(() =>
-            resolveSqliteWalCheckpointBusyTimeoutMsFromEnv({
-                HAPPIER_SQLITE_WAL_CHECKPOINT_BUSY_TIMEOUT_MS: "2147483648",
-            }),
-        ).toThrow();
+describe("SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS", () => {
+    it("is no busy wait, so maintenance never holds the write turn waiting for readers", () => {
+        expect(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS).toBe(0);
     });
 });
 
@@ -171,6 +150,20 @@ describe("maintainSqliteWal", () => {
         expect(queryRawUnsafe).toHaveBeenCalledWith("PRAGMA wal_checkpoint(PASSIVE);");
     });
 
+    it("runs PASSIVE outside a write turn and TRUNCATE inside one", async () => {
+        const turns: boolean[] = [];
+        const queryRawUnsafe = vi.fn(async () => {
+            turns.push(turnMocks.inTurn);
+            return turns.length === 1 ? [{ busy: 0, log: 12, checkpointed: 5 }] : [{ busy: 0, log: 0, checkpointed: 0 }];
+        });
+        const fakeClient = { $queryRawUnsafe: queryRawUnsafe } as unknown as PrismaClientType;
+
+        await maintainSqliteWal(fakeClient, () => ({ kind: "calm" }));
+        expect(queryRawUnsafe).toHaveBeenNthCalledWith(1, "PRAGMA wal_checkpoint(PASSIVE);");
+        expect(queryRawUnsafe).toHaveBeenNthCalledWith(2, "PRAGMA wal_checkpoint(TRUNCATE);");
+        expect(turns).toEqual([false, true]);
+    });
+
     it("retains the active TRUNCATE attempt when PASSIVE leaves an uncheckpointed backlog", async () => {
         const queryRawUnsafe = vi.fn()
             .mockResolvedValueOnce([{ busy: 0, log: 12, checkpointed: 5 }])
@@ -225,6 +218,20 @@ describe("incrementalVacuumSqlite", () => {
         await incrementalVacuumSqlite(fakeClient, 250);
 
         expect(fakeClient.$executeRawUnsafe).toHaveBeenCalledWith("PRAGMA incremental_vacuum(250);");
+    });
+
+    it("runs the vacuum inside a write turn", async () => {
+        let ranInTurn = false;
+        const fakeClient = {
+            $executeRawUnsafe: vi.fn(async () => {
+                ranInTurn = turnMocks.inTurn;
+                return 0;
+            }),
+        } as unknown as PrismaClientType;
+
+        await incrementalVacuumSqlite(fakeClient, 250);
+
+        expect(ranInTurn).toBe(true);
     });
 });
 

@@ -239,7 +239,7 @@ describe('renderSelfHostServerEnvText', () => {
         });
 
         expect(rendered).toContain(
-            'DATABASE_URL=file:C:\\Users\\me\\Happier QA\\self-host\\data\\happier-server-light.sqlite?socket_timeout=30&connection_limit=1',
+            'DATABASE_URL=file:C:\\Users\\me\\Happier QA\\self-host\\data\\happier-server-light.sqlite?socket_timeout=60&connection_limit=1',
         );
     });
 
@@ -254,11 +254,11 @@ describe('renderSelfHostServerEnvText', () => {
       });
 
       expect(rendered).toContain(
-        'DATABASE_URL=file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=30&connection_limit=1',
+        'DATABASE_URL=file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=60&connection_limit=1',
       );
     });
 
-    it('applies sqlite URL params from process env when rendering generated DATABASE_URL', () => {
+    it('applies sqlite URL params from process env when rendering generated DATABASE_URL, raising a busy timeout under the 60 s floor to it', () => {
       const previousBusyTimeout = process.env.HAPPIER_SQLITE_BUSY_TIMEOUT_MS;
       const previousConnectionLimit = process.env.HAPPIER_SQLITE_CONNECTION_LIMIT;
       process.env.HAPPIER_SQLITE_BUSY_TIMEOUT_MS = '500';
@@ -274,7 +274,7 @@ describe('renderSelfHostServerEnvText', () => {
         });
 
         expect(rendered).toContain(
-          'DATABASE_URL=file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=1&connection_limit=1',
+          'DATABASE_URL=file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=60&connection_limit=1',
         );
       } finally {
         if (typeof previousBusyTimeout === 'string') {
@@ -296,7 +296,7 @@ describe('renderPrismaCompatibleSqliteDatabaseUrl', () => {
 
   it('adds canonical socket_timeout without forcing a sqlite connection limit by default', () => {
     expect(render({ dbPath: '/tmp/happier-data/happier-server-light.sqlite', platform: 'linux' })).toBe(
-      'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=30',
+      'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=60',
     );
   });
 
@@ -305,14 +305,14 @@ describe('renderPrismaCompatibleSqliteDatabaseUrl', () => {
       dbPath: '/tmp/happier-data/happier-server-light.sqlite',
       platform: 'linux',
       sqlite: { connectionLimit: 2 },
-    })).toBe('file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=30&connection_limit=2');
+    })).toBe('file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=60&connection_limit=2');
   });
 
   it('keeps Windows drive-letter URLs Prisma-compatible when appending query params', () => {
     expect(render({
       dbPath: 'C:\\Users\\me\\Happier QA\\self-host\\data\\happier-server-light.sqlite',
       platform: 'win32',
-    })).toBe('file:C:\\Users\\me\\Happier QA\\self-host\\data\\happier-server-light.sqlite?socket_timeout=30');
+    })).toBe('file:C:\\Users\\me\\Happier QA\\self-host\\data\\happier-server-light.sqlite?socket_timeout=60');
   });
 
   it('converts busy timeout milliseconds to Prisma socket_timeout seconds without rounding down', () => {
@@ -350,16 +350,22 @@ describe('appendPrismaSqliteConnectionParams', () => {
 });
 
 describe('resolvePrismaSqliteDatabaseUrlOptionsFromEnv', () => {
-  it('resolves sqlite URL options from Happier env keys', () => {
+  it('resolves sqlite URL options from Happier env keys, raising a busy timeout under the 60 s floor to it', () => {
+    expect(resolvePrismaSqliteDatabaseUrlOptionsFromEnv({
+      HAPPIER_SQLITE_BUSY_TIMEOUT_MS: '90000',
+      HAPPIER_SQLITE_CONNECTION_LIMIT: '2',
+    })).toEqual({ busyTimeoutMs: 90_000, connectionLimit: 2 });
     expect(resolvePrismaSqliteDatabaseUrlOptionsFromEnv({
       HAPPIER_SQLITE_BUSY_TIMEOUT_MS: '500',
-      HAPPIER_SQLITE_CONNECTION_LIMIT: '2',
-    })).toEqual({ busyTimeoutMs: 500, connectionLimit: 2 });
+    })).toEqual({ busyTimeoutMs: 60_000, connectionLimit: undefined });
+    expect(resolvePrismaSqliteDatabaseUrlOptionsFromEnv({
+      HAPPIER_SQLITE_BUSY_TIMEOUT_MS: '0',
+    })).toEqual({ busyTimeoutMs: 0, connectionLimit: undefined });
   });
 
   it('leaves the generic sqlite connection limit unspecified when no override is configured', () => {
     expect(resolvePrismaSqliteDatabaseUrlOptionsFromEnv({})).toEqual({
-      busyTimeoutMs: 30_000,
+      busyTimeoutMs: 60_000,
       connectionLimit: undefined,
     });
   });

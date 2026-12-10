@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { z } from "zod";
 
 const date = z.iso.datetime({ offset: true });
@@ -35,7 +36,8 @@ export function createRevenueCatClient(secret: string, fetchImpl: typeof fetch =
             try {
                 const result = await fetchImpl(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(ref)}`, {
                     headers: { authorization: `Bearer ${secret}`, accept: "application/json" },
-                    signal: AbortSignal.timeout(10_000),
+                    // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; a timed-out read stops reconciliation, which runs again.
+                    signal: AbortSignal.timeout(TIMEOUT_FLOOR_MS),
                 });
                 if (result.status === 404) return null;
                 if (!result.ok) throw new RevenueCatRequestError(`RevenueCat answered ${result.status}`);

@@ -1,4 +1,5 @@
 import type { FastifyReply } from "fastify";
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { z } from "zod";
 
 import { createExternalAuthorizeUrl } from "@/app/api/routes/connect/oauthExternal/createExternalAuthorizeUrl";
@@ -62,7 +63,8 @@ const githubResponse = z.object({
 type SponsorshipPrivacy = "PRIVATE" | "PUBLIC";
 
 async function readGitHubSponsorship(accessToken: string): Promise<{ login: string; privacy: SponsorshipPrivacy | null }> {
-    const signal = AbortSignal.timeout(10_000);
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s for the whole paged read; on expiry the user retries.
+    const signal = AbortSignal.timeout(TIMEOUT_FLOOR_MS);
     let after: string | null = null;
     let privacy: SponsorshipPrivacy | null = null;
     for (;;) {

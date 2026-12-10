@@ -1,5 +1,5 @@
 import type { AgentId } from '../types.js';
-import { parseBooleanEnv } from '@happier-dev/protocol';
+import { parseBooleanEnv, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type ProviderCliSourcePreference = 'system-first' | 'managed-first';
 export type ProviderCliManualInstallKind = 'command' | 'vendor_recipe' | 'none';
@@ -438,7 +438,8 @@ export const PROVIDER_CLI_RUNTIME_SPECS: Readonly<Record<AgentId, ProviderCliRun
     alternativeBinaryFallbackEnabledEnvVar: 'HAPPIER_CURSOR_AGENT_FALLBACK_ENABLED',
     alternativeBinaryIdentityProbe: {
       args: ['about', '--format', 'json'],
-      timeoutMs: 2000,
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s; a slow first start of the CLI failed the identity probe.
+      timeoutMs: TIMEOUT_FLOOR_MS,
       stdoutJsonStringField: 'cliVersion',
     },
     knownCommandCandidates: [

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { enqueuePendingMessage } from "@/app/session/pending/pendingMessageService";
 import { applySqliteRuntimePragmas, createDbSqliteMaintenanceClient, db } from "@/storage/db";
-import { checkpointSqliteWal, maintainSqliteWal } from "@/storage/sqliteWalCheckpoint";
+import { checkpointSqliteWal, maintainSqliteWal, SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS } from "@/storage/sqliteWalCheckpoint";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 
 function walSizeBytes(dbPath: string): number {
@@ -52,7 +52,7 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
         expect(walSizeBytes(harness.dbPath)).toBe(0);
     });
 
-    it("reproduces checkpoint-to-writer-to-read head-of-line blocking with one primary connection", async () => {
+    it("a checkpoint with no busy wait reports a held reader at once and blocks neither the writer nor a later read", async () => {
         harness = await createLightSqliteHarness({
             tempDirPrefix: "happier-wal-checkpoint-contention-",
             initAuth: false,
@@ -73,8 +73,8 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
         await Promise.all([reader.$connect(), checkpointer.$connect()]);
         await applySqliteRuntimePragmas(checkpointer, {
             ...process.env,
-            HAPPIER_SQLITE_BUSY_TIMEOUT_MS: "500",
-            HAPPY_SQLITE_BUSY_TIMEOUT_MS: "500",
+            HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
+            HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
         });
 
         try {
@@ -89,10 +89,10 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
             expect(passive.logFrames).toBeGreaterThan(0);
             expect(passive.checkpointedFrames).toBe(passive.logFrames);
 
-            const checkpointPromise = checkpointSqliteWal(checkpointer);
-            await new Promise((resolve) => setTimeout(resolve, 25));
-
-            let enqueueSettled = false;
+            // With a busy timeout of 5 s, this TRUNCATE waited for the reader and held the writer and the read
+            // queued behind it (head-of-line blocking on the one primary connection). With no busy wait it
+            // answers busy at once.
+            const checkpoint = await checkpointSqliteWal(checkpointer);
             const enqueuePromise = enqueuePendingMessage({
                 actorUserId: account.id,
                 sessionId: session.id,
@@ -100,24 +100,11 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
                 ciphertext: "cipher",
                 requestedAction: { v: 1, kind: "enqueue" },
                 diagnosticCorrelationId: "wal-checkpoint-contention",
-            }).finally(() => {
-                enqueueSettled = true;
             });
-            await new Promise((resolve) => setTimeout(resolve, 25));
-
-            let laterReadSettled = false;
             const laterReadPromise = db.account.findUnique({
                 where: { id: account.id },
                 select: { id: true },
-            }).finally(() => {
-                laterReadSettled = true;
             });
-
-            await new Promise((resolve) => setTimeout(resolve, 75));
-            expect(enqueueSettled).toBe(false);
-            expect(laterReadSettled).toBe(false);
-
-            const checkpoint = await checkpointPromise;
             expect(checkpoint.busy).toBe(1);
             expect(checkpoint.logFrames).toBeGreaterThan(0);
             expect(checkpoint.checkpointedFrames).toBe(checkpoint.logFrames);

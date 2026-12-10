@@ -5,6 +5,7 @@ import {
     buildMachineOwnerConflictSocketPayload,
     readMachineDaemonOwnershipMetadataFromSocketAuth,
     SessionPublisherIncarnationIdSchema,
+    TIMEOUT_FLOOR_MS,
 } from "@happier-dev/protocol";
 import { Server, Socket } from "socket.io";
 import { log } from "@/utils/logging/log";
@@ -70,6 +71,11 @@ export function resolveSocketFastDisconnectLogThresholdMsFromEnv(env: Record<str
 
 export const DEFAULT_SOCKET_PLANNED_RESTART_RETRY_AFTER_MS = 10_000;
 
+// Each client's hint is the configured delay plus up to this fraction of it again, drawn per socket, so that the
+// clients of a restarting server spread their reconnects over 10 to 20 s by default instead of all arriving at once.
+// Eric, 2026-12-09, on cascades: "whether the system is going to clear everything within like, you know, 10 to 20 seconds".
+export const SOCKET_PLANNED_RESTART_RETRY_SPREAD_RATIO = 1;
+
 export function resolveSocketPlannedRestartRetryAfterMsFromEnv(env: Record<string, string | undefined>): number {
     const raw = (
         env.HAPPIER_SOCKET_PLANNED_RESTART_RETRY_AFTER_MS
@@ -82,14 +88,27 @@ export function resolveSocketPlannedRestartRetryAfterMsFromEnv(env: Record<strin
     return parsed;
 }
 
+export type PlannedRestartSocket = Readonly<{ emit: (event: string, payload: { retryAfterMs: number }) => unknown }>;
+
+/**
+ * Tells each client connected to this server that it is restarting, with its own retry hint: the configured
+ * delay plus a random share of `SOCKET_PLANNED_RESTART_RETRY_SPREAD_RATIO` of it, so reconnects do not arrive in lockstep.
+ * Only this server's own sockets are told; clients of other servers behind the same adapter are not restarting.
+ */
 export function emitSocketPlannedRestart(
-    io: Readonly<{ emit: (event: string, payload: { retryAfterMs: number }) => unknown }>,
+    sockets: Iterable<PlannedRestartSocket>,
     retryAfterMs: number,
+    random: () => number,
 ): void {
     const normalizedRetryAfterMs = Number.isFinite(retryAfterMs) && retryAfterMs > 0
         ? Math.floor(retryAfterMs)
         : DEFAULT_SOCKET_PLANNED_RESTART_RETRY_AFTER_MS;
-    io.emit('server:restarting', { retryAfterMs: normalizedRetryAfterMs });
+    const spreadMs = normalizedRetryAfterMs * SOCKET_PLANNED_RESTART_RETRY_SPREAD_RATIO;
+    for (const socket of sockets) {
+        socket.emit('server:restarting', {
+            retryAfterMs: normalizedRetryAfterMs + Math.floor(random() * spreadMs),
+        });
+    }
 }
 
 export function startSocket(app: Fastify): LiveSessionPublishers {
@@ -123,8 +142,10 @@ export function startSocket(app: Fastify): LiveSessionPublishers {
         path: '/v1/updates',
         maxHttpBufferSize: resolveSocketMaxHttpBufferSizeFromEnv(process.env),
         allowUpgrades: true,
-        upgradeTimeout: 10000,
-        connectTimeout: 20000,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Were 10 s (upgrade) and 20 s (connect); on expiry the
+        // client reconnects, so short values turned a slow server into a reconnect storm.
+        upgradeTimeout: TIMEOUT_FLOOR_MS,
+        connectTimeout: TIMEOUT_FLOOR_MS,
         serveClient: false // Don't serve the client files
     });
 
@@ -561,7 +582,7 @@ export function startSocket(app: Fastify): LiveSessionPublishers {
     onShutdown('api:socket', async () => {
         plannedSocketShutdownStarted = true;
         try {
-            emitSocketPlannedRestart(io, plannedRestartRetryAfterMs);
+            emitSocketPlannedRestart(io.sockets.sockets.values(), plannedRestartRetryAfterMs, Math.random);
         } catch (error) {
             log({ module: 'websocket', error }, 'Failed to broadcast planned socket restart before shutdown');
         }

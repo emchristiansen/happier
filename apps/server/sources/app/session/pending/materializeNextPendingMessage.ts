@@ -1,3 +1,4 @@
+import { resolvePendingTransactionRetryAfterMs } from "@/app/session/pending/pendingTransactionRetryAfter";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
 import { reofferPendingRowAsNewInTx, reofferRecoverablePendingRowsInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
@@ -248,7 +249,7 @@ export async function materializeNextPendingMessage(
 export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageResult {
     if (error instanceof PublisherAuthorityLostError) return { ok: false, error: "forbidden" };
     if (isTransactionAcquisitionUnavailableError(error)) {
-        return { ok: false, error: "transaction-unavailable", retryAfterMs: 1_000 };
+        return { ok: false, error: "transaction-unavailable", retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random) };
     }
     return { ok: false, error: "internal" };
 }

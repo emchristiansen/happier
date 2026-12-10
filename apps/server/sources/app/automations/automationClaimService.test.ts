@@ -35,8 +35,16 @@ describe("automationClaimService helpers", () => {
     it("builds a future lease expiry using the requested duration", () => {
         const lease = resolveClaimLeaseExpiresAt({
             now: new Date("2026-02-12T10:00:00.000Z"),
+            leaseDurationMs: 90_000,
+        });
+        expect(lease.toISOString()).toBe("2026-02-12T10:01:30.000Z");
+    });
+
+    it("raises a lease shorter than the 60 s floor to the floor", () => {
+        const lease = resolveClaimLeaseExpiresAt({
+            now: new Date("2026-02-12T10:00:00.000Z"),
             leaseDurationMs: 30_000,
         });
-        expect(lease.toISOString()).toBe("2026-02-12T10:00:30.000Z");
+        expect(lease.toISOString()).toBe("2026-02-12T10:01:00.000Z");
     });
 });

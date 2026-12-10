@@ -164,7 +164,7 @@ describe("sessionUpdateHandler message fence: bounded wait for the socket's own 
         const pending = stale.sendMessage("stale");
         await successor.sendAlive();
         expect(await successor.sendMessage("succ")).toMatchObject({ ok: true });
-        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(60_100);
         expect(await pending).toEqual({ ok: false, error: "transaction-unavailable" });
         expect(createSessionMessage.mock.calls.map((c: any) => c[0].localId)).toEqual(["l-succ"]);
     });
@@ -174,7 +174,7 @@ describe("sessionUpdateHandler message fence: bounded wait for the socket's own 
         const presence = await fresh();
         const runner = await wire(presence, "silent");
         const pending = runner.sendMessage("x");
-        await vi.advanceTimersByTimeAsync(4_900);
+        await vi.advanceTimersByTimeAsync(59_900);
         expect(createSessionMessage).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(200);
         expect(await pending).toEqual({ ok: false, error: "transaction-unavailable" });
@@ -191,14 +191,14 @@ describe("sessionUpdateHandler message fence: bounded wait for the socket's own 
             answeredAt.push(Date.now() - t0);
             return ack;
         }));
-        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(60_100);
         expect(await Promise.all(pending)).toEqual([
             { ok: false, error: "transaction-unavailable" },
             { ok: false, error: "transaction-unavailable" },
             { ok: false, error: "transaction-unavailable" },
         ]);
-        // Every answer arrives within the one grace period, far below the released client's 10s ACK timeout.
-        expect(Math.max(...answeredAt)).toBeLessThanOrEqual(5_000);
+        // Every answer arrives within the one grace period (the 60 s floor), not one grace period per message.
+        expect(Math.max(...answeredAt)).toBeLessThanOrEqual(60_000);
         expect(createSessionMessage).not.toHaveBeenCalled();
     });
 
@@ -208,7 +208,7 @@ describe("sessionUpdateHandler message fence: bounded wait for the socket's own 
         const runner = await wire(presence, "late-heartbeat");
         const bestEffort = runner.sendMessage("best-effort");
         const required = runner.sendMessage("required");
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(60_000);
         expect(await bestEffort).toEqual({ ok: false, error: "transaction-unavailable" });
         expect(await required).toEqual({ ok: false, error: "transaction-unavailable" });
         await vi.advanceTimersByTimeAsync(1_000);
