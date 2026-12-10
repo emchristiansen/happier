@@ -5,6 +5,7 @@ import {
   formatPendingQueueSentAt,
   renderPendingQueueBatchEnvelope,
   renderPendingQueueLateDeliveryLine,
+  withPendingQueueLateDeliveryLine,
 } from './pendingQueueBatchEnvelope';
 import { PENDING_QUEUE_LATE_DELIVERY_AFTER_MS } from './pendingQueueBatchConstants';
 
@@ -15,14 +16,14 @@ describe('renderPendingQueueBatchEnvelope', () => {
   it('keeps a batch of one as the message text, unchanged', () => {
     expect(renderPendingQueueBatchEnvelope([
       { text: 'only message\nsecond line', localId: 'local-0', sentAtMs: SENT_AT_MS, meta: provenance },
-    ], SENT_AT_MS)).toBe('only message\nsecond line');
+    ])).toBe('only message\nsecond line');
   });
 
   it('gives each message of a larger batch a header with position, count, localId, send time and sender', () => {
     const text = renderPendingQueueBatchEnvelope([
       { text: 'first', localId: 'local-0', sentAtMs: SENT_AT_MS, meta: undefined },
       { text: 'second', localId: 'local-1', sentAtMs: null, meta: provenance },
-    ], SENT_AT_MS);
+    ]);
     expect(text).toBe([
       '<happier_queued_messages count="2">',
       'These 2 messages were queued for you and are delivered together, oldest first. Each is a separate message; answer each one.',
@@ -40,12 +41,12 @@ describe('renderPendingQueueBatchEnvelope', () => {
     const text = renderPendingQueueBatchEnvelope([
       { text: 'a', localId: 'x"><b', sentAtMs: null, meta: undefined },
       { text: 'b', localId: 'local-1', sentAtMs: null, meta: undefined },
-    ], SENT_AT_MS);
+    ]);
     expect(text).toContain('local_id="x\\"\\u003e\\u003cb"');
   });
 
   it('refuses an empty batch', () => {
-    expect(() => renderPendingQueueBatchEnvelope([], SENT_AT_MS)).toThrow();
+    expect(() => renderPendingQueueBatchEnvelope([])).toThrow();
   });
 });
 
@@ -70,16 +71,15 @@ describe('late-delivery line', () => {
     expect(renderPendingQueueLateDeliveryLine(null, late)).toBeNull();
   });
 
-  it('puts the line ahead of a single late message and after each late header in a batch', () => {
+  it('puts the line and a blank line ahead of a late message, and leaves others unchanged', () => {
     const line = renderPendingQueueLateDeliveryLine(SENT_AT_MS, late)!;
-    expect(renderPendingQueueBatchEnvelope([
-      { text: 'alone', localId: 'l0', sentAtMs: SENT_AT_MS, meta: undefined },
-    ], late)).toBe(`${line}\n\nalone`);
-    const batch = renderPendingQueueBatchEnvelope([
-      { text: 'old', localId: 'l0', sentAtMs: SENT_AT_MS, meta: undefined },
-      { text: 'new', localId: 'l1', sentAtMs: late - 60_000, meta: undefined },
-    ], late);
-    expect(batch).toContain(`local_id="l0" sent_at="2026-12-09T18:30:00.000Z">\n${line}\nold\n`);
-    expect(batch.match(/delivered .* late/g)).toHaveLength(1);
+    expect(withPendingQueueLateDeliveryLine('late text', SENT_AT_MS, late)).toBe(`${line}\n\nlate text`);
+    expect(withPendingQueueLateDeliveryLine('on time', SENT_AT_MS, SENT_AT_MS + 60_000)).toBe('on time');
+    expect(withPendingQueueLateDeliveryLine('no send time', null, late)).toBe('no send time');
+    expect(withPendingQueueLateDeliveryLine('no claim time', SENT_AT_MS, null)).toBe('no claim time');
+  });
+
+  it('leaves a slash command in command position', () => {
+    expect(withPendingQueueLateDeliveryLine(' /compact', SENT_AT_MS, late)).toBe(' /compact');
   });
 });

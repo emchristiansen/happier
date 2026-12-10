@@ -225,3 +225,34 @@ describe('claims held for a batch and outstanding steers', () => {
     await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(true);
   });
 });
+
+describe('a claimed message delivered late', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const claimed = (localId: string, text: string, createdAt: number, claimedAt: number) => ({
+    id: null, seq: null, localId, messageRole: 'user', providerAction: 'send',
+    requestedAction: { v: 1, kind: 'enqueue' }, deliveryState: { mode: 'provider', unresolved: true },
+    content: { t: 'plain', v: { role: 'user', localId, content: { type: 'text', text }, meta: {} } },
+    createdAt, updatedAt: claimedAt,
+  });
+
+  it('reaches the backend with one late-delivery line, and an on-time one unchanged', async () => {
+    const { client } = await createBatchClient([]);
+    const sentAt = Date.UTC(2026, 11, 9, 18, 30);
+    const claimedAt = sentAt + 12 * 60_000;
+    const received: string[] = [];
+    client.onUserMessage((message) => { received.push(message.content.text); });
+    const deliver = (client as unknown as {
+      deliverPendingQueueMessage(message: unknown, opts: { providerAcceptancePending: boolean }): Promise<boolean>;
+    }).deliverPendingQueueMessage.bind(client);
+    await deliver(claimed('late-0', 'late text', sentAt, claimedAt), { providerAcceptancePending: true });
+    await deliver(claimed('fresh-0', 'fresh text', sentAt + 11 * 60_000, claimedAt), { providerAcceptancePending: true });
+    await deliver(claimed('cmd-0', '/compact', sentAt, claimedAt), { providerAcceptancePending: true });
+    expect(received).toHaveLength(3);
+    expect(received[0]).toMatch(/^Sent .*, delivered 12 min late\. You are running behind: .*\n\nlate text$/);
+    expect(received[1]).toBe('fresh text');
+    expect(received[2]).toBe('/compact');
+  });
+});

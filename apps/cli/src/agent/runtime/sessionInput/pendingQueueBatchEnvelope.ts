@@ -83,25 +83,13 @@ function renderEntryBody(entry: PendingQueueBatchEnvelopeEntry): string {
  * did before batching. A larger batch says that it holds several queued messages, then gives
  * each one a header (its position counted from 0, the count, its localId, its send time and its
  * sender when provenance names one) followed by its text.
- * A message delivered late (`renderPendingQueueLateDeliveryLine`) carries the late line first:
- * ahead of its text when alone, right after its header in a batch.
  */
-export function renderPendingQueueBatchEnvelope(
-  entries: readonly PendingQueueBatchEnvelopeEntry[],
-  deliveredAtMs: number,
-  timeZone?: string,
-): string {
+export function renderPendingQueueBatchEnvelope(entries: readonly PendingQueueBatchEnvelopeEntry[]): string {
   if (entries.length === 0) throw new Error('renderPendingQueueBatchEnvelope: empty batch');
-  const lateLine = (entry: PendingQueueBatchEnvelopeEntry) =>
-    renderPendingQueueLateDeliveryLine(entry.sentAtMs, deliveredAtMs, timeZone);
-  if (entries.length === 1) {
-    const late = lateLine(entries[0]);
-    return late ? `${late}\n\n${entries[0].text}` : entries[0].text;
-  }
+  if (entries.length === 1) return entries[0].text;
   const count = entries.length;
   const blocks = entries.map((entry, index) => [
     renderEntryHeader(entry, index, count),
-    ...[lateLine(entry)].filter((line): line is string => line !== null),
     renderEntryBody(entry),
     '</happier_queued_message>',
   ].join('\n'));
@@ -111,4 +99,24 @@ export function renderPendingQueueBatchEnvelope(
     ...blocks,
     '</happier_queued_messages>',
   ].join('\n');
+}
+
+/**
+ * A claimed message's text as the provider receives it: the late-delivery line, a blank line,
+ * then the text, when the server claimed the message for delivery more than
+ * `PENDING_QUEUE_LATE_DELIVERY_AFTER_MS` after it was sent; otherwise the text unchanged.
+ * A slash command keeps its text unchanged, so the command stays in command position.
+ * The session client applies this once, when it hands a claimed row to the backend, so every
+ * path (a batch, a message delivered alone, a steer) carries one line, and a retried delivery
+ * keeps the same line.
+ */
+export function withPendingQueueLateDeliveryLine(
+  text: string,
+  sentAtMs: number | null,
+  claimedAtMs: number | null,
+  timeZone?: string,
+): string {
+  if (claimedAtMs === null || text.trimStart().startsWith('/')) return text;
+  const line = renderPendingQueueLateDeliveryLine(sentAtMs, claimedAtMs, timeZone);
+  return line ? `${line}\n\n${text}` : text;
 }

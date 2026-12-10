@@ -90,6 +90,7 @@ import {
     subscribeActiveAccountSettingsSnapshot,
 } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { resolveSessionPendingQueueDeliveryTiming } from '@/agent/runtime/sessionInput/pendingQueueDrainPolicy';
+import { withPendingQueueLateDeliveryLine } from '@/agent/runtime/sessionInput/pendingQueueBatchEnvelope';
 import type { CatalogAgentId } from '@/backends/types';
 import { addDiscardedCommittedMessageLocalIds } from '../queue/discardedCommittedMessageLocalIds';
 import { fetchSessionSnapshotUpdateFromServer, shouldSyncSessionSnapshotOnConnect } from './snapshotSync';
@@ -4549,8 +4550,21 @@ export class ApiSessionClient extends EventEmitter {
         message: PendingQueueMaterializedMessage | null | undefined,
         opts: Readonly<{ providerAcceptancePending: boolean }>,
     ): Promise<boolean> {
-        const userMessage = this.readPendingQueueUserMessage(message);
-        if (!userMessage) return false;
+        const claimedUserMessage = this.readPendingQueueUserMessage(message);
+        if (!claimedUserMessage) return false;
+        // A message claimed late says so, once, on every delivery path (batch, alone, steer).
+        // Both times are the server's: the send time and the claim time (`updatedAt` of the claim).
+        const userMessage: UserMessage = {
+            ...claimedUserMessage,
+            content: {
+                ...claimedUserMessage.content,
+                text: withPendingQueueLateDeliveryLine(
+                    claimedUserMessage.content.text,
+                    typeof claimedUserMessage.createdAt === 'number' ? claimedUserMessage.createdAt : null,
+                    typeof message?.updatedAt === 'number' ? message.updatedAt : null,
+                ),
+            },
+        };
         const localId = readPendingLocalId(userMessage.localId);
         if (message?.requestedAction?.kind === 'steer_now_bound') {
             const registration = this.pendingMessageRegistration;

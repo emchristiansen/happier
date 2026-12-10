@@ -34,12 +34,10 @@ function pushClaimed(
 }
 
 const limits = PENDING_QUEUE_BATCH_LIMITS;
-// Every send time in these tests is within the late-delivery threshold of this clock.
-const NOW = 10_000;
 
 describe('MessageQueue2 claimed-row batches', () => {
   it('delivers every claimed row alone when no limits are given', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'one', 'l0');
     pushClaimed(queue, 'two', 'l1');
     const first = await queue.waitForMessagesAndGetAsString();
@@ -50,7 +48,7 @@ describe('MessageQueue2 claimed-row batches', () => {
 
   it('keeps a batch of one exactly as before', async () => {
     const meta = { happierProvenanceV1: { v: 1, kind: 'happierSession', sourceSessionId: 'sender', via: 'mcp' } };
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'alone', 'l0', { providerPromptMeta: meta, sentAtMs: 1_000, userMessageSeq: 4 });
     const batch = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
     expect(batch).toEqual({
@@ -69,7 +67,7 @@ describe('MessageQueue2 claimed-row batches', () => {
 
   it('joins consecutive claimed rows oldest first under one carrier', async () => {
     const meta = { model: 'm', happierProvenanceV1: { v: 1, kind: 'happierSession', sourceSessionId: 'sender', via: 'mcp' } };
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'one', 'l0', { providerPromptMeta: meta, sentAtMs: 1_000, userMessageSeq: 2 });
     pushClaimed(queue, 'two', 'l1', { pendingRequestedAction: steerIfActive, sentAtMs: 2_000, userMessageSeq: 5 });
     pushClaimed(queue, 'three', 'l2');
@@ -78,7 +76,7 @@ describe('MessageQueue2 claimed-row batches', () => {
       { text: 'one', localId: 'l0', sentAtMs: 1_000, meta },
       { text: 'two', localId: 'l1', sentAtMs: 2_000, meta: undefined },
       { text: 'three', localId: 'l2', sentAtMs: null, meta: undefined },
-    ], NOW));
+    ]));
     expect(batch).toMatchObject({
       userMessageLocalIds: ['l0'],
       riderLocalIds: ['l1', 'l2'],
@@ -98,7 +96,7 @@ describe('MessageQueue2 claimed-row batches', () => {
     ['an urgent requested action', { pendingRequestedAction: sendNow }],
     ['structured input', { providerPromptMeta: { [HAPPIER_STRUCTURED_INPUT_METADATA_KEY_V1]: { mentions: [] } } }],
   ])('ends a batch at a row with %s, which is then delivered alone or opens the next batch', async (_name, extra) => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'one', 'l0');
     pushClaimed(queue, 'two', 'l1');
     pushClaimed(queue, 'odd', 'l2', extra);
@@ -113,7 +111,7 @@ describe('MessageQueue2 claimed-row batches', () => {
   });
 
   it('delivers a slash command alone', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, ' /review', 'l0');
     pushClaimed(queue, 'two', 'l1');
     await expect(queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits }))
@@ -123,7 +121,7 @@ describe('MessageQueue2 claimed-row batches', () => {
   });
 
   it('does not join an unclaimed local message to claimed rows', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'claimed', 'l0');
     queue.push('local', 'remote');
     const first = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
@@ -132,7 +130,7 @@ describe('MessageQueue2 claimed-row batches', () => {
   });
 
   it('takes at most the message limit and leaves the rest queued in order', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     for (let index = 0; index < 40; index += 1) pushClaimed(queue, `m${index}`, `l${index}`);
     const sizes: number[] = [];
     const carriers: string[] = [];
@@ -146,13 +144,13 @@ describe('MessageQueue2 claimed-row batches', () => {
   });
 
   it('counts the whole rendered batch text against the byte cap', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     const text = 'x'.repeat(100);
     for (let index = 0; index < 4; index += 1) pushClaimed(queue, text, `l${index}`);
     const twoEntries = renderPendingQueueBatchEnvelope([
       { text, localId: 'l0', sentAtMs: null, meta: undefined },
       { text, localId: 'l1', sentAtMs: null, meta: undefined },
-    ], NOW);
+    ]);
     const cap = Buffer.byteLength(twoEntries, 'utf8');
     const batch = await queue.waitForMessagesAndGetAsString(undefined, {
       claimedRowBatchLimits: { maxMessages: 16, maxTextBytes: cap },
@@ -163,7 +161,7 @@ describe('MessageQueue2 claimed-row batches', () => {
   });
 
   it('delivers a single row over the byte cap alone and whole', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     const big = 'é'.repeat(40);
     pushClaimed(queue, big, 'l0');
     pushClaimed(queue, 'small', 'l1');
@@ -178,7 +176,6 @@ describe('MessageQueue2 claimed-row batches', () => {
   it('renders object messages through the queue text adapter', async () => {
     type Prompt = Readonly<{ text: string; localId: string | null }>;
     const queue = new MessageQueue2<string, Prompt>((mode) => mode, {
-      now: () => NOW,
       batcher: (prompts) => prompts[0],
       messageText: { read: (prompt) => prompt.text, replace: (prompt, text) => ({ ...prompt, text }) },
     });
@@ -196,14 +193,14 @@ describe('MessageQueue2 claimed-row batches', () => {
       text: renderPendingQueueBatchEnvelope([
         { text: 'one', localId: 'l0', sentAtMs: null, meta: undefined },
         { text: 'two', localId: 'l1', sentAtMs: null, meta: undefined },
-      ], NOW),
+      ]),
     });
   });
 });
 
 describe('MessageQueue2 claimed-row order and room', () => {
   it('keeps fresh claims in claim order, ahead of local input', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     queue.push('local', 'remote');
     for (const localId of ['l0', 'l1', 'l2']) {
       queue.pushClaimed(localId, 'remote', {
@@ -217,7 +214,7 @@ describe('MessageQueue2 claimed-row order and room', () => {
   });
 
   it('puts a returned batch back ahead of rows claimed after it', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'later claim', 'l1', { mode: 'plan' });
     queue.unshift('returned batch', 'remote', {
       userMessageLocalId: 'l0', providerAcceptancePending: true,
@@ -228,14 +225,14 @@ describe('MessageQueue2 claimed-row order and room', () => {
   });
 
   it('keeps an unclaimed front push at the very front', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'claimed', 'l0');
     queue.unshift('control', 'remote');
     await expect(queue.waitForMessagesAndGetAsString()).resolves.toMatchObject({ message: 'control' });
   });
 
   it('delivers claimed rows before a clear instead of dropping them, and still drops local input', async () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     pushClaimed(queue, 'one', 'l0');
     queue.push('local draft', 'remote');
     pushClaimed(queue, 'two', 'l1');
@@ -248,7 +245,7 @@ describe('MessageQueue2 claimed-row order and room', () => {
   });
 
   it('reports room only while the queue holds one batchable run under both limits', () => {
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => NOW });
+    const queue = new MessageQueue2<string>((mode) => mode);
     expect(queue.claimedRowBatchHasRoom(limits)).toBe(false);
     pushClaimed(queue, 'one', 'l0');
     expect(queue.claimedRowBatchHasRoom(limits)).toBe(true);
@@ -257,18 +254,5 @@ describe('MessageQueue2 claimed-row order and room', () => {
     queue.push('local', 'remote');
     expect(queue.claimedRowBatchHasRoom(limits)).toBe(false);
     expect(queue.claimedRowLocalIds()).toEqual(['l0']);
-  });
-});
-
-describe('MessageQueue2 late claimed rows', () => {
-  it('prefixes a claimed row delivered late with the late-delivery line, read from the queue clock', async () => {
-    const deliveredAt = 1_000 + 6 * 60_000;
-    const queue = new MessageQueue2<string>((mode) => mode, { now: () => deliveredAt });
-    pushClaimed(queue, 'late one', 'l0', { sentAtMs: 1_000 });
-    const batch = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
-    expect(batch?.message).toBe(renderPendingQueueBatchEnvelope([
-      { text: 'late one', localId: 'l0', sentAtMs: 1_000, meta: undefined },
-    ], deliveredAt));
-    expect(batch?.message).toMatch(/^Sent .*, delivered 6 min late\. /);
   });
 });

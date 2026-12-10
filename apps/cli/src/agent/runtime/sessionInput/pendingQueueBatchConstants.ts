@@ -60,7 +60,7 @@ export function measurePendingQueueBatchTextBytes(text: string): number {
  * subagents; the runtime engineer set the threshold to 5 minutes the same day, in line with the
  * standing rule that a message read more than three minutes after it was sent means the reader is
  * overloaded.
- * Lateness is measured from the row's send time to the moment the runner builds the batch.
+ * Lateness is measured on the server's clock, from the row's send time to its claim for delivery.
  * Before changing it, re-check that rule and how late deliveries run in practice.
  */
 export const PENDING_QUEUE_LATE_DELIVERY_AFTER_MS = 5 * 60_000;
