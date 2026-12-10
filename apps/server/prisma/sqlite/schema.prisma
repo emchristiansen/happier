@@ -792,6 +792,8 @@ model SessionPendingMessage {
     /// The original send time of a re-offered row; null for a row that was never re-offered.
     /// Ordering keeps using createdAt and position; this field is what a reader is told.
     sentAt           DateTime?
+    /// When the row was last claimed for delivery; reported to the runner with the claim.
+    claimedAt        DateTime?
     updatedAt        DateTime                   @updatedAt
 
     @@unique([sessionId, localId])

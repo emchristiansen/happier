@@ -4553,7 +4553,7 @@ export class ApiSessionClient extends EventEmitter {
         const claimedUserMessage = this.readPendingQueueUserMessage(message);
         if (!claimedUserMessage) return false;
         // A message claimed late says so, once, on every delivery path (batch, alone, steer).
-        // Both times are the server's: the send time and the claim time (`updatedAt` of the claim).
+        // Both times are the server's: the send time and the claim time.
         const userMessage: UserMessage = {
             ...claimedUserMessage,
             content: {
@@ -4561,7 +4561,7 @@ export class ApiSessionClient extends EventEmitter {
                 text: withPendingQueueLateDeliveryLine(
                     claimedUserMessage.content.text,
                     typeof claimedUserMessage.createdAt === 'number' ? claimedUserMessage.createdAt : null,
-                    typeof message?.updatedAt === 'number' ? message.updatedAt : null,
+                    typeof message?.claimedAt === 'number' ? message.claimedAt : null,
                 ),
             },
         };

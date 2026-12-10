@@ -73,7 +73,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made (a rejoin reports the original claim). */ claimedAt: Date };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -119,6 +119,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     providerAction: true,
                     createdAt: true,
                     sentAt: true,
+                    claimedAt: true,
                     updatedAt: true,
                 },
             });
@@ -166,6 +167,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     providerAction,
                     createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    claimedAt: claimed.claimedAt ?? claimed.updatedAt,
                 },
                 participantCursorsPending: [],
                 pendingCount: session.pendingCount,
@@ -688,8 +690,8 @@ async function materializeNextPendingMessageInTx(
                 }
 
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
-                // The claim time is the row's updatedAt and is what the claim reports: a reader is told
-                // how late a message is from its send time to this claim, both on the server's clock.
+                // The claim time is recorded and reported, so a reader is told how late a message is from
+                // its send time to this claim, both on the server's clock, however the row changes later.
                 const claimedAt = new Date();
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
@@ -702,7 +704,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
-                        updatedAt: claimedAt,
+                        claimedAt,
                     },
                 });
                 if (claimed.count === 0) {
@@ -784,7 +786,8 @@ async function materializeNextPendingMessageInTx(
                         requestedAction,
                         providerAction,
                         createdAt: nextPending.sentAt ?? nextPending.createdAt,
-                        updatedAt: claimedAt,
+                        updatedAt: nextPending.updatedAt,
+                        claimedAt,
                     },
                     participantCursorsPending,
                     pendingCount: session.pendingCount,

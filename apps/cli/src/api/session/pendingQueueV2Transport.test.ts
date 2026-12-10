@@ -247,6 +247,19 @@ describe('pendingQueueV2Transport', () => {
         expect(result).toMatchObject({ didMaterialize: true, message: { localId: ' L ', requestedAction, providerAction: 'steer' } });
     });
 
+    it('carries the claim time a server reports, and none when it reports none', async () => {
+        const claim = (extra: Record<string, unknown>) => ({ ok: true, didMaterialize: true, didWrite: false, localId: 'L', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 4, deliveryState: { mode: 'provider', unresolved: true }, message: {
+            id: null, seq: null, localId: 'L', messageRole: 'user', content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'input' } } }, requestedAction: { v: 1, kind: 'enqueue' }, providerAction: 'send', createdAt: 1_000, updatedAt: 1_000, ...extra,
+        } });
+        mockPost.mockResolvedValueOnce({ data: claim({ claimedAt: 721_000 }) });
+        await expect(materializeNextPendingQueueV2MessageViaHttp({ token: 'token', sessionId: 's1', deliveryStateOptIn: true }))
+            .resolves.toMatchObject({ message: { createdAt: 1_000, claimedAt: 721_000 } });
+        mockPost.mockResolvedValueOnce({ data: claim({}) });
+        const unreported = await materializeNextPendingQueueV2MessageViaHttp({ token: 'token', sessionId: 's1', deliveryStateOptIn: true });
+        expect(unreported).toMatchObject({ message: { createdAt: 1_000 } });
+        expect(unreported.message).not.toHaveProperty('claimedAt');
+    });
+
     it('accepts a terminal enqueue rejoin only with the exact committed-message localId', async () => {
         const localId = ' exact-cli-local ';
         const requestedAction = { v: 1, kind: 'enqueue' } as const;
