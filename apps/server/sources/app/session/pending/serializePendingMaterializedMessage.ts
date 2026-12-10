@@ -7,8 +7,8 @@ type MaterializedPendingMessage = Extract<
 >["message"];
 
 export function serializePendingMaterializedMessage(
-    message: Omit<MaterializedPendingMessage, "requestedAction" | "providerAction">
-        & Partial<Pick<MaterializedPendingMessage, "requestedAction" | "providerAction">>
+    message: Omit<MaterializedPendingMessage, "requestedAction" | "providerAction" | "claimedAt">
+        & Partial<Pick<MaterializedPendingMessage, "requestedAction" | "providerAction" | "claimedAt">>
         & { deliveryResolution?: SessionMessageDeliveryResolutionV1 | null },
 ) {
     return {
@@ -22,5 +22,6 @@ export function serializePendingMaterializedMessage(
         ...(message.deliveryResolution ? { deliveryResolution: message.deliveryResolution } : {}),
         createdAt: message.createdAt.getTime(),
         updatedAt: message.updatedAt.getTime(),
+        ...(message.claimedAt ? { claimedAt: message.claimedAt.getTime() } : {}),
     };
 }

@@ -18,7 +18,8 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
     ['codex', 'codex-home/sessions/2020/01/01/session.jsonl', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/tmp/project/chats/session.json', 'home/.gemini/oauth_creds.json'],
     ['pi', 'pi-agent-dir/sessions/project/session.jsonl', 'pi-agent-dir/auth.json'],
-    ['agy', 'gemini-home/antigravity-acp/conversations/session.json', 'gemini-home/antigravity-acp/acp_token.json'],
+    // agy runs on its CLI ACP server (upstream 542741600553, #958): native home root, antigravity-cli/ layout.
+    ['agy', 'antigravity-cli/conversations/session.db', 'antigravity-cli/antigravity-oauth-token'],
   ] as const)('retains ancient unreferenced %s history while revoking its file credentials', async (agentId, historyEntry, credentialEntry) => {
     const baseDir = await createTempDir('happier-retained-provider-history-');
     try {
@@ -53,7 +54,7 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
   it.each([
     ['codex', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/oauth_creds.json'],
-    ['agy', 'gemini-home/antigravity-acp/settings.json'],
+    ['agy', 'antigravity-cli/antigravity-oauth-token'],
     ['claude', 'claude-config/accounts'],
   ] as const)('refuses a directory at the %s credential leaf without deleting its history', async (agentId, credentialEntry) => {
     const baseDir = await createTempDir('happier-wrong-type-credential-');

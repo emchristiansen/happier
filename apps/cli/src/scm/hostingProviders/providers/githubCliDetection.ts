@@ -29,7 +29,7 @@ export type GithubCliAuthDetectionResult =
 // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; the env override is also held at the floor.
 const DEFAULT_GITHUB_CLI_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
-function resolveGithubCliTimeoutMs(): number {
+export function resolveGithubCliTimeoutMs(): number {
     const parsed = Number(String(process.env.HAPPIER_GITHUB_CLI_TIMEOUT_MS ?? '').replaceAll('_', '').trim());
     return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, Math.trunc(parsed)) : DEFAULT_GITHUB_CLI_TIMEOUT_MS;
 }

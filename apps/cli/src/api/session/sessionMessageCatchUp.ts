@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { readPendingLocalId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, readPendingLocalId } from '@happier-dev/protocol';
 
 import { SessionMessageContentSchema, type Update } from '../types';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
@@ -47,7 +47,7 @@ export async function catchUpSessionMessagesAfterSeq(params: {
                     afterSeq: cursor,
                     limit: 200,
                 },
-                timeout: 15_000,
+                timeout: TIMEOUT_FLOOR_MS,
             });
         } catch (error) {
             const status = readAuthenticationStatus(error);

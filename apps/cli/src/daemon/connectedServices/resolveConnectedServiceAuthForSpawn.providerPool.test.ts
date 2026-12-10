@@ -8,6 +8,7 @@ import type { Credentials } from '@/persistence';
 import { ConnectedServiceProviderPoolError } from './accountGroups/providerPool/providerPool';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from './connectedServiceSpawnNativeSource';
 import { resolveConnectedServiceAuthForSpawn } from './resolveConnectedServiceAuthForSpawn';
+import { ConnectedServiceCredentialResolutionError } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 
 /**
  * Every caller that binds a session or run (daemon spawn, existing-state handoff, execution-run
@@ -71,11 +72,14 @@ describe('resolveConnectedServiceAuthForSpawn provider pools', () => {
   it('leaves a capabilities probe on the account it names: a probe binds nothing and must not draw from a pool', async () => {
     const listConnectedServiceAuthGroups = vi.fn(async () => [pool('codex-pool')]);
     const getConnectedServiceCredentialPlain = vi.fn(async () => { throw new GroupReadReached(); });
+    // Upstream 28c9a474 wraps a failed credential read in its typed resolution error.
     await expect(resolveSingleAccount({
       listConnectedServiceAuthGroups,
       getConnectedServiceCredentialPlain,
       getAccountEncryptionMode: async () => 'plain' as const,
-    }, 'probe')).rejects.toBeInstanceOf(GroupReadReached);
+    }, 'probe')).rejects.toMatchObject({
+      constructor: ConnectedServiceCredentialResolutionError, serviceId: 'openai-codex', profileId: 'work',
+    });
     expect(listConnectedServiceAuthGroups).not.toHaveBeenCalled();
     expect(getConnectedServiceCredentialPlain).toHaveBeenCalledWith(expect.objectContaining({ serviceId: 'openai-codex', profileId: 'work' }));
   });

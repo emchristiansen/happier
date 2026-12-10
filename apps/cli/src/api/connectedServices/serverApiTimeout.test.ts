@@ -12,8 +12,8 @@ describe('resolveConnectedServicesServerApiTimeoutMs', () => {
 
   it('uses a positive integer override', () => {
     expect(resolveConnectedServicesServerApiTimeoutMs({
-      HAPPIER_CONNECTED_SERVICES_API_TIMEOUT_MS: '45000',
-    })).toBe(45_000);
+      HAPPIER_CONNECTED_SERVICES_API_TIMEOUT_MS: '90000',
+    })).toBe(90_000);
   });
 
   it('falls back to the default for invalid or non-positive overrides', () => {
@@ -28,7 +28,10 @@ describe('resolveConnectedServicesServerApiTimeoutMs', () => {
   it('clamps unusually small or large overrides', () => {
     expect(resolveConnectedServicesServerApiTimeoutMs({
       HAPPIER_CONNECTED_SERVICES_API_TIMEOUT_MS: '250',
-    })).toBe(1_000);
+    })).toBe(60_000);
+    expect(resolveConnectedServicesServerApiTimeoutMs({
+      HAPPIER_CONNECTED_SERVICES_API_TIMEOUT_MS: '45000',
+    })).toBe(60_000);
     expect(resolveConnectedServicesServerApiTimeoutMs({
       HAPPIER_CONNECTED_SERVICES_API_TIMEOUT_MS: '999999',
     })).toBe(120_000);

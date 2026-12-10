@@ -17,6 +17,8 @@ import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGro
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from './connectedServiceSpawnNativeSource';
 import { resolveConnectedServiceAuthForSpawnOfExactBindings } from './resolveConnectedServiceAuthForSpawn';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from './runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
+// The credential reader wraps any read failure (upstream); the read itself is the evidence that admission reached it.
+import { ConnectedServiceCredentialResolutionError } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 
 const NOW = 2_000_000_000_000;
 const SERVICE_ID = 'claude-subscription' as const;
@@ -152,7 +154,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
 
   it('spawns as the unheld active member, and after an until-hold expires', async () => {
     const unheld = await spawnWith({ selection: 'group', memberHolds: heldView([['B', 'until_released']]), withCoordinator: false });
-    expect(unheld.outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(unheld.outcome.error).toBeInstanceOf(ConnectedServiceCredentialResolutionError);
     expect(unheld.credentialReads).toEqual(['A']);
     const expired = await spawnWith({ selection: 'group', memberHolds: heldView([['A', NOW]]), withCoordinator: false });
     expect(expired.credentialReads).toEqual(['A']);
@@ -163,7 +165,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
       selection: 'group', memberHolds: heldView([['A', NOW + 60_000]]), withCoordinator: true,
     });
     expect(activeProfileWrites).toEqual(['B']);
-    expect(outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(outcome.error).toBeInstanceOf(ConnectedServiceCredentialResolutionError);
     expect(credentialReads).toEqual(['B']);
   });
 
@@ -171,7 +173,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
     const { outcome, credentialReads } = await spawnWith({
       selection: 'profile', memberHolds: heldView([['A', 'until_released']]), withCoordinator: false,
     });
-    expect(outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(outcome.error).toBeInstanceOf(ConnectedServiceCredentialResolutionError);
     expect(credentialReads).toEqual(['A']);
   });
 });

@@ -84,6 +84,8 @@ describe('session create launch profile environment', () => {
         environmentVariables: result.createParams.environmentVariables,
       },
       profileEnvironmentVariables: result.createParams.environmentVariables ?? {},
+      // Daemon spawns resolve the saved profile from account settings (upstream ee9803cd).
+      accountSettings: accountSettingsParse({ profiles: [profile] }), credentials,
       // Built-in spawns are admitted only when the provider CLI resolves (upstream e628d944).
       daemonSpawnHooks: null, processEnv: { HOME: '/target-home', HAPPIER_CLAUDE_PATH: claudeCli },
       logDebug: () => {}, logInfo: () => {}, logWarn: () => {},

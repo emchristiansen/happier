@@ -34,9 +34,9 @@ import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
 import { isSessionTurnCompletionProof } from '@/session/shared/sessionTurnLifecycle';
+import { createDeferred } from '@/testkit/async/deferred';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
-import { createDeferred } from '@/testkit/async/deferred';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { runScmCommand } from '@/scm/runtime';
 import {
@@ -7248,6 +7248,204 @@ describe('createCodexAppServerRuntime', () => {
         ]));
     });
 
+    describe('when the provider process exits', () => {
+        const createExitingStubClient = (options: Readonly<{ holdTurnStart?: boolean }> = {}) => {
+            const exitHandlers: Array<(error: Error) => void | Promise<void>> = [];
+            const notifications = new Map<string, Parameters<DisposableCodexAppServerClient['registerNotificationHandler']>[1]>();
+            const turnStart = createDeferred<unknown>();
+            turnStart.promise.catch(() => undefined);
+            const requests: string[] = [];
+            const client: DisposableCodexAppServerClient = {
+                request: async (method) => {
+                    requests.push(method);
+                    if (method === 'thread/start') return { thread: { id: 'thread-exit' } };
+                    if (method === 'turn/start') {
+                        if (options.holdTurnStart) return await turnStart.promise;
+                        return { turn: { id: 'turn-exit' } };
+                    }
+                    if (method === 'model/list') return { data: [] };
+                    return {};
+                },
+                notify: async () => {},
+                registerRequestHandler: () => () => {},
+                registerNotificationHandler: (method, handler) => {
+                    notifications.set(method, handler);
+                    return () => { notifications.delete(method); };
+                },
+                onExit: (handler) => {
+                    exitHandlers.push(handler);
+                    return () => {};
+                },
+                dispose: async () => {},
+            };
+            // The real client fails its pending requests, then runs its exit handlers synchronously.
+            const exit = (failure: Error, exitOptions: Readonly<{ failPendingRequests?: boolean }> = {}): void => {
+                if (exitOptions.failPendingRequests !== false) turnStart.reject(failure);
+                for (const handler of exitHandlers) void handler(failure);
+            };
+            return { client, exit, notifications, requests, failPendingRequests: (failure: Error) => turnStart.reject(failure) };
+        };
+
+        it('clears the turn\'s steerability and reports the exit at once, before queued settlement runs', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-synchronous-');
+            const { client, exit } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const onProviderExit = vi.fn();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+                onProviderExit,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn whose provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                const failure = new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)');
+                exit(failure);
+
+                // Nothing was awaited: the bridge queue, which settles the turn, has not run yet.
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                expect(runtime.canSteerPrompt()).toBe(false);
+                expect(runtime.isTurnInFlight()).toBe(false);
+                expect(onProviderExit).toHaveBeenCalledExactlyOnceWith(failure);
+                // A steer is refused before any effect, without starting another provider.
+                await expect(runtime.steerPrompt('steer after exit')).rejects.toBeInstanceOf(CodexAppServerSteerUnavailableError);
+                expect(createClient).toHaveBeenCalledOnce();
+
+                await expect(prompt).resolves.toBe(failure);
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('lets a terminal event the provider sent before exiting settle its turn', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-terminal-first-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient: async () => client,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn that completes, then its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                // Received before the exit, so its bridge work is queued ahead of the exit's settlement.
+                void notifications.get('turn/completed')!({ threadId: 'thread-exit', turn: { id: 'turn-exit', status: 'completed' } });
+                exit(new Error('Codex app-server exited before completing the request (code=0 signal=null)'));
+
+                await expect(prompt).resolves.toBeUndefined();
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('cancels a turn whose provider exited without starting another provider', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-cancel-');
+            const { client, exit, requests } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn cancelled after its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGTERM)'));
+                // Runner shutdown aborts the turn while its settlement is still queued.
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                await expect(runtime.cancel()).resolves.toBeUndefined();
+
+                expect(createClient).toHaveBeenCalledOnce();
+                expect(requests).not.toContain('turn/interrupt');
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('settles a native turn the provider started just before exiting while idle', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-idle-native-start-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const onThinkingChange = vi.fn();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange,
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
+
+            // A provider-originated turn start is queued, then the provider exits with no terminal event.
+            void notifications.get('turn/started')!({ threadId: 'thread-exit', turn: { id: 'native-turn-before-exit' } });
+            exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)'));
+
+            // The queued start adopts the turn (thinking), and the exit then settles it (not thinking).
+            await waitForCondition(() => (
+                onThinkingChange.mock.calls.some(([thinking]) => thinking === true)
+                && onThinkingChange.mock.lastCall?.[0] === false
+            ), { timeoutMs: 60_000, intervalMs: 2, label: 'adopted native turn settled after exit' });
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
+            expect(runtime.isTurnInFlight()).toBe(false);
+            expect(runtime.canSteerPrompt()).toBe(false);
+            await expect(runtime.cancel()).resolves.toBeUndefined();
+            expect(createClient).toHaveBeenCalledOnce();
+        });
+
+        it('ends a steer waiting for the turn to become steerable as soon as the provider exits', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-steer-wait-');
+            const { client, exit, requests, failPendingRequests } = createExitingStubClient({ holdTurnStart: true });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient: async () => client,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn start never acknowledged').catch((error: unknown) => error);
+            const failure = new Error('Codex app-server exited before completing the request (code=1 signal=null)');
+            try {
+                await waitForCondition(() => requests.includes('turn/start'), { timeoutMs: 60_000, intervalMs: 2, label: 'turn/start issued' });
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                expect(runtime.canSteerPrompt()).toBe(false);
+                // Explicit prompt starts wait for provider acknowledgement before steering; with no
+                // provider, that acknowledgement can never come.
+                let steerSettled = false;
+                const steer = runtime.steerPrompt('steer waiting for acknowledgement')
+                    .catch((error: unknown) => error)
+                    .finally(() => { steerSettled = true; });
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(steerSettled).toBe(false);
+
+                // The turn start stays pending, so nothing but the exit itself can end the wait.
+                exit(failure, { failPendingRequests: false });
+
+                await expect(steer).resolves.toBeInstanceOf(CodexAppServerSteerUnavailableError);
+                expect(requests).not.toContain('turn/steer');
+            } finally {
+                failPendingRequests(failure);
+                await runtime.reset();
+                await prompt;
+            }
+        });
+    });
+
     it('reattaches the retained thread before the next explicit turn after the provider process exits', async () => {
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-nonterminal-error-exit-',
@@ -7317,6 +7515,52 @@ describe('createCodexAppServerRuntime', () => {
         expect(resumedThreadIndex).toBeGreaterThan(processExitIndex);
         expect(nextTurnIndex).toBeGreaterThan(resumedThreadIndex);
         expect(requestLog.filter((entry) => entry.method === 'thread/resume')).toHaveLength(1);
+    });
+
+    it('disposes the acquired process when reset cancels retained reattach', async () => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-reattach-abort-');
+        const enteredResume = createDeferred();
+        const releasedResume = createDeferred();
+        let clientCount = 0;
+        let replacementDispose: ReturnType<typeof vi.fn> | undefined;
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: createMutableApiSessionClientFixture({ metadata: createRuntimeMetadata(root) }),
+            createClient: async () => {
+                const client = await createCodexAppServerClient({ cwd: root });
+                if (++clientCount === 1) return client;
+                replacementDispose = vi.fn(client.dispose);
+                return {
+                    ...client,
+                    dispose: replacementDispose,
+                    readRuntimeSqliteHome: async options => {
+                        enteredResume.resolve();
+                        await Promise.race([releasedResume.promise, new Promise<void>(resolve => {
+                            options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+                        })]);
+                        return null;
+                    },
+                };
+            },
+        });
+        try {
+            await runtime.startOrLoad({});
+            await runtime.sendPrompt('nonterminal-error-then-process-exit').catch(() => undefined);
+            await waitForCondition(async () => (await readRequestLog(requestLogPath))
+                .some(entry => entry.method === 'test/process-exit'), {
+                timeoutMs: 1_000, intervalMs: 2, label: 'provider process exit',
+            });
+            const nextPrompt = runtime.sendPrompt('after-exit').catch(() => undefined);
+            await enteredResume.promise;
+            await expect(runtime.reset()).resolves.toBeUndefined();
+            expect(replacementDispose).toHaveBeenCalledOnce();
+            await nextPrompt;
+        } finally {
+            releasedResume.resolve();
+            await runtime.reset().catch(() => undefined);
+            if (replacementDispose && !replacementDispose.mock.calls.length) await replacementDispose();
+        }
     });
 
     it('does not let an unknown terminal id claim a pending turn before its provider id is observed', async () => {

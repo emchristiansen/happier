@@ -24,6 +24,11 @@ mistake. It is the intent."
   after 60 s. A late acceptance of the tombstone is settled and the replacement is
   kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
   releases its holds and re-wakes every 60 s while rows remain.
+- **Bounds on the runner's uncertainty report** (2026-12-10).
+  The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
+  While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.
+  A re-offered copy (`send-as-new-…`) is never reported uncertain while the provider it went to is still bound: one message gets at most one re-offer per live provider.
+  A replaced or stopped provider still releases both, through turnover.
 - **Why not exactly once.** It was tried twice and deadlocked. Upstream's
   `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
   was never switched on and was retired in July 2026. Queue V2 strict custody,
@@ -39,6 +44,33 @@ mistake. It is the intent."
   re-offers while the session looks active) to avoid a duplicate. That trades a
   visible copy for the deadlock above, and a runner activity state is not reset when
   a runner dies. Tolerate copies at the receiver instead.
+
+## Batched delivery (development)
+
+Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and concatenates the messages "in some sort of structure where it's clear that they're concatenated".
+
+- **Claiming.** The input consumer claims one row, then keeps claiming one row at a time while the next row could still join the batch the local queue would deliver next (`extendClaimedRowBatch`).
+  The server hands out the oldest eligible row each time, so a batch is oldest first and what is over a limit stays queued on the server.
+  Rows the runner holds undispatched for the batch are named in `batchHeldLocalIds` and do not hold back the next claim; any other unaccepted claim still does.
+- **Limits.** At most 16 rows and 65,536 bytes of rendered batch text (`pendingQueueBatchConstants.ts`).
+  The first row is always taken, so one row over the byte cap goes alone, whole.
+  A row claimed past the cap waits locally and opens the next batch.
+- **What joins.** Consecutive claimed rows with the same mode and provider action, an `enqueue` or `steer_if_active` requested action, exactly one localId, no leading slash and no structured input.
+  Anything else is delivered alone.
+- **Text.** A batch of one is the message's own text.
+  A larger batch is the envelope of `pendingQueueBatchEnvelope.ts`: one header per message (position from 0, count, localId, send time, sender when provenance names one), then its text.
+- **Carrier and riders.** The first row is the carrier; its localId is the only identity any backend sees.
+  The session client binds the other rows as riders (`bindPendingBatchRiders`), and every outcome or block reported for the carrier applies to each rider through the exact-localId paths.
+  A rider is settled only after the provider accepted the input that contained it.
+- **Clear and compact.** A `/clear` or `/compact` keeps claimed rows already in the local queue and delivers them ahead of itself, as one-at-a-time delivery would have; unclaimed local input is still cleared.
+- **Steers into an active ACP turn.** The permission-mode binding (`bindPermissionModeQueue.ts`) holds every claimed steer while the input consumer's drain pass is open (`PendingSteerClaimPass`).
+  The pass keeps claiming while the held steers still form one batch with room; when no pass is open, the held steers go out through the same batching rule, one steer for each batch, with the carrier's identity and the riders bound to it.
+  A steer claimed outside a pass is sent at once.
+  A row that changes the permission mode starts a new batch, and its batch applies the mode once.
+  A batch that cannot reach the turn before any provider effect is unbound and each row takes its own fallback; a batch refused after that point is blocked through its carrier, so every rider returns to Pending with it.
+- **Steers into an active Codex turn** are not batched by the runner: Codex queues each `turn/steer` as pending input on the running turn and takes all of it into history before its next model request (openai/codex `rust-v0.172.0`, `codex-rs/core/src/session/turn.rs:546-570`, `codex-rs/core/src/session/input_queue.rs:442-460`, `:481-512`), so every steer waiting at that boundary reaches the model together.
+- **Repeats.** Delivery stays at least once.
+  A crash after the provider accepted a batch and before every row settled re-offers the unsettled rows, so up to 16 messages can be delivered twice (Eric, 2026-12-09 15:44: duplicates are "completely harmless").
 
 ## Exact Codex steering (development)
 
@@ -141,6 +173,18 @@ the canonical Pending owner returns it to ordinary delivery admission, including
 `after_runtime_idle`. Explicit steering does not require the foreground or
 background activity summary to become idle first.
 
+Claims are otherwise one provider invocation at a time: the server rejoins an
+unresolved `delivering` claim before claiming another row. Steers are the
+exception. While every unresolved claim is a `steer` and the runner reports the
+turn as `active_steerable`, the server may claim a further steer row
+(`steer_if_active` or `steer_now`) without waiting for the earlier steer's
+acceptance. The provider queues each steer natively and injects all of them, in
+order, at its next input boundary, with per-steer acceptance evidence (Claude
+Code replays each queued message and records one `queued_command` attachment per
+prompt). Any other candidate, an unresolved non-steer claim, or a turn that is no
+longer steerable rejoins the unresolved claim first. The runner's claim gate
+likewise ignores held steer claims and leaves the decision to the server rule.
+
 Claude terminal readiness uses positive native generation evidence even when a
 turn-start lifecycle signal is missing or delayed. Input safety and provider
 acceptance remain owned by the existing terminal readiness and custody paths.
@@ -241,6 +285,9 @@ remains available and Pending does not automatically resend it. Inputs rejected
 before submission remain retryable. Matching acknowledgment echoes carry
 provider-only context and are excluded from the visible transcript. Locally
 handled commands retain their explicit local settlement.
+Both runtimes observe the acknowledgment when Claude emits it, at raw ingress.
+The Agent SDK runtime reads its stream ahead of its ordered loop (`readProviderIngressAhead`), because that loop awaits durable transcript commits at every tool-call boundary.
+Observed in order, a slow server delayed acknowledgments by up to 15 minutes, past the 120 s custody timeout, so accepted prompts were reported uncertain and re-offered again and again (2026-12-10).
 
 The same owner tracks which submitted prompts still await results, separately
 from delivery acknowledgement. An attributable result can finish those prompts
@@ -325,6 +372,13 @@ acceptance or settlement; an absent server row with a stale mounted Pending row
 points to client convergence. Host contention can delay either path and is not
 itself evidence of a projection defect.
 
+A Pending claim that conflicts with the transcript at the same `localId` is
+re-offered as new (`reofferPendingRowAsNewInTx`), and the claim then selects
+again, so delivery continues without a manual dismissal. The server preserves the
+transcript row unchanged and leaves the original Pending row as a `resent_as_new`
+tombstone. This follows "Delivery is at least once, by intent" above: upstream
+moves such a claim to blocked delivery, which this fork does not do.
+
 Accepted settlement retries transient server `internal` errors, transaction
 unavailability, and lost socket acknowledgements through the same exact-`localId`
 operation while its session/runtime authority remains current. This retries only
@@ -338,6 +392,39 @@ diagnostic with the session and `localId`. This includes server no-ops or
 not-found responses without exact committed proof, and unexpected resolution
 crashes. The diagnostic is present at the default session file log level and
 does not write to the provider's interactive terminal.
+
+## Pi terminal handoff (development)
+
+The native Pi bridge confirms when it invokes the stock Pi submission API. Pi
+can still transform, consume or reject the input during preparation. Happier
+projects the actual user turn from Pi's events. An error after confirmed handoff
+is visible in the terminal. When the bridge reply is lost, the original Pending
+item follows the existing uncertain-delivery path. The existing turn lifecycle
+publishes readiness after the Pi transcript is committed and the turn settles.
+
+The exact settlement socket event `pending-delivery-accepted-v1` also accepts
+`{ v: 2, sessionId, localId, outcome: 'handed_off' }`. The current authenticated
+session publisher can retire an active provider claim for that exact `localId`.
+The server updates the existing Pending counts, version, activation and
+participant projections in one transaction. The successful response carries
+`didResolve`, `pendingCount`, `pendingBlockedCount` and `pendingVersion`.
+An already absent row returns current state with `didResolve: false`. Removing
+a row publishes the existing Pending update. Settlement retries contact the
+server only. V1 keeps its transcript-writing acceptance contract.
+
+Eligible CLI launches require `capabilities.session.pendingTerminalHandoff`
+to be `true` in `GET /v1/features`. Servers that omit it use the existing RPC
+launch path. The capability is separate from the Pending input protocol version,
+which describes the broader queue contract.
+
+When a Pending snapshot drops several locally admitted sends before their
+transcript rows arrive, the app checks their local IDs in one authenticated
+request to `POST /v2/sessions/:sessionId/messages/by-local-id`. The request
+carries `localIds` and the response lists only `absentLocalIds`. A confirmed
+absence clears that local Pending projection. A matching transcript row replaces
+it after the row reaches the app. An unavailable lookup preserves the projection
+and the app still applies the rest of the Pending snapshot. Older servers
+continue to materialize ordinary sends in the transcript.
 
 ## Live runner wake-up recovery (development)
 
@@ -444,6 +531,11 @@ read, readiness/settings operation, reservation or provider acceptance remains
 owned and unresolved; discovery does not time it out into permission or launch a
 parallel operation. This development source does not update already loaded runners.
 
+If a claim is deferred with `runtime_activity_unknown`, the runner retries with
+the exact committed idle revision when its runtime activity publisher can prove
+one. This also covers claims whose effective delivery timing is tightened by
+the session client while account settings are converging.
+
 In current development source, an admitted prompt does not wait for the daemon's
 `prompt_or_steer` lifecycle response. That notification informs recovery and
 switching; it is not input authorization. A delayed or failed notification does
@@ -504,7 +596,8 @@ because the attached provider may already be working.
 
 Local fast-start retains a deferred session client across the switch to remote.
 That wrapper must forward provider input outcomes and delivery-state reads to the
-attached `SessionClient`, which owns acceptance and settlement. Buffering or
+attached `SessionClient`, which owns acceptance and settlement. It also forwards
+the activity revision read and wait used by the idle claim retry. Buffering or
 submitting a provider prompt alone does not settle its Pending row.
 The same forwarding preserves the all-blocked queue signal used by Claude's
 ready notification, so blocked messages do not suppress completion indefinitely.
