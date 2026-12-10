@@ -163,7 +163,6 @@ export class MessageQueue2<Mode, Message = string> {
   readonly modeHasher: (mode: Mode) => string;
   private readonly batcher: MessageBatcher<Message>;
   private readonly messageText: MessageQueueText<Message>;
-  private readonly now: () => number;
   private lastWaitLogAt = 0;
   private lastAbortLogAt = 0;
 
@@ -174,15 +173,12 @@ export class MessageQueue2<Mode, Message = string> {
       batcher?: MessageBatcher<Message>;
       /** Required for a non-string message type whose claimed rows may be batched. */
       messageText?: MessageQueueText<Message>;
-      /** The clock a batch's delivery time is read from; `Date.now` unless a test supplies one. */
-      now?: () => number;
     },
   ) {
     this.modeHasher = modeHasher;
     this.onMessageHandler = opts?.onMessageHandler ?? null;
     this.batcher = opts?.batcher ?? (defaultStringBatcher as unknown as MessageBatcher<Message>);
     this.messageText = opts?.messageText ?? defaultStringText<Message>();
-    this.now = opts?.now ?? Date.now;
     logger.debug('[MessageQueue2] Initialized');
   }
 
@@ -439,7 +435,7 @@ export class MessageQueue2<Mode, Message = string> {
         || item.pendingProviderAction !== first.pendingProviderAction
       ) return false;
     }
-    const text = renderPendingQueueBatchEnvelope(this.queue.map((item) => this.toEnvelopeEntry(item)), this.now());
+    const text = renderPendingQueueBatchEnvelope(this.queue.map((item) => this.toEnvelopeEntry(item)));
     return measurePendingQueueBatchTextBytes(text) < limits.maxTextBytes;
   }
 
@@ -457,8 +453,7 @@ export class MessageQueue2<Mode, Message = string> {
     const carrier = this.queue[0];
     const members: Array<QueueItem<Mode, Message>> = [carrier];
     const entries: PendingQueueBatchEnvelopeEntry[] = [this.toEnvelopeEntry(carrier)];
-    const deliveredAtMs = this.now();
-    let renderedText = renderPendingQueueBatchEnvelope(entries, deliveredAtMs);
+    let renderedText = renderPendingQueueBatchEnvelope(entries);
     for (let index = 1; index < this.queue.length && members.length < limits.maxMessages; index += 1) {
       const next = this.queue[index];
       if (
@@ -467,7 +462,7 @@ export class MessageQueue2<Mode, Message = string> {
         || !this.isBatchableClaimedRow(next)
       ) break;
       const candidateEntries = [...entries, this.toEnvelopeEntry(next)];
-      const candidateText = renderPendingQueueBatchEnvelope(candidateEntries, deliveredAtMs);
+      const candidateText = renderPendingQueueBatchEnvelope(candidateEntries);
       if (measurePendingQueueBatchTextBytes(candidateText) > limits.maxTextBytes) break;
       members.push(next);
       entries.push(candidateEntries[candidateEntries.length - 1]);
@@ -484,10 +479,7 @@ export class MessageQueue2<Mode, Message = string> {
     const isSingle = members.length === 1;
     const providerPromptMeta = isSingle ? carrier.providerPromptMeta : withoutSenderProvenance(carrier.providerPromptMeta);
     return {
-      // A single on-time row keeps its own message object; anything else carries the rendered text.
-      message: renderedText === this.messageText.read(carrier.message)
-        ? carrier.message
-        : this.messageText.replace(carrier.message, renderedText),
+      message: isSingle ? carrier.message : this.messageText.replace(carrier.message, renderedText),
       mode: carrier.mode,
       hash: carrier.modeHash,
       isolate: false,
