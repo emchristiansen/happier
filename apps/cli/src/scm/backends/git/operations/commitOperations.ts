@@ -24,6 +24,7 @@ import {
 
 import { normalizePaths } from './normalizePaths';
 import { hasAnyIncludedOrPendingChanges, readGitSnapshotForChecks } from './snapshotChecks';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function parseZTerminatedTokens(input: string): string[] {
     // Git uses `\0` as a separator for `-z` outputs; a trailing separator is common.
@@ -165,7 +166,7 @@ export async function gitCommitCreate(input: {
         ? await runGitCommand({
             cwd: context.cwd,
             args: ['diff', '--cached', '--name-status', '-z'],
-            timeoutMs: 5000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
         })
         : null;
     const preStagedPathSet = preStagedPathsResult?.success
@@ -184,7 +185,7 @@ export async function gitCommitCreate(input: {
             const stageAll = await runGitCommand({
                 cwd: context.cwd,
                 args: ['add', '-A'],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
                 env: gitEnv,
             });
             if (!stageAll.success) {
@@ -236,7 +237,7 @@ export async function gitCommitCreate(input: {
                 const includeResult = await runGitCommand({
                     cwd: context.cwd,
                     args: ['add', '-A', '--', ...Array.from(effectiveScope, toLiteralPathspec)],
-                    timeoutMs: 10_000,
+                    timeoutMs: TIMEOUT_FLOOR_MS,
                     env: gitEnv,
                 });
                 if (!includeResult.success) {
@@ -252,7 +253,7 @@ export async function gitCommitCreate(input: {
                     const excludeResult = await runGitCommand({
                         cwd: context.cwd,
                         args: ['reset', '--', ...effectiveExclude.map(toLiteralPathspec)],
-                        timeoutMs: 10_000,
+                        timeoutMs: TIMEOUT_FLOOR_MS,
                         env: gitEnv,
                     });
                     if (!excludeResult.success) {
@@ -282,7 +283,7 @@ export async function gitCommitCreate(input: {
         const hasIncludedChanges = await runGitCommand({
             cwd: context.cwd,
             args: ['diff', '--cached', '--quiet'],
-            timeoutMs: 5000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: gitEnv,
         });
         if (!hasIncludedChanges.success && hasIncludedChanges.exitCode !== 1) {
@@ -305,7 +306,7 @@ export async function gitCommitCreate(input: {
         const commit = await runGitCommand({
             cwd: context.cwd,
             args: ['commit', '-m', message],
-            timeoutMs: 20_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: gitEnv,
         });
         if (!commit.success) {
@@ -319,7 +320,7 @@ export async function gitCommitCreate(input: {
         const sha = await runGitCommand({
             cwd: context.cwd,
             args: ['rev-parse', 'HEAD'],
-            timeoutMs: 5000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
         });
         const commitSha = sha.success ? sha.stdout.trim() : undefined;
 
@@ -334,7 +335,7 @@ export async function gitCommitCreate(input: {
                 const touched = await runGitCommand({
                     cwd: context.cwd,
                     args: ['diff-tree', '--root', '--no-commit-id', '--name-status', '-r', '-z', commitSha],
-                    timeoutMs: 5000,
+                    timeoutMs: TIMEOUT_FLOOR_MS,
                 });
                 if (!touched.success) {
                     if (preStagedPathSet.size === 0) {
@@ -342,7 +343,7 @@ export async function gitCommitCreate(input: {
                         const resetAll = await runGitCommand({
                             cwd: context.cwd,
                             args: ['reset', '--mixed', 'HEAD'],
-                            timeoutMs: 10_000,
+                            timeoutMs: TIMEOUT_FLOOR_MS,
                         });
                         if (!resetAll.success) {
                             liveIndexSyncError = resetAll.stderr || 'Failed to synchronize live index after commit';
@@ -358,7 +359,7 @@ export async function gitCommitCreate(input: {
                         const resetResult = await runGitCommand({
                             cwd: context.cwd,
                             args: ['reset', '--mixed', 'HEAD', '--', ...pathsToReset.map(toRepoRootLiteralPathspec)],
-                            timeoutMs: 10_000,
+                            timeoutMs: TIMEOUT_FLOOR_MS,
                         });
                         if (!resetResult.success) {
                             liveIndexSyncError = resetResult.stderr || 'Failed to synchronize live index after commit';
@@ -428,7 +429,7 @@ export async function gitCommitBackout(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['rev-list', '--parents', '-n', '1', commitRef.commit],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!parents.success) {
         return {
@@ -451,7 +452,7 @@ export async function gitCommitBackout(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['revert', '--no-edit', commitRef.commit],
-        timeoutMs: 20_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return backout.success
         ? { success: true, stdout: backout.stdout, stderr: backout.stderr }

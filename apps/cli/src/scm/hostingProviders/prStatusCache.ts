@@ -1,4 +1,5 @@
 import type { ScmHostingProvider, ScmPullRequestSummary } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type PrStatusCacheKey = Readonly<{
     repoRootPath: string;
@@ -37,6 +38,11 @@ const SUCCESS_TTL_MS = 60_000;
 const AUTH_ERROR_TTL_MS = 30_000;
 const NOT_FOUND_TTL_MS = 30_000;
 const NETWORK_ERROR_TTL_MS = 10_000;
+// The error lifetimes above are the first retry delay after a failure; each further consecutive failure for the same
+// key doubles it, up to MAX_ERROR_TTL_MS. Eric, 2026-12-09: retries must never multiply load. Before, a network error
+// (a gh timeout included) was retried every 10 s per pull request for as long as it lasted.
+const MAX_ERROR_TTL_MS = TIMEOUT_FLOOR_MS;
+const MAX_ERROR_TTL_DOUBLINGS = 30;
 
 function buildKey(input: PrStatusCacheKey): string {
     return JSON.stringify({
@@ -49,7 +55,7 @@ function buildKey(input: PrStatusCacheKey): string {
     });
 }
 
-function resolveErrorTtlMs(kind: PrStatusCacheErrorKind): number {
+function resolveFirstErrorTtlMs(kind: PrStatusCacheErrorKind): number {
     switch (kind) {
         case 'auth':
             return AUTH_ERROR_TTL_MS;
@@ -65,6 +71,8 @@ export function createPrStatusCache(params?: Readonly<{
 }>): PrStatusCache {
     const now = params?.now ?? Date.now;
     const entries = new Map<string, PrStatusCacheEntry>();
+    /** Consecutive errors for each key since its last success or invalidation. */
+    const consecutiveErrors = new Map<string, number>();
 
     return {
         getFresh(key) {
@@ -78,6 +86,7 @@ export function createPrStatusCache(params?: Readonly<{
         },
         setSuccess(key, pullRequests) {
             const fetchedAt = now();
+            consecutiveErrors.delete(buildKey(key));
             entries.set(buildKey(key), {
                 kind: 'success',
                 pullRequests: [...pullRequests],
@@ -87,20 +96,26 @@ export function createPrStatusCache(params?: Readonly<{
         },
         setError(key, error) {
             const fetchedAt = now();
+            const rawKey = buildKey(key);
+            const errorCount = (consecutiveErrors.get(rawKey) ?? 0) + 1;
+            consecutiveErrors.set(rawKey, errorCount);
+            const doublings = Math.min(errorCount - 1, MAX_ERROR_TTL_DOUBLINGS);
+            const ttlMs = Math.min(MAX_ERROR_TTL_MS, resolveFirstErrorTtlMs(error.kind) * 2 ** doublings);
             entries.set(buildKey(key), {
                 kind: 'error',
                 errorKind: error.kind,
                 error: error.message,
                 fetchedAt,
-                expiresAt: fetchedAt + resolveErrorTtlMs(error.kind),
+                expiresAt: fetchedAt + ttlMs,
             });
         },
         invalidate(partial) {
-            for (const [rawKey] of entries) {
+            for (const rawKey of new Set([...entries.keys(), ...consecutiveErrors.keys()])) {
                 const parsed = JSON.parse(rawKey) as Partial<PrStatusCacheKey>;
                 if (partial.repoRootPath && parsed.repoRootPath !== partial.repoRootPath) continue;
                 if (partial.head && parsed.head !== partial.head) continue;
                 entries.delete(rawKey);
+                consecutiveErrors.delete(rawKey);
             }
         },
     };

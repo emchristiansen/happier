@@ -61,4 +61,26 @@ describe('prStatusCache', () => {
 
         expect(cache.getFresh(key)).toBeNull();
     });
+
+    it('doubles the error lifetime after each consecutive failure, up to 60 s, and resets after a success', async () => {
+        const mod = await import('./prStatusCache');
+        let now = 0;
+        const cache = mod.createPrStatusCache({ now: () => now });
+        const key = { repoRootPath: '/repo', provider, head: 'feature/pr-support', authProfileKey: 'gh-cli' };
+        const lifetimes: number[] = [];
+        for (let failure = 0; failure < 5; failure += 1) {
+            cache.setError(key, { kind: 'network', message: 'synthetic network failure' });
+            const entry = cache.getFresh(key);
+            if (!entry) throw new Error('expected a fresh error entry');
+            lifetimes.push(entry.expiresAt - entry.fetchedAt);
+            now = entry.expiresAt;
+            expect(cache.getFresh(key)).toBeNull();
+        }
+        expect(lifetimes).toEqual([10_000, 20_000, 40_000, 60_000, 60_000]);
+
+        cache.setSuccess(key, [pullRequest]);
+        cache.setError(key, { kind: 'network', message: 'synthetic network failure' });
+        const afterSuccess = cache.getFresh(key);
+        expect(afterSuccess && afterSuccess.expiresAt - afterSuccess.fetchedAt).toBe(10_000);
+    });
 });

@@ -3,7 +3,6 @@ import { resolveCliFeatureDecisionForServer } from '@/features/featureDecisionSe
 import { resolveCliGlobalOnlyFeatureDecision } from '@/features/featureDecisionGlobalOnly';
 import type { FeatureId } from '@happier-dev/protocol';
 
-const PET_COMPANION_FEATURE_GATE_TIMEOUT_MS = 800;
 const PET_COMPANION_FEATURE_GATE_CACHE_TTL_MS = 5_000;
 
 type PetCompanionFeatureGateCache = Readonly<{
@@ -32,7 +31,8 @@ async function resolvePetServerFeatureEnabled(
     featureId,
     env: params.env ?? process.env,
     serverUrl: params.serverUrl ?? configuration.apiServerUrl,
-    timeoutMs: params.timeoutMs ?? PET_COMPANION_FEATURE_GATE_TIMEOUT_MS,
+    // No gate budget of its own (was 800 ms): the features request settles by its own 60 s attempt timeout (Eric, 2026-12-09).
+    timeoutMs: params.timeoutMs,
   });
   return resolved.decision.state === 'enabled';
 }

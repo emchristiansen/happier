@@ -1,3 +1,5 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 export function normalizeBaseUrl(url: string): string {
   const trimmed = String(url ?? '').trim();
   if (!trimmed) return '';
@@ -14,7 +16,8 @@ export async function withAbortTimeout<T>(
   run: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
+  // Eric, 2026-12-09: timeouts are at least 60 s. The floor was 1 s, which let any caller pass a tiny value.
+  const timeout = setTimeout(() => controller.abort(), Math.max(TIMEOUT_FLOOR_MS, timeoutMs));
   try {
     return await run(controller.signal);
   } finally {

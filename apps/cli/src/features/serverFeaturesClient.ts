@@ -1,4 +1,4 @@
-import type { FeaturesResponse as ServerFeatures } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type FeaturesResponse as ServerFeatures } from '@happier-dev/protocol';
 
 import { normalizeBaseUrl, withAbortTimeout } from '@/diagnostics/httpClient';
 import { parseServerFeatures } from './serverFeaturesParse';
@@ -10,8 +10,13 @@ export type CliServerFeaturesSnapshot =
 
 const REQUEST_ATTEMPT_TIMEOUT_MS = 60_000;
 const READY_TTL_MS = 10 * 60_000;
+// A failed fetch is cached for these first lifetimes; each further consecutive failure doubles the lifetime, up to
+// MAX_ERROR_TTL_MS. The cache lifetime is the retry delay for every gate that reads this snapshot.
 const TRANSIENT_TTL_MS = 5_000;
 const RESPONSE_ERROR_TTL_MS = 30_000;
+// Eric, 2026-12-09: retries must never multiply load ("things that ... time out and then retry").
+// Before, a down server was re-fetched every 5 s for as long as it stayed down; now the gap doubles up to 60 s.
+const MAX_ERROR_TTL_MS = TIMEOUT_FLOOR_MS;
 const UNSUPPORTED_TTL_MS = 60 * 60_000;
 
 type CacheEntry = Readonly<{
@@ -21,6 +26,8 @@ type CacheEntry = Readonly<{
 
 const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<CliServerFeaturesSnapshot>>();
+/** Consecutive failed fetches for each server since its last `ready` or `unsupported` answer. */
+const failureStreaks = new Map<string, number>();
 
 export type ObserveServerFeaturesSnapshotParams = Readonly<{
   serverUrl: string;
@@ -43,21 +50,26 @@ function isRetryableError(snapshot: CliServerFeaturesSnapshot): boolean {
     && (snapshot.httpStatus === 408 || snapshot.httpStatus === 429 || snapshot.httpStatus >= 500);
 }
 
-function ttlForSnapshot(snapshot: CliServerFeaturesSnapshot): number {
+function ttlForSnapshot(snapshot: CliServerFeaturesSnapshot, failureStreak: number): number {
   if (snapshot.status === 'ready') return READY_TTL_MS;
   if (snapshot.status === 'unsupported') return UNSUPPORTED_TTL_MS;
-  return snapshot.reason === 'response_status' ? RESPONSE_ERROR_TTL_MS : TRANSIENT_TTL_MS;
+  const firstTtlMs = snapshot.reason === 'response_status' ? RESPONSE_ERROR_TTL_MS : TRANSIENT_TTL_MS;
+  const doublings = Math.min(Math.max(failureStreak - 1, 0), 30);
+  return Math.min(MAX_ERROR_TTL_MS, firstTtlMs * 2 ** doublings);
 }
 
 function writeSnapshot(key: string, snapshot: CliServerFeaturesSnapshot): CliServerFeaturesSnapshot {
+  const failureStreak = snapshot.status === 'error' ? (failureStreaks.get(key) ?? 0) + 1 : 0;
+  if (failureStreak > 0) failureStreaks.set(key, failureStreak);
+  else failureStreaks.delete(key);
   if (isRetryableError(snapshot)) {
     const previous = cache.get(key)?.snapshot;
     if (previous?.status === 'ready') {
-      cache.set(key, { snapshot: previous, expiresAt: Date.now() + ttlForSnapshot(snapshot) });
+      cache.set(key, { snapshot: previous, expiresAt: Date.now() + ttlForSnapshot(snapshot, failureStreak) });
       return previous;
     }
   }
-  cache.set(key, { snapshot, expiresAt: Date.now() + ttlForSnapshot(snapshot) });
+  cache.set(key, { snapshot, expiresAt: Date.now() + ttlForSnapshot(snapshot, failureStreak) });
   return snapshot;
 }
 
@@ -156,9 +168,11 @@ export async function observeServerFeaturesSnapshot(
 export function forgetServerFeaturesErrorSnapshot(serverUrl: string): void {
   const key = normalizeBaseUrl(serverUrl);
   if (cache.get(key)?.snapshot.status === 'error') cache.delete(key);
+  failureStreaks.delete(key);
 }
 
 export function resetServerFeaturesClientForTests(): void {
   cache.clear();
   inFlight.clear();
+  failureStreaks.clear();
 }

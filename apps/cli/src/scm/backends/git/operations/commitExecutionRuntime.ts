@@ -7,6 +7,7 @@ import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 
 import { runScmCommand } from '../../../runtime';
 import { applyValidatedGitPatch } from './applyValidatedGitPatch';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type GitCommandOptions = {
     cwd: string;
@@ -40,7 +41,7 @@ async function resolveGitIndexPath(cwd: string): Promise<
     const result = await runGitCommand({
         cwd,
         args: ['rev-parse', '--git-path', 'index'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!result.success) {
         return {
@@ -103,14 +104,14 @@ export async function createGitTemporaryIndex(input: {
     const readHead = await runGitCommand({
         cwd: input.cwd,
         args: ['read-tree', 'HEAD'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env,
     });
     if (!readHead.success) {
         const readEmpty = await runGitCommand({
             cwd: input.cwd,
             args: ['read-tree', '--empty'],
-            timeoutMs: 5000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env,
         });
         if (!readEmpty.success) {

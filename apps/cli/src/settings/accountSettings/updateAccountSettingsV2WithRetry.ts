@@ -28,6 +28,7 @@ import {
 } from './accountSettingsCache';
 import { resolveAccountSettingsHttpBaseUrl } from './resolveAccountSettingsHttpBaseUrl';
 import { assertAccountEncryptionModeAllowedByEffectiveClientRequirement } from './resolveEffectiveClientEncryptionRequirement';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function resolveMaterial(credentials: Credentials): { type: 'legacy'; secret: Uint8Array } | { type: 'dataKey'; machineKey: Uint8Array } {
   requireEncryptionCredentials(credentials);
@@ -166,7 +167,8 @@ export async function updateAccountSettingsV2WithRetry(_params: Readonly<{
         Authorization: `Bearer ${params.credentials.token}`,
         'Content-Type': 'application/json',
       },
-      timeout: 15_000,
+      // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+      timeout: TIMEOUT_FLOOR_MS,
       validateStatus: () => true,
     });
     if (response.status === 404) {
@@ -190,7 +192,8 @@ export async function updateAccountSettingsV2WithRetry(_params: Readonly<{
         Authorization: `Bearer ${params.credentials.token}`,
         'Content-Type': 'application/json',
       },
-      timeout: 15_000,
+      // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+      timeout: TIMEOUT_FLOOR_MS,
       validateStatus: () => true,
     });
     if (response.status === 404) {

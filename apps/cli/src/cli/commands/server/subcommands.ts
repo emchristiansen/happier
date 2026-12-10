@@ -38,6 +38,7 @@ import {
   runServerSelectionBackgroundServiceFollowUp,
 } from '../backgroundServiceFollowUp.js';
 import { ACCENT_HEX, cmd, definitionList, fail, neutral, ok, sectionTitle } from '@happier-dev/cli-common/output';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function runServerSubcommand(subcommand: string, args: string[]): Promise<boolean> {
   switch (subcommand) {
@@ -109,7 +110,8 @@ function shouldAutoInferPublicServerUrl(): boolean {
 
 function resolveTailscaleServeStatusTimeoutMs(): number {
   const raw = Number.parseInt(String(process.env.HAPPIER_TAILSCALE_SERVE_STATUS_TIMEOUT_MS ?? ''), 10);
-  return Number.isFinite(raw) && raw > 0 ? raw : 750;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 750 ms; an override is held at the floor too.
+  return Number.isFinite(raw) && raw > 0 ? Math.max(TIMEOUT_FLOOR_MS, raw) : TIMEOUT_FLOOR_MS;
 }
 
 function relayProbeFailureDetailLines(result: Extract<ProbeServerVersionResult, { ok: false }>): readonly string[] {
@@ -318,7 +320,7 @@ async function cmdAdd(args: string[]): Promise<void> {
 
   // Best-effort: ask the server what its canonical/share URL is.
   try {
-    const advertised = await fetchServerAdvertisedUrls({ apiServerUrl: localServerUrl || serverUrl, timeoutMs: 1500 });
+    const advertised = await fetchServerAdvertisedUrls({ apiServerUrl: localServerUrl || serverUrl, timeoutMs: TIMEOUT_FLOOR_MS });
     const advertisedCanonical = advertised?.canonicalServerUrl ?? null;
     const advertisedWebappUrl = advertised?.webappUrl ?? null;
 
@@ -503,7 +505,7 @@ async function cmdSet(args: string[]): Promise<void> {
   // Best-effort: ask the server what its canonical/share URL is.
   if (!serverId) {
     try {
-      const advertised = await fetchServerAdvertisedUrls({ apiServerUrl: localServerUrl || serverUrl, timeoutMs: 1500 });
+      const advertised = await fetchServerAdvertisedUrls({ apiServerUrl: localServerUrl || serverUrl, timeoutMs: TIMEOUT_FLOOR_MS });
       const advertisedCanonical = advertised?.canonicalServerUrl ?? null;
       const advertisedWebappUrl = advertised?.webappUrl ?? null;
 

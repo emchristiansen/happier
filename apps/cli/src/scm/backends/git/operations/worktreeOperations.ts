@@ -20,6 +20,7 @@ import { runScmCommand } from '../../../runtime';
 import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { mapGitErrorCode } from '../remote';
 import { resolveGitMainWorktreePath } from '../checkoutIdentity';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function normalizeBaseRef(value: string | null | undefined): string | null {
     const trimmed = String(value ?? '').trim();
@@ -44,7 +45,7 @@ async function resolveCreateWorktreePaths(context: ScmBackendContext): Promise<{
         bin: 'git',
         cwd: context.cwd,
         args: ['rev-parse', '--show-toplevel'],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     const sourceRootPath = sourceRootResult.success
@@ -55,7 +56,7 @@ async function resolveCreateWorktreePaths(context: ScmBackendContext): Promise<{
         bin: 'git',
         cwd: context.cwd,
         args: ['worktree', 'list', '--porcelain', '-z'],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -73,7 +74,7 @@ async function resolveImplicitBaseRef(context: ScmBackendContext): Promise<strin
         bin: 'git',
         cwd: context.cwd,
         args: ['rev-parse', '--verify', 'HEAD'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -140,7 +141,7 @@ export async function gitWorktreeCreate(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['rev-parse', '--git-dir'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!gitCheck.success) {

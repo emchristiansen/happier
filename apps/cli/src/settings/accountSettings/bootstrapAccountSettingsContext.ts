@@ -45,6 +45,7 @@ import {
   normalizeAccountSettingsVersionHint,
 } from './accountSettingsVersion';
 import { createAccountSettingsScopeKey } from './accountSettingsScopeKey';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type AccountSettingsBootstrapMode = 'blocking' | 'fast';
 export type AccountSettingsRefreshMode = 'auto' | 'force';
@@ -118,7 +119,8 @@ async function requestAccountSettingsV2(credentials: Credentials): Promise<Accou
       Authorization: `Bearer ${credentials.token}`,
       'Content-Type': 'application/json',
     },
-    timeout: 15_000,
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+    timeout: TIMEOUT_FLOOR_MS,
     validateStatus: () => true,
   });
   if (response.status < 200 || response.status >= 300) {
@@ -406,7 +408,8 @@ export async function bootstrapAccountSettingsContext(params: Readonly<{
             Authorization: `Bearer ${credentials.token}`,
             'Content-Type': 'application/json',
           },
-          timeout: 15_000,
+          // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+          timeout: TIMEOUT_FLOOR_MS,
         });
         const body = response.data as { settings: string | null; settingsVersion: number };
         const settingsVersion = typeof body?.settingsVersion === 'number' && Number.isFinite(body.settingsVersion)

@@ -8,6 +8,7 @@ import { mapGitErrorCode, normalizeScmRemoteRequest } from '../remote';
 import { evaluateRemoteMutationPreconditions } from '../../shared/remoteMutationPreconditions';
 
 import { readGitSnapshotForChecks } from './snapshotChecks';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function resolveConfiguredPublishRemote(input: {
     snapshot: ScmWorkingSnapshot;
@@ -144,7 +145,7 @@ export async function gitRemotePublish(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 

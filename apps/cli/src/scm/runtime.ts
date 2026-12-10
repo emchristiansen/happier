@@ -11,6 +11,7 @@ import { validatePath } from '@/rpc/handlers/pathSecurity';
 import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 
 import { toRepoRootLiteralPathspec } from './backends/git/literalPathspec';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type ScmExecResult = {
     success: boolean;
@@ -109,7 +110,8 @@ export function runScmCommand(input: {
         let timedOut = false;
         let outputLimitExceeded = false;
         let outputBytes = 0;
-        const timeoutMs = input.timeoutMs ?? 15_000;
+        // Eric, 2026-12-09: timeouts are at least 60 s. The default was 15 s; a killed git can leave index.lock behind.
+        const timeoutMs = input.timeoutMs ?? TIMEOUT_FLOOR_MS;
         const maxOutputBytes = resolveScmMaxOutputBytes(input.maxOutputBytes);
 
         const done = (result: ScmExecResult) => {
