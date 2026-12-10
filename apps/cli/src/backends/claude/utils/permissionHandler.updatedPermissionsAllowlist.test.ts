@@ -174,7 +174,7 @@ describe('PermissionHandler (allowlist seeding from updatedPermissions)', () => 
     }
   });
 
-  it('keeps provider-required approvals pending across session grants and mode changes', async () => {
+  it('keeps provider-required approvals pending across session grants until a bypass mode answers them', async () => {
     const { session, client } = createPermissionHandlerSessionStub('provider-per-call-approval');
     const handler = new PermissionHandler(session);
     const controller = new AbortController();
@@ -198,13 +198,11 @@ describe('PermissionHandler (allowlist seeding from updatedPermissions)', () => 
 
       const third = request('third');
       expect(client.agentState.requests).toHaveProperty('third');
-      handler.admitPromptPermissionMode('yolo');
-      expect(client.agentState.requests).toHaveProperty('second');
-      expect(client.agentState.requests).toHaveProperty('third');
-
       await rpc?.({ id: 'second', approved: false });
-      await rpc?.({ id: 'third', approved: true });
       await expect(second).resolves.toMatchObject({ behavior: 'deny' });
+
+      handler.admitPromptPermissionMode('yolo');
+      expect(client.agentState.requests).not.toHaveProperty('third');
       await expect(third).resolves.toMatchObject({ behavior: 'allow' });
     } finally {
       controller.abort();
