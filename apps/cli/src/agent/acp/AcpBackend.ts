@@ -23,6 +23,7 @@ import type {
   LoadSessionRequest,
   PromptRequest,
   PromptResponse,
+  StopReason,
   SetSessionModeRequest,
   SetSessionConfigOptionRequest,
   ContentBlock,
@@ -35,6 +36,7 @@ import type {
   AgentBackend,
   AgentCancelOptions,
   AgentMessage,
+  AgentSessionOpenOptions,
   AgentMessageHandler,
   SessionId,
   StartSessionResult,
@@ -139,6 +141,7 @@ import {
   classifyAcpSessionUpdateDisposition,
 } from './connection/sdkContractDisposition';
 import type { PermissionResult } from '@/agent/permissions/permissionResult';
+import { discoveryLifetimeEnded, type DiscoveryLifetime } from '@/capabilities/probes/catalogProbeLifecycle';
 import type { PermissionMode } from '@/api/types';
 import { ProviderProcessExitError } from '@/agent/runtime/session/errors/ProviderProcessExitError';
 import { AcpPlanProjection, type NormalizedAcpPlanSnapshot } from './plans';
@@ -185,6 +188,13 @@ type OutstandingAcpSteerPrompt = {
   acknowledged: boolean;
   acknowledge: () => void;
 };
+
+/**
+ * What bounds a startup request (initialize, authenticate, session/new): the transport's startup timer,
+ * or a discovery's lifetime, which then replaces every startup timer of the backend's own.
+ */
+type AcpStartupDeadline = Readonly<{ kind: 'transport' }> | Readonly<{ kind: 'lifetime'; lifetime: DiscoveryLifetime }>;
+const TRANSPORT_STARTUP_DEADLINE: AcpStartupDeadline = { kind: 'transport' };
 
 type AcpPromptExactFinalResponseEvidence = Readonly<{
   kind: 'exact_final_response';
@@ -1485,6 +1495,33 @@ export class AcpBackend implements AgentBackend {
     return parts.length > 0 ? `. ${parts.join('. ')}` : '';
   }
 
+  /** One startup request, bounded by the transport's startup timer or, under a discovery lifetime, by that lifetime alone. */
+  private async awaitStartupRequest<T>(
+    operationName: string,
+    request: Promise<T>,
+    deadline: AcpStartupDeadline,
+    initTimeout: number,
+  ): Promise<T> {
+    let cancel: (() => void) | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      if (deadline.kind === 'lifetime') {
+        const { signal } = deadline.lifetime;
+        const onAbort = () => reject(discoveryLifetimeEnded(deadline.lifetime));
+        signal.addEventListener('abort', onAbort, { once: true });
+        cancel = () => signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) onAbort();
+      } else {
+        const timeoutHandle = setTimeout(() => reject(this.createStartupTimeoutError(operationName, initTimeout)), initTimeout);
+        cancel = () => clearTimeout(timeoutHandle);
+      }
+    });
+    try {
+      return await Promise.race([request, expired]);
+    } finally {
+      cancel?.();
+    }
+  }
+
   private createStartupTimeoutError(operationName: string, timeoutMs: number): Error {
     return new AcpStartupTimeoutError(
       `${operationName} timeout after ${timeoutMs}ms - ${this.transport.agentName} did not respond${this.buildStartupFailureDiagnosticSuffix()}`,
@@ -1663,7 +1700,7 @@ export class AcpBackend implements AgentBackend {
     };
   }
 
-  private async createConnectionAndInitialize(params: { operationId: string; loadSessionId?: string }): Promise<{
+  private async createConnectionAndInitialize(params: { operationId: string; loadSessionId?: string; deadline: AcpStartupDeadline }): Promise<{
     initTimeout: number;
     negotiatedSessionLoadSupport: boolean;
     negotiatedSessionCapabilities: NegotiatedAcpSessionCapabilities;
@@ -1676,7 +1713,7 @@ export class AcpBackend implements AgentBackend {
   }
 
   /** Finalize the launch environment before ACP setup so the process and its journal observer share one configuration. */
-  private async createUnlockedConnectionAndInitialize(params: { operationId: string; loadSessionId?: string }): Promise<{
+  private async createUnlockedConnectionAndInitialize(params: { operationId: string; loadSessionId?: string; deadline: AcpStartupDeadline }): Promise<{
     initTimeout: number;
     negotiatedSessionLoadSupport: boolean;
     negotiatedSessionCapabilities: NegotiatedAcpSessionCapabilities;
@@ -1807,7 +1844,7 @@ export class AcpBackend implements AgentBackend {
 	      const hasNonZeroCode = typeof code === 'number' && Number.isFinite(code) && code !== 0;
 	      const hasUnknownExit = code === null && !hasSignal;
 
-	      if (!this.disposed && (hasSignal || hasNonZeroCode || hasUnknownExit)) {
+	      if (!this.disposed && (this.waitingForResponse || hasSignal || hasNonZeroCode || hasUnknownExit)) {
 	        logger.debug(`[AcpBackend] Process exited with code ${code}, signal ${signal}`);
 	        const exitError = new ProviderProcessExitError({
 	          exitCode: typeof code === 'number' ? code : null,
@@ -2336,30 +2373,9 @@ export class AcpBackend implements AgentBackend {
     logger.debug(`[AcpBackend] Initializing connection (timeout: ${initTimeout}ms)...`);
 
     const initResponse = await withRetry(
-      async () => {
-        let timeoutHandle: NodeJS.Timeout | null = null;
-        try {
-          const result = await Promise.race([
-            this.connection!.peer.initialize(initRequest).then((res) => {
-              if (timeoutHandle) {
-                clearTimeout(timeoutHandle);
-                timeoutHandle = null;
-              }
-              return res;
-            }),
-            new Promise<never>((_, reject) => {
-              timeoutHandle = setTimeout(() => {
-                reject(this.createStartupTimeoutError('Initialize', initTimeout));
-              }, initTimeout);
-            }),
-          ]);
-          return result;
-        } finally {
-          if (timeoutHandle) {
-            clearTimeout(timeoutHandle);
-          }
-        }
-      },
+      async () => await this.awaitStartupRequest(
+        'Initialize', this.connection!.peer.initialize(initRequest), params.deadline, initTimeout,
+      ),
       {
         operationName: 'Initialize',
         maxAttempts: RETRY_CONFIG.maxAttempts,
@@ -2403,30 +2419,9 @@ export class AcpBackend implements AgentBackend {
 
       logger.debug(`[AcpBackend] Authenticating with methodId=${selection.methodId}...`);
       await withRetry(
-        async () => {
-          let timeoutHandle: NodeJS.Timeout | null = null;
-          try {
-            const result = await Promise.race([
-              this.connection!.peer.authenticate(authenticateRequest).then((res) => {
-                if (timeoutHandle) {
-                  clearTimeout(timeoutHandle);
-                  timeoutHandle = null;
-                }
-                return res;
-              }),
-              new Promise<never>((_, reject) => {
-                timeoutHandle = setTimeout(() => {
-                  reject(this.createStartupTimeoutError('Authenticate', initTimeout));
-                }, initTimeout);
-              }),
-            ]);
-            return result;
-          } finally {
-            if (timeoutHandle) {
-              clearTimeout(timeoutHandle);
-            }
-          }
-        },
+        async () => await this.awaitStartupRequest(
+          'Authenticate', this.connection!.peer.authenticate(authenticateRequest), params.deadline, initTimeout,
+        ),
         {
           operationName: 'Authenticate',
           maxAttempts: RETRY_CONFIG.maxAttempts,
@@ -2449,7 +2444,7 @@ export class AcpBackend implements AgentBackend {
 }
 
   /** Return a native session only after required mode and journal ownership are established; tear down partial startup on failure. */
-  async startSession(initialPrompt?: string): Promise<StartSessionResult> {
+  async startSession(initialPrompt?: string, options?: AgentSessionOpenOptions): Promise<StartSessionResult> {
     if (this.disposed) {
       throw new Error('Backend has been disposed');
     }
@@ -2460,8 +2455,11 @@ export class AcpBackend implements AgentBackend {
     await this.plans.reset();
     this.toolCalls.reset();
 
+    const deadline: AcpStartupDeadline = options?.lifetime
+      ? { kind: 'lifetime', lifetime: options.lifetime }
+      : TRANSPORT_STARTUP_DEADLINE;
     try {
-      const { initTimeout } = await this.createConnectionAndInitialize({ operationId: randomUUID() });
+      const { initTimeout } = await this.createConnectionAndInitialize({ operationId: randomUUID(), deadline });
 
       // Create a new session with retry
       const newSessionRequest: NewSessionRequest = {
@@ -2472,30 +2470,9 @@ export class AcpBackend implements AgentBackend {
       logger.debug(`[AcpBackend] Creating new session...`);
 
       const sessionResponse = await this.requestSessionWithMcpRecovery(newSessionRequest, (request, maxAttempts) => withRetry(
-        async () => {
-          let timeoutHandle: NodeJS.Timeout | null = null;
-          try {
-            const result = await Promise.race([
-              this.connection!.peer.newSession(request).then((res) => {
-                if (timeoutHandle) {
-                  clearTimeout(timeoutHandle);
-                  timeoutHandle = null;
-                }
-                return res;
-              }),
-              new Promise<never>((_, reject) => {
-                timeoutHandle = setTimeout(() => {
-                  reject(this.createStartupTimeoutError('New session', initTimeout));
-                }, initTimeout);
-              }),
-            ]);
-            return result;
-          } finally {
-            if (timeoutHandle) {
-              clearTimeout(timeoutHandle);
-            }
-          }
-        },
+        async () => await this.awaitStartupRequest(
+          'New session', this.connection!.peer.newSession(request), deadline, initTimeout,
+        ),
         {
           operationName: 'NewSession',
           maxAttempts,
@@ -2568,6 +2545,7 @@ export class AcpBackend implements AgentBackend {
       const { initTimeout, negotiatedSessionLoadSupport } = await this.createConnectionAndInitialize({
         operationId: randomUUID(),
         loadSessionId: normalized,
+        deadline: TRANSPORT_STARTUP_DEADLINE,
       });
       if (this.options.declaredSessionLoadSupport === true && !negotiatedSessionLoadSupport) {
         throw new Error(
@@ -2700,7 +2678,7 @@ export class AcpBackend implements AgentBackend {
 
     try {
       if (!this.connection) {
-        await this.createConnectionAndInitialize({ operationId: randomUUID() });
+        await this.createConnectionAndInitialize({ operationId: randomUUID(), deadline: TRANSPORT_STARTUP_DEADLINE });
       }
       const connection = this.connection;
       if (!connection) {
@@ -2760,7 +2738,7 @@ export class AcpBackend implements AgentBackend {
 
     const negotiated = this.connection
       ? this.negotiatedSessionCapabilities
-      : (await this.createConnectionAndInitialize({ operationId: randomUUID() })).negotiatedSessionCapabilities;
+      : (await this.createConnectionAndInitialize({ operationId: randomUUID(), deadline: TRANSPORT_STARTUP_DEADLINE })).negotiatedSessionCapabilities;
     if (!negotiated.list) {
       throw new AcpSessionCapabilityNotNegotiatedError(this.transport.agentName, 'session/list');
     }
@@ -2810,7 +2788,7 @@ export class AcpBackend implements AgentBackend {
 
     const negotiated = this.connection
       ? this.negotiatedSessionCapabilities
-      : (await this.createConnectionAndInitialize({ operationId: randomUUID() })).negotiatedSessionCapabilities;
+      : (await this.createConnectionAndInitialize({ operationId: randomUUID(), deadline: TRANSPORT_STARTUP_DEADLINE })).negotiatedSessionCapabilities;
     if (!negotiated.delete) {
       throw new AcpSessionCapabilityNotNegotiatedError(this.transport.agentName, 'session/delete');
     }
@@ -3612,7 +3590,7 @@ export class AcpBackend implements AgentBackend {
   }
 
   /** Close the current generation before resolving waiters, then let the journal retry continuations waiting on that foreground owner. */
-  private finalizeTurnOutcome(outcome: AcpTurnOutcome): void {
+  private finalizeTurnOutcome(outcome: AcpTurnOutcome, acpPromptStopReason?: StopReason): void {
     this.clearResponseCompletionTimeout();
     if (this.postPromptCompletionIdleTimeout) {
       clearTimeout(this.postPromptCompletionIdleTimeout);
@@ -3646,7 +3624,7 @@ export class AcpBackend implements AgentBackend {
     this.waitingForResponse = false;
     this.providerTurn = null;
 
-    this.emit({ type: 'status', status: 'idle', turnFinished: true });
+    this.emit({ type: 'status', status: 'idle', turnFinished: true, ...(acpPromptStopReason ? { acpPromptStopReason } : {}) });
 
     if (this.idleResolver) {
       const resolve = this.idleResolver;
@@ -3702,7 +3680,7 @@ export class AcpBackend implements AgentBackend {
       return false;
     }
 
-    this.finalizeTurnOutcome(mapStopReasonToAcpTurnOutcome(stopReason));
+    this.finalizeTurnOutcome(mapStopReasonToAcpTurnOutcome(stopReason), stopReason);
     return true;
   }
 

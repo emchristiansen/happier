@@ -1,15 +1,17 @@
-import { createDeferred } from '@/testkit/async/deferred';
+import { controlCodexRpcClock } from '@/backends/codex/appServer/testkit/controlCodexRpcClock';
 import { holdProviderRequest } from '@/backends/codex/appServer/testkit/holdProviderRequest';
 import { getCodexDirectSessionActivity } from './getCodexDirectSessionActivity';
 import { codexDirectSessionProviderOps } from './providerOps';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
+import { createDeferred } from '@/testkit/async/deferred';
+import { logger } from '@/utils/logger';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { beforeAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeAll, beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCodexAgentRuntimeDescriptorV1 } from '@happier-dev/protocol';
-import { waitForCondition } from '@/testkit/async/waitFor';
+import * as nativeClient from '../appServer/client/withCodexAppServerClient';
 import {
   createCodexAppServerProcessEnv,
   writeFakeCodexAppServerScript,
@@ -18,7 +20,9 @@ import {
 
 import { listCodexSessionCandidates } from './listCodexSessionCandidates';
 import { listCodexDirectSessionCandidatesViaRollouts } from './listCodexDirectSessionCandidatesViaRollouts';
-import { readCodexAppServerStartupRpcTimeoutMs } from '@/backends/codex/appServer/client/codexAppServerRpcTimeout';
+
+// The fixture executables serve their own RPCs and do not spawn descendants.
+vi.mock('ps-list', () => ({ default: async () => [] }));
 
 // As in native-history tests, keep fixture startup locks out of the live OS user's home.
 const startupHome = vi.hoisted(() => ({ path: '' }));
@@ -26,12 +30,8 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, userInfo: () => ({ ...actual.userInfo(), homedir: startupHome.path || actual.userInfo().homedir }) };
 });
-// Each provider executable in the mixed-home and stalled-list fixtures has no descendants.
-const fixtureProcesses = vi.hoisted(() => ({ standalone: false }));
-vi.mock('ps-list', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('ps-list')>();
-  return { ...actual, default: () => fixtureProcesses.standalone ? Promise.resolve([]) : actual.default() };
-});
+let advanceRpcClock: ReturnType<typeof controlCodexRpcClock>;
+beforeEach(() => { advanceRpcClock = controlCodexRpcClock(); });
 beforeAll(async () => { startupHome.path = await mkdtemp(join(tmpdir(), 'codex-list-startup-test-')); });
 
 function sessionMetaLine(payload: Record<string, unknown>): string {
@@ -47,18 +47,35 @@ function createDirectSessionsEnv(codexHome: string, overrides: NodeJS.ProcessEnv
     overrides.HAPPIER_CODEX_APP_SERVER_BIN ?? join(codexHome, 'missing-codex-app-server-binary'),
     {
       CODEX_HOME: codexHome,
-      // Complete fake-provider listings include the real startup lock and subprocess lifecycle.
-      // Use the canonical startup budget; individual RPCs retain the fixture RPC budget.
-      // Metadata assertions await the fixture; foreground-budget tests override this explicitly.
-      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: overrides.HAPPIER_CODEX_APP_SERVER_BIN
-        ? String(readCodexAppServerStartupRpcTimeoutMs(overrides))
-        : '5000',
+      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '5000',
       ...overrides,
     },
   );
 }
 
-async function createMutableAppServerListing() {
+function controlForegroundBudget(listBudgetMs: number, expire = false) {
+  const schedule = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    const timer = schedule(callback, delay, ...args);
+    if (delay === listBudgetMs) {
+      clearTimeout(timer);
+      if (expire) queueMicrotask(() => callback(...args));
+    }
+    return timer;
+  });
+}
+
+function nativeMetadataEnv(codexHome: string, binary: string) {
+  // Hold only the listing's foreground timer while the native fixture answers.
+  const budgetMs = 509;
+  controlForegroundBudget(budgetMs);
+  return createDirectSessionsEnv(codexHome, {
+    HAPPIER_CODEX_APP_SERVER_BIN: binary,
+    HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(budgetMs),
+  });
+}
+
+async function createMutableAppServerListing(listBudgetMs: number, updatedAt = Math.floor(Date.now() / 1000)) {
   const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-snapshot-'));
   const codexHome = join(root, 'codex-home');
   await mkdir(codexHome, { recursive: true });
@@ -78,7 +95,7 @@ async function createMutableAppServerListing() {
       '    process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + "\\n");',
       '  } else if (msg.method === "thread/list") {',
       '    const state = JSON.parse(await readFile(statePath, "utf8"));',
-      '    const updatedAt = Math.floor(Date.now() / 1000);',
+      `    const updatedAt = ${updatedAt};`,
       '    const data = msg.params.archived ? [] : [{ id: "native-only-thread", name: "Native title", createdAt: updatedAt, updatedAt }];',
       '    process.stdout.write(JSON.stringify(state.fail',
       '      ? { id: msg.id, error: { code: -32000, message: "Listing unavailable" } }',
@@ -91,7 +108,7 @@ async function createMutableAppServerListing() {
     source: { kind: 'codexHome', home: 'user' },
     env: createDirectSessionsEnv(codexHome, {
       HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '5000',
+      HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: String(listBudgetMs),
       HAPPIER_DIRECT_SESSIONS_RECENT_ACTIVITY_WINDOW_MS: '5000',
     }),
     activeServerDir: join(root, 'servers', 'cloud'),
@@ -102,7 +119,6 @@ async function createMutableAppServerListing() {
 
 describe('listCodexSessionCandidates', () => {
   afterEach(() => {
-    fixtureProcesses.standalone = false;
     vi.resetModules();
     vi.restoreAllMocks();
     vi.unmock('node:fs/promises');
@@ -170,7 +186,7 @@ describe('listCodexSessionCandidates', () => {
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
       activeServerDir: join(root, 'servers', 'cloud'),
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       limit: 10,
     });
     expect(result.candidates.map((candidate) => candidate.remoteSessionId)).toEqual(['user-session']);
@@ -566,7 +582,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -599,97 +615,111 @@ describe('listCodexSessionCandidates', () => {
       'utf8',
     );
     const requestsPath = join(root, 'requests.jsonl');
-    const fakeAppServer = await writeFakeCodexAppServerThreadListScript({
-      dir: root,
-      requestsPath,
-      nonArchivedThreads: [{
-        id: sessionId,
-        preview: 'Thread from app-server',
-        ephemeral: false,
-        modelProvider: 'openai',
-        createdAt: 1_736_000_000,
-        updatedAt: 1_736_000_100,
-        status: 'notLoaded',
-        path: rollout,
-        cwd: '/repo/from-app-server',
-        cliVersion: '0.0.0',
-        source: 'vscode',
-        agentNickname: null,
-        agentRole: null,
-        gitInfo: null,
-        name: 'App-server title',
-        turns: [],
-      }],
-    });
-    const list = () => listCodexSessionCandidates({
-      source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, {
-        HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
-        // Starting any subprocess takes longer than this, so the first listing cannot wait for it.
-        HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '1',
-      }),
-      activeServerDir: join(root, 'servers', 'cloud'),
-      limit: 10,
-    });
+    const gate = await holdProviderRequest();
+    controlForegroundBudget(1, true);
+    const launch = vi.spyOn(nativeClient, 'withCodexAppServerClient');
+    try {
+      const fakeAppServer = await writeFakeCodexAppServerThreadListScript({
+        dir: root,
+        requestsPath,
+        threadListGateUrl: gate.url,
+        nonArchivedThreads: [{
+          id: sessionId,
+          preview: 'Thread from app-server',
+          ephemeral: false,
+          modelProvider: 'openai',
+          createdAt: 1_736_000_000,
+          updatedAt: 1_736_000_100,
+          status: 'notLoaded',
+          path: rollout,
+          cwd: '/repo/from-app-server',
+          cliVersion: '0.0.0',
+          source: 'vscode',
+          agentNickname: null,
+          agentRole: null,
+          gitInfo: null,
+          name: 'App-server title',
+          turns: [],
+        }],
+      });
+      const list = () => listCodexSessionCandidates({
+        source: { kind: 'codexHome', home: 'user' },
+        env: createDirectSessionsEnv(codexHome, {
+          HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
+          // The provider cannot reply until both foreground listings have returned.
+          HAPPIER_CODEX_DIRECT_SESSIONS_APP_SERVER_LIST_TIMEOUT_MS: '1',
+        }),
+        activeServerDir: join(root, 'servers', 'cloud'),
+        limit: 10,
+      });
 
-    const [first, concurrent] = await Promise.all([list(), list()]);
-    for (const listing of [first, concurrent]) {
-      expect(listing.candidates.map((candidate) => candidate.title)).toEqual(['Rollout title']);
-      expect(listing.searchIncomplete).toBe(true);
-    }
-
-    const countRequests = async (method: string) => {
-      try {
-        return (await readFile(requestsPath, 'utf8')).split('\n').filter((line) => line.includes(`"method":"${method}"`)).length;
-      } catch {
-        return 0;
+      const [first, concurrent] = await Promise.all([list(), list()]);
+      for (const listing of [first, concurrent]) {
+        expect(listing.candidates.map((candidate) => candidate.title)).toEqual(['Rollout title']);
+        expect(listing.searchIncomplete).toBe(true);
       }
-    };
-    await waitForCondition(async () => (await countRequests('thread/list')) > 0, {
-      timeoutMs: 5_000,
-      intervalMs: 25,
-      label: 'timed-out Codex app-server listing to keep running in the background',
-    });
 
-    let later: Awaited<ReturnType<typeof list>> | null = null;
-    await waitForCondition(async () => {
-      later = await list();
-      return later.candidates[0]?.title === 'App-server title';
-    }, {
-      timeoutMs: 5_000,
-      intervalMs: 25,
-      label: 'background app-server titles to reach a later listing',
-    });
-    expect(later!.searchIncomplete).toBeUndefined();
-    // Concurrent listings shared one app-server, and the fresh snapshot did not start another.
-    expect(await countRequests('initialize')).toBe(1);
+      const countRequests = async (method: string) => {
+        try {
+          return (await readFile(requestsPath, 'utf8')).split('\n').filter((line) => line.includes(`"method":"${method}"`)).length;
+        } catch {
+          return 0;
+        }
+      };
+      await gate.firstRequest;
+      expect(await countRequests('thread/list')).toBeGreaterThan(0);
+      advanceRpcClock(1_999);
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+      gate.release();
+      await launch.mock.results[0].value;
+      const later = await list();
+      expect(later.candidates[0]?.title).toBe('App-server title');
+      expect(later.searchIncomplete).toBeUndefined();
+      // Concurrent listings shared one app-server, and the fresh snapshot did not start another.
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(await countRequests('initialize')).toBe(1);
+    } finally {
+      await gate.close();
+    }
   });
 
   it('ages native-only snapshot activity using the canonical recent-activity window', async () => {
-    const fixture = await createMutableAppServerListing();
+    const listBudgetMs = 509;
+    controlForegroundBudget(listBudgetMs);
+    const recordedAt = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(recordedAt * 1000);
+    const fixture = await createMutableAppServerListing(listBudgetMs, recordedAt);
     const first = await fixture.list();
     expect(first.candidates[0]?.activity).toBe('active_recently');
 
-    const now = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => now() + 6000);
+    clock.mockReturnValue(recordedAt * 1000 + 6000);
     const later = await fixture.list();
     expect(later.candidates[0]?.activity).toBe('idle');
     expect(later.candidates[0]?.title).toBe('Native title');
   });
 
   it('drops a failed refresh snapshot, reports incomplete fallback, and recovers on retry', async () => {
-    const fixture = await createMutableAppServerListing();
+    // Keep only this fixture's foreground clock stopped so the fallback awaits the failed refresh,
+    // including disposal and removal from the in-flight map, before the fixture switches to success.
+    const listBudgetMs = 509;
+    controlForegroundBudget(listBudgetMs);
+    const invalidated = createDeferred<void>();
+    const warn = logger.warnFile.bind(logger);
+    vi.spyOn(logger, 'warnFile').mockImplementation((message, ...args) => {
+      warn(message, ...args);
+      if (message === '[directSessions.codex] App-server listing refresh failed; using incomplete rollout discovery') invalidated.resolve();
+    });
+    const fixture = await createMutableAppServerListing(listBudgetMs);
     expect((await fixture.list()).candidates[0]?.title).toBe('Native title');
     await writeFile(fixture.statePath, JSON.stringify({ fail: true }));
-    const now = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => now() + 6000);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
 
     // This call starts the refresh while returning the previous successful snapshot.
     await fixture.list();
-    await waitForCondition(async () => {
-      const result = await fixture.list();
-      return result.candidates.length === 0 && result.searchIncomplete === true;
-    }, { timeoutMs: 5000, intervalMs: 25, label: 'failed native refresh to invalidate its snapshot' });
+    await invalidated.promise;
+    const fallback = await fixture.list();
+    expect(fallback.candidates).toHaveLength(0);
+    expect(fallback.searchIncomplete).toBe(true);
 
     await writeFile(fixture.statePath, JSON.stringify({ fail: false }));
     const recovered = await fixture.list();
@@ -721,7 +751,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -754,7 +784,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(codexHome, fakeAppServer),
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 10,
     });
@@ -860,7 +890,6 @@ describe('listCodexSessionCandidates', () => {
   });
 
   it('lists mixed connected-service homes from rollout files regardless of app-server authority', async () => {
-    fixtureProcesses.standalone = true;
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-partial-app-server-'));
     const activeServerDir = join(root, 'servers', 'cloud');
     const homesRoot = join(activeServerDir, 'daemon', 'connected-services', 'homes', 'svc_1');
@@ -894,7 +923,7 @@ describe('listCodexSessionCandidates', () => {
 
     const result = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'connectedService', connectedServiceId: 'svc_1' },
-      env: createDirectSessionsEnv(firstHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env: nativeMetadataEnv(firstHome, fakeAppServer),
       activeServerDir,
       limit: 10,
     });
@@ -1169,9 +1198,10 @@ describe('listCodexSessionCandidates', () => {
       }],
     });
 
+    const env = nativeMetadataEnv(codexHome, fakeAppServer);
     const first = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env,
       activeServerDir: join(root, 'servers', 'cloud'),
       limit: 1,
     });
@@ -1180,7 +1210,7 @@ describe('listCodexSessionCandidates', () => {
 
     const second = await listCodexSessionCandidates({
       source: { kind: 'codexHome', home: 'user' },
-      env: createDirectSessionsEnv(codexHome, { HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer }),
+      env,
       activeServerDir: join(root, 'servers', 'cloud'),
       cursor: first.nextCursor ?? undefined,
       limit: 1,
@@ -1196,7 +1226,6 @@ describe('listCodexSessionCandidates', () => {
     const root = await mkdtemp(join(tmpdir(), 'happier-codex-direct-list-timeout-dispose-'));
     const codexHome = join(root, 'codex-home');
     await mkdir(codexHome, { recursive: true });
-    fixtureProcesses.standalone = true;
     const gate = await holdProviderRequest();
     let cleanupPid: number | undefined;
     let expireRefresh: (() => void) | undefined;
@@ -1229,6 +1258,7 @@ describe('listCodexSessionCandidates', () => {
     });
 
     // Control only the refresh clock boundary; filesystem, protocol and process lifecycle stay real.
+    controlForegroundBudget(100, true);
     const refreshTimeoutMs = 211;
     const schedule = globalThis.setTimeout;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;

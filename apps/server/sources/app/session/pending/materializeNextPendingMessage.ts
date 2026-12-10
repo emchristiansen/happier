@@ -6,7 +6,6 @@ import {
     afterTx,
     inTx,
     isTransactionAcquisitionUnavailableError,
-    isTransactionDeadlineExceededError,
     type Tx,
 } from "@/storage/inTx";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
@@ -195,13 +194,9 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
     expectedRuntimeActivityRevision?: number;
-    deadlineAtMs?: number;
 }>): Promise<MaterializeNextPendingMessageResult> {
     try {
-        return await inTx(
-            async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }),
-            params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs },
-        );
+        return await inTx(async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }));
     } catch (error) {
         return mapPendingMaterializationError(error);
     }
@@ -249,7 +244,7 @@ export async function materializeNextPendingMessage(
 
 export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageResult {
     if (error instanceof PublisherAuthorityLostError) return { ok: false, error: "forbidden" };
-    if (isTransactionDeadlineExceededError(error) || isTransactionAcquisitionUnavailableError(error)) {
+    if (isTransactionAcquisitionUnavailableError(error)) {
         return { ok: false, error: "transaction-unavailable", retryAfterMs: 1_000 };
     }
     return { ok: false, error: "internal" };
