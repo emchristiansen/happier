@@ -123,7 +123,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       },
     },
   );
-  const heldSteerMembersByLocalId = new Map<string, SteerMember>();
+  // Keyed by binding generation and localId: a batch dequeued for one Session never picks up
+  // another Session's row, even under a reused localId.
+  const heldSteerMembers = new Map<string, SteerMember>();
+  const heldSteerMemberKey = (generation: number, localId: string): string => `${generation}:${localId}`;
   let openSteerClaimPasses = 0;
   // A pass that delivered a row it does not hold (a send, an interrupt, a refusal) claims no further.
   let passDeliveredUnheldRow = false;
@@ -313,8 +316,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       const localIds = [...batch.userMessageLocalIds, ...(batch.riderLocalIds ?? [])];
       const members: SteerMember[] = [];
       for (const localId of localIds) {
-        const member = heldSteerMembersByLocalId.get(localId);
-        heldSteerMembersByLocalId.delete(localId);
+        const key = heldSteerMemberKey(batch.mode.generation, localId);
+        const member = heldSteerMembers.get(key);
+        heldSteerMembers.delete(key);
         if (member) members.push(member);
       }
       try {
@@ -341,7 +345,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     },
     hasRoom: (limits) => !passDeliveredUnheldRow && canBindRiders() && heldSteers.claimedRowBatchHasRoom(limits),
     release: (localId) => {
-      heldSteerMembersByLocalId.delete(localId);
+      heldSteerMembers.delete(heldSteerMemberKey(bindingGeneration, localId));
       return heldSteers.removeClaimedRows([localId]) > 0;
     },
   };
@@ -507,7 +511,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     if (didChangePermissionMode) steerModeEpoch += 1;
     heldSteers.push(
       { text },
-      { ...queueMode, modeEpoch: steerModeEpoch },
+      { ...queueMode, modeEpoch: steerModeEpoch, generation: messageBindingGeneration },
       {
         userMessageLocalId: localId,
         providerAcceptancePending: true,
@@ -517,7 +521,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
       },
     );
-    heldSteerMembersByLocalId.set(localId, member);
+    heldSteerMembers.set(heldSteerMemberKey(messageBindingGeneration, localId), member);
     if (openSteerClaimPasses > 0) {
       passDeliveredUnheldRow = !passWasExtendable;
       return;
@@ -532,7 +536,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     // Steers held for the previous Session are stale, as its other in-flight input is: they are
     // dropped here, never batched with the new Session's rows (which may reuse their localIds).
     heldSteers.reset();
-    heldSteerMembersByLocalId.clear();
+    heldSteerMembers.clear();
     session.onUserMessage((message, deliveryInfo) => handleMessage(session, message, deliveryInfo));
   };
 
@@ -584,6 +588,8 @@ type HeldSteerMode = Readonly<{
   permissionMode: PermissionMode;
   appendSystemPrompt?: string | null;
   modeEpoch: number;
+  /** The binding generation that held it; rows of different generations never share a batch. */
+  generation: number;
 }>;
 
 /** A held steer's provider text; a batch replaces it with the rendered batch text. */

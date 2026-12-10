@@ -269,4 +269,52 @@ describe('registerPermissionModeMessageQueueBinding (batched steers across a reb
     expect(sessionA.bindPendingBatchRiders).not.toHaveBeenCalled();
     expect(sessionB.bindPendingBatchRiders).not.toHaveBeenCalled();
   });
+
+  it('keeps a batch dequeued for the previous Session from taking the new Session\'s row under the same localId', async () => {
+    const handlers = new Map<string, (message: any, info?: any) => void | Promise<void>>();
+    const makeSession = (name: string) => ({
+      onUserMessage: (fn: (message: any, info?: any) => void | Promise<void>) => { handlers.set(name, fn); },
+      updateMetadata: vi.fn(async () => {}),
+      blockPendingMessageDelivery: vi.fn(async () => true),
+      bindPendingBatchRiders: vi.fn(),
+    });
+    const sessionB = makeSession('B');
+    const sent: Array<{ text: string; localId: string | null | undefined }> = [];
+    const binding = registerPermissionModeMessageQueueBinding({
+      session: makeSession('A'),
+      queue: new MessageQueue2<{ permissionMode: PermissionMode }, PermissionModeQueuedPrompt>((mode) => mode.permissionMode, { batcher: (m) => m[0]! }),
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode: () => {},
+      inFlightSteer: {
+        isTurnInFlight: () => true,
+        supportsInFlightSteer: () => true,
+        steerText: async (text, options) => { sent.push({ text, localId: options?.localId }); },
+      },
+    });
+    const claimedSteer = { seq: null, providerAcceptancePending: true, pendingProviderAction: 'steer', pendingRequestedAction: { v: 1, kind: 'steer_if_active' } };
+    // The rebind and B's row land just after A's batch leaves the held queue, before its members are read.
+    const original = MessageQueue2.prototype.waitForMessagesAndGetAsString;
+    let rebound = false;
+    const spy = vi.spyOn(MessageQueue2.prototype, 'waitForMessagesAndGetAsString').mockImplementation(function (this: MessageQueue2<any, any>, ...args) {
+      const result = original.apply(this, args);
+      if (!rebound) {
+        rebound = true;
+        binding.bindSession(sessionB);
+        binding.steerClaimPass.begin();
+        void handlers.get('B')!({ role: 'user', content: { type: 'text', text: 'from B' }, localId: 'l0', meta: {} }, claimedSteer);
+        binding.steerClaimPass.end();
+      }
+      return result;
+    });
+    try {
+      binding.steerClaimPass.begin();
+      await handlers.get('A')!({ role: 'user', content: { type: 'text', text: 'from A' }, localId: 'l0', meta: {} }, claimedSteer);
+      binding.steerClaimPass.end();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(sent).toEqual([{ text: 'from B', localId: 'l0' }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
