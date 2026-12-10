@@ -29,9 +29,9 @@ describe('isProfileCredentialRestartStillNeeded', () => {
     })).toBe(false);
   });
 
-  it('keeps the exact-revision rule when the runner recorded no revision', () => {
+  it('restarts when the runner recorded no revision and the profile has a credential', () => {
     expect(isProfileCredentialRestartStillNeeded({
       requiredRevision: 'csr_required', currentRevision: 'csr_newer', runningRevision: null,
-    })).toBe(false);
+    })).toBe(true);
   });
 });
