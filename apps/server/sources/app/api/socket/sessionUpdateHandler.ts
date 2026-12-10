@@ -60,18 +60,6 @@ import type { createSessionPublisherPresence, CurrentPublisherResult } from "@/a
 import { coordinateAcceptedPendingSettlement } from "@/app/session/pending/acceptedPendingSettlementCoordinator";
 import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
 
-/**
- * How long a pending materialization (the claim of a session's next pending message) may go unanswered
- * before the server answers it with a retryable `transaction-unavailable`.
- *
- * The released runner waits 10 s for this ACK (the CLI's `DEFAULT_SOCKET_ACK_TIMEOUT_MS`, used by
- * `emitSocketWithAck`), and an answer is useful only while it waits. The claim itself is not bound by this: it keeps its turn for
- * the write connection and completes, and the runner's next request rejoins a claim it committed
- * (`tryRejoinProviderClaimInTx`), so no message is lost when the answer comes first. 9 s is the
- * request budget the claim used before 2026-12-09, when it also ended the claim; kept as the answer
- * time, 1 s inside the runner's timeout. Before changing it, read the runner's ACK timeout.
- */
-const PENDING_MATERIALIZATION_ANSWER_BY_MS = 9_000;
 const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
@@ -1146,24 +1134,14 @@ export function sessionUpdateHandler(
     ) => {
         // One handler serves both events; refusal warnings name the event the runner sent.
         const materializeEvent = exactLocalIdRequired ? "pending-materialize-exact-v1" : "pending-materialize-next";
-        let answered = false;
+        // Answered when the claim completes: it waits its turn for the write connection, and the runner's
+        // ACK timeout (90 s since 2026-12-09, above Eric's 60 s floor) is longer than any such wait should be.
+        // No earlier refusal is sent, so the runner never retries a claim still in flight.
         const respond = (response: any) => {
-            // One answer per request: a claim that completes after the answer-by refusal keeps its commit, unanswered.
-            if (answered) return;
-            answered = true;
             if (typeof callback === 'function') {
                 callback(response);
             }
         };
-        // Answers the runner while it still waits; the claim keeps its turn and completes (see the constant).
-        const answerBy = setTimeout(() => {
-            respond({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
-            });
-        }, PENDING_MATERIALIZATION_ANSWER_BY_MS);
-        answerBy.unref?.();
         try {
             await receiveMessageLock.inLock(async () => {
             try {
@@ -1418,8 +1396,6 @@ export function sessionUpdateHandler(
             }
             log({ module: 'websocket', level: 'error' }, `Error admitting pending-materialize-next: ${error}`);
             respond({ ok: false, error: 'internal' });
-        } finally {
-            clearTimeout(answerBy);
         }
     };
     socket.on('pending-materialize-next', (data, callback) => handlePendingMaterialize(data, callback));
