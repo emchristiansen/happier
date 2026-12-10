@@ -449,8 +449,10 @@ export async function listSessionSystemRecords(
     const cursor = decodeCursor(params.cursor);
 
     try {
-        const result = await inTx<ListSessionSystemRecordsResult>(async (tx) => {
-            const session = await tx.session.findUnique({
+        const result = await (async (): Promise<ListSessionSystemRecordsResult> => {
+            // Reads only: the read pool answers them, without a write transaction or a write turn.
+            const client = db;
+            const session = await client.session.findUnique({
                 where: { id: params.sessionId },
                 select: { accountId: true, encryptionMode: true },
             });
@@ -461,7 +463,7 @@ export async function listSessionSystemRecords(
                 sessionAccountId: typeof session.accountId === "string" ? session.accountId : undefined,
             });
 
-            const rows = await tx.sessionSystemRecord.findMany({
+            const rows = await client.sessionSystemRecord.findMany({
                 where: {
                     accountId: recordScope.accountId,
                     sessionId: params.sessionId,
@@ -490,7 +492,7 @@ export async function listSessionSystemRecords(
                 records: records as SessionSystemRecordRow[],
                 nextCursor: rows.length > limit && last ? encodeCursor(last) : null,
             };
-        });
+        })();
         if (!result.ok && result.error === "internal") {
             reportSystemRecordFailure("list", undefined, "invalid-stored-record");
         }
@@ -512,8 +514,10 @@ export async function getSessionSystemRecord(
     if (!access.ok) return access;
 
     try {
-        const result = await inTx<GetSessionSystemRecordResult>(async (tx) => {
-            const session = await tx.session.findUnique({
+        const result = await (async (): Promise<GetSessionSystemRecordResult> => {
+            // Reads only: the read pool answers them, without a write transaction or a write turn.
+            const client = db;
+            const session = await client.session.findUnique({
                 where: { id: params.sessionId },
                 select: { accountId: true, encryptionMode: true },
             });
@@ -524,7 +528,7 @@ export async function getSessionSystemRecord(
                 sessionAccountId: typeof session.accountId === "string" ? session.accountId : undefined,
             });
 
-            const row = await tx.sessionSystemRecord.findUnique({
+            const row = await client.sessionSystemRecord.findUnique({
                 where: {
                     accountId_sessionId_namespace_localId: {
                         accountId: recordScope.accountId,
@@ -539,7 +543,7 @@ export async function getSessionSystemRecord(
             const record = toSessionSystemRecordRow(row);
             if (!record) return { ok: false, error: "internal" };
             return { ok: true, record };
-        });
+        })();
         if (!result.ok && result.error === "internal") {
             reportSystemRecordFailure("get", undefined, "invalid-stored-record");
         }
@@ -561,8 +565,10 @@ export async function getLatestSessionSystemRecord(
     if (!access.ok) return access;
 
     try {
-        const result = await inTx<GetLatestSessionSystemRecordResult>(async (tx) => {
-            const session = await tx.session.findUnique({
+        const result = await (async (): Promise<GetLatestSessionSystemRecordResult> => {
+            // Reads only: the read pool answers them, without a write transaction or a write turn.
+            const client = db;
+            const session = await client.session.findUnique({
                 where: { id: params.sessionId },
                 select: { accountId: true, encryptionMode: true },
             });
@@ -573,7 +579,7 @@ export async function getLatestSessionSystemRecord(
                 sessionAccountId: typeof session.accountId === "string" ? session.accountId : undefined,
             });
 
-            const row = await tx.sessionSystemRecord.findFirst({
+            const row = await client.sessionSystemRecord.findFirst({
                 where: {
                     accountId: recordScope.accountId,
                     sessionId: params.sessionId,
@@ -587,7 +593,7 @@ export async function getLatestSessionSystemRecord(
             const record = toSessionSystemRecordRow(row);
             if (!record) return { ok: false, error: "internal" };
             return { ok: true, record };
-        });
+        })();
         if (!result.ok && result.error === "internal") {
             reportSystemRecordFailure("latest", undefined, "invalid-stored-record");
         }

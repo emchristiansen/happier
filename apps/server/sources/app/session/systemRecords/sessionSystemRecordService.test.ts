@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_WORKFLOW_RUN_SNAPSHOT_PROJECTION_VERSION } from "@happier-dev/protocol";
 import { createEnvPatcher } from "@/testkit/env";
-import { createDbMocks, installDbModuleMock } from "../../api/testkit/dbMocks";
+import { installDbModuleMock } from "../../api/testkit/dbMocks";
 
 const checkSessionAccess = vi.fn();
 const requireAccessLevel = vi.fn((access: { level: string }, required: string) => {
@@ -45,10 +45,17 @@ vi.mock("@/storage/inTx", () => ({
     inTx: async (fn: (tx: typeof currentTx) => Promise<unknown>) => await fn(currentTx),
 }));
 
-const dbMocks = createDbMocks({
-    session: ["findUnique"],
-} as const);
-installDbModuleMock({ db: dbMocks.db });
+// Plain reads (the upsert fast path, list, get and latest) use `db`, which reads the same rows as the
+// transaction here.
+const readDb = {
+    session: { findUnique: (...args: unknown[]) => currentTx.session.findUnique(...args) },
+    sessionSystemRecord: {
+        findUnique: (...args: unknown[]) => currentTx.sessionSystemRecord.findUnique(...args),
+        findMany: (...args: unknown[]) => currentTx.sessionSystemRecord.findMany(...args),
+        findFirst: (...args: unknown[]) => currentTx.sessionSystemRecord.findFirst(...args),
+    },
+};
+installDbModuleMock({ db: readDb });
 
 let upsertSessionSystemRecord: typeof import("./sessionSystemRecordService").upsertSessionSystemRecord;
 let listSessionSystemRecords: typeof import("./sessionSystemRecordService").listSessionSystemRecords;
@@ -97,7 +104,6 @@ describe("sessionSystemRecordService", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        dbMocks.reset();
         storagePolicyEnv.restore();
         checkSessionAccess.mockResolvedValue({ level: "owner", isOwner: true });
         requireAccessLevel.mockClear();

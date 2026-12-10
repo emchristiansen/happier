@@ -4,7 +4,13 @@ import { Prisma } from "@prisma/client";
 
 import { db } from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
-import { upsertSessionSystemRecord, type UpsertSessionSystemRecordParams } from "./sessionSystemRecordService";
+import {
+    getLatestSessionSystemRecord,
+    getSessionSystemRecord,
+    listSessionSystemRecords,
+    upsertSessionSystemRecord,
+    type UpsertSessionSystemRecordParams,
+} from "./sessionSystemRecordService";
 
 type InteractiveTransactionBoundary = <T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
@@ -135,6 +141,37 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
             return result;
         });
         expect(unchanged).toEqual({ ok: true, didCreate: false, didUpdate: false, record: created.record });
+    });
+
+    it("lists, gets and reads the latest record without opening a transaction", async () => {
+        const params = await createRecordParams();
+        const created = await upsertSessionSystemRecord(params);
+        if (!created.ok) throw new Error("expected the record to be created");
+
+        const reads = await withTransactionBoundary("unavailable", async (boundary) => {
+            const listed = await listSessionSystemRecords({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+            });
+            const got = await getSessionSystemRecord({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+                localId: params.localId,
+            });
+            const latest = await getLatestSessionSystemRecord({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+                kind: params.kind,
+            });
+            expect(boundary.attempts()).toBe(0);
+            return { listed, got, latest };
+        });
+        expect(reads.listed).toMatchObject({ ok: true, records: [created.record], nextCursor: null });
+        expect(reads.got).toEqual({ ok: true, record: created.record });
+        expect(reads.latest).toEqual({ ok: true, record: created.record });
     });
 
     it("answers an unchanged record while transactions are unavailable", async () => {
