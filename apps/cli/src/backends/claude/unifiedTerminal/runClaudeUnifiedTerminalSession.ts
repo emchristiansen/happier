@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ClaudeQuotaEvidenceCapture } from '@/backends/claude/connectedServices/surfaceClaudeRuntimeIssues';
 import { createUnreadTerminalArtifactsCleanup } from '@/terminal/runtime/terminalLaunchSpec';
 import { ClaudeNativeProviderExitUnverifiedError } from '../sdk/types';
@@ -572,7 +573,8 @@ export type ClaudeUnifiedTuiRuntimeControlOptions<Mode extends EnhancedMode = En
 
 const DEFAULT_RUNTIME_CONTROL_BLOCKED_INJECTION_RETRY_MS = 250;
 const DEFAULT_DIALOG_OWNERSHIP_GRACE_MS = 300;
-const DEFAULT_DIALOG_TURN_STALL_SCREEN_PROBE_QUIET_MS = 45_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 45 s).
+const DEFAULT_DIALOG_TURN_STALL_SCREEN_PROBE_QUIET_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_DIALOG_TURN_STALL_SCREEN_PROBE_MAX_ATTEMPTS = 3;
 // After a turn settles, evaluate the dialog registry on a bounded idle re-arm schedule (offsets in ms
 // from settle): the first two shots catch a queued-command dialog that renders a beat after Stop, and

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 
@@ -265,9 +266,11 @@ const DEFAULT_PI_RPC_TURN_STALL_TIMEOUT_MS = 180_000;
  * the execution-run provisioning contract so the provider cannot fail a valid cold start first.
  */
 const PI_RPC_SESSION_OPEN_TIMEOUT_MS = 5 * 60_000;
-const DEFAULT_PI_RPC_COMPACTION_RESUME_GRACE_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The two graces below were 30 s; expiry completes or fails the turn,
+// and compaction auto-continue may then re-send a prompt.
+const DEFAULT_PI_RPC_COMPACTION_RESUME_GRACE_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_PI_RPC_AGENT_END_SETTLE_MS = 250;
-const DEFAULT_PI_RPC_AGENT_END_BUSY_GRACE_MS = 30_000;
+const DEFAULT_PI_RPC_AGENT_END_BUSY_GRACE_MS = TIMEOUT_FLOOR_MS;
 const PI_RPC_RECOVERABLE_ASSISTANT_ERROR_PATTERN =
   /(?:context[_ -]?length[_ -]?exceeded|server[_ -]?is[_ -]?overloaded|service[_ -]?unavailable|\bhappier_broker_bridge_status_5\d\d\b|websocket[^\n]*closed|\bECONN(?:RESET|REFUSED|ABORTED)\b)/iu;
 
@@ -276,9 +279,14 @@ const PI_RPC_COMPACTION_RESUME_GRACE_ENV = 'HAPPIER_PI_RPC_COMPACTION_RESUME_GRA
 const PI_RPC_AGENT_END_SETTLE_ENV = 'HAPPIER_PI_RPC_AGENT_END_SETTLE_MS';
 const PI_RPC_AGENT_END_BUSY_GRACE_ENV = 'HAPPIER_PI_RPC_AGENT_END_BUSY_GRACE_MS';
 
-const DEFAULT_PI_RPC_LIVENESS_PROBE_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The liveness probe was 10 s (a failed probe counts as silent, and
+// DEFAULT_PI_RPC_MAX_SILENT_PROBES silent probes fail the turn); the collision idle wait was 30 s (expiry fails the prompt).
+const DEFAULT_PI_RPC_LIVENESS_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_PI_RPC_MAX_SILENT_PROBES = 4;
-const DEFAULT_PI_RPC_PROMPT_COLLISION_IDLE_WAIT_MS = 30_000;
+const DEFAULT_PI_RPC_PROMPT_COLLISION_IDLE_WAIT_MS = TIMEOUT_FLOOR_MS;
+// Eric, 2026-12-09: timeouts are at least 60 s. The default reply timer of every Pi RPC command; it was 30 s, and expiry
+// fails the turn or the session open.
+const PI_RPC_COMMAND_REPLY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_PI_RPC_PROMPT_COLLISION_IDLE_POLL_MS = 250;
 
 type PiRpcSessionOpenLifecycle = Readonly<{
@@ -636,6 +644,11 @@ function readPositiveIntegerEnv(env: Record<string, string>, key: string, fallba
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+/** A timeout override from the environment, never under the floor (Eric, 2026-12-09: timeouts are at least 60 s). */
+function readTimeoutEnvMs(env: Record<string, string>, floorMs: number, key: string, fallback: number): number {
+  return Math.max(floorMs, readPositiveIntegerEnv(env, key, fallback));
+}
+
 function readNonNegativeIntegerEnv(env: Record<string, string>, key: string, fallback: number): number {
   const raw = env[key];
   if (typeof raw !== 'string') return fallback;
@@ -661,6 +674,11 @@ export type PiRpcSpawnOptions = {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /**
+   * Tests only: the lowest timeout a `HAPPIER_PI_RPC_*` timeout override in `env` may set, so tests can use short
+   * timeouts. Production never passes it and gets TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+   */
+  envTimeoutFloorMs?: number;
   happierSessionId?: string | null;
   /**
    * Residual system-prompt content appended to pi's prompt via `--append-system-prompt`.
@@ -688,6 +706,7 @@ export class PiRpcBackend implements AgentBackend {
     command: string;
     args: string[];
     env: Record<string, string>;
+    envTimeoutFloorMs: number;
     happierSessionId: string | null;
     appendSystemPromptText: string | null;
     toolsBridgeConfigText: string | null;
@@ -779,6 +798,7 @@ export class PiRpcBackend implements AgentBackend {
       command: options.command,
       args: [...options.args],
       env: { ...(options.env ?? {}) },
+      envTimeoutFloorMs: options.envTimeoutFloorMs ?? TIMEOUT_FLOOR_MS,
       happierSessionId: asNonEmptyString(options.happierSessionId) ?? null,
       appendSystemPromptText:
         typeof options.appendSystemPromptText === 'string' && options.appendSystemPromptText.trim().length > 0
@@ -1200,7 +1220,7 @@ export class PiRpcBackend implements AgentBackend {
 
   private async sendProviderAffectingCommand(
     command: PiRpcCommandWithoutId,
-    timeoutMs = 30_000,
+    timeoutMs = PI_RPC_COMMAND_REPLY_TIMEOUT_MS,
     lifecycle?: PiRpcSessionOpenLifecycle,
   ): Promise<PiRpcResponse> {
     await this.ensureConnectedBrokerReadyForProviderCommand(lifecycle);
@@ -1365,7 +1385,7 @@ export class PiRpcBackend implements AgentBackend {
         pendingTurn = attached ? null : this.createPendingTurn(this.getPendingTurnStallTimeoutMs());
         providerSendAttempted = true;
         try {
-          const responseTimeoutMs = attached ? PI_SHARED_CONTROL_RESPONSE_TIMEOUT_MS : 30_000;
+          const responseTimeoutMs = attached ? PI_SHARED_CONTROL_RESPONSE_TIMEOUT_MS : PI_RPC_COMMAND_REPLY_TIMEOUT_MS;
           // Only the shared-control bridge attributes Pi's user message to a handoff.
           const command = attached && inputLocalId ? { type: 'prompt' as const, message, inputLocalId } : { type: 'prompt' as const, message };
           const response = await this.sendCommand(command, responseTimeoutMs, { processAlreadyEnsured: true });
@@ -1463,7 +1483,7 @@ export class PiRpcBackend implements AgentBackend {
       throw new Error('Pi process is not running');
     }
     await this.ensureConnectedBrokerReady();
-    await this.sendCommand({ type: 'steer', message }, 30_000, { processAlreadyEnsured: true });
+    await this.sendCommand({ type: 'steer', message }, PI_RPC_COMMAND_REPLY_TIMEOUT_MS, { processAlreadyEnsured: true });
   }
 
   async compactContext(sessionId: SessionId, command: string): Promise<void> {
@@ -1510,7 +1530,7 @@ export class PiRpcBackend implements AgentBackend {
     const level = normalizePiThinkingEffort(value);
     if (!level) return;
 
-    await this.sendProviderAffectingCommand({ type: 'set_thinking_level', level }, 30_000);
+    await this.sendProviderAffectingCommand({ type: 'set_thinking_level', level }, PI_RPC_COMMAND_REPLY_TIMEOUT_MS);
     this.publishRuntimeState(await this.getState());
   }
 
@@ -2781,7 +2801,7 @@ export class PiRpcBackend implements AgentBackend {
   /** `deadline` is the reply's own timer in milliseconds, or a discovery lifetime that alone bounds the reply. */
   private async sendCommand(
     command: PiRpcCommandWithoutId,
-    deadline: number | DiscoveryLifetime = 30_000,
+    deadline: number | DiscoveryLifetime = PI_RPC_COMMAND_REPLY_TIMEOUT_MS,
     options: PiRpcCommandOptions = {},
   ): Promise<PiRpcResponse> {
     const lifetime = typeof deadline === 'number' ? null : deadline;
@@ -2993,16 +3013,14 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   private getPendingTurnStallTimeoutMs(): number {
-    return readPositiveIntegerEnv(
-      this.options.env,
+    return this.readTimeoutOverrideMs(
       PI_RPC_TURN_STALL_TIMEOUT_ENV,
       DEFAULT_PI_RPC_TURN_STALL_TIMEOUT_MS,
     );
   }
 
   private getPromptCollisionIdleWaitMs(): number {
-    return readPositiveIntegerEnv(
-      this.options.env,
+    return this.readTimeoutOverrideMs(
       PI_RPC_PROMPT_COLLISION_IDLE_WAIT_ENV,
       DEFAULT_PI_RPC_PROMPT_COLLISION_IDLE_WAIT_MS,
     );
@@ -3055,8 +3073,7 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   private getCompactionResumeGraceMs(): number {
-    return readPositiveIntegerEnv(
-      this.options.env,
+    return this.readTimeoutOverrideMs(
       PI_RPC_COMPACTION_RESUME_GRACE_ENV,
       DEFAULT_PI_RPC_COMPACTION_RESUME_GRACE_MS,
     );
@@ -3072,8 +3089,7 @@ export class PiRpcBackend implements AgentBackend {
 
   private getAgentEndBusyGraceMs(pending: PendingTurn): number {
     return Math.min(
-      readPositiveIntegerEnv(
-        this.options.env,
+      this.readTimeoutOverrideMs(
         PI_RPC_AGENT_END_BUSY_GRACE_ENV,
         DEFAULT_PI_RPC_AGENT_END_BUSY_GRACE_MS,
       ),
@@ -3250,9 +3266,13 @@ export class PiRpcBackend implements AgentBackend {
     this.armPendingTurnInactivityTimer(pending);
   }
 
+  /** A timeout override from this backend's environment, never under the floor (Eric, 2026-12-09: timeouts are at least 60 s). */
+  private readTimeoutOverrideMs(key: string, fallback: number): number {
+    return readTimeoutEnvMs(this.options.env, this.options.envTimeoutFloorMs, key, fallback);
+  }
+
   private getLivenessProbeTimeoutMs(): number {
-    return readPositiveIntegerEnv(
-      this.options.env,
+    return this.readTimeoutOverrideMs(
       PI_RPC_LIVENESS_PROBE_TIMEOUT_ENV,
       DEFAULT_PI_RPC_LIVENESS_PROBE_TIMEOUT_MS,
     );
@@ -3582,7 +3602,7 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   private async getState(
-    timeoutMs = 30_000,
+    timeoutMs = PI_RPC_COMMAND_REPLY_TIMEOUT_MS,
     options: PiRpcCommandOptions = {},
   ): Promise<PiRpcStateData> {
     const response = await this.sendCommand({ type: 'get_state' }, timeoutMs, options);
@@ -3590,11 +3610,11 @@ export class PiRpcBackend implements AgentBackend {
   }
 
   private async getSessionStats(): Promise<PiRpcSessionStatsData> {
-    const response = await this.sendCommand({ type: 'get_session_stats' }, 30_000);
+    const response = await this.sendCommand({ type: 'get_session_stats' }, PI_RPC_COMMAND_REPLY_TIMEOUT_MS);
     return (asRecord(response.data) ?? {}) as PiRpcSessionStatsData;
   }
 
-  private async getCommands(options: PiRpcCommandOptions = {}, deadline: number | DiscoveryLifetime = 30_000): Promise<PiRpcCommandsData> {
+  private async getCommands(options: PiRpcCommandOptions = {}, deadline: number | DiscoveryLifetime = PI_RPC_COMMAND_REPLY_TIMEOUT_MS): Promise<PiRpcCommandsData> {
     const response = await this.sendCommand({ type: 'get_commands' }, deadline, options);
     return (asRecord(response.data) ?? {}) as PiRpcCommandsData;
   }

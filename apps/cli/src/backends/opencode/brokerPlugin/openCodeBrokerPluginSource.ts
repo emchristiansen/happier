@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import {
   CONNECTED_SERVICE_BROKER_LOADED_HANDSHAKE_PATH,
   buildBrokerBridgeCallSource,
@@ -227,7 +228,8 @@ async function sendLoadHandshake() {
         pluginVersion: process.env[PLUGIN_VERSION_ENV] || PLUGIN_VERSION,
         processPid: process.pid,
       }),
-      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined,
+      // Eric, 2026-12-09: timeouts are at least 60 s (TIMEOUT_FLOOR_MS; was 2 s).
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(${TIMEOUT_FLOOR_MS}) : undefined,
     });
     // Only the daemon's durable managed-child acknowledgement consumes this one-shot signal. A
     // failed request remains eligible if OpenCode invokes the plugin factory again; no retry owner,

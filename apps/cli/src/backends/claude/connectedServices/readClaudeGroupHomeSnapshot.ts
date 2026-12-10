@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { stat } from 'node:fs/promises';
 
 import { withConnectedServiceStateSharingDestinationLock } from '@/daemon/connectedServices/stateSharing/connectedServiceStateSharingLock';
@@ -5,7 +6,8 @@ import { withConnectedServiceStateSharingDestinationLock } from '@/daemon/connec
 // Bounded so a long-held writer lock delays a reader only briefly; a timeout is unproven.
 // The bound covers the whole snapshot, including any in-process queue ahead of the file lock's own
 // acquire timeout (which only starts once this process's earlier waiters have finished).
-const GROUP_HOME_SNAPSHOT_LOCK_TIMEOUT_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 2 s, which turned a briefly held writer lock into `unproven`.
+const GROUP_HOME_SNAPSHOT_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * Read a shared Claude group home as one coherent snapshot. Every maintained writer replaces the

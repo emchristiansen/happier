@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { access } from 'node:fs/promises';
 
 import { configuration } from '@/configuration';
@@ -20,8 +21,11 @@ export type OpenCodeBrokerReadiness =
   | Readonly<{ ready: true }>
   | Readonly<{ ready: false; reason: string }>;
 
-/** Bounded total wait for the broker's load handshake to arrive before failing closed (F4). */
-const DEFAULT_HANDSHAKE_WAIT_MS = 4_000;
+/**
+ * Bounded total wait for the broker's load handshake to arrive before failing closed (F4).
+ * Eric, 2026-12-09: timeouts are at least 60 s; it was 4 s, which failed readiness for a slow plugin load.
+ */
+const DEFAULT_HANDSHAKE_WAIT_MS = TIMEOUT_FLOOR_MS;
 const HANDSHAKE_POLL_INTERVAL_MS = 200;
 
 async function defaultVerifyLoadHandshake(

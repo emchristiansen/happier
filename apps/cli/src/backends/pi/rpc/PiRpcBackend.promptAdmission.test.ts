@@ -9,6 +9,9 @@ import type { AgentMessage } from '@/agent/core';
 
 import { PiRpcBackend } from './PiRpcBackend';
 
+// The env-override floor these tests ran under before the 60 s floor (Eric, 2026-12-09); they use short real timeouts.
+const OLD_ENV_TIMEOUT_FLOOR_MS = 1;
+
 type ExpectedPiPromptAdmission =
   | { status: 'accepted' }
   | { status: 'rejected_before_effect'; error: Error }
@@ -167,6 +170,7 @@ describe('PiRpcBackend prompt admission', () => {
     const dir = mkdtempSync(join(tmpdir(), 'happier-pi-prompt-admission-'));
     tempDirs.push(dir);
     const backend = new PiRpcBackend({
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       cwd: dir,
       command: process.execPath,
       args: [makeFakePiRpcProcessScript(dir, scenario)],
@@ -299,7 +303,7 @@ describe('PiRpcBackend prompt admission', () => {
     const nativeSetTimeout = globalThis.setTimeout;
     let shortenedPromptResponseTimeout = false;
     const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((handler, timeout, ...args) => {
-      if (!shortenedPromptResponseTimeout && timeout === 30_000) {
+      if (!shortenedPromptResponseTimeout && timeout === 60_000) { // PI_RPC_COMMAND_REPLY_TIMEOUT_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 30 s)
         shortenedPromptResponseTimeout = true;
         return nativeSetTimeout(handler, 10, ...args);
       }

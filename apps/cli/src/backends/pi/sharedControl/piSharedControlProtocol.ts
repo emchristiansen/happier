@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import type { PiRpcCommandWithoutId } from '../rpc/types';
 
@@ -27,8 +27,11 @@ export const PI_SHARED_CONTROL_PROTOCOL_VERSION = 1;
 export const PI_SHARED_CONTROL_ADMISSION_FRAME = 'happier_session_admitted';
 export const PI_SHARED_CONTROL_TOKEN_BYTES = 32;
 
-/** Timeout for a command response from the native terminal bridge. */
-export const PI_SHARED_CONTROL_RESPONSE_TIMEOUT_MS = 30_000;
+/**
+ * Timeout for a command response from the native terminal bridge.
+ * Eric, 2026-12-09: timeouts are at least 60 s; it arrived at 30 s with the shared-control bridge and was raised in the merge.
+ */
+export const PI_SHARED_CONTROL_RESPONSE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 const WINDOWS_EXTENDED_PATH_MAX_CODE_UNITS = 32_767;
 // A JSON Unicode escape for one UTF-16 code unit occupies six UTF-8 bytes.

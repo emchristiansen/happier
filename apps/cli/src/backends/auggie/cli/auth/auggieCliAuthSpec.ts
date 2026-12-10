@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createCatalogCliAuthSpec } from '@/capabilities/cliAuth/createCatalogCliAuthSpec';
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
 
@@ -21,7 +22,7 @@ export const auggieCliAuthSpec = createCatalogCliAuthSpec('auggie', {
     const result = await runCliCommandBestEffort({
       resolvedPath,
       args: ['account', 'status', '--json'],
-      timeoutMs: 2_000,
+      timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); an expired probe misreports the auth state.
     });
     const output = `${result.stdout}\n${result.stderr}`.trim();
 

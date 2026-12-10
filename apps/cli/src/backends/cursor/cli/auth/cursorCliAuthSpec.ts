@@ -1,15 +1,17 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { getProviderCliBinaryNames } from '@happier-dev/agents';
 
 import type { CliAuthSpec, CliAuthStatusDraft } from '@/backends/types';
 import { resolveCommonApiKeyStatus, runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
 
-const DEFAULT_CURSOR_CLI_AUTH_PROBE_TIMEOUT_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 2 s; an expired probe misreports the auth state. Overrides are floored too.
+const DEFAULT_CURSOR_CLI_AUTH_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveCursorCliAuthProbeTimeoutMs(): number {
   const raw = process.env.HAPPIER_CURSOR_CLI_AUTH_PROBE_TIMEOUT_MS;
   const normalized = typeof raw === 'string' ? raw.replaceAll('_', '').trim() : '';
   const parsed = normalized ? Number(normalized) : Number.NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_CURSOR_CLI_AUTH_PROBE_TIMEOUT_MS;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, parsed) : DEFAULT_CURSOR_CLI_AUTH_PROBE_TIMEOUT_MS;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
