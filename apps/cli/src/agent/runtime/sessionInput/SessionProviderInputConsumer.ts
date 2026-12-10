@@ -736,15 +736,19 @@ async function waitForNextInput<Mode, Message>(
     try {
       if (!await opts.session.waitForProviderInputAdmission(opts.abortSignal)
         || opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
+      // Rows already queued locally may still take further claims into their batch first.
+      await extendClaimedRowBatch(opts);
+      if (!opts.isProviderInputAdmissionOpen()) return null;
+      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       let recheckAfterMs: number | undefined;
-      if (opts.messageQueue.size() <= 0) {
+      if (!batch) {
         const outcome = await opts.materialize(() => materializePendingMessage(opts));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
+        await extendClaimedRowBatch(opts);
+        if (!opts.isProviderInputAdmissionOpen()) return null;
+        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       }
-      await extendClaimedRowBatch(opts);
-      if (!opts.isProviderInputAdmissionOpen()) return null;
-      const batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       // A dequeued batch is no longer visible in the queue. Hand it to the session-owned
       // consumer, which retains it across metadata reconciliation and activation cancellation.
       if (batch) return batch;
