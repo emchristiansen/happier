@@ -39,7 +39,6 @@ export type DrainPendingStoppedReason =
 
 export type DrainPendingOptions = {
   requestedLocalId?: string | undefined;
-  maxPopPerWake?: number | undefined;
   reason?: string | undefined;
   abortSignal?: AbortSignal | undefined;
   shouldContinue?: (() => boolean) | undefined;
