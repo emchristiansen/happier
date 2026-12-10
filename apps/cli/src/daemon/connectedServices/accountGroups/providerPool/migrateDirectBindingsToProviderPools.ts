@@ -18,6 +18,7 @@
 import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
+import { readAppliedGroupProfileId, readLiveConnectedServiceBinding } from '../../trackedSessionConnectedServiceBindings';
 
 import {
   ConnectedServiceProviderPoolError,
@@ -79,8 +80,8 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
     const direct = [
       ...listDirectConnectedServiceBindings(tracked.spawnOptions?.connectedServices),
       ...listDirectConnectedServiceBindings(tracked.happySessionMetadataFromLocalWebhook?.connectedServices),
-      ...listDirectConnectedServiceBindings(stored),
     ];
+    direct.push(...listDirectConnectedServiceBindings(stored));
     if (direct.length === 0) continue;
     // Pool reads (network) happen before the lock; inside it every lookup is answered from the cache.
     try {
@@ -122,7 +123,17 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
           rewrite: (storedBindingsRaw) => {
             const storedRewrite = rewriteDirectBindingsOntoPools(storedBindingsRaw, pools);
             if (storedRewrite.kind !== 'rewritten') return null;
-            storedRewrite.rewrittenServiceIds.forEach((serviceId) => rewrittenServiceIds.add(serviceId));
+            for (const serviceId of storedRewrite.rewrittenServiceIds) {
+              rewrittenServiceIds.add(serviceId);
+              const local = readLiveConnectedServiceBinding(tracked, serviceId);
+              const repaired = storedRewrite.bindings.bindingsByServiceId[serviceId];
+              if (local?.source === 'connected' && local.selection === 'group'
+                  && repaired?.source === 'connected' && repaired.selection === 'group'
+                  && local.groupId === repaired.groupId && repaired.initialProfileId
+                  && readAppliedGroupProfileId(local) === repaired.initialProfileId) {
+                storedRewrite.bindings.bindingsByServiceId[serviceId] = local;
+              }
+            }
             return storedRewrite.bindings;
           },
         });
