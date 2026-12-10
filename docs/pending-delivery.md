@@ -187,6 +187,11 @@ Code replays each queued message and records one `queued_command` attachment per
 prompt). Any other candidate, an unresolved non-steer claim, or a turn that is no
 longer steerable rejoins the unresolved claim first. The runner's claim gate
 likewise ignores held steer claims and leaves the decision to the server rule.
+Inside the steer pipeline, a claim the runner does not list in `heldLocalIds`
+and made more than `PENDING_CLAIM_ACCEPTANCE_WINDOW_MS` (120 s) ago never
+reached the runner (its answer was lost after the runner's 90 s ACK timeout), so
+the server rejoins it; without this it stayed `delivering` and every later claim
+answered `no_pending` until the turn ended (codex-hard-28, 2026-12-10).
 
 Claude terminal readiness uses positive native generation evidence even when a
 turn-start lifecycle signal is missing or delayed. Input safety and provider
