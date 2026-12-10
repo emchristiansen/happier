@@ -608,8 +608,8 @@ function readPositiveIntegerEnv(env: Record<string, string>, key: string, fallba
 }
 
 /** A timeout override from the environment, never under the floor (Eric, 2026-12-09: timeouts are at least 60 s). */
-function readTimeoutEnvMs(env: Record<string, string>, key: string, fallback: number): number {
-  return Math.max(TIMEOUT_FLOOR_MS, readPositiveIntegerEnv(env, key, fallback));
+function readTimeoutEnvMs(env: Record<string, string>, floorMs: number, key: string, fallback: number): number {
+  return Math.max(floorMs, readPositiveIntegerEnv(env, key, fallback));
 }
 
 function readNonNegativeIntegerEnv(env: Record<string, string>, key: string, fallback: number): number {
@@ -668,6 +668,11 @@ export type PiRpcSpawnOptions = {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /**
+   * Tests only: the lowest timeout a `HAPPIER_PI_RPC_*` timeout override in `env` may set, so tests can use short
+   * timeouts. Production never passes it and gets TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+   */
+  envTimeoutFloorMs?: number;
   happierSessionId?: string | null;
   /**
    * Residual system-prompt content appended to pi's prompt via `--append-system-prompt`.
@@ -687,6 +692,7 @@ export class PiRpcBackend implements AgentBackend {
     command: string;
     args: string[];
     env: Record<string, string>;
+    envTimeoutFloorMs: number;
     happierSessionId: string | null;
     appendSystemPromptText: string | null;
     toolsBridgeConfigText: string | null;
@@ -755,6 +761,7 @@ export class PiRpcBackend implements AgentBackend {
       command: options.command,
       args: [...options.args],
       env: { ...(options.env ?? {}) },
+      envTimeoutFloorMs: options.envTimeoutFloorMs ?? TIMEOUT_FLOOR_MS,
       happierSessionId: asNonEmptyString(options.happierSessionId) ?? null,
       appendSystemPromptText:
         typeof options.appendSystemPromptText === 'string' && options.appendSystemPromptText.trim().length > 0
@@ -2956,7 +2963,7 @@ export class PiRpcBackend implements AgentBackend {
 
   /** A timeout override from this backend's environment, never under the floor (Eric, 2026-12-09: timeouts are at least 60 s). */
   private readTimeoutOverrideMs(key: string, fallback: number): number {
-    return readTimeoutEnvMs(this.options.env, key, fallback);
+    return readTimeoutEnvMs(this.options.env, this.options.envTimeoutFloorMs, key, fallback);
   }
 
   private getLivenessProbeTimeoutMs(): number {

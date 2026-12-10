@@ -94,10 +94,10 @@ describe('native CLI 1.3.3 storage selection', () => {
     vi.mocked(fs.stat).mockImplementation(((file: Parameters<typeof fs.stat>[0], options?: unknown) =>
       String(file) === '/.dockerenv' ? new Promise(() => {}) : originalStat(file, options as Parameters<typeof fs.stat>[1])) as typeof fs.stat);
     const result = readAgyNativeCredential('cli');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(60_000); // TIMEOUT_FLOOR_MS detector budget (Eric, 2026-12-09; native CLI used 500 ms)
     await expect(result).resolves.toMatchObject({ refreshToken: 'keyring-account' });
   });
-  it('uses file storage when the native five-second Keyring read budget expires', async () => {
+  it('uses file storage when the Keyring read budget expires', async () => {
     vi.useFakeTimers();
     const kill = vi.fn(() => true);
     vi.mocked(childProcess.spawn).mockImplementation(() => {
@@ -108,7 +108,7 @@ describe('native CLI 1.3.3 storage selection', () => {
     });
     const result = readAgyNativeCredential('cli');
     await vi.waitFor(() => expect(childProcess.spawn).toHaveBeenCalled());
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(60_000); // TIMEOUT_FLOOR_MS Keyring budget (Eric, 2026-12-09; native CLI used 5 s)
     await expect(result).resolves.toMatchObject({ refreshToken: 'file-account' });
     expect(kill).toHaveBeenCalled();
   });

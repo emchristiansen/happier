@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import type { AgentMessage } from '@/agent/core';
 import { PiRpcBackend } from './PiRpcBackend';
 
+// The env-override floor these tests ran under before the 60 s floor (Eric, 2026-12-09); they use short real timeouts.
+const OLD_ENV_TIMEOUT_FLOOR_MS = 1;
+
 function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
@@ -95,7 +98,7 @@ describe('PiRpcBackend (thinking level)', () => {
     const scriptPath = makeFakePiRpcThinkingLevelScript(tempDir);
 
     backend = new PiRpcBackend({
-      cwd: tempDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: tempDir,
       command: process.execPath,
       args: [scriptPath],
     });

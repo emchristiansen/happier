@@ -228,6 +228,11 @@ function buildOpenCodePromptOptionPayload(configOverrides: Readonly<Record<strin
 
 export type OpenCodeServerRuntimeDeps = Readonly<{
   createClient?: typeof createOpenCodeServerRuntimeClient;
+  /**
+   * Tests only: the lowest timeout an `HAPPIER_OPENCODE_SERVER_*_TIMEOUT_MS` override may set, so fake-timer tests can
+   * use short timeouts. Production never passes it and gets TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+   */
+  envTimeoutFloorMs?: number;
 }>;
 
 export type OpenCodeHappierMcpAdmission = Readonly<
@@ -1778,31 +1783,33 @@ export function createOpenCodeServerRuntime(params: {
     return Math.max(10, Math.min(2_000, configured));
   })();
 
+  const envTimeoutFloorMs = deps.envTimeoutFloorMs ?? TIMEOUT_FLOOR_MS;
+
   const abortTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_ABORT_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
     // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap); a short abort wait misreads a slow local server.
-    return Math.max(TIMEOUT_FLOOR_MS, Math.min(300_000, configured));
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const nativeSessionDiffTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_SESSION_DIFF_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
     // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap).
-    return Math.max(TIMEOUT_FLOOR_MS, Math.min(300_000, configured));
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const idlePendingToolForwardingTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_IDLE_PENDING_TOOL_FORWARDING_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
     // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap).
-    return Math.max(TIMEOUT_FLOOR_MS, Math.min(300_000, configured));
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const turnInactivityTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 240_000;
-    return Math.max(TIMEOUT_FLOOR_MS, Math.min(1_800_000, configured)); // Eric, 2026-12-09: timeouts are at least 60 s (floor was 10 s).
+    return Math.max(envTimeoutFloorMs, Math.min(1_800_000, configured)); // Eric, 2026-12-09: timeouts are at least 60 s (floor was 10 s).
   })();
 
   const retryMaxWaitMs = (() => {
@@ -1828,7 +1835,7 @@ export function createOpenCodeServerRuntime(params: {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
     // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s default, 25 ms floor); expiry fails the turn.
-    return Math.max(TIMEOUT_FLOOR_MS, Math.min(300_000, configured));
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const shouldTreatMessageIdAsTurnActivity = (messageID: string): boolean => {

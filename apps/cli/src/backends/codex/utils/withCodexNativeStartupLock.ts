@@ -41,6 +41,8 @@ export async function readCodexNativeStartupVersion(
   processEnv: NodeJS.ProcessEnv,
   cwd?: string,
   signal?: AbortSignal,
+  /** Tests only pass a shorter deadline; production uses CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS. */
+  timeoutMs: number = CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS,
 ): Promise<string> {
   if (!processEnv.CODEX_SQLITE_HOME || process.platform !== 'linux' || signal?.aborted) return '';
   const appServerIndex = invocation.args.indexOf('app-server');
@@ -121,7 +123,7 @@ export async function readCodexNativeStartupVersion(
       } catch {
         // A failing diagnostic sink must not surface from the timer.
       }
-    }, CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS);
+    }, timeoutMs);
     signal?.addEventListener('abort', stop, { once: true });
   });
 }
