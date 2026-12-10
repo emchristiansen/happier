@@ -788,6 +788,10 @@ export class ApiSessionClient extends EventEmitter {
             published: boolean;
         };
     }>>();
+    // Claimed rows delivered inside one provider input, keyed by that input's carrier localId.
+    // Backends report outcomes for the carrier only; each outcome and block applies to its riders
+    // too, so a rider settles only after the provider accepted the input containing it.
+    private readonly pendingBatchRiderLocalIdsByCarrier = new Map<string, readonly string[]>();
     // Generic reversible provider-path blocks retain identity so exact late provider evidence can
     // still settle the row. A proven pre-provider lifecycle failure retires it after durable block.
     private readonly serverBlockedCanonicalPendingDeliveryLocalIds = new Set<string>();
@@ -1456,7 +1460,8 @@ export class ApiSessionClient extends EventEmitter {
             sessionId: this.sessionId,
             enqueueSessionTurn: createSessionTurnMutationWriter(this.sessionMutationOutbox).enqueueSessionTurn,
             onTurnInputBound: ({ turnId, localIds }) => {
-                for (const localId of this.normalizeProviderAcceptedUserMessageLocalIds(localIds)) {
+                // A batch's riders entered the provider in the carrier's input, so they share its turn.
+                for (const localId of this.normalizeProviderAcceptedUserMessageLocalIds(this.withPendingBatchRiderLocalIds(localIds))) {
                     const publication = this.ensureCanonicalPendingTurnPublication(localId);
                     if (!publication) continue;
                     if (publication.turnId !== null && publication.turnId !== turnId) {
@@ -2236,6 +2241,7 @@ export class ApiSessionClient extends EventEmitter {
         this.canonicalPendingDeliveryBlocks.delete(localId);
         let didClear = false;
         if (this.canonicalPendingDeliveryByLocalId.delete(localId)) didClear = true;
+        this.pendingBatchRiderLocalIdsByCarrier.delete(localId);
         if (this.serverBlockedCanonicalPendingDeliveryLocalIds.delete(localId)) didClear = true;
         if (this.providerInputTerminalOutcomeByLocalId.delete(localId)) didClear = true;
         if (this.providerInputAcceptedTurnIdByLocalId.delete(localId)) didClear = true;
@@ -2492,6 +2498,37 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    /**
+     * Record that the claimed rows `riderLocalIds` travel inside the provider input whose only
+     * identity is `carrierLocalId`. Every later outcome or block reported for the carrier applies
+     * to each rider as well. Only rows this client holds in canonical custody are bound.
+     */
+    bindPendingBatchRiders(params: Readonly<{
+        carrierLocalId: string;
+        riderLocalIds: readonly string[];
+    }>): void {
+        const carrierLocalId = readPendingLocalId(params.carrierLocalId);
+        if (!carrierLocalId || !this.canonicalPendingDeliveryByLocalId.has(carrierLocalId)) return;
+        const riderLocalIds = this.normalizeProviderAcceptedUserMessageLocalIds(params.riderLocalIds)
+            .filter((localId) => localId !== carrierLocalId && this.canonicalPendingDeliveryByLocalId.has(localId));
+        if (riderLocalIds.length === 0) {
+            this.pendingBatchRiderLocalIdsByCarrier.delete(carrierLocalId);
+            return;
+        }
+        this.pendingBatchRiderLocalIdsByCarrier.set(carrierLocalId, riderLocalIds);
+    }
+
+    private withPendingBatchRiderLocalIds(localIds: readonly string[]): string[] {
+        const expanded: string[] = [];
+        for (const value of localIds) {
+            expanded.push(value);
+            const localId = readPendingLocalId(value);
+            const riders = localId ? this.pendingBatchRiderLocalIdsByCarrier.get(localId) : undefined;
+            if (riders) expanded.push(...riders);
+        }
+        return expanded;
+    }
+
     async blockPendingMessageDelivery(params: Readonly<{
         localIds: readonly string[] | null | undefined;
         reason: PendingQueueDeliveryBlockedReason;
@@ -2510,8 +2547,9 @@ export class ApiSessionClient extends EventEmitter {
         providerEffect?: 'none',
     ): Promise<boolean> {
         if (this.closed) return false;
-        const pendingLocalIds = this.normalizeProviderAcceptedUserMessageLocalIds(localIds)
-            .filter((localId) => this.canonicalPendingDeliveryByLocalId.has(localId));
+        const pendingLocalIds = this.normalizeProviderAcceptedUserMessageLocalIds(
+            this.withPendingBatchRiderLocalIds(localIds ?? []),
+        ).filter((localId) => this.canonicalPendingDeliveryByLocalId.has(localId));
         if (pendingLocalIds.length === 0) return false;
 
         let didBlock = false;
@@ -6632,8 +6670,28 @@ export class ApiSessionClient extends EventEmitter {
         };
     }
 
-    /** Exact accepted/rejected outcomes are terminal and monotonic per Queue localId. */
+    /**
+     * Apply a provider outcome to its exact localId and, when that localId carried a batch, to
+     * each rider in the same input. The binding lasts until the carrier's own custody ends, so
+     * the carrier's turn binding still reaches the riders after acceptance, and an outcome the
+     * per-row handler ignores leaves it in place; per-row outcomes are monotonic, so a repeat is
+     * harmless.
+     */
     private observeProviderInputOutcome(
+        outcome: SessionProviderInputOutcome,
+        producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode'>,
+        producerGeneration: number,
+    ): void {
+        const carrierLocalId = readPendingLocalId(outcome.localId);
+        const riderLocalIds = carrierLocalId ? this.pendingBatchRiderLocalIdsByCarrier.get(carrierLocalId) : undefined;
+        this.observeProviderInputOutcomeForLocalId(outcome, producer, producerGeneration);
+        for (const riderLocalId of riderLocalIds ?? []) {
+            this.observeProviderInputOutcomeForLocalId({ ...outcome, localId: riderLocalId }, producer, producerGeneration);
+        }
+    }
+
+    /** Exact accepted/rejected outcomes are terminal and monotonic per Queue localId. */
+    private observeProviderInputOutcomeForLocalId(
         outcome: SessionProviderInputOutcome,
         producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode'>,
         producerGeneration: number,
@@ -7272,6 +7330,7 @@ export class ApiSessionClient extends EventEmitter {
         this.pendingClaudeJsonlConsumedKeysByLocalId.clear();
         this.pendingQueueMaterializedLocalIds.clear();
         this.canonicalPendingDeliveryByLocalId.clear();
+        this.pendingBatchRiderLocalIdsByCarrier.clear();
         this.serverBlockedCanonicalPendingDeliveryLocalIds.clear();
         this.canonicalPendingDeliveryBlockWritesByLocalId.clear();
         this.canonicalPendingDeliveryBlocks.clear();

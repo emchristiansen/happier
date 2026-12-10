@@ -1106,6 +1106,9 @@ export async function runCodex(opts: {
             materializeNextPendingMessageSafely,
             shouldAttemptPendingMaterialization: (attemptOpts) => session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true,
             reconcilePendingQueueState: (opts) => session.reconcilePendingQueueState?.(opts),
+            ...(typeof session.bindPendingBatchRiders === 'function'
+                ? { bindPendingBatchRiders: session.bindPendingBatchRiders.bind(session) }
+                : {}),
             waitForPendingEligibilityUpdate: (signal) => session.waitForPendingEligibilityUpdate(signal),
             ...(typeof session.readRuntimeActivitySnapshotTail === 'function'
                 ? {
@@ -1303,6 +1306,7 @@ export async function runCodex(opts: {
                         text,
                         mode: enhancedMode,
                         providerPromptMeta: message.meta,
+                        ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
                         userMessageSeq,
                         userMessageLocalIds: localIds,
                         providerAcceptancePending: info?.providerAcceptancePending === true,
@@ -1448,6 +1452,7 @@ export async function runCodex(opts: {
                         text,
                         mode: resolvedMode,
                         providerPromptMeta: message.meta,
+                        ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
                         userMessageSeq,
                         userMessageLocalIds: localIds,
                         providerAcceptancePending: info?.providerAcceptancePending === true,
@@ -1474,6 +1479,7 @@ export async function runCodex(opts: {
             text,
             mode: enhancedMode,
             providerPromptMeta: message.meta,
+            ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
             userMessageSeq,
             userMessageLocalIds: normalizeProviderPromptLocalIds([message.localId ?? null]),
             providerAcceptancePending: info?.providerAcceptancePending === true,

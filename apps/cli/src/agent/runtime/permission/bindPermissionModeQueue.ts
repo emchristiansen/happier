@@ -147,6 +147,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         queue: opts.queue,
         message: { text, localId: deliveryIdentity.localId },
         providerPromptMeta: message.meta,
+        ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
         text,
         mode: {
           permissionMode: resolvedMode.queuePermissionMode,

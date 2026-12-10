@@ -12,6 +12,8 @@ export type MessageBatch<Mode, Message> = {
   maxUserMessageSeq?: number | null;
   /** Opaque identities for consumed rows; provider outcomes require exactly one nonblank value. */
   userMessageLocalIds?: readonly string[];
+  /** Claimed rows carried in this batch's text besides its carrier; their outcomes follow the carrier's. */
+  riderLocalIds?: readonly string[];
   /** Exact current-vs-old custody marker; not a selectable materialization policy. */
   providerAcceptancePending?: boolean;
   providerPromptMeta?: unknown;

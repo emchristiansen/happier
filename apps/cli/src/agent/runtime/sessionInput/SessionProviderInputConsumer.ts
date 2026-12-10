@@ -21,6 +21,7 @@ import type {
 } from './types';
 import { readPendingLocalId } from '@happier-dev/protocol';
 import type { RuntimeActivitySnapshotTail } from '@/api/session/mutations/createSessionMutationOutbox';
+import type { PendingQueueBatchLimits } from './pendingQueueBatchConstants';
 import type {
   MaterializeNextPendingOptions,
   PendingMaterializationDiagnosticPhase,
@@ -48,6 +49,14 @@ export interface SessionProviderInputConsumerSession {
     localIds: readonly string[];
     reason: 'unknown';
   }>) => Promise<boolean>) | undefined;
+  /**
+   * Binds a batch's riders to its carrier so every carrier outcome applies to them. A session
+   * without it never receives a batch of several claimed rows.
+   */
+  bindPendingBatchRiders?: ((params: Readonly<{
+    carrierLocalId: string;
+    riderLocalIds: readonly string[];
+  }>) => void) | undefined;
   waitForPendingEligibilityUpdate: (abortSignal?: AbortSignal) => Promise<boolean>;
   waitForMetadataUpdate?: ((abortSignal?: AbortSignal) => Promise<boolean>) | undefined;
   readRuntimeActivitySnapshotTail?: (() => RuntimeActivitySnapshotTail | undefined) | undefined;
@@ -64,6 +73,8 @@ export interface SessionProviderInputConsumerOptions<Mode, Message> {
   pendingQueueDeliveryTiming?: PendingQueueDeliveryTiming | undefined;
   resolvePendingQueueDeliveryTiming?: (() => PendingQueueDeliveryTiming | undefined) | undefined;
   metadataWaitRetryBackoffMs?: number | undefined;
+  /** When set, consecutive claimed rows in the local queue are delivered as one batch within these limits. */
+  claimedRowBatchLimits?: PendingQueueBatchLimits | undefined;
 }
 
 type WakeWinner =
@@ -431,6 +442,11 @@ export function createSessionProviderInputConsumer<Mode, Message>(
             opts.session.blockPendingMessageDelivery!(params),
         }
       : {}),
+    ...(opts.session.bindPendingBatchRiders
+      ? {
+          bindPendingBatchRiders: (params) => opts.session.bindPendingBatchRiders!(params),
+        }
+      : {}),
   };
 
   const reconcileReservedProviderInputBatch = async (): Promise<void> => {
@@ -720,13 +736,13 @@ async function waitForNextInput<Mode, Message>(
     try {
       if (!await opts.session.waitForProviderInputAdmission(opts.abortSignal)
         || opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
-      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, opts.claimedRowBatchLimits);
       let recheckAfterMs: number | undefined;
       if (!batch) {
         const outcome = await opts.materialize(() => materializePendingMessage(opts));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
-        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, opts.claimedRowBatchLimits);
       }
       // A dequeued batch is no longer visible in the queue. Hand it to the session-owned
       // consumer, which retains it across metadata reconciliation and activation cancellation.
@@ -773,14 +789,30 @@ async function waitForNextInput<Mode, Message>(
   return null;
 }
 
+/**
+ * Take the next batch from the local queue. Claimed rows are batched only when the consumer was
+ * given limits and its session can bind riders to their carrier; the binding is made here, before
+ * the batch leaves the consumer, so no provider outcome for the carrier can precede it.
+ */
 async function collectQueuedBatch<Mode, Message>(
   messageQueue: MessageQueue2<Mode, Message>,
   abortSignal: AbortSignal,
+  session: SessionProviderInputConsumerSession,
+  claimedRowBatchLimits: PendingQueueBatchLimits | undefined,
 ): Promise<MessageBatch<Mode, Message> | null> {
   if (messageQueue.size() <= 0) {
     return null;
   }
-  return await messageQueue.waitForMessagesAndGetAsString(abortSignal);
+  const bindRiders = session.bindPendingBatchRiders;
+  const batch = await messageQueue.waitForMessagesAndGetAsString(
+    abortSignal,
+    claimedRowBatchLimits && bindRiders ? { claimedRowBatchLimits } : undefined,
+  );
+  const carrierLocalId = batch?.userMessageLocalIds[0];
+  if (batch?.riderLocalIds && batch.riderLocalIds.length > 0 && carrierLocalId && bindRiders) {
+    bindRiders({ carrierLocalId, riderLocalIds: batch.riderLocalIds });
+  }
+  return batch;
 }
 
 async function materializePendingMessage<Mode, Message>(
