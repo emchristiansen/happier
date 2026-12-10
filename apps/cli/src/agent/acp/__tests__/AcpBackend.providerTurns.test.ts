@@ -207,7 +207,7 @@ describe('ACP provider continuation ownership', () => {
             await sink!.finish({ kind: 'timed_out', capMs: 100 });
 
             expect(events).toContainEqual({ type: 'status', status: 'running' });
-            expect(events.at(-1)).toEqual({ type: 'status', status: 'idle', turnFinished: true });
+            expect(events.at(-1)).toEqual({ type: 'status', status: 'idle', turnFinished: true, turnTimedOut: true });
             await expect(backend.waitForResponseComplete()).resolves.toEqual({ kind: 'timed_out', capMs: 100 });
         });
     });
