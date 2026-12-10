@@ -442,7 +442,10 @@ function settleUnlessAborted<T>(promise: Promise<T>, signal: AbortSignal | null)
   });
 }
 
-async function daemonPost(path: string, body?: any, options: DaemonPostOptions = {}): Promise<{ error?: string } | any> {
+async function daemonExchange(path: string, body: unknown, options: DaemonPostOptions): Promise<
+  | { kind: 'response'; status: number; ok: boolean; rawBody: string }
+  | { kind: 'failure'; code: 'daemon_timeout' | 'daemon_connection_refused' | 'daemon_not_running' | 'daemon_request_failed'; error: string; systemCode?: string }
+> {
   // The request budget (the timeout and the caller's signal) covers reading the daemon state as well
   // as the HTTP exchange.
   const timeout = resolveDaemonControlTimeoutMs(path, options);
@@ -457,16 +460,12 @@ async function daemonPost(path: string, body?: any, options: DaemonPostOptions =
     if (!signal?.aborted) throw error;
     const errorMessage = `Request failed: ${path}, ${error instanceof Error ? error.message : 'Unknown error'}`;
     logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
-    return {
-      error: errorMessage
-    };
+    return { kind: 'failure', code: timeoutSignal?.aborted ? 'daemon_timeout' : 'daemon_request_failed', error: errorMessage };
   }
   if (!state?.httpPort) {
     const errorMessage = 'No daemon running, no state file found';
     logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
-    return {
-      error: errorMessage
-    };
+    return { kind: 'failure', code: 'daemon_not_running', error: errorMessage };
   }
 
   try {
@@ -485,7 +484,7 @@ async function daemonPost(path: string, body?: any, options: DaemonPostOptions =
     if (hiddenPidLiveness !== 'running') {
       const errorMessage = 'Daemon is not running, file is stale';
       logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
-      return { error: errorMessage };
+      return { kind: 'failure', code: timeoutSignal?.aborted ? 'daemon_timeout' : 'daemon_not_running', error: errorMessage };
     }
   }
 
@@ -520,52 +519,62 @@ async function daemonPost(path: string, body?: any, options: DaemonPostOptions =
     });
     
     const rawBody = await response.text();
-    let parsedBody: unknown = null;
-    if (rawBody.trim().length > 0) {
-      try {
-        parsedBody = JSON.parse(rawBody);
-      } catch {
-        parsedBody = rawBody;
-      }
-    }
-
-    if (!response.ok) {
-      const responseObject =
-        parsedBody && typeof parsedBody === 'object' ? (parsedBody as Record<string, unknown>) : null;
-      // If the daemon control server returns a structured payload (e.g. {success:false,...}),
-      // preserve it so callers can act on fields like requiresUserApproval/errorCode.
-      if (responseObject && typeof responseObject.success === 'boolean') {
-        return responseObject;
-      }
-
-      const remoteErrorCode =
-        responseObject && typeof responseObject.errorCode === 'string' ? responseObject.errorCode : undefined;
-
-      const remoteErrorMessage =
-        responseObject && typeof responseObject.error === 'string'
-          ? responseObject.error
-          : responseObject && typeof responseObject.message === 'string'
-            ? responseObject.message
-            : undefined;
-
-      const detailSuffix = [remoteErrorCode, remoteErrorMessage].filter(Boolean).join(': ');
-      const errorMessage = `Request failed: ${path}, HTTP ${response.status}${detailSuffix ? ` (${detailSuffix})` : ''}`;
-      logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
-      return {
-        error: errorMessage,
-        errorCode: remoteErrorCode,
-        response: parsedBody,
-      };
-    }
-    
-    return parsedBody ?? {};
+    return { kind: 'response', status: response.status, ok: response.ok, rawBody };
   } catch (error) {
-    const errorMessage = `Request failed: ${path}, ${error instanceof Error ? error.message : 'Unknown error'}`;
-    logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
-    return {
-      error: errorMessage
+    const message = `Request failed: ${path}, ${error instanceof Error ? error.message : 'Unknown error'}`;
+    logger.debug(`[CONTROL CLIENT] ${message}`);
+    const cause = error instanceof Error ? error.cause ?? error : error;
+    const systemCode = typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string'
+      ? cause.code : undefined;
+    const code = timeoutSignal?.aborted || systemCode === 'UND_ERR_CONNECT_TIMEOUT' ? 'daemon_timeout'
+      : systemCode === 'ECONNREFUSED' ? 'daemon_connection_refused' : 'daemon_request_failed';
+    return { kind: 'failure', code, error: message, ...(systemCode ? { systemCode } : {}) };
+  }
+}
+
+async function daemonPost(path: string, body?: any, options: DaemonPostOptions = {}): Promise<{ error?: string } | any> {
+  const response = await daemonExchange(path, body, options);
+  if (response.kind === 'failure') return { error: response.error };
+  const { rawBody } = response;
+  let parsedBody: unknown = null;
+  if (rawBody.trim().length > 0) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      parsedBody = rawBody;
     }
   }
+
+  if (!response.ok) {
+    const responseObject =
+      parsedBody && typeof parsedBody === 'object' ? (parsedBody as Record<string, unknown>) : null;
+    // If the daemon control server returns a structured payload (e.g. {success:false,...}),
+    // preserve it so callers can act on fields like requiresUserApproval/errorCode.
+    if (responseObject && typeof responseObject.success === 'boolean') {
+      return responseObject;
+    }
+
+    const remoteErrorCode =
+      responseObject && typeof responseObject.errorCode === 'string' ? responseObject.errorCode : undefined;
+
+    const remoteErrorMessage =
+      responseObject && typeof responseObject.error === 'string'
+        ? responseObject.error
+        : responseObject && typeof responseObject.message === 'string'
+          ? responseObject.message
+          : undefined;
+
+    const detailSuffix = [remoteErrorCode, remoteErrorMessage].filter(Boolean).join(': ');
+    const errorMessage = `Request failed: ${path}, HTTP ${response.status}${detailSuffix ? ` (${detailSuffix})` : ''}`;
+    logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
+    return {
+      error: errorMessage,
+      errorCode: remoteErrorCode,
+      response: parsedBody,
+    };
+  }
+  
+  return parsedBody ?? {};
 }
 
 export class DaemonConnectedServiceRefreshError extends Error {
@@ -619,9 +628,35 @@ export function resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs(
 }
 
 export async function requestDaemonSessionSwitchAccount(body: SessionSwitchAccountRequest) {
-  const result = await daemonPost('/session/switch-account', body, { timeoutMs: resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs() });
-  const decoded = SessionSwitchAccountResultSchema.safeParse(result);
-  return decoded.success ? decoded.data : { ok: false as const, errorCode: 'daemon_switch_unavailable' };
+  let response: Awaited<ReturnType<typeof daemonExchange>>;
+  try {
+    response = await daemonExchange('/session/switch-account', body, {
+      timeoutMs: resolveDaemonSessionConnectedServiceAuthSwitchTimeoutMs(),
+    });
+  } catch (error) {
+    return { ok: false as const, errorCode: 'daemon_state_read_failed', details: {
+      message: error instanceof Error ? error.message : String(error),
+    } };
+  }
+  if (response.kind === 'failure') {
+    return { ok: false as const, errorCode: response.code, details: {
+      message: response.error, ...(response.systemCode ? { systemCode: response.systemCode } : {}),
+    } };
+  }
+  const details = { status: response.status, body: response.rawBody };
+  let payload: unknown;
+  try {
+    payload = JSON.parse(response.rawBody);
+  } catch {
+    return { ok: false as const, errorCode: response.ok ? 'daemon_undecodable_response' : 'daemon_http_error', details };
+  }
+  const decoded = SessionSwitchAccountResultSchema.safeParse(payload);
+  if (decoded.success && response.ok) return decoded.data;
+  const refusal = z.object({ errorCode: z.string().min(1) }).safeParse(payload);
+  if (refusal.success) return { ok: false as const, errorCode: refusal.data.errorCode, details };
+  const codedError = z.object({ code: z.string().min(1) }).safeParse(payload);
+  if (codedError.success) return { ok: false as const, errorCode: codedError.data.code, details };
+  return { ok: false as const, errorCode: response.ok ? 'daemon_undecodable_response' : 'daemon_http_error', details };
 }
 
 export async function requestDaemonSessionConnectedServiceAuthSwitch(

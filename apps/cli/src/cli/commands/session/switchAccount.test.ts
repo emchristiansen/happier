@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdSessionSwitchAccount } from './switchAccount';
+import * as output from '@/cli/output/jsonEnvelope';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('@/daemon/controlClient', () => ({ requestDaemonSessionSwitchAccount: request }));
@@ -24,5 +25,29 @@ describe('session switch-account', () => {
       sessionId: 'session', serviceId: 'claude-subscription', target: { selection: 'group', groupId: 'claude-all' },
     });
     expect(stdout).toHaveBeenCalledWith('member');
+  });
+
+  it('prints the HTTP status and original refusal body with the failure code', async () => {
+    const previousExitCode = process.exitCode;
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const details = { status: 409, body: '{"code":"connected_service_member_held"}' };
+    request.mockResolvedValue({ ok: false, errorCode: 'connected_service_member_held', details });
+    try {
+      await cmdSessionSwitchAccount(['switch-account', 'session', '--group', 'pool', '--service', 'openai-codex']);
+      expect(stderr).toHaveBeenCalledWith(`connected_service_member_held (HTTP 409)\n${details.body}`);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('includes HTTP evidence in the JSON error envelope', async () => {
+    const print = vi.spyOn(output, 'printJsonEnvelope').mockResolvedValue(undefined);
+    const details = { status: 503, body: ' service unavailable\n' };
+    request.mockResolvedValue({ ok: false, errorCode: 'daemon_http_error', details });
+    await cmdSessionSwitchAccount(['switch-account', 'session', '--group', 'pool', '--service', 'openai-codex', '--json']);
+    expect(print).toHaveBeenCalledWith({
+      ok: false, kind: 'session_switch_account', error: { code: 'daemon_http_error', ...details },
+    }, { exitCode: 1 });
   });
 });
