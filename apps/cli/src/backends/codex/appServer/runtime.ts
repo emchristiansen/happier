@@ -4113,12 +4113,18 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             clearActiveTurnSteerability();
                         }
                         params.onProviderExit?.(failure);
-                        if (!exitedTurn) return;
+                        // Queued even when idle: a turn start this provider sent before exiting may still be
+                        // queued, and the turn it adopts must be settled too.
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
                             if (attachedClientGeneration !== clientLifecycleGeneration) return;
-                            // Settle only the turn the provider was running, and only if nothing
-                            // queued before the exit settled it already.
-                            if (pendingTurn?.promise !== exitedTurn.promise) return;
+                            if (!pendingTurn) return;
+                            // Settle only a turn of this provider: the one it was running, or, when it was
+                            // idle, one adopted from its queued notifications before another client attached.
+                            if (exitedTurn ? pendingTurn.promise !== exitedTurn.promise : !providerExited) return;
+                            // A turn adopted after the exit is not in flight either.
+                            turnInFlight = false;
+                            clearActiveTurnSteerability();
+                            // Settle it only if nothing queued before the exit settled it already.
                             if (scheduledPendingTurnFlushReason !== null) {
                                 // A terminal event arrived before the exit; it wins over the exit.
                                 await finishPendingTurn({

@@ -7378,6 +7378,32 @@ describe('createCodexAppServerRuntime', () => {
             }
         });
 
+        it('settles a native turn the provider started just before exiting while idle', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-idle-native-start-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
+
+            // A provider-originated turn start is queued, then the provider exits with no terminal event.
+            void notifications.get('turn/started')!({ threadId: 'thread-exit', turn: { id: 'native-turn-before-exit' } });
+            exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)'));
+
+            await waitForCondition(() => !runtime.hasActiveProviderTurn(), {
+                timeoutMs: 60_000, intervalMs: 2, label: 'adopted native turn settled after exit',
+            });
+            expect(runtime.isTurnInFlight()).toBe(false);
+            expect(runtime.canSteerPrompt()).toBe(false);
+            await expect(runtime.cancel()).resolves.toBeUndefined();
+            expect(createClient).toHaveBeenCalledOnce();
+        });
+
         it('ends a steer waiting for the turn to become steerable as soon as the provider exits', async () => {
             const { root } = await createRuntimeFixture('happier-codex-provider-exit-steer-wait-');
             const { client, exit, requests, failPendingRequests } = createExitingStubClient({ holdTurnStart: true });
