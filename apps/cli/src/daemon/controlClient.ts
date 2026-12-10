@@ -137,11 +137,20 @@ const DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS = DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS;
 // Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: a daemon whose event loop was busy for 3 s read as unreachable,
 // which drove start-wait loops and startup replacement of a working daemon.
 const DEFAULT_DAEMON_PING_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): the wait for a stopped daemon to exit before it is force-killed,
+// a grace before a forced kill after a deliberate stop, not a timeout that fails work.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const DEFAULT_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS = 12_000;
 // One liveness probe inside a stop-confirmation poll loop. A probe that does not answer reads as present and the
 // loop polls again; the loop's own wait is the timeout. A socket kept alive by a daemon that is closing can leave a
 // probe unanswered, so this stays at the old 3 s ping bound rather than the 60 s floor that would outlast the loop.
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): a probe inside the stop grace wait above, so it belongs with the
+// grace-period exceptions.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const STOP_CONFIRMATION_PROBE_TIMEOUT_MS = 3_000;
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): how long a stopping daemon lets in-flight spawns finish before it
+// shuts down, a grace after a deliberate stop.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const DEFAULT_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS = 10_000;
 const DAEMON_STATE_FRESHNESS_GRACE_MS = 60_000;
 const DAEMON_LOCK_UNCLASSIFIED_STARTUP_GRACE_MS = 60_000;
@@ -1269,6 +1278,9 @@ async function forceKillKnownDaemonPid(pid: number, observation?: PublishedDaemo
   }
 
   try {
+    // An exception to the 60 s floor (TIMEOUT_FLOOR_MS): 2 s after SIGTERM, then 2 s after SIGKILL, are graces of a
+    // deliberate forced stop, not timeouts that fail work.
+    // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
     process.kill(pid, 'SIGTERM');
     await waitForProcessDeath(pid, 2000).catch(() => {});
     if (isPidAliveBySignal(pid)) {

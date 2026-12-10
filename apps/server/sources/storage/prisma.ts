@@ -16,7 +16,10 @@ import {
     requireSingleSqliteWriteConnection,
     resolveSqliteReadPoolConfigFromEnv,
     routeSqliteDbProperty,
+    type WriteConnectionAccess,
 } from "./sqliteReadPool";
+// A cycle (sqliteWriteTurns reads the provider from here); both sides use the other only at call time.
+import { runOnSqliteWriteConnection } from "./sqliteWriteTurns";
 export type TransactionClient = PrismaNamespace.TransactionClient;
 export type PrismaClientType = PrismaClientInstance;
 
@@ -119,6 +122,13 @@ export function resolvePreferredGeneratedClientEntrypoint(
         : resolveGeneratedClientEntrypoint("../../generated/sqlite-client");
 }
 
+// SQLite has one write connection: every statement `db` sends to it takes a write turn (sqliteWriteTurns.ts).
+const SQLITE_WRITE_CONNECTION_ACCESS: WriteConnectionAccess = {
+    kind: "in-write-turn",
+    run: (statement, registration, name) => runOnSqliteWriteConnection(statement, registration, name),
+};
+const DIRECT_WRITE_CONNECTION_ACCESS: WriteConnectionAccess = { kind: "direct" };
+
 let _db: PrismaClientType | null = null;
 // SQLite only, and only when HAPPIER_SQLITE_READ_POOL_SIZE is set: serves allow-listed model reads
 // issued outside a transaction. `_db` stays the single write connection. See sqliteReadPool.ts.
@@ -140,7 +150,12 @@ export const db: PrismaClientType = new Proxy({} as PrismaClientType, {
                 "Database client is not initialized. Call initDbPostgres(), initDbMysql(), initDbSqlite(), or initDbPglite() before using db.",
             );
         }
-        return routeSqliteDbProperty({ write: _db, read: _readDb, prop });
+        return routeSqliteDbProperty({
+            write: _db,
+            read: _readDb,
+            writeAccess: _provider === "sqlite" ? SQLITE_WRITE_CONNECTION_ACCESS : DIRECT_WRITE_CONNECTION_ACCESS,
+            prop,
+        });
     },
     set(_target, prop, value) {
         if (!_db) {

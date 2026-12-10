@@ -10,6 +10,7 @@
  * Delays between retries, poll intervals, debounces and grace periods before a forced kill are not timeouts.
  * A retry loop is bounded and backs off, so that retries never multiply load.
  * The audit behind the sites that use it: /home/eric/scratch/runtime-engineer/timeout-audit-1209.md.
+ * Eric approved named exceptions on 2026-12-10 (TO0, TO1): the daemon's stop and kill graces, its shutdown flushes and spawn drain, and the Polar webhook read; each carries his words where it is defined.
  * Change it only on Eric's word.
  */
 export const TIMEOUT_FLOOR_MS = 60_000;
