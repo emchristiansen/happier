@@ -667,6 +667,7 @@ import {
   resolveConnectedServiceCredentialsWithRevisions,
 } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import { computeConnectedServiceAccessTokenFingerprint } from './connectedServices/refresh/credentialFreshness/tokenFingerprint';
+import { isProfileCredentialRestartStillNeeded } from './connectedServices/refresh/isProfileCredentialRestartStillNeeded';
 import { resolveCurrentCodexRuntimeAuthFailureSource } from './connectedServices/runtimeAuth/resolveCurrentCodexRuntimeAuthFailureSource';
 import { resolveRuntimeAuthFailureSourceProfile } from './connectedServices/runtimeAuth/resolveRuntimeAuthFailureSourceProfile';
 import { resolveConnectedServiceGroupMemberByProviderAccountId } from './connectedServices/shared/resolveConnectedServiceGroupMemberByProviderAccountId';
@@ -9345,6 +9346,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             tracked,
             isCurrent: async (requirement) => {
               if (!isLocallyCurrent(requirement) || requirement.profileId === null || requirement.credentialRevision === null) return false;
+              const requiredRevision = requirement.credentialRevision;
               const authoritative = requirement.groupId !== null && requirement.generation !== null
                 ? await validateConnectedServiceGroupMutationCurrentness({
                     serviceId: requirement.serviceId, profileId: requirement.profileId,
@@ -9353,7 +9355,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   }).then((result) => result.current).catch(() => false)
                 : await resolveConnectedServiceCredentialsWithRevisions({
                     api, credentials, bindings: [{ serviceId: requirement.serviceId, profileId: requirement.profileId }],
-                  }).then((records) => records.get(requirement.serviceId)?.credentialRevision === requirement.credentialRevision).catch(() => false);
+                  }).then((records) => isProfileCredentialRestartStillNeeded({
+                    requiredRevision,
+                    currentRevision: records.get(requirement.serviceId)?.credentialRevision ?? null,
+                    runningRevision: connectedServiceRuntimeRegistry.getByPid(target.pid)?.activeBindings
+                      .find((binding) => binding.serviceId === requirement.serviceId)?.credentialRevision ?? null,
+                  })).catch(() => false);
               // The authoritative read yields; never let its result authorize a replacement runner.
               return authoritative && isLocallyCurrent(requirement);
             },
