@@ -1,0 +1,109 @@
+import { hasActiveSessionRuntimeActivity, type SessionContinuationResumePromptModeV1 } from '@happier-dev/protocol';
+
+import type { createConnectedServiceContinuationMessageDispatcher } from './createConnectedServiceContinuationMessageDispatcher';
+
+/**
+ * Why a credential-refresh restart interrupted work in the runner it retired.
+ *
+ * The refresh restart waits for the daemon's turn boundary, but that boundary only covers turns the
+ * daemon itself opened. A Claude provider keeps working after it: background agents and shells run
+ * on, and their completions start provider turns the daemon never sees. Killing the runner then
+ * kills that work, and the replacement runner, which starts its provider only on input, sits idle.
+ */
+export type CredentialRestartInterruptionEvidence =
+  /** The daemon tracked an open turn on the runner at the signal. */
+  | 'daemon_tracked_turn'
+  /** The server's latest turn was still in progress at the signal. */
+  | 'server_turn_in_progress'
+  /** The server's runtime activity showed provider tasks (background agents or shells) running. */
+  | 'server_runtime_activity'
+  /** The server could not be read; a missed continuation is a stuck session, so this counts as work. */
+  | 'server_unreadable';
+
+export type CredentialRestartRunnerWork =
+  | Readonly<{ kind: 'idle' }>
+  | Readonly<{
+      kind: 'interrupted';
+      /** The turn the restart interrupted; the continuation's identity is derived from it. */
+      interruptedOriginId: string;
+      evidence: CredentialRestartInterruptionEvidence;
+    }>;
+
+/** The fields of the server's session record this decision reads. */
+export type CredentialRestartServerSession = Readonly<{
+  latestTurnId?: string | null;
+  latestTurnStatus?: string | null;
+  runtimeActivityState?: string | null;
+  runtimeActivityActiveCount?: number | null;
+}>;
+
+function nonEmpty(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Reads, just before the restart signal, whether the runner about to be retired holds work that
+ * the replacement must resume. An idle runner (no tracked turn, a settled latest turn and no
+ * provider tasks) needs nothing: its replacement may wait for the next message.
+ */
+export async function readCredentialRestartRunnerWork(input: Readonly<{
+  sessionId: string;
+  previousPid: number;
+  trackedActiveTurnId: string | null | undefined;
+  readServerSession: (sessionId: string) => Promise<CredentialRestartServerSession | null>;
+}>): Promise<CredentialRestartRunnerWork> {
+  const trackedTurnId = nonEmpty(input.trackedActiveTurnId);
+  let session: CredentialRestartServerSession | null;
+  let evidence: CredentialRestartInterruptionEvidence | null = trackedTurnId ? 'daemon_tracked_turn' : null;
+  try {
+    session = await input.readServerSession(input.sessionId);
+  } catch {
+    session = null;
+    evidence ??= 'server_unreadable';
+  }
+  if (session) {
+    if (!evidence && session.latestTurnStatus === 'in_progress') evidence = 'server_turn_in_progress';
+    if (!evidence && hasActiveSessionRuntimeActivity({
+      state: session.runtimeActivityState,
+      activeCount: session.runtimeActivityActiveCount,
+    })) evidence = 'server_runtime_activity';
+  }
+  if (!evidence) return { kind: 'idle' };
+  return {
+    kind: 'interrupted',
+    interruptedOriginId: trackedTurnId
+      ?? nonEmpty(session?.latestTurnId)
+      ?? `credential-restart-runner:${input.previousPid}`,
+    evidence,
+  };
+}
+
+export type CredentialRestartContinuationResult =
+  | Readonly<{ status: 'not_interrupted' | 'disabled' | 'suppressed_newer_user_input' }>
+  | Readonly<{ status: 'enqueued'; localId: string }>;
+
+/**
+ * After the replacement runner is up, re-offers the interrupted work as one ordinary Pending
+ * continuation, the same prompt the usage-limit and runtime-auth recoveries send. Queued user input
+ * wins over it (`continuation_if_no_queued_user_input`), and the replacement already drains that.
+ */
+export async function continueSessionAfterCredentialRestart(input: Readonly<{
+  sessionId: string;
+  previousPid: number;
+  work: CredentialRestartRunnerWork;
+  resumePromptMode: SessionContinuationResumePromptModeV1;
+  customResumePrompt: string | null;
+  dispatcher: Pick<ReturnType<typeof createConnectedServiceContinuationMessageDispatcher>, 'enqueueInterruptedOriginContinuation'>;
+}>): Promise<CredentialRestartContinuationResult> {
+  if (input.work.kind === 'idle') return { status: 'not_interrupted' };
+  return await input.dispatcher.enqueueInterruptedOriginContinuation({
+    sessionId: input.sessionId,
+    attemptId: `credential-restart:${input.previousPid}`,
+    interruptedOriginId: input.work.interruptedOriginId,
+    interruption: 'forced_turn_cancelled',
+    resumePromptMode: input.resumePromptMode,
+    customResumePrompt: input.customResumePrompt,
+  });
+}
