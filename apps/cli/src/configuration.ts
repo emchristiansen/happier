@@ -632,11 +632,12 @@ class Configuration {
       'HAPPIER_PENDING_QUEUE_STATE_RECONCILE_THROTTLE_MS',
       { min: 1_000, max: 60_000, default: 15_000 },
     );
-    // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s, with overrides from 0 to 10 s; on expiry the prompt loop went on
-    // without the sequence number. The wait returns as soon as the number arrives. An explicit override keeps its old minimum of 0.
+    // A settle window, not a failure timeout: before a turn begins, the prompt loop waits this long for the committed
+    // user-message sequence number; on expiry the turn goes on with the last observed sequence, and nothing fails or
+    // retries. It stays at 1 s under the 60 s floor because a longer wait would hold the user's turn idle.
     this.promptLoopUserMessageSeqWaitTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_PROMPT_LOOP_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS',
-      { min: 0, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
+      { min: 0, max: 10_000, default: 1_000 },
     );
 
     this.codexAppServerTurnCompletionSettleMs = resolveIntEnvWithBounds(

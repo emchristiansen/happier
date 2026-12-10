@@ -2562,7 +2562,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             || (metadata.happyHomeDir && metadata.happyHomeDir !== configuration.happyHomeDir)
             || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null;
           const terminal = SessionTerminalMetadataSchema.safeParse(metadata.terminal);
-          const tracked = correlateTrackedSessionReport({
+          const tracked = await correlateTrackedSessionReport({
             pidToTrackedSession,
             pidToAwaiter,
             pid,
@@ -10377,6 +10377,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 // A failure recorded while the server was unreachable is re-evaluated when it returns:
                 // its cause may have been the outage itself (incident 2026-12-09, relay down 03:13 to 05:11).
                 if (daemonServerWorkOnline && !wasOnline && runtimeAuthRecoveryScheduler && !shutdownInitiated) {
+                  // Pending visible events whose delivery failed during the outage are drained now, not after their back-off.
+                  runtimeAuthRecoveryScheduler.drainPendingVisibleEventsAfterServerReconnect();
                   void runtimeAuthRecoveryScheduler.wakeArmedPoolWaitsAfterServerReconnect().then((woken) => {
                     if (woken.length > 0) {
                       logger.debug('[DAEMON RUN] Woke runtime-auth recoveries after the server connection returned', { sessionIds: woken });

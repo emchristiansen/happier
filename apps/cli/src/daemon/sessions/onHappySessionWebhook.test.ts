@@ -326,7 +326,7 @@ describe('createOnHappySessionWebhook', () => {
     expect(pidToTrackedSession.get(790)?.happySessionId).toBe('happier-session-790');
   });
 
-  it('matches a Windows Terminal child webhook to the pending daemon launch pid', () => {
+  it('matches a Windows Terminal child webhook to the pending daemon launch pid', async () => {
     const windowsTerminalPid = 13764;
     const runnerPid = 5500;
     const tracked: TrackedSession = {
@@ -354,7 +354,7 @@ describe('createOnHappySessionWebhook', () => {
       writeSessionMarkerFn: async () => {},
     });
 
-    onWebhook('session-windows-terminal-1', {
+    await onWebhook('session-windows-terminal-1', {
       ...createMetadata(runnerPid, 'daemon'),
       terminal: {
         mode: 'windows_terminal',
@@ -378,7 +378,7 @@ describe('createOnHappySessionWebhook', () => {
     expect(pidToTrackedSession.get(windowsTerminalPid)?.happySessionId).toBe('session-windows-terminal-1');
   });
 
-  it('matches concurrent Windows Terminal child webhooks by unique tab title inside a shared window', () => {
+  it('matches concurrent Windows Terminal child webhooks by unique tab title inside a shared window', async () => {
     const firstWindowsTerminalPid = 13764;
     const secondWindowsTerminalPid = 13765;
     const runnerPid = 5501;
@@ -429,7 +429,7 @@ describe('createOnHappySessionWebhook', () => {
       writeSessionMarkerFn: async () => {},
     });
 
-    onWebhook('session-windows-terminal-2', {
+    await onWebhook('session-windows-terminal-2', {
       ...createMetadata(runnerPid, 'daemon'),
       terminal: {
         mode: 'windows_terminal',
@@ -928,7 +928,7 @@ describe('createOnHappySessionWebhook', () => {
     expect(expectSessionMarkerWriteArgs(markerArgs).respawn?.vendorResumeId).toBeUndefined();
   });
 
-  it('matches an unknown webhook PID to a daemon-tracked wrapper PID via PPID and resolves awaiter', () => {
+  it('matches an unknown webhook PID to a daemon-tracked wrapper PID via PPID and resolves awaiter', async () => {
     const wrapperPid = 111;
     const runnerPid = 222;
     const tracked: TrackedSession = { pid: wrapperPid, startedBy: 'daemon' };
@@ -944,7 +944,7 @@ describe('createOnHappySessionWebhook', () => {
       writeSessionMarkerFn: async () => {},
     });
 
-    onWebhook('session-real-222', createMetadata(runnerPid, 'daemon'));
+    await onWebhook('session-real-222', createMetadata(runnerPid, 'daemon'));
 
     expect(awaiter).toHaveBeenCalledTimes(1);
     expect(pidToAwaiter.has(wrapperPid)).toBe(false);
@@ -953,7 +953,7 @@ describe('createOnHappySessionWebhook', () => {
     expect(pidToTrackedSession.get(wrapperPid)?.sessionRunnerPid).toBe(runnerPid);
   });
 
-  it('defers wrapper awaiter resolution on PID placeholder and resolves on canonical id', () => {
+  it('defers wrapper awaiter resolution on PID placeholder and resolves on canonical id', async () => {
     const wrapperPid = 111;
     const runnerPid = 222;
     const tracked: TrackedSession = { pid: wrapperPid, startedBy: 'daemon' };
@@ -969,12 +969,12 @@ describe('createOnHappySessionWebhook', () => {
       writeSessionMarkerFn: async () => {},
     });
 
-    onWebhook(`PID-${runnerPid}`, createMetadata(runnerPid, 'daemon'));
+    await onWebhook(`PID-${runnerPid}`, createMetadata(runnerPid, 'daemon'));
 
     expect(awaiter).toHaveBeenCalledTimes(0);
     expect(pidToAwaiter.has(wrapperPid)).toBe(true);
 
-    onWebhook('session-real-222', createMetadata(runnerPid, 'daemon'));
+    await onWebhook('session-real-222', createMetadata(runnerPid, 'daemon'));
 
     expect(awaiter).toHaveBeenCalledTimes(1);
     expect(pidToAwaiter.has(wrapperPid)).toBe(false);

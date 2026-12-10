@@ -9,7 +9,8 @@ import {
   resolveVendorResumeIdFromSessionMetadata,
 } from '@happier-dev/agents';
 import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 import { readCredentials } from '@/persistence';
 
@@ -22,8 +23,8 @@ import { isPidPlaceholderSessionId } from './pidPlaceholderSessionId';
 import type { SessionStartedRunnerReport } from '../sessionStartedReadiness';
 import { readTrackedSessionRunner } from '../sessionRunnerProcessIdentity';
 
-// Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s, and overrides were capped at 5 s. The lookup is a synchronous `ps` on
-// the webhook path, so a hung `ps` now holds the daemon up to the floor instead of 1 s.
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s, and overrides were capped at 5 s, because the lookup was a
+// synchronous `ps` on the webhook path; it is asynchronous now, so a slow `ps` holds only this report, never the daemon.
 const DEFAULT_PARENT_PID_LOOKUP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const PARENT_PID_LOOKUP_TIMEOUT_ENV_KEY = 'HAPPIER_DAEMON_PARENT_PID_LOOKUP_TIMEOUT_MS';
 
@@ -77,15 +78,18 @@ function resolveParentPidLookupTimeoutMs(): number {
  * (e.g. Node.js entrypoint) that in turn spawns the actual session binary.
  * Returns null on Windows or if the lookup fails.
  */
-function getParentPid(pid: number): number | null {
+const execFileAsync = promisify(execFile);
+
+async function getParentPid(pid: number): Promise<number | null> {
   if (process.platform === 'win32') return null;
   if (!Number.isInteger(pid) || pid <= 0) return null;
 
   try {
-    const stdout = execFileSync(
+    // Asynchronous, so a slow `ps` waits without blocking the daemon's event loop.
+    const { stdout } = await execFileAsync(
       'ps',
       ['-o', 'ppid=', '-p', String(pid)],
-      { encoding: 'utf-8', timeout: resolveParentPidLookupTimeoutMs(), stdio: ['ignore', 'pipe', 'ignore'] },
+      { encoding: 'utf-8', timeout: resolveParentPidLookupTimeoutMs() },
     );
     const ppid = Number.parseInt(stdout.trim(), 10);
     if (!Number.isInteger(ppid) || ppid <= 0) return null;
@@ -150,21 +154,25 @@ function findPendingWindowsTerminalTrackedSession(params: Readonly<{
 }
 
 /** Correlate session identity without publishing webhook readiness or promoting custody. */
-export function correlateTrackedSessionReport(params: Readonly<{
+export async function correlateTrackedSessionReport(params: Readonly<{
   pidToTrackedSession: Map<number, TrackedSession>;
   pidToAwaiter: Map<number, (session: TrackedSession) => void>;
   pid: number;
   metadata: Pick<Metadata, 'startedBy' | 'terminal'>;
-  getParentPidFn?: (pid: number) => number | null;
-}>): TrackedSession | null {
+  getParentPidFn?: (pid: number) => Promise<number | null> | number | null;
+}>): Promise<TrackedSession | null> {
   const { pidToTrackedSession, pidToAwaiter, pid, metadata } = params;
-  const direct = pidToTrackedSession.get(pid);
-  if (direct) return direct;
-  const recordedRunner = findTrackedSessionByRunnerPid(pidToTrackedSession, pid);
-  if (recordedRunner) return recordedRunner;
+  const findReported = (): TrackedSession | null =>
+    pidToTrackedSession.get(pid) ?? findTrackedSessionByRunnerPid(pidToTrackedSession, pid) ?? null;
+  const reported = findReported();
+  if (reported) return reported;
   // Only pending daemon launches perform bounded parent or hosted-tab matching.
   if (pidToAwaiter.size === 0) return null;
-  const ppid = (params.getParentPidFn ?? getParentPid)(pid);
+  const ppid = await (params.getParentPidFn ?? getParentPid)(pid);
+  // Custody may change while `ps` runs; a session now tracked for this PID wins over the parent match.
+  const reportedAfterLookup = findReported();
+  if (reportedAfterLookup) return reportedAfterLookup;
+  if (pidToAwaiter.size === 0) return null;
   const parent = typeof ppid === 'number' ? pidToTrackedSession.get(ppid) : undefined;
   if (parent?.startedBy === 'daemon' && (pidToAwaiter.has(parent.pid) || parent.childProcess?.pid === parent.pid)) {
     return parent;
@@ -177,7 +185,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
   pidToAwaiter: Map<number, (session: TrackedSession) => void>;
   findHappyProcessByPidFn?: typeof findHappyProcessByPid;
   writeSessionMarkerFn?: typeof writeSessionMarker;
-  getParentPidFn?: (pid: number) => number | null;
+  getParentPidFn?: (pid: number) => Promise<number | null> | number | null;
   readCredentialsFn?: typeof readCredentials;
   onTrackedSessionReady?: (tracked: TrackedSession) => Promise<void> | void;
   onTrackedSessionReported?: (tracked: TrackedSession) => Promise<void> | void;
@@ -193,8 +201,13 @@ export function createOnHappySessionWebhook(params: Readonly<{
     onTrackedSessionReported,
   } = params;
 
-  const correlateTrackedReport = (pid: number, metadata: Metadata): TrackedSession | null =>
-    correlateTrackedSessionReport({ pidToTrackedSession, pidToAwaiter, pid, metadata, getParentPidFn });
+  // Synchronous unless a pending daemon launch needs the asynchronous parent-PID lookup, so a report for a session that
+  // is already tracked (or with no launch pending) is correlated in the same tick, as before the lookup became async.
+  const correlateTrackedReport = (pid: number, metadata: Metadata): TrackedSession | null | Promise<TrackedSession | null> => {
+    const reported = pidToTrackedSession.get(pid) ?? findTrackedSessionByRunnerPid(pidToTrackedSession, pid);
+    if (reported || pidToAwaiter.size === 0) return reported ?? null;
+    return correlateTrackedSessionReport({ pidToTrackedSession, pidToAwaiter, pid, metadata, getParentPidFn });
+  };
 
   return async (sessionId: string, sessionMetadata: Metadata, report: SessionStartedRunnerReport = {}) => {
     const normalizedPath = expandHomeDirPath(sessionMetadata.path, process.env);
@@ -221,7 +234,8 @@ export function createOnHappySessionWebhook(params: Readonly<{
 
     // Check if we already have this PID (daemon-spawned)
     const isPlaceholderSessionId = isPidPlaceholderSessionId(sessionId);
-    let trackedForPid = correlateTrackedReport(pid, normalizedMetadata);
+    const correlated = correlateTrackedReport(pid, normalizedMetadata);
+    let trackedForPid = correlated instanceof Promise ? await correlated : correlated;
     const startReportMarkerWork = (): void => {
       if (!trackedForPid) return;
       const backendTarget = trackedForPid.spawnOptions?.backendTarget;
@@ -241,7 +255,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
       const state = await readProcessRunState(pid);
       // Acceptance/promotion may arrive during the OS read. Its current custody
       // wins over the earlier absence snapshot (including an obsolete dead sample).
-      trackedForPid = correlateTrackedReport(pid, normalizedMetadata);
+      trackedForPid = await correlateTrackedReport(pid, normalizedMetadata);
       if (!trackedForPid && (state === 'dead' || state === 'zombie')) {
         logger.infoFile('[DAEMON RUN] Warning: ignored a positively dead untracked daemon session report', { pid });
         return;
