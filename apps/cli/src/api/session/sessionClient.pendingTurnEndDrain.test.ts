@@ -5996,6 +5996,46 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(materializeNextMock).toHaveBeenCalledTimes(2);
   });
 
+  it('wakes the pending consumer once when a retained claim is first seen blocked, not on every reconciliation', async () => {
+    const blockedLocalId = 'retained-server-blocked-claim';
+    const client = await createClient({
+      latestTurnStatus: 'completed',
+      pendingCount: 1,
+      pendingBlockedCount: 0,
+      pendingVersion: 1,
+      metadata: { deliveredUserMessageSeqV1: 0 },
+    });
+    await waitForCurrentPendingInputContract(client);
+    materializeNextMock.mockResolvedValueOnce({
+      ...createProviderDeliveryMaterializeResult(blockedLocalId, 2),
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 2 },
+    });
+    await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' })).resolves.toMatchObject({
+      type: 'materialized',
+      localId: blockedLocalId,
+    });
+    expect((client as any).canonicalPendingDeliveryByLocalId.has(blockedLocalId)).toBe(true);
+
+    // The server already owns this row's outcome; the claim stays for late acceptance.
+    listDeliveryStatusesMock.mockResolvedValue([{ localId: blockedLocalId, status: 'blocked' }]);
+    const statusReadsBefore = listDeliveryStatusesMock.mock.calls.length;
+    let wakes = 0;
+    const onWake = () => { wakes += 1; };
+    client.on('pending-eligibility-updated', onWake);
+    try {
+      for (let pass = 0; pass < 3; pass += 1) {
+        await expect((client as any).reconcileCanonicalPendingDeliveriesBeforeMaterialization()).resolves.toBe(true);
+      }
+    } finally {
+      client.off('pending-eligibility-updated', onWake);
+    }
+
+    // A wake on every pass made each wake start the next pass at once: a busy loop.
+    expect(listDeliveryStatusesMock.mock.calls.length - statusReadsBefore).toBe(3);
+    expect(wakes).toBe(1);
+    expect((client as any).serverBlockedCanonicalPendingDeliveryLocalIds.has(blockedLocalId)).toBe(true);
+  });
+
   it('allows a later exact action after an uncertain claim is durably blocked while retaining late acceptance identity', async () => {
     const uncertainLocalId = 'uncertain-blocked-original';
     const replacementLocalId = 'uncertain-send-as-new-replacement';
