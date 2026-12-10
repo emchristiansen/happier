@@ -1926,8 +1926,13 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         // boundary, and a slow server must not turn an accepted prompt into an uncertain one.
         const acceptedPromptEchoes = new WeakSet<object>();
         const ingress = readProviderIngressAhead<unknown>(response as AsyncIterable<unknown>, (message) => {
-            if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
-                acceptedPromptEchoes.add(message);
+            try {
+                if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
+                    acceptedPromptEchoes.add(message);
+                }
+            } catch (error) {
+                // One failed observation must not drop the provider message from the ordered loop.
+                logger.debug('[claudeRemoteAgentSdk] Prompt acknowledgment observation failed (non-fatal)', { error });
             }
         });
         for await (const message of ingress as AsyncIterable<any>) {
