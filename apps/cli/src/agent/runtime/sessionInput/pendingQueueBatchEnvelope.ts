@@ -3,6 +3,8 @@ import {
   renderSessionMessageProvenanceContextV1,
 } from '@happier-dev/protocol';
 
+import { PENDING_QUEUE_LATE_DELIVERY_AFTER_MS } from './pendingQueueBatchConstants';
+
 /**
  * One claimed Pending row inside a batch, as the envelope renders it.
  * `meta` is the row's own message metadata; its provenance, when present, names the sender.
@@ -14,6 +16,42 @@ export type PendingQueueBatchEnvelopeEntry = Readonly<{
   sentAtMs: number | null;
   meta: unknown;
 }>;
+
+/** A send time as the reader's local wall clock, for example `2026-12-09 09:12 PST`. */
+export function formatPendingQueueSentAt(sentAtMs: number, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZoneName: 'short',
+    ...(timeZone ? { timeZone } : {}),
+  }).formatToParts(new Date(sentAtMs));
+  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((entry) => entry.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')} ${part('timeZoneName')}`;
+}
+
+function formatLateness(lateMs: number): string {
+  const totalMinutes = Math.floor(lateMs / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours} h ${minutes} min` : `${minutes} min`;
+}
+
+/**
+ * The line a message carries when it reaches the provider more than
+ * `PENDING_QUEUE_LATE_DELIVERY_AFTER_MS` after it was sent, or null when it is on time or its
+ * send time is unknown.
+ */
+export function renderPendingQueueLateDeliveryLine(
+  sentAtMs: number | null,
+  deliveredAtMs: number,
+  timeZone?: string,
+): string | null {
+  if (sentAtMs === null) return null;
+  const lateMs = deliveredAtMs - sentAtMs;
+  if (lateMs <= PENDING_QUEUE_LATE_DELIVERY_AFTER_MS) return null;
+  return `Sent ${formatPendingQueueSentAt(sentAtMs, timeZone)}, delivered ${formatLateness(lateMs)} late. `
+    + 'You are running behind: push back on senders, batch your replies, and detach long tool calls or use subagents.';
+}
 
 function encodeAttributeValue(value: string): string {
   // A JSON string with angle brackets escaped: values are data and cannot close a tag.
@@ -61,4 +99,24 @@ export function renderPendingQueueBatchEnvelope(entries: readonly PendingQueueBa
     ...blocks,
     '</happier_queued_messages>',
   ].join('\n');
+}
+
+/**
+ * A claimed message's text as the provider receives it: the late-delivery line, a blank line,
+ * then the text, when the server claimed the message for delivery more than
+ * `PENDING_QUEUE_LATE_DELIVERY_AFTER_MS` after it was sent; otherwise the text unchanged.
+ * A slash command keeps its text unchanged, so the command stays in command position.
+ * The session client applies this once, when it hands a claimed row to the backend, so every
+ * path (a batch, a message delivered alone, a steer) carries one line, and a retried delivery
+ * keeps the same line.
+ */
+export function withPendingQueueLateDeliveryLine(
+  text: string,
+  sentAtMs: number | null,
+  claimedAtMs: number | null,
+  timeZone?: string,
+): string {
+  if (claimedAtMs === null || text.trimStart().startsWith('/')) return text;
+  const line = renderPendingQueueLateDeliveryLine(sentAtMs, claimedAtMs, timeZone);
+  return line ? `${line}\n\n${text}` : text;
 }
