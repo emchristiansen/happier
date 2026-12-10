@@ -97,7 +97,7 @@ describe('resolveSessionIdOrPrefix', () => {
         idOrPrefix: 'c000000000000000000000000',
       });
 
-      await vi.advanceTimersByTimeAsync(25_000);
+      await vi.advanceTimersByTimeAsync(60_000);
 
       await expect(resultPromise).resolves.toEqual({ ok: false, code: 'session_lookup_timeout' });
       expect(mockAxiosGet).toHaveBeenCalledTimes(2);

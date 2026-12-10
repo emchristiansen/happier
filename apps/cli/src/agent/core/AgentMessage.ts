@@ -49,6 +49,15 @@ export interface StatusMessage {
   error?: unknown;
   /** The provider conclusively settled its response; an unqualified idle may be transient. */
   turnFinished?: true;
+  /** On final idle, the provider reports that its active turn was cancelled. */
+  turnCancelled?: true;
+  /**
+   * On final idle, the turn ended on the backend's own stall timer (`timed_out`). The provider or a
+   * background tool may still be working, so this idle is no turn boundary: it settles nothing.
+   */
+  turnTimedOut?: true;
+  /** For `running`: the tool call whose start this reports. */
+  toolCallId?: string;
   /** Present only for a stop reason received in the ACP session/prompt response. */
   acpPromptStopReason?: StopReason;
 }
@@ -61,6 +70,12 @@ export interface StatusMessage {
 export interface ProviderUserPromptMessage {
   type: 'user-message';
   text: string;
+  /**
+   * The host input (Pending localId) the provider attributed this prompt to: a localId when the
+   * prompt is the one the host handed off, `null` when the provider reports it was not, and absent
+   * when the provider does not report attribution.
+   */
+  handoffLocalId?: string | null;
 }
 
 /**

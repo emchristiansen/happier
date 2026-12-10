@@ -101,7 +101,8 @@ describe('PiRpcBackend', () => {
     const messages: unknown[] = [];
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {

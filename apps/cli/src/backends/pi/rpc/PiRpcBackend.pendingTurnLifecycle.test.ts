@@ -622,7 +622,8 @@ function createBackend(params: Readonly<{
   env?: Record<string, string>;
 }>): PiRpcBackend {
   return new PiRpcBackend({
-    envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,    cwd: params.workDir,
+    envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+    cwd: params.workDir,
     command: process.execPath,
     args: [params.scriptPath],
     env: params.env ?? {},

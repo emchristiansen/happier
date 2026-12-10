@@ -1,6 +1,6 @@
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
-import type { Metadata } from '@/api/types';
+import type { AgentState, Metadata } from '@/api/types';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import {
@@ -149,13 +149,17 @@ export function resolveDaemonReportRetryDelayMs(input: Readonly<{
     return Math.round(nominal * (1 - DAEMON_REPORT_RETRY_JITTER_FRACTION * random));
 }
 
-export function primeAgentStateForUi(session: ApiSessionClient, logPrefix: string): void {
+export function primeAgentStateForUi(
+    session: ApiSessionClient,
+    logPrefix: string,
+    prepareState: (state: AgentState) => AgentState = (state) => ({ ...state }),
+): void {
     // Bump agentStateVersion early so the UI can reliably treat the agent as "ready" to receive messages.
     // The server does not currently persist agentState during initial session creation; it starts at version 0
     // and only changes via 'update-state'. The UI uses agentStateVersion > 0 as its readiness signal.
     updateAgentStateBestEffort(
         session,
-        (currentState) => ({ ...currentState }),
+        prepareState,
         logPrefix,
         'prime agent state for ui',
     );

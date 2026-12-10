@@ -3,6 +3,7 @@ import { reofferPendingRowAsNewInTx, reofferRecoverablePendingRowsInTx } from "@
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
 import {
+    afterTx,
     inTx,
     isTransactionAcquisitionUnavailableError,
     type Tx,
@@ -72,7 +73,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made (a rejoin reports the original claim). */ claimedAt: Date };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -81,7 +82,7 @@ export type MaterializeNextPendingMessageResult =
         deliveryState?: PendingMaterializationDeliveryState;
       }
     | { ok: false; error: "transaction-unavailable"; retryAfterMs: number }
-    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "transcript-conflict" | "internal" };
+    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "internal" };
 
 function toSessionMessageContentFromPending(content: PrismaJson.SessionPendingMessageContent): PrismaJson.SessionMessageContent {
     return content;
@@ -117,6 +118,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    sentAt: true,
+                    claimedAt: true,
                     updatedAt: true,
                 },
             });
@@ -162,8 +165,9 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     content,
                     requestedAction: requestedAction.data,
                     providerAction,
-                    createdAt: claimed.createdAt,
+                    createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    claimedAt: claimed.claimedAt ?? claimed.updatedAt,
                 },
                 participantCursorsPending: [],
                 pendingCount: session.pendingCount,
@@ -172,6 +176,15 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 deliveryState: { mode: "provider", unresolved: true },
                 badgeAttentionChanged: false,
             };
+}
+
+async function areAllUnresolvedClaimsSteers(tx: Tx, sessionId: string): Promise<boolean> {
+    const unresolvedActions = await tx.sessionPendingMessage.findMany({
+        where: { sessionId, status: "queued", deliveryState: "delivering" },
+        select: { providerAction: true },
+    });
+    return unresolvedActions.length > 0
+        && unresolvedActions.every((claim) => claim.providerAction === "steer");
 }
 
 export async function materializeNextPendingMessageForCurrentPublisher(params: Readonly<{
@@ -289,14 +302,26 @@ async function materializeNextPendingMessageInTx(
             badgeAttentionChanged: Boolean(result.badgeAttentionChanged) || changes.some((change) => change.badgeAttentionChanged),
         };
     };
-    const rejoined = await tryRejoinProviderClaimInTx({
-        tx, actorUserId, sessionId,
+    const rejoinUnresolvedClaim = () => tryRejoinProviderClaimInTx({
+        tx,
+        actorUserId,
+        sessionId,
         trustedPublisherFence: params.trustedPublisherFence,
         ...(requestedLocalId !== undefined ? { requestedLocalId } : {}),
         heldLocalIds: params.heldLocalIds,
         recordChange: (state) => { changes.push(state); },
     });
-    if (rejoined !== null) return await finish(rejoined);
+    // An unresolved claim is normally rejoined before any new claim, so delivery stays one
+    // provider invocation at a time. Steers are the exception: the provider queues them natively
+    // and injects every queued steer together at its next input boundary, each with its own
+    // acceptance evidence. While every unresolved claim is a steer and the turn is still
+    // steerable, a further steer may be claimed; any other selection rejoins first (below).
+    const steerPipelineOpen = foregroundState === "active_steerable"
+        && await areAllUnresolvedClaimsSteers(tx, sessionId);
+    if (!steerPipelineOpen) {
+        const rejoined = await rejoinUnresolvedClaim();
+        if (rejoined !== null) return await finish(rejoined);
+    }
     if (
         foregroundState !== "ready"
         && foregroundState !== "active_steerable"
@@ -433,6 +458,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    sentAt: true,
                     updatedAt: true,
                 },
             });
@@ -588,6 +614,10 @@ async function materializeNextPendingMessageInTx(
                 : requestedAction.kind === "send_now" && foregroundState !== "ready"
                     ? "interrupt_and_send"
                     : "send";
+            if (steerPipelineOpen && providerAction !== "steer") {
+                const rejoined = await rejoinUnresolvedClaim();
+                if (rejoined !== null) return rejoined;
+            }
             const consumesRuntimeActivity = deliveryTiming === "after_runtime_idle" && (
                 requestedAction.kind === "enqueue"
                 || (requestedAction.kind === "steer_if_active" && foregroundState !== "active_steerable")
@@ -660,6 +690,9 @@ async function materializeNextPendingMessageInTx(
                 }
 
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
+                // The claim time is recorded and reported, so a reader is told how late a message is from
+                // its send time to this claim, both on the server's clock, however the row changes later.
+                const claimedAt = new Date();
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -671,6 +704,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        claimedAt,
                     },
                 });
                 if (claimed.count === 0) {
@@ -751,8 +785,9 @@ async function materializeNextPendingMessageInTx(
                         content,
                         requestedAction,
                         providerAction,
-                        createdAt: nextPending.createdAt,
+                        createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
+                        claimedAt,
                     },
                     participantCursorsPending,
                     pendingCount: session.pendingCount,

@@ -18,7 +18,6 @@ const installPendingQueueSettingsFixture = () => {
         agentInputHistoryScope: 'perSession',
         sessionMessageSendMode: 'server_pending',
         sessionBusySteerSendPolicy: 'steer_immediately',
-        sessionPendingQueueDrainMode: 'one_at_a_time',
         sessionPendingQueueDeliveryTiming: 'after_foreground_ready',
         alwaysShowContextSize: true,
         agentInputActionBarLayout: 'auto',
@@ -36,14 +35,14 @@ afterEach(() => {
 });
 
 describe('Session composer settings pending queue drain mode', () => {
-    it('renders one-at-a-time and drain-all choices when Pending can be used', async () => {
+    // Pending rows are delivered in batches within fixed limits; there is no drain mode to choose.
+    it('does not offer a pending drain-mode choice', async () => {
         const mod = await import('@/app/(app)/settings/session/composer');
         const SessionComposerSettingsScreen = mod.default;
         const screen = await renderSettingsView(React.createElement(SessionComposerSettingsScreen));
 
-        expect(screen.findGroup('settingsSession.messageSending.pendingDrainModeTitle')).toBeTruthy();
-        expect(screen.findRowByTitle('settingsSession.messageSending.pendingDrainMode.oneAtATimeTitle')).toBeTruthy();
-        expect(screen.findRowByTitle('settingsSession.messageSending.pendingDrainMode.drainAllTitle')).toBeTruthy();
+        expect(screen.findGroup('settingsSession.messageSending.pendingDeliveryTimingTitle')).toBeTruthy();
+        expect(screen.findGroup('settingsSession.messageSending.pendingDrainModeTitle')).toBeFalsy();
     });
 
     it('renders foreground-ready and runtime-idle delivery timing choices when Pending can be used', async () => {

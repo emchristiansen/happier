@@ -10,6 +10,8 @@ export type ConnectedServiceRuntimeFallbackCapability = Readonly<{
     groupConfigurationSupportingAgentIds: ReadonlyArray<AgentId>;
     runtimeFallbackSupportingAgentIds: ReadonlyArray<AgentId>;
     perSessionPoolSupportingAgentIds: ReadonlyArray<AgentId>;
+    /** Pool agents whose sessions take an automatic switch only when the current turn ends. */
+    turnEndSwitchAgentIds: ReadonlyArray<AgentId>;
 }>;
 
 export function supportsAgentConnectedServiceSessionAuthSwitchTransition(input: Readonly<{
@@ -40,6 +42,7 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
     const groupConfigurationSupportingAgentIds = new Set<AgentId>();
     const runtimeFallbackSupportingAgentIds = new Set<AgentId>();
     const perSessionPoolSupportingAgentIds = new Set<AgentId>();
+    const turnEndSwitchAgentIds = new Set<AgentId>();
     let quotaResetSupported = false;
 
     for (const [agentId, agentCore] of Object.entries(AGENTS_CORE) as Array<[AgentId, AgentCore]>) {
@@ -64,6 +67,9 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
         }
         if (sameConnectedGroupSupported) {
             runtimeFallbackSupportingAgentIds.add(agentId);
+            if (agentCore.connectedServices?.sessionAuthSwitch?.accountSwitchTiming !== 'mid_turn') {
+                turnEndSwitchAgentIds.add(agentId);
+            }
             quotaResetSupported ||= agentCore.connectedServices?.quotaResetServiceIds?.includes(serviceId) === true;
         }
         if (agentCore.connectedServices?.perSessionPoolServiceIds?.includes(serviceId) === true) {
@@ -79,6 +85,7 @@ export function resolveConnectedServiceRuntimeFallbackCapability(
         groupConfigurationSupportingAgentIds: Array.from(groupConfigurationSupportingAgentIds),
         runtimeFallbackSupportingAgentIds: Array.from(runtimeFallbackSupportingAgentIds),
         perSessionPoolSupportingAgentIds: Array.from(perSessionPoolSupportingAgentIds),
+        turnEndSwitchAgentIds: Array.from(turnEndSwitchAgentIds),
     };
 }
 

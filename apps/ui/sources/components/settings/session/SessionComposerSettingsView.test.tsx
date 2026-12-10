@@ -33,7 +33,6 @@ vi.mock('@/sync/domains/state/storage', async () => {
             const defaults: Record<string, unknown> = {
                 ...storedSendSettings,
                 sessionNonSteerableSendPrompt: 'ask',
-                sessionPendingQueueDrainMode: 'one_at_a_time',
                 sessionPendingQueueDeliveryTiming: 'after_foreground_ready',
                 agentInputEnterToSend: true,
                 agentInputEnterToSendNative: false,

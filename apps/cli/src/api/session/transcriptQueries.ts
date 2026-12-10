@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import axios from 'axios';
 
 import { resolveLatestPermissionIntent } from '@happier-dev/agents';
@@ -53,7 +54,7 @@ export async function fetchRecentTranscriptTextItemsForAcpImportFromServer(
         'Content-Type': 'application/json',
       },
       params: { limit: take, roles: 'user,agent' },
-      timeout: 10_000,
+      timeout: TIMEOUT_FLOOR_MS,
     });
 
     const data = response?.data as unknown;
@@ -108,7 +109,7 @@ export async function fetchLatestUserPermissionIntentFromEncryptedTranscript(
         'Content-Type': 'application/json',
       },
       params: { limit: take, role: 'user' },
-      timeout: 10_000,
+      timeout: TIMEOUT_FLOOR_MS,
     });
 
     const data = response?.data as unknown;
@@ -179,7 +180,7 @@ export async function hasCommittedUserMessageAfterMs(params: Readonly<{
         'Content-Type': 'application/json',
       },
       params: { limit: take, role: 'user' },
-      timeout: 10_000,
+      timeout: TIMEOUT_FLOOR_MS,
     });
 
     const data = response?.data as unknown;

@@ -1645,7 +1645,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcProcessScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1670,7 +1671,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const messages: AgentMessage[] = [];
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1710,9 +1712,10 @@ describe('PiRpcBackend prompt error handling', () => {
     tempDirs.push(workDir);
     const fakeScript = makeFakePiRpcImmediateGenericPromptFailureScript(workDir);
 
-    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(logger, 'warnFile').mockImplementation(() => undefined);
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1771,7 +1774,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => undefined);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1798,7 +1802,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => undefined);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: { HAPPIER_PI_RPC_FAILURE_TRACE: '1' },
@@ -1847,7 +1852,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcPostAcceptanceGenericPromptFailureScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1884,7 +1890,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcBareTurnFailedScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -1926,7 +1933,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcFailedAssistantEndThenBareTurnFailedScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {
@@ -1966,7 +1974,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStalePreStartAssistantEndScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {
@@ -2000,7 +2009,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStalePreStartTurnFailedScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {
@@ -2034,7 +2044,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStructuredTurnFailedScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2065,10 +2076,11 @@ describe('PiRpcBackend prompt error handling', () => {
     const workDir = makeTempDir('happier-pi-rpc-structured-assistant-failure-');
     tempDirs.push(workDir);
     const fakeScript = makeFakePiRpcStructuredAssistantFailureScript(workDir);
-    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(logger, 'warnFile').mockImplementation(() => undefined);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2200,7 +2212,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcUsageLimitScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       happierSessionId: 'happy-session-usage-limit',
@@ -2243,7 +2256,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcCompactionDependencyFailureScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       happierSessionId: 'happy-session-compaction-dependency',
@@ -2286,7 +2300,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcPostFinalCompactionFailureScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       happierSessionId: 'happy-session-post-final-compaction',
@@ -2342,7 +2357,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcProcessScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2384,7 +2400,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const commandLogPath = join(workDir, 'commands.jsonl');
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: { PI_RPC_COMMAND_LOG: commandLogPath },
@@ -2415,7 +2432,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const commandLogPath = join(workDir, 'commands.jsonl');
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {
@@ -2455,7 +2473,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const commandLogPath = join(workDir, 'commands.jsonl');
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {
@@ -2499,7 +2518,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const commandLogPath = join(workDir, 'commands.jsonl');
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: { PI_RPC_COMMAND_LOG: commandLogPath },
@@ -2545,7 +2565,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcMultiTurnScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2574,7 +2595,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcUnicodeSeparatorScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2602,7 +2624,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStatsAfterTurnScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2639,7 +2662,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStderrLeakScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2670,7 +2694,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcStderrLeakScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},
@@ -2702,7 +2727,8 @@ describe('PiRpcBackend prompt error handling', () => {
     tempDirs.push(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: ['-e', ''],
       env: {},
@@ -2728,7 +2754,8 @@ describe('PiRpcBackend prompt error handling', () => {
     const fakeScript = makeFakePiRpcExitAfterStartScript(workDir);
 
     const backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: workDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: workDir,
       command: process.execPath,
       args: [fakeScript],
       env: {},

@@ -98,7 +98,8 @@ describe('PiRpcBackend (thinking level)', () => {
     const scriptPath = makeFakePiRpcThinkingLevelScript(tempDir);
 
     backend = new PiRpcBackend({
-      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,      cwd: tempDir,
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
+      cwd: tempDir,
       command: process.execPath,
       args: [scriptPath],
     });

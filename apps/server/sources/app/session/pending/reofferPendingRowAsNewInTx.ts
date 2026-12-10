@@ -57,6 +57,8 @@ export async function reofferPendingRowAsNewInTx(
             providerAction: null,
             position,
             authorAccountId: existing.authorAccountId,
+            // The reader is told when the message was first sent; position and createdAt order it.
+            sentAt: existing.sentAt ?? existing.createdAt,
             createdAt: now,
             updatedAt: now,
         },
