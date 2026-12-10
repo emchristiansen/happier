@@ -1459,7 +1459,8 @@ export class ApiSessionClient extends EventEmitter {
             sessionId: this.sessionId,
             enqueueSessionTurn: createSessionTurnMutationWriter(this.sessionMutationOutbox).enqueueSessionTurn,
             onTurnInputBound: ({ turnId, localIds }) => {
-                for (const localId of this.normalizeProviderAcceptedUserMessageLocalIds(localIds)) {
+                // A batch's riders entered the provider in the carrier's input, so they share its turn.
+                for (const localId of this.normalizeProviderAcceptedUserMessageLocalIds(this.withPendingBatchRiderLocalIds(localIds))) {
                     const publication = this.ensureCanonicalPendingTurnPublication(localId);
                     if (!publication) continue;
                     if (publication.turnId !== null && publication.turnId !== turnId) {
@@ -6657,7 +6658,10 @@ export class ApiSessionClient extends EventEmitter {
 
     /**
      * Apply a provider outcome to its exact localId and, when that localId carried a batch, to
-     * each rider in the same input. A terminal outcome ends the carrier's batch binding.
+     * each rider in the same input. The binding lasts until the carrier's own custody ends, so
+     * the carrier's turn binding still reaches the riders after acceptance, and an outcome the
+     * per-row handler ignores leaves it in place; per-row outcomes are monotonic, so a repeat is
+     * harmless.
      */
     private observeProviderInputOutcome(
         outcome: SessionProviderInputOutcome,
@@ -6666,9 +6670,6 @@ export class ApiSessionClient extends EventEmitter {
     ): void {
         const carrierLocalId = readPendingLocalId(outcome.localId);
         const riderLocalIds = carrierLocalId ? this.pendingBatchRiderLocalIdsByCarrier.get(carrierLocalId) : undefined;
-        if (carrierLocalId && riderLocalIds && (outcome.kind === 'accepted' || outcome.kind === 'rejected_before_effect')) {
-            this.pendingBatchRiderLocalIdsByCarrier.delete(carrierLocalId);
-        }
         this.observeProviderInputOutcomeForLocalId(outcome, producer, producerGeneration);
         for (const riderLocalId of riderLocalIds ?? []) {
             this.observeProviderInputOutcomeForLocalId({ ...outcome, localId: riderLocalId }, producer, producerGeneration);

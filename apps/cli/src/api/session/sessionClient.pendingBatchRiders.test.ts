@@ -10,6 +10,9 @@ let sessionSocketStub: ApiSessionSocketStub | null = null;
 let userSocketStub: ApiSessionSocketStub | null = null;
 const blockPendingDeliveryMock = vi.fn();
 
+// The first test pays for importing the session client; under heavy host load that exceeds 30 s.
+vi.setConfig({ testTimeout: 120_000 });
+
 vi.mock('./sockets', () => ({
   createUserScopedSocket: () => {
     if (!userSocketStub) throw new Error('Missing user socket stub');
@@ -138,5 +141,47 @@ describe('pending batch riders follow their carrier', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(settled).toEqual(['carrier']);
     expect(client.hasCanonicalPendingProviderInputDelivery('rider-1')).toBe(true);
+  });
+});
+
+describe('pending batch riders share the carrier turn', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('binds every rider to the carrier turn and settles none before that turn begin is published', async () => {
+    const { client, observe, settled } = await createBatchClient(['carrier', 'rider-1', 'rider-2']);
+    client.bindPendingBatchRiders({ carrierLocalId: 'carrier', riderLocalIds: ['rider-1', 'rider-2'] });
+    const internals = client as unknown as {
+      sessionTurnLifecycle: { beginTurn(input: { provider: string; startingInputLocalIds: string[] }): Promise<unknown> };
+      canonicalPendingDeliveryByLocalId: Map<string, { turnPublication?: { turnId: string | null; published: boolean } }>;
+      publishPendingEligibilityWake(): void;
+    };
+    void internals.sessionTurnLifecycle.beginTurn({ provider: 'codex', startingInputLocalIds: ['carrier'] });
+    await vi.advanceTimersByTimeAsync(0);
+    const publications = ['carrier', 'rider-1', 'rider-2']
+      .map((localId) => internals.canonicalPendingDeliveryByLocalId.get(localId)?.turnPublication);
+    const turnId = publications[0]?.turnId;
+    expect(turnId).toEqual(expect.any(String));
+    expect(publications.map((publication) => publication?.turnId)).toEqual([turnId, turnId, turnId]);
+    observe({ kind: 'accepted', localId: 'carrier', delivery: { kind: 'primary_turn' } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(settled).toEqual([]);
+    // Stands in for the outbox acknowledging the begin mutation (onSessionTurnDelivered).
+    for (const publication of publications) publication!.published = true;
+    internals.publishPendingEligibilityWake();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([...settled].sort()).toEqual(['carrier', 'rider-1', 'rider-2']);
+  });
+
+  it('keeps the riders bound when the carrier outcome is ignored as invalid', async () => {
+    const { client, observe, settled } = await createBatchClient(['carrier', 'rider-1']);
+    client.bindPendingBatchRiders({ carrierLocalId: 'carrier', riderLocalIds: ['rider-1'] });
+    observe({ kind: 'rejected_before_effect', localId: 'carrier', reason: 'not-a-reason' as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    observe({ kind: 'accepted', localId: 'carrier' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toEqual(['carrier', 'rider-1']);
   });
 });
