@@ -14,7 +14,7 @@ import {
   reclaimDeadDaemonPublication,
 } from '@/persistence';
 import { logger } from '@/ui/logger';
-import { DaemonStopIncompleteError, inspectDaemonLockStartupProgress, inspectPublishedDaemonPresence, observePublishedDaemonOwner } from './controlClient';
+import { DaemonStopIncompleteError, inspectDaemonLockStartupProgress, inspectPublishedDaemonPresence, observePublishedDaemonOwner, resolveStoppedDaemonExitWaitMs } from './controlClient';
 import type { DaemonPublicationPresenceInspection } from './controlLiveness';
 import type { PublishedDaemonOwnerObservation } from './controlClient';
 import { resolveDaemonServiceInstallationSnapshotFromEnv } from '@/daemon/service/cli';
@@ -308,10 +308,6 @@ export async function listDaemonStatusesForAllKnownServers(): Promise<DaemonStat
   return results;
 }
 
-// Eric, 2026-12-09: timeouts are at least 60 s. Was 2.5 s: no forced kill follows, so expiry reported a working stop as failed
-// (graceful_stop_unconfirmed) and the operator retried it. The wait returns the moment the daemon exits.
-const STOPPED_DAEMON_EXIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
-
 async function waitForProcessDeath(observation: PublishedDaemonOwnerObservation, timeoutMs: number): Promise<boolean> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -424,7 +420,7 @@ export async function stopAllDaemonsBestEffort(opts: StopDaemonOptions = {}): Pr
         continue;
       }
       observation.acknowledgeStop();
-      if (!await waitForProcessDeath(observation, STOPPED_DAEMON_EXIT_TIMEOUT_MS)) {
+      if (!await waitForProcessDeath(observation, resolveStoppedDaemonExitWaitMs())) {
         incomplete ??= new DaemonStopIncompleteError({ reason: 'graceful_stop_unconfirmed', pid: state.pid });
         continue;
       }
@@ -491,7 +487,7 @@ export async function reapCurrentLifecycleDaemonOrphansBeforeStart(
     }
 
     observation.acknowledgeStop();
-    const exited = await waitForProcessDeath(observation, STOPPED_DAEMON_EXIT_TIMEOUT_MS);
+    const exited = await waitForProcessDeath(observation, resolveStoppedDaemonExitWaitMs());
     if (!exited) {
       failedPids.add(state.pid);
       continue;

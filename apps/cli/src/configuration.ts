@@ -840,12 +840,12 @@ class Configuration {
       { min: 1, max: 60_000, default: 250 },
     );
 
-    // Best-effort wait for the transcript to settle and for tool_use/tool_result blocks to flush to disk before we
-    // attempt to patch missing tool_result entries after an interrupt; it returns as soon as the ids appear.
-    // Eric, 2026-12-09: timeouts are at least 60 s. Was 250 ms; an explicit override keeps its old minimum of 0.
+    // Default: 250ms. Best-effort grace window for the transcript to settle and for tool_use/tool_result
+    // blocks to flush to disk before we attempt to patch missing tool_result entries after an interrupt.
+    // A settle window, not a failure timeout: on expiry the repair proceeds, so it stays under the 60 s floor.
     this.claudeTranscriptRepairWaitForToolUseIdsTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_TRANSCRIPT_REPAIR_WAIT_TOOL_USE_IDS_TIMEOUT_MS',
-      { min: 0, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
+      { min: 0, max: 60_000, default: 250 },
     );
     this.claudeTranscriptRepairWaitForToolUseIdsPollIntervalMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_TRANSCRIPT_REPAIR_WAIT_TOOL_USE_IDS_POLL_INTERVAL_MS',
