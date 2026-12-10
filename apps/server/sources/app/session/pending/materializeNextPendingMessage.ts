@@ -358,14 +358,17 @@ async function materializeNextPendingMessageInTx(
     // and injects every queued steer together at its next input boundary, each with its own
     // acceptance evidence. While every unresolved claim is a steer and the turn is still
     // steerable, a further steer may be claimed; any other selection rejoins first (below).
-    // Inside the pipeline, a claim the runner does not hold once PENDING_CLAIM_ACCEPTANCE_WINDOW_MS has passed
-    // never reached it, so it is rejoined: nothing else would ever offer it again.
+    // Inside the pipeline, a claim the runner does not list in `heldLocalIds` once PENDING_CLAIM_ACCEPTANCE_WINDOW_MS
+    // has passed never reached it, so it is rejoined: nothing else would ever offer it again. A caller that sends no
+    // `heldLocalIds` says nothing about what it holds, so its claims are not rejoined inside the pipeline.
     const steerPipelineOpen = foregroundState === "active_steerable"
         && await areAllUnresolvedClaimsSteers(tx, sessionId);
-    const rejoined = await rejoinUnresolvedClaim(
-        steerPipelineOpen ? new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS) : undefined,
-    );
-    if (rejoined !== null) return await finish(rejoined);
+    if (!steerPipelineOpen || params.heldLocalIds !== undefined) {
+        const rejoined = await rejoinUnresolvedClaim(
+            steerPipelineOpen ? new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS) : undefined,
+        );
+        if (rejoined !== null) return await finish(rejoined);
+    }
     if (
         foregroundState !== "ready"
         && foregroundState !== "active_steerable"

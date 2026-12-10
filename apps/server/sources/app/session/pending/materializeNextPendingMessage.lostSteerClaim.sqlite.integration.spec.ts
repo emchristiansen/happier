@@ -36,9 +36,9 @@ describe("a steer claim whose answer never reached the runner is offered again (
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
         const common = { actorUserId: account.id, sessionId: session.id };
         const trustedPublisherFence = { ...binding, committedFence: registered.committedFence };
-        const materializeSteerable = (heldLocalIds: string[]) => materializeNextPendingMessageForCurrentPublisher({
+        const materializeSteerable = (heldLocalIds: string[] | undefined) => materializeNextPendingMessageForCurrentPublisher({
             ...common, trustedPublisherFence, deliveryTiming: "after_foreground_ready" as const,
-            foregroundState: "active_steerable" as const, heldLocalIds,
+            foregroundState: "active_steerable" as const, ...(heldLocalIds === undefined ? {} : { heldLocalIds }),
         });
         const backdateClaim = (localId: string, ageMs: number) => db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId } },
@@ -70,6 +70,9 @@ describe("a steer claim whose answer never reached the runner is offered again (
         // A runner that holds the claim is never handed it again, however old.
         await f.backdateClaim("lost-steer", PENDING_CLAIM_ACCEPTANCE_WINDOW_MS + 10_000);
         await expect(f.materializeSteerable(["lost-steer"])).resolves.toMatchObject({ ok: true, didMaterialize: false });
+
+        // A caller that does not say what it holds is not handed it again either.
+        await expect(f.materializeSteerable(undefined)).resolves.toMatchObject({ ok: true, didMaterialize: false });
 
         // Past the window and not held: offered again.
         await expect(f.materializeSteerable([])).resolves.toMatchObject({
