@@ -118,7 +118,7 @@ describe("sessionUpdateHandler message fence: bounded wait for the socket's own 
         expect(createSessionMessage).toHaveBeenCalledTimes(1);
         expect(store.row.publisherGeneration).toBe(8n);
         const call = createSessionMessage.mock.calls[0]![0] as any;
-        expect(call.trustedPublisherFence.committedFence.getTime()).toBe(store.row.lastActiveAt.getTime());
+        expect(call.trustedPublisherFence.publisherGeneration).toBe(store.row.publisherGeneration);
     });
 
     it("queued messages from the window are written in emission order after registration", async () => {

@@ -193,7 +193,7 @@ describe("sessionWriteService", () => {
     });
 
     describe("createSessionMessage", () => {
-        it("rejects a trusted transcript observation when the publisher fence was replaced before the write transaction", async () => {
+        it("rejects a trusted transcript observation when the publisher was replaced before the write transaction", async () => {
             currentTx.accessKey.findUnique.mockResolvedValue({
                 machine: { revokedAt: null, replacedByMachineId: null },
                 session: { accountId: "u1" },
@@ -201,7 +201,8 @@ describe("sessionWriteService", () => {
             currentTx.session.findUnique.mockResolvedValue({
                 active: true,
                 archivedAt: null,
-                lastActiveAt: new Date(2_000),
+                publisherGeneration: 8n,
+                publisherGenerationLastActiveAt: new Date(2_000),
             });
 
             const res = await createSessionMessage({
@@ -213,7 +214,7 @@ describe("sessionWriteService", () => {
                     accountId: "u1",
                     machineId: "machine-1",
                     sessionId: "s1",
-                    committedFence: new Date(1_000),
+                    publisherGeneration: 7n,
                 },
                 trustedSourceTimestamps: { createdAt: 100, updatedAt: 200 },
                 trustedTranscriptObservationProvenance: {
