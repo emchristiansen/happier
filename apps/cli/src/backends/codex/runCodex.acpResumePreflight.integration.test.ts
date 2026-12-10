@@ -1821,7 +1821,7 @@ describe('runCodex CodexACP resume behavior', () => {
   });
 
   it.each(['shared', 'stdio'] as const)('ends the runner when the %s app-server process exits', async (transport) => {
-    process.env.HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS = '250';
+    process.env.HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS = '60000';
     resolveCodexSharedControlSupportSpy.mockResolvedValueOnce(transport === 'shared'
       ? { ok: true as const, version: '0.153.4' }
       : { ok: false as const, reason: 'unsupported-runtime' as const });

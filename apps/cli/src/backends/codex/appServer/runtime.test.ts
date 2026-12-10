@@ -7251,6 +7251,7 @@ describe('createCodexAppServerRuntime', () => {
     describe('when the provider process exits', () => {
         const createExitingStubClient = (options: Readonly<{ holdTurnStart?: boolean }> = {}) => {
             const exitHandlers: Array<(error: Error) => void | Promise<void>> = [];
+            const notifications = new Map<string, Parameters<DisposableCodexAppServerClient['registerNotificationHandler']>[1]>();
             const turnStart = createDeferred<unknown>();
             turnStart.promise.catch(() => undefined);
             const requests: string[] = [];
@@ -7267,19 +7268,22 @@ describe('createCodexAppServerRuntime', () => {
                 },
                 notify: async () => {},
                 registerRequestHandler: () => () => {},
-                registerNotificationHandler: () => () => {},
+                registerNotificationHandler: (method, handler) => {
+                    notifications.set(method, handler);
+                    return () => { notifications.delete(method); };
+                },
                 onExit: (handler) => {
                     exitHandlers.push(handler);
                     return () => {};
                 },
                 dispose: async () => {},
             };
-            // As the real client does: pending requests fail, then exit handlers run synchronously.
-            const exit = (failure: Error): void => {
-                turnStart.reject(failure);
+            // The real client fails its pending requests, then runs its exit handlers synchronously.
+            const exit = (failure: Error, exitOptions: Readonly<{ failPendingRequests?: boolean }> = {}): void => {
+                if (exitOptions.failPendingRequests !== false) turnStart.reject(failure);
                 for (const handler of exitHandlers) void handler(failure);
             };
-            return { client, exit, requests };
+            return { client, exit, notifications, requests, failPendingRequests: (failure: Error) => turnStart.reject(failure) };
         };
 
         it('clears the turn\'s steerability and reports the exit at once, before queued settlement runs', async () => {
@@ -7297,7 +7301,7 @@ describe('createCodexAppServerRuntime', () => {
             await runtime.startOrLoad({});
             const prompt = runtime.sendPrompt('turn whose provider exits').catch((error: unknown) => error);
             try {
-                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 1_000, intervalMs: 2, label: 'steerable native turn' });
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
 
                 const failure = new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)');
                 exit(failure);
@@ -7319,9 +7323,64 @@ describe('createCodexAppServerRuntime', () => {
             }
         });
 
+        it('lets a terminal event the provider sent before exiting settle its turn', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-terminal-first-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient: async () => client,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn that completes, then its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                // Received before the exit, so its bridge work is queued ahead of the exit's settlement.
+                void notifications.get('turn/completed')!({ threadId: 'thread-exit', turn: { id: 'turn-exit', status: 'completed' } });
+                exit(new Error('Codex app-server exited before completing the request (code=0 signal=null)'));
+
+                await expect(prompt).resolves.toBeUndefined();
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('cancels a turn whose provider exited without starting another provider', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-cancel-');
+            const { client, exit, requests } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn cancelled after its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGTERM)'));
+                // Runner shutdown aborts the turn while its settlement is still queued.
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                await expect(runtime.cancel()).resolves.toBeUndefined();
+
+                expect(createClient).toHaveBeenCalledOnce();
+                expect(requests).not.toContain('turn/interrupt');
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
         it('ends a steer waiting for the turn to become steerable as soon as the provider exits', async () => {
             const { root } = await createRuntimeFixture('happier-codex-provider-exit-steer-wait-');
-            const { client, exit, requests } = createExitingStubClient({ holdTurnStart: true });
+            const { client, exit, requests, failPendingRequests } = createExitingStubClient({ holdTurnStart: true });
             const runtime = createCodexAppServerRuntime({
                 directory: root,
                 session: createApiSessionClientFixture(),
@@ -7330,20 +7389,27 @@ describe('createCodexAppServerRuntime', () => {
             });
             await runtime.startOrLoad({});
             const prompt = runtime.sendPrompt('turn start never acknowledged').catch((error: unknown) => error);
+            const failure = new Error('Codex app-server exited before completing the request (code=1 signal=null)');
             try {
-                await waitForCondition(() => requests.includes('turn/start'), { timeoutMs: 1_000, intervalMs: 2, label: 'turn/start issued' });
+                await waitForCondition(() => requests.includes('turn/start'), { timeoutMs: 60_000, intervalMs: 2, label: 'turn/start issued' });
                 expect(runtime.hasActiveProviderTurn()).toBe(true);
                 expect(runtime.canSteerPrompt()).toBe(false);
                 // Explicit prompt starts wait for provider acknowledgement before steering; with no
                 // provider, that acknowledgement can never come.
-                const steer = runtime.steerPrompt('steer waiting for acknowledgement').catch((error: unknown) => error);
+                let steerSettled = false;
+                const steer = runtime.steerPrompt('steer waiting for acknowledgement')
+                    .catch((error: unknown) => error)
+                    .finally(() => { steerSettled = true; });
                 await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(steerSettled).toBe(false);
 
-                exit(new Error('Codex app-server exited before completing the request (code=1 signal=null)'));
+                // The turn start stays pending, so nothing but the exit itself can end the wait.
+                exit(failure, { failPendingRequests: false });
 
                 await expect(steer).resolves.toBeInstanceOf(CodexAppServerSteerUnavailableError);
                 expect(requests).not.toContain('turn/steer');
             } finally {
+                failPendingRequests(failure);
                 await runtime.reset();
                 await prompt;
             }

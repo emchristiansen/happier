@@ -1287,6 +1287,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
     };
     let clientPromise: Promise<DisposableCodexAppServerClient> | null = null;
+    // True from the attached provider process's exit until another client attaches. No turn of
+    // an exited provider is live: nothing may steer it, wait on it, or start a provider for it.
+    let providerExited = false;
     let directControlInputAbort = new AbortController();
 
     const cancelPendingDirectControlInput = (): void => {
@@ -1794,7 +1797,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return Boolean(
             pendingTurn
             && turnInFlight
-            && activeTurnAcceptsSteer,
+            && activeTurnAcceptsSteer
+            && !providerExited,
         );
     };
     let activeTurnPendingPumpController: AbortController | null = null;
@@ -1832,6 +1836,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         params.onInFlightSteerAvailabilityChange?.(next);
     };
     const markActiveTurnSteerable = (): void => {
+        // Work queued before the provider exited may still run; it must not revive the turn.
+        if (providerExited) return;
         activeTurnAcceptsSteer = true;
         notifyActiveTurnLifecycleChanged();
         publishInFlightSteerAvailabilityIfChanged();
@@ -1988,9 +1994,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // already marked steerable; native reviews and compaction have neither signal.
         if (!candidate.providerPrompt && !activeTurnAcceptsSteer) return null;
         while (pendingTurn?.promise === candidate.promise) {
-            // A pending turn stops being in flight only when its provider exited; its settlement
-            // may still wait in the bridge queue, but no turn id or steerability can follow.
-            if (!turnInFlight) return null;
+            // Once the provider exited, its settlement may still wait in the bridge queue, but no
+            // turn id or steerability can follow.
+            if (providerExited || !turnInFlight) return null;
             const lifecycleChange = activeTurnLifecycleChange;
             const turnId = pendingTurn.turnId ?? latestPendingTurnId;
             if (turnId && canSteerPrompt()) return turnId;
@@ -4084,12 +4090,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 }))
                 .then(async (client) => {
                     const attachedClientGeneration = clientLifecycleGeneration;
+                    providerExited = false;
                     client.onExit((failure) => {
                         if (attachedClientGeneration !== clientLifecycleGeneration) return;
-                        // The provider process is gone. End this client's lifecycle now, so that
-                        // nothing still queued from it can mark the dead turn steerable again.
-                        clientLifecycleGeneration += 1;
-                        const exitGeneration = clientLifecycleGeneration;
+                        // The provider process is gone. Notifications it sent before exiting stay
+                        // queued and still apply (final output, a terminal event); only liveness ends.
+                        providerExited = true;
                         clientPromise = null;
                         const exitedTurn = pendingTurn;
                         logger.info('[codex-app-server] Provider process exited', {
@@ -4107,9 +4113,20 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             clearActiveTurnSteerability();
                         }
                         params.onProviderExit?.(failure);
+                        if (!exitedTurn) return;
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
-                            if (clientLifecycleGeneration !== exitGeneration) return;
-                            if (!pendingTurn) return;
+                            if (attachedClientGeneration !== clientLifecycleGeneration) return;
+                            // Settle only the turn the provider was running, and only if nothing
+                            // queued before the exit settled it already.
+                            if (pendingTurn?.promise !== exitedTurn.promise) return;
+                            if (scheduledPendingTurnFlushReason !== null) {
+                                // A terminal event arrived before the exit; it wins over the exit.
+                                await finishPendingTurn({
+                                    flushReason: scheduledPendingTurnFlushReason,
+                                    insideBridgeWork: true,
+                                });
+                                return;
+                            }
                             await abortPendingTurnWithFailure(failure);
                         }).catch((error) => {
                             logger.info('[codex-app-server] Failed to settle pending turn after provider exit', {
@@ -5142,7 +5159,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         if (!activeTurn) {
             throw new Error('Codex app-server steerPrompt requires an active turn');
         }
-        if (!turnInFlight) {
+        if (providerExited || !turnInFlight) {
             // The turn's provider exited: refuse before any effect rather than start a new
             // provider for a turn that no longer exists.
             throw new CodexAppServerSteerUnavailableError();
@@ -5306,6 +5323,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             abandonAllPendingProviderPrompts();
             markActiveTurnNonSteerable();
+            if (providerExited) {
+                // Nothing is left to interrupt, and interrupting would start another provider.
+                // The exit's own settlement ends this turn.
+                await activeTurn.promise.catch(() => undefined);
+                return;
+            }
             const client = await ensureClient();
             const interruptTurnId = (activeTurn.turnId ?? latestPendingTurnId) ?? (await waitForActiveTurnId(
                 activeTurn,
