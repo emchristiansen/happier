@@ -4118,9 +4118,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
                             if (attachedClientGeneration !== clientLifecycleGeneration) return;
                             if (!pendingTurn) return;
-                            // Settle only a turn of this provider: the one it was running, or, when it was
-                            // idle, one adopted from its queued notifications before another client attached.
-                            if (exitedTurn ? pendingTurn.promise !== exitedTurn.promise : !providerExited) return;
+                            // Settle the turn the provider was running, never a later one. When it was idle,
+                            // settle the turn its queued notifications adopted; as before this change, that
+                            // check cannot tell such a turn from one a replacement client started meanwhile.
+                            if (exitedTurn && pendingTurn.promise !== exitedTurn.promise) return;
                             // A turn adopted after the exit is not in flight either.
                             turnInFlight = false;
                             clearActiveTurnSteerability();
