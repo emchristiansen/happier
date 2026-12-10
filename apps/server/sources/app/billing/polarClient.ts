@@ -4,8 +4,8 @@ import { z } from "zod";
 /**
  * The timeout of a Polar read done while answering a Polar webhook (`listSubscriptionsForRef`, `listOrdersForRef`).
  * Polar gives up on a webhook delivery after 10 s, so a read inside it must end before that.
- * EXCEPTION awaiting Eric's word: it is under his 60 s floor (2026-12-09: timeouts are at least 60 s), set by an
- * outside fact, Polar's 10 s webhook delivery limit.
+ * An exception to the 60 s floor (TIMEOUT_FLOOR_MS), set by an outside fact, Polar's 10 s webhook delivery limit.
+ * Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
  */
 const POLAR_WEBHOOK_DELIVERY_TIMEOUT_MS = 10_000;
 /** The timeout of a Polar request a user waits on (checkout, customer portal): the 60 s floor (Eric, 2026-12-09). */
