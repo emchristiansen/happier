@@ -143,10 +143,6 @@ function routed(write: FakeClient, read: FakeClient | null, writeAccess: WriteCo
     return new Proxy({} as FakeClient, {
         get: (_target, prop) => routeSqliteDbProperty({ write, read, writeAccess, prop }),
     });
-}| null): FakeClient {
-    return new Proxy({} as FakeClient, {
-        get: (_target, prop) => routeSqliteDbProperty({ write, read, prop }),
-    });
 }
 
 describe("routeSqliteDbProperty", () => {

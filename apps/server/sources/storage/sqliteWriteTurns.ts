@@ -216,7 +216,9 @@ export async function inWriteTurn<T>(write: () => Promise<T>): Promise<T> {
  *
  * Inside a turn its own context holds (the statements of a batch `$transaction`, or a `db` call in a
  * writer's body), the statement is part of that writer's use of the connection: it is returned as
- * Prisma built it, unstarted, so a batch transaction still receives Prisma's own promises.
+ * Prisma built it, unstarted, so a batch transaction still receives Prisma's own promises. Whether
+ * the caller holds a turn is read when the statement is made, so such a statement belongs to the
+ * turn it was made in and is awaited inside it.
  */
 export function runOnSqliteWriteConnection(statement: () => unknown, registration: Error): unknown {
     if (sqliteWriteTurns.holdsTurnHere()) return statement();

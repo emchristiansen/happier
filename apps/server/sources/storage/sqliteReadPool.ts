@@ -148,6 +148,10 @@ function isModelDelegateProperty(prop: string | symbol, value: unknown): prop is
  * (Postgres, MySQL and PGlite, whose pools hold more than one connection). `in-write-turn` runs each
  * statement through the SQLite write turns, so it waits for its place like every other writer
  * (`runOnSqliteWriteConnection` in sqliteWriteTurns.ts).
+ *
+ * With `in-write-turn`, a statement made outside any turn starts at once and is a plain promise, not
+ * Prisma's lazy one: build the statements of a batch `$transaction([...])` inside the turn that runs
+ * it, and do not create a statement you will not await.
  */
 export type WriteConnectionAccess =
     | Readonly<{ kind: "direct" }>
