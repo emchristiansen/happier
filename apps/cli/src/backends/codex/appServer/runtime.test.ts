@@ -7382,10 +7382,11 @@ describe('createCodexAppServerRuntime', () => {
             const { root } = await createRuntimeFixture('happier-codex-provider-exit-idle-native-start-');
             const { client, exit, notifications } = createExitingStubClient();
             const createClient = vi.fn(async () => client);
+            const onThinkingChange = vi.fn();
             const runtime = createCodexAppServerRuntime({
                 directory: root,
                 session: createApiSessionClientFixture(),
-                onThinkingChange: vi.fn(),
+                onThinkingChange,
                 createClient,
             });
             await runtime.startOrLoad({});
@@ -7395,9 +7396,12 @@ describe('createCodexAppServerRuntime', () => {
             void notifications.get('turn/started')!({ threadId: 'thread-exit', turn: { id: 'native-turn-before-exit' } });
             exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)'));
 
-            await waitForCondition(() => !runtime.hasActiveProviderTurn(), {
-                timeoutMs: 60_000, intervalMs: 2, label: 'adopted native turn settled after exit',
-            });
+            // The queued start adopts the turn (thinking), and the exit then settles it (not thinking).
+            await waitForCondition(() => (
+                onThinkingChange.mock.calls.some(([thinking]) => thinking === true)
+                && onThinkingChange.mock.lastCall?.[0] === false
+            ), { timeoutMs: 60_000, intervalMs: 2, label: 'adopted native turn settled after exit' });
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
             expect(runtime.isTurnInFlight()).toBe(false);
             expect(runtime.canSteerPrompt()).toBe(false);
             await expect(runtime.cancel()).resolves.toBeUndefined();
