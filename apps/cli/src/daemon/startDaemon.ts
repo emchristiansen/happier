@@ -586,9 +586,15 @@ import {
 import { hydrateInactiveUsageLimitRecoveryFromSessionMetadata } from './connectedServices/usageLimitRecovery/hydrateInactiveUsageLimitRecoveryFromSessionMetadata';
 import {
   createConnectedServiceContinuationHandler,
+  createConnectedServiceContinuationMessageDispatcher,
   type RuntimeAuthRecoveryContinuationAdmission,
   type ConnectedServiceContinuationInterruption,
 } from './connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher';
+import {
+  continueSessionAfterCredentialRestart,
+  readCredentialRestartRunnerWork,
+  type CredentialRestartRunnerWork,
+} from './connectedServices/continuation/credentialRestartContinuation';
 import { createConnectedServiceContinuationApplicationCorrelation } from './connectedServices/continuation/connectedServiceContinuationApplicationCorrelation';
 import { listMatchingRuntimeAuthRecoveryIntents } from './connectedServices/runtimeAuth/matchRuntimeAuthRecoveryIntent';
 import {
@@ -6120,6 +6126,39 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           return { ok: false, status: 'spawn_failed', diagnostics };
         };
         const connectedServiceRestartAmplificationGuard = createConnectedServiceSessionRestartAmplificationGuard();
+        // Work a credential-refresh restart interrupted, by the retired runner's pid: read just before
+        // the signal, consumed when its replacement is up (credentialRestartContinuation.ts).
+        const credentialRestartWorkByPid = new Map<number, Readonly<{
+          sessionId: string;
+          work: Extract<CredentialRestartRunnerWork, { kind: 'interrupted' }>;
+          serviceId: string;
+          groupId: string;
+        }>>();
+        const continueAfterCredentialRestart = async (sessionId: string, previousPid: number): Promise<void> => {
+          const entry = credentialRestartWorkByPid.get(previousPid);
+          credentialRestartWorkByPid.delete(previousPid);
+          if (!entry || entry.sessionId !== sessionId) return;
+          const effectiveCredentials = (await readCredentials().catch(() => null)) ?? credentials;
+          const result = await continueSessionAfterCredentialRestart({
+            sessionId,
+            previousPid,
+            work: entry.work,
+            resumePromptMode: await resolveContinuationResumePromptMode({
+              credentials: effectiveCredentials,
+              serviceId: ConnectedServiceIdSchema.safeParse(entry.serviceId).data,
+              groupId: entry.groupId || null,
+            }),
+            customResumePrompt: readContinuationCustomResumePrompt(getActiveAccountSettingsSnapshot()?.settings ?? null),
+            dispatcher: createConnectedServiceContinuationMessageDispatcher({ credentials: effectiveCredentials }),
+          });
+          logger.infoFile('[DAEMON RUN] Credential-restart continuation', {
+            sessionId,
+            previousPid,
+            evidence: entry.work.evidence,
+            interruptedOriginId: entry.work.interruptedOriginId,
+            status: result.status,
+          });
+        };
         const guardedQuotaRecovery = createGuardedQuotaRecovery({
           core: connectedServiceSessionAuthSwitchCore,
           getChildren: getCurrentChildren,
@@ -6166,8 +6205,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               ok: true,
               ...(next ? { next: summarizeSessionRunnerEndpoint(next) } : {}),
             });
+            void continueAfterCredentialRestart(sessionId, previousPid).catch((error) => {
+              logger.warn('[DAEMON RUN] Credential-restart continuation failed', {
+                sessionId,
+                previousPid,
+                error: serializeAxiosErrorForLog(error),
+              });
+            });
           },
           onRespawnTerminal: ({ sessionId, previousPid, reason, detail }) => {
+            credentialRestartWorkByPid.delete(previousPid);
             guardedQuotaRecovery.failRestart(previousPid);
             connectedServicesRestartRequestedPids.delete(previousPid);
             connectedServiceRestartAmplificationGuard.completePid(
@@ -6286,6 +6333,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
           const refreshRestart = input.restartDiagnostic.trigger === 'refresh_triggered_restart'
             || input.restartDiagnostic.trigger === 'reconnect_propagation';
+          // The daemon's turn boundary does not prove the provider idle: background agents and shells
+          // run on past it. Read the work at the last gate before the signal; the replacement resumes it.
+          let workAtSignal: CredentialRestartRunnerWork = { kind: 'idle' };
           const request = () => requestPlannedRunnerRestart({
             completionWaiters: sessionRunnerRestartCompletionWaiters,
             awaitCompletion: input.awaitPreviousRunnerRetirement,
@@ -6309,7 +6359,20 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               if (shutdownInitiated) return false;
               if (input.shouldSignal && !await input.shouldSignal()) return false;
               if (shutdownInitiated) return false;
-              return resolveSessionRunnerActivityDisabledReason(input.sessionId) ?? true;
+              const activityDisabledReason = resolveSessionRunnerActivityDisabledReason(input.sessionId);
+              if (activityDisabledReason) return activityDisabledReason;
+              if (refreshRestart) {
+                workAtSignal = await readCredentialRestartRunnerWork({
+                  sessionId: input.sessionId,
+                  previousPid: input.tracked.pid,
+                  trackedActiveTurnId: input.tracked.activeTurnId,
+                  readServerSession: async (sessionId) => {
+                    const effectiveCredentials = (await readCredentials().catch(() => null)) ?? credentials;
+                    return await fetchSessionByIdCompat({ token: effectiveCredentials.token, sessionId });
+                  },
+                });
+              }
+              return true;
             },
             isShuttingDown: isDaemonShuttingDown,
             requestSignal: async ({ runnerPid, shouldSignal, onSignalFailure, onProcessAlreadyMissing }) =>
@@ -6345,6 +6408,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             },
             onRestartSignaled: () => {
+              if (refreshRestart && workAtSignal.kind === 'interrupted') {
+                credentialRestartWorkByPid.set(input.tracked.pid, {
+                  sessionId: input.sessionId,
+                  work: workAtSignal,
+                  serviceId: input.target.serviceId,
+                  groupId: input.target.groupId,
+                });
+              }
               if (shouldEmitConnectedServiceRestartRequestedSessionEvent({
                 owner: input.transcriptEventOwner,
                 signaled: true,
@@ -6826,6 +6897,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               connectedServicesRestartRequestedPids.add(toPid);
             }
             connectedServiceRestartAmplificationGuard.transferPid(fromPid, toPid);
+            const credentialRestartWork = credentialRestartWorkByPid.get(fromPid);
+            if (credentialRestartWork) {
+              credentialRestartWorkByPid.delete(fromPid);
+              credentialRestartWorkByPid.set(toPid, credentialRestartWork);
+            }
           },
           shouldPreserveSessionMarkerOnExit: async ({ pid, trackedSession }) => {
             if (connectedServicesRestartRequestedPids.has(pid)) return true;
