@@ -1,4 +1,5 @@
 import {
+    TIMEOUT_FLOOR_MS,
     FeaturesResponseSchema,
     PENDING_INPUT_EXACT_LOCAL_ID_PROTOCOL_VERSION_V1,
     PENDING_INPUT_PROTOCOL_VERSION_V1,
@@ -139,7 +140,8 @@ export function createSessionSyncPendingInputServerContractController(options: R
     timeoutMs?: number;
     fetchImpl?: typeof fetch;
 }>) {
-    const timeoutMs = options.timeoutMs ?? 6_000;
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 6_000; a failed probe falls back and re-probes, so a short one cascaded.
+    const timeoutMs = options.timeoutMs ?? TIMEOUT_FLOOR_MS;
     const fetchImpl = options.fetchImpl ?? fetch;
     let active: {
         readonly sessionConnectionEpoch: number;

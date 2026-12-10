@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
@@ -241,7 +242,8 @@ export async function waitForTranscriptEncryptedMessageByLocalId(params: {
     requestTimeoutMs?: number;
     onUnsupported?: (error: unknown) => void;
 }): Promise<TranscriptMessageLookupResult | null> {
-    const maxWaitMs = params.maxWaitMs ?? 5_000;
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 5_000; a miss throws "commit not confirmed" and the commit is re-sent.
+    const maxWaitMs = params.maxWaitMs ?? TIMEOUT_FLOOR_MS;
     const pollIntervalMs = params.pollIntervalMs ?? configuration.transcriptLookupPollIntervalMs;
     const errorBackoffBaseMs = params.errorBackoffBaseMs ?? configuration.transcriptLookupErrorBackoffBaseMs;
     const errorBackoffMaxMs = params.errorBackoffMaxMs ?? configuration.transcriptLookupErrorBackoffMaxMs;

@@ -27,6 +27,7 @@ import { RpcHandlerManager, type RpcHandlerRegistrationReadiness } from './rpc/R
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import {
+    TIMEOUT_FLOOR_MS,
     MACHINE_SESSION_RUNNER_EXITED_EVENT,
     MachineSessionRunnerExitedAckSchema,
     sealAccountScopedBlobCiphertext,
@@ -125,7 +126,9 @@ const REQUIRED_MACHINE_CONTROL_RPC_METHODS = Object.freeze([
     RPC_METHODS.STOP_SESSION,
     RPC_METHODS.DAEMON_SESSION_HANDOFF_CAPABILITY_V2_GET,
 ]);
-const MACHINE_CONTROL_RPC_REGISTRATION_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; a short wait here replayed registrations and
+// could leave a slow but healthy daemon offline, a time-out-and-retry cascade.
+const MACHINE_CONTROL_RPC_REGISTRATION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -177,8 +180,11 @@ function isMachineReplacedSocketError(error: unknown, diagnostic: Record<string,
     return diagnostic.statusCode === 410 && errorCode === 'machine-replaced';
 }
 
-/** How long the daemon waits for the server to acknowledge a runner-exit report before giving up on it. */
-const SESSION_RUNNER_EXIT_REPORT_ACK_TIMEOUT_MS = 10_000;
+/**
+ * How long the daemon waits for the server to acknowledge a runner-exit report before giving up on it.
+ * Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; raised to the floor so a slow server is not read as a lost report.
+ */
+const SESSION_RUNNER_EXIT_REPORT_ACK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type SessionRunnerExitReportOutcome =
     | Readonly<{ kind: 'acknowledged'; ack: MachineSessionRunnerExitedAck }>
@@ -192,7 +198,14 @@ export class ApiMachineClient {
     private rpcHandlerManager: RpcHandlerManager;
     private hasConnectedOnce = false;
     private accountIdPromise: Promise<string> | null = null;
-    private readonly connectedServicesProjectionRetry = createConnectedServicesProjectionRetryScheduler();
+    private readonly connectedServicesProjectionRetry = createConnectedServicesProjectionRetryScheduler({
+        onAttemptsExhausted: ({ attempts, error }) => {
+            logger.warn('[API MACHINE] /v2/changes sync gave up after bounded retries; the next connect or live change retries', {
+                attempts,
+                message: error instanceof Error ? error.message : String(error),
+            });
+        },
+    });
     private projectionSchedulingClosed = false;
     private updateListeners = new Set<(update: Update) => boolean | void>();
     private accountSettingsVersionHintListeners = new Set<(hint: AccountSettingsVersionHintNotification) => void | Promise<void>>();
@@ -1176,7 +1189,7 @@ export class ApiMachineClient {
                         Authorization: `Bearer ${this.token}`,
                         'Content-Type': 'application/json',
                     },
-                    timeout: 15_000,
+                    timeout: TIMEOUT_FLOOR_MS,
                     ...(signal ? { signal } : {}),
                     validateStatus: () => true,
                 });

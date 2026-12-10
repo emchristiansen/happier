@@ -2,6 +2,7 @@ import axios from 'axios';
 import { z } from 'zod';
 
 import {
+  TIMEOUT_FLOOR_MS,
   lazySchema,
   openEncryptedDataKeyEnvelopeV1,
   sealEncryptedDataKeyEnvelopeV1,
@@ -23,7 +24,8 @@ import { deriveKey } from '@/utils/deriveKey';
  * Callers decide how to interpret failures; this module never collapses one failure class into another.
  */
 
-const REQUEST_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15_000; raised to the floor.
+const REQUEST_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 const ArtifactFullRecordSchema = lazySchema(() => z.object({
   id: z.string(),

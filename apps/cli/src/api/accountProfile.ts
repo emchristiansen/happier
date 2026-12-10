@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { AccountProfileResponseSchema, type AccountProfileResponse, withConnectedServiceReaderSupport } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, AccountProfileResponseSchema, type AccountProfileResponse, withConnectedServiceReaderSupport } from '@happier-dev/protocol';
 
 import {
   createAuthenticationHttpStatusError,
@@ -15,7 +15,7 @@ export async function fetchAccountProfile(opts: Readonly<{ token: string; signal
       Authorization: `Bearer ${opts.token}`,
       'Content-Type': 'application/json',
     },
-    timeout: 15_000,
+    timeout: TIMEOUT_FLOOR_MS,
     ...(opts.signal ? { signal: opts.signal } : {}),
     validateStatus: () => true,
   });
