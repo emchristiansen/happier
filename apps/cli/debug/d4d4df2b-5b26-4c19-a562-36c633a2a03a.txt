@@ -1,0 +1,32 @@
+2026-12-10T15:44:21.617Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:21.622Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:24.108Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:24.109Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:24.165Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
+2026-12-10T15:44:24.165Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
+2026-12-10T15:44:24.165Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
+2026-12-10T15:44:24.165Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process
+2026-12-10T15:44:28.124Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:28.125Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:28.177Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
+2026-12-10T15:44:28.177Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
+2026-12-10T15:44:28.178Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
+2026-12-10T15:44:28.178Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process
+2026-12-10T15:44:31.300Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:31.307Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:31.414Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
+2026-12-10T15:44:31.418Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
+2026-12-10T15:44:31.422Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
+2026-12-10T15:44:31.427Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process
+2026-12-10T15:44:34.407Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:34.434Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:34.591Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
+2026-12-10T15:44:34.620Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
+2026-12-10T15:44:34.649Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
+2026-12-10T15:44:34.679Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process
+2026-12-10T15:44:40.246Z [DEBUG] [Query.streamInput] Starting to process input stream
+2026-12-10T15:44:40.275Z [DEBUG] [Query.streamInput] Processing message 1: user
+2026-12-10T15:44:40.403Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
+2026-12-10T15:44:40.434Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
+2026-12-10T15:44:40.457Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
+2026-12-10T15:44:40.484Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process

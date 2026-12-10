@@ -203,25 +203,58 @@ function buildAttemptOptions(
   };
 }
 
-function logInputConsumerMaterializationDecision(opts: {
-  source: 'waitForNextInput' | 'drainPending';
-  reconcileWhenEmpty: PendingMaterializationReconcileWhenEmpty;
-  activeTurnSteerability: PendingForegroundSteerability | undefined;
-  result: PendingMaterializationResult;
-}): void {
-  logger.infoFile('[pendingQueue] input consumer materialization decision', {
-    source: opts.source,
-    reconcileWhenEmpty: opts.reconcileWhenEmpty,
-    activeTurnSteerability: opts.activeTurnSteerability ?? 'unsteerable',
-    resultType: opts.result.type,
-    ...(opts.result.type === 'materialized'
-      ? {
-          localId: opts.result.localId,
-          seq: opts.result.seq,
-        }
-      : {}),
-    ...(opts.result.type === 'deferred' ? { deferredReason: opts.result.reason } : {}),
-  });
+type InputConsumerSource = 'waitForNextInput' | 'drainPending';
+
+/**
+ * File-level (info) record of each materialization decision one input consumer makes, logged once
+ * per change of state. A consumer that waits behind a foreground turn asks the server again on
+ * every wake and gets the same answer each time; logging every answer wrote about 2,500 identical
+ * lines per 10 minutes (incident of 2026-12-10). So a decision is logged when its
+ * (reconcileWhenEmpty, steerability, result, reason) differs from the last one logged for the same
+ * source, with the count of identical decisions since that line. Every materialized decision is
+ * logged: each names its own input.
+ */
+class InputConsumerDecisionLog {
+  private readonly lastBySource = new Map<InputConsumerSource, Readonly<{ key: string; repeats: number }>>();
+
+  observe(opts: Readonly<{
+    source: InputConsumerSource;
+    reconcileWhenEmpty: PendingMaterializationReconcileWhenEmpty;
+    activeTurnSteerability: PendingForegroundSteerability | undefined;
+    result: PendingMaterializationResult;
+  }>): void {
+    const activeTurnSteerability = opts.activeTurnSteerability ?? 'unsteerable';
+    const deferredReason = opts.result.type === 'deferred' ? opts.result.reason : undefined;
+    const last = this.lastBySource.get(opts.source);
+    if (opts.result.type === 'materialized') {
+      this.lastBySource.delete(opts.source);
+    } else {
+      const key = [opts.reconcileWhenEmpty, activeTurnSteerability, opts.result.type, deferredReason ?? ''].join('|');
+      if (last?.key === key) {
+        this.lastBySource.set(opts.source, { key, repeats: last.repeats + 1 });
+        return;
+      }
+      this.lastBySource.set(opts.source, { key, repeats: 0 });
+    }
+    try {
+      logger.infoFile('[pendingQueue] input consumer materialization decision', {
+        source: opts.source,
+        reconcileWhenEmpty: opts.reconcileWhenEmpty,
+        activeTurnSteerability,
+        resultType: opts.result.type,
+        ...(opts.result.type === 'materialized'
+          ? {
+              localId: opts.result.localId,
+              seq: opts.result.seq,
+            }
+          : {}),
+        ...(deferredReason ? { deferredReason } : {}),
+        ...(last && last.repeats > 0 ? { previousDecisionRepeats: last.repeats } : {}),
+      });
+    } catch {
+      // A diagnostic sink failure never changes input delivery.
+    }
+  }
 }
 
 /** An identical non-materialized answer is logged again at most once per this interval. */
@@ -242,6 +275,8 @@ type InputConsumerNoInputObservation =
  * line. A materialized answer ends the streak, so the next stall is logged at once.
  */
 class InputConsumerNoInputLog {
+  /** The same consumer's materialization decisions, logged once per change of state. */
+  readonly decisions = new InputConsumerDecisionLog();
   private lastKey: string | null = null;
   private lastLoggedAtMs = 0;
   private suppressedSinceLastLog = 0;
@@ -955,7 +990,7 @@ async function materializePendingMessage<Mode, Message>(
     }
     return null;
   }
-  logInputConsumerMaterializationDecision({
+  opts.noInputLog.decisions.observe({
     source: 'waitForNextInput',
     reconcileWhenEmpty,
     activeTurnSteerability,
@@ -1116,7 +1151,7 @@ async function materializeNextPendingForDrain(
         observation: { kind: 'answer', result: answer },
       }),
     );
-    logInputConsumerMaterializationDecision({
+    opts.noInputLog.decisions.observe({
       source: 'drainPending',
       reconcileWhenEmpty,
       activeTurnSteerability,
