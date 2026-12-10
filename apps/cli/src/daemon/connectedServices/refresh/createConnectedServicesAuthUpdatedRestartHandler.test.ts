@@ -1465,4 +1465,58 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
     } finally { queue.cancelAll('daemon_shutdown'); await pending; }
   });
 
+  it('checks an unproven required restart again after 60 s, doubling, bounded, instead of dropping it', async () => {
+    // build-master, 2026-12-10 09:15: the restart was refused as unproven once and never retried.
+    vi.useFakeTimers();
+    try {
+      const tracked = createTrackedSession({ pid: 1, sessionId: 's1' });
+      tracked.childProcess = { exitCode: null, signalCode: null } as NonNullable<TrackedSession['childProcess']>;
+      const reads: boolean[] = [];
+      let currentAfter = Number.POSITIVE_INFINITY;
+      const signals: number[] = [];
+      const handler = createConnectedServicesAuthUpdatedRestartHandler({
+        pidToTrackedSession: new Map([[1, tracked]]),
+        resolveLifecycleDescriptor: async () => createLifecycleDescriptor('claude', 'no_restart_required'),
+        resolveProcessGroupPid: () => 1, restartSignalDelayMs: 0,
+        requestRestartSignal: async (input) => {
+          if (!await input.shouldSignal?.()) return { signaled: false, notSignaledReason: 'activity_in_progress' };
+          signals.push(input.pid);
+          return { signaled: true };
+        },
+      });
+      const event = {
+        binding: { serviceId: 'claude-subscription' as const, profileId: 'work' },
+        affectedTargets: [{ pid: 1, agentId: 'claude' as const }],
+        requiredRestarts: new Map([[1, { tracked, sessionId: 's1', runtimeIdentityKey: 'runtime-1',
+          isCurrent: async () => { const current = reads.length >= currentAfter; reads.push(current); return current; },
+          requirement: { kind: 'restart_resume' as const, source: 'live_apply_refused' as const, serviceId: 'claude-subscription' as const,
+            profileId: 'work', groupId: null, generation: null, credentialRevision: 'csr_abcdefghijklmnopqrstuv' as const },
+        }]]),
+      };
+
+      currentAfter = 2;
+      await handler(event);
+      expect(signals).toEqual([]);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(reads).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual([false, false]);
+      expect(signals).toEqual([]);
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(reads).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(1);
+      // The third check proves the requirement; the restart is requested and its signal gate passes.
+      expect(signals).toEqual([1]);
+
+      // Never current: the retries stop after the bounded count.
+      reads.length = 0;
+      currentAfter = Number.POSITIVE_INFINITY;
+      await handler(event);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(reads).toHaveLength(5);
+      expect(signals).toEqual([1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
