@@ -788,6 +788,9 @@ model SessionPendingMessage {
     discardedAt      DateTime?
     discardedReason  String?
     createdAt        DateTime                   @default(now())
+    /// The original send time of a re-offered row; null for a row that was never re-offered.
+    /// Ordering keeps using createdAt and position; this field is what a reader is told.
+    sentAt           DateTime?
     updatedAt        DateTime                   @updatedAt
 
     @@unique([sessionId, localId])

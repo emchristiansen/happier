@@ -118,6 +118,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    sentAt: true,
                     updatedAt: true,
                 },
             });
@@ -163,7 +164,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     content,
                     requestedAction: requestedAction.data,
                     providerAction,
-                    createdAt: claimed.createdAt,
+                    createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
                 },
                 participantCursorsPending: [],
@@ -455,6 +456,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    sentAt: true,
                     updatedAt: true,
                 },
             });
@@ -777,7 +779,7 @@ async function materializeNextPendingMessageInTx(
                         content,
                         requestedAction,
                         providerAction,
-                        createdAt: nextPending.createdAt,
+                        createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
                     },
                     participantCursorsPending,
