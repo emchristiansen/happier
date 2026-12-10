@@ -129,6 +129,8 @@ async function materializeWithRuntimeActivityTail(
   options: ReturnType<typeof buildMaterializeOptions>,
   abortSignal: AbortSignal,
   observeAnswer: (result: PendingMaterializationResult) => void,
+  /** False for a claim that only extends a batch: its rows are already admitted, so it never waits. */
+  waitForRuntimeActivityTail = true,
 ): Promise<PendingMaterializationResult> {
   const first = await observePendingInputPhase(
     'materialize',
@@ -138,6 +140,7 @@ async function materializeWithRuntimeActivityTail(
     }),
   );
   observeAnswer(first);
+  if (!waitForRuntimeActivityTail) return first;
   if (first.type !== 'deferred' || first.reason !== 'runtime_activity_unknown') return first;
 
   while (!abortSignal.aborted) {
@@ -889,6 +892,7 @@ async function materializePendingMessage<Mode, Message>(
         pendingQueueDeliveryTiming,
         observation: { kind: 'answer', result: answer },
       }),
+      !opts.batchHeldLocalIds?.length,
     );
   } catch (error) {
     if (

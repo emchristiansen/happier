@@ -199,11 +199,11 @@ describe('MessageQueue2 claimed-row batches', () => {
 });
 
 describe('MessageQueue2 claimed-row order and room', () => {
-  it('keeps claimed rows pushed to the front in claim order, ahead of local input', async () => {
+  it('keeps fresh claims in claim order, ahead of local input', async () => {
     const queue = new MessageQueue2<string>((mode) => mode);
     queue.push('local', 'remote');
     for (const localId of ['l0', 'l1', 'l2']) {
-      queue.unshift(localId, 'remote', {
+      queue.pushClaimed(localId, 'remote', {
         userMessageLocalId: localId, providerAcceptancePending: true,
         pendingProviderAction: 'send', pendingRequestedAction: enqueue,
       });
@@ -211,6 +211,17 @@ describe('MessageQueue2 claimed-row order and room', () => {
     const batch = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
     expect(batch).toMatchObject({ userMessageLocalIds: ['l0'], riderLocalIds: ['l1', 'l2'] });
     await expect(queue.waitForMessagesAndGetAsString()).resolves.toMatchObject({ message: 'local' });
+  });
+
+  it('puts a returned batch back ahead of rows claimed after it', async () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    pushClaimed(queue, 'later claim', 'l1', { mode: 'plan' });
+    queue.unshift('returned batch', 'remote', {
+      userMessageLocalId: 'l0', providerAcceptancePending: true,
+      pendingProviderAction: 'send', pendingRequestedAction: enqueue,
+    });
+    await expect(queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits }))
+      .resolves.toMatchObject({ message: 'returned batch', userMessageLocalIds: ['l0'] });
   });
 
   it('keeps an unclaimed front push at the very front', async () => {

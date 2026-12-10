@@ -20,7 +20,7 @@ function serverQueue(count: number, opts?: { modeAt?: (index: number) => string;
     if (next >= count) return { type: 'no_pending' as const };
     const index = next;
     next += 1;
-    queue.unshift(opts?.textAt?.(index) ?? `m${index}`, { id: opts?.modeAt?.(index) ?? 'default' }, {
+    queue.pushClaimed(opts?.textAt?.(index) ?? `m${index}`, { id: opts?.modeAt?.(index) ?? 'default' }, {
       userMessageLocalId: `l${index}`,
       providerAcceptancePending: true,
       pendingProviderAction: 'send',
@@ -94,5 +94,34 @@ describe('SessionProviderInputConsumer batch claiming', () => {
     const batch = await nextBatch(consumer);
     expect(batch).toMatchObject({ userMessageLocalIds: ['l0'], message: 'm0' });
     expect(server.claimed()).toBe(1);
+  });
+});
+
+describe('SessionProviderInputConsumer batch claiming never holds an admitted row', () => {
+  it('returns the rows it has when an extending claim waits on runtime activity', async () => {
+    const queue = new MessageQueue2<TestMode>((mode) => mode.id);
+    let claims = 0;
+    const waitForTailChange = vi.fn(() => new Promise<boolean>(() => {}));
+    const session: SessionProviderInputConsumerSession = {
+      waitForProviderInputAdmission: async (signal) => !signal.aborted,
+      materializeNextPendingMessageSafely: async () => {
+        claims += 1;
+        if (claims > 1) return { type: 'deferred', reason: 'runtime_activity_unknown' } as Awaited<ReturnType<SessionProviderInputConsumerSession['materializeNextPendingMessageSafely']>>;
+        queue.pushClaimed('m0', { id: 'default' }, {
+          userMessageLocalId: 'l0', providerAcceptancePending: true,
+          pendingProviderAction: 'send', pendingRequestedAction: { v: 1, kind: 'enqueue' },
+        });
+        return { type: 'materialized', localId: 'l0' } as Awaited<ReturnType<SessionProviderInputConsumerSession['materializeNextPendingMessageSafely']>>;
+      },
+      waitForPendingEligibilityUpdate: async () => false,
+      bindPendingBatchRiders: vi.fn(),
+      readRuntimeActivitySnapshotTail: () => ({ sequence: 1, custody: {}, settlement: null }) as never,
+      waitForRuntimeActivitySnapshotTailChange: waitForTailChange,
+    };
+    const consumer = createSessionProviderInputConsumer({ messageQueue: queue, session });
+    const batch = await nextBatch(consumer);
+    expect(batch).toMatchObject({ message: 'm0', userMessageLocalIds: ['l0'] });
+    expect(claims).toBe(2);
+    expect(waitForTailChange).not.toHaveBeenCalled();
   });
 });

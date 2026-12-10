@@ -2825,10 +2825,17 @@ export class ApiSessionClient extends EventEmitter {
         }
 
         if (requestedLocalId !== undefined) return !this.canonicalPendingDeliveryByLocalId.has(requestedLocalId);
+        if (!batchHeldLocalIds?.length) return !this.hasMaterializationBlockingCanonicalPendingDelivery();
         // Rows the runner holds undispatched for the batch this claim would join do not hold it back.
-        const batchHeld = new Set(batchHeldLocalIds ?? []);
-        return this.listMaterializationBlockingCanonicalPendingDeliveryLocalIds()
-            .every((localId) => batchHeld.has(localId));
+        // Any other unaccepted claim does, a steer included: steer pipelining serves an active
+        // turn, and a batch extension must not overtake input the provider has not yet taken.
+        const batchHeld = new Set(batchHeldLocalIds);
+        return [...this.canonicalPendingDeliveryByLocalId.keys()].every((localId) => (
+            batchHeld.has(localId)
+            || this.providerInputTerminalOutcomeByLocalId.has(localId)
+            || this.canonicalPendingDeliveryBlocks.has(localId)
+            || this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId)
+        ));
     }
 
     private hasMaterializationBlockingCanonicalPendingDelivery(): boolean {

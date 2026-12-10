@@ -204,3 +204,24 @@ describe('pending batch riders share the carrier turn', () => {
     expect(settled).toEqual(['carrier', 'rider-1']);
   });
 });
+
+describe('claims held for a batch and outstanding steers', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hold back the next claim while an unrelated steer awaits acceptance', async () => {
+    const { client, observe } = await createBatchClient(['held-0']);
+    const internals = client as unknown as {
+      canonicalPendingDeliveryByLocalId: Map<string, { state: { mode: 'provider'; unresolved: true }; providerAction?: 'steer' }>;
+      reconcileCanonicalPendingDeliveriesBeforeMaterialization(
+        requestedLocalId?: string, batchHeldLocalIds?: readonly string[],
+      ): Promise<boolean>;
+    };
+    await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(true);
+    internals.canonicalPendingDeliveryByLocalId.set('steer-0', { state: { mode: 'provider', unresolved: true }, providerAction: 'steer' });
+    await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(false);
+    observe({ kind: 'accepted', localId: 'steer-0' });
+    await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(true);
+  });
+});

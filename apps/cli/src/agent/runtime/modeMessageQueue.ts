@@ -267,10 +267,36 @@ export class MessageQueue2<Mode, Message = string> {
     }
   }
 
+  /** Put a message at the very front, as a returned (already dequeued) batch must go. */
   unshift(
     message: Message,
     mode: Mode,
     opts?: EnqueueMessageOptions,
+  ): void {
+    this.insertAt(message, mode, opts, () => 0);
+  }
+
+  /**
+   * Queue a freshly claimed Pending row ahead of local input but behind rows claimed before it:
+   * claims arrive in the server's delivery order, and a batch keeps that order. A batch returned
+   * after a failed dispatch uses `unshift` instead, so it stays ahead of later claims.
+   */
+  pushClaimed(
+    message: Message,
+    mode: Mode,
+    opts?: EnqueueMessageOptions,
+  ): void {
+    this.insertAt(message, mode, opts, () => {
+      const index = this.queue.findIndex((queued) => !isClaimedRow(queued));
+      return index === -1 ? this.queue.length : index;
+    });
+  }
+
+  private insertAt(
+    message: Message,
+    mode: Mode,
+    opts: EnqueueMessageOptions | undefined,
+    resolveIndex: () => number,
   ): void {
     if (this.closed) {
       throw new Error('Cannot unshift to closed queue');
@@ -291,10 +317,7 @@ export class MessageQueue2<Mode, Message = string> {
       ...(opts?.pendingProviderAction ? { pendingProviderAction: opts.pendingProviderAction } : {}),
       ...(opts?.pendingRequestedAction ? { pendingRequestedAction: opts.pendingRequestedAction } : {}),
     };
-    // A claimed row goes ahead of local input but behind rows claimed before it: claims arrive in
-    // the server's delivery order, and a batch keeps that order.
-    const insertAt = isClaimedRow(item) ? this.queue.findIndex((queued) => !isClaimedRow(queued)) : 0;
-    this.queue.splice(insertAt === -1 ? this.queue.length : insertAt, 0, item);
+    this.queue.splice(resolveIndex(), 0, item);
 
     if (this.onMessageHandler) {
       this.onMessageHandler(message, mode);

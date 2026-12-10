@@ -1105,7 +1105,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         }
 
         if (deliveryInfo?.pendingProviderAction) {
-            messageQueue.unshift(baseQueuedText, enhancedMode, deliveryAttribution);
+            messageQueue.pushClaimed(baseQueuedText, enhancedMode, deliveryAttribution);
         } else {
             messageQueue.push(baseQueuedText, enhancedMode, deliveryAttribution);
         }
@@ -2047,7 +2047,7 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                     }
 
                     if (deliveryInfo?.pendingProviderAction) {
-                        messageQueue.unshift(baseQueuedText, enhancedMode, deliveryAttribution);
+                        messageQueue.pushClaimed(baseQueuedText, enhancedMode, deliveryAttribution);
                     } else {
                         messageQueue.push(baseQueuedText, enhancedMode, deliveryAttribution);
                     }
