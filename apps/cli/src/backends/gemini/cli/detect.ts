@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 
 import type { CliDetectSpec } from '@/backends/types';
@@ -28,7 +29,7 @@ export function resolveGeminiAcpFlag(params: Readonly<{
     },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 2_000,
+    timeout: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); an expired probe picked the default flag.
     maxBuffer: 256 * 1024,
   });
 

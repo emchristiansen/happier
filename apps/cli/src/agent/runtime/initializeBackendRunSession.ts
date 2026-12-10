@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission'
 import type { ApiClient } from '@/api/api'
 import { serializeAxiosErrorForLog } from '@/api/client/serializeAxiosErrorForLog'
@@ -368,7 +369,7 @@ export async function initializeBackendRunSession(
     let snapshotError: unknown = null
     let daemonReportMetadata = opts.metadata
     try {
-      snapshot = await session.ensureMetadataSnapshot({ timeoutMs: 30_000 })
+      snapshot = await session.ensureMetadataSnapshot({ timeoutMs: TIMEOUT_FLOOR_MS }) // Eric, 2026-12-09: timeouts are at least 60 s (was 30 s).
     } catch (error) {
       snapshotError = error
       opts.onAttachMetadataSnapshotError?.(error)

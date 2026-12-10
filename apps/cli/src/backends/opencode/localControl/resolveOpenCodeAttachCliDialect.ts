@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { isOpenCodeServerReadyResponse } from '@/backends/opencode/server/openCodeServerReadiness';
 
 /**
@@ -32,7 +33,7 @@ export async function resolveOpenCodeAttachCliDialect(params: Readonly<{
   if (params.launchApiGeneration === 'v2') return 'v2';
 
   const fetchFn = params.fetchFn ?? fetch;
-  const timeoutMs = typeof params.timeoutMs === 'number' && params.timeoutMs > 0 ? params.timeoutMs : 1_500;
+  const timeoutMs = typeof params.timeoutMs === 'number' && params.timeoutMs > 0 ? params.timeoutMs : TIMEOUT_FLOOR_MS; // Eric, 2026-12-09: timeouts are at least 60 s (was 1.5 s).
   const baseUrl = params.baseUrl.replace(/\/+$/u, '');
   const probe = async (path: string): Promise<boolean> => {
     const ctrl = new AbortController();

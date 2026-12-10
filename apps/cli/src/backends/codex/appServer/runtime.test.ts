@@ -4326,7 +4326,8 @@ describe('createCodexAppServerRuntime', () => {
         });
 
         const cancel = runtime.cancel();
-        await new Promise((resolve) => setTimeout(resolve, 75));
+        // The first startup-gap pause is 50 ms plus up to half again as jitter (codexAppServerRetryBackoff.ts).
+        await new Promise((resolve) => setTimeout(resolve, 200));
 
         const requestsBeforeTerminal = (await readFile(requestLogPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
         expect(requestsBeforeTerminal.filter((entry: { method: string }) => entry.method === 'turn/interrupt')).toEqual([

@@ -191,6 +191,8 @@ function createAttachedBackend(fake: ReturnType<typeof createFakeAttachedPi>, en
     command: 'pi',
     args: [],
     env,
+    // Tests only: lets HAPPIER_PI_RPC_* timeout overrides go under the 60 s floor (Eric, 2026-12-09), as before it.
+    envTimeoutFloorMs: 1,
     happierSessionId: 'happier-session-1',
     toolsBridgeConfigText: JSON.stringify({ probe: true }),
     channelHost: fake.host,

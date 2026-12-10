@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 /**
  * AcpBackend - Agent Client Protocol backend using official SDK
  *
@@ -237,7 +238,8 @@ function resolveAcpPlanTurnId(turnGeneration: unknown): string {
 
 const DEFAULT_POST_PROMPT_NO_UPDATES_TIMEOUT_MS: number | null = null;
 const DEFAULT_PROMPT_LIVENESS_TIMEOUT_MS: number | null = null;
-const PROMPT_CANCEL_SETTLEMENT_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 5 s; on expiry the ACP connection is closed and restarted.
+const PROMPT_CANCEL_SETTLEMENT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 // Reuse the established disposal budget for every graceful native teardown.
 const GRACEFUL_TEARDOWN_BOUND_MS = 2_000;

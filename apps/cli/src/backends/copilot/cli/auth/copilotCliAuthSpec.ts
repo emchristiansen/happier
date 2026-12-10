@@ -1,15 +1,17 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createCatalogCliAuthSpec } from '@/capabilities/cliAuth/createCatalogCliAuthSpec';
 import { resolveCommonApiKeyStatus, runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
 import type { CliAuthSpec } from '@/backends/types';
 
-const DEFAULT_COPILOT_CLI_AUTH_PROBE_TIMEOUT_MS = 1_500;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 1.5 s; an expired probe misreports the auth state. Overrides are floored too.
+const DEFAULT_COPILOT_CLI_AUTH_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveCopilotCliAuthProbeTimeoutMs(): number {
   const raw = process.env.HAPPIER_COPILOT_CLI_AUTH_PROBE_TIMEOUT_MS;
   const normalized = typeof raw === 'string' ? raw.replaceAll('_', '').trim() : '';
   const parsed = normalized ? Number(normalized) : Number.NaN;
   if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed;
+    return Math.max(TIMEOUT_FLOOR_MS, parsed);
   }
   return DEFAULT_COPILOT_CLI_AUTH_PROBE_TIMEOUT_MS;
 }

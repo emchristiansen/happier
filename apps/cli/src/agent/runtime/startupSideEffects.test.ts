@@ -6,6 +6,8 @@ import { readTerminalAttachmentInfo } from '@/terminal/attachment/terminalAttach
 import {
   DAEMON_READINESS_ANSWERED_WAIT_CEILING_MS,
   DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS,
+  NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS,
+  NON_DAEMON_STARTED_REPORT_RETRY_WINDOW_MS,
   primeAgentStateForUi,
   reportSessionToDaemonIfRunning,
   resolveTerminalAttachmentPersistenceBinding,
@@ -131,7 +133,7 @@ describe('startup side effects: daemon session reporting retry', () => {
       { ...commonDeps, onReported: onSecondReported },
     );
 
-    releaseFirstAttempt({ error: 'No daemon running, no state file found' });
+    releaseFirstAttempt({ error: 'fetch failed: connect ECONNREFUSED 127.0.0.1' /* a daemon that is restarting; "no daemon running" is final for a terminal session without autostart */ });
     await Promise.all([first, second]);
 
     expect(notifyDaemonSessionStartedFn).toHaveBeenCalledTimes(2);
@@ -165,7 +167,7 @@ describe('startup side effects: daemon session reporting retry', () => {
 
   it('retries transient daemon-unavailable errors and succeeds', async () => {
     const errors = [
-      { error: 'No daemon running, no state file found' },
+      { error: 'fetch failed: connect ECONNREFUSED 127.0.0.1' /* a daemon that is restarting; "no daemon running" is final for a terminal session without autostart */ },
       { error: 'Request failed: /session-started, HTTP 503 (session_startup_reconciliation_failed)' },
       {},
     ];
@@ -194,7 +196,7 @@ describe('startup side effects: daemon session reporting retry', () => {
 
   it('invokes the daemon-reported callback after a retry succeeds', async () => {
     const errors = [
-      { error: 'No daemon running, no state file found' },
+      { error: 'fetch failed: connect ECONNREFUSED 127.0.0.1' /* a daemon that is restarting; "no daemon running" is final for a terminal session without autostart */ },
       {},
     ];
     let calls = 0;
@@ -269,7 +271,8 @@ describe('startup side effects: daemon session reporting retry', () => {
       },
     );
 
-    expect(observedTimeouts).toEqual([2_500, DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS]);
+    expect(NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS).toBe(60_000);
+    expect(observedTimeouts).toEqual([NON_DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS, DAEMON_STARTED_REPORT_ATTEMPT_TIMEOUT_MS]);
   });
 
   it('uses a longer default retry window for daemon-started sessions', async () => {
@@ -484,16 +487,17 @@ describe('startup side effects: daemon session reporting retry', () => {
     expect(now).toBeLessThan(91_000);
   });
 
-  it('uses a longer default retry window when daemon autostart is enabled for terminal sessions', async () => {
+  it.each([['enabled', '1', 13], ['disabled', undefined, 1]] as const)('treats "no daemon running" as temporary for a terminal session only with daemon autostart (autostart %s)', async (_label, autostart, expectedCalls) => {
     const previousAutostart = process.env.HAPPIER_SESSION_AUTOSTART_DAEMON;
-    process.env.HAPPIER_SESSION_AUTOSTART_DAEMON = '1';
+    if (autostart === undefined) delete process.env.HAPPIER_SESSION_AUTOSTART_DAEMON;
+    else process.env.HAPPIER_SESSION_AUTOSTART_DAEMON = autostart;
 
     try {
       let calls = 0;
       let now = 0;
 
       await reportSessionToDaemonIfRunning(
-        { sessionId: 'session-5', metadata: metadataStub },
+        { sessionId: `session-5-${_label}`, metadata: metadataStub },
         {
           notifyDaemonSessionStartedFn: async () => {
             calls++;
@@ -508,9 +512,10 @@ describe('startup side effects: daemon session reporting retry', () => {
         },
       );
 
-      // With daemon autostart enabled we should keep retrying past the old 10s terminal window:
-      // attempt at t=0, 10s, 20s, 30s (then stop).
-      expect(calls).toBe(4);
+      // With autostart a daemon may still appear, so the two-attempt window applies (Eric, 2026-12-09: timeouts are at
+      // least 60 s): attempts at t=0, 10 s, ..., 120 s. Without it "no daemon running" is final after one attempt.
+      expect(NON_DAEMON_STARTED_REPORT_RETRY_WINDOW_MS).toBe(120_000);
+      expect(calls).toBe(expectedCalls);
     } finally {
       if (previousAutostart === undefined) delete process.env.HAPPIER_SESSION_AUTOSTART_DAEMON;
       else process.env.HAPPIER_SESSION_AUTOSTART_DAEMON = previousAutostart;

@@ -49,6 +49,7 @@ import type { SessionProviderInputConsumer } from '@/agent/runtime/sessionInput/
 import { readJsonlFileForward } from '@/api/directSessions/filePaging/jsonlForwardReader';
 import { readClaudeTranscriptRecordSessionId } from './utils/readClaudeTranscriptRecordSessionId';
 import { readSessionTranscriptStorage } from '@/agent/runtime/readSessionTranscriptStorage';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type SessionFoundInfo = {
     sessionId: string;
@@ -1097,7 +1098,8 @@ export class Session {
      * Used to avoid switching modes before the session is actually initialized on disk.
      */
     waitForSessionFound = async (opts: { timeoutMs?: number; requireTranscriptPath?: boolean } = {}): Promise<SessionFoundInfo | null> => {
-        const timeoutMs = opts.timeoutMs ?? 2000;
+        // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); on expiry the switch went ahead without the session id.
+        const timeoutMs = opts.timeoutMs ?? TIMEOUT_FLOOR_MS;
         const requireTranscriptPath = opts.requireTranscriptPath ?? false;
 
         const isReady = (): boolean => {

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
@@ -89,7 +90,8 @@ export async function reconcileCodexResumeRolloutPath(params: Readonly<{
   let database: SqliteDatabaseSync | null = null;
   try {
     database = openSqliteDatabaseSync(databasePath);
-    database.exec('PRAGMA busy_timeout = 5000');
+    // Eric, 2026-12-09: timeouts are at least 60 s (busy_timeout was 5 s; expiry fails with a busy error).
+    database.exec(`PRAGMA busy_timeout = ${TIMEOUT_FLOOR_MS}`);
     if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'threads'").get()) return true;
     const indexedPath = readRolloutPath(database, id);
     if (!indexedPath || await resolveExistingCodexRolloutPath(indexedPath)) return true;

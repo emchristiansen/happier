@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import {
@@ -58,6 +58,18 @@ import type { OpenCodeGlobalEvent } from './types';
 import { ProviderEnforcedPermissionHandler } from '@/agent/permissions/ProviderEnforcedPermissionHandler';
 import { createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import type { AgentState } from '@/api/types';
+
+// The env-override floor these tests ran under before the 60 s floor (Eric, 2026-12-09); they drive short timeouts with fake timers.
+const OLD_ENV_TIMEOUT_FLOOR_MS = 25;
+
+// Restores, for one test, the timeout defaults these real-timer tests were written against (2.5 s and 15 s) before the 60 s floor.
+function stubOldOpenCodeTimeoutDefaults(): void {
+  vi.stubEnv('HAPPIER_OPENCODE_SERVER_ABORT_TIMEOUT_MS', '2500');
+  vi.stubEnv('HAPPIER_OPENCODE_SERVER_SESSION_DIFF_TIMEOUT_MS', '2500');
+  vi.stubEnv('HAPPIER_OPENCODE_SERVER_IDLE_PENDING_TOOL_FORWARDING_TIMEOUT_MS', '2500');
+  vi.stubEnv('HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS', '15000');
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+}
 
 // Keep the real filesystem by default; individual image tests can pause the open boundary.
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -551,6 +563,7 @@ async function beginOpenCodePromptForTest(opts?: {
     onThinkingChange,
     getPermissionMode: opts?.getPermissionMode,
   }, {
+    envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
     createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
   });
 
@@ -965,6 +978,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -991,6 +1005,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1029,6 +1044,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
     const firstRuntime = createRuntime(firstClient, 'happy_sess_first');
@@ -1065,6 +1081,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1111,6 +1128,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1175,6 +1193,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1221,6 +1240,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1259,6 +1279,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1298,6 +1319,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1347,6 +1369,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1392,6 +1415,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1523,6 +1547,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1617,6 +1642,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => {
         const next = clients.shift();
         if (!next) throw new Error('No fake OpenCode client available');
@@ -1676,6 +1702,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => {
         const next = clients.shift();
         if (!next) throw new Error('No fake OpenCode client available');
@@ -1737,6 +1764,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1779,6 +1807,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1824,6 +1853,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1869,6 +1899,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -1967,6 +1998,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2012,6 +2044,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2064,6 +2097,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2088,6 +2122,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'read-only',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2136,6 +2171,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2212,6 +2248,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2417,6 +2454,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       env: {},
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2494,6 +2532,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2524,6 +2563,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -2547,6 +2587,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'safe-yolo',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2579,6 +2620,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'read-only',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2611,6 +2653,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'yolo',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2641,6 +2684,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange,
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2731,6 +2775,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange,
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2826,6 +2871,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2892,6 +2938,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2929,6 +2976,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -2968,6 +3016,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3024,6 +3073,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3069,6 +3119,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3132,6 +3183,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3182,6 +3234,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange,
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3205,6 +3258,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3256,6 +3310,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3292,6 +3347,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3333,6 +3389,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3371,6 +3428,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3429,6 +3487,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3486,6 +3545,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3534,6 +3594,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3588,6 +3649,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3644,6 +3706,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3771,6 +3834,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -3817,6 +3881,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3876,6 +3941,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3914,6 +3980,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -3962,6 +4029,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4024,6 +4092,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -4070,6 +4139,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4138,6 +4208,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -4216,6 +4287,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -4317,6 +4389,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -4381,6 +4454,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -4442,6 +4516,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -4512,6 +4587,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -4550,6 +4626,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4584,6 +4661,7 @@ describe('createOpenCodeServerRuntime', () => {
   });
 
   it('does not crash if session.error rejects the turn during prompt_async', async () => {
+    stubOldOpenCodeTimeoutDefaults();
     const client = createFakeClient() as any;
     client.sessionPromptAsync = vi.fn(async () => {
       client.__emit({
@@ -4601,6 +4679,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4624,6 +4703,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'default',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4664,6 +4744,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'read-only',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4708,6 +4789,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
         getPermissionMode: () => 'read-only',
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -4779,6 +4861,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'default',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4846,6 +4929,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'yolo',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4886,6 +4970,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'default',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4926,6 +5011,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       getPermissionMode: () => 'default',
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -4972,6 +5058,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
     try {
@@ -5015,6 +5102,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5062,6 +5150,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5128,6 +5217,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5197,6 +5287,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5387,6 +5478,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5440,6 +5532,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5496,6 +5589,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5561,6 +5655,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5618,6 +5713,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: permissionHandler as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -5835,6 +5931,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -5915,6 +6012,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -5991,6 +6089,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -6073,6 +6172,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -6138,6 +6238,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -6201,6 +6302,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -6277,6 +6379,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -6385,6 +6488,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -7328,6 +7432,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -7746,6 +7851,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
     try {
@@ -7843,6 +7949,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
       });
       await runtime.startOrLoad({});
@@ -8079,6 +8186,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -8166,6 +8274,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
       try {
@@ -8233,6 +8342,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -8302,6 +8412,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -8394,6 +8505,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -8462,6 +8574,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -8535,6 +8648,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -8594,6 +8708,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -8665,6 +8780,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -8772,6 +8888,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -8916,6 +9033,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -8979,6 +9097,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -9028,6 +9147,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9112,6 +9232,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9224,6 +9345,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9327,6 +9449,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9390,6 +9513,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9466,6 +9590,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -9533,6 +9658,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9607,6 +9733,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -9663,6 +9790,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -9709,6 +9837,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9753,6 +9882,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9781,6 +9911,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9833,6 +9964,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -9897,6 +10029,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -9958,6 +10091,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10007,6 +10141,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10077,6 +10212,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -10165,6 +10301,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10226,6 +10363,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10269,6 +10407,7 @@ describe('createOpenCodeServerRuntime', () => {
 	  });
 
   it('emits tool-call for tool parts on message.part.created (reduces perceived batching)', async () => {
+    stubOldOpenCodeTimeoutDefaults();
     const client = createFakeClient();
     const session = createFakeSession();
     const runtime = createOpenCodeServerRuntime({
@@ -10279,6 +10418,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10392,6 +10532,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10453,6 +10594,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10494,6 +10636,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10526,6 +10669,7 @@ describe('createOpenCodeServerRuntime', () => {
       onThinkingChange: vi.fn(),
       pendingQueue,
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client,
     });
 
@@ -10567,6 +10711,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10811,6 +10956,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -10961,6 +11107,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -11073,6 +11220,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -11161,6 +11309,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -11272,6 +11421,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -11349,6 +11499,7 @@ describe('createOpenCodeServerRuntime', () => {
   });
 
   it('drains queued Task child deltas before resolving idle so live sidechain streaming is not dropped', async () => {
+    stubOldOpenCodeTimeoutDefaults();
     const client = createFakeClient() as any;
     client.sessionMessagesList = vi.fn(async () => ([] as unknown[]));
 
@@ -11376,6 +11527,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
       },
       {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       },
     );
@@ -11476,6 +11628,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: { handleToolCall: vi.fn(async () => ({ decision: 'approved' })) } as any,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as any,
     });
 
@@ -11580,6 +11733,7 @@ describe('createOpenCodeServerRuntime', () => {
         permissionHandler: permissionHandler as any,
         onThinkingChange: vi.fn(),
       }, {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       });
 
@@ -11710,6 +11864,7 @@ describe('createOpenCodeServerRuntime', () => {
           onThinkingChange: vi.fn(),
         },
         {
+          envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
           createClient: async () => client as any,
         },
       );
@@ -11747,6 +11902,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
       },
       {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       },
     );
@@ -11783,6 +11939,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
       },
       {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
       },
     );
@@ -11840,6 +11997,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
       },
       {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       },
     );
@@ -11873,6 +12031,7 @@ describe('createOpenCodeServerRuntime', () => {
         onThinkingChange: vi.fn(),
       },
       {
+        envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
         createClient: async () => client as any,
       },
     );
@@ -12078,6 +12237,7 @@ describe('createOpenCodeServerRuntime', () => {
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
 
@@ -12864,6 +13024,7 @@ describe('createOpenCodeServerRuntime managed-server generation recovery (Lane E
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange,
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async (clientParams) => {
         capturedOnChange = clientParams.onManagedServerIdentityChanged ?? null;
         return client as unknown as OpenCodeServerRuntimeClient;
@@ -12958,6 +13119,7 @@ describe('createOpenCodeServerRuntime managed-server generation recovery (Lane E
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async (clientParams) => {
         capturedOnChange = clientParams.onManagedServerIdentityChanged ?? null;
         return client as unknown as OpenCodeServerRuntimeClient;
@@ -13015,6 +13177,7 @@ describe('createOpenCodeServerRuntime origin-agnostic transcript projection (Lan
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
     await runtime.startOrLoad({});
@@ -13169,6 +13332,7 @@ describe('createOpenCodeServerRuntime — connected-service broker preflight (fa
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
     return { client, session, runtime };
@@ -13483,6 +13647,7 @@ describe('createOpenCodeServerRuntime — connected-service broker preflight (fa
       permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
       onThinkingChange: vi.fn(),
     }, {
+      envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
       createClient: async () => {
         const next = clients.shift();
         if (!next) throw new Error('No fake OpenCode client available');

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ProviderAttachReachability } from '@/backends/types';
 
 import { resolveOpenCodeAttachTargetAuthHeaders } from '@/backends/opencode/localControl/openCodeAttachTargetAuth';
@@ -44,7 +45,7 @@ export async function probeOpenCodeProviderAttachReachability(params: Readonly<{
     await resolveOpenCodeAttachCliDialect({
       baseUrl: target.baseUrl,
       headers,
-      timeoutMs: params.timeoutMs ?? 1_500,
+      timeoutMs: params.timeoutMs ?? TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 1.5 s).
       ...(params.fetchFn ? { fetchFn: params.fetchFn } : {}),
     });
     return { reachable: true };

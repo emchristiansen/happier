@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -544,7 +545,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         let snapshot: unknown = null;
         let snapshotError: unknown = null;
         try {
-            snapshot = await session.ensureMetadataSnapshot({ timeoutMs: 30_000 });
+            snapshot = await session.ensureMetadataSnapshot({ timeoutMs: TIMEOUT_FLOOR_MS }); // Eric, 2026-12-09: timeouts are at least 60 s (was 30 s).
         } catch (error) {
             snapshotError = error;
         }
@@ -1754,8 +1755,11 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                 // Let the daemon track externally started terminal sessions immediately, even if
                 // upstream session creation is delayed. A later report with the real session id
                 // will reconcile the tracked session record.
+                // Sent in the background: startup never waits on the daemon report, which may retry for minutes.
                 if (startedBy === 'terminal') {
-                    await reportSessionToDaemonIfRunning({ sessionId: `PID-${process.pid}`, metadata });
+                    void reportSessionToDaemonIfRunning({ sessionId: `PID-${process.pid}`, metadata }).catch((error) => {
+                        logger.debug('[claude] Terminal PID daemon report failed (non-fatal)', error);
+                    });
                 }
 
                 if (signal.aborted) return;

@@ -10,6 +10,9 @@ import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '@/daemon/connected
 
 import { PiRpcBackend } from './PiRpcBackend';
 
+// The env-override floor these tests ran under before the 60 s floor (Eric, 2026-12-09); they use short real timeouts.
+const OLD_ENV_TIMEOUT_FLOOR_MS = 1;
+
 type PrivatePendingTurnBackend = {
   createPendingTurn(timeoutMs: number): { promise: Promise<void> };
 };
@@ -619,6 +622,7 @@ function createBackend(params: Readonly<{
   env?: Record<string, string>;
 }>): PiRpcBackend {
   return new PiRpcBackend({
+    envTimeoutFloorMs: OLD_ENV_TIMEOUT_FLOOR_MS,
     cwd: params.workDir,
     command: process.execPath,
     args: [params.scriptPath],

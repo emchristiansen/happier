@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { randomUUID } from 'node:crypto';
 
 import type {
@@ -23,8 +24,10 @@ import { emitClaudeUnifiedInjectionDraftGuard, emitClaudeUnifiedInjectionOutcome
 // arm their own retry timer (live-proven starvation, runner pid 20327).
 const DRAFT_GUARD_RETRY_MS = 2_000;
 const DRAFT_GUARD_BACKOFF_RETRY_MS = 30_000;
-export const DEFAULT_DRAFT_GUARD_STARVATION_THRESHOLD_MS = 15_000;
-const MIN_DRAFT_GUARD_STARVATION_THRESHOLD_MS = 1_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The threshold was 15 s and its floor 1 s; declaring starvation moves the
+// retry to the back-off level and escalates.
+export const DEFAULT_DRAFT_GUARD_STARVATION_THRESHOLD_MS = TIMEOUT_FLOOR_MS;
+const MIN_DRAFT_GUARD_STARVATION_THRESHOLD_MS = TIMEOUT_FLOOR_MS;
 const MAX_DRAFT_GUARD_STARVATION_THRESHOLD_MS = 5 * 60_000;
 
 function resolveDraftGuardStarvationThresholdMs(value: number | undefined): number {

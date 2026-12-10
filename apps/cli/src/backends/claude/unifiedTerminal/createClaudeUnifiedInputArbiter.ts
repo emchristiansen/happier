@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { resolveTerminalInjectionReadiness, TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAKE_MS } from '@/agent/runtime/terminal/injection/arbiter';
 import type { TerminalInputInjectionResult, TerminalLifecycleObservation, TerminalTurnState } from '@/agent/runtime/terminal/_types';
 import { isNonSteerablePromptPayload, parseSpecialCommand } from '@/cli/parsers/specialCommands';
@@ -41,7 +42,9 @@ const DEFAULT_BUSY_TURN_FALLBACK_WAKE_MS = TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAK
 // deferred ui_pending prompt starves forever (incident cmq7pyqkj, L1). When NO provider
 // lifecycle activity is observed for this bounded window, the turn is treated as not
 // running and the prompt drains normally as a new turn (never as an in-flight steer).
-const DEFAULT_STALE_TURN_RECOVERY_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 30 s; a provider that is only slow then got the next prompt as a
+// duplicate turn.
+const DEFAULT_STALE_TURN_RECOVERY_MS = TIMEOUT_FLOOR_MS;
 // A deferral (readiness gate or adapter injection result) that carries NO retryAfterMs used to
 // park the head batch with no timer at all: scheduleRetryDrain(undefined) was a silent no-op, the
 // pump stayed paused on arbiter backpressure, and a claimed pending row wedged in "delivering"

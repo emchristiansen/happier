@@ -223,6 +223,9 @@ describe.skipIf(process.platform !== 'linux')('readCodexNativeStartupVersion', (
         { command: executable, args: ['app-server'] },
         { PATH: process.env.PATH, CODEX_SQLITE_HOME: join(state.homedir, 'sqlite') },
         state.homedir,
+        undefined,
+        // The production deadline is TIMEOUT_FLOOR_MS (Eric, 2026-12-09); this test drives the old 5 s one.
+        5_000,
       )).resolves.toBe('');
       expect(Date.now() - startedAt).toBeLessThan(9_000);
       const probePid = Number.parseInt(await readFile(pidPath, 'utf8'), 10);
