@@ -7,6 +7,7 @@ import { logger } from '@/ui/logger';
 import type { BoundProfile } from './refreshTypes';
 
 export type CredentialHealthReprobeState = Readonly<{
+  credentialRevision: string;
   failureCount: number;
   nextProbeAt: number;
 }>;

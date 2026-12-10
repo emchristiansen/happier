@@ -31,6 +31,15 @@ describe('CapabilitiesSchema (server capabilities)', () => {
     }).success).toBe(false);
   });
 
+  it('advertises terminal handoff independently from existing Pending protocol versions', () => {
+    const legacySession = { pendingInput: { protocolVersion: 2 } };
+
+    expect(CapabilitiesSchema.parse({ session: legacySession }).session.pendingTerminalHandoff).toBeUndefined();
+    expect(CapabilitiesSchema.parse({
+      session: { ...legacySession, pendingTerminalHandoff: true },
+    }).session.pendingTerminalHandoff).toBe(true);
+  });
+
   it('parses server identity capabilities outside the strict server capability object', () => {
     const parsed = CapabilitiesSchema.parse({
       server: {
@@ -157,14 +166,14 @@ describe('CapabilitiesSchema (server capabilities)', () => {
     });
   });
 
-  it('parses server retention capabilities when provided', () => {
+  it.each(['delete_inactive', 'remove_cloud_copy'])('parses %s server retention capabilities', (mode) => {
     const parsed = CapabilitiesSchema.parse({
       server: {
         retention: {
           policyVersion: 1,
           enabled: true,
           sessions: {
-            mode: 'delete_inactive',
+            mode,
             inactivityDays: 30,
             requires: ['updatedAt', 'lastActiveAt'],
           },
@@ -189,7 +198,7 @@ describe('CapabilitiesSchema (server capabilities)', () => {
       policyVersion: 1,
       enabled: true,
       sessions: {
-        mode: 'delete_inactive',
+        mode,
         inactivityDays: 30,
         requires: ['updatedAt', 'lastActiveAt'],
       },

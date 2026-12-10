@@ -72,6 +72,32 @@ function applyResults(
 }
 
 describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
+  it('leaves a running Antigravity Worker on its own OAuth refresh path', async () => {
+    const applyRefreshedAuth = vi.fn<RefreshedConnectedServiceAuthApplication>(async () => ({ ok: true, action: 'restart_requested' }));
+    const restartAfterAuthUpdated = vi.fn();
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth, restartAfterAuthUpdated, onRestartRequired: vi.fn(), ...unlockedSessions(),
+    });
+    const target = spawnTarget({ pid: 1, sessionId: 's1', agentId: 'agy', serviceId: 'antigravity', profileId: 'work' });
+
+    const event = refreshEvent('antigravity', 'work', [{
+      ...target,
+      selectionsByServiceId: new Map([['antigravity', {
+        kind: 'group', serviceId: 'antigravity', groupId: 'pool', generation: 1,
+        activeProfileId: 'work', fallbackProfileId: 'work', credentialRevision: null,
+      }]]),
+    }]);
+    await handler(event);
+    await handler({ ...event, trigger: 'reconnect_propagation', mutation: 'replaced' });
+
+    expect(applyRefreshedAuth).not.toHaveBeenCalled();
+    expect(restartAfterAuthUpdated).not.toHaveBeenCalled();
+
+    const deletion = { ...event, trigger: 'reconnect_propagation', mutation: 'deleted' } as const;
+    await handler(deletion);
+    expect(restartAfterAuthUpdated).toHaveBeenCalledWith(deletion);
+  });
+
   it('turns a refused live application into a restart requirement, without throwing, and reports a target it cannot capture', async () => {
     // Regression: this used to throw connected_service_refreshed_auth_application_failed:
     // hot_apply_restart_required, which escaped the account changes sync before its cursor saved.

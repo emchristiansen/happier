@@ -1612,6 +1612,7 @@ export async function claudeRemoteLauncher(
                     await replaySeedRetirement.drain();
                     const resolution = await resolveClaudeQueuedPromptForDispatch({
                         sessionClient: session.client,
+                        sessionDirectory: session.path,
                         batch,
                         didBootstrap: didReplaySeedBootstrap,
                     });
@@ -2023,6 +2024,9 @@ export async function claudeRemoteLauncher(
                         acceptedPrompt: Parameters<NonNullable<ClaudeUnifiedTerminalSessionOptions['onTerminalPromptInjected']>>[0],
                     ) => {
                         await unifiedBinding.sessionOptions.onTerminalPromptInjected?.(acceptedPrompt);
+                    },
+                    onHostPromptSubmitted: (uuid: string) => {
+                        session.client.recordClaudeJsonlMessageConsumed?.({ type: 'user', uuid });
                     },
                     onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
                         maxUserMessageSeq: number | null;

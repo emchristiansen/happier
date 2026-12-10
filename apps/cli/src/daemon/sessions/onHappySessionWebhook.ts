@@ -356,7 +356,6 @@ export function createOnHappySessionWebhook(params: Readonly<{
         metadata: normalizedMetadata,
         ...(respawn ? { respawn } : {}),
         ...(trackedForPid?.launchedConnectedServices !== undefined ? { launchedConnectedServices: trackedForPid.launchedConnectedServices } : {}),
-        ...(trackedForPid?.activeTurnId ? { activeTurnId: trackedForPid.activeTurnId } : {}),
       });
     }
   };

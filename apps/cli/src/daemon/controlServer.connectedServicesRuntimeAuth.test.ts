@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol';
 
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { logger } from '@/ui/logger';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import {
@@ -53,12 +54,61 @@ function createDeferred<T>(): Readonly<{
 }
 
 describe('createDaemonControlApp connected-service runtime auth handling', () => {
+  it.each([
+    { selection: 'group', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'profile', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'group', assignment: 'pending only', profileId: null },
+  ] as const)('reports the webhook $assignment without switching from a $selection spawn', async ({ selection, profileId }) => {
+    const spawnBinding = selection === 'group'
+      ? { source: 'connected', selection, groupId: 'codex-all', initialProfileId: 'initial' } as const
+      : { source: 'connected', selection, profileId: 'stale' } as const;
+    const handler = vi.fn(async () => ({ ok: true, profileId: 'switched' }));
+    const app = createDaemonControlApp({
+      machineId: 'machine', controlToken: 'test-control',
+      getChildren: () => [{
+        happySessionId: 'live', pid: 123, startedBy: 'daemon',
+        spawnOptions: {
+          directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+          connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': spawnBinding } },
+        },
+        happySessionMetadataFromLocalWebhook: createTestMetadata({ connectedServices: {
+          v: 1, bindingsByServiceId: { 'openai-codex': {
+            source: 'connected', selection: 'group', groupId: 'codex-all',
+            appliedProfileId: 'old',
+            materializedAssignment: { profileId: 'next', decisionId: 'pending', reason: 'initial_sampled', materializedAtMs: 2 },
+            ...(profileId ? {
+              member: { assignment: 'per_session', profileId, decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 },
+            } : {}),
+          } },
+        } }),
+      }],
+      stopSession: async () => ({ status: 'not_found' }),
+      spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
+      requestShutdown: () => {}, onHappySessionWebhook: () => {}, handleSessionConnectedServiceAuthSwitch: handler,
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/session/switch-account', headers: { 'x-happier-daemon-token': 'test-control' },
+        payload: { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } },
+      });
+      expect(response.json()).toEqual(profileId
+        ? { ok: true, profileId }
+        : { ok: true, profileId: null, groupId: 'codex-all' });
+      expect(handler).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('requires local daemon authentication and derives the switch agent from the live session', async () => {
     const handler = vi.fn(async () => ({ ok: true, profileId: 'available' }));
+    const trackedBinding: { source: 'connected'; selection: 'group'; groupId: string; appliedProfileId?: string; profileId?: string } = { source: 'connected' as const, selection: 'group' as const, groupId: 'existing',
+      appliedProfileId: 'serving' };
     const app = createDaemonControlApp({
       machineId: 'machine', controlToken: 'test-control',
       getChildren: () => [{ happySessionId: 'live', pid: 123, startedBy: 'daemon',
-        spawnOptions: { directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' } } }],
+        spawnOptions: { directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+          connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': trackedBinding } } } }],
       stopSession: async () => ({ status: 'not_found' }), spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
       requestShutdown: () => {}, onHappySessionWebhook: () => {}, handleSessionConnectedServiceAuthSwitch: handler,
     });
@@ -72,6 +122,15 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
       const singleAccount = await app.inject({ method: 'POST', url, headers,
         payload: { ...payload, target: { selection: 'profile', profileId: 'work' } } });
       expect(singleAccount.statusCode).toBe(400);
+      expect(handler).not.toHaveBeenCalled();
+      const same = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
+      expect(same.json()).toEqual({ ok: true, profileId: 'serving' });
+      delete trackedBinding.appliedProfileId;
+      trackedBinding.profileId = 'requested-fallback';
+      const unassigned = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
+      expect(unassigned.json()).toEqual({ ok: true, groupId: 'existing', profileId: null });
       expect(handler).not.toHaveBeenCalled();
       const success = await app.inject({ method: 'POST', url, payload, headers });
       expect(success.json()).toEqual({ ok: true, profileId: 'available' });

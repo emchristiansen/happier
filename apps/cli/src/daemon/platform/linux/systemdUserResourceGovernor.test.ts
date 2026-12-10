@@ -26,7 +26,7 @@ describe('systemd user resource governor', () => {
     vi.mocked(getPriority).mockReturnValue(0);
   });
 
-  it('wraps an admitted runner in the disposable jobs slice without imposing a CPU or memory cap', () => {
+  it('wraps an admitted runner in the disposable jobs slice, keeping it alive when one of its tools is OOM-killed, without imposing a CPU or memory cap', () => {
     const spec = buildSystemdUserScopedLaunchSpec({
       launchId: FIXED_LAUNCH_ID,
       launchSpec: {
@@ -51,6 +51,7 @@ describe('systemd user resource governor', () => {
         '--slice=happier-jobs.slice',
         `--unit=happier-launch-${FIXED_LAUNCH_ID}.scope`,
         '--nice=10',
+        '--property=OOMPolicy=continue',
         '--expand-environment=no',
         '--',
         '/opt/happier/runtime/bin/happier-js-runtime',

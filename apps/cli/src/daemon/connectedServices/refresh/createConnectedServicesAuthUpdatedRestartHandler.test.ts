@@ -125,8 +125,8 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
       resolveProcessGroupPid: (session) => session.pid, restartSignalDelayMs: 0,
     });
     const reconnect = (pid: number, credentialRevision: string) => handler({
-      binding: { serviceId: 'antigravity', profileId: 'work' },
-      affectedTargets: [{ pid, agentId: 'agy' }], credentialRevision,
+      binding: { serviceId: 'gemini', profileId: 'work' },
+      affectedTargets: [{ pid, agentId: 'gemini' }], credentialRevision,
       trigger: 'reconnect_propagation', mutation: 'replaced',
     });
     requestRestartSignal.mockResolvedValueOnce({ signaled: false });

@@ -10,7 +10,6 @@ import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueW
 import { logger } from '@/ui/logger';
 import { readDaemonState, reclaimDeadDaemonPublication } from '@/persistence';
 import { Metadata } from '@/api/types';
-import { projectPath } from '@/projectPath';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { configuration } from '@/configuration';
 import { inspectDaemonPublicationPresence, probeDaemonAuthenticatedControl, type DaemonPublicationPresenceInspection } from './controlLiveness';
@@ -1164,7 +1163,7 @@ export async function isDaemonRunningCurrentlyInstalledHappyVersion(params: Read
   try {
     const currentCliVersion = resolveComparableCliVersion({
       fallbackVersion: configuration.currentCliVersion,
-      projectRootPath: projectPath(),
+
       readFileSyncImpl: readFileSync,
     });
     

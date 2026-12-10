@@ -23,6 +23,15 @@ export type SessionSyncPendingInputServerContractMode =
     | 'indeterminate'
     | 'auth_failed';
 
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 6_000; a failed capability probe falls back and re-probes, so a
+// short one cascaded. It is also the default of the pending-input contract probe.
+const SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+
+export async function supportsPendingTerminalHandoffOnServer(params: { serverUrl: string; token: string }): Promise<boolean> {
+    const snapshot = await observeServerFeaturesSnapshot({ ...params, timeoutMs: SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS });
+    return snapshot.status === 'ready' && snapshot.features.capabilities.session.pendingTerminalHandoff === true;
+}
+
 type ProbeSocket = Readonly<{ connected?: boolean }>;
 
 export type SessionSyncPendingInputServerContractResult = Readonly<{
@@ -140,8 +149,7 @@ export function createSessionSyncPendingInputServerContractController(options: R
     timeoutMs?: number;
     fetchImpl?: typeof fetch;
 }>) {
-    // Eric, 2026-12-09: timeouts are at least 60 s. Was 6_000; a failed probe falls back and re-probes, so a short one cascaded.
-    const timeoutMs = options.timeoutMs ?? TIMEOUT_FLOOR_MS;
+    const timeoutMs = options.timeoutMs ?? SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS;
     const fetchImpl = options.fetchImpl ?? fetch;
     let active: {
         readonly sessionConnectionEpoch: number;

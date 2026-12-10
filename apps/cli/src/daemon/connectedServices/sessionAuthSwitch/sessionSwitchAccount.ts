@@ -11,7 +11,8 @@ export const SessionSwitchAccountRequestSchema = z.object({
 }).strict();
 export type SessionSwitchAccountRequest = z.infer<typeof SessionSwitchAccountRequestSchema>;
 
-export const SessionSwitchAccountResultSchema = z.discriminatedUnion('ok', [
+export const SessionSwitchAccountResultSchema = z.union([
   z.object({ ok: z.literal(true), profileId: identifier }),
+  z.object({ ok: z.literal(true), profileId: z.null(), groupId: identifier }),
   z.object({ ok: z.literal(false), errorCode: identifier }),
 ]);
