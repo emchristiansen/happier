@@ -566,20 +566,17 @@ describe("sessionWriteService", () => {
             expect(res.message.id).toBe("m1");
             expect(res.message.seq).toBe(10);
             expect(res.badgeAttentionChanged).toBe(true);
-            const sessionActivityAt = currentTx.session.updateMany.mock.calls[0]?.[0]?.data?.meaningfulActivityAt;
+            const sessionActivityAt = currentTx.session.update.mock.calls[0]?.[0]?.data?.meaningfulActivityAt;
             expect(sessionActivityAt).toBeInstanceOf(Date);
+            // One Session statement per message: the seq, the unread fact and the activity projection.
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
             expect(currentTx.session.update).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
-                        seq: { increment: 1 },
+                    seq: { increment: 1 },
+                    meaningfulActivityAt: sessionActivityAt,
                 }),
             }));
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: sessionActivityAt,
-                },
-            });
-            expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(currentTx.sessionMessage.create).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
                     createdAt: sessionActivityAt,
@@ -657,15 +654,11 @@ describe("sessionWriteService", () => {
                     // unread edge instant is cleared in the same statement that moves `seq`.
                     seq: { increment: 1 },
                     unreadSince: null,
+                    lastViewedSessionSeq: 10,
                 }),
             });
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: {
-                    id: "s1",
-                    OR: [{ lastViewedSessionSeq: { lt: 10 } }, { lastViewedSessionSeq: null }],
-                },
-                data: { lastViewedSessionSeq: 10 },
-            });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("meaningfulActivityAt");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(currentTx.session.update).toHaveBeenCalledTimes(1);
         });
 
@@ -710,14 +703,10 @@ describe("sessionWriteService", () => {
             expect(res.ok).toBe(true);
             if (!res.ok || res.didWrite === false) throw new Error("expected ok + didWrite");
             expect(res.badgeAttentionChanged).toBe(false);
-            expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: {
-                    id: "s1",
-                    OR: [{ lastViewedSessionSeq: { lt: 10 } }, { lastViewedSessionSeq: null }],
-                },
-                data: { lastViewedSessionSeq: 10 },
-            });
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({ lastViewedSessionSeq: 10 });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("meaningfulActivityAt");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
         });
 
         it("derives non-unread attention for owner-authored plaintext maintenance events", async () => {
@@ -783,14 +772,10 @@ describe("sessionWriteService", () => {
                 affectsUnread: false,
                 affectsMeaningfulActivity: false,
             });
-            expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: {
-                    id: "s1",
-                    OR: [{ lastViewedSessionSeq: { lt: 10 } }, { lastViewedSessionSeq: null }],
-                },
-                data: { lastViewedSessionSeq: 10 },
-            });
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({ lastViewedSessionSeq: 10 });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("meaningfulActivityAt");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
         });
 
         it("does not derive non-unread attention from maintenance local ids for shared editors", async () => {
@@ -834,11 +819,12 @@ describe("sessionWriteService", () => {
 
             expect(res.ok).toBe(true);
             if (!res.ok || res.didWrite === false) throw new Error("expected ok + didWrite");
-            expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: { id: "s1", seq: 10 },
-                data: { meaningfulActivityAt: createdAt },
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({
+                meaningfulActivityAt: currentTx.sessionMessage.create.mock.calls[0]?.[0]?.data?.createdAt,
             });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("lastViewedSessionSeq");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
         });
 
         it("does not let a non-unread system message clear pre-existing unread activity", async () => {
@@ -889,7 +875,7 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.updateMany).not.toHaveBeenCalled();
         });
 
-        it("does not move the read cursor backward when a concurrent update already advanced past a non-unread message", async () => {
+        it("does not move the read cursor backward when the stored cursor is already past a non-unread message", async () => {
             const createdAt = new Date("2020-01-01T00:00:00.000Z");
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
@@ -897,18 +883,14 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     seq: 9,
-                    lastViewedSessionSeq: 9,
+                    lastViewedSessionSeq: 12,
                     pendingCount: 0,
                     pendingPermissionRequestCount: 0,
                     pendingUserActionRequestCount: 0,
                     active: true,
                     archivedAt: null,
-                })
-                .mockResolvedValueOnce({
-                    lastViewedSessionSeq: 12,
                 });
             currentTx.session.update.mockResolvedValue({ seq: 10 });
-            currentTx.session.updateMany.mockResolvedValue({ count: 0 });
             currentTx.sessionMessage.create.mockResolvedValue({
                 id: "m-system",
                 seq: 10,
@@ -938,21 +920,14 @@ describe("sessionWriteService", () => {
             if (!res.ok || res.didWrite === false) throw new Error("expected ok + didWrite");
             expect(res.badgeAttentionChanged).toBe(false);
             expect(currentTx.session.update).toHaveBeenCalledTimes(1);
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: {
-                    id: "s1",
-                    OR: [{ lastViewedSessionSeq: { lt: 10 } }, { lastViewedSessionSeq: null }],
-                },
-                data: { lastViewedSessionSeq: 10 },
-            });
-            expect(currentTx.session.findUnique).toHaveBeenNthCalledWith(3, {
-                where: { id: "s1" },
-                select: { lastViewedSessionSeq: true },
-            });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("lastViewedSessionSeq");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
         });
 
         it("persists a ready-event list projection beside encrypted transcript content", async () => {
             const createdAt = new Date("2020-01-01T00:00:00.000Z");
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(createdAt);
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
@@ -991,96 +966,14 @@ describe("sessionWriteService", () => {
             } as Parameters<typeof createSessionMessage>[0]);
 
             expect(res.ok).toBe(true);
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(1, {
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: createdAt,
-                },
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({
+                seq: { increment: 1 },
+                meaningfulActivityAt: createdAt,
+                latestReadyEventSeq: 10,
+                latestReadyEventAt: createdAt,
             });
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(2, {
-                where: {
-                    id: "s1",
-                    OR: [
-                        { latestReadyEventSeq: null },
-                        { latestReadyEventSeq: { lt: 10 } },
-                    ],
-                },
-                data: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: createdAt,
-                },
-            });
-            expect(res).toMatchObject({
-                ok: true,
-                didWrite: true,
-                readyProjection: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: createdAt.getTime(),
-                },
-            });
-        });
-
-        it("persists a ready-event projection when a later message already advanced the session seq", async () => {
-            const createdAt = new Date("2020-01-01T00:00:00.000Z");
-
-            currentTx.sessionMessage.findUnique.mockResolvedValue(null);
-            currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({
-                    seq: 9,
-                    lastViewedSessionSeq: 9,
-                    pendingCount: 0,
-                    pendingPermissionRequestCount: 0,
-                    pendingUserActionRequestCount: 0,
-                    active: true,
-                    archivedAt: null,
-                });
-            currentTx.session.update.mockResolvedValue({ seq: 10 });
-            currentTx.session.updateMany
-                .mockResolvedValueOnce({ count: 0 })
-                .mockResolvedValueOnce({ count: 1 });
-            currentTx.sessionMessage.create.mockResolvedValue({
-                id: "m_ready",
-                seq: 10,
-                localId: "ready-local",
-                sidechainId: null,
-                messageRole: "event",
-                content: { t: "encrypted", c: "cipher" },
-                createdAt,
-                updatedAt: createdAt,
-            });
-            getSessionParticipantUserIds.mockResolvedValue(["u1"]);
-            markAccountChanged.mockResolvedValueOnce(101);
-
-            const res = await createSessionMessage({
-                actorUserId: "u1",
-                sessionId: "s1",
-                ciphertext: "cipher",
-                localId: "ready-local",
-                messageRole: "event",
-                trustedSessionEventType: "ready",
-            } as Parameters<typeof createSessionMessage>[0]);
-
-            expect(res.ok).toBe(true);
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(1, {
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: createdAt,
-                },
-            });
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(2, {
-                where: {
-                    id: "s1",
-                    OR: [
-                        { latestReadyEventSeq: null },
-                        { latestReadyEventSeq: { lt: 10 } },
-                    ],
-                },
-                data: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: createdAt,
-                },
-            });
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(res).toMatchObject({
                 ok: true,
                 didWrite: true,
@@ -1093,6 +986,8 @@ describe("sessionWriteService", () => {
 
         it("does not return a ready-event projection when a newer ready event already won", async () => {
             const createdAt = new Date("2020-01-01T00:00:00.000Z");
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(createdAt);
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
@@ -1100,6 +995,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({
                     seq: 9,
                     lastViewedSessionSeq: 9,
+                    latestReadyEventSeq: 11,
                     pendingCount: 0,
                     pendingPermissionRequestCount: 0,
                     pendingUserActionRequestCount: 0,
@@ -1107,9 +1003,6 @@ describe("sessionWriteService", () => {
                     archivedAt: null,
                 });
             currentTx.session.update.mockResolvedValue({ seq: 10 });
-            currentTx.session.updateMany
-                .mockResolvedValueOnce({ count: 1 })
-                .mockResolvedValueOnce({ count: 0 });
             currentTx.sessionMessage.create.mockResolvedValue({
                 id: "m_ready",
                 seq: 10,
@@ -1133,19 +1026,10 @@ describe("sessionWriteService", () => {
             } as Parameters<typeof createSessionMessage>[0]);
 
             expect(res.ok).toBe(true);
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(2, {
-                where: {
-                    id: "s1",
-                    OR: [
-                        { latestReadyEventSeq: null },
-                        { latestReadyEventSeq: { lt: 10 } },
-                    ],
-                },
-                data: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: createdAt,
-                },
-            });
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({ meaningfulActivityAt: createdAt });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("latestReadyEventSeq");
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("latestReadyEventAt");
             expect(res).toMatchObject({
                 ok: true,
                 didWrite: true,
@@ -1155,6 +1039,8 @@ describe("sessionWriteService", () => {
 
         it("persists a ready-event projection for owner-authored plaintext ready events without a trusted hint", async () => {
             const createdAt = new Date("2020-01-01T00:00:00.000Z");
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(createdAt);
             storagePolicyEnv.set("HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY", "optional");
             const readyContent = {
                 t: "plain",
@@ -1204,25 +1090,14 @@ describe("sessionWriteService", () => {
             });
 
             expect(res.ok).toBe(true);
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(1, {
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: createdAt,
-                },
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({
+                seq: { increment: 1 },
+                meaningfulActivityAt: createdAt,
+                latestReadyEventSeq: 10,
+                latestReadyEventAt: createdAt,
             });
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(2, {
-                where: {
-                    id: "s1",
-                    OR: [
-                        { latestReadyEventSeq: null },
-                        { latestReadyEventSeq: { lt: 10 } },
-                    ],
-                },
-                data: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: createdAt,
-                },
-            });
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(res).toMatchObject({
                 ok: true,
                 didWrite: true,
@@ -1235,6 +1110,8 @@ describe("sessionWriteService", () => {
 
         it("does not let collaborators project ready state from a supplied ready event hint", async () => {
             const createdAt = new Date("2020-01-01T00:00:00.000Z");
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(createdAt);
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
@@ -1274,13 +1151,10 @@ describe("sessionWriteService", () => {
             } as Parameters<typeof createSessionMessage>[0]);
 
             expect(res.ok).toBe(true);
-            expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
-            expect(currentTx.session.updateMany).toHaveBeenCalledWith({
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: createdAt,
-                },
-            });
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).toMatchObject({ meaningfulActivityAt: createdAt });
+            expect(currentTx.session.update.mock.calls[0]?.[0]?.data).not.toHaveProperty("latestReadyEventSeq");
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(res).toMatchObject({
                 ok: true,
                 didWrite: true,
@@ -1819,11 +1693,14 @@ describe("sessionWriteService", () => {
             );
         });
 
-        it("captures message and ready timestamps after the session seq increment lock is acquired", async () => {
-            vi.useFakeTimers();
-            const beforeLock = new Date("2020-01-01T00:00:00.000Z");
-            const afterLock = new Date("2020-01-01T00:00:01.000Z");
-            vi.setSystemTime(beforeLock);
+        it("stamps the message, its activity and its ready projection with one instant in the message's one Session update", async () => {
+            // The instant is taken after the Session row is read in the write transaction. On SQLite the
+            // transaction holds the write lock from its start; on Postgres and MySQL a concurrent writer
+            // of the same row fails this serializable transaction, which then runs again with a new
+            // instant. Either way no committed message carries an instant earlier than a lower seq's.
+            vi.useFakeTimers({ toFake: ["Date"] });
+            const stamped = new Date("2020-01-01T00:00:01.000Z");
+            vi.setSystemTime(stamped);
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
@@ -1837,11 +1714,7 @@ describe("sessionWriteService", () => {
                     active: true,
                     archivedAt: null,
                 });
-            currentTx.session.update.mockImplementation(async (args: { data: { seq: { increment: number } } }) => {
-                expect(args.data.seq).toEqual({ increment: 1 });
-                vi.setSystemTime(afterLock);
-                return { seq: 10 };
-            });
+            currentTx.session.update.mockResolvedValue({ seq: 10 });
             currentTx.sessionMessage.create.mockImplementation(async (args: { data: { createdAt: Date } }) => ({
                 id: "m1",
                 seq: 10,
@@ -1852,7 +1725,6 @@ describe("sessionWriteService", () => {
                 createdAt: args.data.createdAt,
                 updatedAt: args.data.createdAt,
             }));
-            currentTx.session.updateMany.mockResolvedValue({ count: 1 });
             getSessionParticipantUserIds.mockResolvedValue(["u1"]);
             markAccountChanged.mockResolvedValueOnce(101);
 
@@ -1864,42 +1736,27 @@ describe("sessionWriteService", () => {
                 trustedSessionEventType: "ready",
             });
 
+            expect(currentTx.session.update).toHaveBeenCalledTimes(1);
             expect(currentTx.session.update).toHaveBeenCalledWith({
                 where: { id: "s1" },
                 select: { seq: true },
                 data: expect.objectContaining({
-                    // A read session crossing into unread stamps the unread edge instant, taken as
-                    // the statement is built so it can never post-date the message that causes it.
+                    // A read session crossing into unread stamps the unread edge instant.
                     seq: { increment: 1 },
-                    unreadSince: beforeLock,
+                    unreadSince: stamped,
+                    meaningfulActivityAt: stamped,
+                    latestReadyEventSeq: 10,
+                    latestReadyEventAt: stamped,
                 }),
             });
+            expect(currentTx.session.updateMany).not.toHaveBeenCalled();
             expect(currentTx.sessionMessage.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
-                        createdAt: afterLock,
+                        createdAt: stamped,
                     }),
                 }),
             );
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(1, {
-                where: { id: "s1", seq: 10 },
-                data: {
-                    meaningfulActivityAt: afterLock,
-                },
-            });
-            expect(currentTx.session.updateMany).toHaveBeenNthCalledWith(2, {
-                where: {
-                    id: "s1",
-                    OR: [
-                        { latestReadyEventSeq: null },
-                        { latestReadyEventSeq: { lt: 10 } },
-                    ],
-                },
-                data: {
-                    latestReadyEventSeq: 10,
-                    latestReadyEventAt: afterLock,
-                },
-            });
             expect(res).toEqual({
                 ok: true,
                 didWrite: true,
@@ -1916,13 +1773,13 @@ describe("sessionWriteService", () => {
                     sidechainId: null,
                     messageRole: null,
                     content: { t: "encrypted", c: "cipher" },
-                    createdAt: afterLock,
-                    updatedAt: afterLock,
+                    createdAt: stamped,
+                    updatedAt: stamped,
                 },
                 participantCursors: [{ accountId: "u1", cursor: 101 }],
                 readyProjection: {
                     latestReadyEventSeq: 10,
-                    latestReadyEventAt: afterLock.getTime(),
+                    latestReadyEventAt: stamped.getTime(),
                 },
             });
         });

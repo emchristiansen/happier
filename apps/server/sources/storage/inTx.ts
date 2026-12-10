@@ -2,6 +2,7 @@ import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 
 import { delay } from "@/utils/runtime/delay";
 import { sqliteWriteTurns, type SqliteWriteTurn } from "@/storage/sqliteWriteTurns";
+import { timeTransactionStatements } from "@/storage/timedTransactionClient";
 import {
     readSqliteTransactionConfigFromEnv,
     readTransactionMaxRetriesFromEnv,
@@ -300,7 +301,8 @@ async function attemptUntilCommitted<T>(params: Readonly<{
         params.turn?.transactionStarted();
         if (writeToken) writeConnectionActivity.acquired(writeToken);
         (tx as any)[symbol] = [];
-        let result = await fn(tx);
+        // On SQLite the body's statements are timed against the turn, for the write-connection diagnostics.
+        let result = await fn(sqliteTransactionConfig ? timeTransactionStatements(tx, sqliteWriteTurns) : tx);
         let callbacks = (tx as any)[symbol] as ScheduledAfterTxCallback[];
         return { result, callbacks };
     }

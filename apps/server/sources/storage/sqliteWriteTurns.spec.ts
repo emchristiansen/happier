@@ -6,7 +6,12 @@ vi.mock("@/utils/logging/log", async (importOriginal) => ({
     warn: warnMock,
 }));
 
-import { createSqliteWriteTurns, runOnSqliteWriteConnection, sqliteWriteTurns } from "./sqliteWriteTurns";
+import {
+    createSqliteWriteTurns,
+    runOnSqliteWriteConnection,
+    SLOW_SQLITE_STATEMENT_THRESHOLD_MS,
+    sqliteWriteTurns,
+} from "./sqliteWriteTurns";
 
 const HOLD_BOUND_MS = 15_000;
 
@@ -260,7 +265,7 @@ describe("runOnSqliteWriteConnection", () => {
         const result = runOnSqliteWriteConnection(() => {
             ranInTurn = sqliteWriteTurns.holdsTurnHere();
             return unstarted;
-        }, new Error("test call site"));
+        }, new Error("test call site"), { kind: "model", model: "account", operation: "update" });
         expect(result).toBeInstanceOf(Promise);
         await expect(result).resolves.toBe(unstarted);
         expect(ranInTurn).toBe(true);
@@ -270,8 +275,57 @@ describe("runOnSqliteWriteConnection", () => {
         const inside = await sqliteWriteTurns.run({
             bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => "batch writer",
-            writer: async () => [runOnSqliteWriteConnection(() => unstarted, new Error("test call site"))],
+            writer: async () => [runOnSqliteWriteConnection(() => unstarted, new Error("test call site"), { kind: "client", method: "$transaction" })],
         });
         expect(inside[0]).toBe(unstarted);
+    });
+});
+
+describe("SQLite write turn statement timing", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("shows the holder's statement in flight, and lists the statements that took at least the threshold", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        const slowUpdate = { kind: "model", model: "session", operation: "update" } as const;
+        const quickCreate = { kind: "model", model: "sessionMessage", operation: "create" } as const;
+        let seenWhileRunning: ReturnType<typeof turns.holder> | null = null;
+        let seenAtEnd: ReturnType<typeof turns.holder> | null = null;
+        const writer = turns.run({
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
+            callSite: () => "message writer",
+            writer: async () => {
+                await turns.timeStatement(slowUpdate, async () => {
+                    await new Promise((resolve) => setTimeout(resolve, SLOW_SQLITE_STATEMENT_THRESHOLD_MS));
+                    seenWhileRunning = turns.holder();
+                });
+                await turns.timeStatement(quickCreate, async () => {
+                    await new Promise((resolve) => setTimeout(resolve, SLOW_SQLITE_STATEMENT_THRESHOLD_MS - 1));
+                });
+                seenAtEnd = turns.holder();
+            },
+        });
+        await vi.advanceTimersByTimeAsync(2 * SLOW_SQLITE_STATEMENT_THRESHOLD_MS);
+        await writer;
+
+        expect(seenWhileRunning).toMatchObject({
+            kind: "held",
+            statementInFlight: { kind: "running", statement: slowUpdate, runningForMs: SLOW_SQLITE_STATEMENT_THRESHOLD_MS },
+            slowStatements: [],
+        });
+        expect(seenAtEnd).toMatchObject({
+            kind: "held",
+            callSite: "message writer",
+            statementInFlight: { kind: "none" },
+            slowStatements: [{ statement: slowUpdate, durationMs: SLOW_SQLITE_STATEMENT_THRESHOLD_MS }],
+        });
+        expect(turns.holder()).toEqual({ kind: "none" });
+    });
+
+    it("runs a statement and returns its result when no turn is held", async () => {
+        const turns = createSqliteWriteTurns();
+        await expect(turns.timeStatement({ kind: "client", method: "$queryRaw" }, async () => "rows")).resolves.toBe("rows");
     });
 });

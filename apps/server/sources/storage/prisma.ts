@@ -125,7 +125,7 @@ export function resolvePreferredGeneratedClientEntrypoint(
 // SQLite has one write connection: every statement `db` sends to it takes a write turn (sqliteWriteTurns.ts).
 const SQLITE_WRITE_CONNECTION_ACCESS: WriteConnectionAccess = {
     kind: "in-write-turn",
-    run: (statement, registration) => runOnSqliteWriteConnection(statement, registration),
+    run: (statement, registration, name) => runOnSqliteWriteConnection(statement, registration, name),
 };
 const DIRECT_WRITE_CONNECTION_ACCESS: WriteConnectionAccess = { kind: "direct" };
 

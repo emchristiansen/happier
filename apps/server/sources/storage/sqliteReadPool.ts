@@ -17,6 +17,8 @@
 
 import { readPrismaSqliteConnectionParams } from "@happier-dev/cli-common/firstPartyRuntime";
 
+import type { SqliteStatementName } from "./sqliteWriteTurns";
+
 export const SQLITE_READ_POOL_SIZE_ENV = "HAPPIER_SQLITE_READ_POOL_SIZE";
 const SQLITE_READ_POOL_SIZE_MAX = 64;
 
@@ -155,7 +157,10 @@ function isModelDelegateProperty(prop: string | symbol, value: unknown): prop is
  */
 export type WriteConnectionAccess =
     | Readonly<{ kind: "direct" }>
-    | Readonly<{ kind: "in-write-turn"; run: (statement: () => unknown, registration: Error) => unknown }>;
+    | Readonly<{
+        kind: "in-write-turn";
+        run: (statement: () => unknown, registration: Error, name: SqliteStatementName) => unknown;
+    }>;
 
 /** The client methods, beside the model delegates, that send statements to the connection. */
 export const WRITE_CLIENT_STATEMENT_METHODS: ReadonlySet<string> = new Set([
@@ -166,7 +171,12 @@ export const WRITE_CLIENT_STATEMENT_METHODS: ReadonlySet<string> = new Set([
     "$transaction",
 ]);
 
-function onWriteConnection(value: unknown, owner: object, access: WriteConnectionAccess): unknown {
+function onWriteConnection(
+    value: unknown,
+    owner: object,
+    access: WriteConnectionAccess,
+    name: SqliteStatementName,
+): unknown {
     if (typeof value !== "function") return value;
     const bound = (value as (...args: unknown[]) => unknown).bind(owner);
     if (access.kind === "direct") return bound;
@@ -175,12 +185,17 @@ function onWriteConnection(value: unknown, owner: object, access: WriteConnectio
         // Names the caller in the write-connection diagnostics; the runtime formats it only if read.
         const registration = new Error("write connection statement");
         Error.captureStackTrace(registration, inWriteTurn);
-        return run(() => bound(...args), registration);
+        return run(() => bound(...args), registration, name);
     };
     return inWriteTurn;
 }
 
-function routeModelDelegate(writeDelegate: object, readDelegate: object | null, access: WriteConnectionAccess): object {
+function routeModelDelegate(
+    model: string,
+    writeDelegate: object,
+    readDelegate: object | null,
+    access: WriteConnectionAccess,
+): object {
     // A plain target, so the traps below decide every lookup; assignments (test doubles) land on the
     // write client's delegate, exactly as they did before the read pool existed.
     return new Proxy({}, {
@@ -188,7 +203,8 @@ function routeModelDelegate(writeDelegate: object, readDelegate: object | null, 
             if (readDelegate !== null && typeof operation === "string" && SQLITE_READ_POOL_MODEL_OPERATIONS.has(operation)) {
                 return bindIfFunction(Reflect.get(readDelegate, operation), readDelegate);
             }
-            return onWriteConnection(Reflect.get(writeDelegate, operation), writeDelegate, access);
+            const name: SqliteStatementName = { kind: "model", model, operation: String(operation) };
+            return onWriteConnection(Reflect.get(writeDelegate, operation), writeDelegate, access, name);
         },
         set: (_target, operation, value) => Reflect.set(writeDelegate, operation, value),
     });
@@ -233,12 +249,12 @@ export function routeSqliteDbProperty(params: Readonly<{
         if (readDelegate === null && writeAccess.kind === "direct") return value;
         const cached = routedDelegateCache.get(value);
         if (cached !== undefined && cached.readDelegate === readDelegate && cached.access === writeAccess) return cached.routed;
-        const routed = routeModelDelegate(value, readDelegate, writeAccess);
+        const routed = routeModelDelegate(prop, value, readDelegate, writeAccess);
         routedDelegateCache.set(value, { readDelegate, access: writeAccess, routed });
         return routed;
     }
     if (typeof prop === "string" && WRITE_CLIENT_STATEMENT_METHODS.has(prop)) {
-        return onWriteConnection(value, write, writeAccess);
+        return onWriteConnection(value, write, writeAccess, { kind: "client", method: prop });
     }
     return bindIfFunction(value, write);
 }
