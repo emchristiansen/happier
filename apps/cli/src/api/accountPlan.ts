@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {
   AccountPlanResponseV1Schema,
+  TIMEOUT_FLOOR_MS,
   isHappierCloudServerUrl,
   type AccountPlanResponseV1,
   type PlanActionRefusal,
@@ -23,7 +24,8 @@ type Auth = Readonly<{ token: string; signal?: AbortSignal }>;
 function requestOptions(opts: Auth) {
   return {
     headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
-    timeout: 15_000,
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 15_000.
+    timeout: TIMEOUT_FLOOR_MS,
     ...(opts.signal ? { signal: opts.signal } : {}),
     validateStatus: () => true,
   };

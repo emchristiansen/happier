@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { logger } from '@/ui/logger';
 import type { ACPMessageData, ACPProvider } from '../sessionMessageTypes';
+import { STREAMED_TRANSCRIPT_CHECKPOINT_MAX_CONSECUTIVE_FAILURES } from './durableCommitFailureBackoff';
 import { createStreamedTranscriptWriter } from './createStreamedTranscriptWriter';
 import type { StreamedTranscriptEnqueueOptions, StreamedTranscriptWriterSession } from './types';
 
@@ -210,6 +211,7 @@ describe('createStreamedTranscriptWriter', () => {
       initialCheckpointDelayMs: 0,
       checkpointIntervalMs: 0,
       checkpointMinChars: 1,
+      random: () => 1,
     });
 
     writer.appendAssistantDelta('a');
@@ -229,7 +231,7 @@ describe('createStreamedTranscriptWriter', () => {
     expect(sendAgentMessageCommitted).toHaveBeenCalledTimes(2);
     expect(sendAgentMessageCommitted.mock.calls[1]?.[1]).toEqual({ type: 'message', message: 'abc' });
 
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     await settleCommittedSnapshot();
     expect(sendAgentMessageCommitted).toHaveBeenCalledTimes(3);
     expect(debugSpy.mock.calls.filter(([message]) =>
@@ -273,5 +275,42 @@ describe('createStreamedTranscriptWriter', () => {
         happierStreamSegmentV1: expect.objectContaining({ segmentState: 'complete' }),
       }),
     }));
+  });
+
+  it('pauses streaming checkpoints after the bounded failure count but still commits the terminal snapshot', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    vi.spyOn(logger, 'debug').mockImplementation(() => {});
+    let failuresLeft = STREAMED_TRANSCRIPT_CHECKPOINT_MAX_CONSECUTIVE_FAILURES;
+    const sendAgentMessageCommitted = vi.fn(async () => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error('Socket not connected');
+      }
+    });
+    const writer = createStreamedTranscriptWriter({
+      provider: 'codex',
+      session: { sendAgentMessageCommitted },
+      makeLocalId: () => 'bounded-offline-segment-1',
+      initialCheckpointDelayMs: 0,
+      checkpointIntervalMs: 0,
+      checkpointMinChars: 1,
+      random: () => 1,
+    });
+
+    writer.appendAssistantDelta('partial');
+    await settleCommittedSnapshot();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(sendAgentMessageCommitted).toHaveBeenCalledTimes(STREAMED_TRANSCRIPT_CHECKPOINT_MAX_CONSECUTIVE_FAILURES);
+
+    writer.appendAssistantDelta(' more');
+    await settleCommittedSnapshot();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(sendAgentMessageCommitted).toHaveBeenCalledTimes(STREAMED_TRANSCRIPT_CHECKPOINT_MAX_CONSECUTIVE_FAILURES);
+
+    await expect(writer.flushAll({ reason: 'turn-end' })).resolves.toMatchObject({
+      assistantRoot: { sawText: true, didDurablyFlush: true },
+    });
+    expect(sendAgentMessageCommitted).toHaveBeenCalledTimes(STREAMED_TRANSCRIPT_CHECKPOINT_MAX_CONSECUTIVE_FAILURES + 1);
   });
 });

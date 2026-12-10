@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
 
 import { assertSessionHandoffPrepareTargetJobId } from './sessionHandoffPrepareTargetJobId';
@@ -42,7 +44,9 @@ export type SessionHandoffPrepareTargetJobLeaseHeartbeat = Readonly<{
 }>;
 
 const DEFAULT_LEASE_TTL_MS = 60 * 1000;
-const MIN_LEASE_TTL_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The env floor was 5_000; a lease that can expire sooner than a minute
+// lets a slow heartbeat hand the job to a second runner. The default is already 60 s.
+const MIN_LEASE_TTL_MS = TIMEOUT_FLOOR_MS;
 const MAX_LEASE_TTL_MS = 60 * 60 * 1000;
 
 export function resolveSessionHandoffPrepareTargetJobLeaseTtlMs(): number {

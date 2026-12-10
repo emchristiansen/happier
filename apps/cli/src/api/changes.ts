@@ -2,7 +2,7 @@ import axios from 'axios';
 import * as z from 'zod';
 import { createAuthenticationHttpStatusError, createHttpStatusError, isAuthenticationStatus } from './client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
-import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, lazySchema } from '@happier-dev/protocol';
 
 export const ChangeEntrySchema = lazySchema(() => z.object({
   cursor: z.number().int().min(0),
@@ -35,7 +35,7 @@ export async function fetchChangesAccountId(opts: { token: string; signal?: Abor
       Authorization: `Bearer ${opts.token}`,
       'Content-Type': 'application/json',
     },
-    timeout: 15_000,
+    timeout: TIMEOUT_FLOOR_MS,
     ...(opts.signal ? { signal: opts.signal } : {}),
     validateStatus: () => true,
   });
@@ -86,7 +86,7 @@ export async function fetchChanges(opts: {
         'Content-Type': 'application/json',
       },
       params: { after, limit },
-      timeout: 15_000,
+      timeout: TIMEOUT_FLOOR_MS,
       ...(opts.signal ? { signal: opts.signal } : {}),
       validateStatus: () => true,
     });

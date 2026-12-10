@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios';
 import {
+  TIMEOUT_FLOOR_MS,
   projectSessionMetadataForWire,
   withConnectedServiceReaderSupport,
   type SessionStoredMessageContent,
@@ -373,7 +374,7 @@ export async function commitSessionStoredMessage(params: Readonly<{
       'Content-Type': 'application/json',
       'Idempotency-Key': params.localId,
     },
-    timeout: 20_000,
+    timeout: TIMEOUT_FLOOR_MS,
     validateStatus: () => true,
   });
 
@@ -498,7 +499,7 @@ async function postArchiveMutation(params: Readonly<{
         Authorization: `Bearer ${params.token}`,
         'Content-Type': 'application/json',
       },
-      timeout: 10_000,
+      timeout: TIMEOUT_FLOOR_MS,
       validateStatus: () => true,
     },
   );

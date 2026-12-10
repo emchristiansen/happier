@@ -1,4 +1,5 @@
 import {
+    TIMEOUT_FLOOR_MS,
     FeaturesResponseSchema,
     PENDING_INPUT_EXACT_LOCAL_ID_PROTOCOL_VERSION_V1,
     PENDING_INPUT_PROTOCOL_VERSION_V1,
@@ -22,7 +23,9 @@ export type SessionSyncPendingInputServerContractMode =
     | 'indeterminate'
     | 'auth_failed';
 
-const SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS = 6_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 6_000; a failed capability probe falls back and re-probes, so a
+// short one cascaded. It is also the default of the pending-input contract probe.
+const SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export async function supportsPendingTerminalHandoffOnServer(params: { serverUrl: string; token: string }): Promise<boolean> {
     const snapshot = await observeServerFeaturesSnapshot({ ...params, timeoutMs: SESSION_SERVER_CAPABILITY_REQUEST_TIMEOUT_MS });

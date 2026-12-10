@@ -50,6 +50,7 @@ describe('connected-services projection retry scheduler', () => {
       const scheduler = createConnectedServicesProjectionRetryScheduler({
         baseDelayMs: 100,
         maxDelayMs: 1_000,
+        random: () => 1,
       });
 
       scheduler.schedule(work);
@@ -171,5 +172,87 @@ describe('connected-services projection retry scheduler', () => {
     await Promise.resolve();
     expect(calls).toEqual(['current']);
     expect(scheduler.hasPendingWork()).toBe(false);
+  });
+
+  it('gives up on retained failed work after the attempt bound until new work is scheduled', async () => {
+    vi.useFakeTimers();
+    try {
+      const work = vi.fn(async () => {
+        throw new Error('still failing');
+      });
+      const exhausted = vi.fn();
+      const scheduler = createConnectedServicesProjectionRetryScheduler({
+        baseDelayMs: 10,
+        maxDelayMs: 40,
+        maxAttempts: 3,
+        random: () => 1,
+        onAttemptsExhausted: exhausted,
+      });
+
+      scheduler.schedule(work, { runImmediately: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(work).toHaveBeenCalledTimes(3);
+      expect(exhausted).toHaveBeenCalledOnce();
+      expect(exhausted).toHaveBeenCalledWith(expect.objectContaining({ attempts: 3 }));
+      expect(scheduler.hasPendingWork()).toBe(false);
+
+      const fresh = vi.fn(async () => undefined);
+      scheduler.schedule(fresh, { runImmediately: true });
+      await scheduler.waitForIdle();
+      expect(fresh).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('jitters each delay within the upper half of its capped exponential value', async () => {
+    vi.useFakeTimers();
+    try {
+      const delays: number[] = [];
+      const work = vi.fn(async () => {
+        throw new Error('failing');
+      });
+      const scheduler = createConnectedServicesProjectionRetryScheduler({
+        baseDelayMs: 100,
+        maxDelayMs: 400,
+        maxAttempts: 5,
+        random: () => 0,
+        setTimer: (callback, delayMs) => {
+          delays.push(delayMs);
+          return setTimeout(callback, delayMs);
+        },
+      });
+
+      scheduler.schedule(work, { runImmediately: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(delays).toEqual([100, 200, 200, 200]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defaults to a 60 s delay cap', async () => {
+    vi.useFakeTimers();
+    try {
+      const delays: number[] = [];
+      const scheduler = createConnectedServicesProjectionRetryScheduler({
+        random: () => 1,
+        setTimer: (callback, delayMs) => {
+          delays.push(delayMs);
+          return setTimeout(callback, delayMs);
+        },
+      });
+      scheduler.schedule(async () => {
+        throw new Error('failing');
+      }, { runImmediately: true });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      scheduler.close();
+
+      expect(Math.max(...delays)).toBe(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
