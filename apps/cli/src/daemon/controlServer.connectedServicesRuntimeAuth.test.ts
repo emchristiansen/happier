@@ -55,9 +55,13 @@ function createDeferred<T>(): Readonly<{
 
 describe('createDaemonControlApp connected-service runtime auth handling', () => {
   it.each([
-    { source: 'connected', selection: 'group', groupId: 'codex-all', initialProfileId: 'initial' },
-    { source: 'connected', selection: 'profile', profileId: 'stale' },
-  ] as const)('returns the webhook member without switching when the spawn selection is $selection', async (spawnBinding) => {
+    { selection: 'group', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'profile', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'group', assignment: 'pending only', profileId: null },
+  ] as const)('reports the webhook $assignment without switching from a $selection spawn', async ({ selection, profileId }) => {
+    const spawnBinding = selection === 'group'
+      ? { source: 'connected', selection, groupId: 'codex-all', initialProfileId: 'initial' } as const
+      : { source: 'connected', selection, profileId: 'stale' } as const;
     const handler = vi.fn(async () => ({ ok: true, profileId: 'switched' }));
     const app = createDaemonControlApp({
       machineId: 'machine', controlToken: 'test-control',
@@ -70,7 +74,11 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         happySessionMetadataFromLocalWebhook: createTestMetadata({ connectedServices: {
           v: 1, bindingsByServiceId: { 'openai-codex': {
             source: 'connected', selection: 'group', groupId: 'codex-all',
-            member: { assignment: 'per_session', profileId: 'serving', decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 },
+            appliedProfileId: 'old',
+            materializedAssignment: { profileId: 'next', decisionId: 'pending', reason: 'initial_sampled', materializedAtMs: 2 },
+            ...(profileId ? {
+              member: { assignment: 'per_session', profileId, decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 },
+            } : {}),
           } },
         } }),
       }],
@@ -83,7 +91,9 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         method: 'POST', url: '/session/switch-account', headers: { 'x-happier-daemon-token': 'test-control' },
         payload: { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } },
       });
-      expect(response.json()).toEqual({ ok: true, profileId: 'serving' });
+      expect(response.json()).toEqual(profileId
+        ? { ok: true, profileId }
+        : { ok: true, profileId: null, groupId: 'codex-all' });
       expect(handler).not.toHaveBeenCalled();
     } finally {
       await app.close();

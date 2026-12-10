@@ -231,16 +231,23 @@ it('rewrites under the session lock from the binding current there, also in the 
 
 describe('repairing a direct binding stored on the relay', () => {
   it.each([
-    { webhook: false, spawn: false },
-    { webhook: true, spawn: false },
-    { webhook: true, spawn: true },
-  ])('repairs a stored direct binding with pooled webhook=$webhook and direct spawn=$spawn', async ({ webhook, spawn }) => {
+    { webhook: 'absent', spawn: false },
+    { webhook: 'confirmed', spawn: false },
+    { webhook: 'confirmed', spawn: true },
+    { webhook: 'pending', spawn: false },
+  ] as const)('repairs a stored direct binding with $webhook webhook and direct spawn=$spawn', async ({ webhook, spawn }) => {
     const direct = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } } as const;
     const member = { assignment: 'per_session', profileId: 'work', decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 } as const;
     const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31,
       ...(spawn ? { spawnOptions: { directory: '/project', connectedServices: direct } } : {}),
-      ...(webhook ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', connectedServices: {
-        v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work', member } },
+      ...(webhook !== 'absent' ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', connectedServices: {
+        v: 1, bindingsByServiceId: { 'claude-subscription': {
+          source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work',
+          ...(webhook === 'confirmed' ? { member } : {
+            appliedProfileId: 'work',
+            materializedAssignment: { profileId: 'spare', decisionId: 'pending', reason: 'initial_sampled', materializedAtMs: 2 },
+          }),
+        } },
       } }) } : {}),
     };
     const storedOnServer: Array<Readonly<{ sessionId: string; bindings: unknown }>> = [];
@@ -265,7 +272,7 @@ describe('repairing a direct binding stored on the relay', () => {
     expect(outcomes).toEqual([{ kind: 'rebound', sessionId: 'sess-role', pid: 31, rewrittenServiceIds: ['claude-subscription'] }]);
     expect(storedOnServer).toEqual([{
       sessionId: 'sess-role',
-      bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work', ...(webhook ? { member } : {}) } } },
+      bindings: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work', ...(webhook === 'confirmed' ? { member } : {}) } } },
     }]);
   });
 });

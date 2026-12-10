@@ -18,7 +18,7 @@
 import type { ConnectedServiceAuthGroupV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 
 import type { TrackedSession } from '@/daemon/types';
-import { readLiveConnectedServiceBinding } from '../../trackedSessionConnectedServiceBindings';
+import { readAppliedGroupProfileId, readLiveConnectedServiceBinding } from '../../trackedSessionConnectedServiceBindings';
 
 import {
   ConnectedServiceProviderPoolError,
@@ -130,7 +130,7 @@ export async function migrateDirectBindingsToProviderPools(input: Readonly<{
               if (local?.source === 'connected' && local.selection === 'group'
                   && repaired?.source === 'connected' && repaired.selection === 'group'
                   && local.groupId === repaired.groupId && repaired.initialProfileId
-                  && (local.member?.profileId ?? local.appliedProfileId) === repaired.initialProfileId) {
+                  && readAppliedGroupProfileId(local) === repaired.initialProfileId) {
                 storedRewrite.bindings.bindingsByServiceId[serviceId] = local;
               }
             }

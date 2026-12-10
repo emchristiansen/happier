@@ -1,4 +1,4 @@
-import { readLiveConnectedServiceBinding } from './connectedServices/trackedSessionConnectedServiceBindings';
+import { readAppliedGroupProfileId, readLiveConnectedServiceBinding } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
@@ -1099,7 +1099,7 @@ export function createDaemonControlApp({
     if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
     const binding = readLiveConnectedServiceBinding(tracked, serviceId);
     if (binding?.source === 'connected' && binding.selection === 'group' && binding.groupId === target.groupId) {
-      const profileId = binding.member?.profileId ?? binding.appliedProfileId;
+      const profileId = readAppliedGroupProfileId(binding);
       return profileId ? { ok: true, profileId } : { ok: true, profileId: null, groupId: target.groupId };
     }
     return handleSessionConnectedServiceAuthSwitch({
