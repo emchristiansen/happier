@@ -130,6 +130,39 @@ function isSessionMetadataNoOp(params: Readonly<{
     return isDeepStrictEqual(current, next);
 }
 
+/**
+ * The activity projection a new message sets on its Session, as columns for the message's own
+ * Session update, decided from `stored`, the row as read earlier in the same write transaction.
+ * It sets what `updateSessionMessageActivityProjection` sets with its own statements.
+ */
+export function resolveSessionMessageActivityProjection(params: Readonly<{
+    stored: Readonly<{ latestReadyEventSeq: number | null }>;
+    created: Pick<SessionMessageWriteRow, "seq" | "createdAt">;
+    trustedSessionEventType?: "ready";
+    affectsMeaningfulActivity?: boolean;
+}>): Readonly<{
+    data: Readonly<{ meaningfulActivityAt?: Date; latestReadyEventSeq?: number; latestReadyEventAt?: Date }>;
+    readyProjection: SessionReadyProjectionUpdate | undefined;
+}> {
+    const meaningful = params.affectsMeaningfulActivity !== false
+        ? { meaningfulActivityAt: params.created.createdAt }
+        : {};
+    const advancesReady = params.trustedSessionEventType === "ready"
+        && (params.stored.latestReadyEventSeq === null || params.stored.latestReadyEventSeq < params.created.seq);
+    if (!advancesReady) return { data: meaningful, readyProjection: undefined };
+    return {
+        data: {
+            ...meaningful,
+            latestReadyEventSeq: params.created.seq,
+            latestReadyEventAt: params.created.createdAt,
+        },
+        readyProjection: {
+            latestReadyEventSeq: params.created.seq,
+            latestReadyEventAt: params.created.createdAt.getTime(),
+        },
+    };
+}
+
 export async function updateSessionMessageActivityProjection(
     tx: Tx,
     params: Readonly<{
@@ -1220,12 +1253,33 @@ export async function createSessionMessage(
             });
             const normalizedBeforeBadgeInputs = toSessionActivityBadgeInputs(beforeBadgeInputs);
 
-            // The unread fact moves with `seq`, so it is maintained inside the same statement that
-            // advances it. `shouldAdvanceReadCursorForNonUnreadMessage` depends only on the
-            // pre-write badge inputs, so the post-write cursor is known before the write.
+            // One Session update per message. Every Session column the message moves is decided here from
+            // the row read above: this transaction holds SQLite's write lock from that read to its commit,
+            // so the row cannot change in between. A Session row carries its metadata (24 KB on average on
+            // the relay, 2026-12-10), and each statement that updates it rewrites the whole row.
+            //
+            // The unread fact moves with `seq`. `shouldAdvanceReadCursorForNonUnreadMessage` depends only on
+            // the pre-write badge inputs, so the post-write cursor is known before the write.
             const willAdvanceReadCursor = !attentionImpact.affectsUnread
                 && shouldAdvanceReadCursorForNonUnreadMessage(normalizedBeforeBadgeInputs);
             const nextSeq = (normalizedBeforeBadgeInputs.seq ?? 0) + 1;
+            const storedLastViewedSessionSeq = normalizedBeforeBadgeInputs.lastViewedSessionSeq ?? null;
+            const nextLastViewedSessionSeq = willAdvanceReadCursor
+                && (storedLastViewedSessionSeq === null || storedLastViewedSessionSeq < nextSeq)
+                ? nextSeq
+                : storedLastViewedSessionSeq;
+            const messageCreatedAt = new Date();
+            const activityProjection = resolveSessionMessageActivityProjection({
+                stored: { latestReadyEventSeq: beforeBadgeInputs?.latestReadyEventSeq ?? null },
+                created: { seq: nextSeq, createdAt: messageCreatedAt },
+                affectsMeaningfulActivity: attentionImpact.affectsMeaningfulActivity,
+                trustedSessionEventType: resolveReadyProjectionEventType({
+                    actorUserId,
+                    sessionOwnerId: access.sessionOwnerId,
+                    content,
+                    requestedSessionEventType: params.trustedSessionEventType,
+                }),
+            });
 
             const next = await tx.session.update({
                 where: { id: sessionId },
@@ -1243,10 +1297,13 @@ export async function createSessionMessage(
                         }),
                         now: new Date(),
                     }),
+                    ...activityProjection.data,
+                    ...(nextLastViewedSessionSeq !== storedLastViewedSessionSeq
+                        ? { lastViewedSessionSeq: nextLastViewedSessionSeq }
+                        : {}),
                 },
             });
 
-            const messageCreatedAt = new Date();
             const created = await tx.sessionMessage.create({
                 data: {
                     sessionId,
@@ -1264,38 +1321,7 @@ export async function createSessionMessage(
                 },
                 select: SESSION_MESSAGE_WRITE_SELECT,
             });
-
-            const readyProjection = await updateSessionMessageActivityProjection(tx, {
-                sessionId,
-                created,
-                affectsMeaningfulActivity: attentionImpact.affectsMeaningfulActivity,
-                trustedSessionEventType: resolveReadyProjectionEventType({
-                    actorUserId,
-                    sessionOwnerId: access.sessionOwnerId,
-                    content,
-                    requestedSessionEventType: params.trustedSessionEventType,
-                }),
-            });
-
-            let nextLastViewedSessionSeq = normalizedBeforeBadgeInputs.lastViewedSessionSeq ?? null;
-            if (willAdvanceReadCursor) {
-                const { count } = await tx.session.updateMany({
-                    where: {
-                        id: sessionId,
-                        OR: [{ lastViewedSessionSeq: { lt: created.seq } }, { lastViewedSessionSeq: null }],
-                    },
-                    data: { lastViewedSessionSeq: created.seq },
-                });
-                if (count > 0) {
-                    nextLastViewedSessionSeq = created.seq;
-                } else {
-                    const freshReadCursor = await tx.session.findUnique({
-                        where: { id: sessionId },
-                        select: { lastViewedSessionSeq: true },
-                    });
-                    nextLastViewedSessionSeq = freshReadCursor?.lastViewedSessionSeq ?? nextLastViewedSessionSeq;
-                }
-            }
+            const readyProjection = activityProjection.readyProjection;
 
             const participantCursors = await markSessionParticipantsChanged({
                 tx,

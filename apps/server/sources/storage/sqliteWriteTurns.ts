@@ -5,6 +5,17 @@ import { readSqliteTransactionConfigFromEnv, readSqliteWriteTurnHoldBoundMs } fr
 import { warn } from "@/utils/logging/log";
 
 /**
+ * A statement on the write connection that takes at least this long is listed among its turn's slow
+ * statements, which the write-connection diagnostics show. Information only; nothing waits or fails on it.
+ *
+ * Chosen 2026-12-10 by the runtime engineer from Prisma's datasource histogram on the relay: in one
+ * minute (08:25 PST) 3,243 statements summed to 60.0 s, 83% under 1 ms and 143 over 100 ms, and those
+ * few made most of the time. 100 ms is a bucket edge of that histogram, so the two can be compared.
+ * Before changing it, read the histogram again for a loaded minute.
+ */
+export const SLOW_SQLITE_STATEMENT_THRESHOLD_MS = 100;
+
+/**
  * Turns on the SQLite server's one write connection: first come, first served.
  *
  * Rules:
@@ -55,11 +66,33 @@ export type SqliteWriteTurnHolder =
         /** The stack frame that started the writer, as the runtime formats it (foreign text). */
         callSite: string | undefined;
         heldForMs: number;
+        /** The statement the holder is running now, as `timeStatement` sees it. */
+        statementInFlight: SqliteStatementInFlight;
+        /** The holder's statements so far that took at least `SLOW_SQLITE_STATEMENT_THRESHOLD_MS`. */
+        slowStatements: readonly SqliteSlowStatement[];
     }>;
+
+/** Which statement: a model operation (`session.update`) or a client method (`$queryRawUnsafe`). */
+export type SqliteStatementName =
+    | Readonly<{ kind: "model"; model: string; operation: string }>
+    | Readonly<{ kind: "client"; method: string }>;
+
+export type SqliteSlowStatement = Readonly<{ statement: SqliteStatementName; durationMs: number }>;
+
+export type SqliteStatementInFlight =
+    | Readonly<{ kind: "none" }>
+    | Readonly<{ kind: "running"; statement: SqliteStatementName; runningForMs: number }>;
 
 type Waiter = () => void;
 
-type CurrentTurn = Readonly<{ callSite: () => string | undefined; startedAtMs: number }>;
+type StatementStart = Readonly<{ statement: SqliteStatementName; startedAtMs: number }>;
+
+type CurrentTurn = {
+    readonly callSite: () => string | undefined;
+    readonly startedAtMs: number;
+    inFlight: StatementStart | null;
+    readonly slow: SqliteSlowStatement[];
+};
 
 export function createSqliteWriteTurns() {
     const waiters: Waiter[] = [];
@@ -137,7 +170,7 @@ export function createSqliteWriteTurns() {
         const begin = async (): Promise<void> => {
             await acquire();
             held = true;
-            mine = { callSite: params.callSite, startedAtMs: Date.now() };
+            mine = { callSite: params.callSite, startedAtMs: Date.now(), inFlight: null, slow: [] };
             current = mine;
             if (params.bound.kind === "turn-start") arm(params.bound.holdBoundMs);
         };
@@ -169,10 +202,43 @@ export function createSqliteWriteTurns() {
     const holder = (): SqliteWriteTurnHolder => {
         const now = current;
         if (now === null) return { kind: "none" };
-        return { kind: "held", callSite: now.callSite(), heldForMs: Math.max(0, Date.now() - now.startedAtMs) };
+        const nowMs = Date.now();
+        return {
+            kind: "held",
+            callSite: now.callSite(),
+            heldForMs: Math.max(0, nowMs - now.startedAtMs),
+            statementInFlight: now.inFlight === null
+                ? { kind: "none" }
+                : { kind: "running", statement: now.inFlight.statement, runningForMs: Math.max(0, nowMs - now.inFlight.startedAtMs) },
+            slowStatements: [...now.slow],
+        };
     };
 
-    return { run, holdsTurnHere, holder };
+    /**
+     * Runs one statement and records it against the turn that holds the connection when it starts:
+     * as in flight while it runs, and among the turn's slow statements if it took at least
+     * `SLOW_SQLITE_STATEMENT_THRESHOLD_MS`. The time is from the call to its settling, so it includes
+     * the event loop's delay in seeing the answer. Without a current turn (Postgres, MySQL) it only runs.
+     * Statements run side by side in one turn (a Promise.all in a transaction body) share one in-flight
+     * slot: the later start replaces the earlier, so `statementInFlight` names at most one of them. Their
+     * durations are each measured from their own call, so each still overlaps the others' time.
+     */
+    const timeStatement = async <T>(statement: SqliteStatementName, run: () => PromiseLike<T> | T): Promise<T> => {
+        const turn = current;
+        const start: StatementStart = { statement, startedAtMs: Date.now() };
+        if (turn !== null) turn.inFlight = start;
+        try {
+            return await run();
+        } finally {
+            if (turn !== null) {
+                if (turn.inFlight === start) turn.inFlight = null;
+                const durationMs = Math.max(0, Date.now() - start.startedAtMs);
+                if (durationMs >= SLOW_SQLITE_STATEMENT_THRESHOLD_MS) turn.slow.push({ statement, durationMs });
+            }
+        }
+    };
+
+    return { run, holdsTurnHere, holder, timeStatement };
 }
 
 export type SqliteWriteTurns = ReturnType<typeof createSqliteWriteTurns>;
@@ -220,11 +286,15 @@ export async function inWriteTurn<T>(write: () => Promise<T>): Promise<T> {
  * the caller holds a turn is read when the statement is made, so such a statement belongs to the
  * turn it was made in and is awaited inside it.
  */
-export function runOnSqliteWriteConnection(statement: () => unknown, registration: Error): unknown {
+export function runOnSqliteWriteConnection(
+    statement: () => unknown,
+    registration: Error,
+    name: SqliteStatementName,
+): unknown {
     if (sqliteWriteTurns.holdsTurnHere()) return statement();
     return sqliteWriteTurns.run({
         bound: { kind: "turn-start", holdBoundMs: readSqliteWriteTurnHoldBoundMs(readSqliteTransactionConfigFromEnv(process.env)) },
         callSite: () => readCallSite(registration),
-        writer: async () => await statement(),
+        writer: async () => await sqliteWriteTurns.timeStatement(name, statement),
     });
 }
