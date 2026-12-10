@@ -349,6 +349,8 @@ async function resolveRemoteRelayHealth(params: Readonly<{
   healthPath: string;
   maxAttempts?: number;
   sleepSeconds?: number;
+  // The whole probe's deadline; a single status probe gets the 60 s floor.
+  deadlineSeconds?: number;
 }>): Promise<boolean> {
   const probeResult = await params.deps.runRemoteText({
     ssh: params.ssh,
@@ -358,6 +360,7 @@ async function resolveRemoteRelayHealth(params: Readonly<{
       path: params.healthPath,
       maxAttempts: params.maxAttempts ?? 1,
       sleepSeconds: params.sleepSeconds ?? 0,
+      deadlineSeconds: params.deadlineSeconds ?? TIMEOUT_FLOOR_SECONDS,
     }),
   }).catch(() => ({ status: 1, stdout: '', stderr: '' }));
   const probeStdout = String(probeResult.stdout ?? '');
@@ -1839,9 +1842,11 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
           knownHostsMode,
           relayUrl: requestedRelayUrl,
           healthPath: defaults.healthPath,
-          // About 60 s of one-second polls (it was 30), so the remote wait meets the 60 s floor (Eric, 2026-12-09).
+          // One-second polls (it was 30 of them) within one 60 s deadline for the whole probe (Eric, 2026-12-09:
+          // timeouts are at least 60 s), so a relay that accepts and never answers costs a minute, not an hour.
           maxAttempts: TIMEOUT_FLOOR_SECONDS,
           sleepSeconds: 1,
+          deadlineSeconds: TIMEOUT_FLOOR_SECONDS,
         });
       if (legacyHealthMismatch) {
         return { relayUrl: requestedRelayUrl, mode };
@@ -1879,6 +1884,8 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
       path: params.healthPath,
       maxAttempts: 120,
       sleepSeconds: 1,
+      // The 120 one-second polls after an install, within one deadline of twice the 60 s floor for the whole probe.
+      deadlineSeconds: 2 * TIMEOUT_FLOOR_SECONDS,
     });
 
     const probeResult = await params.deps.runRemoteText({

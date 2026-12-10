@@ -24,6 +24,7 @@ type BackoffFunc = <T>(callback: () => Promise<T>, signal?: AbortSignal) => Prom
  * Retries `callback` until it succeeds or `signal` aborts, waiting longer after each failure.
  * It has no bound on attempts: its one caller is `forever`, whose background loops must keep running;
  * the growing delay is what keeps a failing dependency from being hit more than once a minute.
+ * The count lives in one call: `forever` makes one call per iteration, so a success ends the failures.
  */
 export function createBackoff(
     opts?: {
