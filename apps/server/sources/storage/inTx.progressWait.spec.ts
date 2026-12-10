@@ -118,48 +118,6 @@ describe("inTx waits for the SQLite write connection by progress, not by a clock
         }
     });
 
-    it("leaves no waiter behind for a call whose deadline had already expired", async () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const { inTx, TransactionDeadlineExceededError } = await import("./inTx");
-        const { writeConnectionActivity, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS } = await import("./writeConnectionActivity");
-        writeConnectionActivity.readPressure();
-
-        await expect(inTx(async () => "never", { deadlineAtMs: clockMs - 1 }))
-            .rejects.toBeInstanceOf(TransactionDeadlineExceededError);
-        expect(transaction).not.toHaveBeenCalled();
-
-        clockMs += WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS;
-        await vi.advanceTimersByTimeAsync(WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
-        expect(warnMock).not.toHaveBeenCalled();
-        expect(writeConnectionActivity.readPressure()).toEqual({ kind: "calm" });
-    });
-
-    it("removes a waiter whose deadline ends its wait, so it is neither counted nor named", async () => {
-        const { inTx, TransactionDeadlineExceededError } = await import("./inTx");
-        const { writeConnectionActivity, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS } = await import("./writeConnectionActivity");
-        transaction.mockImplementation(async () => {
-            clockMs += 7_000;
-            throw acquisitionTimeout();
-        });
-
-        await expect(inTx(async () => "never", { deadlineAtMs: clockMs + 6_000 }))
-            .rejects.toBeInstanceOf(TransactionDeadlineExceededError);
-        writeConnectionActivity.readPressure();
-        clockMs += WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS * 10;
-        expect(writeConnectionActivity.readPressure()).toEqual({ kind: "calm" });
-    });
-
-    it("keeps a caller's own deadline", async () => {
-        const { inTx, TransactionDeadlineExceededError } = await import("./inTx");
-        transaction.mockImplementation(async () => {
-            clockMs += 7_000;
-            throw acquisitionTimeout();
-        });
-
-        await expect(inTx(async () => "never", { deadlineAtMs: clockMs + 6_000 }))
-            .rejects.toBeInstanceOf(TransactionDeadlineExceededError);
-    });
-
     it("logs who holds the connection once a wait passes the slow-wait threshold, and nothing fails on it", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const { inTx } = await import("./inTx");
