@@ -2182,12 +2182,19 @@ export async function runCodex(opts: {
             logger.debug('[codex] Failed to publish in-flight steer capability (non-fatal)', e);
         }
     } else if (useCodexAppServer) {
+        // A provider process that exits ends this runner, on every transport: its turn cannot
+        // continue, and the session's pending input stays on the server for the next runner
+        // instead of being claimed by one with no provider.
+        const endRunnerOnProviderExit = (): void => {
+            terminationHandlers.requestTermination({ kind: 'exit', code: 0 });
+        };
         if (useCodexSharedControl) {
             codexSharedAppServer = await createCodexSharedAppServer({
                 directory,
                 processEnv: codexAppServerProcessEnv,
                 configOverrides: codexAppServerConfigOverrides,
             });
+            codexSharedAppServer.onExit(endRunnerOnProviderExit);
             await writeCodexSharedControlEndpoint({
                 happyHomeDir: configuration.happyHomeDir,
                 sessionId: session.sessionId,
@@ -2204,20 +2211,15 @@ export async function runCodex(opts: {
             configOverrides: codexAppServerConfigOverrides,
             ...(useCodexAppServerDaemonProxy
                 ? {
-                    createClient: async () => {
-                        const daemonProxyClient = await createCodexAppServerDaemonProxyClient({
-                            cwd: directory,
-                            processEnv: codexAppServerProcessEnv,
-                        });
-                        daemonProxyClient.onExit(() => {
-                            terminationHandlers.requestTermination({ kind: 'exit', code: 0 });
-                        });
-                        return daemonProxyClient;
-                    },
+                    createClient: async () => await createCodexAppServerDaemonProxyClient({
+                        cwd: directory,
+                        processEnv: codexAppServerProcessEnv,
+                    }),
                 }
                 : codexSharedAppServer
                     ? { createClient: codexSharedAppServer.createClient }
                     : {}),
+            onProviderExit: endRunnerOnProviderExit,
             initialConnectedServiceRuntimeIdentity,
             initializeChatGptAuthTokens: !useCodexAppServerDaemonProxy,
             session,

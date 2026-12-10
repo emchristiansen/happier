@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createCodexSharedAppServer } from './createCodexSharedAppServer';
+import { CodexSharedAppServerExitedError, createCodexSharedAppServer } from './createCodexSharedAppServer';
 import { buildCodexAppServerConfigOverrides } from './buildCodexAppServerConfigOverrides';
 import { createCodexAppServerProcessEnv, writeStalledVersionCodexWrapper } from './testkit/fakeCodexAppServer';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
@@ -285,5 +285,59 @@ describe('createCodexSharedAppServer', () => {
     await server.dispose();
     expect(terminateProcess).toHaveBeenCalledWith(child);
     expect(removeRuntimeDirectory).toHaveBeenCalledWith('/tmp/happier-codex-private');
+  });
+
+  describe('after startup', () => {
+    const startWithFakeChild = async () => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 43, stderr: new EventEmitter(), exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+      });
+      const initialClient = { dispose: vi.fn(async () => undefined) };
+      const createClient = vi.fn(async () => initialClient);
+      const terminateProcess = vi.fn(async () => undefined);
+      const server = await createCodexSharedAppServer({
+        directory: '/workspace',
+        processEnv: { HOME: '/home/test' },
+        dependencies: {
+          createRuntimeDirectory: async () => '/tmp/happier-codex-private',
+          resolveInvocation: async ({ args }) => ({ command: '/usr/bin/codex', args }),
+          spawnProcess: vi.fn(() => child as never),
+          waitForSocket: vi.fn(async () => undefined),
+          createClient: createClient as never,
+          terminateProcess,
+          removeRuntimeDirectory: vi.fn(async () => undefined),
+        },
+      });
+      return { child, createClient, server };
+    };
+
+    it('reports the app-server process exit to its owner and refuses new clients', async () => {
+      const { child, createClient, server } = await startWithFakeChild();
+      const onExit = vi.fn();
+      server.onExit(onExit);
+      await server.createClient();
+      expect(createClient).toHaveBeenCalledOnce();
+
+      // The process dies with no client request in flight: nothing but this watch can see it.
+      child.emit('exit', null, 'SIGKILL');
+
+      expect(onExit).toHaveBeenCalledExactlyOnceWith({ code: null, signal: 'SIGKILL' });
+      const lateOnExit = vi.fn();
+      server.onExit(lateOnExit);
+      expect(lateOnExit).toHaveBeenCalledExactlyOnceWith({ code: null, signal: 'SIGKILL' });
+      // A reconnect to the dead socket fails at once instead of trying the socket.
+      await expect(server.createClient()).rejects.toBeInstanceOf(CodexSharedAppServerExitedError);
+      expect(createClient).toHaveBeenCalledOnce();
+      await server.dispose();
+    });
+
+    it('does not report the exit its own disposal causes', async () => {
+      const { child, server } = await startWithFakeChild();
+      const onExit = vi.fn();
+      server.onExit(onExit);
+      await server.dispose();
+      child.emit('exit', 0, null);
+      expect(onExit).not.toHaveBeenCalled();
+    });
   });
 });
