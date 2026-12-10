@@ -597,6 +597,7 @@ export async function runStandardAcpProvider(
   const providerInputConsumer = createSessionProviderInputConsumerFn({
     messageQueue,
     session,
+    ...(permissionModeState.steerClaimPass ? { steerClaimPass: permissionModeState.steerClaimPass } : {}),
     resolvePendingQueueDeliveryTiming: () => resolveSessionPendingQueueDeliveryTiming(
       opts.accountSettingsContext?.settings ?? null,
     ),

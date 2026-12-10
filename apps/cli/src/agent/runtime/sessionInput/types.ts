@@ -74,3 +74,18 @@ export interface SessionProviderInputConsumer<Mode, Message> {
   drainPending(opts?: DrainPendingOptions): Promise<DrainPendingResult>;
   pumpPendingWhileActive(opts: ActiveTurnPendingPumpOptions): Promise<void>;
 }
+
+/**
+ * Claimed steers into an active turn, held so that one claim pass delivers everything waiting as
+ * one steer. While a pass is open, every claimed steer is held; the pass keeps claiming while the
+ * held steers still form one batch with room; held steers are sent, in as few batches as the batch
+ * rule allows, whenever no pass is open.
+ */
+export type PendingSteerClaimPass = Readonly<{
+  /** Open a claim pass: claimed steers delivered during it are held, not sent. */
+  begin: () => void;
+  /** Close the pass; once no pass is open, the held steers are sent. */
+  end: () => void;
+  /** Whether one more claimed steer could still join the batch the held steers would form. */
+  hasRoom: (limits: import('./pendingQueueBatchConstants').PendingQueueBatchLimits) => boolean;
+}>;

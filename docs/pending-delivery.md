@@ -58,6 +58,12 @@ Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and con
   The session client binds the other rows as riders (`bindPendingBatchRiders`), and every outcome or block reported for the carrier applies to each rider through the exact-localId paths.
   A rider is settled only after the provider accepted the input that contained it.
 - **Clear and compact.** A `/clear` or `/compact` keeps claimed rows already in the local queue and delivers them ahead of itself, as one-at-a-time delivery would have; unclaimed local input is still cleared.
+- **Steers into an active ACP turn.** The permission-mode binding (`bindPermissionModeQueue.ts`) holds every claimed steer while the input consumer's drain pass is open (`PendingSteerClaimPass`).
+  The pass keeps claiming while the held steers still form one batch with room; when no pass is open, the held steers go out through the same batching rule, one steer for each batch, with the carrier's identity and the riders bound to it.
+  A steer claimed outside a pass is sent at once.
+  A row that changes the permission mode starts a new batch, and its batch applies the mode once.
+  A batch that cannot reach the turn before any provider effect is unbound and each row takes its own fallback; a batch refused after that point is blocked through its carrier, so every rider returns to Pending with it.
+- **Steers into an active Codex turn** are not batched by the runner: Codex queues each `turn/steer` as pending input on the running turn and takes all of it into history before its next model request (openai/codex `rust-v0.172.0`, `codex-rs/core/src/session/turn.rs:546-570`, `codex-rs/core/src/session/input_queue.rs:442-460`, `:481-512`), so every steer waiting at that boundary reaches the model together.
 - **Repeats.** Delivery stays at least once.
   A crash after the provider accepted a batch and before every row settled re-offers the unsettled rows, so up to 16 messages can be delivered twice (Eric, 2026-12-09 15:44: duplicates are "completely harmless").
 
