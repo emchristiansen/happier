@@ -72,7 +72,14 @@ type PendingPermissionMetadata = {
     approvalPolicy?: ClaudeApprovalPolicy;
 };
 
-type ClaudeApprovalPolicy = 'host' | 'session-grant' | 'explicit';
+/**
+ * Who may answer a permission request.
+ * - `host`: a Happier-originated check; the session's mode or allowlist may answer it.
+ * - `session-grant`: a native prompt offering a reusable rule; a matching session grant may answer it.
+ * - `explicit`: a native prompt that needs an answer for this call; a bypass (yolo) mode answers it.
+ * - `person`: a question or plan tool (AskUserQuestion, ExitPlanMode); only a person answers it, in every mode.
+ */
+type ClaudeApprovalPolicy = 'host' | 'session-grant' | 'explicit' | 'person';
 
 export type ClaudeRemotePermissionOptions = {
     signal: AbortSignal;
@@ -178,7 +185,7 @@ export class PermissionHandler {
                 continue;
             }
             if (context.status !== 'live') continue;
-            if (pending.approvalPolicy === 'explicit' || isInteractiveTool(pending.toolName)) continue;
+            if (pending.approvalPolicy === 'explicit' || pending.approvalPolicy === 'person' || isInteractiveTool(pending.toolName)) continue;
             if (this.isToolExplicitlyAllowed(pending.toolName, pending.input)) {
                 idsToApprove.push(id);
             }
@@ -548,11 +555,14 @@ export class PermissionHandler {
                 continue;
             }
             if (context.status !== 'live') continue;
-            if ((pending.approvalPolicy && pending.approvalPolicy !== 'host') || isInteractiveTool(pending.toolName)) continue;
+            if (pending.approvalPolicy === 'person' || isInteractiveTool(pending.toolName)) continue;
+            // A bypass (yolo) mode answers every request but a person-only one, native prompts included:
+            // nobody else is there to answer them.
             if (effectiveMode === 'bypassPermissions') {
                 idsToApprove.push(id);
                 continue;
             }
+            if (pending.approvalPolicy && pending.approvalPolicy !== 'host') continue;
 
             const descriptor = getToolDescriptor(pending.toolName);
             if (descriptor.edit) idsToApprove.push(id);
@@ -641,10 +651,7 @@ export class PermissionHandler {
             return this.handlePermissionRequest(claimedToolUseId, toolName, rewrittenInput, options.signal, requestOptions);
         }
 
-        if (
-            (approvalPolicy === 'host' && this.canAutoApproveToolCall(toolName, rewrittenInput, mode))
-            || (approvalPolicy === 'session-grant' && this.isToolExplicitlyAllowed(toolName, rewrittenInput))
-        ) {
+        if (this.canAutoApproveUnderPolicy(approvalPolicy, toolName, rewrittenInput, mode)) {
             return { behavior: 'allow', updatedInput: rewrittenInput as Record<string, unknown> };
         }
 
@@ -664,7 +671,8 @@ export class PermissionHandler {
         input: unknown,
         options: ClaudeRemotePermissionOptions,
     ): ClaudeApprovalPolicy {
-        if (options.requireExplicitApproval || isInteractiveTool(toolName)) return 'explicit';
+        if (isInteractiveTool(toolName)) return 'person';
+        if (options.requireExplicitApproval) return 'explicit';
         if (!options.nativePrompt) return 'host';
 
         // The pinned Agent SDK drops Claude's interaction marker. Only a native offer
@@ -674,18 +682,43 @@ export class PermissionHandler {
         return isToolAllowedForSession(suggestedRules, toolName, input) ? 'session-grant' : 'explicit';
     }
 
-    private canAutoApproveToolCall(toolName: string, input: unknown, mode: EnhancedMode): boolean {
-        if (this.isToolExplicitlyAllowed(toolName, input) || isChangeTitleToolLikeName(toolName)) return true;
+    private canAutoApproveUnderPolicy(
+        approvalPolicy: ClaudeApprovalPolicy,
+        toolName: string,
+        input: unknown,
+        mode: EnhancedMode,
+    ): boolean {
+        switch (approvalPolicy) {
+            case 'person':
+                return false;
+            case 'host':
+                return this.canAutoApproveToolCall(toolName, input, mode);
+            case 'session-grant':
+                return this.isToolExplicitlyAllowed(toolName, input)
+                    || this.resolveEffectiveSdkModeForToolCall(mode) === 'bypassPermissions';
+            case 'explicit':
+                // Claude Code asks for some calls even under bypass (for example a dangerous rm).
+                // A bypass (yolo) session answers them itself, since no person watches for them.
+                return this.resolveEffectiveSdkModeForToolCall(mode) === 'bypassPermissions';
+        }
+    }
 
+    private resolveEffectiveSdkModeForToolCall(mode: EnhancedMode): ReturnType<typeof resolveClaudeSdkPermissionModeFromEnhancedMode> {
         // The per-message mode may precede the corresponding metadata update.
         const agentModeId =
             mode?.agentModeId === 'plan' && this.shouldIgnorePlanModeForCall(mode?.localId ?? null)
                 ? null
                 : mode?.agentModeId;
-        const effectiveMode = resolveClaudeSdkPermissionModeFromEnhancedMode({
+        return resolveClaudeSdkPermissionModeFromEnhancedMode({
             permissionMode: this.resolveEffectivePermissionModeForToolCall(mode),
             agentModeId,
         });
+    }
+
+    private canAutoApproveToolCall(toolName: string, input: unknown, mode: EnhancedMode): boolean {
+        if (this.isToolExplicitlyAllowed(toolName, input) || isChangeTitleToolLikeName(toolName)) return true;
+
+        const effectiveMode = this.resolveEffectiveSdkModeForToolCall(mode);
         if (effectiveMode === 'acceptEdits' && getToolDescriptor(toolName).edit) return true;
         if (isInteractiveTool(toolName)) return false;
         return effectiveMode === 'bypassPermissions'
