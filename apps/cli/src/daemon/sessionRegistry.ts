@@ -15,7 +15,7 @@ import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers
 import type { TerminalHostHealthState } from './types';
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const DaemonSessionMarkerSchema = lazySchema(() => z.object({
   pid: z.number().int().positive(),
@@ -82,7 +82,9 @@ function markerPathsForPid(pid: number): string[] {
 }
 
 const sessionMarkerMutationLocks = new Map<number, Promise<void>>();
-const SESSION_MARKER_LOCK_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 5 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const SESSION_MARKER_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const SESSION_MARKER_LOCK_STALE_MS = 30_000;
 
 async function runWithSessionMarkerMutationLock<T>(pid: number, task: () => Promise<T>): Promise<T> {

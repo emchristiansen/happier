@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { isPidAliveBySignal as probePidAliveBySignal } from '../../scripts/process_tree.cjs';
 
 const execFileAsync = promisify(execFile);
@@ -35,9 +36,12 @@ function classifyPosixStateChar(stateOutput: string): ProcessRunState | null {
  * be inspected (ps failure, unsupported platform), it is reported `servable` so callers keep the
  * existing duplicate-spawn protection. Windows has no SIGSTOP/zombie semantics → alive = servable.
  */
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s; expiry fell back to `servable`.
+const PS_STATE_READ_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+
 async function readPosixStateOutput(pid: number): Promise<string> {
   const { stdout } = await execFileAsync('ps', ['-p', String(Math.floor(pid)), '-o', 'state='], {
-    timeout: 5_000,
+    timeout: PS_STATE_READ_TIMEOUT_MS,
   });
   return stdout;
 }

@@ -2,8 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 
 import { buildServiceCommandEnv } from '@happier-dev/cli-common/service';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import type { DaemonServiceMode } from './plan';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s for each systemctl, launchctl or schtasks health command.
+const SERVICE_HEALTH_COMMAND_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type ServiceHealthSignal = Readonly<{
   runs: number | null;
@@ -110,7 +114,7 @@ function tryReadLaunchctl(uid: number, label: string): string {
   try {
     const result = spawnSync('launchctl', args, {
       encoding: 'utf-8',
-      timeout: 2_000,
+      timeout: SERVICE_HEALTH_COMMAND_TIMEOUT_MS,
       env: buildServiceCommandEnv({ cmd: 'launchctl', args, env: process.env }),
     });
     if (result.status !== 0) return '';
@@ -135,7 +139,7 @@ function tryReadSystemdStatus(params: Readonly<{
   try {
     const result = spawnSync('systemctl', args, {
       encoding: 'utf-8',
-      timeout: 2_000,
+      timeout: SERVICE_HEALTH_COMMAND_TIMEOUT_MS,
       env: buildServiceCommandEnv({ cmd: 'systemctl', args, env: process.env, uid: params.uid }),
     });
     if (result.status !== 0) return null;
@@ -161,7 +165,7 @@ function tryReadJournalctlLastErrorLine(params: Readonly<{
   try {
     const result = spawnSync('journalctl', args, {
       encoding: 'utf-8',
-      timeout: 2_000,
+      timeout: SERVICE_HEALTH_COMMAND_TIMEOUT_MS,
       env: buildServiceCommandEnv({ cmd: 'journalctl', args, env: process.env, uid: params.uid }),
     });
     if (result.status !== 0) return null;

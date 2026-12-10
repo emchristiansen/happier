@@ -15,6 +15,14 @@ import type { AutomationClaimRunResponse, AutomationDaemonAssignmentsResponse } 
 import type { ExecutionBudgetRegistry } from '@/daemon/executionBudget/ExecutionBudgetRegistry';
 import type { Update } from '@/api/types';
 
+/**
+ * Back-off after a due run's claim comes back empty (another machine won it, or the clocks are skewed); a
+ * `socket-run-queued` wake inside it is deferred too. A delay, not a timeout. It was half the lease, 15 s at the old
+ * 30 s lease; when the lease was raised for Eric's 60 s timeout floor (2026-12-09) it was given its own constant so
+ * it stays 15 s.
+ */
+const AUTOMATION_NULL_CLAIM_BACKOFF_MS = 15_000;
+
 export type AutomationWorkerHandle = Readonly<{
   stop: () => void;
   refreshAssignments: () => Promise<void>;
@@ -123,10 +131,7 @@ export function startAutomationWorker(params: {
   let claimInFlight = false;
   let refreshSoonTimer: NodeJS.Timeout | null = null;
 
-  const nullClaimBackoffMs = Math.min(
-    60_000,
-    Math.max(5_000, Math.floor(scheduler.leaseDurationMs / 2)),
-  );
+  const nullClaimBackoffMs = AUTOMATION_NULL_CLAIM_BACKOFF_MS;
 
   function clearClaimTimer() {
     if (claimTimer) {

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
@@ -13,7 +14,9 @@ type RecoveryIntentFileSnapshot = Readonly<{
   effectClaimsByRecoveryKey?: Readonly<Record<string, string>>;
 }>;
 
-const lockAcquireTimeoutMs = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 10 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const lockAcquireTimeoutMs = TIMEOUT_FLOOR_MS;
 const staleLockAfterMs = 30_000;
 
 type RecoveryIntentFileStoreOptions = Readonly<{

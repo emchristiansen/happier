@@ -122,7 +122,7 @@ describe('capabilities.invoke control probes through the real catalog and native
   it.each(methods)('%s uses the remaining default budget when timeoutMs is omitted', async (method) => {
     await withProbeFixture(async ({ cwd, capturePath, invoke }) => {
       expectObservedControls(await invoke(method), method);
-      expect(JSON.parse(await readFile(capturePath, 'utf8'))).toMatchObject({ cwd, rpcTimeoutMs: 29_800 });
+      expect(JSON.parse(await readFile(capturePath, 'utf8'))).toMatchObject({ cwd, rpcTimeoutMs: 59_800 });
     });
   });
 

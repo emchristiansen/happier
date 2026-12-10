@@ -18,6 +18,7 @@ import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 import { existsSync } from 'node:fs';
 
 import { buildServiceCommandEnv } from '@happier-dev/cli-common/service';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 /**
  * Spawn `<binaryPath> --version` and return the first trimmed non-empty line
@@ -35,7 +36,8 @@ export function resolveCliVersionFromBinary(params: Readonly<{
   if (!binaryPath) return null;
   if (!existsSync(binaryPath)) return null;
 
-  const timeout = params.timeoutMs ?? 2000;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 2 s.
+  const timeout = params.timeoutMs ?? TIMEOUT_FLOOR_MS;
   const commonEnv = { cmd: binaryPath, args: ['--version'], env: process.env } as const;
 
   try {

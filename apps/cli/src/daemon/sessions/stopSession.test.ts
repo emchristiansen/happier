@@ -2187,6 +2187,8 @@ describe('exact runner Stop over real processes', () => {
       },
       logWarning,
       readProcessInstanceFingerprint: () => `linux-proc:${pid}`,
+      // The production group-exit wait is the 60 s floor; a short one keeps the surviving-member case fast.
+      exactRunnerGroupExitTimeoutMs: 3_000,
     });
     const result = await stop('sess-real', {
       exactRunner: { pid, processInstanceFingerprint: `linux-proc:${pid}`, ownedProcessGroupLeader: root },

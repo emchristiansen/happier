@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import type { ConnectedServiceId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 
@@ -137,7 +137,8 @@ export class PerSessionAssignmentLedger {
     const run = this.writeQueue.catch(() => undefined).then(async () => {
       await withJsonOwnerFileLock({
         lockPath: `${this.filePath}.lock`,
-        timeoutMs: 10_000,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; a live owner is never stolen, so expiry only failed the write.
+        timeoutMs: TIMEOUT_FLOOR_MS,
         staleAfterMs: 30_000,
         errorCode: 'per_session_assignment_ledger_lock_timeout',
       }, async () => {

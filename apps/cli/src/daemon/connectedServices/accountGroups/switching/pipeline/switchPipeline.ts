@@ -13,9 +13,10 @@ import {
   type ConnectedServiceAuthGenerationApplyFailure,
 } from '../../../runtimeAuth/connectedServiceAuthGenerationApplyFailure';
 import type { AcceptedConnectedServiceAccountVerificationByServiceId } from '../../../accountTransitions/acceptedConnectedServiceAccountVerification';
-import type {
-  ConnectedServiceCredentialRevisionV1,
-  ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
+import {
+  TIMEOUT_FLOOR_MS,
+  type ConnectedServiceCredentialRevisionV1,
+  type ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
 } from '@happier-dev/protocol';
 import { evaluatePredictiveSoftSwitchSessionApplyPolicy } from '../predictiveSoftSwitchPolicy';
 import type { ConnectedServiceMemberHoldView } from '../../holds/connectedServiceMemberHolds';
@@ -100,7 +101,9 @@ export type LeaseAcquireResult =
       waitForOwner(options?: Readonly<{ timeoutMs?: number; requireOwnerFinished?: boolean }>): Promise<LeaseCompletion>;
     }>;
 
-export const DEFAULT_SWITCH_LEASE_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s: expiry threw a lease-expired error and the loser retried or
+// re-attempted its own switch. The wait returns as soon as the owner completes or fails.
+export const DEFAULT_SWITCH_LEASE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 export const SESSION_SWITCH_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
 function switchKey(serviceId: string, groupId: string): string {

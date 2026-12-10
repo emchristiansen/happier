@@ -1,14 +1,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 export type ConnectedServiceSessionAuthSwitchReason =
   | 'automatic_runtime_failure'
   | 'manual'
   | 'pre_turn_group_policy';
 
 // Ordinary queued acquisition, not execution, is bounded: the executing owner keeps exclusion
-// until it finishes. This is below the default 60s turn deferral and the 120s refresh scheduling
-// lease. The one unbounded exception is `runExclusiveDeferredBackground`, for work nobody awaits.
-const SESSION_AUTH_SWITCH_ACQUISITION_TIMEOUT_MS = 30_000;
+// until it finishes. It stays below the 120s refresh scheduling lease. The one unbounded exception is
+// `runExclusiveDeferredBackground`, for work nobody awaits.
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s, below the 60 s switch execution bound; expiry failed the
+// switch and recovery schedulers retried it. It now equals the floor.
+const SESSION_AUTH_SWITCH_ACQUISITION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 type AcquisitionCancellationReason = 'timed_out' | 'session_stopped';
 

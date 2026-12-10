@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { logger } from '@/ui/logger';
-import type { StopSessionRequestSource } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type StopSessionRequestSource } from '@happier-dev/protocol';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 import type { TerminalHostAdapter } from '@/integrations/terminalHost/_types';
 import type { TerminalHostRegistry } from '@/integrations/terminalHost/registry';
@@ -287,7 +287,9 @@ async function forceKillTrackedRunner(params: Readonly<{
  * was sent nothing further; or its termination could not be verified. That is never completed cleanup.
  */
 // After the root exits, its process-group members normally finish their own SIGTERM handling shortly.
-const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: expiry made the Stop incomplete (runner_exit_timeout) and the
+// caller retried; a healthy group empties quickly, so only a stuck group pays the wait.
+const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const EXACT_RUNNER_GROUP_EXIT_POLL_MS = 25;
 
 type ForcedRunnerKillResult = 'signaled' | 'not_signaled' | 'exact_runner_incomplete';
@@ -392,10 +394,13 @@ export function createStopSession(params: Readonly<{
   readProcessInstanceFingerprint?: (pid: number) => string | null;
   /** Liveness check for exact-runner Stop; `process.kill(pid, 0)` by default. */
   isProcessAlive?: (pid: number) => boolean;
+  /** Wait for an exact runner's process group to empty after its root exits; EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS by default. */
+  exactRunnerGroupExitTimeoutMs?: number;
 }>): (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult> {
   const { pidToTrackedSession } = params;
   const readProcessInstanceFingerprint = params.readProcessInstanceFingerprint ?? readProcessInstanceFingerprintSync;
   const isProcessAlive = params.isProcessAlive ?? isProcessAliveDefault;
+  const exactRunnerGroupExitTimeoutMs = params.exactRunnerGroupExitTimeoutMs ?? EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS;
   const logPidReuseRefusal = params.logPidReuseRefusal ?? ((message: string): void => logger.warn(message));
   const logWarning = params.logWarning ?? ((message: string, ...args: unknown[]): void => logger.warn(message, ...args));
 
@@ -836,7 +841,7 @@ export function createStopSession(params: Readonly<{
     // runner's whole owned process group gone: a member that survived the root would keep running
     // beside the replacement. Nothing is signalled here; an unproven empty group is incomplete.
     if (exactRunner && process.platform !== 'win32' && !await waitForOwnedRunnerProcessGroupEmpty(exactRunner.pid, {
-      timeoutMs: EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS,
+      timeoutMs: exactRunnerGroupExitTimeoutMs,
       pollIntervalMs: EXACT_RUNNER_GROUP_EXIT_POLL_MS,
     })) {
       logWarning(
