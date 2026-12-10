@@ -66,7 +66,7 @@ function stubOldOpenCodeTimeoutDefaults(): void {
   vi.stubEnv('HAPPIER_OPENCODE_SERVER_SESSION_DIFF_TIMEOUT_MS', '2500');
   vi.stubEnv('HAPPIER_OPENCODE_SERVER_IDLE_PENDING_TOOL_FORWARDING_TIMEOUT_MS', '2500');
   vi.stubEnv('HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS', '15000');
-  onTestFinished(() => vi.unstubAllEnvs());
+  onTestFinished(() => { vi.unstubAllEnvs(); });
 }
 
 // Keep the real filesystem by default; individual image tests can pause the open boundary.
