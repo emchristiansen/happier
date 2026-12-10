@@ -66,6 +66,12 @@ describe('late-delivery line', () => {
       .toContain('delivered 3 h 41 min late');
   });
 
+  it('adds the line past three minutes, Eric\'s limit', () => {
+    expect(PENDING_QUEUE_LATE_DELIVERY_AFTER_MS).toBe(3 * 60_000);
+    expect(renderPendingQueueLateDeliveryLine(SENT_AT_MS, SENT_AT_MS + 4 * 60_000, 'UTC'))
+      .toContain('delivered 4 min late');
+  });
+
   it('adds nothing at or under the threshold, or without a send time', () => {
     expect(renderPendingQueueLateDeliveryLine(SENT_AT_MS, SENT_AT_MS + PENDING_QUEUE_LATE_DELIVERY_AFTER_MS)).toBeNull();
     expect(renderPendingQueueLateDeliveryLine(null, late)).toBeNull();

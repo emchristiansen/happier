@@ -3449,6 +3449,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(infoSpy).toHaveBeenCalledWith('[pendingQueue] provider acceptance handoff', expect.objectContaining({
       sessionId: 's1', localId, stage: 'settlement_admitted', canonicalCustody: true,
+      sent_at: new Date(1000).toISOString(),
       producerGeneration: expect.any(Number), sessionConnectionEpoch: expect.any(Number),
     }));
     expect(warningSpy).toHaveBeenCalledWith('[pendingQueue] accepted provider settlement remains unresolved', expect.objectContaining({
