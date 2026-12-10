@@ -792,6 +792,8 @@ export class ApiSessionClient extends EventEmitter {
         producerGeneration: number;
         requestedAction?: PendingRequestedActionV1;
         providerAction?: import('@happier-dev/protocol').PendingProviderAction;
+        /** The row's send time (ms since epoch, server clock), when the claim reported one. */
+        sentAtMs?: number;
         acceptedDeliveryKind?: NonNullable<Extract<SessionProviderInputOutcome, { kind: 'accepted' }>['delivery']>['kind'];
         turnPublication?: {
             turnId: string | null;
@@ -6789,10 +6791,14 @@ export class ApiSessionClient extends EventEmitter {
         const reportAcceptedHandoff = (stage: 'accepted_observed' | 'canonical_custody_absent' | 'authority_unavailable' | 'settlement_admitted'): void => {
             if (outcome.kind !== 'accepted') return;
             try {
+                const sentAtMs = this.canonicalPendingDeliveryByLocalId.get(localId)?.sentAtMs;
                 logger.infoFile('[pendingQueue] provider acceptance handoff', {
                     sessionId: this.sessionId,
                     localId,
                     stage,
+                    // The send time in the form the queued-message envelope gives it, so delivery delay can be
+                    // measured from the runner log for every provider kind.
+                    ...(sentAtMs === undefined ? {} : { sent_at: new Date(sentAtMs).toISOString() }),
                     canonicalCustody: this.canonicalPendingDeliveryByLocalId.has(localId),
                     producerGeneration,
                     sessionConnectionEpoch: this.sessionConnectionEpoch,
@@ -8090,6 +8096,9 @@ export class ApiSessionClient extends EventEmitter {
                         : {}),
                     ...(materializedMessage.providerAction
                         ? { providerAction: materializedMessage.providerAction }
+                        : {}),
+                    ...(typeof materializedMessage.createdAt === 'number'
+                        ? { sentAtMs: materializedMessage.createdAt }
                         : {}),
                 },
             );
