@@ -7,6 +7,7 @@ import type {
   AgentFactoryOptions,
   AgentMessage,
   AgentMessageHandler,
+  AgentSessionOpenOptions,
   McpServerConfig,
   SessionId,
   StartSessionResult,
@@ -53,9 +54,9 @@ export class CursorAcpBackend extends AcpBackend {
     if (index >= 0) this.cursorListeners.splice(index, 1);
   }
 
-  override async startSession(initialPrompt?: string): Promise<StartSessionResult> {
+  override async startSession(initialPrompt?: string, options?: AgentSessionOpenOptions): Promise<StartSessionResult> {
     const generation = this.availableModelsContribution.beginGeneration();
-    const result = await super.startSession(initialPrompt);
+    const result = await super.startSession(initialPrompt, options);
     await this.discoverAvailableModels(generation);
     return result;
   }

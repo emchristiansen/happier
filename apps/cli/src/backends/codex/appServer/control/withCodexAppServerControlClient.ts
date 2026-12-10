@@ -1,6 +1,6 @@
 import { resolveCodexSessionBackendMode } from '@happier-dev/agents';
 
-import { withCodexAppServerClient } from '../client/withCodexAppServerClient';
+import { withCodexAppServerClient, type CodexAppServerClientLifecycle } from '../client/withCodexAppServerClient';
 import type { CodexAppServerClient } from '../client/createCodexAppServerClient';
 import { resolveCodexAppServerProcessEnvFromMetadata } from '../resolveCodexAppServerProcessEnv';
 
@@ -45,9 +45,8 @@ export async function withCodexAppServerControlClient<T>(params: Readonly<{
     processEnv?: NodeJS.ProcessEnv;
     timeoutMs?: number | null;
     run: (client: CodexAppServerClient) => Promise<T>;
-    signal?: AbortSignal;
     onCleanup?: (cleanup: () => Promise<void>) => void;
-}>): Promise<CodexAppServerControlClientResult<T>> {
+}> & CodexAppServerClientLifecycle): Promise<CodexAppServerControlClientResult<T>> {
     const backendMode = resolveCodexSessionBackendMode({
         metadata: params.metadata ?? null,
         accountSettings: params.accountSettings ?? null,
@@ -63,7 +62,7 @@ export async function withCodexAppServerControlClient<T>(params: Readonly<{
     let clientStarted = false;
     try {
         const value = await withCodexAppServerClient({
-            signal: params.signal,
+            ...(params.lifetime ? { lifetime: params.lifetime } : { signal: params.signal }),
             onCleanup: params.onCleanup,
             cwd: params.cwd,
             processEnv: await buildControlProcessEnv({

@@ -1,3 +1,4 @@
+import type { StopReason } from '@agentclientprotocol/sdk';
 /**
  * AgentMessage - Universal message types for agent communication
  *
@@ -52,6 +53,8 @@ export interface StatusMessage {
   turnCancelled?: true;
   /** For `running`: the tool call whose start this reports. */
   toolCallId?: string;
+  /** Present only for a stop reason received in the ACP session/prompt response. */
+  acpPromptStopReason?: StopReason;
 }
 
 /**

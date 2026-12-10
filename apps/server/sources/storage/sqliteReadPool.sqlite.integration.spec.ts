@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { db } from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
-import { inTx, isTransactionDeadlineExceededError } from "./inTx";
+import { inTx } from "./inTx";
 
 // How long an operation that should not queue may take while a write transaction is held open.
 const UNQUEUED_BUDGET_MS = 1_500;
@@ -71,13 +71,6 @@ async function createAccount(): Promise<Readonly<{ id: string; publicKey: string
     return { id: account.id, publicKey };
 }
 
-function expectDeadlineExceeded(result: Settled<unknown>, deadlineAtMs: number): void {
-    expect(result.status).toBe("rejected");
-    if (result.status !== "rejected") return;
-    expect(isTransactionDeadlineExceededError(result.reason)).toBe(true);
-    expect(result.settledAtMs).toBeLessThanOrEqual(deadlineAtMs + 500);
-}
-
 describe("SQLite read pool: one write connection plus a read pool of 3 (4 connections)", () => {
     let harness: LightSqliteHarness;
 
@@ -122,28 +115,6 @@ describe("SQLite read pool: one write connection plus a read pool of 3 (4 connec
             held.release();
             await held.done;
             await waitingWriter;
-        }
-        await expect(db.account.findUnique({ where: { id: account.id }, select: { publicKey: true } }))
-            .resolves.toEqual({ publicKey: `${account.publicKey}-uncommitted` });
-    });
-
-    it("fails a deadline-bounded inTx cleanly before its deadline while the write connection is held", async () => {
-        const account = await createAccount();
-        const held = await holdWriteTransaction({ accountId: account.id, uncommittedPublicKey: `${account.publicKey}-uncommitted` });
-        const deadlineAtMs = Date.now() + 1_000;
-        let callbackEntered = false;
-        try {
-            const result = await track(inTx(async (tx) => {
-                callbackEntered = true;
-                await tx.account.update({ where: { id: account.id }, data: { publicKey: `${account.publicKey}-late` } });
-                return "late";
-            }, { deadlineAtMs }));
-            expect(held.releasedAtMs()).toBeNull();
-            expectDeadlineExceeded(result, deadlineAtMs);
-            expect(callbackEntered).toBe(false);
-        } finally {
-            held.release();
-            await held.done;
         }
         await expect(db.account.findUnique({ where: { id: account.id }, select: { publicKey: true } }))
             .resolves.toEqual({ publicKey: `${account.publicKey}-uncommitted` });
@@ -225,26 +196,6 @@ describe("SQLite without a read pool (shipped default): behaviour unchanged", ()
         const settled = await read;
         expect(settled).toMatchObject({ status: "fulfilled", value: { publicKey: `${account.publicKey}-uncommitted` } });
         expect(settled.settledAtMs).toBeGreaterThanOrEqual(held.releasedAtMs()!);
-    });
-
-    it("fails a deadline-bounded inTx cleanly before its deadline while the connection is held", async () => {
-        const account = await createAccount();
-        const held = await holdWriteTransaction({ accountId: account.id, uncommittedPublicKey: `${account.publicKey}-uncommitted` });
-        const deadlineAtMs = Date.now() + 1_000;
-        let callbackEntered = false;
-        try {
-            const result = await track(inTx(async (tx) => {
-                callbackEntered = true;
-                await tx.account.update({ where: { id: account.id }, data: { publicKey: `${account.publicKey}-late` } });
-                return "late";
-            }, { deadlineAtMs }));
-            expect(held.releasedAtMs()).toBeNull();
-            expectDeadlineExceeded(result, deadlineAtMs);
-            expect(callbackEntered).toBe(false);
-        } finally {
-            held.release();
-            await held.done;
-        }
     });
 
     it("reports Prisma metrics without read-pool series", async () => {

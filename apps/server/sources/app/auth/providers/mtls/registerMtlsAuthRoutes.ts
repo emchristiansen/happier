@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { Fastify } from "@/app/api/types";
 import { db } from "@/storage/db";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 import { auth } from "@/app/auth/auth";
 import { readAuthMtlsFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import { resolveMtlsIdentityFromForwardedHeaders } from "@/app/auth/providers/mtls/mtlsIdentity";
@@ -187,7 +188,7 @@ async function consumeMtlsClaimCode(code: string): Promise<{ userId: string } | 
     if (!raw) return null;
     const key = `${MTLS_CLAIM_CODE_PREFIX}${raw}`;
 
-    return await db.$transaction(async (tx) => {
+    return await inWriteTurn(() => db.$transaction(async (tx) => {
         const row = await tx.repeatKey.findUnique({
             where: { key },
             select: { value: true, expiresAt: true },
@@ -215,7 +216,7 @@ async function consumeMtlsClaimCode(code: string): Promise<{ userId: string } | 
         } catch {
             return null;
         }
-    });
+    }));
 }
 
 function isAllowedEmailIdentity(params: { providerUserId: string; allowedDomains: readonly string[] }): boolean {

@@ -8,7 +8,7 @@ import {
     ClientConnection,
     eventRouter,
 } from "@/app/events/eventRouter";
-import { AsyncLock, isLockAdmissionDeadlineExceededError } from "@/utils/runtime/lock";
+import { AsyncLock } from "@/utils/runtime/lock";
 import { error as logError, log, warn } from "@/utils/logging/log";
 import { randomKeyNaked } from "@/utils/keys/randomKeyNaked";
 import { Socket } from "socket.io";
@@ -59,12 +59,20 @@ import { publishSessionReadyProjectionUpdate } from "@/app/session/ready/publish
 import { db } from "@/storage/db";
 import type { createSessionPublisherPresence, CurrentPublisherResult } from "@/app/presence/sessionPublisherPresence";
 import { coordinateAcceptedPendingSettlement } from "@/app/session/pending/acceptedPendingSettlementCoordinator";
-import {
-    isTransactionAcquisitionUnavailableError,
-    isTransactionDeadlineExceededError,
-} from "@/storage/inTx";
+import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
 
-const PENDING_MATERIALIZATION_REQUEST_BUDGET_MS = 9_000;
+/**
+ * How long a pending materialization (the claim of a session's next pending message) may go unanswered
+ * before the server answers it with a retryable `transaction-unavailable`.
+ *
+ * The released runner waits 10 s for this ACK (the CLI's `DEFAULT_SOCKET_ACK_TIMEOUT_MS`, used by
+ * `emitSocketWithAck`), and an answer is useful only while it waits. The claim itself is not bound by this: it keeps its turn for
+ * the write connection and completes, and the runner's next request rejoins a claim it committed
+ * (`tryRejoinProviderClaimInTx`), so no message is lost when the answer comes first. 9 s is the
+ * request budget the claim used before 2026-12-09, when it also ended the claim; kept as the answer
+ * time, 1 s inside the runner's timeout. Before changing it, read the runner's ACK timeout.
+ */
+const PENDING_MATERIALIZATION_ANSWER_BY_MS = 9_000;
 const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
@@ -1142,12 +1150,24 @@ export function sessionUpdateHandler(
     ) => {
         // One handler serves both events; refusal warnings name the event the runner sent.
         const materializeEvent = exactLocalIdRequired ? "pending-materialize-exact-v1" : "pending-materialize-next";
+        let answered = false;
         const respond = (response: any) => {
+            // One answer per request: a claim that completes after the answer-by refusal keeps its commit, unanswered.
+            if (answered) return;
+            answered = true;
             if (typeof callback === 'function') {
                 callback(response);
             }
         };
-        const deadlineAtMs = Date.now() + PENDING_MATERIALIZATION_REQUEST_BUDGET_MS;
+        // Answers the runner while it still waits; the claim keeps its turn and completes (see the constant).
+        const answerBy = setTimeout(() => {
+            respond({
+                ok: false,
+                error: "transaction-unavailable",
+                retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+            });
+        }, PENDING_MATERIALIZATION_ANSWER_BY_MS);
+        answerBy.unref?.();
         try {
             await receiveMessageLock.inLock(async () => {
             try {
@@ -1250,7 +1270,6 @@ export function sessionUpdateHandler(
                 const current = await trusted.presence.runAsCurrentPublisherInTx({
                     socket,
                     binding: trusted.binding,
-                    deadlineAtMs,
                     action: async (publisher, tx) => await materializeNextPendingMessageForCurrentPublisherInTx({
                         ...commonMaterializeParams,
                         tx,
@@ -1369,11 +1388,7 @@ export function sessionUpdateHandler(
                     participantCursors: result.participantCursorsPending,
                 });
             } catch (error) {
-                if (
-                    isLockAdmissionDeadlineExceededError(error)
-                    || isTransactionDeadlineExceededError(error)
-                    || isTransactionAcquisitionUnavailableError(error)
-                ) {
+                if (isTransactionAcquisitionUnavailableError(error)) {
                     throw error;
                 }
                 log({ module: 'websocket', level: 'error' }, `Error in pending-materialize-next: ${error}`);
@@ -1395,13 +1410,9 @@ export function sessionUpdateHandler(
                         : {}),
                 });
             }
-            }, { deadlineAtMs });
+            });
         } catch (error) {
-            if (
-                isLockAdmissionDeadlineExceededError(error)
-                || isTransactionDeadlineExceededError(error)
-                || isTransactionAcquisitionUnavailableError(error)
-            ) {
+            if (isTransactionAcquisitionUnavailableError(error)) {
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
@@ -1411,6 +1422,8 @@ export function sessionUpdateHandler(
             }
             log({ module: 'websocket', level: 'error' }, `Error admitting pending-materialize-next: ${error}`);
             respond({ ok: false, error: 'internal' });
+        } finally {
+            clearTimeout(answerBy);
         }
     };
     socket.on('pending-materialize-next', (data, callback) => handlePendingMaterialize(data, callback));

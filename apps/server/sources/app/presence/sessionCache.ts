@@ -1,4 +1,5 @@
 import { db } from "@/storage/db";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 import { log } from "@/utils/logging/log";
 import { sessionCacheCounter, databaseUpdatesSkippedCounter } from "@/app/monitoring/metrics2";
 import { checkSessionAccess } from "@/app/share/accessControl";
@@ -289,7 +290,7 @@ class ActivityCache {
                         timestamp: update.timestamp,
                     })),
                 );
-                await db.$transaction(operations);
+                await inWriteTurn(() => db.$transaction(operations));
 
                 for (const update of machineUpdates) {
                     update.entry.lastUpdateSent = update.timestamp;

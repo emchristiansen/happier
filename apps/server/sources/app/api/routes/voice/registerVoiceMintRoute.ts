@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { log } from "@/utils/logging/log";
 import { db } from "@/storage/db";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 import { parseIntEnv } from "@/config/env";
 import { resolveElevenLabsAgentId, resolveElevenLabsApiBaseUrl } from "@/voice/elevenLabsEnv";
 import { resolveServerFeaturesForGating } from "@/app/features/catalog/serverFeatureGate";
@@ -183,7 +184,7 @@ export function registerVoiceMintRoute(app: Fastify, path: "/v1/voice/token" | "
         // Persist the session lease + enforce concurrency/quota within the same transaction to
         // avoid TOCTOU windows under concurrent requests (especially on sqlite).
         try {
-            const result = await db.$transaction(async (tx) => {
+            const result = await inWriteTurn(() => db.$transaction(async (tx) => {
                 const lease = await tx.voiceSessionLease.create({
                     data: {
                         accountId: userId,
@@ -223,7 +224,7 @@ export function registerVoiceMintRoute(app: Fastify, path: "/v1/voice/token" | "
                 }
 
                 return { ok: true as const, leaseId: lease.id };
-            });
+            }));
 
             if (!result.ok) {
                 return reply.code(result.statusCode).send({ allowed: false, reason: result.reason });
