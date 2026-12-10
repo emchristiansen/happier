@@ -943,12 +943,18 @@ type CreateSessionMessageParamsBase = Readonly<{
     messageRole?: unknown;
     trustedSessionEventType?: "ready";
     trustedAttentionImpact?: SessionMessageAttentionImpact;
-    /** Exact publisher-presence fence, revalidated in the same serializable transaction as the write. */
+    /**
+     * The publisher that may write, revalidated in the same serializable transaction as the write: its
+     * binding and registration generation. Not its heartbeat fence (`lastActiveAt`): a heartbeat moves
+     * that while the write waits for the SQLite write slot, which refused current publishers' writes as
+     * `forbidden` (2026-12-10). A replacing registration moves the generation; a close, machine stop or
+     * Stop clears `publisherGenerationLastActiveAt` and makes the session inactive.
+     */
     trustedPublisherFence?: Readonly<{
         accountId: string;
         machineId: string;
         sessionId: string;
-        committedFence: Date;
+        publisherGeneration: bigint;
     }>;
     /** Source chronology accepted only from an authenticated, fenced transcript-observation producer. */
     trustedSourceTimestamps?: Readonly<{ createdAt: number; updatedAt: number }>;
@@ -1151,13 +1157,14 @@ export async function createSessionMessage(
                 }
                 const currentPublisherSession = await tx.session.findUnique({
                     where: { id: sessionId },
-                    select: { active: true, archivedAt: true, lastActiveAt: true },
+                    select: { active: true, archivedAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
                 });
                 if (
                     !currentPublisherSession
                     || currentPublisherSession.archivedAt !== null
                     || !currentPublisherSession.active
-                    || currentPublisherSession.lastActiveAt.getTime() !== fence.committedFence.getTime()
+                    || currentPublisherSession.publisherGeneration !== fence.publisherGeneration
+                    || currentPublisherSession.publisherGenerationLastActiveAt === null
                 ) {
                     return { ok: false, error: "forbidden" };
                 }
@@ -1354,13 +1361,14 @@ export async function createSessionMessage(
                         }
                         const currentPublisherSession = await tx.session.findUnique({
                             where: { id: sessionId },
-                            select: { active: true, archivedAt: true, lastActiveAt: true },
+                            select: { active: true, archivedAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
                         });
                         if (
                             !currentPublisherSession
                             || currentPublisherSession.archivedAt !== null
                             || !currentPublisherSession.active
-                            || currentPublisherSession.lastActiveAt.getTime() !== fence.committedFence.getTime()
+                            || currentPublisherSession.publisherGeneration !== fence.publisherGeneration
+                            || currentPublisherSession.publisherGenerationLastActiveAt === null
                         ) {
                             return { ok: false, error: "forbidden" } as const;
                         }
