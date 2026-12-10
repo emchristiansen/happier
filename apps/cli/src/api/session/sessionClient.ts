@@ -787,6 +787,8 @@ export class ApiSessionClient extends EventEmitter {
     private readonly pendingQueueMaterializedLocalIds = new Set<string>();
     private readonly canonicalPendingDeliveryByLocalId = new Map<string, Readonly<{
         state: PendingMaterializationDeliveryState;
+        /** The provider-input producer generation bound when the row was claimed. */
+        producerGeneration: number;
         requestedAction?: PendingRequestedActionV1;
         providerAction?: import('@happier-dev/protocol').PendingProviderAction;
         acceptedDeliveryKind?: NonNullable<Extract<SessionProviderInputOutcome, { kind: 'accepted' }>['delivery']>['kind'];
@@ -795,6 +797,8 @@ export class ApiSessionClient extends EventEmitter {
             published: boolean;
         };
     }>>();
+    // Re-offered copies held in custody by the live provider they went to. They hold back no later row.
+    private readonly heldReofferedCopyLocalIds = new Set<string>();
     // Claimed rows delivered inside one provider input, keyed by that input's carrier localId.
     // Backends report outcomes for the carrier only; each outcome and block applies to its riders
     // too, so a rider settles only after the provider accepted the input containing it.
@@ -2246,6 +2250,7 @@ export class ApiSessionClient extends EventEmitter {
     ): boolean {
         this.clearPendingCustodyOutcomeTimer(localId);
         this.canonicalPendingDeliveryBlocks.delete(localId);
+        this.heldReofferedCopyLocalIds.delete(localId);
         let didClear = false;
         if (this.canonicalPendingDeliveryByLocalId.delete(localId)) didClear = true;
         this.pendingBatchRiderLocalIdsByCarrier.delete(localId);
@@ -2741,9 +2746,23 @@ export class ApiSessionClient extends EventEmitter {
                 && !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId);
     }
 
-    /** The bound provider is current and its turn is active, so held input waits for its next input boundary. */
+    /**
+     * The bound provider is current and its turn is active, so held input waits for its next
+     * input boundary. A turn without visible progress still counts: one long tool call shows no
+     * progress for many minutes, and that is when re-offers would otherwise pile up.
+     */
     private isProviderHoldingInputInTurn(): boolean {
-        return this.sessionTurnLifecycle.hasActiveTurn() && this.isPendingDiscoveryProducerCurrent();
+        return this.sessionTurnLifecycle.hasActiveTurn()
+            && this.isPendingDiscoveryProducerCurrent();
+    }
+
+    /** A re-offered copy whose claim was made under the provider generation that is still bound. */
+    private isReofferedCopyWithItsProvider(localId: string): boolean {
+        const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
+        return claim !== undefined
+            && isPendingReofferedCopyLocalId(localId)
+            && claim.producerGeneration === this.providerInputOutcomeProducerGeneration
+            && this.isPendingDiscoveryProducerCurrent();
     }
 
     private schedulePendingCustodyOutcomeTimeout(localId: string): void {
@@ -2759,16 +2778,20 @@ export class ApiSessionClient extends EventEmitter {
             if (this.closed || this.closeStarted || this.runtimeTerminationStarted
                 || !this.needsPendingCustodyOutcomeWrite(localId)) return;
             const block = this.canonicalPendingDeliveryBlocks.get(localId);
-            if (!block && isPendingReofferedCopyLocalId(localId) && this.isPendingDiscoveryProducerCurrent()) {
+            if (!block && this.isReofferedCopyWithItsProvider(localId)) {
                 // A re-offered copy is offered at most once to a live provider: if that provider
                 // still has not answered, another copy would go to the same provider. The copy
-                // stays in custody; when the provider is replaced or stops, turnover re-offers it.
+                // stays in custody, but holds back no later row; when the provider it went to is
+                // replaced or stops, this timeout or turnover re-offers it.
                 logger.debug('[pendingQueue] re-offered copy held by its live provider', {
                     sessionId: this.sessionId, localId, timeoutMs,
                 });
+                this.heldReofferedCopyLocalIds.add(localId);
                 this.schedulePendingCustodyOutcomeTimeout(localId);
+                this.publishPendingEligibilityWake();
                 return;
             }
+            this.heldReofferedCopyLocalIds.delete(localId);
             if (!block && this.isProviderHoldingInputInTurn()) {
                 // A live provider in a turn takes queued input at its next input boundary, which
                 // can be many minutes away. Its silence is not an outcome: the clock starts again,
@@ -2869,6 +2892,7 @@ export class ApiSessionClient extends EventEmitter {
         const batchHeld = new Set(batchHeldLocalIds);
         return [...this.canonicalPendingDeliveryByLocalId.keys()].every((localId) => (
             batchHeld.has(localId)
+            || this.heldReofferedCopyLocalIds.has(localId)
             || this.providerInputTerminalOutcomeByLocalId.has(localId)
             || this.canonicalPendingDeliveryBlocks.has(localId)
             || this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId)
@@ -2884,6 +2908,7 @@ export class ApiSessionClient extends EventEmitter {
             // A steer is queued by the provider itself until its next input boundary. The server
             // claim rule decides whether a further steer may follow it or the claim is rejoined.
             claim.providerAction !== 'steer'
+            && !this.heldReofferedCopyLocalIds.has(localId)
             && !this.providerInputTerminalOutcomeByLocalId.has(localId)
             && !this.canonicalPendingDeliveryBlocks.has(localId)
             && !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId)
@@ -8058,6 +8083,7 @@ export class ApiSessionClient extends EventEmitter {
                 materializedMessage.localId,
                 {
                     state: unresolvedProviderDeliveryState,
+                    producerGeneration: this.providerInputOutcomeProducerGeneration,
                     ...(materializedMessage.requestedAction
                         ? { requestedAction: materializedMessage.requestedAction }
                         : {}),

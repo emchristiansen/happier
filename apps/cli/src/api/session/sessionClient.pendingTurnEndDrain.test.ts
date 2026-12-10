@@ -4905,6 +4905,37 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(client.hasPendingProviderInputAcceptance(copy)).toBe(true);
   });
 
+  it('lets later rows pass a held re-offered copy, and reports the copy uncertain once its provider is replaced', async () => {
+    const copy = 'send-as-new-21325f58593af10c3bc0814fb816356811239ca4e5ad18b5d8f78c32e305d241';
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 2, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock
+      .mockResolvedValueOnce(createProviderDeliveryMaterializeResult(copy, 2))
+      .mockResolvedValueOnce(createProviderDeliveryMaterializeResult('later-row', 3));
+    blockPendingDeliveryMock.mockResolvedValueOnce({
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 1, pendingVersion: 4 },
+    });
+    await client.materializeNextPendingMessageSafely();
+    expect(client.shouldAttemptPendingMaterialization()).toBe(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    // The held copy no longer holds back the session's delivery.
+    expect(client.shouldAttemptPendingMaterialization()).toBe(true);
+    await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({
+      type: 'materialized', localId: 'later-row',
+    });
+    confirmProviderInputAccepted(client, 'later-row');
+    await vi.advanceTimersByTimeAsync(0);
+    // A relaunched provider is not the provider the copy went to.
+    client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith({
+      token: 'tok', sessionId: 's1', localId: copy, reason: 'delivery_outcome_uncertain',
+    });
+  });
+
   it('allows exact B past held A without redispatching retained B or trusting an empty count', async () => {
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
     await waitForCurrentPendingInputContract(client);
