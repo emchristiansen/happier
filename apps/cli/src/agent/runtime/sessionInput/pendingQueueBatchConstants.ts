@@ -57,10 +57,12 @@ export function measurePendingQueueBatchTextBytes(text: string): number {
  *
  * Eric asked on 2026-12-09 (09:50 and 10:33 PST) that a message delivered long after it was sent
  * say so, and remind the recipient to push back on senders and to detach long tool calls or use
- * subagents; the runtime engineer set the threshold to 5 minutes the same day, in line with the
- * standing rule that a message read more than three minutes after it was sent means the reader is
- * overloaded.
+ * subagents.
+ * The threshold is his three-minute rule of 2026-12-09 ("THE LIMIT IS THREE MINUTES": from the
+ * moment a message is sent to the moment it is read, anything above three minutes is not
+ * acceptable). It was 5 minutes until the Orchestrator's queue-length measurement of 2026-12-10
+ * found the line missing from deliveries 3 to 5 minutes late; the runtime engineer set it to 3.
  * Lateness is measured on the server's clock, from the row's send time to its claim for delivery.
- * Before changing it, re-check that rule and how late deliveries run in practice.
+ * Change it only when that rule changes.
  */
-export const PENDING_QUEUE_LATE_DELIVERY_AFTER_MS = 5 * 60_000;
+export const PENDING_QUEUE_LATE_DELIVERY_AFTER_MS = 3 * 60_000;
