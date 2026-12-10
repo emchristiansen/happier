@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+
+import { runFirstTransitionLaunch } from './failedFirstLaunch';
 import {
   projectSessionMetadataForWire,
   buildBackendTargetKey,
@@ -13,6 +16,8 @@ import {
   readSessionAgentTransitionDividerFromStoredRecordV1,
   rejectUndispatchedSessionAgentTransition,
   sanitizeSessionUserMessageSendMeta,
+  type ConnectedServiceBindingsV1,
+  type ConnectedServiceMaterializationIdentityV1,
   type SessionAgentTransitionCurrentViewCommitted,
   type SessionAgentTransitionRequestV1,
   type SessionAgentTransitionResultV1,
@@ -20,11 +25,19 @@ import {
   type SessionStoredMessageContent,
 } from '@happier-dev/protocol';
 import {
+  AGENTS_CORE,
   projectCurrentAgentSessionView,
   resolveAgentIdFromSessionMetadata,
   type AgentId,
 } from '@happier-dev/agents';
 
+import { buildConnectedServiceCredentialSpawnErrorResult } from '@/daemon/connectedServices/diagnostics/buildConnectedServiceDiagnosticSpawnErrorResult';
+import {
+  admitConnectedServiceAuthForSpawn,
+  type ConnectedServiceSpawnAdmission,
+} from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
+import type { PerSessionSpawnAssignmentDeps } from '@/daemon/connectedServices/accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
+import { isConnectedServiceUxDiagnosticSpawnErrorDetail } from '@happier-dev/protocol';
 import { isAuthenticationError } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { findTranscriptEncryptedMessageByLocalIdV2 } from '@/api/session/transcriptMessageLookup';
@@ -63,7 +76,7 @@ import {
   captureDepartingAgentNativeResumeRecord,
   createLocalAgentNativeResumeRecordStore,
   readAgentNativeReturnAccountSettings,
-  resolveAgentNativeReturnIdentity,
+  resolveAgentNativeReturnPlan,
   type LocalAgentNativeResumeRecordStore,
 } from './agentNativeReturn';
 import { buildSessionAgentTransitionActivationBrief } from './buildSessionAgentTransitionActivationBrief';
@@ -125,6 +138,12 @@ export type SessionAgentTransitionCoordinatorDeps = Readonly<{
   localAgentNativeResumeRecordStore?: LocalAgentNativeResumeRecordStore;
   /** This Account's settings, for the shared vendor-resume eligibility gates. */
   readAccountSettings?: () => Record<string, unknown> | null;
+  connectedServiceAdmission?: Pick<Parameters<typeof admitConnectedServiceAuthForSpawn>[0],
+    'api' | 'credentialRefreshService' | 'accountUsageStore' | 'runtimeQuotaSnapshots' | 'quotaFreshnessMs' | 'perSessionAssignment'> & Readonly<{
+      createAuthGroupSwitchCoordinator?: (sessionId: string) => NonNullable<
+        Parameters<typeof admitConnectedServiceAuthForSpawn>[0]['authGroupSwitchCoordinator']
+      >;
+    }>;
 }>;
 
 // Result arms are built ONLY through the effect-stage handle threaded down the
@@ -226,50 +245,37 @@ function buildDividerContent(params: Readonly<{
   };
 }
 
-/**
- * Moves the Session's connected-service auth binding onto the target Agent.
- *
- * The projector cleared the source's binding, its `updatedAt` and the
- * materialized credential home that carried it, because all three name a
- * `serviceId` the SOURCE Agent's catalog declares. What replaces them is
- * resolved by the SAME owner a new Session uses — the account's stored
- * per-Agent connected-services default — so the transition never becomes a
- * second place where a Session's binding is decided.
- *
- * A target with no configured default resolves to `null`, which is the honest
- * result: the Session continues on the target's native CLI auth, exactly as a
- * Session created for that Agent would.
- *
- * A fresh identity is minted whenever a binding is written, for the same reason
- * fork mints one: the materialized home is per-binding, and an existing-Session
- * spawn that carries connected bindings without an identity is refused outright
- * by the daemon (`missing_identity_and_resume_state`).
- *
- * This runs after the confirmed stop, so a failure here must never fail the
- * transition: settings that cannot be read or are malformed degrade to native
- * rather than stranding a Session whose source is already gone.
- */
-async function applyTargetConnectedServiceBinding(params: Readonly<{
+async function resolveTargetConnectedServiceBinding(params: Readonly<{
   credentials: Credentials;
-  targetAgentId: AgentId;
   backendTarget: BackendTargetRefV1;
-  targetMetadata: Record<string, unknown>;
-}>): Promise<void> {
-  const resolved = await resolveSessionAgentSpawnConnectedServicesDefaults({
-    credentials: params.credentials,
-    backendTarget: params.backendTarget,
-  }).catch((error: unknown) => {
-    logger.debug('[AGENT TRANSITION] Target connected-service default unavailable', {
-      agentId: params.targetAgentId,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  });
-  if (!resolved) return;
-  params.targetMetadata.connectedServices = resolved.connectedServices;
-  params.targetMetadata.connectedServicesUpdatedAt = resolved.connectedServicesUpdatedAt;
-  params.targetMetadata.connectedServiceMaterializationIdentityV1 =
-    createConnectedServiceMaterializationIdentity();
+  explicitConnectedServices?: ConnectedServiceBindingsV1;
+}>) {
+  const resolved = params.explicitConnectedServices
+    ? {
+        connectedServices: params.explicitConnectedServices,
+        connectedServicesUpdatedAt: Date.now(),
+      }
+    : await resolveSessionAgentSpawnConnectedServicesDefaults(params);
+
+  if (!resolved || !Object.values(resolved.connectedServices.bindingsByServiceId)
+    .some(binding => binding.source === 'connected')) return null;
+  return {
+    ...resolved,
+    connectedServiceMaterializationIdentityV1: createConnectedServiceMaterializationIdentity(),
+  };
+}
+
+/**
+ * Bindings are Agent-scoped: a binding naming a service the target Agent's catalog does not
+ * declare is exactly the failure the rebinding above exists to prevent. An explicit choice that
+ * does that is refused before any effect instead of being dropped or reinterpreted.
+ */
+function isExplicitConnectedServicesChoiceSupported(
+  targetAgentId: AgentId,
+  connectedServices: ConnectedServiceBindingsV1,
+): boolean {
+  const supported: readonly string[] = AGENTS_CORE[targetAgentId].connectedServices?.supportedServiceIds ?? [];
+  return Object.keys(connectedServices.bindingsByServiceId).every((serviceId) => supported.includes(serviceId));
 }
 
 /**
@@ -290,6 +296,11 @@ async function admitInputAndActivateTarget(params: Readonly<{
   sanitizedMeta: ReturnType<typeof sanitizeSessionUserMessageSendMeta>;
   /** The committed target current view — the permission fallback and resume basis. */
   targetMetadata: Record<string, unknown>;
+  firstLaunchAgentId?: AgentId;
+  allowFirstLaunchCredentialRecovery?: boolean;
+  admittedAuth?: Parameters<typeof runFirstTransitionLaunch>[2];
+  /** Called when the target spawn takes `admittedAuth` over; from then its reservations are the spawn's. */
+  onAdmittedAuthClaimed?: () => void;
   /** Proof that the target current view is committed; the source of every arm here. */
   committed: SessionAgentTransitionCurrentViewCommitted;
 }>): Promise<SessionAgentTransitionResultV1> {
@@ -353,13 +364,35 @@ async function admitInputAndActivateTarget(params: Readonly<{
   // a lifecycle action against a live runtime and, if the daemon refuses, would
   // report a completed transition as `target_start_failed`.
   if (committedSession.active !== true) {
-    const resumed = await requestInactiveSessionResume({
+    const launch = (transitionLaunchNonce?: string) => requestInactiveSessionResume({
+      ...(transitionLaunchNonce ? { transitionLaunchNonce } : {}),
       credentials: params.credentials,
       sessionId: request.sessionId,
       localId,
       rawSession: committedSession,
       metadata: params.targetMetadata,
     });
+    const committedMetadata = params.firstLaunchAgentId
+      ? asRecord(tryDecryptSessionMetadata({ credentials: params.credentials, rawSession: committedSession }))
+      : null;
+    const committedTarget = committedMetadata
+      ? resolveSessionPersistedRuntimeIdentity(committedMetadata)?.backendTarget
+      : null;
+    // The original cutover's exact target and seed still own this metadata version.
+    const resumed = params.firstLaunchAgentId && committedSession.active === false && committedMetadata
+      && typeof committedSession.pendingVersion === 'number'
+      && isDeepStrictEqual(committedMetadata.replaySeedV1, params.targetMetadata.replaySeedV1)
+      && committedTarget?.kind === 'builtInAgent'
+      && buildBackendTargetKey(committedTarget) === buildBackendTargetKey({ kind: 'builtInAgent', agentId: params.firstLaunchAgentId })
+      ? await runFirstTransitionLaunch({
+          sessionId: request.sessionId,
+          agentId: params.firstLaunchAgentId,
+          localId,
+          metadataVersion: committedSession.metadataVersion,
+          pendingVersion: committedSession.pendingVersion,
+          allowCredentialRecovery: params.allowFirstLaunchCredentialRecovery,
+        }, launch, params.admittedAuth, params.onAdmittedAuthClaimed)
+      : await launch();
     if (!resumed.ok) {
       logger.debug('[AGENT TRANSITION] Target activation failed', { code: resumed.code, message: resumed.message });
       return committed.committed('target_start_failed');
@@ -502,11 +535,54 @@ async function reconcileAlreadyTargetedSession(params: Readonly<{
   });
 }
 
+/**
+ * The per-session pool reservations a transition's admission made. They are the transition's own
+ * until the target spawn claims them (`observeTransitionTargetSpawn`); every exit before that, a
+ * return or a throw, releases them, exactly once. Reservations made by an earlier launch are never
+ * in this set (`perSessionSpawnDecisionIds` lists only the ones this admission created).
+ */
+class AdmittedPoolReservation {
+  private held: ConnectedServiceSpawnAdmission | null = null;
+  private claimed = false;
+
+  constructor(private readonly perSessionAssignment: PerSessionSpawnAssignmentDeps | null | undefined) {}
+
+  hold(admitted: ConnectedServiceSpawnAdmission): void {
+    this.held = admitted;
+  }
+
+  readonly claimedBySpawn = (): void => {
+    this.claimed = true;
+  };
+
+  async release(): Promise<void> {
+    const held = this.held;
+    this.held = null;
+    if (!held || this.claimed) return;
+    for (const decisionId of held.perSessionSpawnDecisionIds) {
+      await this.perSessionAssignment?.releaseAfterDefinitePreLaunchFailure(decisionId).catch(() => false);
+    }
+  }
+}
+
 export async function runSessionAgentTransition(params: Readonly<{
   credentials: Credentials;
   request: SessionAgentTransitionRequestV1;
   deps?: SessionAgentTransitionCoordinatorDeps;
 }>): Promise<SessionAgentTransitionResultV1> {
+  const reservation = new AdmittedPoolReservation(params.deps?.connectedServiceAdmission?.perSessionAssignment);
+  try {
+    return await runSessionAgentTransitionHoldingReservation(params, reservation);
+  } finally {
+    await reservation.release();
+  }
+}
+
+async function runSessionAgentTransitionHoldingReservation(params: Readonly<{
+  credentials: Credentials;
+  request: SessionAgentTransitionRequestV1;
+  deps?: SessionAgentTransitionCoordinatorDeps;
+}>, reservation: AdmittedPoolReservation): Promise<SessionAgentTransitionResultV1> {
   const now = params.deps?.now ?? Date.now;
   const localAgentNativeResumeRecordStore =
     params.deps?.localAgentNativeResumeRecordStore ?? createLocalAgentNativeResumeRecordStore();
@@ -628,6 +704,91 @@ export async function runSessionAgentTransition(params: Readonly<{
   const sourceAgentId = currentAgentId;
   const targetAgentId: AgentId = resolvedTarget.targetAgentId;
   const targetBackendTarget = resolvedTarget.backendTarget;
+  if (
+    request.selection.connectedServices
+    && !isExplicitConnectedServicesChoiceSupported(targetAgentId, request.selection.connectedServices)
+  ) return effects.rejected('connected_account_unsupported');
+  const targetBinding = await resolveTargetConnectedServiceBinding({
+    credentials: params.credentials,
+    backendTarget: targetBackendTarget,
+    explicitConnectedServices: request.selection.connectedServices,
+  }).catch((error: unknown) => {
+    logger.debug('[AGENT TRANSITION] Target connected-service default unavailable', {
+      agentId: targetAgentId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  });
+  // Admission may reserve per-session pool members; the reservation (owned by the caller,
+  // `runSessionAgentTransition`) releases them on every exit unless the target spawn claimed them.
+  const admission = params.deps?.connectedServiceAdmission;
+  let admittedAuth: ConnectedServiceSpawnAdmission | null = null;
+  const admit = async (subject: ConnectedServiceMaterializationIdentityV1) => await admitConnectedServiceAuthForSpawn({
+    ...admission!,
+    authGroupSwitchCoordinator: admission!.createAuthGroupSwitchCoordinator?.(request.sessionId),
+    sessionId: request.sessionId,
+    agentId: targetAgentId,
+    credentials: params.credentials,
+    connectedServicesBindingsRaw: targetBinding!.connectedServices,
+    // The decision is keyed by the identity the target is materialized under, the one a later
+    // account switch reads from the launched session (startDaemon prepareSessionSwitchAccount).
+    connectedServiceMaterializationIdentityV1: subject,
+    // The chosen member must serve the selected model: the target reuses this admission.
+    ...(request.selection.modelId ? { modelId: request.selection.modelId } : {}),
+  });
+  const planReturn = async () => targetBackendTarget.kind === 'configuredAcpBackend' ? null : await resolveAgentNativeReturnPlan({
+    store: localAgentNativeResumeRecordStore,
+    sessionId: request.sessionId,
+    targetAgentId,
+    sourceMetadata: metadata,
+    accountSettings,
+    ...(request.selection.connectedServices ? {
+      selectedProfilesByServiceId: Object.fromEntries(
+        Array.from(admittedAuth?.recordsByServiceId ?? [], ([serviceId, record]) => [serviceId, record.profileId]),
+      ),
+    } : {}),
+  });
+  const identityFor = (plan: Awaited<ReturnType<typeof planReturn>>) =>
+    (request.selection.connectedServices ? plan?.record?.auth?.materializationIdentity : null)
+      ?? targetBinding?.connectedServiceMaterializationIdentityV1;
+  let returnPlan: Awaited<ReturnType<typeof planReturn>>;
+  if (targetBinding && request.selection.connectedServices) {
+    if (!admission) return effects.rejected('connected_account_unavailable');
+    const freshIdentity = targetBinding.connectedServiceMaterializationIdentityV1;
+    // A native return reuses its recorded materialization, so its recorded identity is the first
+    // subject; the plan then confirms the admitted accounts match the record.
+    const recorded = targetBackendTarget.kind === 'configuredAcpBackend' ? undefined
+      : await localAgentNativeResumeRecordStore.readAgentNativeResumeRecord({
+        happierSessionId: request.sessionId, agentId: targetAgentId,
+      }, { requireConclusiveAbsence: true }).catch(() => undefined);
+    let subject = recorded?.auth?.materializationIdentity ?? freshIdentity;
+    try {
+      admittedAuth = await admit(subject);
+      if (admittedAuth) reservation.hold(admittedAuth);
+      returnPlan = await planReturn();
+      const planned = identityFor(returnPlan);
+      if (planned && planned.id !== subject.id) {
+        // The plan chose another materialization: re-key the reservation under it, once.
+        await reservation.release();
+        admittedAuth = null;
+        subject = planned;
+        admittedAuth = await admit(subject);
+        if (admittedAuth) reservation.hold(admittedAuth);
+        returnPlan = await planReturn();
+        if (identityFor(returnPlan)?.id !== subject.id) {
+          return effects.rejected('connected_account_unavailable');
+        }
+      }
+    } catch (error) {
+      const detail = buildConnectedServiceCredentialSpawnErrorResult({ agentId: targetAgentId, error })?.errorDetail;
+      return effects.rejected('connected_account_unavailable',
+        isConnectedServiceUxDiagnosticSpawnErrorDetail(detail) ? detail.uxDiagnostic : undefined);
+    }
+  } else {
+    returnPlan = await planReturn();
+  }
+  const nativeReturn = returnPlan?.record;
+  const materializationIdentity = identityFor(returnPlan);
   const configuredBackend = targetBackendTarget.kind === 'configuredAcpBackend' && accountSettings
     ? resolveConfiguredAcpBackendFromAccountSettings(accountSettings, targetBackendTarget.backendId) : null;
   if (configuredBackend && accountSettings) {
@@ -779,14 +940,6 @@ export async function runSessionAgentTransition(params: Readonly<{
   // inversion is a stated risk spot — choosing a narrower context bound and only
   // then discovering that native return is unavailable omits history the fresh
   // target needs, and nothing in the result would say so.
-  const nativeReturn = targetBackendTarget.kind === 'configuredAcpBackend' ? null : await resolveAgentNativeReturnIdentity({
-    store: localAgentNativeResumeRecordStore,
-    sessionId: request.sessionId,
-    targetAgentId,
-    sourceMetadata: stoppedMetadata,
-    accountSettings: readAccountSettings(),
-  });
-
   // Bounded context through the existing Replay owner. The transcript head is
   // read AFTER the confirmed stop, so a late source row remains canonical
   // history even when it missed this brief.
@@ -897,12 +1050,9 @@ export async function runSessionAgentTransition(params: Readonly<{
     } else {
       delete targetMetadata.replaySeedV1;
     }
-    await applyTargetConnectedServiceBinding({
-      credentials: params.credentials,
-      targetAgentId,
-      backendTarget: targetBackendTarget,
-      targetMetadata,
-    });
+    if (targetBinding) {
+      Object.assign(targetMetadata, targetBinding, { connectedServiceMaterializationIdentityV1: materializationIdentity });
+    }
     const outcome = await commitSessionAgentTransitionCutover({
       token: params.credentials.token,
       sessionId: request.sessionId,
@@ -982,5 +1132,11 @@ export async function runSessionAgentTransition(params: Readonly<{
     sanitizedMeta,
     targetMetadata,
     committed: stopped.cutoverCommitted(),
+    ...(returnPlan?.noNativeReturnRecord || admittedAuth ? { firstLaunchAgentId: targetAgentId } : {}),
+    allowFirstLaunchCredentialRecovery: returnPlan?.noNativeReturnRecord === true,
+    ...(admittedAuth && materializationIdentity ? { admittedAuth: {
+      materializationId: materializationIdentity.id,
+      credentials: admittedAuth,
+    }, onAdmittedAuthClaimed: reservation.claimedBySpawn } : {}),
   });
 }
