@@ -14,6 +14,19 @@ import { afterTx, type Tx } from "@/storage/inTx";
 import { logger } from "@/utils/logging/log";
 
 /**
+ * How many of a Session's newest messages are searched for an earlier committed copy of a `send-as-new-` row.
+ *
+ * The search runs inside the write turn, so it must be bounded. A copy older than these messages is not found,
+ * and the row is offered again: a duplicate, which is harmless (Eric, 2026-12-10); delivery stays at least once.
+ * 200: a re-offered message is normally the Session's latest input, and its copy, if one was committed, lies
+ * among the messages of the turn that followed it; 200 rows covers a long turn's messages while one indexed
+ * read of 200 rows with content stays in milliseconds. Chosen by the runtime engineer on 2026-12-10 after the
+ * unbounded search held the relay's write turn for 39 s (sessionMessage.findMany, relay image a4316162). Before
+ * changing it, measure how far back committed copies are found on the relay.
+ */
+export const SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT = 200;
+
+/**
  * Retires a queued pending row when a compatible transcript row already exists for `(sessionId, localId)`,
  * or (for a `send-as-new-` replacement) when an earlier copy with compatible content and role was already
  * committed to the session's transcript at or after the message's original send time.
@@ -45,14 +58,15 @@ export async function retireConsumedPendingRowIfCommittedInTx(
         if (!compatibility.ok) return null;
     } else if (row.localId.startsWith("send-as-new-")) {
         const since = row.sentAt ?? row.createdAt;
-        const candidates = await tx.sessionMessage.findMany({
-            where: {
-                sessionId,
-                ...(since ? { createdAt: { gte: since } } : {}),
-            },
-            orderBy: [{ createdAt: "desc" }],
-            select: { id: true, content: true, messageRole: true },
+        // Only the newest messages are read, through the (sessionId, seq) index: no index serves createdAt,
+        // and reading every message since the send time, content included, held the write turn for 39 s.
+        const newest = await tx.sessionMessage.findMany({
+            where: { sessionId },
+            orderBy: [{ seq: "desc" }],
+            take: SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT,
+            select: { id: true, content: true, messageRole: true, createdAt: true },
         });
+        const candidates = since ? newest.filter((candidate) => candidate.createdAt >= since) : newest;
         committed = candidates.find((candidate) => resolvePendingTranscriptCompatibility({
             existing: candidate,
             pending: { content: pendingContent, messageRole: pendingRole },
