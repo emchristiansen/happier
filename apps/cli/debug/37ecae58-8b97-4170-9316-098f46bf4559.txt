@@ -1,6 +1,0 @@
-2026-12-10T15:42:57.307Z [DEBUG] [Query.streamInput] Starting to process input stream
-2026-12-10T15:42:57.318Z [DEBUG] [Query.streamInput] Processing message 1: user
-2026-12-10T15:42:57.347Z [DEBUG] [Query.streamInput] Finished processing 1 messages from input stream
-2026-12-10T15:42:57.349Z [DEBUG] [Query.streamInput] Has bidirectional needs, waiting for first result
-2026-12-10T15:42:57.351Z [DEBUG] [Query.waitForFirstResult] Result already received, returning immediately
-2026-12-10T15:42:57.354Z [DEBUG] [Query] Calling transport.endInput() to close stdin to CLI process
