@@ -12,6 +12,7 @@ import {
     WRITE_CLIENT_STATEMENT_METHODS,
     type WriteConnectionAccess,
 } from "./sqliteReadPool";
+import type { SqliteStatementName } from "./sqliteWriteTurns";
 
 describe("resolveSqliteReadPoolConfigFromEnv", () => {
     it("is disabled when unset or blank", () => {
@@ -244,12 +245,12 @@ describe("routeSqliteDbProperty", () => {
 describe("routeSqliteDbProperty with write turns", () => {
     // Records each statement the router hands to the write turns, and runs it as the turns would.
     function turnRecorder() {
-        const sent: Array<Readonly<{ result: unknown; registration: Error }>> = [];
+        const sent: Array<Readonly<{ result: unknown; registration: Error; name: SqliteStatementName }>> = [];
         const access: WriteConnectionAccess = {
             kind: "in-write-turn",
-            run: (statement, registration) => {
+            run: (statement, registration, name) => {
                 const result = statement();
-                sent.push({ result, registration });
+                sent.push({ result, registration, name });
                 return result;
             },
         };
@@ -269,6 +270,11 @@ describe("routeSqliteDbProperty with write turns", () => {
             ...writeOperations.map((op) => `write:account.${op}`),
             ...[...WRITE_CLIENT_STATEMENT_METHODS].map((op) => `write:${op}`),
             ...readsOnWriteClient.map((op) => `write:account.${op}`),
+        ]);
+        expect(sent.map((entry) => entry.name)).toEqual([
+            ...writeOperations.map((operation) => ({ kind: "model", model: "account", operation })),
+            ...[...WRITE_CLIENT_STATEMENT_METHODS].map((method) => ({ kind: "client", method })),
+            ...readsOnWriteClient.map((operation) => ({ kind: "model", model: "account", operation })),
         ]);
     });
 
