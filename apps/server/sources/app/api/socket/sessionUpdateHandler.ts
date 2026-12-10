@@ -94,6 +94,18 @@ function resolveSocketSuppliedMessageRole(data: unknown): unknown {
     return undefined;
 }
 
+/**
+ * Identifies a pending materialization request by its event and its whole payload, with object keys in a
+ * fixed order: two requests are the same exactly when a runner sent the same thing twice.
+ */
+function readOutstandingMaterializationKey(event: string, data: unknown): string {
+    return `${event}:${JSON.stringify(data ?? null, (_key, value: unknown) => (
+        value && typeof value === "object" && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+            : value
+    ))}`;
+}
+
 function canMutateSocketSession(connection: ClientConnection, sessionId: string): boolean {
     return connection.connectionType !== "session-scoped" || connection.sessionId === sessionId;
 }
@@ -845,6 +857,9 @@ export function sessionUpdateHandler(
     });
 
     const receiveMessageLock = new AsyncLock();
+    // Pending materializations this socket has received and not yet answered, by request, with the callbacks
+    // waiting for each answer.
+    const outstandingMaterializations = new Map<string, Array<(response: any) => void>>();
     socket.on('message', async (data: any, callback?: (response: any) => void) => {
         const registrationDeadlineAtMs = Date.now() + UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS;
         await receiveMessageLock.inLock(async () => {
@@ -1136,11 +1151,20 @@ export function sessionUpdateHandler(
         const materializeEvent = exactLocalIdRequired ? "pending-materialize-exact-v1" : "pending-materialize-next";
         // Answered when the claim completes: it waits its turn for the write connection, and the runner's
         // ACK timeout (90 s since 2026-12-09, above Eric's 60 s floor) is longer than any such wait should be.
-        // No earlier refusal is sent, so the runner never retries a claim still in flight.
+        // A request equal to one this socket already has outstanding (a runner's retry after its ACK timed
+        // out) joins that one and gets its answer, so retries never queue another claim behind it.
+        const requestKey = readOutstandingMaterializationKey(materializeEvent, data);
+        const joined = outstandingMaterializations.get(requestKey);
+        if (joined) {
+            if (typeof callback === 'function') joined.push(callback);
+            return;
+        }
+        const callbacks: Array<(response: any) => void> = typeof callback === 'function' ? [callback] : [];
+        outstandingMaterializations.set(requestKey, callbacks);
         const respond = (response: any) => {
-            if (typeof callback === 'function') {
-                callback(response);
-            }
+            if (outstandingMaterializations.get(requestKey) !== callbacks) return;
+            outstandingMaterializations.delete(requestKey);
+            for (const answer of callbacks) answer(response);
         };
         try {
             await receiveMessageLock.inLock(async () => {
@@ -1396,6 +1420,9 @@ export function sessionUpdateHandler(
             }
             log({ module: 'websocket', level: 'error' }, `Error admitting pending-materialize-next: ${error}`);
             respond({ ok: false, error: 'internal' });
+        } finally {
+            // Every path answers; this only keeps a request that somehow did not from swallowing later ones.
+            if (outstandingMaterializations.get(requestKey) === callbacks) outstandingMaterializations.delete(requestKey);
         }
     };
     socket.on('pending-materialize-next', (data, callback) => handlePendingMaterialize(data, callback));

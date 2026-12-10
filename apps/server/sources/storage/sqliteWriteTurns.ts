@@ -10,20 +10,32 @@ import { warn } from "@/utils/logging/log";
  * Rules:
  * - A writer takes a turn on arrival and waits, keeping its place, until every writer that arrived
  *   before it has had its turn. No clock removes a waiter.
- * - A turn ends when its writer settles, or when it has lasted `holdBoundMs`, whichever comes first.
- *   `holdBoundMs` is `inTx`'s `maxWait + timeout`: one acquisition window plus the longest Prisma
- *   lets a transaction live. Past it Prisma has already ended the transaction and freed the
- *   connection, so the next writer goes on even if the writer's own code never settles.
+ * - A turn ends when its writer settles, or when Prisma has ended the writer's transaction, whichever
+ *   comes first. Prisma ends an interactive transaction `timeout` after it starts and frees the
+ *   connection, even while the writer's own code is still awaiting something, so the next writer goes
+ *   on then.
+ *   `inTx` sees its transaction start (its callback is entered), so its turn ends `timeout` after that
+ *   (`TurnBound` "transaction-start"). A direct `db.$transaction` does not show when it started, so
+ *   its turn ends `maxWait + timeout` after the turn began, the latest Prisma can end it
+ *   ("turn-start").
  * - A writer that starts while its own async context holds a turn that has not ended (an `inTx`
  *   started inside another's body) runs in that turn instead of queueing behind it, which would
  *   wait for itself. It meets the connection as it did before turns existed: Prisma ends the outer
  *   transaction at its timeout, and the inner one then goes on.
  */
+export type TurnBound =
+    | Readonly<{ kind: "transaction-start"; timeoutMs: number }>
+    | Readonly<{ kind: "turn-start"; holdBoundMs: number }>;
+
 export type SqliteWriteTurn = Readonly<{
     /** Whether this turn is still the current one. */
     isHeld: () => boolean;
     /** Takes a new turn at the back of the queue, after this one ended by its bound. */
     retake: () => Promise<void>;
+    /** The writer's transaction has started: with a "transaction-start" bound, the turn ends `timeoutMs` from now. */
+    transactionStarted: () => void;
+    /** The writer's transaction has settled: its bound no longer applies. */
+    transactionSettled: () => void;
 }>;
 
 type Waiter = () => void;
@@ -49,48 +61,69 @@ export function createSqliteWriteTurns() {
     };
 
     const run = async <T>(params: Readonly<{
-        holdBoundMs: number;
+        bound: TurnBound;
         callSite: () => string | undefined;
         writer: (turn: SqliteWriteTurn) => Promise<T>;
     }>): Promise<T> => {
         const outer = context.getStore();
-        if (outer?.isHeld()) return await params.writer(outer);
+        if (outer?.isHeld()) {
+            // The outer writer's transaction decides when the shared turn ends.
+            return await params.writer({
+                isHeld: outer.isHeld,
+                retake: outer.retake,
+                transactionStarted: () => {},
+                transactionSettled: () => {},
+            });
+        }
 
         let held = false;
-        let bound: ReturnType<typeof setTimeout> | null = null;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const disarm = (): void => {
+            if (timer) clearTimeout(timer);
+            timer = null;
+        };
         const end = (): void => {
             if (!held) return;
             held = false;
-            if (bound) clearTimeout(bound);
-            bound = null;
+            disarm();
             passOn();
         };
-        const begin = async (): Promise<void> => {
-            await acquire();
-            held = true;
-            const startedAtMs = Date.now();
-            bound = setTimeout(() => {
+        const arm = (boundMs: number): void => {
+            disarm();
+            const armedAtMs = Date.now();
+            timer = setTimeout(() => {
                 if (!held) return;
                 // Information only: the writer goes on; Prisma has already ended its transaction.
                 warn(
                     {
                         module: "storage",
                         event: "sqlite-write-turn-bound-reached",
-                        holdBoundMs: params.holdBoundMs,
-                        heldForMs: Date.now() - startedAtMs,
+                        bound: params.bound,
+                        heldForMs: Date.now() - armedAtMs,
                         holderCallSite: params.callSite(),
                     },
-                    "A write turn lasted past the longest a transaction may hold the connection; the next writer goes on",
+                    "A write turn outlived its transaction; the next writer goes on",
                 );
                 end();
-            }, params.holdBoundMs);
-            bound.unref?.();
+            }, boundMs);
+            timer.unref?.();
+        };
+        const begin = async (): Promise<void> => {
+            await acquire();
+            held = true;
+            if (params.bound.kind === "turn-start") arm(params.bound.holdBoundMs);
         };
         const turn: SqliteWriteTurn = {
             isHeld: () => held,
             retake: async () => {
                 if (held) return;
                 await begin();
+            },
+            transactionStarted: () => {
+                if (held && params.bound.kind === "transaction-start") arm(params.bound.timeoutMs);
+            },
+            transactionSettled: () => {
+                if (params.bound.kind === "transaction-start") disarm();
             },
         };
 
@@ -126,7 +159,7 @@ export async function inWriteTurn<T>(write: () => Promise<T>): Promise<T> {
     const registration = new Error("inWriteTurn call site");
     Error.captureStackTrace(registration, inWriteTurn);
     return await sqliteWriteTurns.run({
-        holdBoundMs: readSqliteWriteTurnHoldBoundMs(readSqliteTransactionConfigFromEnv(process.env)),
+        bound: { kind: "turn-start", holdBoundMs: readSqliteWriteTurnHoldBoundMs(readSqliteTransactionConfigFromEnv(process.env)) },
         callSite: () => readCallSite(registration),
         writer: async () => await write(),
     });

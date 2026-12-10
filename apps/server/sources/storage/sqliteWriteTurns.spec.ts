@@ -24,7 +24,7 @@ describe("SQLite write turns", () => {
         let releaseFirst!: () => void;
         const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
         const writer = (id: number, gate?: Promise<void>) => turns.run({
-            holdBoundMs: HOLD_BOUND_MS,
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => undefined,
             writer: async () => {
                 running += 1;
@@ -46,11 +46,11 @@ describe("SQLite write turns", () => {
         vi.useFakeTimers();
         const turns = createSqliteWriteTurns();
         void turns.run({
-            holdBoundMs: HOLD_BOUND_MS,
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => "stuck writer",
             writer: async () => await new Promise<never>(() => {}),
         });
-        const next = turns.run({ holdBoundMs: HOLD_BOUND_MS, callSite: () => undefined, writer: async () => "next" });
+        const next = turns.run({ bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS }, callSite: () => undefined, writer: async () => "next" });
         let settled = false;
         void next.then(() => { settled = true; });
 
@@ -68,12 +68,12 @@ describe("SQLite write turns", () => {
         const turns = createSqliteWriteTurns();
         const order: string[] = [];
         await turns.run({
-            holdBoundMs: HOLD_BOUND_MS,
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => undefined,
             writer: async () => {
                 order.push("outer");
                 await turns.run({
-                    holdBoundMs: HOLD_BOUND_MS,
+                    bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
                     callSite: () => undefined,
                     writer: async () => { order.push("inner"); },
                 });
@@ -90,7 +90,7 @@ describe("SQLite write turns", () => {
         let releaseLate!: () => void;
         const late = new Promise<void>((resolve) => { releaseLate = resolve; });
         const first = turns.run({
-            holdBoundMs: HOLD_BOUND_MS,
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => undefined,
             writer: async (turn) => {
                 await late;
@@ -100,7 +100,7 @@ describe("SQLite write turns", () => {
             },
         });
         const second = turns.run({
-            holdBoundMs: HOLD_BOUND_MS,
+            bound: { kind: "turn-start", holdBoundMs: HOLD_BOUND_MS },
             callSite: () => undefined,
             writer: async () => { order.push("second"); },
         });
@@ -109,5 +109,69 @@ describe("SQLite write turns", () => {
         releaseLate();
         await first;
         expect(order).toEqual(["second", "first again"]);
+    });
+
+    it("ends a transaction-start turn its timeout after the transaction started, not before, and passes it on then", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        const TIMEOUT_MS = 10_000;
+        let startTransaction!: () => void;
+        const started = new Promise<void>((resolve) => { startTransaction = resolve; });
+        // A writer that waits a long time before its transaction starts, then never settles: an
+        // expired transaction whose callback is still outstanding.
+        void turns.run({
+            bound: { kind: "transaction-start", timeoutMs: TIMEOUT_MS },
+            callSite: () => "expired writer",
+            writer: async (turn) => {
+                await started;
+                turn.transactionStarted();
+                await new Promise<never>(() => {});
+            },
+        });
+        const next = turns.run({
+            bound: { kind: "transaction-start", timeoutMs: TIMEOUT_MS },
+            callSite: () => undefined,
+            writer: async () => "next",
+        });
+        let settled = false;
+        void next.then(() => { settled = true; });
+
+        // Waiting for its transaction to start is not bounded: a waiter keeps its turn.
+        await vi.advanceTimersByTimeAsync(5 * TIMEOUT_MS);
+        expect(settled).toBe(false);
+        startTransaction();
+        await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(next).resolves.toBe("next");
+    });
+
+    it("keeps a transaction-start turn past its timeout once the transaction settled, until the writer settles", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        const TIMEOUT_MS = 10_000;
+        let finishWriter!: () => void;
+        const finished = new Promise<void>((resolve) => { finishWriter = resolve; });
+        const order: string[] = [];
+        const first = turns.run({
+            bound: { kind: "transaction-start", timeoutMs: TIMEOUT_MS },
+            callSite: () => undefined,
+            writer: async (turn) => {
+                turn.transactionStarted();
+                turn.transactionSettled();
+                await finished;
+                order.push("first");
+            },
+        });
+        const second = turns.run({
+            bound: { kind: "transaction-start", timeoutMs: TIMEOUT_MS },
+            callSite: () => undefined,
+            writer: async () => { order.push("second"); },
+        });
+        await vi.advanceTimersByTimeAsync(2 * TIMEOUT_MS);
+        expect(order).toEqual([]);
+        finishWriter();
+        await Promise.all([first, second]);
+        expect(order).toEqual(["first", "second"]);
     });
 });

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
@@ -158,9 +158,19 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
         });
         expect(updated).toMatchObject({ ok: true, didCreate: false, didUpdate: true, record: { content: { t: "encrypted", c: "cipher-2" } } });
 
-        await expect(withTransactionBoundary("unavailable", async () =>
-            await upsertSessionSystemRecord({ ...params, content: { t: "encrypted", c: "cipher-3" } })))
-            .resolves.toEqual({ ok: false, error: "internal" });
+        // An unavailable write connection is waited for, not failed: the write keeps asking, and commits
+        // once transactions start again.
+        let settled = false;
+        // `withTransactionBoundary` restores the real boundary when its callback returns; the pending write
+        // is returned inside an object so that the callback does not wait for it.
+        const { write } = await withTransactionBoundary("unavailable", async (boundary) => {
+            const pending = upsertSessionSystemRecord({ ...params, content: { t: "encrypted", c: "cipher-3" } });
+            void pending.then(() => { settled = true; }, () => { settled = true; });
+            await vi.waitFor(() => expect(boundary.attempts()).toBeGreaterThan(2), { timeout: 10_000, interval: 20 });
+            expect(settled).toBe(false);
+            return { write: pending };
+        });
+        await expect(write).resolves.toMatchObject({ ok: true, didUpdate: true, record: { content: { t: "encrypted", c: "cipher-3" } } });
     });
 
     it("still writes changed content through the transaction when the optional read fails once", async () => {
