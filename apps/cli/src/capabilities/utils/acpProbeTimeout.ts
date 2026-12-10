@@ -1,13 +1,19 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 import type { CatalogAgentId } from '@/backends/types';
 
-const DEFAULT_ACP_PROBE_TIMEOUT_MS = 8_000;
-const MAX_TRANSPORT_DERIVED_ACP_PROBE_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 8 s; a slow-starting agent was killed and probed again every 30 s.
+const DEFAULT_ACP_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// Upper bound on a probe timeout taken from the transport's own init timeout. Was 30 s, under the new 60 s default,
+// so it must rise to have any effect; 120 s honours a slow agent's longer init timeout while still bounding the probe.
+const MAX_TRANSPORT_DERIVED_ACP_PROBE_TIMEOUT_MS = 2 * TIMEOUT_FLOOR_MS;
 
 function parseTimeoutMs(raw: string | undefined): number | null {
     if (!raw) return null;
     const n = Number.parseInt(raw, 10);
     if (!Number.isFinite(n) || n <= 0) return null;
-    return n;
+    // An override cannot go under the 60 s floor (Eric, 2026-12-09).
+    return Math.max(TIMEOUT_FLOOR_MS, n);
 }
 
 export function resolveAcpProbeTimeoutMs(

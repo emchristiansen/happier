@@ -44,6 +44,11 @@ import {
   offerAndPublishRelayOnTailnet,
   shouldProbeTailscaleForServeOffer,
 } from './hostTailscaleServe';
+import {
+  SSH_CONNECT_TIMEOUT_SEC,
+  SSH_SERVER_ALIVE_COUNT_MAX,
+  SSH_SERVER_ALIVE_INTERVAL_SEC,
+} from '@/capabilities/systemTasks/ssh/sshTransport';
 
 type RelayHostStatusJson = Readonly<{
   installed: boolean;
@@ -347,11 +352,11 @@ function buildSshArgs(params: Readonly<{
     '-o',
     'LogLevel=ERROR',
     '-o',
-    'ConnectTimeout=10',
+    `ConnectTimeout=${SSH_CONNECT_TIMEOUT_SEC}`,
     '-o',
-    'ServerAliveInterval=15',
+    `ServerAliveInterval=${SSH_SERVER_ALIVE_INTERVAL_SEC}`,
     '-o',
-    'ServerAliveCountMax=3',
+    `ServerAliveCountMax=${SSH_SERVER_ALIVE_COUNT_MAX}`,
   );
 
   if (params.knownHostsMode === 'app') {
@@ -403,11 +408,11 @@ function buildScpArgs(params: Readonly<{
     '-o',
     'LogLevel=ERROR',
     '-o',
-    'ConnectTimeout=10',
+    `ConnectTimeout=${SSH_CONNECT_TIMEOUT_SEC}`,
     '-o',
-    'ServerAliveInterval=15',
+    `ServerAliveInterval=${SSH_SERVER_ALIVE_INTERVAL_SEC}`,
     '-o',
-    'ServerAliveCountMax=3',
+    `ServerAliveCountMax=${SSH_SERVER_ALIVE_COUNT_MAX}`,
   );
 
   if (params.knownHostsMode === 'app') {

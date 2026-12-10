@@ -12,6 +12,7 @@ import { buildAgentProbeCacheKey } from './buildAgentProbeCacheKey';
 import { resolveAgentProbeVariant } from './resolveAgentProbeVariant';
 import { z } from 'zod';
 import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type ProbedAgentMode = Readonly<{ id: string; name: string; description?: string }>;
 
@@ -21,7 +22,8 @@ export type ProbedAgentModesResult = Readonly<{
   source: 'dynamic' | 'static';
 }>;
 
-const DEFAULT_PROBE_MODES_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s; a failed probe is re-run (spawning the agent again) after its 60 s failure TTL.
+const DEFAULT_PROBE_MODES_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const PROBE_MODES_SUCCESS_TTL_MS = 24 * 60 * 60_000;
 const PROBE_MODES_FAILURE_TTL_MS = 60_000;
 
@@ -128,7 +130,7 @@ export async function probeModesFromAcpBackend(params: {
 
   const backend: ProbeModesBackend = params.backend;
 
-  const timeoutMs = Math.max(250, params.timeoutMs);
+  const timeoutMs = Math.max(TIMEOUT_FLOOR_MS, params.timeoutMs);
   let timerId: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timerId = setTimeout(() => reject(new Error(`ACP startSession timeout after ${timeoutMs}ms`)), timeoutMs);

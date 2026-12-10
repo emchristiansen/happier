@@ -24,6 +24,7 @@ import { readBugReportLogTail } from '@/diagnostics/bugReportMachineDiagnostics'
 import { collectBugReportMachineDiagnosticsSnapshotForBugReport } from '@/diagnostics/bugReportMachineDiagnosticsRecipe';
 import { normalizeBaseUrl, withAbortTimeout } from '@/diagnostics/httpClient';
 import { decodeJwtPayload } from '@/cloud/decodeJwtPayload';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type BugReportExtraAttachmentInput = {
   path: string;
@@ -214,7 +215,8 @@ export async function collectBugReportDiagnosticsArtifacts(
       if (credentialsToken) {
         diagnosticsCollection.serverDiagnostics = { status: 'skipped', detail: 'server diagnostics endpoint unavailable' };
         const lines = resolveBugReportServerDiagnosticsLines(input.contextWindowMs);
-        await withAbortTimeout(6_000, async (signal) => {
+        // Eric, 2026-12-09: timeouts are at least 60 s (was 6 s).
+        await withAbortTimeout(TIMEOUT_FLOOR_MS, async (signal) => {
           const response = await fetch(`${normalizeBaseUrl(input.serverUrl)}/v1/diagnostics/bug-report-snapshot?lines=${lines}`, {
             method: 'GET',
             headers: {

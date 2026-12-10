@@ -4,6 +4,18 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Lets one test lower the 60 s timeout floor (TIMEOUT_FLOOR_MS; Eric, 2026-12-09) so its timeout path runs in test time.
+const timeoutFloor = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+vi.mock('@happier-dev/protocol', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@happier-dev/protocol')>();
+  return {
+    ...actual,
+    get TIMEOUT_FLOOR_MS() {
+      return timeoutFloor.ms ?? actual.TIMEOUT_FLOOR_MS;
+    },
+  };
+});
+
 const {
   readCredentialsMock,
   readSettingsMock,
@@ -251,6 +263,7 @@ describe('collectBugReportDiagnosticsArtifacts', () => {
   });
 
   it('finishes diagnostics collection with an error when the server body stalls past its deadline', async () => {
+    timeoutFloor.ms = 1_000;
     readCredentialsMock.mockResolvedValueOnce({ token: 'token-value' });
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });
@@ -279,6 +292,7 @@ describe('collectBugReportDiagnosticsArtifacts', () => {
       });
       expect(result?.artifacts.some((entry) => entry.filename === 'server-diagnostics.json')).toBe(false);
     } finally {
+      timeoutFloor.ms = undefined;
       clearTimeout(guard);
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

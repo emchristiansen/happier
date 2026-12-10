@@ -18,6 +18,7 @@ import type { ScmBackendContext } from '../../../types';
 import { runScmCommand } from '../../../runtime';
 import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { mapGitErrorCode } from '../remote';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function validateStashRef(stashRef: string): { ok: true; value: string } | { ok: false; error: string } {
     const normalized = String(stashRef ?? '').trim();
@@ -86,7 +87,7 @@ async function readGitStashList(context: ScmBackendContext): Promise<
         bin: 'git',
         cwd: context.cwd,
         args: ['stash', 'list'],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -154,7 +155,7 @@ export async function createGitStashPush(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'push', '-u', '-m', input.message],
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -223,7 +224,7 @@ export async function dropGitStashRef(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'drop', input.stashRef],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -286,7 +287,7 @@ export async function gitStashDrop(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'drop', stashRef.value],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -320,7 +321,7 @@ export async function gitStashPop(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'pop', stashRef.value],
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -354,7 +355,7 @@ export async function gitStashApply(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'apply', stashRef.value],
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -386,7 +387,7 @@ export async function gitStashShow(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['stash', 'show', '-p', '--include-untracked', '--no-color', stashRef.value],
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         maxOutputBytes: input.request.maxBytes,
         env: buildScmNonInteractiveEnv(),
     });

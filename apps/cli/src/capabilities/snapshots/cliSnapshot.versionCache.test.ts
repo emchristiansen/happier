@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mkdir, writeFile, utimes, rename, symlink, unlink } from 'node:fs/promises';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -138,6 +138,12 @@ describe('CLI version reuse', () => {
   });
 
   it('retries ordinary discovery after a process never settles within the probe budget', async () => {
+    // Lower the 60 s timeout floor (Eric, 2026-12-09) for this module graph so the probe budget runs in test time.
+    vi.doMock('@happier-dev/protocol', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@happier-dev/protocol')>()),
+      TIMEOUT_FLOOR_MS: 25,
+    }));
+    onTestFinished(() => { vi.doUnmock('@happier-dev/protocol'); });
     await withNativeCli(async ({ detect }) => {
       const env = createEnvKeyScope(['HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS']);
       let release!: () => void;

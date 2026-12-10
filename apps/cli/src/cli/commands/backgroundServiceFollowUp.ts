@@ -9,6 +9,7 @@ import { configuration } from '@/configuration';
 import { readCredentials, type Credentials } from '@/persistence';
 
 import { promptInput, runCliAction } from './server/commandUtilities';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type BackgroundServiceFollowUpMode = 'user' | 'system';
 type ServerChangeCredentialState = 'authenticated' | 'authentication-required' | 'unknown';
@@ -165,7 +166,8 @@ async function readServerChangeCredentialState(
                 Authorization: `Bearer ${credentials.token}`,
                 'Content-Type': 'application/json',
             },
-            timeout: 5_000,
+            // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
+            timeout: TIMEOUT_FLOOR_MS,
         });
         const accountId = (response.data as { id?: unknown })?.id;
         return typeof accountId === 'string' && String(accountId).trim().length > 0

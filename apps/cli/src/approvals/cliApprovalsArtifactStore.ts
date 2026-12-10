@@ -19,6 +19,7 @@ import {
   getRandomBytes,
 } from '@/api/encryption';
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type ArtifactCreateRequest = Readonly<{
   id: string;
@@ -59,7 +60,8 @@ async function createArtifact(params: Readonly<{
       Authorization: `Bearer ${params.credentials.token}`,
       'Content-Type': 'application/json',
     },
-    timeout: 15_000,
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s).
+    timeout: TIMEOUT_FLOOR_MS,
     validateStatus: () => true,
   });
 

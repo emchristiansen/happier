@@ -6,6 +6,7 @@ import { buildAgentProbeCacheKey } from './buildAgentProbeCacheKey';
 import { resolveAgentProbeVariant } from './resolveAgentProbeVariant';
 import { z } from 'zod';
 import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type ProbedAgentConfigOptionValue = string | number | boolean | null;
 
@@ -155,7 +156,8 @@ export async function probeAgentConfigOptionsBestEffort(params: {
       ? await entry.getPreflightSessionControlsProbeAdapter().catch(() => null)
       : null;
     if (preflightAdapter?.probeConfigOptionsRaw) {
-      const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : 15_000;
+      // Eric, 2026-12-09: timeouts are at least 60 s (the default was 15 s).
+      const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : TIMEOUT_FLOOR_MS;
 
       const probePreflightConfigOptionsOnce = async (): Promise<ProbedAgentConfigOption[] | null> => {
         const configOptionsRaw = await preflightAdapter.probeConfigOptionsRaw!({
