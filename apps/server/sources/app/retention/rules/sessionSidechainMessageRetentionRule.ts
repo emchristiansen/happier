@@ -1,5 +1,6 @@
 import { readFromSimpleCache, writeToSimpleCache } from '@/storage/cache/simpleCache';
 import { db } from '@/storage/db';
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 
 const SIDECHAIN_RETENTION_CURSOR_KEY = 'server.retention.session-sidechain-messages.cursor.v1';
 
@@ -141,7 +142,7 @@ async function deleteExpiredSidechainBatch(params: {
     });
     if (rows.length === 0) return 0;
 
-    return await db.$transaction(async (tx) => {
+    return await inWriteTurn(() => db.$transaction(async (tx) => {
         const latest = await tx.sessionMessage.findFirst({
             where: params.cursor,
             orderBy: { seq: 'desc' },
@@ -157,7 +158,7 @@ async function deleteExpiredSidechainBatch(params: {
             },
         });
         return result.count;
-    });
+    }));
 }
 
 async function sidechainStillExpired(params: {

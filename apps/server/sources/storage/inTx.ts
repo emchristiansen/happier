@@ -1,6 +1,11 @@
-import { parseIntEnv } from "@/config/env";
 import { delay } from "@/utils/runtime/delay";
-import { AsyncLock } from "@/utils/runtime/lock";
+import { sqliteWriteTurns, type SqliteWriteTurn } from "@/storage/sqliteWriteTurns";
+import {
+    readSqliteTransactionConfigFromEnv,
+    readSqliteWriteTurnHoldBoundMs,
+    readTransactionMaxRetriesFromEnv,
+    type SqliteTransactionConfig,
+} from "@/storage/sqliteTransactionConfig";
 import { db } from "@/storage/db";
 import { getDbProviderFromEnv, isPrismaErrorCode, type TransactionClient } from "@/storage/prisma";
 import { isRetryableSqliteWriteError } from "@/storage/sqliteRetryClassifier";
@@ -36,68 +41,11 @@ export class TransactionAcquisitionUnavailableError extends Error {
 
 const symbol = Symbol();
 
-type SqliteTransactionConfig = Readonly<{
-    maxRetries: number;
-    maxWaitMs: number;
-    retryBaseDelayMs: number;
-    retryMaxDelayMs: number;
-    timeoutMs: number;
-    totalRetryBudgetMs: number;
-}>;
-
-const DEFAULT_SQLITE_TRANSACTION_MAX_RETRIES = 8;
-const DEFAULT_SQLITE_TRANSACTION_MAX_WAIT_MS = 5_000;
-const DEFAULT_SQLITE_TRANSACTION_RETRY_BASE_DELAY_MS = 100;
-const DEFAULT_SQLITE_TRANSACTION_RETRY_MAX_DELAY_MS = 800;
-const DEFAULT_SQLITE_TRANSACTION_TIMEOUT_MS = 10_000;
-// Keep default inTx retry scheduling inside request/client timeout envelopes; raise via env only for known background paths.
-const DEFAULT_SQLITE_TRANSACTION_TOTAL_RETRY_BUDGET_MS = 25_000;
 const DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES = 3;
 const POSTGRES_TRANSACTION_RETRY_BASE_DELAY_MS = 100;
 const POSTGRES_TRANSACTION_RETRY_MAX_DELAY_MS = 1_600;
 const POSTGRES_TRANSACTION_RETRY_JITTER_MIN = 0.5;
 const POSTGRES_TRANSACTION_RETRY_JITTER_SPAN = 1;
-
-function readTransactionMaxRetriesFromEnv(env: NodeJS.ProcessEnv, fallback: number): number {
-    return parseIntEnv(
-        env.HAPPIER_DB_TX_MAX_RETRIES ?? env.HAPPY_DB_TX_MAX_RETRIES,
-        fallback,
-        { min: 0, max: 100 },
-    );
-}
-
-function readSqliteTransactionConfigFromEnv(env: NodeJS.ProcessEnv): SqliteTransactionConfig {
-    const retryBaseDelayMs = parseIntEnv(
-        env.HAPPIER_DB_TX_RETRY_BASE_DELAY_MS ?? env.HAPPY_DB_TX_RETRY_BASE_DELAY_MS,
-        DEFAULT_SQLITE_TRANSACTION_RETRY_BASE_DELAY_MS,
-        { min: 0, max: 60_000 },
-    );
-
-    return {
-        maxRetries: readTransactionMaxRetriesFromEnv(env, DEFAULT_SQLITE_TRANSACTION_MAX_RETRIES),
-        maxWaitMs: parseIntEnv(
-            env.HAPPIER_DB_TX_MAX_WAIT_MS ?? env.HAPPY_DB_TX_MAX_WAIT_MS,
-            DEFAULT_SQLITE_TRANSACTION_MAX_WAIT_MS,
-            { min: 1_000, max: 600_000 },
-        ),
-        retryBaseDelayMs,
-        retryMaxDelayMs: parseIntEnv(
-            env.HAPPIER_DB_TX_RETRY_MAX_DELAY_MS ?? env.HAPPY_DB_TX_RETRY_MAX_DELAY_MS,
-            DEFAULT_SQLITE_TRANSACTION_RETRY_MAX_DELAY_MS,
-            { min: retryBaseDelayMs, max: 600_000 },
-        ),
-        timeoutMs: parseIntEnv(
-            env.HAPPIER_DB_TX_TIMEOUT_MS ?? env.HAPPY_DB_TX_TIMEOUT_MS,
-            DEFAULT_SQLITE_TRANSACTION_TIMEOUT_MS,
-            { min: 1_000, max: 600_000 },
-        ),
-        totalRetryBudgetMs: parseIntEnv(
-            env.HAPPIER_DB_TX_TOTAL_RETRY_BUDGET_MS ?? env.HAPPY_DB_TX_TOTAL_RETRY_BUDGET_MS,
-            DEFAULT_SQLITE_TRANSACTION_TOTAL_RETRY_BUDGET_MS,
-            { min: 1, max: 600_000 },
-        ),
-    };
-}
 
 function resolvePostgresTransactionRetryDelayMs(attempt: number): number {
     const exponentialDelayMs = Math.min(
@@ -224,26 +172,22 @@ export function afterTx(tx: Tx, callback: AfterTxCallback) {
     callbacks.push({ callback, registration });
 }
 
+type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTxCallback[] }>;
+
 /**
- * The order in which `inTx` transactions use the SQLite server's one write connection: first come,
- * first served. Every SQLite `inTx` call takes its place here on arrival and keeps it until its
- * transaction has committed or failed, retries included; then the next caller in arrival order goes.
+ * Every SQLite `inTx` call takes a write turn (`sqliteWriteTurns`, which states the rules) on arrival
+ * and keeps it until its transaction has committed or failed, retries included; then the next caller
+ * in arrival order goes.
  *
- * Without it, each caller asked Prisma's pool for the connection in windows of `maxWait`, and a
+ * Without turns, each caller asked Prisma's pool for the connection in windows of `maxWait`, and a
  * caller whose window ended went to the back and asked again. Under load the queue took longer to
  * drain than one window, so who got the connection was decided by who asked last, not who asked
  * first, and the pending-delivery claim, then the only caller with a short deadline, almost never
  * won (2026-12-09, 14:10 to 15:31 PST: no message delivered to any session).
  *
  * Holding the turn across a retry costs nothing: a retryable error means the database refused this
- * process's writer, so no other caller in this process could have written meanwhile. Writes made
- * outside `inTx` (single statements on the write client) do not take a turn; they are short, and the
- * turn's holder keeps its turn while it waits for them.
+ * process's writer, so no other caller in this process could have written meanwhile.
  */
-const sqliteWriteTurns = new AsyncLock();
-
-type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTxCallback[] }>;
-
 export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     const provider = getDbProviderFromEnv(process.env, "postgres");
     const sqliteTransactionConfig = provider === "sqlite" ? readSqliteTransactionConfigFromEnv(process.env) : null;
@@ -257,13 +201,18 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     if (sqliteTransactionConfig && registration) {
         // The wait for the first attempt starts on arrival, so the slow-wait log covers the wait for a turn.
         const firstWait = beginWriteConnectionWait(registration);
-        committed = await sqliteWriteTurns.inLock(async () => await attemptUntilCommitted({
-            fn,
-            provider,
-            sqliteTransactionConfig,
-            registration,
-            firstWait,
-        }));
+        committed = await sqliteWriteTurns.run({
+            holdBoundMs: readSqliteWriteTurnHoldBoundMs(sqliteTransactionConfig),
+            callSite: () => writeConnectionActivity.callSiteOf(firstWait.token) ?? readAfterTxCallSite(registration),
+            writer: async (turn) => await attemptUntilCommitted({
+                fn,
+                provider,
+                sqliteTransactionConfig,
+                registration,
+                firstWait,
+                turn,
+            }),
+        });
     } else {
         committed = await attemptUntilCommitted({
             fn,
@@ -271,6 +220,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
             sqliteTransactionConfig: null,
             registration: null,
             firstWait: null,
+            turn: null,
         });
     }
 
@@ -328,6 +278,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     sqliteTransactionConfig: SqliteTransactionConfig | null;
     registration: Error | null;
     firstWait: WriteConnectionWait | null;
+    turn: SqliteWriteTurn | null;
 }>): Promise<CommittedTransaction<T>> {
     const { fn, provider, sqliteTransactionConfig, registration } = params;
     // Postgres serialization failures and deadlocks (P2034) clear on retry. The default of 3
@@ -356,6 +307,8 @@ async function attemptUntilCommitted<T>(params: Readonly<{
         pendingFirstWait = null;
         writeToken = attemptWait?.token ?? null;
         try {
+            // A turn that reached its bound (a body that outlived Prisma's transaction) is taken again at the back.
+            if (params.turn) await params.turn.retake();
             const txOpts = sqliteTransactionConfig
                 ? {
                     timeout: sqliteTransactionConfig.timeoutMs,

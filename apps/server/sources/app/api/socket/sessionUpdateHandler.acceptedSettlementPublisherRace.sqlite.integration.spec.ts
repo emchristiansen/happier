@@ -133,7 +133,7 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
     });
 
-    it("returns typed overload without killing the socket event loop when publisher authority cannot acquire a transaction", async () => {
+    it("keeps a settlement in its write turn while another transaction holds the connection, and settles it once when the holder commits", async () => {
         harness.resetEnv({
             HAPPIER_DB_TX_MAX_RETRIES: "0",
             HAPPIER_DB_TX_MAX_WAIT_MS: "1000",
@@ -204,11 +204,6 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
         })).resolves.toContain(owner.id);
         sessionUpdateHandler(owner.id, socket as any, connection, { presence, binding });
         const handler = getSocketHandler(socket, "pending-delivery-accepted-v1");
-        const pendingBaseline = await db.sessionPendingMessage.findUniqueOrThrow({
-            where: { sessionId_localId: { sessionId: session.id, localId } },
-            select: { status: true, deliveryState: true },
-        });
-
         let markHolderEntered!: () => void;
         const holderEntered = new Promise<void>((resolve) => { markHolderEntered = resolve; });
         let releaseHolder!: () => void;
@@ -219,30 +214,21 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
         });
         await holderEntered;
 
-        const overloadedAck = vi.fn();
+        const settledAck = vi.fn();
+        let settlement: Promise<unknown> | null = null;
         try {
-            await expect(handler({ v: 1, sessionId: session.id, localId }, overloadedAck)).resolves.toBeUndefined();
-            expect(overloadedAck).toHaveBeenCalledTimes(1);
-            expect(overloadedAck).toHaveBeenCalledWith({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: 1_000,
-            });
+            settlement = Promise.resolve(handler({ v: 1, sessionId: session.id, localId }, settledAck));
+            // Several acquisition windows pass while the holder keeps the connection: the settlement waits
+            // in its turn, unanswered, and the event loop keeps running.
+            await new Promise((resolve) => setTimeout(resolve, 2_500));
+            expect(settledAck).not.toHaveBeenCalled();
         } finally {
             releaseHolder();
             await holder;
         }
-
-        await expect(db.sessionPendingMessage.findUniqueOrThrow({
-            where: { sessionId_localId: { sessionId: session.id, localId } },
-            select: { status: true, deliveryState: true },
-        })).resolves.toEqual(pendingBaseline);
-        await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
-
-        const recoveredAck = vi.fn();
-        await expect(handler({ v: 1, sessionId: session.id, localId }, recoveredAck)).resolves.toBeUndefined();
-        expect(recoveredAck).toHaveBeenCalledTimes(1);
-        expect(recoveredAck).toHaveBeenCalledWith(expect.objectContaining({ ok: true, didResolve: true }));
+        await expect(settlement).resolves.toBeUndefined();
+        expect(settledAck).toHaveBeenCalledTimes(1);
+        expect(settledAck).toHaveBeenCalledWith(expect.objectContaining({ ok: true, didResolve: true }));
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
 });

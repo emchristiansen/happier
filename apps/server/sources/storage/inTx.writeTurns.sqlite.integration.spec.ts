@@ -11,6 +11,10 @@ const ACQUISITION_WINDOW_MS = 1_000;
 // Longer than two windows, so every waiter's window ends at least twice while the holder keeps the
 // connection: the condition under which Prisma's pool alone scrambled who went next.
 const HOLD_MS = 2_500;
+// The shortest transaction timeout inTx accepts (HAPPIER_DB_TX_TIMEOUT_MS has a minimum of 1 s).
+const SHORT_TIMEOUT_MS = 1_000;
+// Room for a loaded test host between the turn's bound and the next writer's commit.
+const TURN_SLACK_MS = 5_000;
 
 describe("inTx on a real SQLite write connection: arrival order survives ended acquisition windows", () => {
     let harness: LightSqliteHarness;
@@ -30,6 +34,7 @@ describe("inTx on a real SQLite write connection: arrival order survives ended a
     });
 
     it("commits a claim queued among background writers in its arrival position after the holder releases", async () => {
+        harness.resetEnv();
         const account = await db.account.create({
             data: { publicKey: `pk-in-tx-write-turns-${randomUUID()}` },
             select: { id: true },
@@ -67,5 +72,71 @@ describe("inTx on a real SQLite write connection: arrival order survives ended a
         ]);
         await expect(db.account.findUniqueOrThrow({ where: { id: account.id }, select: { seq: true } }))
             .resolves.toEqual({ seq: 1 + 25 });
+    }, 60_000);
+
+    it("passes the turn on when a transaction body never settles, once Prisma has ended its transaction", async () => {
+        harness.resetEnv({ HAPPIER_DB_TX_TIMEOUT_MS: String(SHORT_TIMEOUT_MS) });
+        const account = await db.account.create({
+            data: { publicKey: `pk-in-tx-stuck-${randomUUID()}` },
+            select: { id: true },
+        });
+        let stuckEntered!: () => void;
+        const stuckIn = new Promise<void>((resolve) => { stuckEntered = resolve; });
+        // Never awaited: this body never settles, so neither does its inTx.
+        void inTx(async () => {
+            stuckEntered();
+            await new Promise<never>(() => {});
+        }).catch(() => {});
+        await stuckIn;
+
+        const startedAtMs = Date.now();
+        await inTx(async (tx) => {
+            await tx.account.update({ where: { id: account.id }, data: { seq: { increment: 1 } } });
+        });
+        // The next writer went on after the stuck turn's bound (maxWait + timeout), not never.
+        expect(Date.now() - startedAtMs).toBeLessThan(ACQUISITION_WINDOW_MS + SHORT_TIMEOUT_MS + TURN_SLACK_MS);
+        await expect(db.account.findUniqueOrThrow({ where: { id: account.id }, select: { seq: true } }))
+            .resolves.toEqual({ seq: 1 });
+    }, 60_000);
+
+    it("runs an inTx started inside another's body in the outer turn, so neither waits for itself forever", async () => {
+        harness.resetEnv({ HAPPIER_DB_TX_TIMEOUT_MS: String(SHORT_TIMEOUT_MS), HAPPIER_DB_TX_MAX_RETRIES: "0" });
+        // No retries: a retried outer body would run its nested write again.
+        const outerAccount = await db.account.create({
+            data: { publicKey: `pk-in-tx-outer-${randomUUID()}` },
+            select: { id: true },
+        });
+        const innerAccount = await db.account.create({
+            data: { publicKey: `pk-in-tx-inner-${randomUUID()}` },
+            select: { id: true },
+        });
+        let outerEntered!: () => void;
+        const outerIn = new Promise<void>((resolve) => { outerEntered = resolve; });
+        const outer = inTx(async (tx) => {
+            outerEntered();
+            await tx.account.update({ where: { id: outerAccount.id }, data: { seq: { increment: 1 } } });
+            // A nested write without the outer `tx`: it needs the connection the outer transaction holds.
+            await inTx(async (innerTx) => {
+                await innerTx.account.update({ where: { id: innerAccount.id }, data: { seq: { increment: 1 } } });
+            });
+            await tx.account.update({ where: { id: outerAccount.id }, data: { seq: { increment: 1 } } });
+        }).then(
+            () => ({ status: "fulfilled" as const }),
+            (reason: unknown) => ({ status: "rejected" as const, reason }),
+        );
+        await outerIn;
+        const later = inTx(async (tx) => {
+            await tx.account.update({ where: { id: outerAccount.id }, data: { publicKey: `pk-in-tx-later-${randomUUID()}` } });
+            return "later";
+        });
+
+        // Prisma ends the outer transaction at its timeout; the inner write then commits, the outer one
+        // fails, and the writer queued behind them goes on.
+        await expect(outer).resolves.toMatchObject({ status: "rejected" });
+        await expect(later).resolves.toBe("later");
+        await expect(db.account.findUniqueOrThrow({ where: { id: innerAccount.id }, select: { seq: true } }))
+            .resolves.toEqual({ seq: 1 });
+        await expect(db.account.findUniqueOrThrow({ where: { id: outerAccount.id }, select: { seq: true } }))
+            .resolves.toEqual({ seq: 0 });
     }, 60_000);
 });
