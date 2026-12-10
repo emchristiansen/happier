@@ -688,6 +688,9 @@ async function materializeNextPendingMessageInTx(
                 }
 
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
+                // The claim time is the row's updatedAt and is what the claim reports: a reader is told
+                // how late a message is from its send time to this claim, both on the server's clock.
+                const claimedAt = new Date();
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -699,6 +702,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        updatedAt: claimedAt,
                     },
                 });
                 if (claimed.count === 0) {
@@ -780,7 +784,7 @@ async function materializeNextPendingMessageInTx(
                         requestedAction,
                         providerAction,
                         createdAt: nextPending.sentAt ?? nextPending.createdAt,
-                        updatedAt: nextPending.updatedAt,
+                        updatedAt: claimedAt,
                     },
                     participantCursorsPending,
                     pendingCount: session.pendingCount,

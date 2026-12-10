@@ -67,5 +67,11 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
         expect(claimed).toMatchObject({ ok: true, didMaterialize: true, message: { localId: second.localId } });
         if (!claimed.ok || !claimed.didMaterialize) throw new Error("expected a claim");
         expect(claimed.message.createdAt).toEqual(original.createdAt);
+        // The claim reports its own time, which is also the claimed row's updatedAt.
+        const claimedRow = await db.sessionPendingMessage.findUniqueOrThrow({
+            where: { sessionId_localId: { sessionId: session.id, localId: second.localId } },
+        });
+        expect(claimed.message.updatedAt).toEqual(claimedRow.updatedAt);
+        expect(claimed.message.updatedAt.getTime()).toBeGreaterThan(original.createdAt.getTime());
     });
 });
