@@ -129,6 +129,31 @@ export const SessionRuntimeTemporaryThrottleDetailsV1Schema = lazySchema(() => z
 export type SessionRuntimeTemporaryThrottleDetailsV1 =
   z.infer<typeof SessionRuntimeTemporaryThrottleDetailsV1Schema>;
 
+// These messages are foreign diagnostic text, not instructions or a generated preview.
+const ForeignDiagnosticTextSchema = z.object({
+  kind: z.literal('foreign_text'),
+  text: z.string(),
+}).strict();
+
+const SessionRuntimeAcpFailureDetailsV1Schema = lazySchema(() => z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('provider_response'),
+    statusCode: z.number().int().min(400).max(599).nullable(),
+    providerErrorCode: z.union([z.string(), z.number().int()]).nullable(),
+    requestErrorCode: z.number().int().nullable(),
+    message: ForeignDiagnosticTextSchema.nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('acp_request_error'),
+    requestErrorCode: z.number().int(),
+    message: ForeignDiagnosticTextSchema.nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('bridge_error'),
+    message: ForeignDiagnosticTextSchema.nullable(),
+  }).strict(),
+]));
+
 export const SessionRuntimeIssueV1Schema = lazySchema(() => z
   .object({
     v: z.literal(1),
@@ -144,6 +169,7 @@ export const SessionRuntimeIssueV1Schema = lazySchema(() => z
     usageLimit: SessionRuntimeUsageLimitDetailsV1Schema.optional(),
     temporaryThrottle: SessionRuntimeTemporaryThrottleDetailsV1Schema.optional(),
     providerProcessExitAfterSwitch: SessionRuntimeProviderProcessExitAfterSwitchDetailsV1Schema.optional(),
+    acpFailure: SessionRuntimeAcpFailureDetailsV1Schema.optional(),
   })
   .readonly());
 export type SessionRuntimeIssueV1 = z.infer<typeof SessionRuntimeIssueV1Schema>;

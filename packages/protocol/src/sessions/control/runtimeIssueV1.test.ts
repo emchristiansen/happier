@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
+import { SessionRuntimeIssueV1Schema as ReleasedRuntimeIssueSchema } from '../../connect/fixtures/releasedV0215RuntimeIssue.js';
 
 import {
   SessionRuntimeIssueV1Schema,
   SessionRuntimeTemporaryThrottleDetailsV1Schema,
   SessionRuntimeUsageLimitDetailsV1Schema,
 } from './runtimeIssueV1.js';
+
+describe('ACP failure details', () => {
+  it('preserves foreign text and keeps the existing failed-turn envelope readable by released clients', () => {
+    const legacy = {
+      v: 1, scope: 'primary_session', status: 'failed', source: 'unknown',
+      code: 'acp_bridge_error', occurredAt: 12, provider: 'agy',
+    } as const;
+    const acpFailure = {
+      kind: 'bridge_error', message: { kind: 'foreign_text', text: '  Bridge failed.\n' },
+    } as const;
+    const issue = { ...legacy, acpFailure };
+    expect(SessionRuntimeIssueV1Schema.parse(issue)).toEqual(issue);
+    expect(SessionRuntimeIssueV1Schema.parse(legacy)).toEqual(legacy);
+    expect(ReleasedRuntimeIssueSchema.parse(issue)).toEqual(legacy);
+  });
+});
 
 describe('SessionRuntimeUsageLimitDetailsV1Schema', () => {
   const baseDetails = {
