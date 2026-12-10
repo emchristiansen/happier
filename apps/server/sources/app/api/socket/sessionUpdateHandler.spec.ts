@@ -1,6 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeSocket, getSocketHandler } from "../testkit/socketHarness";
-import { LockAdmissionDeadlineExceededError } from "@/utils/runtime/lock";
 import type { CurrentPublisherResult, PublisherBinding } from "@/app/presence/sessionPublisherPresence";
 import {
     isTransactionAcquisitionUnavailableError,
@@ -37,7 +36,6 @@ const runAsCurrentPublisher = async <T>(params: {
 const runAsCurrentPublisherInTx = async <T>(params: {
     socket: object;
     binding: PublisherBinding;
-    deadlineAtMs: number;
     action: (publisher: typeof currentPublisher, tx: Tx) => Promise<T>;
 }) => ({
     status: "current" as const,
@@ -1510,7 +1508,7 @@ describe("sessionUpdateHandler", () => {
         expect(buildNewMessageUpdate).not.toHaveBeenCalled();
     });
 
-    it("returns typed transaction unavailability before the ACK deadline when the socket mutation queue is held and never starts materialization later", async () => {
+    it("sends no early refusal while the socket mutation queue is held, and answers once with the claim's own result when it completes in its place", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);
         try {
@@ -1543,31 +1541,32 @@ describe("sessionUpdateHandler", () => {
                 foregroundState: "ready",
             }, callback);
 
-            await vi.advanceTimersByTimeAsync(9_500);
-            const callbackAtDeadline = callback.mock.calls.map((call) => call[0]);
-            const materializerCallsAtDeadline = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
+            // Longer than the old 9 s answer-by refusal, still inside the runner's 90 s ACK timeout.
+            await vi.advanceTimersByTimeAsync(60_000);
+            const callbackWhileHeld = callback.mock.calls.length;
+            const materializerCallsWhileHeld = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
 
             releaseMessage();
             await vi.runAllTimersAsync();
             await Promise.all([heldMessage, materialization]);
-            expect(callbackAtDeadline).toContainEqual({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: expect.any(Number),
-            });
-            expect(materializerCallsAtDeadline).toBe(0);
-            expect(materializeNextPendingMessageForCurrentPublisher).not.toHaveBeenCalled();
+            expect(callbackWhileHeld).toBe(0);
+            expect(materializerCallsWhileHeld).toBe(0);
+            // The claim kept its place behind the held message, ran once it was released, and its own
+            // result is the one answer.
+            expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
+            expect(callback).toHaveBeenCalledOnce();
+            expect(callback).toHaveBeenCalledWith({ ok: false, error: "internal" });
         } finally {
             vi.useRealTimers();
         }
     });
 
-    it("returns typed transaction unavailability when the publisher queue admission deadline expires", async () => {
+    it("returns typed transaction unavailability when the publisher transaction cannot acquire a connection", async () => {
         const deadlinePresence = {
             resolveCurrentPublisher,
             runAsCurrentPublisher,
             runAsCurrentPublisherInTx: vi.fn(async () => {
-                throw new LockAdmissionDeadlineExceededError();
+                throw new TransactionAcquisitionUnavailableError(null, { kind: "retries-exhausted" });
             }),
         };
         const socket = createFakeSocket();

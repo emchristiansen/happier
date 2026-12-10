@@ -36,7 +36,7 @@ function reportSystemRecordFailure(
         "Error", "TypeError", "RangeError", "SyntaxError",
         "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError",
         "PrismaClientInitializationError", "PrismaClientValidationError", "PrismaClientRustPanicError",
-        "TransactionAcquisitionUnavailableError", "TransactionDeadlineExceededError",
+        "TransactionAcquisitionUnavailableError",
     ];
     const code = error && typeof error === "object" && "code" in error ? error.code : null;
     logError({

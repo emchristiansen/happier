@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+vi.mock("@/utils/logging/log", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/utils/logging/log")>()),
+    warn: warnMock,
+}));
+
+import { createSqliteWriteTurns } from "./sqliteWriteTurns";
+
+const HOLD_BOUND_MS = 15_000;
+
+describe("SQLite write turns", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        warnMock.mockReset();
+    });
+
+    it("gives turns in arrival order, one at a time", async () => {
+        const turns = createSqliteWriteTurns();
+        const order: number[] = [];
+        let running = 0;
+        let maxRunning = 0;
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        const writer = (id: number, gate?: Promise<void>) => turns.run({
+            holdBoundMs: HOLD_BOUND_MS,
+            callSite: () => undefined,
+            writer: async () => {
+                running += 1;
+                maxRunning = Math.max(maxRunning, running);
+                order.push(id);
+                if (gate) await gate;
+                await Promise.resolve();
+                running -= 1;
+            },
+        });
+        const all = [writer(0, firstGate), writer(1), writer(2), writer(3)];
+        releaseFirst();
+        await Promise.all(all);
+        expect(order).toEqual([0, 1, 2, 3]);
+        expect(maxRunning).toBe(1);
+    });
+
+    it("passes the turn on at its bound when the writer never settles, and says so", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        void turns.run({
+            holdBoundMs: HOLD_BOUND_MS,
+            callSite: () => "stuck writer",
+            writer: async () => await new Promise<never>(() => {}),
+        });
+        const next = turns.run({ holdBoundMs: HOLD_BOUND_MS, callSite: () => undefined, writer: async () => "next" });
+        let settled = false;
+        void next.then(() => { settled = true; });
+
+        await vi.advanceTimersByTimeAsync(HOLD_BOUND_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(next).resolves.toBe("next");
+        expect(warnMock).toHaveBeenCalledWith(
+            expect.objectContaining({ event: "sqlite-write-turn-bound-reached", holderCallSite: "stuck writer" }),
+            expect.any(String),
+        );
+    });
+
+    it("runs a writer started inside a held turn in that turn instead of queueing behind it", async () => {
+        const turns = createSqliteWriteTurns();
+        const order: string[] = [];
+        await turns.run({
+            holdBoundMs: HOLD_BOUND_MS,
+            callSite: () => undefined,
+            writer: async () => {
+                order.push("outer");
+                await turns.run({
+                    holdBoundMs: HOLD_BOUND_MS,
+                    callSite: () => undefined,
+                    writer: async () => { order.push("inner"); },
+                });
+                order.push("outer done");
+            },
+        });
+        expect(order).toEqual(["outer", "inner", "outer done"]);
+    });
+
+    it("queues a writer started inside a turn that already ended, and lets a bound turn be taken again at the back", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        const order: string[] = [];
+        let releaseLate!: () => void;
+        const late = new Promise<void>((resolve) => { releaseLate = resolve; });
+        const first = turns.run({
+            holdBoundMs: HOLD_BOUND_MS,
+            callSite: () => undefined,
+            writer: async (turn) => {
+                await late;
+                expect(turn.isHeld()).toBe(false);
+                await turn.retake();
+                order.push("first again");
+            },
+        });
+        const second = turns.run({
+            holdBoundMs: HOLD_BOUND_MS,
+            callSite: () => undefined,
+            writer: async () => { order.push("second"); },
+        });
+        await vi.advanceTimersByTimeAsync(HOLD_BOUND_MS);
+        await second;
+        releaseLate();
+        await first;
+        expect(order).toEqual(["second", "first again"]);
+    });
+});

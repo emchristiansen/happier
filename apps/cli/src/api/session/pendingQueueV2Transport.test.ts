@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { Manager } from 'socket.io-client';
+import { resolveSessionControlSocketAckTimeoutMs } from '@/session/transport/shared/sessionTimeouts';
 import { serializeOutboundError } from './outboundErrorSerialization';
 
 import {
@@ -1030,7 +1031,7 @@ describe('pendingQueueV2Transport', () => {
             });
             const observed = materialization.catch((error) => error);
 
-            await vi.advanceTimersByTimeAsync(10_000);
+            await vi.advanceTimersByTimeAsync(resolveSessionControlSocketAckTimeoutMs());
 
             const error = await observed;
             expect(error).toMatchObject({
@@ -1042,7 +1043,7 @@ describe('pendingQueueV2Transport', () => {
                 code: 'pending_queue_materialization_transport_ambiguous',
                 cause: {
                     code: 'socket_ack_timeout',
-                    message: 'pending-materialize-next ack timed out after 10000ms',
+                    message: `pending-materialize-next ack timed out after ${resolveSessionControlSocketAckTimeoutMs()}ms`,
                 },
             });
             expect(mockPost).not.toHaveBeenCalled();

@@ -115,7 +115,7 @@ describe("session publisher presence on SQLite", () => {
         expect(activityAfterClose.runtimeActivityObservedAt).not.toEqual(activityBeforeClose.runtimeActivityObservedAt);
     });
 
-    it("expires a queued current-publisher action before admission and never starts it later", async () => {
+    it("keeps a queued current-publisher action in its place and runs it once the earlier action ends", async () => {
         const seeded = await seed();
         const presence = createSessionPublisherPresence({ now: () => seeded.fence });
         const socket = {};
@@ -138,16 +138,9 @@ describe("session publisher presence on SQLite", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
 
         const secondActionBody = vi.fn(async () => "started");
-        type DeadlineBoundRun = <T>(params: Readonly<{
-            socket: object;
-            binding: typeof seeded.binding;
-            deadlineAtMs?: number;
-            action: () => Promise<T>;
-        }>) => Promise<unknown>;
-        const secondAction = (presence.runAsCurrentPublisherInTx as DeadlineBoundRun)({
+        const secondAction = presence.runAsCurrentPublisherInTx({
             socket,
             binding: seeded.binding,
-            deadlineAtMs: Date.now() + 25,
             action: secondActionBody,
         });
         let observedSettlement: Readonly<{ status: "fulfilled"; value: unknown }> | Readonly<{ status: "rejected"; reason: unknown }> | null = null;
@@ -157,15 +150,14 @@ describe("session publisher presence on SQLite", () => {
         );
 
         await new Promise((resolve) => setTimeout(resolve, 50));
-        const settlementAtDeadline = observedSettlement;
+        const settlementWhileQueued = observedSettlement;
+        expect(secondActionBody).not.toHaveBeenCalled();
 
         releaseFirst();
         await Promise.allSettled([firstAction, secondAction]);
-        expect(settlementAtDeadline).toMatchObject({
-            status: "rejected",
-            reason: { name: "LockAdmissionDeadlineExceededError" },
-        });
-        expect(secondActionBody).not.toHaveBeenCalled();
+        expect(settlementWhileQueued).toBeNull();
+        expect(observedSettlement).toEqual({ status: "fulfilled", value: { status: "current", value: "started" } });
+        expect(secondActionBody).toHaveBeenCalledOnce();
     });
 
     it("re-offers inherited provider delivery before successor publisher authority becomes usable", async () => {
@@ -1500,7 +1492,6 @@ describe("session publisher presence on SQLite", () => {
         await expect(presence.runAsCurrentPublisherInTx({
             socket,
             binding: seeded.binding,
-            deadlineAtMs: Date.now() + 30_000,
             action: async () => { throw new ActionFailed(); },
         })).rejects.toBeInstanceOf(ActionFailed);
         await expect(db.session.findUniqueOrThrow({
@@ -1511,7 +1502,6 @@ describe("session publisher presence on SQLite", () => {
         await expect(presence.runAsCurrentPublisherInTx({
             socket,
             binding: seeded.binding,
-            deadlineAtMs: Date.now() + 30_000,
             action: async (_publisher, tx) => (await tx.session.findUniqueOrThrow({
                 where: { id: seeded.binding.sessionId },
                 select: { active: true },
@@ -1557,7 +1547,6 @@ describe("session publisher presence on SQLite", () => {
             await expect(presence.runAsCurrentPublisherInTx({
                 socket,
                 binding: seeded.binding,
-                deadlineAtMs: Date.now() + 30_000,
                 action,
             })).resolves.toEqual({ status: "superseded" });
             expect(action).not.toHaveBeenCalled();

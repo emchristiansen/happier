@@ -8,7 +8,7 @@ import {
     ClientConnection,
     eventRouter,
 } from "@/app/events/eventRouter";
-import { AsyncLock, isLockAdmissionDeadlineExceededError } from "@/utils/runtime/lock";
+import { AsyncLock } from "@/utils/runtime/lock";
 import { error as logError, log, warn } from "@/utils/logging/log";
 import { randomKeyNaked } from "@/utils/keys/randomKeyNaked";
 import { Socket } from "socket.io";
@@ -59,12 +59,8 @@ import { publishSessionReadyProjectionUpdate } from "@/app/session/ready/publish
 import { db } from "@/storage/db";
 import type { createSessionPublisherPresence, CurrentPublisherResult } from "@/app/presence/sessionPublisherPresence";
 import { coordinateAcceptedPendingSettlement } from "@/app/session/pending/acceptedPendingSettlementCoordinator";
-import {
-    isTransactionAcquisitionUnavailableError,
-    isTransactionDeadlineExceededError,
-} from "@/storage/inTx";
+import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
 
-const PENDING_MATERIALIZATION_REQUEST_BUDGET_MS = 9_000;
 const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
@@ -1142,12 +1138,14 @@ export function sessionUpdateHandler(
     ) => {
         // One handler serves both events; refusal warnings name the event the runner sent.
         const materializeEvent = exactLocalIdRequired ? "pending-materialize-exact-v1" : "pending-materialize-next";
+        // Answered when the claim completes: it waits its turn for the write connection, and the runner's
+        // ACK timeout (90 s since 2026-12-09, above Eric's 60 s floor) is longer than any such wait should be.
+        // No earlier refusal is sent, so the runner never retries a claim still in flight.
         const respond = (response: any) => {
             if (typeof callback === 'function') {
                 callback(response);
             }
         };
-        const deadlineAtMs = Date.now() + PENDING_MATERIALIZATION_REQUEST_BUDGET_MS;
         try {
             await receiveMessageLock.inLock(async () => {
             try {
@@ -1250,7 +1248,6 @@ export function sessionUpdateHandler(
                 const current = await trusted.presence.runAsCurrentPublisherInTx({
                     socket,
                     binding: trusted.binding,
-                    deadlineAtMs,
                     action: async (publisher, tx) => await materializeNextPendingMessageForCurrentPublisherInTx({
                         ...commonMaterializeParams,
                         tx,
@@ -1369,11 +1366,7 @@ export function sessionUpdateHandler(
                     participantCursors: result.participantCursorsPending,
                 });
             } catch (error) {
-                if (
-                    isLockAdmissionDeadlineExceededError(error)
-                    || isTransactionDeadlineExceededError(error)
-                    || isTransactionAcquisitionUnavailableError(error)
-                ) {
+                if (isTransactionAcquisitionUnavailableError(error)) {
                     throw error;
                 }
                 log({ module: 'websocket', level: 'error' }, `Error in pending-materialize-next: ${error}`);
@@ -1395,13 +1388,9 @@ export function sessionUpdateHandler(
                         : {}),
                 });
             }
-            }, { deadlineAtMs });
+            });
         } catch (error) {
-            if (
-                isLockAdmissionDeadlineExceededError(error)
-                || isTransactionDeadlineExceededError(error)
-                || isTransactionAcquisitionUnavailableError(error)
-            ) {
+            if (isTransactionAcquisitionUnavailableError(error)) {
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
