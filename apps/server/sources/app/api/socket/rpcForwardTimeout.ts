@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 
 function parsePositiveIntOrDefault(value: string | undefined, fallback: number): number {
@@ -15,15 +16,21 @@ function parsePositiveInt(value: unknown): number | null {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-const RPC_FORWARD_TIMEOUT_MS = parsePositiveIntOrDefault(process.env.HAPPIER_RPC_FORWARD_TIMEOUT_MS, 30_000);
-const RPC_FORWARD_CAPABILITIES_TIMEOUT_MS = parsePositiveIntOrDefault(
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s for ordinary forwarded calls, which callers may retry;
+// an override under the floor is raised to it.
+const RPC_FORWARD_TIMEOUT_MS = Math.max(
+    TIMEOUT_FLOOR_MS,
+    parsePositiveIntOrDefault(process.env.HAPPIER_RPC_FORWARD_TIMEOUT_MS, TIMEOUT_FLOOR_MS),
+);
+// Overrides of these two are raised to the floor too, so neither can hold a forwarded call under 60 s.
+const RPC_FORWARD_CAPABILITIES_TIMEOUT_MS = Math.max(TIMEOUT_FLOOR_MS, parsePositiveIntOrDefault(
     process.env.HAPPIER_RPC_FORWARD_CAPABILITIES_TIMEOUT_MS,
     120_000,
-);
-const RPC_FORWARD_MAX_TIMEOUT_MS = parsePositiveIntOrDefault(
+));
+const RPC_FORWARD_MAX_TIMEOUT_MS = Math.max(TIMEOUT_FLOOR_MS, parsePositiveIntOrDefault(
     process.env.HAPPIER_RPC_FORWARD_MAX_TIMEOUT_MS,
     300_000,
-);
+));
 const RPC_FORWARD_CALLER_LIFECYCLE_TIMEOUT_MS = 2_147_483_647;
 const RPC_FORWARD_CALLER_LIFECYCLE_METHODS = new Set<string>([
     SESSION_RPC_METHODS.EXECUTION_RUN_START,

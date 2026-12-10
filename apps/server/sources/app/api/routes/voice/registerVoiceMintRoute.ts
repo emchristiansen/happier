@@ -1,3 +1,4 @@
+import { VOICE_PROVIDER_HTTP_TIMEOUT_MS } from "./voiceProviderHttpTimeout";
 import { z } from "zod";
 import { log } from "@/utils/logging/log";
 import { db } from "@/storage/db";
@@ -239,7 +240,7 @@ export function registerVoiceMintRoute(app: Fastify, path: "/v1/voice/token" | "
         let response: Response;
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 10_000);
+            const timeoutId = setTimeout(() => controller.abort(), VOICE_PROVIDER_HTTP_TIMEOUT_MS);
             try {
                 response = await fetch(
                     `${elevenLabsApiBaseUrl}/v1/convai/conversation/token?agent_id=${encodeURIComponent(elevenLabsAgentId)}`,

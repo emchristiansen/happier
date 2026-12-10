@@ -19,7 +19,11 @@ import {
 } from "@happier-dev/protocol/socketRpc";
 import { checkSessionAccess, requireAccessLevel } from "@/app/share/accessControl";
 import { resolveRpcForwardTimeoutMs } from "./rpcForwardTimeout";
-import { resolveRpcMethodAvailabilityGraceMs, resolveRpcMethodAvailabilityPollMs } from "./rpcMethodAvailabilityGrace";
+import {
+    nextRpcMethodAvailabilityPollMs,
+    resolveRpcMethodAvailabilityGraceMs,
+    resolveRpcMethodAvailabilityPollMs,
+} from "./rpcMethodAvailabilityGrace";
 import { createRpcRedisRegistryCoordinator, type RpcRedisRegistryConfig } from "./rpcRedisRegistryCoordinator";
 import { resolveRpcCallTarget } from "./resolveRpcCallTarget";
 import { canRegisterSessionScopedRpcMethod } from "./sessionScopedBinding";
@@ -119,10 +123,11 @@ async function waitForRpcTargetAvailability<T>(
     if (target !== null && canForwardImmediately(target)) return target;
 
     const deadline = Date.now() + resolveRpcMethodAvailabilityGraceMs(method);
-    const pollMs = resolveRpcMethodAvailabilityPollMs();
+    let pollMs = resolveRpcMethodAvailabilityPollMs();
     let remainingMs = deadline - Date.now();
     while (remainingMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollMs, remainingMs)));
+        pollMs = nextRpcMethodAvailabilityPollMs(pollMs);
         target = await lookup();
         if (target !== null && canForwardImmediately(target)) return target;
         remainingMs = deadline - Date.now();

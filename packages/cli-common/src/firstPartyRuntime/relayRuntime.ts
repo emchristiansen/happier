@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { normalizePublicReleaseRingId, type PublicReleaseRingId } from '@happier-dev/release-runtime/releaseRings';
 import { expandHomeDirPath } from '../path/expandHomeDirPath.js';
 
@@ -271,22 +272,87 @@ export function normalizeRelayRuntimeStatus(params: Readonly<{
   };
 }
 
-export async function checkRelayRuntimeHealth(params: Readonly<{
-  host: string;
-  port: number;
-  path?: string;
-  timeoutMs: number;
+type RelayRuntimeHealthProbes = Readonly<{
   probePortOpen: (params: Readonly<{ host: string; port: number; timeoutMs: number }>) => Promise<boolean>;
   fetchJson: (params: Readonly<{ url: string; timeoutMs: number }>) => Promise<Readonly<{
     ok: boolean;
     status: number;
     body: unknown;
   }>>;
-}>): Promise<RelayRuntimeHealthResult> {
+}>;
+
+type RelayRuntimeHealthTarget = Readonly<{
+  host: string;
+  port: number;
+  path?: string;
+}>;
+
+function resolveRelayRuntimeHealthTarget(params: RelayRuntimeHealthTarget): Readonly<{ host: string; port: number; url: string }> {
   const host = String(params.host ?? '').trim() || '127.0.0.1';
   const port = Number.isFinite(params.port) ? Math.floor(params.port) : 3005;
-  const timeoutMs = Number.isFinite(params.timeoutMs) ? Math.max(1, Math.floor(params.timeoutMs)) : 30_000;
-  const url = buildRelayRuntimeUrl({ host, port, path: params.path ?? '/v1/version' });
+  return { host, port, url: buildRelayRuntimeUrl({ host, port, path: params.path ?? '/v1/version' }) };
+}
+
+/** One look at the relay: its port, then its health endpoint, each allowed up to `attemptTimeoutMs`. */
+async function attemptRelayRuntimeHealth(params: RelayRuntimeHealthProbes & Readonly<{
+  host: string;
+  port: number;
+  url: string;
+  attemptTimeoutMs: number;
+}>): Promise<RelayRuntimeHealthResult> {
+  let portOpen = false;
+  try {
+    portOpen = await params.probePortOpen({ host: params.host, port: params.port, timeoutMs: params.attemptTimeoutMs });
+  } catch {
+    portOpen = false;
+  }
+  if (!portOpen) {
+    return { reachable: false, portOpen: false, pingOk: false, url: params.url, statusCode: null, version: null };
+  }
+
+  let response: Readonly<{ ok: boolean; status: number; body: unknown }> | null = null;
+  try {
+    response = await params.fetchJson({ url: params.url, timeoutMs: params.attemptTimeoutMs });
+  } catch {
+    response = null;
+  }
+
+  const body = response?.body;
+  const version = body && typeof body === 'object' && typeof (body as { version?: unknown }).version === 'string'
+    ? String((body as { version: string }).version)
+    : null;
+  const pingOk = response?.ok === true;
+  return {
+    reachable: portOpen && pingOk,
+    portOpen,
+    pingOk,
+    url: params.url,
+    statusCode: typeof response?.status === 'number' ? response.status : null,
+    version,
+  };
+}
+
+/**
+ * Reports the relay's health as it is now: one look, each probe allowed up to TIMEOUT_FLOOR_MS
+ * (Eric, 2026-12-09: timeouts are at least 60 s). A closed port or an error answer is reported at once;
+ * only a relay that does not answer makes the caller wait, at most the floor.
+ * For a status read, which must not poll for the relay to become healthy.
+ */
+export async function observeRelayRuntimeHealth(
+  params: RelayRuntimeHealthTarget & RelayRuntimeHealthProbes,
+): Promise<RelayRuntimeHealthResult> {
+  const target = resolveRelayRuntimeHealthTarget(params);
+  return await attemptRelayRuntimeHealth({ ...params, ...target, attemptTimeoutMs: TIMEOUT_FLOOR_MS });
+}
+
+/** Waits for the relay to become healthy, looking again every 250 ms until `timeoutMs` has passed. */
+export async function checkRelayRuntimeHealth(params: RelayRuntimeHealthTarget & RelayRuntimeHealthProbes & Readonly<{
+  timeoutMs: number;
+}>): Promise<RelayRuntimeHealthResult> {
+  const target = resolveRelayRuntimeHealthTarget(params);
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default for a caller that passes none was 30 s; the
+  // installer and relay host pass 120 s.
+  const timeoutMs = Number.isFinite(params.timeoutMs) ? Math.max(1, Math.floor(params.timeoutMs)) : TIMEOUT_FLOOR_MS;
 
   const sleep = async (ms: number): Promise<void> => {
     if (ms <= 0) return;
@@ -301,7 +367,7 @@ export async function checkRelayRuntimeHealth(params: Readonly<{
     reachable: false,
     portOpen: false,
     pingOk: false,
-    url,
+    url: target.url,
     statusCode: null,
     version: null,
   };
@@ -311,47 +377,10 @@ export async function checkRelayRuntimeHealth(params: Readonly<{
     const remaining = timeoutMs - elapsed;
     if (remaining <= 0) return last;
 
-    const attemptTimeoutMs = Math.max(1, Math.min(1_000, remaining));
-    let portOpen = false;
-    try {
-      portOpen = await params.probePortOpen({ host, port, timeoutMs: attemptTimeoutMs });
-    } catch {
-      portOpen = false;
-    }
-
-    if (!portOpen) {
-      last = {
-        reachable: false,
-        portOpen: false,
-        pingOk: false,
-        url,
-        statusCode: null,
-        version: null,
-      };
-      await sleep(Math.min(retryDelayMs, remaining));
-      continue;
-    }
-
-    let response: Readonly<{ ok: boolean; status: number; body: unknown }> | null = null;
-    try {
-      response = await params.fetchJson({ url, timeoutMs: attemptTimeoutMs });
-    } catch {
-      response = null;
-    }
-
-    const body = response?.body;
-    const version = body && typeof body === 'object' && typeof (body as { version?: unknown }).version === 'string'
-      ? String((body as { version: string }).version)
-      : null;
-    const pingOk = response?.ok === true;
-    last = {
-      reachable: portOpen && pingOk,
-      portOpen,
-      pingOk,
-      url,
-      statusCode: typeof response?.status === 'number' ? response.status : null,
-      version,
-    };
+    // Each look may wait up to the floor (it was 1 s), within what is left of the overall wait, so a relay
+    // that hangs once is still looked at again before the overall wait ends.
+    const attemptTimeoutMs = Math.max(1, Math.min(TIMEOUT_FLOOR_MS, remaining));
+    last = await attemptRelayRuntimeHealth({ ...params, ...target, attemptTimeoutMs });
     if (last.reachable) return last;
 
     await sleep(Math.min(retryDelayMs, remaining));

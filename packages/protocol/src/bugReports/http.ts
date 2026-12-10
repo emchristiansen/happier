@@ -1,8 +1,10 @@
+import { TIMEOUT_FLOOR_MS } from '../timeoutFloor.js';
 import { redactBugReportSensitiveText, trimBugReportTextToMaxBytes } from './redaction.js';
 
 export async function withAbortTimeout<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
+  // Eric, 2026-12-09: timeouts are at least 60 s. A caller's shorter value was raised to 1 s; it is now raised to the floor.
+  const timeout = setTimeout(() => controller.abort(), Math.max(TIMEOUT_FLOOR_MS, timeoutMs));
   try {
     return await run(controller.signal);
   } finally {

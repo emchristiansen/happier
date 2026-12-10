@@ -1,7 +1,15 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { z } from "zod";
 
-/** Polar answers webhooks within 10 s; a provider read must never hold a delivery past that. */
-const POLAR_REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * The timeout of a Polar read done while answering a Polar webhook (`listSubscriptionsForRef`, `listOrdersForRef`).
+ * Polar gives up on a webhook delivery after 10 s, so a read inside it must end before that.
+ * EXCEPTION awaiting Eric's word: it is under his 60 s floor (2026-12-09: timeouts are at least 60 s), set by an
+ * outside fact, Polar's 10 s webhook delivery limit.
+ */
+const POLAR_WEBHOOK_DELIVERY_TIMEOUT_MS = 10_000;
+/** The timeout of a Polar request a user waits on (checkout, customer portal): the 60 s floor (Eric, 2026-12-09). */
+const POLAR_USER_REQUEST_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 /** Polar's documented page-size maximum for list endpoints. */
 const POLAR_PAGE_LIMIT = 100;
 
@@ -82,7 +90,7 @@ const MissingCustomerError = z.object({
 });
 
 export function createPolarClient(config: PolarConfig, fetchImpl: typeof fetch = fetch) {
-    async function request(path: string, payload?: object): Promise<unknown> {
+    async function request(path: string, timeoutMs: number, payload?: object): Promise<unknown> {
         try {
             const response = await fetchImpl(`${config.baseUrl}${path}`, {
                 ...(payload ? { method: "POST", body: JSON.stringify(payload) } : {}),
@@ -92,7 +100,7 @@ export function createPolarClient(config: PolarConfig, fetchImpl: typeof fetch =
                     ...(payload ? { "content-type": "application/json" } : {}),
                 },
                 redirect: "error",
-                signal: AbortSignal.timeout(POLAR_REQUEST_TIMEOUT_MS),
+                signal: AbortSignal.timeout(timeoutMs),
             });
             if (!response.ok) {
                 // Polar currently reports a missing external customer as a field validation error.
@@ -117,7 +125,7 @@ export function createPolarClient(config: PolarConfig, fetchImpl: typeof fetch =
         const items: z.infer<T>[] = [];
         for (let page = 1; ; page++) {
             const query = new URLSearchParams({ "metadata[reference_id]": ref, limit: String(POLAR_PAGE_LIMIT), page: String(page) });
-            const parsed = pageSchema.safeParse(await request(`${path}?${query.toString()}`));
+            const parsed = pageSchema.safeParse(await request(`${path}?${query.toString()}`, POLAR_WEBHOOK_DELIVERY_TIMEOUT_MS));
             if (!parsed.success) throw new PolarRequestError(`Polar ${path} response did not match the expected shape`, null);
             items.push(...parsed.data.items);
             if (page >= parsed.data.pagination.max_page) return items;
@@ -128,7 +136,7 @@ export function createPolarClient(config: PolarConfig, fetchImpl: typeof fetch =
         listSubscriptionsForRef: async (ref: string) => await listAll("/v1/subscriptions/", ref, PolarSubscriptionSchema),
         listOrdersForRef: async (ref: string) => await listAll("/v1/orders/", ref, PolarOrderSchema),
         async createCheckout(params: { accountId: string; productId: string; successUrl: string; amountCents?: number }) {
-            const parsed = CheckoutUrlSchema.safeParse(await request("/v1/checkouts/", {
+            const parsed = CheckoutUrlSchema.safeParse(await request("/v1/checkouts/", POLAR_USER_REQUEST_TIMEOUT_MS, {
                 products: [params.productId],
                 external_customer_id: params.accountId,
                 metadata: { reference_id: params.accountId },
@@ -139,7 +147,7 @@ export function createPolarClient(config: PolarConfig, fetchImpl: typeof fetch =
             return parsed.data.url;
         },
         async createCustomerSession(accountId: string) {
-            const parsed = PortalUrlSchema.safeParse(await request("/v1/customer-sessions/", { external_customer_id: accountId }));
+            const parsed = PortalUrlSchema.safeParse(await request("/v1/customer-sessions/", POLAR_USER_REQUEST_TIMEOUT_MS, { external_customer_id: accountId }));
             if (!parsed.success) throw new PolarRequestError("Polar customer session did not contain a valid URL", null);
             return parsed.data.customer_portal_url;
         },

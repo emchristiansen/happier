@@ -30,6 +30,7 @@ describe('buildRelayRuntimeHealthProbeCommand', () => {
         path: '/v1/version',
         maxAttempts: 2,
         sleepSeconds: 0,
+        deadlineSeconds: 60,
       });
       const child = spawn('bash', ['-c', command], { stdio: 'ignore' });
       const status = await new Promise<number | null>((resolve) => {
@@ -47,6 +48,7 @@ describe('buildRelayRuntimeHealthProbeCommand', () => {
       path: '/v1/version',
       maxAttempts: 1,
       sleepSeconds: 0,
+      deadlineSeconds: 60,
     });
     const result = spawnSync('bash', ['-c', command], { encoding: 'utf8' });
     expect(result.status).not.toBe(0);
@@ -58,8 +60,39 @@ describe('buildRelayRuntimeHealthProbeCommand', () => {
       path: '/v1/version',
       maxAttempts: 1,
       sleepSeconds: 0,
+      deadlineSeconds: 60,
     });
 
     expect(command).toContain("HEALTH_URL='http://127.0.0.1:3005/v1/version'");
   });
+
+  it("stops at the whole probe's deadline when the relay accepts connections and never answers", async () => {
+    // Accepts every connection and never answers: each attempt could otherwise wait its full 60 s.
+    const server = createServer(() => {});
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Unexpected http server address');
+      }
+      const command = buildRelayRuntimeHealthProbeCommand({
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        path: '/v1/version',
+        maxAttempts: 100,
+        sleepSeconds: 0,
+        deadlineSeconds: 2,
+      });
+      const startedAt = Date.now();
+      const child = spawn('bash', ['-c', command], { stdio: 'ignore' });
+      const status = await new Promise<number | null>((resolve) => {
+        child.on('exit', (code) => resolve(code));
+      });
+      expect(status).not.toBe(0);
+      // The 2 s deadline, with room for a loaded host; 100 attempts of 60 s would take far longer.
+      expect(Date.now() - startedAt).toBeLessThan(15_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 30_000);
 });
