@@ -83,9 +83,31 @@ type CodexSharedAppServerParams = Readonly<{
   dependencies?: Partial<SharedServerDependencies>;
 }>;
 
+/** How the shared app-server process ended: its exit code, or the signal that ended it. */
+export type CodexSharedAppServerExit = Readonly<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}>;
+
+/** A client was asked of a shared app-server whose process has already exited. */
+export class CodexSharedAppServerExitedError extends Error {
+  readonly exit: CodexSharedAppServerExit;
+
+  constructor(exit: CodexSharedAppServerExit) {
+    super(`Codex shared app-server process exited (code=${exit.code ?? 'null'} signal=${exit.signal ?? 'null'})`);
+    this.name = 'CodexSharedAppServerExitedError';
+    this.exit = exit;
+  }
+}
+
 type CodexSharedAppServer = Readonly<{
   endpoint: string;
   createClient: () => Promise<DisposableCodexAppServerClient>;
+  /**
+   * Calls `handler` once when the app-server process exits on its own; never after `dispose`,
+   * which ends the process deliberately. A handler added after the exit is called at once.
+   */
+  onExit: (handler: (exit: CodexSharedAppServerExit) => void) => void;
   dispose: () => Promise<void>;
 }>;
 
@@ -165,9 +187,32 @@ async function createUnlockedCodexSharedAppServer(
   }
 
   const serverChild = child;
+  // Watch the app-server process for the runner's whole life. Clients reach it only through its
+  // socket, so after it exits no new client can attach, and the owner must hear of it at once.
+  let serverExit: CodexSharedAppServerExit | null = null;
+  const exitHandlers = new Set<(exit: CodexSharedAppServerExit) => void>();
+  const observeServerExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+    if (serverExit) return;
+    serverExit = { code, signal };
+    if (disposed) return;
+    logger.info('[codex-shared-app-server] Shared app-server process exited', {
+      pid: serverChild?.pid ?? null,
+      code,
+      signal,
+    });
+    for (const handler of [...exitHandlers]) handler(serverExit);
+  };
+  if (serverChild) {
+    if (typeof serverChild.exitCode === 'number' || typeof serverChild.signalCode === 'string') {
+      observeServerExit(serverChild.exitCode ?? null, serverChild.signalCode ?? null);
+    } else {
+      serverChild.once('exit', (code, signal) => observeServerExit(code, signal));
+    }
+  }
   return {
     endpoint,
     createClient: async () => {
+      if (serverExit) throw new CodexSharedAppServerExitedError(serverExit);
       if (initialClient) {
         const client = initialClient;
         initialClient = null;
@@ -180,9 +225,17 @@ async function createUnlockedCodexSharedAppServer(
         transport: { kind: 'unixWebSocket', socketPath },
       });
     },
+    onExit: (handler) => {
+      if (serverExit) {
+        if (!disposed) handler(serverExit);
+        return;
+      }
+      exitHandlers.add(handler);
+    },
     dispose: async () => {
       if (disposed) return;
       disposed = true;
+      exitHandlers.clear();
       await initialClient?.dispose();
       initialClient = null;
       if (serverChild) await dependencies.terminateProcess(serverChild);

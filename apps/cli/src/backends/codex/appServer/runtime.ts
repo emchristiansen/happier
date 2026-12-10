@@ -1175,6 +1175,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         persist: (message: RuntimeSessionMediaMessage) => Promise<RuntimeSessionMediaPersistResult> | RuntimeSessionMediaPersistResult;
     }>;
     createClient?: () => Promise<DisposableCodexAppServerClient>;
+    /**
+     * Called synchronously when the provider process exits on its own (never for a disposal this
+     * runtime made), after the exited turn's steerability is cleared and before its settlement.
+     */
+    onProviderExit?: (failure: Error) => void;
 }>): Readonly<{
     getSessionId: () => string | null;
     getPublishedSessionId: () => string | null;
@@ -1983,6 +1988,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // already marked steerable; native reviews and compaction have neither signal.
         if (!candidate.providerPrompt && !activeTurnAcceptsSteer) return null;
         while (pendingTurn?.promise === candidate.promise) {
+            // A pending turn stops being in flight only when its provider exited; its settlement
+            // may still wait in the bridge queue, but no turn id or steerability can follow.
+            if (!turnInFlight) return null;
             const lifecycleChange = activeTurnLifecycleChange;
             const turnId = pendingTurn.turnId ?? latestPendingTurnId;
             if (turnId && canSteerPrompt()) return turnId;
@@ -4078,13 +4086,36 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     const attachedClientGeneration = clientLifecycleGeneration;
                     client.onExit((failure) => {
                         if (attachedClientGeneration !== clientLifecycleGeneration) return;
+                        // The provider process is gone. End this client's lifecycle now, so that
+                        // nothing still queued from it can mark the dead turn steerable again.
+                        clientLifecycleGeneration += 1;
+                        const exitGeneration = clientLifecycleGeneration;
                         clientPromise = null;
+                        const exitedTurn = pendingTurn;
+                        logger.info('[codex-app-server] Provider process exited', {
+                            threadId: exitedTurn?.threadId ?? threadId,
+                            turnId: exitedTurn ? (exitedTurn.turnId ?? latestPendingTurnId) : null,
+                            hadActiveTurn: exitedTurn !== null,
+                            errorName: failure.name,
+                            errorMessage: failure.message,
+                        });
+                        if (exitedTurn) {
+                            // No input can reach a turn whose provider exited. Clear its steerability at
+                            // once, outside the serialized bridge queue: settlement below waits behind
+                            // earlier bridge work, and until then every claim would be steered at it.
+                            turnInFlight = false;
+                            clearActiveTurnSteerability();
+                        }
+                        params.onProviderExit?.(failure);
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
-                            if (attachedClientGeneration !== clientLifecycleGeneration) return;
+                            if (clientLifecycleGeneration !== exitGeneration) return;
                             if (!pendingTurn) return;
                             await abortPendingTurnWithFailure(failure);
                         }).catch((error) => {
-                            logger.debug('[codex-app-server] Failed to settle pending turn after app-server exit', error);
+                            logger.info('[codex-app-server] Failed to settle pending turn after provider exit', {
+                                errorName: error instanceof Error ? error.name : typeof error,
+                                errorMessage: error instanceof Error ? error.message : String(error),
+                            });
                         });
                     });
                     client.registerNotificationHandler('turn/started', (notificationParams) => {
@@ -5110,6 +5141,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         assertBoundSteerCurrent();
         if (!activeTurn) {
             throw new Error('Codex app-server steerPrompt requires an active turn');
+        }
+        if (!turnInFlight) {
+            // The turn's provider exited: refuse before any effect rather than start a new
+            // provider for a turn that no longer exists.
+            throw new CodexAppServerSteerUnavailableError();
         }
         assertConnectedServiceAuthGroupAvailable();
         const client = await ensureClient();
