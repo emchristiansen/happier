@@ -20,6 +20,7 @@ import {
     dropGitStashRef,
     listGitManagedStashes,
 } from './stashOperations';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const LOCAL_CHANGES_OVERWRITTEN_ERROR_REGEX =
     /local changes.*would be overwritten|untracked working tree files.*would be overwritten|please commit your changes or stash them/i;
@@ -124,7 +125,7 @@ async function readCurrentBranchName(context: ScmBackendContext): Promise<string
         bin: 'git',
         cwd: context.cwd,
         args: ['rev-parse', '--abbrev-ref', 'HEAD'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) return null;
@@ -153,7 +154,7 @@ export async function gitBranchList(input: {
             '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)',
             'refs/heads',
         ],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 
@@ -191,7 +192,7 @@ export async function gitBranchList(input: {
                 '--format=%(refname:short)\t%(HEAD)',
                 'refs/remotes',
             ],
-            timeoutMs: 15_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: buildScmNonInteractiveEnv(),
         });
 
@@ -270,7 +271,7 @@ export async function gitBranchCreate(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
 

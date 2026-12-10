@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { providerCliPathRequiresJavaScriptRuntime, resolveHomeDirFromEnvironment } from '@happier-dev/cli-common/providers';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
 import { ensureJavaScriptRuntimeExecutable } from '@/runtime/js/ensureJavaScriptRuntimeExecutable';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const execFileAsync = promisify(execFile);
 
@@ -18,7 +19,8 @@ export async function runCliCommandBestEffort(params: Readonly<{
   args: string[];
   timeoutMs?: number;
 }>): Promise<Readonly<{ ok: boolean; stdout: string; stderr: string; exitCode: number | null }>> {
-  const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : 1_000;
+  // Eric, 2026-12-09: timeouts are at least 60 s (the default was 1 s).
+  const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : TIMEOUT_FLOOR_MS;
   const isWindows = process.platform === 'win32';
   const isCmdScript = isWindows && /\.(cmd|bat)$/i.test(params.resolvedPath);
   const needsJavaScriptRuntime = providerCliPathRequiresJavaScriptRuntime(params.resolvedPath);

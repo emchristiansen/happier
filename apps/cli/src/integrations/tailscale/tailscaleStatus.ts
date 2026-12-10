@@ -14,13 +14,16 @@ import {
   tailscaleStatusSnapshotForUnreachableDaemon,
   type TailscaleStatusSnapshot,
 } from '@happier-dev/cli-common/tailscale';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 /**
  * A one-shot interactive command can afford a slower probe than the background
  * reachability scan. A cold `tailscaled` answering late must not be reported to
  * the user as "not running".
+ *
+ * Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s.
  */
-export const TAILSCALE_STATUS_TIMEOUT_MS = 3_000;
+export const TAILSCALE_STATUS_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * `tailscale status` for this machine, or null when Tailscale is not installed.

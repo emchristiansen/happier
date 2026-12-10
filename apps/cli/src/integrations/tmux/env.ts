@@ -1,4 +1,5 @@
 import { buildPosixShellCommand } from '@/utils/posixShellCommand';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 /**
  * Force UTF-8 so tmux preserves tabs and non-ASCII bytes in machine-readable
@@ -29,7 +30,8 @@ export function readPositiveIntegerEnv(name: string, fallback: number): number {
 }
 
 export function resolveTmuxCommandTimeoutMs(): number {
-  return readPositiveIntegerEnv('HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS', 15_000);
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 15 s; an override is held at the floor too.
+  return Math.max(TIMEOUT_FLOOR_MS, readPositiveIntegerEnv('HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS', TIMEOUT_FLOOR_MS));
 }
 
 export function resolveTmuxPromptSubmitDelayMs(): number {

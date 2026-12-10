@@ -17,6 +17,7 @@ import {
 import { loadAcpSdk } from '@/agent/acp/connection/acpSdk';
 import { AsyncTtlCache } from '@happier-dev/protocol';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type AcpProbeResult =
     | { ok: true; checkedAt: number; agentCapabilities: InitializeResponse['agentCapabilities'] }
@@ -65,7 +66,8 @@ export async function probeAcpAgentCapabilities(params: {
     transport: TransportHandler;
     timeoutMs?: number;
 }): Promise<AcpProbeResult> {
-    const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : 2500;
+    // Eric, 2026-12-09: timeouts are at least 60 s (the default was 2.5 s).
+    const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : TIMEOUT_FLOOR_MS;
     const env = { ...process.env, ...params.env };
     // Replacing/upgrading an executable at the same path invalidates its handshake.
     // If it cannot be inspected (including a bare PATH command), probe normally

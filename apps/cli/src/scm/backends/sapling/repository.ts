@@ -12,13 +12,14 @@ import { readUntrackedFileStats } from '../../readUntrackedFileStats';
 import { createSaplingCapabilities } from './capabilities';
 import { parseSaplingStatusLine } from './statusParser';
 import { parseGitPatchDiffStats } from './diffStats';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function detectSaplingRepo(input: { cwd: string }): Promise<ScmRepoDetection> {
     const root = await runScmCommand({
         bin: 'sl',
         cwd: input.cwd,
         args: ['root'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!root.success) {
         return {
@@ -42,7 +43,7 @@ export async function getSaplingHead(cwd: string): Promise<string | null> {
         bin: 'sl',
         cwd,
         args: ['whereami'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!current.success) return null;
     const value = current.stdout.trim();
@@ -120,7 +121,7 @@ export async function getSaplingSnapshot(input: {
         bin: 'sl',
         cwd: input.cwd,
         args: ['status', '--root-relative'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!status.success) {
         const message = status.stderr.trim() || 'Failed to read sapling status';
@@ -135,7 +136,7 @@ export async function getSaplingSnapshot(input: {
         bin: 'sl',
         cwd: input.cwd,
         args: ['resolve', '--list'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const unresolvedPaths = resolveList.success ? parseSaplingResolveList(resolveList.stdout) : new Set<string>();
 
@@ -143,7 +144,7 @@ export async function getSaplingSnapshot(input: {
         bin: 'sl',
         cwd: input.cwd,
         args: ['diff', '-g'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const diffStatsByPath = diff.success ? parseGitPatchDiffStats(diff.stdout) : new Map();
 

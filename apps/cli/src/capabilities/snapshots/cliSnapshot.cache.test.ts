@@ -50,6 +50,11 @@ describe('detectCliSnapshotOnDaemonPath (cache)', () => {
     const prevProbeTimeout = process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS;
     process.env.PATH = `${binDir}${delimiter}${prevPath ?? ''}`;
     process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = '25';
+    // Lower the 60 s timeout floor (Eric, 2026-12-09) for this module graph so the probe timeout runs in test time.
+    vi.doMock('@happier-dev/protocol', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@happier-dev/protocol')>()),
+      TIMEOUT_FLOOR_MS: 25,
+    }));
 
     try {
       const { detectCliSnapshotOnDaemonPath } = await import('./cliSnapshot');
@@ -65,6 +70,7 @@ describe('detectCliSnapshotOnDaemonPath (cache)', () => {
         reason: 'timeout',
       });
     } finally {
+      vi.doUnmock('@happier-dev/protocol');
       process.env.PATH = prevPath;
       if (typeof prevProbeTimeout === 'string') process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = prevProbeTimeout;
       else delete process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS;

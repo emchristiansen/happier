@@ -18,13 +18,14 @@ import { parseGitStatusPorcelainV2Z } from './statusParser';
 import { parseGitWorktreeListPorcelain } from './worktreeListParser';
 import { realpath } from 'node:fs/promises';
 import { readUntrackedFileStats } from '../../readUntrackedFileStats';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function detectGitRepo(input: { cwd: string }): Promise<ScmRepoDetection> {
     const gitRepoCheck = await runScmCommand({
         bin: 'git',
         cwd: input.cwd,
         args: ['rev-parse', '--is-inside-work-tree'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!gitRepoCheck.success || gitRepoCheck.exitCode !== 0) {
         return {
@@ -38,7 +39,7 @@ export async function detectGitRepo(input: { cwd: string }): Promise<ScmRepoDete
         bin: 'git',
         cwd: input.cwd,
         args: ['rev-parse', '--show-toplevel'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
 
     return {
@@ -59,7 +60,7 @@ export async function getGitSnapshot(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['status', '--porcelain=v2', '-z', '--branch', '--show-stash', '--untracked-files=all'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!statusResult.success) {
         return {
@@ -73,13 +74,13 @@ export async function getGitSnapshot(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['diff', '--cached', '--numstat', '-z'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const pendingResult = await runScmCommand({
         bin: 'git',
         cwd: context.cwd,
         args: ['diff', '--numstat', '-z'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const worktreesResult = await runScmCommand({
         bin: 'git',
@@ -89,19 +90,19 @@ export async function getGitSnapshot(input: {
         // truncated path and the security intersection in `getGitWorktreesEnrichment`
         // could admit an unrelated sibling whose absolute path matches the truncation.
         args: ['worktree', 'list', '--porcelain', '-z'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const remotesResult = await runScmCommand({
         bin: 'git',
         cwd: repoRoot,
         args: ['remote', '-v'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const remoteHeadRefsResult = await runScmCommand({
         bin: 'git',
         cwd: repoRoot,
         args: ['for-each-ref', '--format=%(refname:short)%09%(symref:short)', 'refs/remotes/*/HEAD'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const mainWorktreePath = worktreesResult.success ? await resolveGitMainWorktreePath({
         worktreesOutput: worktreesResult.stdout,
@@ -211,7 +212,7 @@ export async function getGitWorktreesEnrichment(input: {
         // truncated path and the security intersection in `getGitWorktreesEnrichment`
         // could admit an unrelated sibling whose absolute path matches the truncation.
         args: ['worktree', 'list', '--porcelain', '-z'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!worktreesList.success) {
         return {

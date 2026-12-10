@@ -12,6 +12,7 @@ import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 import { toRepoRootLiteralPathspec } from './backends/git/literalPathspec';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { diffMayRefreshIndex, runDiffWithPrivateIndex } from './privateDiffIndex';
 
 export type ScmExecResult = {
@@ -24,7 +25,8 @@ export type ScmExecResult = {
 };
 
 const DEFAULT_SCM_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
-const DEFAULT_SCM_COMMAND_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The default was 15 s; a killed git can leave index.lock behind.
+const DEFAULT_SCM_COMMAND_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type ScmFilesystemAccessPolicy = FilesystemAccessPolicy;
 

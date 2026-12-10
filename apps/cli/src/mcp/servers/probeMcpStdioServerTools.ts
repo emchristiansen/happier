@@ -3,6 +3,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 import type { McpServerConfig } from '@/agent';
 import { withMcpTimeout } from '@/mcp/runtime/withMcpTimeout';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type ToolInfo = Readonly<{ name: string }>;
 
@@ -33,12 +34,13 @@ export async function probeMcpStdioServerTools(params: Readonly<{
   const client = new Client({ name: 'happier-mcp-test', version: '1.0.0' }, { capabilities: {} });
 
   try {
+    // Eric, 2026-12-09: timeouts are at least 60 s (both defaults were 15 s).
     await withMcpTimeout(client.connect(transport), {
-      timeoutMs: params.connectTimeoutMs ?? 15_000,
+      timeoutMs: params.connectTimeoutMs ?? TIMEOUT_FLOOR_MS,
       label: 'mcp_connect_timeout',
     });
     const tools = await withMcpTimeout(client.listTools(), {
-      timeoutMs: params.listToolsTimeoutMs ?? 15_000,
+      timeoutMs: params.listToolsTimeoutMs ?? TIMEOUT_FLOOR_MS,
       label: 'mcp_list_tools_timeout',
     });
     const list = Array.isArray((tools as any)?.tools) ? (((tools as any).tools as any[]) ?? []) : [];

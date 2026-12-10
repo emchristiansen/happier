@@ -7,7 +7,7 @@ import {
   type ProviderCliResolutionSource,
   type ProviderCliUpdateFacts,
 } from '@happier-dev/cli-common/providers';
-import { AsyncTtlCache } from '@happier-dev/protocol';
+import { AsyncTtlCache, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { compareVersions } from '@happier-dev/cli-common/update';
 
 import { configuration } from '@/configuration';
@@ -17,6 +17,13 @@ import type { Capability, CapabilitiesDetectContextBuilder } from '@/capabilitie
 import type { CapabilitiesInvokeResponse, CapabilityDetectRequest } from '@/capabilities/types';
 import { invokeProviderCliInstall } from '@/runtime/managedTools/invokeProviderCliInstall';
 import { logger } from '@/ui/logger';
+import { cappedExponentialJitterDelay } from '@/utils/time';
+
+// A failed latest-version lookup holds off the next one for this delay, doubling with each consecutive failure up to
+// the maximum; an explicit refresh (bypassCache) still asks at once. Eric, 2026-12-09: retries must never multiply load.
+// Before, failures were not cached at all, so a failing registry was asked again on every detect.
+const LATEST_VERSION_FIRST_FAILURE_BACKOFF_MS = 5_000;
+const LATEST_VERSION_MAX_FAILURE_BACKOFF_MS = TIMEOUT_FLOOR_MS;
 
 type InstalledCli = Readonly<{
   command: string;
@@ -31,6 +38,8 @@ export type ProviderCliUpdatesDeps = Readonly<{
   installProviderCli?: Parameters<typeof invokeProviderCliInstall>[0]['installProviderCli'];
   fetchLatestVersion?: (agentId: AgentId, installSource: ProviderCliInstallSource, npmPackageName?: string) => Promise<ProviderCliLatestVersionFacts>;
   latestVersionTtlMs?: number;
+  /** Clock for the failure back-off; tests inject one. */
+  nowMs?: () => number;
 }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,7 +69,8 @@ function describeAge(ms: number): string {
  *
  * - detect: `installSource`, `updateSupported`, `updateCommand` for the executable the
  *   capability reports, plus `latestVersion` when `includeLatestVersion` is requested
- *   (cached per daemon for the installables update-check interval; failures are not cached).
+ *   (cached per daemon for the installables update-check interval; a failure holds off the next lookup with a
+ *   growing back-off, up to 60 s).
  * - invoke `install` with `intent: 'update'`: updates that exact executable through the
  *   provider install owner and succeeds only when a fresh detect reports a different version.
  *
@@ -77,6 +87,8 @@ export function withProviderCliUpdates(cap: Capability, agentId: AgentId, deps: 
     successTtlMs: deps.latestVersionTtlMs ?? configuration.installablesRuntimeAutoUpdateCheckIntervalMs,
     errorTtlMs: 0,
   });
+  const nowMs = deps.nowMs ?? Date.now;
+  const latestVersionFailures = new Map<string, Readonly<{ count: number; retryAtMs: number }>>();
 
   // Managed installs follow the release-age rule; external installs retain their
   // proven package, including when a user switches between legacy and current packages.
@@ -87,12 +99,19 @@ export function withProviderCliUpdates(cap: Capability, agentId: AgentId, deps: 
     const key = JSON.stringify([install.installSource === 'managed' ? 'managed' : 'registry', install.npmPackageName ?? null]);
     const cached = latestVersionCache.get(key);
     if (!bypassCache && cached?.kind === 'success' && latestVersionCache.isFresh(cached)) return cached.value;
+    const failure = latestVersionFailures.get(key);
+    if (!bypassCache && failure && nowMs() < failure.retryAtMs) return null;
     return await latestVersionCache.runDedupe(key, async () => {
       try {
         const facts = await fetchLatestVersion(agentId, install.installSource, install.npmPackageName);
         latestVersionCache.setSuccess(key, facts);
+        latestVersionFailures.delete(key);
         return facts;
       } catch (error) {
+        const count = (latestVersionFailures.get(key)?.count ?? 0) + 1;
+        // Jittered so that daemons that failed together do not all ask the registry again in the same instant.
+        const backoffMs = cappedExponentialJitterDelay(count, LATEST_VERSION_FIRST_FAILURE_BACKOFF_MS, LATEST_VERSION_MAX_FAILURE_BACKOFF_MS);
+        latestVersionFailures.set(key, { count, retryAtMs: nowMs() + backoffMs });
         logger.debug(`[capabilities] latest version lookup failed for ${agentId}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
       }

@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { normalizeContextWindowTokens } from '@/backends/modelCapabilities/contextWindowTokens';
 import { applyObservedAcpModelOptions, isAcpModelScopedConfigOption } from '@/agent/acp/runtime/sessionModelsState';
 import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type ProbedAgentModelOptionValue = string | number | boolean | null;
 
@@ -56,7 +57,8 @@ export type ProbedAgentModelsResult = Readonly<{
   refreshError?: boolean;
 }>;
 
-const DEFAULT_PROBE_MODELS_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s; a failed probe is re-run (spawning the agent again) after its 60 s failure TTL.
+const DEFAULT_PROBE_MODELS_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const PROBE_MODELS_SUCCESS_TTL_MS = 24 * 60 * 60_000;
 const PROBE_MODELS_FAILURE_TTL_MS = 60_000;
 const agentModelsProbeCache = new AsyncTtlCache<ProbedAgentModelsResult>({
@@ -230,7 +232,7 @@ async function probeModelsFromCliModelsCommand(params: {
   timeoutMs: number;
   processEnv?: NodeJS.ProcessEnv;
 }): Promise<ReadonlyArray<ProbedAgentModel> | null> {
-  const timeoutMs = Math.max(250, params.timeoutMs);
+  const timeoutMs = Math.max(TIMEOUT_FLOOR_MS, params.timeoutMs);
   const stdoutMaxBytes = 256 * 1024;
 
   return await new Promise((resolve) => {
@@ -424,7 +426,7 @@ export async function probeModelsFromAcpBackend(params: {
 
   const backend: ProbeModelsBackend = params.backend;
 
-  const timeoutMs = Math.max(250, params.timeoutMs);
+  const timeoutMs = Math.max(TIMEOUT_FLOOR_MS, params.timeoutMs);
   let timerId: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timerId = setTimeout(() => reject(new Error(`ACP startSession timeout after ${timeoutMs}ms`)), timeoutMs);

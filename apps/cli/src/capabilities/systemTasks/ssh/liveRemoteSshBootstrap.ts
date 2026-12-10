@@ -27,6 +27,9 @@ import {
   buildSshCommand,
   parseJsonLinesBestEffort,
   safeBashSingleQuote,
+  SSH_CONNECT_TIMEOUT_SEC,
+  SSH_SERVER_ALIVE_COUNT_MAX,
+  SSH_SERVER_ALIVE_INTERVAL_SEC,
   type SshAuth,
 } from './sshTransport';
 
@@ -168,9 +171,9 @@ function runSshCommand(params: Readonly<{
     knownHostsPath: params.knownHostsPath,
     knownHostsMode: params.knownHostsMode,
     auth: params.auth,
-    connectTimeoutSec: 10,
-    serverAliveIntervalSec: 15,
-    serverAliveCountMax: 2,
+    connectTimeoutSec: SSH_CONNECT_TIMEOUT_SEC,
+    serverAliveIntervalSec: SSH_SERVER_ALIVE_INTERVAL_SEC,
+    serverAliveCountMax: SSH_SERVER_ALIVE_COUNT_MAX,
   });
   return runCommandSync({
     command: invocation.command,
@@ -199,9 +202,9 @@ function runSshCommandResult(params: Readonly<{
     knownHostsPath: params.knownHostsPath,
     knownHostsMode: params.knownHostsMode,
     auth: params.auth,
-    connectTimeoutSec: 10,
-    serverAliveIntervalSec: 15,
-    serverAliveCountMax: 2,
+    connectTimeoutSec: SSH_CONNECT_TIMEOUT_SEC,
+    serverAliveIntervalSec: SSH_SERVER_ALIVE_INTERVAL_SEC,
+    serverAliveCountMax: SSH_SERVER_ALIVE_COUNT_MAX,
   });
   const result = spawnSync(invocation.command, [...invocation.args], {
     encoding: 'utf8',
@@ -314,9 +317,9 @@ function copyLocalDirectoryToRemote(params: Readonly<{
     knownHostsPath: params.knownHostsPath,
     knownHostsMode: params.knownHostsMode,
     auth: params.auth,
-    connectTimeoutSec: 10,
-    serverAliveIntervalSec: 15,
-    serverAliveCountMax: 2,
+    connectTimeoutSec: SSH_CONNECT_TIMEOUT_SEC,
+    serverAliveIntervalSec: SSH_SERVER_ALIVE_INTERVAL_SEC,
+    serverAliveCountMax: SSH_SERVER_ALIVE_COUNT_MAX,
   });
   runCommandSync({
     command: invocation.command,

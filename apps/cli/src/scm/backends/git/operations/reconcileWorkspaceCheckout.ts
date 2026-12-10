@@ -10,6 +10,7 @@ import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { ensureGitWorktreeMaterialized } from './ensureGitWorktreeMaterialized';
 import { repairGitWorktreeAdminReference } from './repairGitWorktreeAdminReference';
 import { isGitWorkspaceTransferMetadata } from '../workspaceTransferMetadata';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const LOCAL_CHANGES_OVERWRITTEN_ERROR_REGEX =
     /local changes.*would be overwritten|untracked working tree files.*would be overwritten|please commit your changes or stash them/i;
@@ -19,7 +20,7 @@ async function hasCommitObject(cwd: string, revision: string): Promise<boolean> 
         bin: 'git',
         cwd,
         args: ['cat-file', '-e', `${revision}^{commit}`],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return result.success;
@@ -45,7 +46,7 @@ async function hasLocalBranchRef(targetPath: string, branchName: string): Promis
         bin: 'git',
         cwd: targetPath,
         args: ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return result.success;
@@ -84,7 +85,7 @@ async function previousTargetLooksLikePlainGitCloneOfSource(input: Readonly<{
         bin: 'git',
         cwd: input.previousTargetPath,
         args: ['config', '--get', 'remote.origin.url'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!remoteUrlResult.success) {
@@ -109,7 +110,7 @@ async function updateHeadSymbolicRefToBranch(input: Readonly<{
             bin: 'git',
             cwd: input.targetPath,
             args: ['update-ref', `refs/heads/${input.branchName}`, input.branchHeadRevision],
-            timeoutMs: 10_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: buildScmNonInteractiveEnv(),
         });
         if (!updateRefResult.success) {
@@ -120,7 +121,7 @@ async function updateHeadSymbolicRefToBranch(input: Readonly<{
             bin: 'git',
             cwd: input.targetPath,
             args: ['update-ref', '-d', `refs/heads/${input.branchName}`],
-            timeoutMs: 10_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: buildScmNonInteractiveEnv(),
         });
         if (!deleteRefResult.success) {
@@ -132,7 +133,7 @@ async function updateHeadSymbolicRefToBranch(input: Readonly<{
         bin: 'git',
         cwd: input.targetPath,
         args: ['symbolic-ref', 'HEAD', `refs/heads/${input.branchName}`],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!symbolicRefResult.success) {

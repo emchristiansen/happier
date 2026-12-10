@@ -9,6 +9,7 @@ import {
 } from '../../../sourceController/workspaceTransfer';
 import { runScmCommand } from '../../../runtime';
 import { inspectGitCheckoutIdentity, isGitLinkedWorktreeIdentity } from '../checkoutIdentity';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function normalizeRelativePath(value: string): string {
     return value.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/^\/+/, '');
@@ -175,7 +176,7 @@ async function resolveGitDirectoryPath(sourcePath: string): Promise<string | nul
         bin: 'git',
         cwd: sourcePath,
         args: ['rev-parse', '--path-format=absolute', '--git-dir'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         maxOutputBytes: 1024 * 1024,
     });
 
@@ -188,7 +189,7 @@ async function resolveGitDirectoryPath(sourcePath: string): Promise<string | nul
         bin: 'git',
         cwd: sourcePath,
         args: ['rev-parse', '--git-dir'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         maxOutputBytes: 1024 * 1024,
     });
     const gitDirectoryPath = fallback.stdout.trim();

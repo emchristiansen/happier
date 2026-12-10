@@ -14,6 +14,7 @@ import { mapSaplingErrorCode } from '../errorCodes';
 import { buildPullArgs, buildPushArgs } from '../remoteArgs';
 import { getSaplingSnapshot } from '../repository';
 import { evaluateSaplingRemoteMutationPreconditions } from '../remoteGuards';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function inferSaplingRemoteTargetFromSnapshot(snapshot: { branch: { upstream: string | null } }): ScmRemoteTarget {
     const parsed = parseScmUpstreamRef(snapshot.branch.upstream);
@@ -60,7 +61,7 @@ export async function saplingRemoteFetch(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: argsResult.args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return fetch.success
@@ -124,7 +125,7 @@ export async function saplingRemotePull(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: argsResult.args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return pull.success
@@ -181,7 +182,7 @@ export async function saplingRemotePush(input: {
         bin: 'sl',
         cwd: context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return push.success

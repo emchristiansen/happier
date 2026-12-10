@@ -10,6 +10,7 @@ import type {
 import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 import type { ScmBackendContext } from '../../../types';
 import { normalizeCommitRef, normalizeRepoRootRelativePath, runScmCommand } from '../../../runtime';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const GIT_LOG_FIELDS_PER_ENTRY = 7;
 
@@ -67,17 +68,17 @@ export async function gitDiffFile(input: {
             : area === 'both'
                 ? ['diff', '--no-ext-diff', 'HEAD', '--', normalized.pathspec]
                 : ['diff', '--no-ext-diff', '--', normalized.pathspec];
-    let result = await runScmCommand({ bin: 'git', cwd: context.cwd, args, timeoutMs: 10_000 });
+    let result = await runScmCommand({ bin: 'git', cwd: context.cwd, args, timeoutMs: TIMEOUT_FLOOR_MS });
     if (area === 'both' && !result.success && result.exitCode !== 1 && !result.timedOut && !result.outputLimitExceeded) {
-        const head = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['rev-parse', '--verify', '--quiet', 'HEAD'], timeoutMs: 10_000 });
+        const head = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['rev-parse', '--verify', '--quiet', 'HEAD'], timeoutMs: TIMEOUT_FLOOR_MS });
         if (!head.success && head.exitCode === 1 && !head.timedOut && !head.outputLimitExceeded) {
             // An unborn checkout has no HEAD. Git accepts its format-specific empty tree
             // as a diff base without writing an object or changing the index.
-            const emptyTree = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['hash-object', '-t', 'tree', '--stdin'], stdin: '', timeoutMs: 10_000 });
+            const emptyTree = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['hash-object', '-t', 'tree', '--stdin'], stdin: '', timeoutMs: TIMEOUT_FLOOR_MS });
             if (!emptyTree.success) {
                 return { success: false, errorCode: SCM_OPERATION_ERROR_CODES.COMMAND_FAILED, error: emptyTree.stderr || 'Failed to resolve empty tree' };
             }
-            result = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['diff', '--no-ext-diff', emptyTree.stdout.trim(), '--', normalized.pathspec], timeoutMs: 10_000 });
+            result = await runScmCommand({ bin: 'git', cwd: context.cwd, args: ['diff', '--no-ext-diff', emptyTree.stdout.trim(), '--', normalized.pathspec], timeoutMs: TIMEOUT_FLOOR_MS });
         }
     }
     // git diff uses exit code 1 to indicate "differences found". Treat that as success so
@@ -109,7 +110,7 @@ export async function gitDiffFile(input: {
         bin: 'git',
         cwd: repoRoot,
         args: ['ls-files', '--others', '--exclude-standard', '-z', '--', normalized.pathspec],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!untrackedCheck.success) {
         return { success: false, errorCode: SCM_OPERATION_ERROR_CODES.COMMAND_FAILED, error: untrackedCheck.stderr || 'Failed to inspect untracked file' };
@@ -126,7 +127,7 @@ export async function gitDiffFile(input: {
         bin: 'git',
         cwd: repoRoot,
         args: ['diff', '--no-ext-diff', '--no-index', '--', '/dev/null', relativePath],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     const untrackedDiffOk =
         untrackedDiff.success || (untrackedDiff.exitCode === 1 && !untrackedDiff.timedOut && !untrackedDiff.outputLimitExceeded);
@@ -152,7 +153,7 @@ export async function gitDiffCommit(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['show', '--no-ext-diff', '--patch', '--format=fuller', commitRef.commit],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return result.success
         ? { success: true, diff: result.stdout }
@@ -179,7 +180,7 @@ export async function gitLogList(input: {
             `--skip=${skip}`,
             '--pretty=format:%H%x00%h%x00%an%x00%ae%x00%at%x00%s%x00%b%x00',
         ],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!log.success) {
         return {
