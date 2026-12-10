@@ -17,6 +17,7 @@ import type {
   PendingQueueDeliveryTiming,
   PendingMaterializationReconcileWhenEmpty,
   PendingMaterializationResult,
+  PendingSteerClaimPass,
   SessionProviderInputConsumer,
 } from './types';
 import { readPendingLocalId } from '@happier-dev/protocol';
@@ -75,6 +76,12 @@ export interface SessionProviderInputConsumerOptions<Mode, Message> {
   metadataWaitRetryBackoffMs?: number | undefined;
   /** Limits on one batch of claimed rows; `PENDING_QUEUE_BATCH_LIMITS` when absent. */
   claimedRowBatchLimits?: PendingQueueBatchLimits | undefined;
+  /**
+   * Claimed steers the backend holds while a drain pass is open. When supplied, a drain pass that
+   * claims a steer keeps claiming while the held steers have room, so the steer it sends at the
+   * pass end carries everything waiting.
+   */
+  steerClaimPass?: PendingSteerClaimPass | undefined;
 }
 
 type WakeWinner =
@@ -400,7 +407,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
         const result = await opts.session.materializeNextPendingMessageSafely(materializeOpts);
         if (!providerInputAdmissionOpen && result.type === 'materialized') {
           const localId = readPendingLocalId(result.localId);
+          // This block is the row's one disposition: a steer held for the pass is released first.
           if (localId && opts.session.blockPendingMessageDelivery) {
+            opts.steerClaimPass?.release(localId);
             await opts.session.blockPendingMessageDelivery({
               localIds: [localId],
               reason: 'unknown',
@@ -509,6 +518,8 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           },
         ),
         noInputLog,
+        claimedRowBatchLimits: resolveClaimedRowBatchLimits(opts),
+        ...(opts.steerClaimPass ? { steerClaimPass: opts.steerClaimPass } : {}),
       });
     }, (passResult) => passResult.stoppedReason === 'retryable_transport'
       ? { retryAfterMs: passResult.retryAfterMs } : null);
@@ -983,11 +994,18 @@ function withDefaultDrainOptions(
 }
 
 async function drainPendingMessages(
-  opts: DrainPendingOptions & { session: SessionProviderInputConsumerSession; noInputLog: InputConsumerNoInputLog },
+  opts: DrainPendingOptions & {
+    session: SessionProviderInputConsumerSession;
+    noInputLog: InputConsumerNoInputLog;
+    claimedRowBatchLimits?: PendingQueueBatchLimits;
+    steerClaimPass?: PendingSteerClaimPass;
+  },
 ): Promise<DrainPendingResult> {
   // A materialized row has already left durable server custody and may be replaced locally by a
-  // later isolate/control prompt, so one drain claims at most one row; the provider loop consumes
-  // that invocation before the next drain. The server claim rule decides which row comes next.
+  // later isolate/control prompt, so one drain claims one row; the provider loop consumes that
+  // invocation before the next drain. The server claim rule decides which row comes next.
+  // Claimed steers are the exception: the backend holds them while the pass is open, and the pass
+  // keeps claiming while they have room, so the one steer sent at its end takes everything waiting.
   try {
     if (opts.abortSignal?.aborted) {
       return { materialized: 0, stoppedReason: 'aborted' };
@@ -1010,14 +1028,42 @@ async function drainPendingMessages(
       }
     }
 
-    const result = await materializeNextPendingForDrain(
-      opts.session,
-      opts,
-    );
-    if (result === 'materialized') return { materialized: 1, stoppedReason: 'max_pop_per_wake' };
-    return typeof result === 'string'
-      ? { materialized: 0, stoppedReason: result }
-      : { materialized: 0, ...result };
+    const steerClaimPass = opts.requestedLocalId === undefined ? opts.steerClaimPass : undefined;
+    steerClaimPass?.begin();
+    let materialized = 0;
+    try {
+      const result = await materializeNextPendingForDrain(
+        opts.session,
+        opts,
+      );
+      if (result !== 'materialized') {
+        return typeof result === 'string'
+          ? { materialized: 0, stoppedReason: result }
+          : { materialized: 0, ...result };
+      }
+      materialized = 1;
+      const limits = opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
+      while (
+        steerClaimPass?.hasRoom(limits)
+        && !opts.abortSignal?.aborted
+        && (opts.shouldContinue?.() ?? true)
+      ) {
+        const next = await materializeNextPendingForDrain(opts.session, opts);
+        if (next === 'materialized') {
+          materialized += 1;
+          continue;
+        }
+        // An answer that adds no row ends the pass; a failure is reported with the rows held.
+        if (typeof next !== 'string') return { materialized, ...next };
+        if (next === 'auth_failure' || next === 'error' || next === 'publisher_lost') {
+          return { materialized, stoppedReason: next };
+        }
+        break;
+      }
+      return { materialized, stoppedReason: 'max_pop_per_wake' };
+    } finally {
+      steerClaimPass?.end();
+    }
   } catch (error) {
     return { materialized: 0, ...readDrainErrorResult(error, opts) };
   }

@@ -17,6 +17,10 @@ import type { SessionUserMessageDeliveryInfo } from '@/api/session/sessionClient
 import type { PendingQueueDeliveryBlockedReason } from '@/api/session/pendingQueueV2Transport';
 import { logger } from '@/ui/logger';
 import { isConditionalPendingSteerClaim } from '@happier-dev/protocol';
+import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
+import { hashObject } from '@/utils/deterministicJson';
+import { PENDING_QUEUE_BATCH_LIMITS } from '@/agent/runtime/sessionInput/pendingQueueBatchConstants';
+import type { PendingSteerClaimPass } from '@/agent/runtime/sessionInput/types';
 
 /**
  * Config change carried by a steered message that the backend must own BEFORE the text joins the
@@ -90,7 +94,11 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   setCurrentPermissionMode: (mode: PermissionMode | undefined) => void;
   acceptPermissionMode?: (mode: PermissionMode) => boolean;
   inFlightSteer?: InFlightSteerController | null;
-}): { bindSession: (session: PermissionModeQueueSessionBinding) => void } {
+}): {
+  bindSession: (session: PermissionModeQueueSessionBinding) => void;
+  /** Claimed steers held while the input consumer's drain pass is open; see `PendingSteerClaimPass`. */
+  steerClaimPass: PendingSteerClaimPass;
+} {
   let steerSequence: Promise<void> = Promise.resolve();
   const steerReplaySeedRetirement = createProviderPromptAcceptanceSettlement();
   let didReplaySeedBootstrapForSteer = false;
@@ -99,6 +107,248 @@ export function registerPermissionModeMessageQueueBinding(opts: {
 
   const isCurrentBinding = (session: PermissionModeQueueSessionBinding, generation: number): boolean =>
     currentSession === session && bindingGeneration === generation;
+
+
+  // Claimed steers wait here while a claim pass is open, then go out in as few steers as the
+  // batch rule allows (`MessageQueue2`'s claimed-row batching, shared with new-turn delivery).
+  // A permission-mode change opens a new epoch, so a row that changes the mode never rides in a
+  // batch formed under the previous mode; it carries its own batch and applies the change once.
+  const heldSteers = new MessageQueue2<HeldSteerMode, HeldSteer>(
+    (mode) => hashObject(mode),
+    {
+      batcher: (held) => held[0]!,
+      messageText: {
+        read: (held) => held.text,
+        replace: (held, text) => ({ ...held, text }),
+      },
+    },
+  );
+  // Keyed by binding generation and localId: a batch dequeued for one Session never picks up
+  // another Session's row, even under a reused localId.
+  const heldSteerMembers = new Map<string, SteerMember>();
+  const heldSteerMemberKey = (generation: number, localId: string): string => `${generation}:${localId}`;
+  let openSteerClaimPasses = 0;
+  // A pass that delivered a row it does not hold (a send, an interrupt, a refusal) claims no further.
+  let passDeliveredUnheldRow = false;
+  let steerModeEpoch = 0;
+
+  const canBindRiders = (): boolean => typeof currentSession.bindPendingBatchRiders === 'function';
+
+  /**
+   * Send one steer for the batch `members` form: the carrier's identity, the batch's rendered
+   * text and metadata. A batch that cannot reach the running turn before any provider effect is
+   * unbound and each of its rows takes its own fallback; a batch refused after that point is
+   * blocked through its carrier, which the session client applies to every rider.
+   */
+  const sendSteer = async (
+    members: readonly SteerMember[],
+    batchText: string,
+    batchMeta: unknown,
+  ): Promise<void> => {
+    const carrier = members[0];
+    if (!carrier) return;
+    const { session, generation } = carrier;
+    const steer = opts.inFlightSteer;
+    if (!steer || !isCurrentBinding(session, generation)) return;
+    const riderLocalIds = members.slice(1).map((member) => member.localId).filter(
+      (localId): localId is string => localId !== null,
+    );
+    const fallBackEachBeforeEffect = async (): Promise<void> => {
+      if (carrier.localId !== null && riderLocalIds.length > 0) {
+        session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds: [] });
+      }
+      for (const member of members) {
+        if (!isCurrentBinding(member.session, member.generation)) return;
+        await member.queueUnavailableSteer();
+      }
+    };
+    if (!carrier.canSteerNow()) {
+      await fallBackEachBeforeEffect();
+      return;
+    }
+    if (carrier.localId !== null && riderLocalIds.length > 0) {
+      session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds });
+    }
+    const applyConfigDelta = carrier.didChangePermissionMode ? steer.applyConfigDeltaInFlight : undefined;
+    if (applyConfigDelta) {
+      let configOutcome: InFlightConfigApplyOutcome;
+      try {
+        if (!isCurrentBinding(session, generation)) return;
+        configOutcome = await applyConfigDelta({ permissionMode: carrier.queuePermissionMode });
+      } catch {
+        configOutcome = { status: 'failed', reason: 'config_apply_threw' };
+      }
+      if (!isCurrentBinding(session, generation)) return;
+      if (configOutcome.status !== 'applied' && configOutcome.status !== 'scheduled_in_turn') {
+        // The backend cannot own the config mid-turn: legacy queue path (the mode applies when
+        // the queue drains). Not a bounce — the steer was never accepted — so no corrective
+        // unsafe_window publish (the UI already routes known-refused payloads honestly).
+        await fallBackEachBeforeEffect();
+        return;
+      }
+    }
+    try {
+      if (!isCurrentBinding(session, generation)) return;
+      await steerReplaySeedRetirement.drain();
+      if (!isCurrentBinding(session, generation)) return;
+      let providerText = batchText;
+      let providerMetadata: unknown = batchMeta;
+      let settleReplaySeedOnProviderAcceptance: (() => Promise<unknown>) | null = null;
+      if (typeof session.getMetadataSnapshot === 'function') {
+        if (!isCurrentBinding(session, generation)) return;
+        const providerNativeCommand = await steer.isProviderNativeCommand?.(batchText) === true;
+        if (!isCurrentBinding(session, generation)) return;
+        // Send and steer share finalization and live catalog resolution. Provider
+        // adapters project the resolved metadata according to their native contract.
+        const seedResolution = await resolveProviderPromptForDispatch({
+          session: {
+            getMetadataSnapshot: () =>
+              isCurrentBinding(session, generation) ? session.getMetadataSnapshot?.() : {},
+            // Resolution is generation-guarded above and below. This writer is retained
+            // only by the exact provider-acceptance settlement, which must still retire
+            // the seed on its original Session after the queue binding moves elsewhere.
+            updateMetadata: (updater) => session.updateMetadata(updater),
+            ...(typeof session.refreshSessionSnapshotFromServerBestEffort === 'function'
+              ? {
+                  refreshSessionSnapshotFromServerBestEffort: (refreshOpts?: {
+                    reason: 'connect' | 'waitForMetadataUpdate';
+                  }) => {
+                    if (!isCurrentBinding(session, generation)) return Promise.resolve();
+                    return session.refreshSessionSnapshotFromServerBestEffort?.(refreshOpts) ?? Promise.resolve();
+                  },
+                }
+              : {}),
+          },
+          userText: batchText,
+          allowSeed: !providerNativeCommand,
+          localId: carrier.localId,
+          nowMs: Date.now(),
+          refreshMetadataBeforeRead: !didReplaySeedBootstrapForSteer,
+          ...(batchMeta ? { meta: batchMeta as NonNullable<UserMessage['meta']> } : {}),
+          catalogs: steer,
+        });
+        if (!isCurrentBinding(session, generation)) return;
+        didReplaySeedBootstrapForSteer = true;
+        providerText = seedResolution.providerPrompt;
+        providerMetadata = seedResolution.meta;
+        if (seedResolution.seedApplied) {
+          settleReplaySeedOnProviderAcceptance = seedResolution.settleReplaySeedOnProviderAcceptance;
+        }
+      }
+
+      if (!isCurrentBinding(session, generation)) return;
+      if (!carrier.canSteerNow()) {
+        await fallBackEachBeforeEffect();
+        return;
+      }
+      steerReplaySeedRetirement.register(
+        carrier.localId,
+        settleReplaySeedOnProviderAcceptance,
+      );
+      const acceptedLocalId = carrier.localId;
+      const onProviderPromptAccepted = settleReplaySeedOnProviderAcceptance
+        ? acceptedLocalId
+          ? () => steerReplaySeedRetirement.confirmProviderAccepted([acceptedLocalId])
+          : steerReplaySeedRetirement.createPromptLocalAcceptanceCallback(
+              settleReplaySeedOnProviderAcceptance,
+            )
+        : null;
+      const steerOptions = providerMetadata && typeof providerMetadata === 'object'
+        && Object.keys(providerMetadata).length > 0
+        ? { ...carrier.steerOptions, metadata: providerMetadata }
+        : carrier.steerOptions;
+      if (steerOptions === undefined) {
+        if (onProviderPromptAccepted) {
+          await steer.steerText(providerText, undefined, { onProviderPromptAccepted });
+        } else {
+          await steer.steerText(providerText);
+        }
+      } else if (onProviderPromptAccepted) {
+        await steer.steerText(
+          providerText,
+          steerOptions,
+          { onProviderPromptAccepted },
+        );
+      } else {
+        await steer.steerText(providerText, steerOptions);
+      }
+      // Exact runtimes confirm before returning and are drained here. A runtime that returns
+      // at transport custody confirms later. Each callback closes over its own settler so a
+      // late ACK cannot retire context for a newer steer; the next serialized steer drains any
+      // settlement that has begun before it reads replaySeedV1 again.
+      if (onProviderPromptAccepted) {
+        await steerReplaySeedRetirement.drain();
+      }
+      return;
+    } catch (error) {
+      if (!isCurrentBinding(session, generation)) return;
+      if (carrier.isClaimedSteer) {
+        // Blocking the carrier blocks every rider bound to it, so the whole batch returns to the
+        // Pending queue.
+        logger.infoFile('[permissionMode] In-flight provider input was rejected', {
+          error, localId: carrier.localId, riderLocalIds,
+        });
+        await carrier.blockPendingDelivery('steering_unavailable');
+        if (!isCurrentBinding(session, generation)) return;
+        publishSteerBounceUnavailable(session);
+        return;
+      }
+      logger.infoFile('[permissionMode] In-flight provider input returned to the queue', { error, localId: carrier.localId });
+      carrier.pushToQueueBestEffort();
+      if (!isCurrentBinding(session, generation)) return;
+      // Lane P (O-design Seam A corrective): a steer the runner accepted just BOUNCED to the
+      // queue — tell the UI the window is unsafe so the demotion is not silent.
+      publishSteerBounceUnavailable(session);
+    }
+  };
+
+  /**
+   * Send the held steers, oldest first, while no claim pass is open; with `evenDuringPass`, send
+   * them now, as input that must not overtake them (an interrupt) requires.
+   */
+  const sendHeldSteers = async (evenDuringPass = false): Promise<void> => {
+    while ((evenDuringPass || openSteerClaimPasses === 0) && heldSteers.size() > 0) {
+      const batch = await heldSteers.waitForMessagesAndGetAsString(
+        undefined,
+        canBindRiders() ? { claimedRowBatchLimits: PENDING_QUEUE_BATCH_LIMITS } : undefined,
+      );
+      if (!batch) return;
+      const localIds = [...batch.userMessageLocalIds, ...(batch.riderLocalIds ?? [])];
+      const members: SteerMember[] = [];
+      for (const localId of localIds) {
+        const key = heldSteerMemberKey(batch.mode.generation, localId);
+        const member = heldSteerMembers.get(key);
+        heldSteerMembers.delete(key);
+        if (member) members.push(member);
+      }
+      try {
+        await sendSteer(members, batch.message.text, batch.providerPromptMeta);
+      } catch (error) {
+        logger.infoFile('[permissionMode] Held steer batch failed before a fallback', { error, localIds });
+      }
+    }
+  };
+
+  const scheduleHeldSteers = (): Promise<void> => {
+    steerSequence = steerSequence.then(() => sendHeldSteers());
+    return steerSequence;
+  };
+
+  const steerClaimPass: PendingSteerClaimPass = {
+    begin: () => {
+      openSteerClaimPasses += 1;
+      passDeliveredUnheldRow = false;
+    },
+    end: () => {
+      openSteerClaimPasses = Math.max(0, openSteerClaimPasses - 1);
+      if (openSteerClaimPasses === 0 && heldSteers.size() > 0) void scheduleHeldSteers();
+    },
+    hasRoom: (limits) => !passDeliveredUnheldRow && canBindRiders() && heldSteers.claimedRowBatchHasRoom(limits),
+    release: (localId) => {
+      heldSteerMembers.delete(heldSteerMemberKey(bindingGeneration, localId));
+      return heldSteers.removeClaimedRows([localId]) > 0;
+    },
+  };
 
   const handleMessage = (
     session: PermissionModeQueueSessionBinding,
@@ -132,6 +382,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     const text = message.content.text;
     const didChangePermissionMode = previousPermissionMode !== resolvedMode.currentPermissionMode;
     const deliveryIdentity = resolveInFlightSteerDeliveryIdentity(session, message, deliveryInfo);
+    const queueMode = {
+      permissionMode: resolvedMode.queuePermissionMode,
+      ...resolveAppendSystemPromptModeOverride(message.meta),
+    };
 
     // In-flight steer is only valid when:
     // - the runtime is currently processing a turn,
@@ -149,10 +403,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         providerPromptMeta: message.meta,
         ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
         text,
-        mode: {
-          permissionMode: resolvedMode.queuePermissionMode,
-          ...resolveAppendSystemPromptModeOverride(message.meta),
-        },
+        mode: queueMode,
         ...deliveryIdentity.queueOptions,
         ...(pendingProviderAction ? { pendingProviderAction } : {}),
       });
@@ -178,6 +429,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       });
     };
     const claimedProviderAction = deliveryInfo?.pendingProviderAction;
+    // Only a held steer lets an open claim pass keep claiming; this message is held below or not at all.
+    const passWasExtendable = !passDeliveredUnheldRow;
+    if (openSteerClaimPasses > 0) passDeliveredUnheldRow = true;
 
     if (claimedProviderAction === 'send') {
       pushToQueueBestEffort('send');
@@ -185,7 +439,8 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     }
 
     if (claimedProviderAction === 'interrupt_and_send') {
-      steerSequence = steerSequence.then(async () => {
+      // Steers held before the interrupt reach the turn before it is cancelled.
+      steerSequence = steerSequence.then(() => sendHeldSteers(true)).then(async () => {
         if (!isCurrentBinding(session, messageBindingGeneration)) return;
         try {
           if (!steer?.cancelActiveTurn) {
@@ -225,160 +480,69 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       steerSequence = steerSequence.then(queueUnavailableSteer);
       return steerSequence;
     }
-    if (
-      steer && canSteerNow()
-    ) {
-      const applyConfigDelta = didChangePermissionMode ? steer.applyConfigDeltaInFlight : undefined;
-      steerSequence = steerSequence.then(async () => {
-        if (!isCurrentBinding(session, messageBindingGeneration)) return;
-        if (!canSteerNow()) {
-          await queueUnavailableSteer();
-          return;
-        }
-        if (applyConfigDelta) {
-          let configOutcome: InFlightConfigApplyOutcome;
-          try {
-            if (!isCurrentBinding(session, messageBindingGeneration)) return;
-            configOutcome = await applyConfigDelta({ permissionMode: resolvedMode.queuePermissionMode });
-          } catch {
-            configOutcome = { status: 'failed', reason: 'config_apply_threw' };
-          }
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          if (configOutcome.status !== 'applied' && configOutcome.status !== 'scheduled_in_turn') {
-            // The backend cannot own the config mid-turn: legacy queue path (the mode applies when
-            // the queue drains). Not a bounce — the steer was never accepted — so no corrective
-            // unsafe_window publish (the UI already routes known-refused payloads honestly).
-            await queueUnavailableSteer();
-            return;
-          }
-        }
-        try {
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          await steerReplaySeedRetirement.drain();
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          let providerText = text;
-          let providerMetadata: unknown = message.meta;
-          let settleReplaySeedOnProviderAcceptance: (() => Promise<unknown>) | null = null;
-          if (typeof session.getMetadataSnapshot === 'function') {
-            if (!isCurrentBinding(session, messageBindingGeneration)) return;
-            const providerNativeCommand = await steer.isProviderNativeCommand?.(text) === true;
-            if (!isCurrentBinding(session, messageBindingGeneration)) return;
-            // Send and steer share finalization and live catalog resolution. Provider
-            // adapters project the resolved metadata according to their native contract.
-            const seedResolution = await resolveProviderPromptForDispatch({
-              session: {
-                getMetadataSnapshot: () =>
-                  isCurrentBinding(session, messageBindingGeneration) ? session.getMetadataSnapshot?.() : {},
-                // Resolution is generation-guarded above and below. This writer is retained
-                // only by the exact provider-acceptance settlement, which must still retire
-                // the seed on its original Session after the queue binding moves elsewhere.
-                updateMetadata: (updater) => session.updateMetadata(updater),
-                ...(typeof session.refreshSessionSnapshotFromServerBestEffort === 'function'
-                  ? {
-                      refreshSessionSnapshotFromServerBestEffort: (refreshOpts?: {
-                        reason: 'connect' | 'waitForMetadataUpdate';
-                      }) => {
-                        if (!isCurrentBinding(session, messageBindingGeneration)) return Promise.resolve();
-                        return session.refreshSessionSnapshotFromServerBestEffort?.(refreshOpts) ?? Promise.resolve();
-                      },
-                    }
-                  : {}),
-              },
-              userText: text,
-              allowSeed: !providerNativeCommand,
-              localId: deliveryIdentity.localId,
-              nowMs: Date.now(),
-              refreshMetadataBeforeRead: !didReplaySeedBootstrapForSteer,
-              ...(message.meta ? { meta: message.meta } : {}),
-              catalogs: steer,
-            });
-            if (!isCurrentBinding(session, messageBindingGeneration)) return;
-            didReplaySeedBootstrapForSteer = true;
-            providerText = seedResolution.providerPrompt;
-            providerMetadata = seedResolution.meta;
-            if (seedResolution.seedApplied) {
-              settleReplaySeedOnProviderAcceptance = seedResolution.settleReplaySeedOnProviderAcceptance;
-            }
-          }
+    if (!steer || !canSteerNow()) {
+      if (!isCurrentBinding(session, messageBindingGeneration)) return;
+      pushToQueue();
+      return;
+    }
 
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          if (!canSteerNow()) {
-            await queueUnavailableSteer();
-            return;
-          }
-          steerReplaySeedRetirement.register(
-            deliveryIdentity.localId,
-            settleReplaySeedOnProviderAcceptance,
-          );
-          const acceptedLocalId = deliveryIdentity.localId;
-          const onProviderPromptAccepted = settleReplaySeedOnProviderAcceptance
-            ? acceptedLocalId
-              ? () => steerReplaySeedRetirement.confirmProviderAccepted([acceptedLocalId])
-              : steerReplaySeedRetirement.createPromptLocalAcceptanceCallback(
-                  settleReplaySeedOnProviderAcceptance,
-                )
-            : null;
-          const steerOptions = providerMetadata && typeof providerMetadata === 'object'
-            && Object.keys(providerMetadata).length > 0
-            ? { ...deliveryIdentity.steerOptions, metadata: providerMetadata }
-            : deliveryIdentity.steerOptions;
-          if (steerOptions === undefined) {
-            if (onProviderPromptAccepted) {
-              await steer.steerText(providerText, undefined, { onProviderPromptAccepted });
-            } else {
-              await steer.steerText(providerText);
-            }
-          } else if (onProviderPromptAccepted) {
-            await steer.steerText(
-              providerText,
-              steerOptions,
-              { onProviderPromptAccepted },
-            );
-          } else {
-            await steer.steerText(providerText, steerOptions);
-          }
-          // Exact runtimes confirm before returning and are drained here. A runtime that returns
-          // at transport custody confirms later. Each callback closes over its own settler so a
-          // late ACK cannot retire context for a newer steer; the next serialized steer drains any
-          // settlement that has begun before it reads replaySeedV1 again.
-          if (onProviderPromptAccepted) {
-            await steerReplaySeedRetirement.drain();
-          }
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          return;
-        } catch (error) {
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          if (isClaimedSteer) {
-            logger.infoFile('[permissionMode] In-flight provider input was rejected', { error, localId: deliveryIdentity.localId });
-            await blockPendingDelivery('steering_unavailable');
-            if (!isCurrentBinding(session, messageBindingGeneration)) return;
-            publishSteerBounceUnavailable(session);
-            return;
-          }
-          logger.infoFile('[permissionMode] In-flight provider input returned to the queue', { error, localId: deliveryIdentity.localId });
-          pushToQueueBestEffort();
-          if (!isCurrentBinding(session, messageBindingGeneration)) return;
-          // Lane P (O-design Seam A corrective): a steer the runner accepted just BOUNCED to the
-          // queue — tell the UI the window is unsafe so the demotion is not silent.
-          publishSteerBounceUnavailable(session);
-        }
-      });
+    const member: SteerMember = {
+      session,
+      generation: messageBindingGeneration,
+      localId: deliveryIdentity.localId,
+      didChangePermissionMode,
+      queuePermissionMode: resolvedMode.queuePermissionMode,
+      steerOptions: deliveryIdentity.steerOptions,
+      isClaimedSteer,
+      canSteerNow,
+      queueUnavailableSteer,
+      pushToQueueBestEffort,
+      blockPendingDelivery,
+    };
+    const localId = deliveryIdentity.localId;
+    if (!isClaimedSteer || localId === null) {
+      // Input that is not a claimed Pending row has no batch identity; it steers on its own.
+      steerSequence = steerSequence.then(() => sendSteer([member], text, message.meta));
       return steerSequence;
     }
 
-    if (!isCurrentBinding(session, messageBindingGeneration)) return;
-    pushToQueue();
+    // Every claimed steer is held. During a claim pass it waits for the pass to end, so one steer
+    // carries everything the pass claimed; outside a pass it is sent at once.
+    if (didChangePermissionMode) steerModeEpoch += 1;
+    heldSteers.push(
+      { text },
+      { ...queueMode, modeEpoch: steerModeEpoch, generation: messageBindingGeneration },
+      {
+        userMessageLocalId: localId,
+        providerAcceptancePending: true,
+        pendingProviderAction: 'steer',
+        ...(deliveryInfo?.pendingRequestedAction ? { pendingRequestedAction: deliveryInfo.pendingRequestedAction } : {}),
+        ...(message.meta == null ? {} : { providerPromptMeta: message.meta }),
+        ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
+      },
+    );
+    heldSteerMembers.set(heldSteerMemberKey(messageBindingGeneration, localId), member);
+    if (openSteerClaimPasses > 0) {
+      passDeliveredUnheldRow = !passWasExtendable;
+      return;
+    }
+    return scheduleHeldSteers();
   };
+
 
   const bindSession = (session: PermissionModeQueueSessionBinding) => {
     bindingGeneration += 1;
     currentSession = session;
+    // Steers held for the previous Session are stale, as its other in-flight input is: they are
+    // dropped here, never batched with the new Session's rows (which may reuse their localIds).
+    heldSteers.reset();
+    heldSteerMembers.clear();
     session.onUserMessage((message, deliveryInfo) => handleMessage(session, message, deliveryInfo));
   };
 
   bindSession(opts.session);
 
-  return { bindSession };
+  return { bindSession, steerClaimPass };
 }
 
 function publishSteerBounceUnavailable(session: PermissionModeQueueSessionBinding): void {
@@ -412,7 +576,40 @@ type PermissionModeQueueSessionBinding = {
     reason: PendingQueueDeliveryBlockedReason;
     providerEffect?: 'none';
   }>) => Promise<boolean>;
+  /** Every outcome or block of the carrier applies to its riders; an empty list unbinds them. */
+  bindPendingBatchRiders?: (params: Readonly<{
+    carrierLocalId: string;
+    riderLocalIds: readonly string[];
+  }>) => void;
 };
+
+/** A held steer's queue mode: its permission mode, its appended system prompt and its mode epoch. */
+type HeldSteerMode = Readonly<{
+  permissionMode: PermissionMode;
+  appendSystemPrompt?: string | null;
+  modeEpoch: number;
+  /** The binding generation that held it; rows of different generations never share a batch. */
+  generation: number;
+}>;
+
+/** A held steer's provider text; a batch replaces it with the rendered batch text. */
+type HeldSteer = Readonly<{ text: string }>;
+
+/** One claimed or live message on its way into the running turn, with its own fallbacks. */
+type SteerMember = Readonly<{
+  session: PermissionModeQueueSessionBinding;
+  generation: number;
+  localId: string | null;
+  didChangePermissionMode: boolean;
+  queuePermissionMode: PermissionMode;
+  steerOptions: InFlightSteerDeliveryIdentity | undefined;
+  isClaimedSteer: boolean;
+  canSteerNow: () => boolean;
+  /** Before any provider effect: a conditional steer is blocked back to Pending, others are queued. */
+  queueUnavailableSteer: () => Promise<void>;
+  pushToQueueBestEffort: (pendingProviderAction?: PendingProviderAction) => void;
+  blockPendingDelivery: (reason: PendingQueueDeliveryBlockedReason, providerEffect?: 'none') => Promise<void>;
+}>;
 
 function resolveInFlightSteerDeliveryIdentity(
   session: PermissionModeQueueSessionBinding,
