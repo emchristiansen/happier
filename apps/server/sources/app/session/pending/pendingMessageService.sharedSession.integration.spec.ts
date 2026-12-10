@@ -1487,6 +1487,7 @@ describe("pendingMessageService (shared sessions)", () => {
             messageRole: "user",
         })).resolves.toMatchObject({ ok: true });
 
+        await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
         await markPendingProviderDeliveryClaimed({ sessionId: session.id, localId });
         await createCommittedTranscriptMessage({
             sessionId: session.id,

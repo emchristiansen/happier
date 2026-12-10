@@ -1,11 +1,95 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { normalizePendingDeliveryBlockedReason, PENDING_DELIVERY_REOFFER_TIER } from "@happier-dev/protocol";
+import { parseSessionMessageRole } from "@/app/session/messageRole/resolveSessionMessageRole";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
-import { armPendingActivationAuthorizationInTx, mapPendingActivationAuthorization } from "@/app/session/pending/pendingActivationAuthorization";
+import {
+    armPendingActivationAuthorizationInTx,
+    mapPendingActivationAuthorization,
+    reconcilePendingActivationAuthorizationForRemovedRequestInTx,
+} from "@/app/session/pending/pendingActivationAuthorization";
+import { resolvePendingTranscriptCompatibility } from "@/app/session/pending/pendingMessageTranscriptCommit";
 import { reserveNextPendingQueuePosition } from "@/app/session/pending/reserveNextPendingQueuePosition";
 import { afterTx, type Tx } from "@/storage/inTx";
 import { logger } from "@/utils/logging/log";
+
+/**
+ * Retires a queued pending row when a compatible transcript row already exists for `(sessionId, localId)`,
+ * or (for a `send-as-new-` replacement) when an earlier copy with compatible content and role was already
+ * committed to the session's transcript at or after the message's original send time.
+ * Keeps transcript collisions (incompatible content or role at the same localId) eligible for re-offer.
+ */
+export async function retireConsumedPendingRowIfCommittedInTx(
+    tx: Tx,
+    sessionId: string,
+    row: Readonly<{
+        localId: string;
+        content: unknown;
+        messageRole: unknown;
+        deliveryState: string | null;
+        sentAt?: Date | null;
+        createdAt?: Date;
+    }>,
+) {
+    const pendingContent = row.content as PrismaJson.SessionMessageContent;
+    const pendingRole = parseSessionMessageRole(row.messageRole);
+    let committed = await tx.sessionMessage.findFirst({
+        where: { sessionId, localId: row.localId },
+        select: { id: true, content: true, messageRole: true },
+    });
+    if (committed) {
+        const compatibility = resolvePendingTranscriptCompatibility({
+            existing: committed,
+            pending: { content: pendingContent, messageRole: pendingRole },
+        });
+        if (!compatibility.ok) return null;
+    } else if (row.localId.startsWith("send-as-new-")) {
+        const since = row.sentAt ?? row.createdAt;
+        const candidates = await tx.sessionMessage.findMany({
+            where: {
+                sessionId,
+                ...(since ? { createdAt: { gte: since } } : {}),
+            },
+            orderBy: [{ createdAt: "desc" }],
+            select: { id: true, content: true, messageRole: true },
+        });
+        committed = candidates.find((candidate) => resolvePendingTranscriptCompatibility({
+            existing: candidate,
+            pending: { content: pendingContent, messageRole: pendingRole },
+        }).ok) ?? null;
+        if (!committed) return null;
+    } else {
+        return null;
+    }
+
+    if (committed.messageRole === null && pendingRole !== null) {
+        await tx.sessionMessage.update({
+            where: { id: committed.id },
+            data: {
+                messageRole: pendingRole,
+                rowRevision: { increment: 1 },
+            },
+        });
+    }
+
+    await tx.sessionPendingMessage.delete({
+        where: { sessionId_localId: { sessionId, localId: row.localId } },
+    });
+    const activationTarget = await reconcilePendingActivationAuthorizationForRemovedRequestInTx({
+        tx,
+        sessionId,
+        requestId: row.localId,
+    });
+    const state = await applyPendingSessionStateChange({
+        tx,
+        sessionId,
+        pendingCountDelta: -1,
+        pendingBlockedCountDelta: row.deliveryState === "blocked" ? -1 : 0,
+        activationTarget,
+    });
+    afterTx(tx, () => logger.info({ module: "session-pending", sessionId, localId: row.localId }, "session.pending.consumed_retired"));
+    return { ...state, ...(activationTarget ? { activationTarget } : {}) };
+}
 
 export function derivePendingSendAsNewLocalId(sessionId: string, localId: string): string {
     const digest = createHash("sha256")
@@ -29,6 +113,10 @@ export async function reofferPendingRowAsNewInTx(
         where: { sessionId_localId: { sessionId, localId } },
     });
     if (existing.status !== "queued") throw new Error("pending reoffer requires a live row");
+    if (!manualIdentity) {
+        const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, existing);
+        if (retired) return retired;
+    }
     // Reserving a position locks the Session row before the identity check, as enqueue and
     // transcript writers do. No concurrent ingress can occupy the checked ID before creation.
     const position = await reserveNextPendingQueuePosition(tx, sessionId);
