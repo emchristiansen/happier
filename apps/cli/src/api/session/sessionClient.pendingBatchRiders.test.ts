@@ -235,7 +235,7 @@ describe('a claimed message delivered late', () => {
     id: null, seq: null, localId, messageRole: 'user', providerAction: 'send',
     requestedAction: { v: 1, kind: 'enqueue' }, deliveryState: { mode: 'provider', unresolved: true },
     content: { t: 'plain', v: { role: 'user', localId, content: { type: 'text', text }, meta: {} } },
-    createdAt, updatedAt: claimedAt,
+    createdAt, updatedAt: createdAt, claimedAt,
   });
 
   it('reaches the backend with one late-delivery line, and an on-time one unchanged', async () => {
