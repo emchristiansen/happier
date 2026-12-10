@@ -103,3 +103,12 @@ describe('applyTrackedSessionTurnLifecycle', () => {
     expect(current.activeTurnId).toBeUndefined();
   });
 });
+
+it.each([{ entries: [] }, { entries: [tracked(), tracked()] }])('ignores an ACP runner terminal without one tracked session', async ({ entries }) => {
+  const onTurnBoundary = vi.fn();
+  await applyTrackedSessionTurnLifecycle({
+    trackedSessions: entries, sessionId: 'session-1', event: 'turn_cancelled',
+    runnerBoundarySource: 'acp', onTurnBoundary,
+  });
+  expect(onTurnBoundary).not.toHaveBeenCalled();
+});

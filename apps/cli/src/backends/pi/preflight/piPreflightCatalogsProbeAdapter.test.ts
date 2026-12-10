@@ -126,7 +126,8 @@ describe('Pi native preflight catalogs', () => {
   it('stops the native process and removes its extension when the caller deadline expires', async () => {
     const { result, error, trace } = await probe('hang', 1_500);
     expect(result).toBeUndefined();
-    expect(error).toMatchObject({ name: 'PiRpcCommandResponseTimeoutError' });
+    // Discovery has no command timer of its own: the caller's lifetime ends it.
+    expect(error).toMatchObject({ message: 'Native catalog probe timed out' });
     expectStopped(trace);
   });
 });

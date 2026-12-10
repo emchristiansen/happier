@@ -56,6 +56,12 @@ function classificationFor(
   } as ConnectedServiceRuntimeFailureClassification;
 }
 
+// A pool failure that keeps the attempt budget: a pool usage limit has none
+// (RuntimeAuthRecoveryScheduler.poolUsageLimit.test.ts), so the budget and dead-letter cases use this.
+function budgetedClassification(): ConnectedServiceRuntimeFailureClassification {
+  return classificationFor({ kind: 'auth_expired' });
+}
+
 function createDeferred<T>(): {
   promise: Promise<T>;
   resolve: (value: T) => void;
@@ -3118,7 +3124,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 0,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await scheduler.wake({ sessionId: 'session-1', reason: 'manual' });
@@ -3402,7 +3408,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -3417,7 +3423,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await expect(scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 2,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     })).resolves.toMatchObject({
       status: 'exhausted',
@@ -3463,7 +3469,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -3505,7 +3511,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await expect(scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     })).resolves.toMatchObject({ status: 'scheduled', retryable: true });
   });
@@ -3531,7 +3537,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -4608,7 +4614,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueApplyFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       result: {
         status: 'generation_apply_failed',
         errorCode: 'hot_apply_failed',
@@ -5003,7 +5009,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.beginClassifiedFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
     });
 
     // The first wake records the committed target. Later wakes for the original
@@ -5492,7 +5498,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-degraded-terminal',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-degraded-terminal', reason: 'manual' }))
@@ -5540,7 +5546,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
 

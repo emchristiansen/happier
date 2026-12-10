@@ -1,3 +1,4 @@
+import type { StopReason } from '@agentclientprotocol/sdk';
 /**
  * AgentMessage - Universal message types for agent communication
  *
@@ -48,6 +49,8 @@ export interface StatusMessage {
   error?: unknown;
   /** The provider conclusively settled its response; an unqualified idle may be transient. */
   turnFinished?: true;
+  /** Present only for a stop reason received in the ACP session/prompt response. */
+  acpPromptStopReason?: StopReason;
 }
 
 /**

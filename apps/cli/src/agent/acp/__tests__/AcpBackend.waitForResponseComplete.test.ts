@@ -1281,7 +1281,7 @@ describe('AcpBackend.waitForResponseComplete', () => {
           kind: 'completed',
           stopReason: 'end_turn',
         });
-        expect(finalStatuses).toContainEqual({ type: 'status', status: 'idle', turnFinished: true });
+        expect(finalStatuses).toContainEqual({ type: 'status', status: 'idle', turnFinished: true, acpPromptStopReason: 'end_turn' });
       } finally {
         await backendForCleanup?.dispose().catch(() => {});
       }
@@ -2166,9 +2166,9 @@ describe('AcpBackend.waitForResponseComplete', () => {
     });
   }, 20_000);
 
-  it('rejects waitForResponseComplete when ACP process exits non-zero after prompt', async () => {
+  it.each([0, 52])('rejects waitForResponseComplete when ACP exits with code %i during the prompt', async (exitCode) => {
     await withTempDir('happier-acp-exit-', async (dir) => {
-      const scriptPath = writeFakeAcpAgentScript({ dir, exitCodeAfterPrompt: 52 });
+      const scriptPath = writeFakeAcpAgentScript({ dir, exitCodeAfterPrompt: exitCode });
       let backendForCleanup: AcpBackend | undefined;
 
       try {
@@ -2184,7 +2184,7 @@ describe('AcpBackend.waitForResponseComplete', () => {
         const started = await backend.startSession();
         await backend.sendPrompt(started.sessionId, 'hi');
 
-        await expect(backend.waitForResponseComplete(250)).rejects.toThrow(/52/);
+        await expect(backend.waitForResponseComplete(250)).rejects.toThrow(`Exit code: ${exitCode}`);
       } finally {
         await backendForCleanup?.dispose().catch(() => {});
       }

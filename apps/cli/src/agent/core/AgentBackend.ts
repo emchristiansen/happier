@@ -16,6 +16,7 @@ import type { AgentId as CatalogAgentId } from '@happier-dev/agents';
 import type { managedMcpDirectEndpoint, ManagedMcpDirectEndpoint } from '@/mcp/servers/managedMcpDirectEndpoint';
 import type { AgentMessageHandler, SessionId } from './AgentMessage';
 import type { AgentPromptPayload } from './AgentPromptPayload';
+import type { DiscoveryLifetime } from '@/capabilities/probes/catalogProbeLifecycle';
 
 export type { AgentMessage, AgentMessageHandler, SessionId, ToolCallId } from './AgentMessage';
 
@@ -73,10 +74,17 @@ export interface StartSessionResult {
   sessionId: SessionId;
 }
 
-export type AgentSessionOpenOptions = Readonly<{
-  /** Cancellation owned by the enclosing runner/session-open lifecycle. */
-  signal?: AbortSignal;
-}>;
+export type AgentSessionOpenOptions =
+  | Readonly<{
+    /** Cancellation owned by the enclosing runner/session-open lifecycle. */
+    signal?: AbortSignal;
+    lifetime?: undefined;
+  }>
+  | Readonly<{
+    /** A discovery's lifetime: every startup request waits on it alone and applies no timer of its own. */
+    lifetime: DiscoveryLifetime;
+    signal?: undefined;
+  }>;
 
 export type AgentTurnLivenessProbeResult = Readonly<{
   active: boolean;

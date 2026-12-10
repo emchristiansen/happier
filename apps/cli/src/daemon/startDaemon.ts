@@ -8632,24 +8632,28 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         }
         const lifecycleObservedAtMs = Date.now();
-        const commitQuotaNativeCompletion = guardedQuotaRecovery.prepareNativeCompletion(input);
-        // Publish foreground custody in event order, independently of marker and recovery completion.
         const event = input.event;
+        const isAcpSettlement = event === 'acp_prompt_completed' || event === 'acp_turn_settled';
+        const commitQuotaNativeCompletion = isAcpSettlement ? null : guardedQuotaRecovery.prepareNativeCompletion(input);
+        // Publish foreground custody in event order, independently of marker and recovery completion.
         const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
         if (isTurnStart) {
           connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
             sessionId: input.sessionId,
-            event: input.event,
+            event,
             turnId: input.turnId,
           });
         }
         const trackedTurnResult = await applyTrackedSessionTurnLifecycle({
           trackedSessions: getCurrentChildren(),
           sessionId: input.sessionId,
-          event: input.event,
+          runnerBoundarySource: input.runnerBoundarySource,
+          acpPromptStopReason: input.acpPromptStopReason,
+          event,
           ...(input.turnId ? { turnId: input.turnId } : {}),
           onTurnBoundary: () => connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId }),
         });
+        if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();
           await temporaryThrottleRecoveryScheduler.recordTurnLifecycle({ ...input, observedAtMs: lifecycleObservedAtMs });
@@ -8660,7 +8664,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // A stale completion the exact-turn owner rejected must not certify the current attempt.
         const providerActivity = await recordTurnLifecycleProviderActivity({
           sessionId: input.sessionId,
-          event: input.event,
+          event,
           ...(input.terminalStatus ? { terminalStatus: input.terminalStatus } : {}),
           turnLifecycle: trackedTurnResult,
           completionContract: input.turnCompletionContract ?? null,
@@ -8690,7 +8694,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           sessionId: input.sessionId,
           event: {
             kind: 'turn_lifecycle',
-            event: input.event,
+            event,
             ...(input.terminalStatus ? { terminalStatus: input.terminalStatus } : {}),
           },
         });
@@ -10356,10 +10360,24 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
 
               machineConnectionStateCleanup = connectedApiMachine.onConnectionStateChange((state) => {
+                const wasOnline = daemonServerWorkOnline;
                 daemonServerWorkOnline = state.phase === 'online';
                 if (daemonServerWorkOnline) {
                   runtimeAuthRecoveryStorm.recordSuccess();
                   connectedServiceQuotasCoordinator?.notifyQuotaPersistenceConnectivityChanged();
+                }
+                // A failure recorded while the server was unreachable is re-evaluated when it returns:
+                // its cause may have been the outage itself (incident 2026-12-09, relay down 03:13 to 05:11).
+                if (daemonServerWorkOnline && !wasOnline && runtimeAuthRecoveryScheduler && !shutdownInitiated) {
+                  void runtimeAuthRecoveryScheduler.wakeArmedPoolWaitsAfterServerReconnect().then((woken) => {
+                    if (woken.length > 0) {
+                      logger.debug('[DAEMON RUN] Woke runtime-auth recoveries after the server connection returned', { sessionIds: woken });
+                    }
+                  }).catch((error) => {
+                    logger.warn('[DAEMON RUN] Failed to wake runtime-auth recoveries after the server connection returned; they keep their durable timer', {
+                      error: serializeAxiosErrorForLog(error),
+                    });
+                  });
                 }
                 void daemonConnectivityCoordinator!.applyState(state).catch((error) => {
                   logger.warn('[DAEMON RUN] Failed to apply daemon connectivity state', error);

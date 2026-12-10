@@ -124,6 +124,8 @@ import {
   type ConnectedServiceTurnLifecycleResult,
   NATIVE_PROVIDER_TURN_SOURCE_HEADER,
   TURN_COMPLETION_CONTRACT_HEADER,
+  RUNNER_BOUNDARY_SOURCE_HEADER,
+  type RunnerBoundarySource,
   readTurnCompletionContract,
   type TurnCompletionContract,
   readNativeProviderTurnSource,
@@ -532,6 +534,18 @@ export function createRuntimeAuthFailureReportIntake({
     const deferToScheduler = adoptedSuccessor && Boolean(runtimeAuthRecoveryScheduler?.beginClassifiedFailure);
     const isRuntimeAuthRecoveryOwnedFailure = deferToScheduler || !isTemporaryRetryOwnedConnectedServiceRuntimeFailure(classification);
     if (sourceAuthorization && sourceAuthorization.status !== 'authorized' && !deferToScheduler) {
+      // Such a report starts no recovery. Say so, with the verdict: a usage limit refused here leaves
+      // its session on the spent account, and a silent refusal cannot be told apart from no report
+      // (incident 2026-12-09, adulting's 05:27:24 report left no trace).
+      logger.info('[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery', {
+        sessionId,
+        serviceId: classification.serviceId,
+        groupId: classification.groupId,
+        profileId: classification.profileId,
+        failureKind: classification.kind,
+        authorization: sourceAuthorization.status,
+        ...('reason' in sourceAuthorization ? { reason: sourceAuthorization.reason } : {}),
+      });
       const result = await handleConnectedServiceRuntimeAuthFailure({
         sessionId,
         switchesThisTurn,
@@ -901,6 +915,7 @@ export function createDaemonControlApp({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -1400,10 +1415,13 @@ export function createDaemonControlApp({
       };
     }
     const nativeProviderSource = readNativeProviderTurnSource(request.headers[NATIVE_PROVIDER_TURN_SOURCE_HEADER]);
+    const runnerBoundarySource = request.headers[RUNNER_BOUNDARY_SOURCE_HEADER];
     const turnCompletionContract = readTurnCompletionContract(request.headers[TURN_COMPLETION_CONTRACT_HEADER]);
     const result = await handleConnectedServiceTurnLifecycle({
       sessionId: request.body.sessionId,
       event: request.body.event,
+      ...(runnerBoundarySource === 'runner' || runnerBoundarySource === 'acp' ? { runnerBoundarySource } : {}),
+      ...(request.body.acpPromptStopReason ? { acpPromptStopReason: request.body.acpPromptStopReason } : {}),
       ...(request.body.terminalStatus ? { terminalStatus: request.body.terminalStatus } : {}),
       ...(nativeProviderSource ? { nativeProviderSource } : {}),
       ...(turnCompletionContract ? { turnCompletionContract } : {}),
@@ -2538,6 +2556,7 @@ export function startDaemonControlServer({
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
