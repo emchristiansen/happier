@@ -2797,9 +2797,13 @@ export class ApiSessionClient extends EventEmitter {
                     && this.canonicalPendingDeliveryByLocalId.has(localId)) {
                     // The server already owns this outcome. Retain identity for late acceptance,
                     // but neither hold later rows nor manufacture another uncertainty write.
+                    // Wake the consumer only when the row is newly blocked: every pass reconciles
+                    // every retained claim, so a wake for an already-known block starts the next
+                    // pass at once, and the consumer spins for as long as the claim is retained.
+                    const newlyBlocked = !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId);
                     this.serverBlockedCanonicalPendingDeliveryLocalIds.add(localId);
                     this.clearPendingCustodyOutcomeTimer(localId);
-                    this.publishPendingEligibilityWake();
+                    if (newlyBlocked) this.publishPendingEligibilityWake();
                     continue;
                 }
                 // Absence cannot settle an accepted result or a batch reserved between dequeue
