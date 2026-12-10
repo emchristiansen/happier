@@ -87,7 +87,7 @@ describe('ApiSessionClient stuck-thinking keepalive guard', () => {
     expect(readPresenceThinking(client)).toBe(true);
 
     // Past the guard window the latch is definitively stuck (terminal status wins) → self-heal to idle.
-    vi.setSystemTime(16_000);
+    vi.setSystemTime(61_000);
     client.keepAlive(true, 'remote');
     expect(readPresenceThinking(client)).toBe(false);
     expect(localPresence.mock.calls.map(([presence]) => presence.thinking)).toEqual([true, true, false]);
@@ -122,7 +122,7 @@ describe('ApiSessionClient stuck-thinking keepalive guard', () => {
     // the stale terminal snapshot the keepalive guard can see.
     (client as any).latestTurnStatus = 'completed';
 
-    vi.setSystemTime(16_000);
+    vi.setSystemTime(61_000);
     client.keepAlive(true, 'remote');
 
     expect(readPresenceThinking(client)).toBe(true);
@@ -154,11 +154,11 @@ describe('ApiSessionClient stuck-thinking keepalive guard', () => {
     client.keepAlive(true, 'remote');
     expect(readPresenceThinking(client)).toBe(true);
 
-    vi.setSystemTime(5 * 60 * 1000 + 16_001);
+    vi.setSystemTime(5 * 60 * 1000 + 61_001);
     client.keepAlive(true, 'remote');
     expect(readPresenceThinking(client)).toBe(!recovers);
 
-    vi.setSystemTime(5 * 60 * 1000 + 18_001);
+    vi.setSystemTime(5 * 60 * 1000 + 63_001);
     client.keepAlive(true, 'remote');
     expect(readPresenceThinking(client)).toBe(!recovers);
     expect(infoSpy).toHaveBeenCalledTimes(recovers ? 1 : 0);

@@ -71,7 +71,7 @@ describe('pendingQueueV2Transport', () => {
             },
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
-                timeout: 10_000,
+                timeout: 60_000,
             }),
         );
 
@@ -1739,7 +1739,7 @@ describe('pendingQueueV2Transport', () => {
             expect.stringContaining('/v2/sessions/session%2Fwith%20spaces/pending'),
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
-                timeout: 10_000,
+                timeout: 60_000,
             }),
         );
     });
@@ -1770,7 +1770,7 @@ describe('pendingQueueV2Transport', () => {
             expect.stringContaining('/v2/sessions/session%2Fwith%20spaces/pending'),
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
-                timeout: 10_000,
+                timeout: 60_000,
             }),
         );
     });
@@ -1782,7 +1782,7 @@ describe('pendingQueueV2Transport', () => {
             .resolves.toEqual([{ localId, status: 'discarded', discardedReason: reason }]);
         expect(mockGet).toHaveBeenCalledTimes(1);
         expect(mockGet).toHaveBeenCalledWith(expect.stringContaining('/v2/sessions/session%2F1/pending/%20exact%2Fclaim%20/status'),
-            expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer token' }), timeout: 10_000 }));
+            expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer token' }), timeout: 60_000 }));
     });
 
     it.each(['missing row', 'old server'])('falls back on a 404 (%s) without inventing hidden tombstone evidence', async () => {
@@ -1959,7 +1959,7 @@ describe('pendingQueueV2Transport', () => {
             expect.stringContaining('/v2/sessions/session%2Fwith%20spaces/pending'),
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
-                timeout: 10_000,
+                timeout: 60_000,
             }),
         );
     });
@@ -2415,7 +2415,7 @@ describe('pendingQueueV2Transport', () => {
             expect.stringContaining('/v2/sessions/session%2Fwith%20spaces/pending'),
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
-                timeout: 10_000,
+                timeout: 60_000,
             }),
         );
     });
