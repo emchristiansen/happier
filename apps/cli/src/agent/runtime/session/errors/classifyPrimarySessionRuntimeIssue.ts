@@ -11,7 +11,7 @@ import {
 } from '@happier-dev/protocol';
 
 import { classifyProviderLimitEvidence, parseProviderResetAt } from '@/daemon/connectedServices/quotas/normalization';
-import { classifyProviderOutputFailure } from '@/agent/runtime/classifyProviderOutputFailure';
+import { classifyProviderOutputFailure, readExplicitProviderStatusCode } from '@/agent/runtime/classifyProviderOutputFailure';
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 
 export type PrimarySessionRuntimeIssueCause =
@@ -344,6 +344,43 @@ function readRecord(value: unknown): Record<string, unknown> | null {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+function readHttpStatus(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599 ? value : null;
+}
+
+function readErrorCode(value: unknown): string | number | null {
+  return typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value)) ? value : null;
+}
+
+/** ACP request failures need not be provider responses.
+ * Preserve only the declared diagnostic fields, not the arbitrary RPC data bag.
+ */
+function readAcpFailureDetails(error: unknown): NonNullable<SessionRuntimeIssueV1['acpFailure']> | undefined {
+  const record = readRecord(error);
+  const data = readRecord(record?.data);
+  const response = readRecord(record?.response) ?? readRecord(data?.response);
+  const responseData = readRecord(response?.data);
+  const providerError = readRecord(responseData?.error) ?? readRecord(data?.error) ?? readRecord(response?.error);
+  const rpcCode = typeof record?.code === 'number' && Number.isSafeInteger(record.code) && record.code < 0
+    ? record.code : null;
+  const message = [providerError?.message, responseData?.message, data?.message, record?.message,
+    record?.detail, error].find((value): value is string => typeof value === 'string');
+  const statusCode = readHttpStatus(providerError?.code) ?? readHttpStatus(providerError?.statusCode)
+    ?? readHttpStatus(response?.status) ?? readHttpStatus(response?.statusCode)
+    ?? readHttpStatus(data?.httpStatus) ?? readHttpStatus(data?.statusCode) ?? readHttpStatus(data?.status) ?? readHttpStatus(data?.code)
+    ?? readHttpStatus(record?.httpStatus) ?? readHttpStatus(record?.statusCode) ?? readHttpStatus(record?.status)
+    ?? readHttpStatus(record?.code) ?? (message === undefined ? null : readExplicitProviderStatusCode(message));
+  const providerErrorCode = readErrorCode(providerError?.status) ?? readErrorCode(providerError?.code)
+    ?? readErrorCode(data?.providerErrorCode) ?? readErrorCode(record?.providerErrorCode)
+    ?? (statusCode === null ? null : readErrorCode(data?.code) ?? (rpcCode === null ? readErrorCode(record?.code) : null));
+  const foreignMessage = message === undefined ? null : { kind: 'foreign_text', text: message } as const;
+  if (statusCode !== null || providerErrorCode !== null) {
+    return { kind: 'provider_response', statusCode, providerErrorCode, requestErrorCode: rpcCode, message: foreignMessage };
+  }
+  if (rpcCode !== null) return { kind: 'acp_request_error', requestErrorCode: rpcCode, message: foreignMessage };
+  return { kind: 'bridge_error', message: foreignMessage };
+}
+
 function readRuntimeAuthClassification(error: unknown): Record<string, unknown> | null {
   return readRecord(readRecord(error)?.runtimeAuthClassification);
 }
@@ -429,10 +466,18 @@ export function classifyPrimarySessionRuntimeIssue(
   const runtimeAuthUsageLimit = buildUsageLimitDetailsFromRuntimeAuthClassification(runtimeAuthClassification);
   const runtimeAuthSource = refineRuntimeAuthClassificationSource(runtimeAuthClassification);
   const providerProcessExitAfterSwitch = readProviderProcessExitAfterSwitchDetails(input.error);
+  const agyAcpFailure = provider === 'agy' && (input.cause === 'status_error' || input.cause === 'session_error') && !missingCli
+    ? readAcpFailureDetails(input.error) : undefined;
+  const acpFailure = runtimeAuthSource && agyAcpFailure?.kind !== 'provider_response' ? undefined : agyAcpFailure;
+  const acpFailureSource = acpFailure?.kind === 'provider_response'
+    ? refineProviderFailureSource(input, 'provider_status_error')
+    : acpFailure ? 'unknown' : null;
   const source = missingCli || piBrokerReadinessFailure
     ? 'dependency_failure'
     : runtimeAuthSource
     ? runtimeAuthSource
+    : acpFailureSource
+    ? acpFailureSource
     : input.cause === 'process_exit' && providerProcessExitAfterSwitch
     ? 'provider_process_exit_after_switch'
     : input.cause === 'status_error' || input.cause === 'session_error'
@@ -454,14 +499,16 @@ export function classifyPrimarySessionRuntimeIssue(
     scope: 'primary_session',
     status: 'failed',
     code: temporaryThrottle === null
-      ? (missingCli ? 'provider_cli_not_found' : null) ?? piBrokerReadinessFailure?.code ?? piProviderFailure?.code ?? source
+      ? (missingCli ? 'provider_cli_not_found' : null) ?? piBrokerReadinessFailure?.code ?? piProviderFailure?.code
+        ?? (source === 'unknown' && acpFailure?.kind === 'bridge_error' ? 'acp_bridge_error' : null)
+        ?? (source === 'unknown' && acpFailure?.kind === 'acp_request_error' ? 'acp_request_error' : null) ?? source
       : 'provider_temporary_throttle',
     source,
     occurredAt,
     ...(sessionSeq === null ? {} : { sessionSeq }),
     ...(provider === null ? {} : { provider }),
     ...(providerTurnId === null ? {} : { providerTurnId }),
-    sanitizedPreview: temporaryThrottle === null
+    ...(acpFailure ? { acpFailure } : { sanitizedPreview: temporaryThrottle === null
       ? missingCli?.message
         ?? piBrokerReadinessFailure?.sanitizedPreview
         ?? piProviderFailure?.sanitizedPreview
@@ -469,7 +516,7 @@ export function classifyPrimarySessionRuntimeIssue(
         ?? buildSafePiTerminalDiagnosticPreview({ provider, error: input.error })
         ?? buildSafeProviderRejectionPreview(input.error)
         ?? sanitizedPreviewBySource[source]
-      : 'Provider is temporarily limiting requests',
+      : 'Provider is temporarily limiting requests' }),
     ...(usageLimit === null ? {} : { usageLimit }),
     ...(temporaryThrottle === null ? {} : { temporaryThrottle }),
     ...(providerProcessExitAfterSwitch ? { providerProcessExitAfterSwitch } : {}),

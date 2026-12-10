@@ -1618,7 +1618,11 @@ export class AcpBackend implements AgentBackend {
             typeof stderrResult.message.detail === 'string' && stderrResult.message.detail.trim()
               ? stderrResult.message.detail
               : 'ACP transport reported an error';
-          this.failPendingResponseWait(new Error(detail));
+          this.failPendingResponseWait(new Error(
+            this.options.agentName === 'agy' && typeof stderrResult.message.error === 'string'
+              ? stderrResult.message.error
+              : detail,
+          ));
         }
       }
     });
@@ -1749,7 +1753,11 @@ export class AcpBackend implements AgentBackend {
                     ? transportMessage.detail
                     : trimmed;
                 const detail = redactBugReportSensitiveText(detailRaw);
-                this.failPendingResponseWait(new Error(detail));
+                this.failPendingResponseWait(new Error(
+                  this.options.agentName === 'agy' && typeof transportMessage.error === 'string'
+                    ? transportMessage.error
+                    : detail,
+                ));
               }
               return;
             }
@@ -1773,8 +1781,9 @@ export class AcpBackend implements AgentBackend {
 
             const redacted = redactBugReportSensitiveText(trimmed);
             const detail = redacted.length > 500 ? `${redacted.slice(0, 500)}…` : redacted;
-            this.emit({ type: 'status', status: 'error', detail });
-            this.failPendingResponseWait(new Error(detail));
+            const error = this.options.agentName === 'agy' ? new Error(raw) : new Error(detail);
+            this.emit({ type: 'status', status: 'error', detail, ...(this.options.agentName === 'agy' ? { error } : {}) });
+            this.failPendingResponseWait(error);
           }
         }
       },
