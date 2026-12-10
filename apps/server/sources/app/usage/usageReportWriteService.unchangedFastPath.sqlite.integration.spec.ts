@@ -1,9 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
 import { db } from "@/storage/db";
-import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { recordUsageReportForAccount } from "./usageReportWriteService";
 
@@ -171,9 +170,19 @@ describe("recordUsageReportForAccount: unchanged reports skip the transaction", 
             select: { data: true },
         })).resolves.toEqual({ data: usage(13) });
 
-        await expect(withTransactionBoundary("unavailable", async () =>
-            await recordUsageReportForAccount({ userId, sessionId, key: "claude", ...usage(14) })))
-            .rejects.toSatisfy(isTransactionAcquisitionUnavailableError);
+        // An unavailable write connection is waited for, not failed: the write keeps asking, and commits
+        // once transactions start again.
+        const unavailable = installTransactionBoundary("unavailable");
+        const waiting = recordUsageReportForAccount({ userId, sessionId, key: "claude", ...usage(14) });
+        let settled = false;
+        void waiting.then(() => { settled = true; }, () => { settled = true; });
+        try {
+            await vi.waitFor(() => expect(unavailable.attempts()).toBeGreaterThan(2), { timeout: 10_000, interval: 20 });
+            expect(settled).toBe(false);
+        } finally {
+            unavailable.restore();
+        }
+        await expect(waiting).resolves.toMatchObject({ ok: true, changed: true, usageData: usage(14) });
     });
 
     it("still answers session-not-found through the transaction when the reporter does not own the session", async () => {
