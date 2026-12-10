@@ -7,14 +7,11 @@ export {
   DEFAULT_NOTIFICATIONS_SETTINGS_V1,
   DEFAULT_SESSION_AGENT_SPAWN_POLICY_V1,
   DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING,
-  DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE,
   DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1,
   SESSION_PENDING_QUEUE_DELIVERY_TIMINGS,
-  SESSION_PENDING_QUEUE_DRAIN_MODES,
   accountSettingsParse,
   getNotificationsSettingsV1FromAccountSettings,
   SessionPendingQueueDeliveryTimingSchema,
-  SessionPendingQueueDrainModeSchema,
   SessionAgentSpawnPolicyV1Schema,
   UsageLimitRecoverySettingsV1Schema,
   type AccountSettings,
@@ -22,7 +19,6 @@ export {
   type NotificationsSettingsV1,
   type SessionAgentSpawnPolicyV1,
   type SessionPendingQueueDeliveryTiming,
-  type SessionPendingQueueDrainMode,
   type UsageLimitRecoverySettingsV1,
 } from './accountSettings.js';
 

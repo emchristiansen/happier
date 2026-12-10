@@ -197,3 +197,62 @@ describe('MessageQueue2 claimed-row batches', () => {
     });
   });
 });
+
+describe('MessageQueue2 claimed-row order and room', () => {
+  it('keeps fresh claims in claim order, ahead of local input', async () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    queue.push('local', 'remote');
+    for (const localId of ['l0', 'l1', 'l2']) {
+      queue.pushClaimed(localId, 'remote', {
+        userMessageLocalId: localId, providerAcceptancePending: true,
+        pendingProviderAction: 'send', pendingRequestedAction: enqueue,
+      });
+    }
+    const batch = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
+    expect(batch).toMatchObject({ userMessageLocalIds: ['l0'], riderLocalIds: ['l1', 'l2'] });
+    await expect(queue.waitForMessagesAndGetAsString()).resolves.toMatchObject({ message: 'local' });
+  });
+
+  it('puts a returned batch back ahead of rows claimed after it', async () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    pushClaimed(queue, 'later claim', 'l1', { mode: 'plan' });
+    queue.unshift('returned batch', 'remote', {
+      userMessageLocalId: 'l0', providerAcceptancePending: true,
+      pendingProviderAction: 'send', pendingRequestedAction: enqueue,
+    });
+    await expect(queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits }))
+      .resolves.toMatchObject({ message: 'returned batch', userMessageLocalIds: ['l0'] });
+  });
+
+  it('keeps an unclaimed front push at the very front', async () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    pushClaimed(queue, 'claimed', 'l0');
+    queue.unshift('control', 'remote');
+    await expect(queue.waitForMessagesAndGetAsString()).resolves.toMatchObject({ message: 'control' });
+  });
+
+  it('delivers claimed rows before a clear instead of dropping them, and still drops local input', async () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    pushClaimed(queue, 'one', 'l0');
+    queue.push('local draft', 'remote');
+    pushClaimed(queue, 'two', 'l1');
+    queue.pushIsolateAndClear('/clear', 'remote', { userMessageLocalId: 'l2', providerAcceptancePending: true, pendingProviderAction: 'send' });
+    const first = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
+    expect(first).toMatchObject({ userMessageLocalIds: ['l0'], riderLocalIds: ['l1'] });
+    const second = await queue.waitForMessagesAndGetAsString(undefined, { claimedRowBatchLimits: limits });
+    expect(second).toMatchObject({ message: '/clear', isolate: true, userMessageLocalIds: ['l2'] });
+    expect(queue.size()).toBe(0);
+  });
+
+  it('reports room only while the queue holds one batchable run under both limits', () => {
+    const queue = new MessageQueue2<string>((mode) => mode);
+    expect(queue.claimedRowBatchHasRoom(limits)).toBe(false);
+    pushClaimed(queue, 'one', 'l0');
+    expect(queue.claimedRowBatchHasRoom(limits)).toBe(true);
+    expect(queue.claimedRowBatchHasRoom({ maxMessages: 1, maxTextBytes: 65_536 })).toBe(false);
+    expect(queue.claimedRowBatchHasRoom({ maxMessages: 16, maxTextBytes: 3 })).toBe(false);
+    queue.push('local', 'remote');
+    expect(queue.claimedRowBatchHasRoom(limits)).toBe(false);
+    expect(queue.claimedRowLocalIds()).toEqual(['l0']);
+  });
+});

@@ -314,12 +314,6 @@ export type UsageLimitRecoverySettingsV1 = z.infer<typeof UsageLimitRecoverySett
 export const DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1: UsageLimitRecoverySettingsV1 =
   UsageLimitRecoverySettingsV1Schema.parse({});
 
-export const SESSION_PENDING_QUEUE_DRAIN_MODES = ['one_at_a_time', 'drain_all'] as const;
-export const DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE = 'one_at_a_time' as const;
-export const SessionPendingQueueDrainModeSchema = lazySchema(() => z
-  .enum(SESSION_PENDING_QUEUE_DRAIN_MODES)
-  .catch(DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE));
-export type SessionPendingQueueDrainMode = z.infer<typeof SessionPendingQueueDrainModeSchema>;
 
 export const SESSION_PENDING_QUEUE_DELIVERY_TIMINGS = ['after_foreground_ready', 'after_runtime_idle'] as const;
 export const DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING = 'after_foreground_ready' as const;
@@ -390,7 +384,6 @@ export const AccountSettingsSchema = lazySchema(() => z.preprocess(
       notificationsSettingsV1: NotificationsSettingsV1Schema.default(DEFAULT_NOTIFICATIONS_SETTINGS_V1),
       usageLimitRecoverySettingsV1: UsageLimitRecoverySettingsV1Schema.default(DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1),
       executionRunsNotifyParentOnCompletionDefault: z.boolean().default(false),
-      sessionPendingQueueDrainMode: SessionPendingQueueDrainModeSchema.default(DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE),
       sessionPendingQueueDeliveryTiming: SessionPendingQueueDeliveryTimingSchema.default(
         DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING,
       ),

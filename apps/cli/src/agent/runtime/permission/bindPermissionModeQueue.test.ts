@@ -66,6 +66,8 @@ describe('registerPermissionModeMessageQueueBinding', () => {
           queueCalls.push({ type: 'push', message, mode, providerPromptMeta: options?.providerPromptMeta }),
         unshift: (message: PermissionModeQueuedPrompt, mode: { permissionMode: PermissionMode }, options) =>
           queueCalls.push({ type: 'push', message, mode, providerPromptMeta: options?.providerPromptMeta }),
+        pushClaimed: (message: PermissionModeQueuedPrompt, mode: { permissionMode: PermissionMode }, options) =>
+          queueCalls.push({ type: 'push', message, mode, providerPromptMeta: options?.providerPromptMeta }),
         pushIsolateAndClear: (message: PermissionModeQueuedPrompt, mode: { permissionMode: PermissionMode }, options) =>
           queueCalls.push({ type: 'clear', message, mode, providerPromptMeta: options?.providerPromptMeta }),
       },

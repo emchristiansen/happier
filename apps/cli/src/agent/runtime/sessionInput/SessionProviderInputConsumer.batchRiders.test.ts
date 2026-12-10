@@ -43,16 +43,14 @@ describe('SessionProviderInputConsumer claimed-row batches', () => {
     expect(bindPendingBatchRiders).toHaveBeenCalledExactlyOnceWith({ carrierLocalId: 'l0', riderLocalIds: ['l1', 'l2'] });
   });
 
-  it('delivers claimed rows one at a time when it has no limits', async () => {
+  it('uses the named batch limits when it is given none', async () => {
     const bindPendingBatchRiders = vi.fn();
     const consumer = createSessionProviderInputConsumer({
-      messageQueue: queueWithClaimedRows(2),
+      messageQueue: queueWithClaimedRows(20),
       session: session({ bindPendingBatchRiders }),
     });
     const batch = await consumer.waitForNextInput({ abortSignal: new AbortController().signal });
-    expect(batch).toMatchObject({ message: 'message 0', userMessageLocalIds: ['l0'] });
-    expect(batch?.riderLocalIds).toBeUndefined();
-    expect(bindPendingBatchRiders).not.toHaveBeenCalled();
+    expect(batch?.riderLocalIds).toHaveLength(PENDING_QUEUE_BATCH_LIMITS.maxMessages - 1);
   });
 
   it('delivers claimed rows one at a time when its session cannot bind riders', async () => {
