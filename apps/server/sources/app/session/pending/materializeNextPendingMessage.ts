@@ -1,5 +1,9 @@
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
-import { reofferPendingRowAsNewInTx, reofferRecoverablePendingRowsInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
+import {
+    reofferPendingRowAsNewInTx,
+    reofferRecoverablePendingRowsInTx,
+    retireConsumedPendingRowIfCommittedInTx,
+} from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
 import {
@@ -126,6 +130,18 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
             if (!claimed) return null;
             if (readPendingLocalId(claimed.localId) === null) {
                 return { ok: false, error: "invalid-params" };
+            }
+            const retired = await retireConsumedPendingRowIfCommittedInTx(tx, params.sessionId, {
+                localId: claimed.localId,
+                content: claimed.content,
+                messageRole: claimed.messageRole,
+                deliveryState: "delivering",
+                sentAt: claimed.sentAt,
+                createdAt: claimed.createdAt,
+            });
+            if (retired) {
+                params.recordChange(retired);
+                return await tryRejoinProviderClaimInTx(params);
             }
             if (claimed.providerAction === null) {
                 params.recordChange(await reofferPendingRowAsNewInTx(tx, params.sessionId, claimed.localId, new Date()));
@@ -683,8 +699,32 @@ async function materializeNextPendingMessageInTx(
                         existing: existingTranscriptMessage,
                         pending: { content, messageRole },
                     });
-                    if (!compatibility.ok) {
-                        changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    if (compatibility.ok) {
+                        const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
+                            localId,
+                            content,
+                            messageRole,
+                            deliveryState: null,
+                            sentAt: nextPending.sentAt,
+                            createdAt: nextPending.createdAt,
+                        });
+                        if (retired) changes.push(retired);
+                        return await selectAndClaim();
+                    }
+                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    return await selectAndClaim();
+                }
+                if (localId.startsWith("send-as-new-")) {
+                    const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
+                        localId,
+                        content,
+                        messageRole,
+                        deliveryState: null,
+                        sentAt: nextPending.sentAt,
+                        createdAt: nextPending.createdAt,
+                    });
+                    if (retired) {
+                        changes.push(retired);
                         return await selectAndClaim();
                     }
                 }
