@@ -434,7 +434,7 @@ export async function runGemini(opts: {
     }
     const queueDeliveryOptions = {
       providerPromptMeta: message.meta,
-      sentAtMs: message.createdAt ?? null,
+      ...(message.createdAt === undefined ? {} : { sentAtMs: message.createdAt }),
       ...(pendingProviderAction ? { pendingProviderAction: pendingProviderAction === 'steer' ? 'send' as const : pendingProviderAction } : {}),
       ...(deliveryInfo?.pendingRequestedAction ? { pendingRequestedAction: deliveryInfo.pendingRequestedAction } : {}),
       userMessageLocalId: message.localId ?? null,
