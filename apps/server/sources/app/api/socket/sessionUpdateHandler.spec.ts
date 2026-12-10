@@ -1571,6 +1571,54 @@ describe("sessionUpdateHandler", () => {
         expect(later).toHaveBeenCalledOnce();
     });
 
+    it("answers every joined materialization with the claim's error, then runs the same request again", async () => {
+        let releaseMessage!: () => void;
+        createSessionMessage.mockImplementationOnce(async () => await new Promise((resolve) => {
+            releaseMessage = () => resolve({ ok: false, error: "invalid-params" });
+        }));
+        const socket = createFakeSocket();
+        registerSessionUpdateHandler(
+            "user-1",
+            socket as any,
+            { connectionType: "session-scoped", socket: socket as any, userId: "user-1", sessionId: "s-retry-error" } as any,
+            {
+                presence: { resolveCurrentPublisher, runAsCurrentPublisher, runAsCurrentPublisherInTx },
+                binding: { accountId: "user-1", machineId: "machine-1", sessionId: "s-retry-error" },
+            },
+        );
+        const heldMessage = getSocketHandler(socket, "message")({
+            sid: "s-retry-error",
+            message: { t: "plain", v: { type: "agent", text: "held" } },
+        }, vi.fn());
+        await vi.waitFor(() => expect(typeof releaseMessage).toBe("function"));
+
+        materializeNextPendingMessageForCurrentPublisher.mockRejectedValueOnce(new Error("claim failed"));
+        const request = {
+            sid: "s-retry-error",
+            deliveryState: "provider",
+            deliveryTiming: "after_foreground_ready",
+            foregroundState: "ready",
+        };
+        const first = vi.fn();
+        const retry = vi.fn();
+        const handler = getSocketHandler(socket, "pending-materialize-next");
+        const pending = [handler(request, first), handler(request, retry)];
+        releaseMessage();
+        await Promise.all([heldMessage, ...pending]);
+
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
+        expect(first).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledWith(first.mock.calls[0]![0]);
+        expect(first.mock.calls[0]![0]).toMatchObject({ ok: false });
+
+        // The error cleared the outstanding request: the same request makes a claim of its own.
+        const later = vi.fn();
+        await handler(request, later);
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(2);
+        expect(later).toHaveBeenCalledOnce();
+    });
+
     it("sends no early refusal while the socket mutation queue is held, and answers once with the claim's own result when it completes in its place", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);

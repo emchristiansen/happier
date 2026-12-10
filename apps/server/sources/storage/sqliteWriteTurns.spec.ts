@@ -174,4 +174,48 @@ describe("SQLite write turns", () => {
         await Promise.all([first, second]);
         expect(order).toEqual(["first", "second"]);
     });
+
+    it("bounds a nested writer's transaction after it retook the turn the outer one lost, so the next writer goes on", async () => {
+        vi.useFakeTimers();
+        const turns = createSqliteWriteTurns();
+        const TIMEOUT_MS = 10_000;
+        const bound = { kind: "transaction-start" as const, timeoutMs: TIMEOUT_MS };
+        let releaseInner!: () => void;
+        const innerGate = new Promise<void>((resolve) => { releaseInner = resolve; });
+        let innerStarted = false;
+        // The outer transaction starts and its body waits for a nested writer, which joins the outer turn.
+        void turns.run({
+            bound,
+            callSite: () => "outer",
+            writer: async (outer) => {
+                outer.transactionStarted();
+                await turns.run({
+                    bound,
+                    callSite: () => "inner",
+                    writer: async (inner) => {
+                        await innerGate;
+                        // The outer turn ended at its bound meanwhile: the nested writer takes it again
+                        // at the back, starts its transaction, and never settles.
+                        expect(inner.isHeld()).toBe(false);
+                        await inner.retake();
+                        inner.transactionStarted();
+                        innerStarted = true;
+                        await new Promise<never>(() => {});
+                    },
+                });
+            },
+        });
+        await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+        releaseInner();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(innerStarted).toBe(true);
+
+        const next = turns.run({ bound, callSite: () => undefined, writer: async () => "next" });
+        let settled = false;
+        void next.then(() => { settled = true; });
+        await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(next).resolves.toBe("next");
+    });
 });

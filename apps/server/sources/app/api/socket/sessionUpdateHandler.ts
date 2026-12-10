@@ -96,14 +96,26 @@ function resolveSocketSuppliedMessageRole(data: unknown): unknown {
 
 /**
  * Identifies a pending materialization request by its event and its whole payload, with object keys in a
- * fixed order: two requests are the same exactly when a runner sent the same thing twice.
+ * fixed order: two requests are the same exactly when a runner sent the same thing twice. A payload that
+ * cannot be serialized has no key and joins nothing.
  */
-function readOutstandingMaterializationKey(event: string, data: unknown): string {
-    return `${event}:${JSON.stringify(data ?? null, (_key, value: unknown) => (
-        value && typeof value === "object" && !Array.isArray(value)
-            ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-            : value
-    ))}`;
+type OutstandingMaterializationKey =
+    | Readonly<{ kind: "payload"; key: string }>
+    | Readonly<{ kind: "unserializable" }>;
+
+function readOutstandingMaterializationKey(event: string, data: unknown): OutstandingMaterializationKey {
+    try {
+        return {
+            kind: "payload",
+            key: `${event}:${JSON.stringify(data ?? null, (_key, value: unknown) => (
+                value && typeof value === "object" && !Array.isArray(value)
+                    ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+                    : value
+            ))}`,
+        };
+    } catch {
+        return { kind: "unserializable" };
+    }
 }
 
 function canMutateSocketSession(connection: ClientConnection, sessionId: string): boolean {
@@ -1152,18 +1164,28 @@ export function sessionUpdateHandler(
         // Answered when the claim completes: it waits its turn for the write connection, and the runner's
         // ACK timeout (90 s since 2026-12-09, above Eric's 60 s floor) is longer than any such wait should be.
         // A request equal to one this socket already has outstanding (a runner's retry after its ACK timed
-        // out) joins that one and gets its answer, so retries never queue another claim behind it.
+        // out) joins that one and gets its answer, so retries never queue another claim behind it. Two equal
+        // "next" requests would get the same message anyway: the second rejoins the row the first claimed
+        // (`tryRejoinProviderClaimInTx`) unless the runner lists it in `heldLocalIds`, which makes it a
+        // different request.
         const requestKey = readOutstandingMaterializationKey(materializeEvent, data);
-        const joined = outstandingMaterializations.get(requestKey);
+        const joined = requestKey.kind === "payload" ? outstandingMaterializations.get(requestKey.key) : undefined;
         if (joined) {
             if (typeof callback === 'function') joined.push(callback);
             return;
         }
         const callbacks: Array<(response: any) => void> = typeof callback === 'function' ? [callback] : [];
-        outstandingMaterializations.set(requestKey, callbacks);
+        if (requestKey.kind === "payload") outstandingMaterializations.set(requestKey.key, callbacks);
+        const forget = (): void => {
+            if (requestKey.kind === "payload" && outstandingMaterializations.get(requestKey.key) === callbacks) {
+                outstandingMaterializations.delete(requestKey.key);
+            }
+        };
+        let answered = false;
         const respond = (response: any) => {
-            if (outstandingMaterializations.get(requestKey) !== callbacks) return;
-            outstandingMaterializations.delete(requestKey);
+            if (answered) return;
+            answered = true;
+            forget();
             for (const answer of callbacks) answer(response);
         };
         try {
@@ -1422,7 +1444,7 @@ export function sessionUpdateHandler(
             respond({ ok: false, error: 'internal' });
         } finally {
             // Every path answers; this only keeps a request that somehow did not from swallowing later ones.
-            if (outstandingMaterializations.get(requestKey) === callbacks) outstandingMaterializations.delete(requestKey);
+            forget();
         }
     };
     socket.on('pending-materialize-next', (data, callback) => handlePendingMaterialize(data, callback));

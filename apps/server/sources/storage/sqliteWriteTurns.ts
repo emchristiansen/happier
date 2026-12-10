@@ -67,11 +67,13 @@ export function createSqliteWriteTurns() {
     }>): Promise<T> => {
         const outer = context.getStore();
         if (outer?.isHeld()) {
-            // The outer writer's transaction decides when the shared turn ends.
+            // The inner writer shares the outer turn. Its transaction starting arms the turn's bound (it can
+            // start only after Prisma ended the outer one), so an inner body that never settles still ends
+            // the turn; its settling leaves the bound to the outer writer, whose own settling decides the rest.
             return await params.writer({
                 isHeld: outer.isHeld,
                 retake: outer.retake,
-                transactionStarted: () => {},
+                transactionStarted: outer.transactionStarted,
                 transactionSettled: () => {},
             });
         }
