@@ -1508,7 +1508,7 @@ describe("sessionUpdateHandler", () => {
         expect(buildNewMessageUpdate).not.toHaveBeenCalled();
     });
 
-    it("answers typed transaction unavailability before the runner's ACK timeout while the socket mutation queue is held, then completes the claim in its place without a second answer", async () => {
+    it("sends no early refusal while the socket mutation queue is held, and answers once with the claim's own result when it completes in its place", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);
         try {
@@ -1541,23 +1541,21 @@ describe("sessionUpdateHandler", () => {
                 foregroundState: "ready",
             }, callback);
 
-            await vi.advanceTimersByTimeAsync(9_500);
-            const callbackAtDeadline = callback.mock.calls.map((call) => call[0]);
-            const materializerCallsAtDeadline = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
+            // Longer than the old 9 s answer-by refusal, still inside the runner's 90 s ACK timeout.
+            await vi.advanceTimersByTimeAsync(60_000);
+            const callbackWhileHeld = callback.mock.calls.length;
+            const materializerCallsWhileHeld = materializeNextPendingMessageForCurrentPublisher.mock.calls.length;
 
             releaseMessage();
             await vi.runAllTimersAsync();
             await Promise.all([heldMessage, materialization]);
-            expect(callbackAtDeadline).toContainEqual({
-                ok: false,
-                error: "transaction-unavailable",
-                retryAfterMs: expect.any(Number),
-            });
-            expect(materializerCallsAtDeadline).toBe(0);
-            // The claim kept its place behind the held message and ran once it was released; the runner's
-            // next request rejoins what it committed, so its own result is not sent after the refusal.
+            expect(callbackWhileHeld).toBe(0);
+            expect(materializerCallsWhileHeld).toBe(0);
+            // The claim kept its place behind the held message, ran once it was released, and its own
+            // result is the one answer.
             expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
             expect(callback).toHaveBeenCalledOnce();
+            expect(callback).toHaveBeenCalledWith({ ok: false, error: "internal" });
         } finally {
             vi.useRealTimers();
         }
