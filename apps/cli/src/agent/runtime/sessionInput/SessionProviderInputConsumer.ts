@@ -3,6 +3,7 @@ import { readAuthenticationStatus, isPermanentRequestError } from '@/api/client/
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { PendingInputRetryEpisode } from '@/api/session/pendingInputRetryEpisode';
 import { logger } from '@/ui/logger';
+import { EmptyPassBackoff } from '@/agent/runtime/sessionInput/emptyPassBackoff';
 import {
   DEFAULT_SESSION_METADATA_WAIT_RETRY_BACKOFF_MS,
   waitForSessionMetadataRetryBackoff,
@@ -616,6 +617,7 @@ async function pumpPendingWhileActive(
   }>,
 ): Promise<void> {
   const retryEpisode = opts.retryEpisode;
+  const emptyPasses = new EmptyPassBackoff();
   while (!opts.abortSignal.aborted && (opts.shouldContinue?.() ?? true)) {
     const wakeController = new AbortController();
     const onAbort = () => wakeController.abort(opts.abortSignal.reason);
@@ -637,8 +639,10 @@ async function pumpPendingWhileActive(
         opts.abortSignal.aborted || !(opts.shouldContinue?.() ?? true)
         || result.stoppedReason === 'aborted' || result.stoppedReason === 'auth_failure'
       ) return;
+      if (result.materialized > 0) emptyPasses.reset();
       if (passDirty) {
         retryEpisode.freshEvent();
+        if (result.materialized === 0) await emptyPasses.afterEmptyPass(opts.abortSignal);
         continue;
       }
       const state = retryEpisode.state;
@@ -658,6 +662,7 @@ async function pumpPendingWhileActive(
       }
       if (!await armedWake) return;
       retryEpisode.freshEvent();
+      if (result.materialized === 0) await emptyPasses.afterEmptyPass(opts.abortSignal);
     } finally {
       opts.abortSignal.removeEventListener('abort', onAbort);
       wakeController.abort('active-turn-pending-pass-complete');
@@ -720,6 +725,16 @@ async function waitForNextInput<Mode, Message>(
 ): Promise<MessageBatch<Mode, Message> | null> {
   const metadataWaitRetryBackoffMs = opts.metadataWaitRetryBackoffMs ?? DEFAULT_SESSION_METADATA_WAIT_RETRY_BACKOFF_MS;
   const retryEpisode = opts.retryEpisode;
+  // Every pass that reaches a wake below found no input. Local input is a real change and ends
+  // the streak; a storm of other wakes is paced (timer-driven retries keep their own schedule).
+  const emptyPasses = new EmptyPassBackoff();
+  const paceEmptyWake = async (winner: WakeWinner): Promise<void> => {
+    if (winner.kind === 'queue') {
+      emptyPasses.reset();
+      return;
+    }
+    await emptyPasses.afterEmptyPass(opts.abortSignal);
+  };
 
   while (!opts.abortSignal.aborted && opts.isProviderInputAdmissionOpen()) {
     // Arm before the complete pass: an event during any await dirties the pass.
@@ -768,7 +783,9 @@ async function waitForNextInput<Mode, Message>(
       if (batch) return batch;
       if (opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
       if (passDirty) {
-        if (!await applyWake(await wakePromise)) return null;
+        const winner = await wakePromise;
+        if (!await applyWake(winner)) return null;
+        await paceEmptyWake(winner);
         continue;
       }
       const state = retryEpisode.state;
@@ -799,7 +816,9 @@ async function waitForNextInput<Mode, Message>(
         if (recheckOrWake.kind === 'wake' && !await applyWake(recheckOrWake.winner)) return null;
         continue;
       }
-      if (!await applyWake(await wakePromise)) return null;
+      const winner = await wakePromise;
+      if (!await applyWake(winner)) return null;
+      await paceEmptyWake(winner);
     } finally {
       controller.abort('sessionProviderInputConsumer-pass-complete');
       opts.abortSignal.removeEventListener('abort', onAbort);

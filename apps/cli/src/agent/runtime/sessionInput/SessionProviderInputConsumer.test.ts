@@ -1071,6 +1071,33 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
     }
   });
 
+  // The spin of 2026-12-10: input held by provider custody answered no_pending while eligibility
+  // wakes kept arriving, about 30 server requests a second.
+  it('paces a storm of eligibility wakes that find no input', async () => {
+    const abortController = new AbortController();
+    const materializeNextPendingMessageSafely = vi.fn(async () => ({ type: 'no_pending' as const }));
+    const consumer = createSessionProviderInputConsumer({
+      messageQueue: new MessageQueue2<TestMode>(() => 'hash'),
+      session: {
+        waitForProviderInputAdmission: async (signal) => !signal.aborted,
+        materializeNextPendingMessageSafely,
+        // Every wait is answered at once, as the custody wakes were.
+        waitForPendingEligibilityUpdate: async () => true,
+      },
+      reconcileWhenEmpty: 'skip',
+    });
+    const waiting = consumer.waitForNextInput({ abortSignal: abortController.signal });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // Unpaced, this loop makes thousands of passes a second; the backoff allows about a dozen.
+      expect(materializeNextPendingMessageSafely.mock.calls.length).toBeGreaterThan(8);
+      expect(materializeNextPendingMessageSafely.mock.calls.length).toBeLessThan(30);
+    } finally {
+      abortController.abort();
+      await waiting;
+    }
+  });
+
   it('serializes overlapping waits without duplicating queued messages', async () => {
     const messageQueue = new MessageQueue2<TestMode>(() => 'hash');
     const firstAbortController = new AbortController();
