@@ -177,14 +177,13 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     const serialize = async <T>(
         socket: object,
         operation: () => Promise<T>,
-        options: Readonly<{ deadlineAtMs?: number }> = {},
     ): Promise<T> => {
         let lock = operationLocks.get(socket);
         if (!lock) {
             lock = new AsyncLock();
             operationLocks.set(socket, lock);
         }
-        return await lock.inLock(operation, options);
+        return await lock.inLock(operation);
     };
 
     const registerOnce = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date): Promise<RegisterPublisherResult> => {
@@ -844,7 +843,6 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     const runAsCurrentPublisherInTx = async <T>(params: Readonly<{
         socket: object;
         binding: PublisherBinding;
-        deadlineAtMs: number;
         action: (
             publisher: Extract<CurrentPublisherResult, { status: "current" }>,
             tx: Tx,
@@ -863,10 +861,10 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     outcome: { status: "current" as const, value: await params.action(publisher, tx) },
                     reachability: resolved.reachability,
                 };
-            }, { deadlineAtMs: params.deadlineAtMs });
+            });
             await publishReachability(params.binding.sessionId, committed.reachability);
             return committed.outcome;
-        }, { deadlineAtMs: params.deadlineAtMs });
+        });
     };
 
     /**
