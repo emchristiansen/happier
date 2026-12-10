@@ -32,6 +32,9 @@ function timed(
  * timed against the write turn (`SqliteWriteTurns.timeStatement`), so the write-connection
  * diagnostics can name a slow statement by model and operation. Everything else, assignments
  * included (`afterTx` keeps its callbacks on the client), reaches the client unchanged.
+ *
+ * A timed statement starts when it is called and is a plain promise, not Prisma's lazy one; inside an
+ * interactive transaction every statement is awaited where it is made, so nothing relies on the laziness.
  */
 export function timeTransactionStatements<Tx extends object>(
     tx: Tx,

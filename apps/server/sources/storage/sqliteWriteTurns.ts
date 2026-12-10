@@ -219,6 +219,9 @@ export function createSqliteWriteTurns() {
      * as in flight while it runs, and among the turn's slow statements if it took at least
      * `SLOW_SQLITE_STATEMENT_THRESHOLD_MS`. The time is from the call to its settling, so it includes
      * the event loop's delay in seeing the answer. Without a current turn (Postgres, MySQL) it only runs.
+     * Statements run side by side in one turn (a Promise.all in a transaction body) share one in-flight
+     * slot: the later start replaces the earlier, so `statementInFlight` names at most one of them. Their
+     * durations are each measured from their own call, so each still overlaps the others' time.
      */
     const timeStatement = async <T>(statement: SqliteStatementName, run: () => PromiseLike<T> | T): Promise<T> => {
         const turn = current;
