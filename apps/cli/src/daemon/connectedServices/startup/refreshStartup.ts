@@ -1,6 +1,6 @@
 import type { ApiClient } from '@/api/api';
 import type { Credentials } from '@/persistence';
-import { TIMEOUT_FLOOR_MS, type AccountSettings } from '@happier-dev/protocol';
+import type { AccountSettings } from '@happier-dev/protocol';
 import packageJson from '../../../../package.json';
 import { logger } from '@/ui/logger';
 import { buildDoctorRuntimeDiagnostics } from '@/ui/doctorRuntimeDiagnostics';
@@ -78,8 +78,7 @@ export function startConnectedServiceRefreshStartup(input: Readonly<{
   const refreshLeaseMs = input.resolvePositiveIntEnv(
     input.env.HAPPIER_CONNECTED_SERVICES_REFRESH_LEASE_MS,
     2 * 60_000,
-    // Eric, 2026-12-09: timeouts are at least 60 s; an override of this lease cannot go under the floor (was 10 s).
-    { min: TIMEOUT_FLOOR_MS, max: 30 * 60_000 },
+    { min: 10_000, max: 30 * 60_000 },
   );
   const refreshLeaseContentionWaitMaxMs = input.resolvePositiveIntEnv(
     input.env.HAPPIER_CONNECTED_SERVICES_REFRESH_LEASE_CONTENTION_WAIT_MAX_MS,

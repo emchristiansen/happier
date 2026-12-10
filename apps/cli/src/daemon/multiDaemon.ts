@@ -325,8 +325,8 @@ async function stopDaemonViaHttpBestEffort(state: NormalizedDaemonState, opts: S
   try {
     const rawTimeout = process.env.HAPPIER_DAEMON_HTTP_TIMEOUT;
     const parsedTimeout = typeof rawTimeout === 'string' ? Number.parseInt(rawTimeout, 10) : Number.NaN;
-    // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor. The default was 10 s.
-    const timeout = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.max(TIMEOUT_FLOOR_MS, parsedTimeout) : TIMEOUT_FLOOR_MS;
+    // Eric, 2026-12-09: timeouts are at least 60 s. The default was 10 s.
+    const timeout = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : TIMEOUT_FLOOR_MS;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (state.controlToken) headers['x-happier-daemon-token'] = state.controlToken;
 

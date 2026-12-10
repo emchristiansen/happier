@@ -101,7 +101,7 @@ describe('systemd user resource governor', () => {
         '--property=MemoryHigh',
       ],
       expect.objectContaining({
-        timeout: 1_000,
+        timeout: 60_000,
         env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/501/bus' },
       }),
     );

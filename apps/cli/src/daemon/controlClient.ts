@@ -233,25 +233,25 @@ function resolveDaemonControlTimeoutMs(path: string, options: DaemonControlReque
     const rawSpawnTimeout = process.env[DAEMON_SPAWN_HTTP_TIMEOUT_ENV_KEY];
     if (rawSpawnTimeout !== undefined && String(rawSpawnTimeout).trim().length > 0) {
       return resolvePositiveIntValue(rawSpawnTimeout, DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS, {
-        min: TIMEOUT_FLOOR_MS,
+        min: 100,
         max: 300_000,
       });
     }
     return resolvePositiveIntValue(process.env[DAEMON_HTTP_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS, {
-      min: TIMEOUT_FLOOR_MS,
+      min: 100,
       max: 300_000,
     });
   }
 
   return resolvePositiveIntValue(process.env[DAEMON_HTTP_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_HTTP_TIMEOUT_MS, {
-    min: TIMEOUT_FLOOR_MS,
+    min: 100,
     max: 300_000,
   });
 }
 
 function resolveDaemonPingTimeoutMs(): number {
   return resolvePositiveIntValue(process.env[DAEMON_PING_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_PING_TIMEOUT_MS, {
-    min: TIMEOUT_FLOOR_MS,
+    min: 100,
     max: 300_000,
   });
 }

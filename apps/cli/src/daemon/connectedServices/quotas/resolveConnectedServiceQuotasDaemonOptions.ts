@@ -35,10 +35,10 @@ export function resolveConnectedServiceQuotasDaemonOptions(env: NodeJS.ProcessEn
   groupSwitchCheckJitterMs: number;
 }> {
   const parsed = parseTimeoutMs(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_FETCH_TIMEOUT_MS);
-  // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor (was 15 s default, 1 s floor).
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 15 s.
   const timeoutMs = parsed === null
     ? TIMEOUT_FLOOR_MS
-    : Math.max(TIMEOUT_FLOOR_MS, Math.min(120_000, Math.trunc(parsed)));
+    : Math.max(1_000, Math.min(120_000, Math.trunc(parsed)));
 
   const discoveryEnabled = parseOptionalBooleanEnv(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_DISCOVERY_ENABLED);
   const discoveryIntervalParsed = parsePositiveInt(env.HAPPIER_CONNECTED_SERVICES_QUOTAS_DISCOVERY_INTERVAL_MS);

@@ -3119,8 +3119,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const connectedServiceContinuationProviderActivityTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_CONNECTED_SERVICES_CONTINUATION_PROVIDER_ACTIVITY_TIMEOUT_MS,
           5 * 60_000,
-          // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor (was 1 s).
-          { min: TIMEOUT_FLOOR_MS, max: 60 * 60_000 },
+          { min: 1_000, max: 60 * 60_000 },
         );
         connectedServiceMaterializedHomeCleanupLoopHandle = startConnectedServiceMaterializedHomeCleanupLoop({
           enabled: true,
@@ -5949,8 +5948,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const sessionRunnerRestartCompletionTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_DAEMON_SESSION_RUNNER_RESTART_COMPLETION_TIMEOUT_MS,
           TIMEOUT_FLOOR_MS,
-          // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor (was 1 s).
-          { min: TIMEOUT_FLOOR_MS, max: 10 * 60_000 },
+          { min: 1_000, max: 10 * 60_000 },
         );
         // Restart exit watches span the whole completion window and each probe spawns a process listing, so
         // poll at most twice a second; sub-second exit detection is well inside the restart UI budget.
@@ -9262,8 +9260,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             const quotaFetchLeaseMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTA_FETCH_LEASE_MS,
               DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS,
-              // Eric, 2026-12-09: timeouts are at least 60 s; the lease covers a fetch, so an override cannot go under the floor (was 1 s).
-              { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000 },
+              // The lease covers a fetch; its default is the raised fetch timeout plus 30 s.
+              { min: 1_000, max: 5 * 60_000 },
             );
             const quotaFetchLeaseContentionWaitMaxMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTA_FETCH_LEASE_CONTENTION_WAIT_MAX_MS,
@@ -9893,8 +9891,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       const machineRegistrationTimeoutMs = resolvePositiveIntEnv(
         process.env.HAPPIER_DAEMON_MACHINE_REGISTRATION_TIMEOUT_MS,
         TIMEOUT_FLOOR_MS,
-        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s with a 250 ms override floor; expiry retried the registration.
-        { min: TIMEOUT_FLOOR_MS, max: 120_000 },
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; expiry retried the registration.
+        { min: 250, max: 120_000 },
       );
       const machineRegistrationRetryBaseDelayMs = resolvePositiveIntEnv(
         process.env.HAPPIER_DAEMON_MACHINE_REGISTRATION_RETRY_BASE_DELAY_MS

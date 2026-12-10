@@ -387,10 +387,13 @@ export function createStopSession(params: Readonly<{
   readProcessInstanceFingerprint?: (pid: number) => string | null;
   /** Liveness check for exact-runner Stop; `process.kill(pid, 0)` by default. */
   isProcessAlive?: (pid: number) => boolean;
+  /** Wait for an exact runner's process group to empty after its root exits; EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS by default. */
+  exactRunnerGroupExitTimeoutMs?: number;
 }>): (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult> {
   const { pidToTrackedSession } = params;
   const readProcessInstanceFingerprint = params.readProcessInstanceFingerprint ?? readProcessInstanceFingerprintSync;
   const isProcessAlive = params.isProcessAlive ?? isProcessAliveDefault;
+  const exactRunnerGroupExitTimeoutMs = params.exactRunnerGroupExitTimeoutMs ?? EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS;
   const logPidReuseRefusal = params.logPidReuseRefusal ?? ((message: string): void => logger.warn(message));
   const logWarning = params.logWarning ?? ((message: string, ...args: unknown[]): void => logger.warn(message, ...args));
 
@@ -821,7 +824,7 @@ export function createStopSession(params: Readonly<{
     // runner's whole owned process group gone: a member that survived the root would keep running
     // beside the replacement. Nothing is signalled here; an unproven empty group is incomplete.
     if (exactRunner && process.platform !== 'win32' && !await waitForOwnedRunnerProcessGroupEmpty(exactRunner.pid, {
-      timeoutMs: EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS,
+      timeoutMs: exactRunnerGroupExitTimeoutMs,
       pollIntervalMs: EXACT_RUNNER_GROUP_EXIT_POLL_MS,
     })) {
       logWarning(
