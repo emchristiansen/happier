@@ -259,6 +259,7 @@ function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
                 waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
                 waiterCallSite: writeConnectionActivity.callSiteOf(token),
                 holders: writeConnectionActivity.holders(),
+                turnHolder: sqliteWriteTurns.holder(),
                 quietForMs: writeConnectionActivity.quietForMs(),
             },
             "A transaction has waited for the SQLite write connection past the slow-wait threshold",
@@ -335,11 +336,11 @@ async function attemptUntilCommitted<T>(params: Readonly<{
             if (acquisitionTimeout && sqliteTransactionConfig) {
                 writeConnectionActivity.recordAcquisitionTimeout();
                 // Waiting for the write connection is a wait, not a failure: nothing fails on elapsed time.
-                // The caller holds its turn, so only a write made outside `inTx`, or a statement a timed-out
-                // transaction left running, can hold the connection now. Ask again without spending a retry,
-                // until the connection is acquired. When the connection has not changed hands for longer than
-                // any `inTx` holder may keep it, report that once for this call as a typed diagnostic, and
-                // keep waiting.
+                // The caller holds its turn, and every statement `db` sends to the write client takes a turn too,
+                // so only a statement a timed-out transaction left running can hold the connection now.
+                // Ask again without spending a retry, until the connection is acquired. When the connection
+                // has not changed hands for longer than any `inTx` holder may keep it, report that once for
+                // this call as a typed diagnostic, and keep waiting.
                 const holdBoundMs = sqliteTransactionConfig.timeoutMs + sqliteTransactionConfig.maxWaitMs;
                 const quietForMs = writeConnectionActivity.quietForMs();
                 if (quietForMs >= holdBoundMs && !noProgressReported) {
@@ -349,6 +350,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                         quietForMs,
                         holdBoundMs,
                         holders: writeConnectionActivity.holders(),
+                        turnHolder: sqliteWriteTurns.holder(),
                     };
                     warn(
                         { module: "storage", event: "sqlite-write-connection-no-progress", stall, waitedMs: Date.now() - startedAtMs },

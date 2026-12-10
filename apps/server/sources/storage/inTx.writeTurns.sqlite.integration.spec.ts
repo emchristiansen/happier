@@ -79,6 +79,48 @@ describe("inTx on a real SQLite write connection: arrival order survives ended a
             .resolves.toEqual({ seq: 1 + 25 });
     }, 60_000);
 
+    it("queues single statements sent through db in the same turns, so a claim keeps its arrival place among them", async () => {
+        harness.resetEnv();
+        const account = await db.account.create({
+            data: { publicKey: `pk-in-tx-plain-writes-${randomUUID()}` },
+            select: { id: true },
+        });
+        const committed: string[] = [];
+        let releaseHolder!: () => void;
+        const holderGate = new Promise<void>((resolve) => { releaseHolder = resolve; });
+        let holderEntered!: () => void;
+        const holderIn = new Promise<void>((resolve) => { holderEntered = resolve; });
+        const holder = inTx(async (tx) => {
+            holderEntered();
+            await tx.account.update({ where: { id: account.id }, data: { seq: { increment: 1 } } });
+            await holderGate;
+        });
+        await holderIn;
+
+        // A single statement outside any transaction, as a publisher heartbeat sends it.
+        const plainWrite = (label: string) => db.account
+            .update({ where: { id: account.id }, data: { seq: { increment: 1 } } })
+            .then(() => { committed.push(label); });
+        const before = Array.from({ length: 12 }, (_, index) => plainWrite(`before-${index}`));
+        const claim = inTx(async (tx) => {
+            await tx.account.update({ where: { id: account.id }, data: { seq: { increment: 1 } } });
+        }).then(() => { committed.push("claim"); });
+        const after = Array.from({ length: 12 }, (_, index) => plainWrite(`after-${index}`));
+
+        await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+        releaseHolder();
+        await Promise.all([holder, ...before, claim, ...after]);
+
+        expect(committed).toEqual([
+            ...Array.from({ length: 12 }, (_, index) => `before-${index}`),
+            "claim",
+            ...Array.from({ length: 12 }, (_, index) => `after-${index}`),
+        ]);
+        await expect(db.account.findUniqueOrThrow({ where: { id: account.id }, select: { seq: true } }))
+            .resolves.toEqual({ seq: 1 + 25 });
+    }, 60_000);
+
+
     it("passes the turn on when a transaction body never settles, once Prisma has ended its transaction", async () => {
         harness.resetEnv({ HAPPIER_DB_TX_TIMEOUT_MS: String(SHORT_TIMEOUT_MS) });
         const account = await db.account.create({

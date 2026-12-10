@@ -143,21 +143,56 @@ function isModelDelegateProperty(prop: string | symbol, value: unknown): prop is
         && typeof value === "object";
 }
 
-function routeModelDelegate(writeDelegate: object, readDelegate: object): object {
+/**
+ * How `db` sends a statement to the write client. `direct` hands out the client's own methods
+ * (Postgres, MySQL and PGlite, whose pools hold more than one connection). `in-write-turn` runs each
+ * statement through the SQLite write turns, so it waits for its place like every other writer
+ * (`runOnSqliteWriteConnection` in sqliteWriteTurns.ts).
+ */
+export type WriteConnectionAccess =
+    | Readonly<{ kind: "direct" }>
+    | Readonly<{ kind: "in-write-turn"; run: (statement: () => unknown, registration: Error) => unknown }>;
+
+/** The client methods, beside the model delegates, that send statements to the connection. */
+export const WRITE_CLIENT_STATEMENT_METHODS: ReadonlySet<string> = new Set([
+    "$executeRaw",
+    "$executeRawUnsafe",
+    "$queryRaw",
+    "$queryRawUnsafe",
+    "$transaction",
+]);
+
+function onWriteConnection(value: unknown, owner: object, access: WriteConnectionAccess): unknown {
+    if (typeof value !== "function") return value;
+    const bound = (value as (...args: unknown[]) => unknown).bind(owner);
+    if (access.kind === "direct") return bound;
+    const run = access.run;
+    const inWriteTurn = (...args: unknown[]): unknown => {
+        // Names the caller in the write-connection diagnostics; the runtime formats it only if read.
+        const registration = new Error("write connection statement");
+        Error.captureStackTrace(registration, inWriteTurn);
+        return run(() => bound(...args), registration);
+    };
+    return inWriteTurn;
+}
+
+function routeModelDelegate(writeDelegate: object, readDelegate: object | null, access: WriteConnectionAccess): object {
     // A plain target, so the traps below decide every lookup; assignments (test doubles) land on the
     // write client's delegate, exactly as they did before the read pool existed.
     return new Proxy({}, {
         get: (_target, operation) => {
-            if (typeof operation === "string" && SQLITE_READ_POOL_MODEL_OPERATIONS.has(operation)) {
+            if (readDelegate !== null && typeof operation === "string" && SQLITE_READ_POOL_MODEL_OPERATIONS.has(operation)) {
                 return bindIfFunction(Reflect.get(readDelegate, operation), readDelegate);
             }
-            return bindIfFunction(Reflect.get(writeDelegate, operation), writeDelegate);
+            return onWriteConnection(Reflect.get(writeDelegate, operation), writeDelegate, access);
         },
         set: (_target, operation, value) => Reflect.set(writeDelegate, operation, value),
     });
 }
 
-const routedDelegateCache = new WeakMap<object, Readonly<{ readDelegate: object; routed: object }>>();
+type RoutedDelegate = Readonly<{ readDelegate: object | null; access: WriteConnectionAccess; routed: object }>;
+
+const routedDelegateCache = new WeakMap<object, RoutedDelegate>();
 
 async function runOnBoth(write: object, read: object, method: "$connect" | "$disconnect"): Promise<void> {
     const results = await Promise.allSettled([
@@ -169,32 +204,37 @@ async function runOnBoth(write: object, read: object, method: "$connect" | "$dis
 }
 
 /**
- * What the `db` proxy hands out for `prop`. Without a read client this is the write client's own
- * property (functions bound), which is the behaviour before the read pool existed.
+ * What the `db` proxy hands out for `prop`. With no read client and `direct` write access this is
+ * the write client's own property (functions bound), which is the behaviour before the read pool
+ * and the statement turns existed.
  */
 export function routeSqliteDbProperty(params: Readonly<{
     write: object;
     read: object | null;
+    writeAccess: WriteConnectionAccess;
     prop: string | symbol;
 }>): unknown {
-    const { write, read, prop } = params;
+    const { write, read, writeAccess, prop } = params;
     const value = Reflect.get(write, prop);
-    if (read === null) return bindIfFunction(value, write);
 
-    if (prop === "$connect" || prop === "$disconnect") {
+    if (read !== null && (prop === "$connect" || prop === "$disconnect")) {
         return async () => await runOnBoth(write, read, prop);
     }
-    if (prop === "$metrics") {
+    if (read !== null && prop === "$metrics") {
         return combineMetrics(value as PrismaMetricsApi, Reflect.get(read, prop) as PrismaMetricsApi);
     }
     if (isModelDelegateProperty(prop, value)) {
-        const readDelegate = Reflect.get(read, prop);
-        if (readDelegate === null || typeof readDelegate !== "object") return value;
+        const candidate = read === null ? null : Reflect.get(read, prop);
+        const readDelegate = candidate !== null && typeof candidate === "object" ? candidate : null;
+        if (readDelegate === null && writeAccess.kind === "direct") return value;
         const cached = routedDelegateCache.get(value);
-        if (cached !== undefined && cached.readDelegate === readDelegate) return cached.routed;
-        const routed = routeModelDelegate(value, readDelegate);
-        routedDelegateCache.set(value, { readDelegate, routed });
+        if (cached !== undefined && cached.readDelegate === readDelegate && cached.access === writeAccess) return cached.routed;
+        const routed = routeModelDelegate(value, readDelegate, writeAccess);
+        routedDelegateCache.set(value, { readDelegate, access: writeAccess, routed });
         return routed;
+    }
+    if (typeof prop === "string" && WRITE_CLIENT_STATEMENT_METHODS.has(prop)) {
+        return onWriteConnection(value, write, writeAccess);
     }
     return bindIfFunction(value, write);
 }
