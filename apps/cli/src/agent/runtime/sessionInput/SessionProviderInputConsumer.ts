@@ -407,7 +407,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
         const result = await opts.session.materializeNextPendingMessageSafely(materializeOpts);
         if (!providerInputAdmissionOpen && result.type === 'materialized') {
           const localId = readPendingLocalId(result.localId);
+          // This block is the row's one disposition: a steer held for the pass is released first.
           if (localId && opts.session.blockPendingMessageDelivery) {
+            opts.steerClaimPass?.release(localId);
             await opts.session.blockPendingMessageDelivery({
               localIds: [localId],
               reason: 'unknown',

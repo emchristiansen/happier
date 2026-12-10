@@ -10,7 +10,7 @@ import {
 
 import { registerPermissionModeMessageQueueBinding, type InFlightSteerController } from './bindPermissionModeQueue';
 
-type Row = Readonly<{ text: string; permissionMode?: PermissionMode }>;
+type Row = Readonly<{ text: string; permissionMode?: PermissionMode; sendNow?: true }>;
 type SentSteer = Readonly<{ text: string; localId: string | null | undefined; localIds: readonly string[] | undefined }>;
 
 /**
@@ -21,7 +21,10 @@ type SentSteer = Readonly<{ text: string; localId: string | null | undefined; lo
 function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
   steerText?: InFlightSteerController['steerText'];
   applyConfigDeltaInFlight?: InFlightSteerController['applyConfigDeltaInFlight'];
+  /** Runs after the binding received the claimed row `index`, before the claim answers. */
+  afterClaim?: (index: number) => void;
 }>) {
+  const providerCalls: string[] = [];
   let handler: ((message: any, info?: any) => void | Promise<void>) | null = null;
   const riders = new Map<string, readonly string[]>();
   const expand = (localIds: readonly string[]) => localIds.flatMap((localId) => [localId, ...(riders.get(localId) ?? [])]);
@@ -59,9 +62,11 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
       isTurnInFlight: () => true,
       supportsInFlightSteer: () => true,
       steerText: steerOpts?.steerText ?? (async (text, options) => {
+        providerCalls.push(`steer ${options?.localId}`);
         sent.push({ text, localId: options?.localId, localIds: options?.localIds });
         if (options?.localId) accept(options.localId);
       }),
+      cancelActiveTurn: async () => { providerCalls.push('cancel'); },
       ...(steerOpts?.applyConfigDeltaInFlight ? { applyConfigDeltaInFlight: steerOpts.applyConfigDeltaInFlight } : {}),
     },
   });
@@ -71,6 +76,7 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
     waitForProviderInputAdmission: async (signal) => !signal.aborted,
     waitForPendingEligibilityUpdate: async () => false,
     bindPendingBatchRiders: session.bindPendingBatchRiders,
+    blockPendingMessageDelivery: session.blockPendingMessageDelivery,
     materializeNextPendingMessageSafely: vi.fn(async () => {
       if (next >= rows.length) return { type: 'no_pending' as const };
       const index = next;
@@ -82,12 +88,18 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
         localId: `l${index}`,
         createdAt: Date.UTC(2026, 11, 9, 20, 0, index),
         meta: { sentFrom: 'cli', ...(row.permissionMode ? { permissionMode: row.permissionMode } : {}) },
-      }, {
+      }, row.sendNow ? {
+        seq: null,
+        providerAcceptancePending: true,
+        pendingProviderAction: 'interrupt_and_send',
+        pendingRequestedAction: { v: 1, kind: 'send_now' },
+      } : {
         seq: null,
         providerAcceptancePending: true,
         pendingProviderAction: 'steer',
         pendingRequestedAction: { v: 1, kind: 'steer_if_active' },
       });
+      steerOpts?.afterClaim?.(index);
       return { type: 'materialized' as const, localId: `l${index}` } as Awaited<ReturnType<SessionProviderInputConsumerSession['materializeNextPendingMessageSafely']>>;
     }),
   };
@@ -96,7 +108,7 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
     session: consumerSession,
     steerClaimPass: binding.steerClaimPass,
   });
-  return { consumer, queue, session, sent, blocked, settlements, riders, claimed: () => next, accept };
+  return { consumer, queue, session, sent, blocked, settlements, riders, claimed: () => next, accept, providerCalls, binding };
 }
 
 const allLocalIds = (count: number) => Array.from({ length: count }, (_, index) => `l${index}`);
@@ -201,5 +213,60 @@ describe('registerPermissionModeMessageQueueBinding (batched steers)', () => {
     // A lost settlement acknowledgement can lead the server to re-offer a row; settling it again is harmless.
     runner.accept('l0');
     expect(new Set(runner.settlements)).toEqual(new Set(allLocalIds(3)));
+  });
+
+  it('sends the steers held before an interrupt ahead of the cancellation, and claims no further in that pass', async () => {
+    const runner = steerRunner([{ text: 'a' }, { text: 'b' }, { text: 'now', sendNow: true }, { text: 'later' }]);
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    expect(runner.claimed()).toBe(3);
+    await vi.waitFor(() => expect(runner.providerCalls).toEqual(['steer l0', 'cancel']));
+    expect(runner.riders.get('l0')).toEqual(['l1']);
+    expect(runner.queue.size()).toBe(1);
+  });
+
+  it('gives a row claimed as admission closes one disposition: the block, never a steer', async () => {
+    let close: () => void = () => {};
+    const runner = steerRunner([{ text: 'a' }, { text: 'b' }], { afterClaim: (index) => { if (index === 1) close(); } });
+    close = () => { void runner.consumer.closeProviderInputAdmissionAndWaitForDispatches(); };
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    await vi.waitFor(() => expect(runner.sent).toHaveLength(1));
+    expect(runner.sent[0]).toEqual({ text: 'a', localId: 'l0', localIds: ['l0'] });
+    expect(runner.blocked).toEqual([{ localId: 'l1', reason: 'unknown' }]);
+  });
+});
+
+describe('registerPermissionModeMessageQueueBinding (batched steers across a rebind)', () => {
+  it('drops the previous Session\'s held steers and sends the new Session\'s alone, even under a reused localId', async () => {
+    const handlers = new Map<string, (message: any, info?: any) => void | Promise<void>>();
+    const makeSession = (name: string) => ({
+      onUserMessage: (fn: (message: any, info?: any) => void | Promise<void>) => { handlers.set(name, fn); },
+      updateMetadata: vi.fn(async () => {}),
+      blockPendingMessageDelivery: vi.fn(async () => true),
+      bindPendingBatchRiders: vi.fn(),
+    });
+    const sessionA = makeSession('A');
+    const sessionB = makeSession('B');
+    const sent: Array<{ text: string; localId: string | null | undefined }> = [];
+    const binding = registerPermissionModeMessageQueueBinding({
+      session: sessionA,
+      queue: new MessageQueue2<{ permissionMode: PermissionMode }, PermissionModeQueuedPrompt>((mode) => mode.permissionMode, { batcher: (m) => m[0]! }),
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode: () => {},
+      inFlightSteer: {
+        isTurnInFlight: () => true,
+        supportsInFlightSteer: () => true,
+        steerText: async (text, options) => { sent.push({ text, localId: options?.localId }); },
+      },
+    });
+    const claimedSteer = { seq: null, providerAcceptancePending: true, pendingProviderAction: 'steer', pendingRequestedAction: { v: 1, kind: 'steer_if_active' } };
+    binding.steerClaimPass.begin();
+    await handlers.get('A')!({ role: 'user', content: { type: 'text', text: 'from A' }, localId: 'l0', meta: {} }, claimedSteer);
+    binding.bindSession(sessionB);
+    await handlers.get('B')!({ role: 'user', content: { type: 'text', text: 'from B' }, localId: 'l0', meta: {} }, claimedSteer);
+    binding.steerClaimPass.end();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent).toEqual([{ text: 'from B', localId: 'l0' }]);
+    expect(sessionA.bindPendingBatchRiders).not.toHaveBeenCalled();
+    expect(sessionB.bindPendingBatchRiders).not.toHaveBeenCalled();
   });
 });

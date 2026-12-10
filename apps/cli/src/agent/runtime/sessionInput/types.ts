@@ -88,4 +88,6 @@ export type PendingSteerClaimPass = Readonly<{
   end: () => void;
   /** Whether one more claimed steer could still join the batch the held steers would form. */
   hasRoom: (limits: import('./pendingQueueBatchConstants').PendingQueueBatchLimits) => boolean;
+  /** Stop holding a claimed steer whose disposition the caller owns; true when it was held. */
+  release: (localId: string) => boolean;
 }>;

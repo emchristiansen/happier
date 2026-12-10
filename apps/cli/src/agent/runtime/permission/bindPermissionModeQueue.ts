@@ -125,6 +125,8 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   );
   const heldSteerMembersByLocalId = new Map<string, SteerMember>();
   let openSteerClaimPasses = 0;
+  // A pass that delivered a row it does not hold (a send, an interrupt, a refusal) claims no further.
+  let passDeliveredUnheldRow = false;
   let steerModeEpoch = 0;
 
   const canBindRiders = (): boolean => typeof currentSession.bindPendingBatchRiders === 'function';
@@ -297,9 +299,12 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     }
   };
 
-  /** Send the held steers, oldest first, while no claim pass is open. */
-  const sendHeldSteers = async (): Promise<void> => {
-    while (openSteerClaimPasses === 0 && heldSteers.size() > 0) {
+  /**
+   * Send the held steers, oldest first, while no claim pass is open; with `evenDuringPass`, send
+   * them now, as input that must not overtake them (an interrupt) requires.
+   */
+  const sendHeldSteers = async (evenDuringPass = false): Promise<void> => {
+    while ((evenDuringPass || openSteerClaimPasses === 0) && heldSteers.size() > 0) {
       const batch = await heldSteers.waitForMessagesAndGetAsString(
         undefined,
         canBindRiders() ? { claimedRowBatchLimits: PENDING_QUEUE_BATCH_LIMITS } : undefined,
@@ -321,19 +326,24 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   };
 
   const scheduleHeldSteers = (): Promise<void> => {
-    steerSequence = steerSequence.then(sendHeldSteers);
+    steerSequence = steerSequence.then(() => sendHeldSteers());
     return steerSequence;
   };
 
   const steerClaimPass: PendingSteerClaimPass = {
     begin: () => {
       openSteerClaimPasses += 1;
+      passDeliveredUnheldRow = false;
     },
     end: () => {
       openSteerClaimPasses = Math.max(0, openSteerClaimPasses - 1);
       if (openSteerClaimPasses === 0 && heldSteers.size() > 0) void scheduleHeldSteers();
     },
-    hasRoom: (limits) => canBindRiders() && heldSteers.claimedRowBatchHasRoom(limits),
+    hasRoom: (limits) => !passDeliveredUnheldRow && canBindRiders() && heldSteers.claimedRowBatchHasRoom(limits),
+    release: (localId) => {
+      heldSteerMembersByLocalId.delete(localId);
+      return heldSteers.removeClaimedRows([localId]) > 0;
+    },
   };
 
   const handleMessage = (
@@ -415,6 +425,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       });
     };
     const claimedProviderAction = deliveryInfo?.pendingProviderAction;
+    // Only a held steer lets an open claim pass keep claiming; this message is held below or not at all.
+    const passWasExtendable = !passDeliveredUnheldRow;
+    if (openSteerClaimPasses > 0) passDeliveredUnheldRow = true;
 
     if (claimedProviderAction === 'send') {
       pushToQueueBestEffort('send');
@@ -422,7 +435,8 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     }
 
     if (claimedProviderAction === 'interrupt_and_send') {
-      steerSequence = steerSequence.then(async () => {
+      // Steers held before the interrupt reach the turn before it is cancelled.
+      steerSequence = steerSequence.then(() => sendHeldSteers(true)).then(async () => {
         if (!isCurrentBinding(session, messageBindingGeneration)) return;
         try {
           if (!steer?.cancelActiveTurn) {
@@ -504,7 +518,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       },
     );
     heldSteerMembersByLocalId.set(localId, member);
-    if (openSteerClaimPasses > 0) return;
+    if (openSteerClaimPasses > 0) {
+      passDeliveredUnheldRow = !passWasExtendable;
+      return;
+    }
     return scheduleHeldSteers();
   };
 
@@ -512,6 +529,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   const bindSession = (session: PermissionModeQueueSessionBinding) => {
     bindingGeneration += 1;
     currentSession = session;
+    // Steers held for the previous Session are stale, as its other in-flight input is: they are
+    // dropped here, never batched with the new Session's rows (which may reuse their localIds).
+    heldSteers.reset();
+    heldSteerMembersByLocalId.clear();
     session.onUserMessage((message, deliveryInfo) => handleMessage(session, message, deliveryInfo));
   };
 

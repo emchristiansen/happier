@@ -444,6 +444,14 @@ export class MessageQueue2<Mode, Message = string> {
     return this.queue.filter(isClaimedRow).flatMap((item) => item.userMessageLocalIds);
   }
 
+  /** Remove the claimed rows carrying any of `localIds`, wherever they wait; returns how many were removed. */
+  removeClaimedRows(localIds: readonly string[]): number {
+    const removed = new Set(localIds);
+    const before = this.queue.length;
+    this.queue = this.queue.filter((item) => !isClaimedRow(item) || !item.userMessageLocalIds.some((localId) => removed.has(localId)));
+    return before - this.queue.length;
+  }
+
   /**
    * Take the leading run of claimed rows that share the first row's mode and provider action,
    * oldest first, while the count stays within `maxMessages` and the rendered batch text within
