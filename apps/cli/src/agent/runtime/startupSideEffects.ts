@@ -68,12 +68,22 @@ export const NON_DAEMON_STARTED_REPORT_RETRY_WINDOW_MS = 2 * NON_DAEMON_STARTED_
  */
 export const DAEMON_READINESS_ANSWERED_WAIT_CEILING_MS = 10 * 60_000;
 
-function isTransientDaemonReportError(error: string): boolean {
+function isTruthyEnvFlag(raw: string | undefined): boolean {
+    const normalized = (raw ?? '').trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'y';
+}
+
+/**
+ * Whether a failed report may succeed if retried. "No daemon running" is temporary only when a daemon is expected to
+ * appear: it started this runner, or daemon autostart is on. Otherwise it is final, so a terminal session without a
+ * daemon does not spend the whole retry window (two 60 s attempts since 2026-12-09) retrying a report nobody will take.
+ */
+function isTransientDaemonReportError(error: string, daemonExpected: boolean): boolean {
     const normalized = error.trim().toLowerCase();
     if (!normalized) return false;
+    const noDaemon = normalized.includes('no daemon running') || normalized.includes('daemon is not running');
+    if (noDaemon) return daemonExpected;
     return (
-        normalized.includes('no daemon running') ||
-        normalized.includes('daemon is not running') ||
         normalized.includes('request failed') ||
         normalized.includes('unauthorized') ||
         normalized.includes('timeout') ||
@@ -238,6 +248,7 @@ async function runDaemonSessionReport(
         const revision = state.revision;
         const metadata = state.latestMetadata;
         const startedBy = String(metadata?.startedBy ?? '').trim().toLowerCase();
+        const daemonExpected = startedBy === 'daemon' || isTruthyEnvFlag(process.env.HAPPIER_SESSION_AUTOSTART_DAEMON);
         // Eric, 2026-12-09: timeouts are at least 60 s. The windows without a daemon start were 30 s (autostart) and 10 s;
         // each must exceed the 60 s attempt timeout it contains, so both are now two attempts long.
         const defaultRetryTimeoutMs =
@@ -331,7 +342,7 @@ async function runDaemonSessionReport(
                 lastDaemonAnswerAt = nowFn();
                 logger.debug(`[START] Daemon answered that session ${sessionId} readiness has not settled (${result.errorCode})`);
             }
-            if (!isTransientDaemonReportError(message) || isRetryWindowExhausted()) {
+            if (!isTransientDaemonReportError(message, daemonExpected) || isRetryWindowExhausted()) {
                 logger.debug(`[START] Failed to report to daemon (may not be running):`, result.error);
                 if (state.requireDaemonAck) {
                     throw new Error('Claude runtime readiness was not acknowledged by the daemon');
@@ -341,7 +352,7 @@ async function runDaemonSessionReport(
             await pauseBeforeNextAttempt();
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error ?? '');
-            if (!isTransientDaemonReportError(message) || isRetryWindowExhausted()) {
+            if (!isTransientDaemonReportError(message, daemonExpected) || isRetryWindowExhausted()) {
                 logger.debug('[START] Failed to report to daemon (may not be running):', error);
                 if (state.requireDaemonAck) {
                     throw new Error('Claude runtime readiness was not acknowledged by the daemon');

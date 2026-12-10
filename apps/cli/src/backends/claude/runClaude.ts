@@ -1750,8 +1750,11 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                 // Let the daemon track externally started terminal sessions immediately, even if
                 // upstream session creation is delayed. A later report with the real session id
                 // will reconcile the tracked session record.
+                // Sent in the background: startup never waits on the daemon report, which may retry for minutes.
                 if (startedBy === 'terminal') {
-                    await reportSessionToDaemonIfRunning({ sessionId: `PID-${process.pid}`, metadata });
+                    void reportSessionToDaemonIfRunning({ sessionId: `PID-${process.pid}`, metadata }).catch((error) => {
+                        logger.debug('[claude] Terminal PID daemon report failed (non-fatal)', error);
+                    });
                 }
 
                 if (signal.aborted) return;
