@@ -38,7 +38,7 @@ import { checkRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeA
 import { isCurrentUsageLimitRecoverySource } from './connectedServices/runtimeAuth/isCurrentUsageLimitRecoveryCredential';
 import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult } from './connectedServices/continuation/continueSessionAfterUsageLimitReset';
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
-import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
+import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, TIMEOUT_FLOOR_MS, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
 import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
@@ -344,6 +344,7 @@ import { createRefreshedConnectedServiceAuthUpdatedHandler } from './connectedSe
 import {
   ConnectedServiceQuotasCoordinator,
   DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS,
+  DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS,
 } from './connectedServices/quotas/ConnectedServiceQuotasCoordinator';
 import { createConnectedServiceAccountFetchers } from './connectedServices/quotas/createConnectedServiceQuotaFetchers';
 import {
@@ -902,7 +903,9 @@ function describeResumeFence(reason: string): string {
 }
 
 // Members of a retired runner's process group normally finish their own shutdown shortly after its root.
-const OWNED_RUNNER_GROUP_TAIL_RECONCILE_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: expiry yielded runner_unknown and refused resume and spawn, so
+// the caller retried; the wait returns as soon as the group is empty.
+const OWNED_RUNNER_GROUP_TAIL_RECONCILE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const OWNED_RUNNER_GROUP_TAIL_RECONCILE_POLL_MS = 25;
 
 function resolveConnectedServiceRestartProcessGroupPid(tracked: TrackedSession): number | null {
@@ -3116,7 +3119,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const connectedServiceContinuationProviderActivityTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_CONNECTED_SERVICES_CONTINUATION_PROVIDER_ACTIVITY_TIMEOUT_MS,
           5 * 60_000,
-          { min: 1_000, max: 60 * 60_000 },
+          // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor (was 1 s).
+          { min: TIMEOUT_FLOOR_MS, max: 60 * 60_000 },
         );
         connectedServiceMaterializedHomeCleanupLoopHandle = startConnectedServiceMaterializedHomeCleanupLoop({
           enabled: true,
@@ -5944,8 +5948,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         );
         const sessionRunnerRestartCompletionTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_DAEMON_SESSION_RUNNER_RESTART_COMPLETION_TIMEOUT_MS,
-          60_000,
-          { min: 1_000, max: 10 * 60_000 },
+          TIMEOUT_FLOOR_MS,
+          // Eric, 2026-12-09: timeouts are at least 60 s; an override cannot go under the floor (was 1 s).
+          { min: TIMEOUT_FLOOR_MS, max: 10 * 60_000 },
         );
         // Restart exit watches span the whole completion window and each probe spawns a process listing, so
         // poll at most twice a second; sub-second exit detection is well inside the restart UI budget.
@@ -7420,7 +7425,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             reservationApi: api.connectedServiceAssignmentReservations,
             quotaFreshnessMs: perSessionQuotaFreshnessMs,
             nowMs: () => Date.now(),
-            deadlineMs: 30_000,
+            // Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s: a missed deadline failed the switch and the next runtime
+            // failure triggered another switch attempt.
+            deadlineMs: TIMEOUT_FLOOR_MS,
             log: logPerSessionEvent,
           });
           const routedSwitchCoordinator = {
@@ -9254,8 +9261,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             );
             const quotaFetchLeaseMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTA_FETCH_LEASE_MS,
-              30_000,
-              { min: 1_000, max: 5 * 60_000 },
+              DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS,
+              // Eric, 2026-12-09: timeouts are at least 60 s; the lease covers a fetch, so an override cannot go under the floor (was 1 s).
+              { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000 },
             );
             const quotaFetchLeaseContentionWaitMaxMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTA_FETCH_LEASE_CONTENTION_WAIT_MAX_MS,
@@ -9419,7 +9427,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // profile's credential provider-account id (canonical resolver). Best-effort under a bounded
               // timeout: any read failure yields null so the candidate stays suppressed.
               readPersistedSessionAccountIdentity: async (input) => {
-                const boundedMs = 2_000;
+                // Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s; expiry suppressed the candidate until the next fanout.
+                const boundedMs = TIMEOUT_FLOOR_MS;
                 const withTimeout = async <T>(work: Promise<T>): Promise<T | null> => {
                   let timer: ReturnType<typeof setTimeout> | null = null;
                   try {
@@ -9883,8 +9892,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       });
       const machineRegistrationTimeoutMs = resolvePositiveIntEnv(
         process.env.HAPPIER_DAEMON_MACHINE_REGISTRATION_TIMEOUT_MS,
-        10_000,
-        { min: 250, max: 120_000 },
+        TIMEOUT_FLOOR_MS,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s with a 250 ms override floor; expiry retried the registration.
+        { min: TIMEOUT_FLOOR_MS, max: 120_000 },
       );
       const machineRegistrationRetryBaseDelayMs = resolvePositiveIntEnv(
         process.env.HAPPIER_DAEMON_MACHINE_REGISTRATION_RETRY_BASE_DELAY_MS

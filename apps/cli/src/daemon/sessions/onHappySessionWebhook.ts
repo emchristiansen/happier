@@ -1,6 +1,7 @@
 import type { Metadata } from '@/api/types';
 import { configuration } from '@/configuration';
 import { logger } from '@/ui/logger';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import {
   inferAgentIdFromSessionMetadata,
@@ -21,7 +22,9 @@ import { isPidPlaceholderSessionId } from './pidPlaceholderSessionId';
 import type { SessionStartedRunnerReport } from '../sessionStartedReadiness';
 import { readTrackedSessionRunner } from '../sessionRunnerProcessIdentity';
 
-const DEFAULT_PARENT_PID_LOOKUP_TIMEOUT_MS = 1000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s (overrides 50 ms to 5 s). The lookup is a synchronous `ps` on
+// the webhook path, so a hung `ps` now holds the daemon up to the floor instead of 1 s.
+const DEFAULT_PARENT_PID_LOOKUP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const PARENT_PID_LOOKUP_TIMEOUT_ENV_KEY = 'HAPPIER_DAEMON_PARENT_PID_LOOKUP_TIMEOUT_MS';
 
 export function adoptReportedHappySessionId(tracked: TrackedSession, reportedSessionId: string): string {
@@ -64,8 +67,7 @@ function resolveParentPidLookupTimeoutMs(): number {
   if (!raw) return DEFAULT_PARENT_PID_LOOKUP_TIMEOUT_MS;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_PARENT_PID_LOOKUP_TIMEOUT_MS;
-  // Keep this intentionally small: this runs on a webhook path.
-  return Math.max(50, Math.min(parsed, 5000));
+  return Math.max(TIMEOUT_FLOOR_MS, parsed);
 }
 
 /**

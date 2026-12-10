@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +9,9 @@ import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
 import type { OwnedTerminalProcessIdentity } from '@/terminal/runtime/ownedTerminalProcess';
 
-const TERMINAL_ATTACHMENT_LOCK_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 5 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const TERMINAL_ATTACHMENT_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const TERMINAL_ATTACHMENT_LOCK_STALE_AFTER_MS = 30_000;
 
 export type LegacyTerminalAttachmentInfo = {

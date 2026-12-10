@@ -1,6 +1,9 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 
-const LOCK_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 10 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const LOCK_STALE_AFTER_MS = 30_000;
 
 function lockPath(itemPath: string): string {

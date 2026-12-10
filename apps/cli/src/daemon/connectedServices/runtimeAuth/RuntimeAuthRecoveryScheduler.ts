@@ -3,6 +3,8 @@ import type { TurnCompletionContract } from '../connectedServiceTurnLifecycleCon
 import type { DaemonServerWorkErrorClassification, DaemonServerWorkErrorKind } from '@/daemon/serverWork/types';
 import { isDeepStrictEqual } from 'node:util';
 import { logger } from '@/ui/logger';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { computeRestartDelayMs } from '@/subprocess/supervision/backoff';
 import {
   ConnectedServiceAuthGroupGenerationConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
@@ -815,6 +817,17 @@ function readTemporaryRetryHandoffStatus(result: Readonly<Record<string, unknown
 
 const DEFAULT_RUNTIME_AUTH_RECOVERY_BASE_BACKOFF_MS = 1_000;
 const DEFAULT_RUNTIME_AUTH_RECOVERY_MAX_BACKOFF_MS = 60_000;
+
+/**
+ * Retry of a failed pending-visible-event drain. Eric, 2026-12-09: a retry loop is bounded and backs off, so that
+ * retries never multiply load. The drain was retried every 10 s forever. It now waits the retry delay (default 10 s),
+ * doubling per consecutive failure with up to one retry delay of jitter, capped at the 60 s floor, and stops after
+ * this many consecutive failed drains (about 7.5 minutes at the default delay). The events stay durable, and the next
+ * scheduled drain (a new runtime-auth event, or daemon start) begins a fresh cycle.
+ */
+const DEFAULT_PENDING_VISIBLE_EVENT_RETRY_DELAY_MS = 10_000;
+const PENDING_VISIBLE_EVENT_RETRY_MAX_DELAY_MS = TIMEOUT_FLOOR_MS;
+export const PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS = 10;
 function resolveRuntimeAuthRecoveryDisposition(input: Readonly<{
   result: unknown;
   intent: RuntimeAuthRecoveryIntent;
@@ -1548,7 +1561,8 @@ export class RuntimeAuthRecoveryScheduler {
   private pendingVisibleEventDrainInFlight = false;
   private pendingVisibleEventDrainRequested = false;
   private pendingVisibleEventDeliver: ((delivery: RuntimeAuthRecoveryVisibleEventDelivery) => Promise<void>) | null = null;
-  private pendingVisibleEventRetryDelayMs = 10_000;
+  private pendingVisibleEventRetryDelayMs = DEFAULT_PENDING_VISIBLE_EVENT_RETRY_DELAY_MS;
+  private pendingVisibleEventConsecutiveFailedDrains = 0;
   private pendingVisibleEventDrainError: ((error: unknown) => void) | null = null;
   private disposed = false;
   // Restored group-member-room waits whose saved deadline lies past the recheck cap, keyed by recovery
@@ -2243,11 +2257,18 @@ export class RuntimeAuthRecoveryScheduler {
       this.pendingVisibleEventRetryDelayMs = Math.max(0, Math.trunc(input.retryDelayMs));
     }
     if (input.onError) this.pendingVisibleEventDrainError = input.onError;
+    // A scheduled drain begins a fresh bounded retry cycle.
+    this.pendingVisibleEventConsecutiveFailedDrains = 0;
     this.pendingVisibleEventDrainRequested = true;
-    if (this.pendingVisibleEventDrainTimer || this.pendingVisibleEventDrainInFlight) return;
     const delayMs = typeof input.delayMs === 'number' && Number.isFinite(input.delayMs)
       ? Math.max(0, Math.trunc(input.delayMs))
       : 2_000;
+    this.armPendingVisibleEventDrainTimer(delayMs);
+  }
+
+  private armPendingVisibleEventDrainTimer(delayMs: number): void {
+    if (this.disposed) return;
+    if (this.pendingVisibleEventDrainTimer || this.pendingVisibleEventDrainInFlight) return;
     this.pendingVisibleEventDrainTimer = setTimeout(() => {
       this.pendingVisibleEventDrainTimer = null;
       void this.runScheduledPendingVisibleEventDrain();
@@ -2260,17 +2281,40 @@ export class RuntimeAuthRecoveryScheduler {
     if (!deliver || this.pendingVisibleEventDrainInFlight) return;
     this.pendingVisibleEventDrainInFlight = true;
     this.pendingVisibleEventDrainRequested = false;
+    let failed = false;
     try {
       await this.drainPendingVisibleEvents(deliver);
+      this.pendingVisibleEventConsecutiveFailedDrains = 0;
     } catch (error) {
+      failed = true;
+      this.pendingVisibleEventConsecutiveFailedDrains += 1;
       if (!this.disposed) this.pendingVisibleEventDrainRequested = true;
       this.pendingVisibleEventDrainError?.(error);
     } finally {
       this.pendingVisibleEventDrainInFlight = false;
     }
-    if (!this.disposed && this.pendingVisibleEventDrainRequested) {
-      this.schedulePendingVisibleEventDrain({ deliver, delayMs: this.pendingVisibleEventRetryDelayMs });
+    if (this.disposed || !this.pendingVisibleEventDrainRequested) return;
+    if (!failed) {
+      this.armPendingVisibleEventDrainTimer(this.pendingVisibleEventRetryDelayMs);
+      return;
     }
+    if (this.pendingVisibleEventConsecutiveFailedDrains >= PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS) {
+      // Bounded: the events stay durable and the next scheduled drain begins a fresh cycle.
+      this.pendingVisibleEventDrainRequested = false;
+      logger.warnFile('[RuntimeAuthRecoveryScheduler] Pending visible-event drain stopped retrying until the next scheduled drain', {
+        consecutiveFailedDrains: this.pendingVisibleEventConsecutiveFailedDrains,
+      });
+      return;
+    }
+    const baseDelayMs = this.pendingVisibleEventRetryDelayMs;
+    const maxDelayMs = Math.max(baseDelayMs, PENDING_VISIBLE_EVENT_RETRY_MAX_DELAY_MS);
+    this.armPendingVisibleEventDrainTimer(Math.min(maxDelayMs, computeRestartDelayMs({
+      attempt: this.pendingVisibleEventConsecutiveFailedDrains,
+      baseDelayMs,
+      maxDelayMs,
+      jitterMs: baseDelayMs,
+      random: Math.random,
+    })));
   }
 
   private async acknowledgePendingVisibleEvent(input: Readonly<{

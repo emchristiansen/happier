@@ -23,6 +23,7 @@ import {
   HAPPIER_REPLAY_SEED_MAX_CHARS,
   HAPPIER_REPLAY_SEED_MIN_CHARS,
   MAX_EXECUTION_RUN_OBSERVATION_TIMEOUT_SECONDS,
+  TIMEOUT_FLOOR_MS,
   type ClientEncryptionRequirement,
 } from '@happier-dev/protocol'
 import { SOCKET_RPC_DEFAULT_RESPONSE_MAX_BYTES } from '@happier-dev/protocol/socketRpc'
@@ -451,30 +452,34 @@ class Configuration {
           ? attachMaxAgeMs
           : 10 * 60_000;
 
-    // Default: 60s. Defensive minimum: 1s.
+    // Default: the 60 s floor. An override under the floor falls back to the default
+    // (Eric, 2026-12-09: timeouts are at least 60 s; the override minimum was 1 s).
     this.sessionControlHttpTimeoutMs = resolveIntEnvWithBounds('HAPPIER_SESSION_CONTROL_HTTP_TIMEOUT_MS', {
-      min: 1000, default: 60_000,
+      min: TIMEOUT_FLOOR_MS, default: TIMEOUT_FLOOR_MS,
     });
 
     const vendorHelpTimeoutRaw = String(process.env.HAPPIER_VENDOR_CLI_HELP_TIMEOUT_MS ?? '').trim();
     const vendorHelpTimeoutMs = Number.parseInt(vendorHelpTimeoutRaw, 10);
-    // Default: 5s. Set to 0 to disable timeouts.
+    // Default: the 60 s floor. Set to 0 to disable timeouts. Eric, 2026-12-09: timeouts are at least 60 s; the default
+    // was 5 s, and an override under the floor now falls back to it (the override minimum was 250 ms).
     this.vendorCliHelpTimeoutMs =
       vendorHelpTimeoutRaw === '0'
         ? 0
-        : Number.isFinite(vendorHelpTimeoutMs) && vendorHelpTimeoutMs >= 250
-          ? Math.min(vendorHelpTimeoutMs, 60_000)
-          : 5_000;
+        : Number.isFinite(vendorHelpTimeoutMs) && vendorHelpTimeoutMs >= TIMEOUT_FLOOR_MS
+          ? vendorHelpTimeoutMs
+          : TIMEOUT_FLOOR_MS;
 
     this.daemonReattachCatchUpConcurrency = resolveIntEnvWithBounds(
       'HAPPIER_DAEMON_REATTACH_CATCHUP_CONCURRENCY',
       { min: 1, max: 16, default: 4 },
     );
 
-    // Default: 5s. Set to 0 to disable waiting.
+    // Default: the 60 s floor. Resume waits this long for an in-flight Stop of the same session; the wait returns as soon
+    // as the runner exits. Eric, 2026-12-09: timeouts are at least 60 s. It was 5 s (0 disabled the wait), and expiry led
+    // the daemon to re-probe and replace or fence the runner; an override under the floor now falls back to the default.
     this.daemonSpawnExistingSessionWaitForExitMs = resolveIntEnvWithBounds(
       'HAPPIER_DAEMON_SPAWN_EXISTING_SESSION_WAIT_FOR_EXIT_MS',
-      { min: 0, max: 60_000, default: 5_000 },
+      { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
     );
     // Default: 50ms. Defensive bounds protect against busy-wait.
     this.daemonSpawnExistingSessionWaitForExitPollIntervalMs = resolveIntEnvWithBounds(
@@ -495,7 +500,8 @@ class Configuration {
     // relay restart while bounding how long a runner that cannot recover reports itself as recovering.
     this.pendingPublisherRecoveryDeadlineMs = resolveIntEnvWithBounds(
       'HAPPIER_PENDING_PUBLISHER_RECOVERY_DEADLINE_MS',
-      { min: 1_000, max: 3_600_000, default: 120_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s; an override under the floor falls back to the default (was 1 s).
+      { min: TIMEOUT_FLOOR_MS, max: 3_600_000, default: 120_000 },
     );
 
     // Default: 6 hours. Defensive minimum: 1 minute.
@@ -628,9 +634,11 @@ class Configuration {
       'HAPPIER_PENDING_QUEUE_STATE_RECONCILE_THROTTLE_MS',
       { min: 1_000, max: 60_000, default: 15_000 },
     );
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s, with overrides from 0 to 10 s; on expiry the prompt loop went on
+    // without the sequence number. The wait returns as soon as the number arrives.
     this.promptLoopUserMessageSeqWaitTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_PROMPT_LOOP_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS',
-      { min: 0, max: 10_000, default: 1_000 },
+      { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
     );
 
     this.codexAppServerTurnCompletionSettleMs = resolveIntEnvWithBounds(
@@ -645,7 +653,8 @@ class Configuration {
     this.mcpSseKeepAliveIntervalMs =
       mcpKeepAliveRaw === '0' ? null : (Number.isFinite(mcpKeepAliveMs) && mcpKeepAliveMs >= 10 ? mcpKeepAliveMs : 15_000);
     this.mcpToolCallTimeoutMs = resolveIntEnvWithBounds('HAPPIER_MCP_TOOL_CALL_TIMEOUT_MS', {
-      min: 1,
+      // Eric, 2026-12-09: timeouts are at least 60 s; an override under the floor falls back to the default (was 1 ms).
+      min: TIMEOUT_FLOOR_MS,
       max: MAX_SAFE_NODE_TIMEOUT_MS,
       default: DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS,
     });
@@ -702,9 +711,11 @@ class Configuration {
       { min: 1, max: 10_000, default: 4_096 },
     );
 
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s (override minimum 250 ms); the lookup loop re-polled on expiry.
+    // Each request is still capped by the lookup's remaining overall budget.
     this.transcriptLookupRequestTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_TRANSCRIPT_LOOKUP_REQUEST_TIMEOUT_MS',
-      { min: 250, default: 10_000 },
+      { min: TIMEOUT_FLOOR_MS, default: TIMEOUT_FLOOR_MS },
     );
     this.transcriptLookupPollIntervalMs = resolveIntEnvWithBounds(
       'HAPPIER_TRANSCRIPT_LOOKUP_POLL_INTERVAL_MS',
@@ -736,8 +747,10 @@ class Configuration {
     this.transcriptRecoveryDelayMs = resolveIntEnvWithBounds('HAPPIER_TRANSCRIPT_RECOVERY_DELAY_MS', {
       min: 0, default: 500,
     });
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 7.5 s (override minimum 250 ms); on expiry the wait resolved null and
+    // the recovery was requested again.
     this.transcriptRecoveryMaxWaitMs = resolveIntEnvWithBounds('HAPPIER_TRANSCRIPT_RECOVERY_MAX_WAIT_MS', {
-      min: 250, default: 7_500,
+      min: TIMEOUT_FLOOR_MS, default: TIMEOUT_FLOOR_MS,
     });
 
     this.transcriptRecoveryMaxConcurrent = resolveIntEnvWithBounds('HAPPIER_TRANSCRIPT_RECOVERY_MAX_CONCURRENT', {
@@ -788,20 +801,25 @@ class Configuration {
     );
     this.claudeUnifiedTerminalStartupReadinessTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_STARTUP_READINESS_TIMEOUT_MS',
-      { min: 250, max: 120_000, default: 15_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s (override minimum 250 ms); expiry failed the session start.
+      { min: TIMEOUT_FLOOR_MS, max: 120_000, default: TIMEOUT_FLOOR_MS },
     );
     // Hard ceiling for the adaptive startup-readiness window (D17): a live host that is still
     // progressing (heavy/xhigh fresh startups) keeps polling past the base timeout up to this ceiling
     // instead of being killed before the interactive composer renders.
     this.claudeUnifiedTerminalStartupReadinessExtendedTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_STARTUP_READINESS_EXTENDED_TIMEOUT_MS',
-      { min: 250, max: 300_000, default: 60_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s. The ceiling moves with the base window it extends: it was 60 s over a
+      // 15 s base, and is now twice the raised 60 s base, so a progressing host still gets an extension.
+      { min: TIMEOUT_FLOOR_MS, max: 300_000, default: 2 * TIMEOUT_FLOOR_MS },
     );
     // Static-screen grace past the base window (D17): a live host whose screen is unchanged for this
     // long is considered stuck and times out (surfacing diagnostics) instead of extending forever.
     this.claudeUnifiedTerminalStartupReadinessProgressGraceMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_STARTUP_READINESS_PROGRESS_GRACE_MS',
-      { min: 250, max: 60_000, default: 8_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 8 s (override minimum 250 ms); a static screen for that long failed
+      // the start.
+      { min: TIMEOUT_FLOOR_MS, max: 120_000, default: TIMEOUT_FLOOR_MS },
     );
     this.claudeUnifiedTerminalHostLivenessPollMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_HOST_LIVENESS_POLL_MS',
@@ -809,7 +827,8 @@ class Configuration {
     );
     this.claudeUnifiedTerminalHostActionTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_HOST_ACTION_TIMEOUT_MS',
-      { min: 100, max: 60_000, default: 15_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s (override minimum 100 ms) for each zellij, herdr or tmux action.
+      { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
     );
     this.claudeUnifiedTerminalAcceptedPromptEchoWindowMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_UNIFIED_TERMINAL_ACCEPTED_PROMPT_ECHO_WINDOW_MS',
@@ -824,11 +843,12 @@ class Configuration {
       { min: 1, max: 60_000, default: 250 },
     );
 
-    // Default: 250ms. Best-effort grace window for the transcript to settle and for tool_use/tool_result
-    // blocks to flush to disk before we attempt to patch missing tool_result entries after an interrupt.
+    // Best-effort wait for the transcript to settle and for tool_use/tool_result blocks to flush to disk before we
+    // attempt to patch missing tool_result entries after an interrupt; it returns as soon as the ids appear.
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 250 ms (overrides from 0).
     this.claudeTranscriptRepairWaitForToolUseIdsTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_TRANSCRIPT_REPAIR_WAIT_TOOL_USE_IDS_TIMEOUT_MS',
-      { min: 0, max: 60_000, default: 250 },
+      { min: TIMEOUT_FLOOR_MS, max: 5 * 60_000, default: TIMEOUT_FLOOR_MS },
     );
     this.claudeTranscriptRepairWaitForToolUseIdsPollIntervalMs = resolveIntEnvWithBounds(
       'HAPPIER_CLAUDE_TRANSCRIPT_REPAIR_WAIT_TOOL_USE_IDS_POLL_INTERVAL_MS',
@@ -910,11 +930,13 @@ class Configuration {
     // Intentionally no wall-clock timeout by default: users should stop long-running plan/delegate/review
     // runs explicitly, while operators can still opt into caps via env overrides.
     this.executionRunsBoundedTimeoutMs =
-      Number.isFinite(boundedTimeoutRaw) && boundedTimeoutRaw >= 1_000 ? boundedTimeoutRaw : null;
+      // Eric, 2026-12-09: timeouts are at least 60 s; an opt-in cap under the floor is ignored (the minimum was 1 s).
+      Number.isFinite(boundedTimeoutRaw) && boundedTimeoutRaw >= TIMEOUT_FLOOR_MS ? boundedTimeoutRaw : null;
     this.executionRunsReviewBoundedTimeoutMs =
-      Number.isFinite(reviewBoundedTimeoutRaw) && reviewBoundedTimeoutRaw >= 1_000 ? reviewBoundedTimeoutRaw : null;
+      Number.isFinite(reviewBoundedTimeoutRaw) && reviewBoundedTimeoutRaw >= TIMEOUT_FLOOR_MS ? reviewBoundedTimeoutRaw : null;
     this.voiceAgentResponseTimeoutMs = resolveIntEnvWithBounds('HAPPIER_VOICE_AGENT_RESPONSE_TIMEOUT_MS', {
-      min: 1_000,
+      // Eric, 2026-12-09: timeouts are at least 60 s; an override under the floor falls back to the default (was 1 s).
+      min: TIMEOUT_FLOOR_MS,
       default: 120_000,
     });
     // Intentionally unlimited by default: long-lived execution runs should not stop unexpectedly.
@@ -956,7 +978,8 @@ class Configuration {
     );
     this.memoryEmbeddingsRemoteRequestTimeoutMs = resolveIntEnvWithBounds(
       'HAPPIER_MEMORY_EMBEDDINGS_REMOTE_REQUEST_TIMEOUT_MS',
-      { min: 1_000, default: 15_000 },
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s (override minimum 1 s); the memory worker retried the batch.
+      { min: TIMEOUT_FLOOR_MS, default: TIMEOUT_FLOOR_MS },
     );
 
     // Default: 6 pages (enough to find the latest memory synopsis without scanning arbitrarily far back).
@@ -994,11 +1017,12 @@ class Configuration {
     this.replaySeedMaxTranscriptRequests = resolveIntEnvWithBounds('HAPPIER_REPLAY_SEED_MAX_TRANSCRIPT_REQUESTS', {
       min: 1, max: 24, default: 8,
     });
-    // Default: 15s for the whole walk. The per-request timeout is 10s, so an
-    // unbounded walk could sit for 80s in a path that runs AFTER the source
-    // runtime was stopped and while the user is waiting for the switch.
+    // Wall clock for the whole walk, which runs AFTER the source runtime was stopped and while the user is waiting for
+    // the switch, so it is bounded. Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s (override minimum 1 s) over a
+    // 10 s per-request timeout; on expiry the seed was truncated. The per-request timeout
+    // (session/replay/fetchEncryptedTranscriptMessages.ts) belongs to the session area.
     this.replaySeedTranscriptDeadlineMs = resolveIntEnvWithBounds('HAPPIER_REPLAY_SEED_TRANSCRIPT_DEADLINE_MS', {
-      min: 1_000, max: 120_000, default: 15_000,
+      min: TIMEOUT_FLOOR_MS, max: 120_000, default: TIMEOUT_FLOOR_MS,
     });
 
     const startupTimingRaw = String(process.env.HAPPIER_STARTUP_TIMING_ENABLED ?? '').trim().toLowerCase();

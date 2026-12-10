@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { configuration } from '@/configuration';
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 /**
  * Externally known holds on connected-service group members.
@@ -140,7 +140,9 @@ export type ConnectedServiceMemberHoldStore = Readonly<{
   release(input: Readonly<{ serviceId: string; profileId: string }>): Promise<Readonly<{ released: ConnectedServiceMemberHold | null }>>;
 }>;
 
-const HOLD_FILE_LOCK_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 10 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const HOLD_FILE_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const HOLD_FILE_LOCK_STALE_MS = 30_000;
 
 export function createConnectedServiceMemberHoldStore(input: Readonly<{ filePath: string }>): ConnectedServiceMemberHoldStore {

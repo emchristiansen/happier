@@ -5,7 +5,7 @@ import { SessionSwitchAccountResultSchema, type SessionSwitchAccountRequest } fr
  */
 
 import { z } from 'zod';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 import { logger } from '@/ui/logger';
 import { readDaemonState, reclaimDeadDaemonPublication } from '@/persistence';
@@ -132,9 +132,12 @@ type DaemonPostOptions = DaemonControlRequestOptions & {
   runnerBoundarySource?: RunnerBoundarySource;
 };
 
-const DEFAULT_DAEMON_HTTP_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s: a slow but working daemon made callers resend the same control request.
+const DEFAULT_DAEMON_HTTP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS = DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS;
-const DEFAULT_DAEMON_PING_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: a daemon whose event loop was busy for 3 s read as unreachable,
+// which drove start-wait loops and startup replacement of a working daemon.
+const DEFAULT_DAEMON_PING_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS = 12_000;
 const DEFAULT_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS = 10_000;
 const DAEMON_STATE_FRESHNESS_GRACE_MS = 60_000;
@@ -230,25 +233,25 @@ function resolveDaemonControlTimeoutMs(path: string, options: DaemonControlReque
     const rawSpawnTimeout = process.env[DAEMON_SPAWN_HTTP_TIMEOUT_ENV_KEY];
     if (rawSpawnTimeout !== undefined && String(rawSpawnTimeout).trim().length > 0) {
       return resolvePositiveIntValue(rawSpawnTimeout, DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS, {
-        min: 100,
+        min: TIMEOUT_FLOOR_MS,
         max: 300_000,
       });
     }
     return resolvePositiveIntValue(process.env[DAEMON_HTTP_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS, {
-      min: 100,
+      min: TIMEOUT_FLOOR_MS,
       max: 300_000,
     });
   }
 
   return resolvePositiveIntValue(process.env[DAEMON_HTTP_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_HTTP_TIMEOUT_MS, {
-    min: 100,
+    min: TIMEOUT_FLOOR_MS,
     max: 300_000,
   });
 }
 
 function resolveDaemonPingTimeoutMs(): number {
   return resolvePositiveIntValue(process.env[DAEMON_PING_TIMEOUT_ENV_KEY], DEFAULT_DAEMON_PING_TIMEOUT_MS, {
-    min: 100,
+    min: TIMEOUT_FLOOR_MS,
     max: 300_000,
   });
 }

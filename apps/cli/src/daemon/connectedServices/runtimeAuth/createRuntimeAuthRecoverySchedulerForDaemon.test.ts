@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildRuntimeAuthRecoveryKey } from './recoveryKey/runtimeAuthRecoveryKey';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './createRuntimeAuthRecoverySchedulerForDaemon';
+import { PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS } from './RuntimeAuthRecoveryScheduler';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
 const classification: ConnectedServiceRuntimeFailureClassification = {
@@ -341,4 +342,58 @@ describe('createRuntimeAuthRecoverySchedulerForDaemon', () => {
       await rm(activeServerDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
     }
   });
+
+  it('backs off failed deliveries and stops after the bounded number of consecutive failures until scheduled again', async () => {
+    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-runtime-auth-delivery-backoff-'));
+    const recover = vi.fn(async () => ({ status: 'credential_refreshed' as const }));
+    try {
+      const composition = createRuntimeAuthRecoverySchedulerForDaemon({
+        activeServerDir,
+        nowMs: () => 1_000,
+        recover,
+      });
+      const intake = await composition.scheduler.beginClassifiedFailure({
+        reportId: 'runtime-auth-report:delivery-backoff',
+        sessionId: 'session-delivery-backoff',
+        switchesThisTurn: 0,
+        classification,
+      });
+      await composition.scheduler.enqueueHandlerFailure({
+        reportId: 'runtime-auth-report:delivery-backoff',
+        sessionId: 'session-delivery-backoff',
+        switchesThisTurn: 0,
+        classification,
+        error: Object.assign(new Error('network'), { code: 'ECONNRESET' }),
+        expectedAttemptId: intake.attemptId,
+      });
+
+      const startedAtMs: number[] = [];
+      const deliver = vi.fn(async () => {
+        startedAtMs.push(Date.now());
+        throw new Error('delivery timed out');
+      });
+      composition.scheduler.schedulePendingVisibleEventDrain({ delayMs: 0, retryDelayMs: 1, deliver });
+
+      await vi.waitFor(
+        () => expect(deliver).toHaveBeenCalledTimes(PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS),
+        { timeout: 20_000, interval: 20 },
+      );
+      // The delays grow: the last gap is many times the first.
+      const gaps = startedAtMs.slice(1).map((at, index) => at - startedAtMs[index]!);
+      expect(gaps[gaps.length - 1]!).toBeGreaterThanOrEqual(2 ** (gaps.length - 1));
+      // Bounded: no further automatic attempt.
+      await new Promise((resolve) => setTimeout(resolve, 2 * 2 ** PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS));
+      expect(deliver).toHaveBeenCalledTimes(PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS);
+
+      // A fresh schedule starts a new bounded cycle.
+      composition.scheduler.schedulePendingVisibleEventDrain({ delayMs: 0, retryDelayMs: 1, deliver });
+      await vi.waitFor(
+        () => expect(deliver).toHaveBeenCalledTimes(PENDING_VISIBLE_EVENT_MAX_CONSECUTIVE_FAILED_DRAINS + 1),
+        { timeout: 5_000, interval: 10 },
+      );
+      composition.scheduler.dispose();
+    } finally {
+      await rm(activeServerDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
+    }
+  }, 60_000);
 });

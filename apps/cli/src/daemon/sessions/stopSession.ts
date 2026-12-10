@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { logger } from '@/ui/logger';
-import type { StopSessionRequestSource } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type StopSessionRequestSource } from '@happier-dev/protocol';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 import type { TerminalHostAdapter } from '@/integrations/terminalHost/_types';
 import type { TerminalHostRegistry } from '@/integrations/terminalHost/registry';
@@ -284,7 +284,9 @@ async function forceKillTrackedRunner(params: Readonly<{
  * was sent nothing further; or its termination could not be verified. That is never completed cleanup.
  */
 // After the root exits, its process-group members normally finish their own SIGTERM handling shortly.
-const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: expiry made the Stop incomplete (runner_exit_timeout) and the
+// caller retried; a healthy group empties quickly, so only a stuck group pays the wait.
+const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const EXACT_RUNNER_GROUP_EXIT_POLL_MS = 25;
 
 type ForcedRunnerKillResult = 'signaled' | 'not_signaled' | 'exact_runner_incomplete';

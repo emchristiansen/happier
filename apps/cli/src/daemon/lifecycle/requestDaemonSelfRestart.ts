@@ -2,6 +2,7 @@ import type { DaemonLocallyPersistedState } from '@/persistence';
 import { readDaemonState } from '@/persistence';
 import { logger } from '@/ui/logger';
 import { spawnDetachedDaemonStartSync } from '@/daemon/runtime/spawnDetachedDaemonStartSync';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type RequestDaemonSelfRestartResult =
   | { status: 'exited' }
@@ -58,7 +59,9 @@ async function confirmReplacementDaemonState(state: DaemonLocallyPersistedState)
         'x-happier-daemon-token': controlToken,
       },
       body: '{}',
-      signal: AbortSignal.timeout(1_000),
+      // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s; a false answer made the confirmation loop poll again. The
+      // loop's own deadline still bounds the whole confirmation.
+      signal: AbortSignal.timeout(TIMEOUT_FLOOR_MS),
     });
     if (!response.ok) return false;
 

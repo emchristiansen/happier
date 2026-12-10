@@ -1,13 +1,15 @@
 import { networkInterfaces } from 'node:os';
 
-import { parseBooleanEnv } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, parseBooleanEnv } from '@happier-dev/protocol';
 
 import { readPositiveIntEnv } from '@/utils/readPositiveIntEnv';
 import { clampTransferChunkBytes } from './transferChunkSizeLimit';
 import { resolveInMemoryTransferMaxBytes } from './inMemoryTransferSizeLimit';
 
 const DEFAULT_DIRECT_PEER_TTL_MS = 10 * 60_000;
-const DEFAULT_DIRECT_PEER_REQUEST_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s per direct-peer open or chunk request: expiry moved to the next
+// endpoint candidate, then to the server-routed transfer, and a chunk timeout redid the transfer.
+const DEFAULT_DIRECT_PEER_REQUEST_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_DIRECT_PEER_CHUNK_BYTES = 256 * 1024;
 const DIRECT_PEER_CHUNK_HARD_MAX_BYTES = 512 * 1024;
 const DEFAULT_DIRECT_PEER_MAX_TOTAL_CHUNKS = 1_000_000;

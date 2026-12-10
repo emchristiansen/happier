@@ -28,6 +28,7 @@ import {
   projectProviderAccountUsageSnapshotToConnectedServiceQuotaSnapshotV1,
   sealProviderAccountUsageSnapshot,
   splitProviderAccountUsageSubscription,
+  TIMEOUT_FLOOR_MS,
   type ConnectedServiceCredentialHealthV1,
   type ConnectedServiceCredentialHealthStatusV1,
   type ConnectedServiceCredentialRecordV1,
@@ -297,7 +298,12 @@ function answeredQuotaFetchObservation(input: Readonly<{
     : { kind: 'stored_observation' };
 }
 
-export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s: a failed fetch fed the failure back-off and the loop retried.
+export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// The quota-fetch lease covers the fetch it guards, so another daemon does not start a duplicate fetch mid-flight.
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s, which once exceeded the 15 s fetch timeout; now the raised
+// fetch timeout plus the old 30 s as margin.
+export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS = DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS + 30_000;
 const CONNECTED_SERVICE_GROUP_QUOTA_PROBE_MAX_CONCURRENCY = 4;
 
 export type AutomaticQuotaResetContext = Readonly<{ groupId: string; sessionId?: string; providerLimitIds?: ReadonlyArray<string> }>;
@@ -490,7 +496,7 @@ export class ConnectedServiceQuotasCoordinator {
     this.quotaFetchLeaseMs =
       typeof params.quotaFetchLeaseMs === 'number' && Number.isFinite(params.quotaFetchLeaseMs)
         ? Math.max(1, Math.trunc(params.quotaFetchLeaseMs))
-        : 30_000;
+        : DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS;
     this.quotaFetchLeaseContentionWaitMaxMs =
       typeof params.quotaFetchLeaseContentionWaitMaxMs === 'number' && Number.isFinite(params.quotaFetchLeaseContentionWaitMaxMs)
         ? Math.max(0, Math.trunc(params.quotaFetchLeaseContentionWaitMaxMs))
