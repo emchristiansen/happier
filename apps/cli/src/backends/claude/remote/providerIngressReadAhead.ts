@@ -35,9 +35,20 @@ export function readProviderIngressAhead<T>(
             while (!closed) {
                 const step = await iterator.next();
                 if (step.done || closed) break;
-                observe(step.value);
+                let observeFailure: { error: unknown } | null = null;
+                try {
+                    observe(step.value);
+                } catch (error) {
+                    observeFailure = { error };
+                }
+                // The message is delivered even when observing it failed; the failure then ends
+                // the stream after it, as a source failure would.
                 buffered.push(step.value);
                 notify();
+                if (observeFailure) {
+                    failure = observeFailure;
+                    break;
+                }
             }
         } catch (error) {
             failure = { error };

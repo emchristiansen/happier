@@ -27,8 +27,11 @@ mistake. It is the intent."
 - **Bounds on the runner's uncertainty report** (2026-12-10).
   The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
   While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.
+  A turn without visible progress still counts, because one long tool call shows none for many minutes.
   A re-offered copy (`send-as-new-…`) is never reported uncertain while the provider it went to is still bound: one message gets at most one re-offer per live provider.
-  A replaced or stopped provider still releases both, through turnover.
+  The claim records the producer generation it was made under, and only that generation holds the copy.
+  A held copy stays in custody but holds back no later row, so later messages keep flowing.
+  A replaced or stopped provider still releases both: the next timeout under a new generation reports the copy uncertain, and turnover re-offers what a stopped runner held.
 - **Why not exactly once.** It was tried twice and deadlocked. Upstream's
   `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
   was never switched on and was retired in July 2026. Queue V2 strict custody,
