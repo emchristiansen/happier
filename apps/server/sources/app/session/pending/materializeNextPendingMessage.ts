@@ -94,7 +94,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made (a rejoin reports the original claim). */ claimedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -182,6 +182,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 where: { id: params.sessionId },
                 select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },
             });
+            // A claim re-offered for being past its acceptance window starts a new window, so a claim the runner
+            // still does not hold is offered once per window, not again on every materialize call: each re-offer
+            // runs the committed-copy check inside the write turn.
+            const claimedAt = params.claimedBefore !== undefined
+                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId)
+                : claimed.claimedAt ?? claimed.updatedAt;
             const content = toSessionMessageContentFromPending(
                 claimed.content as PrismaJson.SessionPendingMessageContent,
             );
@@ -208,7 +214,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     providerAction,
                     createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
-                    claimedAt: claimed.claimedAt ?? claimed.updatedAt,
+                    claimedAt,
                 },
                 participantCursorsPending: [],
                 pendingCount: session.pendingCount,
@@ -217,6 +223,15 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 deliveryState: { mode: "provider", unresolved: true },
                 badgeAttentionChanged: false,
             };
+}
+
+async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string): Promise<Date> {
+    const claimedAt = new Date();
+    await tx.sessionPendingMessage.update({
+        where: { sessionId_localId: { sessionId, localId } },
+        data: { claimedAt },
+    });
+    return claimedAt;
 }
 
 async function areAllUnresolvedClaimsSteers(tx: Tx, sessionId: string): Promise<boolean> {

@@ -78,5 +78,13 @@ describe("a steer claim whose answer never reached the runner is offered again (
         await expect(f.materializeSteerable([])).resolves.toMatchObject({
             ok: true, didMaterialize: true, message: { localId: "lost-steer", providerAction: "steer" },
         });
+
+        // The re-offer starts a new window: a second call inside it, the claim still not held, does not offer it
+        // again (each re-offer runs the committed-copy check inside the write turn).
+        await expect(f.materializeSteerable([])).resolves.toMatchObject({ ok: true, didMaterialize: false });
+        await f.backdateClaim("lost-steer", PENDING_CLAIM_ACCEPTANCE_WINDOW_MS + 10_000);
+        await expect(f.materializeSteerable([])).resolves.toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: "lost-steer", providerAction: "steer" },
+        });
     });
 });
