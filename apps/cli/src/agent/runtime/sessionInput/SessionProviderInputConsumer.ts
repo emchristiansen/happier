@@ -21,7 +21,7 @@ import type {
 } from './types';
 import { readPendingLocalId } from '@happier-dev/protocol';
 import type { RuntimeActivitySnapshotTail } from '@/api/session/mutations/createSessionMutationOutbox';
-import type { PendingQueueBatchLimits } from './pendingQueueBatchConstants';
+import { PENDING_QUEUE_BATCH_LIMITS, type PendingQueueBatchLimits } from './pendingQueueBatchConstants';
 import type {
   MaterializeNextPendingOptions,
   PendingMaterializationDiagnosticPhase,
@@ -73,7 +73,7 @@ export interface SessionProviderInputConsumerOptions<Mode, Message> {
   pendingQueueDeliveryTiming?: PendingQueueDeliveryTiming | undefined;
   resolvePendingQueueDeliveryTiming?: (() => PendingQueueDeliveryTiming | undefined) | undefined;
   metadataWaitRetryBackoffMs?: number | undefined;
-  /** When set, consecutive claimed rows in the local queue are delivered as one batch within these limits. */
+  /** Limits on one batch of claimed rows; `PENDING_QUEUE_BATCH_LIMITS` when absent. */
   claimedRowBatchLimits?: PendingQueueBatchLimits | undefined;
 }
 
@@ -129,6 +129,8 @@ async function materializeWithRuntimeActivityTail(
   options: ReturnType<typeof buildMaterializeOptions>,
   abortSignal: AbortSignal,
   observeAnswer: (result: PendingMaterializationResult) => void,
+  /** False for a claim that only extends a batch: its rows are already admitted, so it never waits. */
+  waitForRuntimeActivityTail = true,
 ): Promise<PendingMaterializationResult> {
   const first = await observePendingInputPhase(
     'materialize',
@@ -138,6 +140,7 @@ async function materializeWithRuntimeActivityTail(
     }),
   );
   observeAnswer(first);
+  if (!waitForRuntimeActivityTail) return first;
   if (first.type !== 'deferred' || first.reason !== 'runtime_activity_unknown') return first;
 
   while (!abortSignal.aborted) {
@@ -736,13 +739,18 @@ async function waitForNextInput<Mode, Message>(
     try {
       if (!await opts.session.waitForProviderInputAdmission(opts.abortSignal)
         || opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
-      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, opts.claimedRowBatchLimits);
+      // Rows already queued locally may still take further claims into their batch first.
+      await extendClaimedRowBatch(opts);
+      if (!opts.isProviderInputAdmissionOpen()) return null;
+      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       let recheckAfterMs: number | undefined;
       if (!batch) {
         const outcome = await opts.materialize(() => materializePendingMessage(opts));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
-        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, opts.claimedRowBatchLimits);
+        await extendClaimedRowBatch(opts);
+        if (!opts.isProviderInputAdmissionOpen()) return null;
+        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       }
       // A dequeued batch is no longer visible in the queue. Hand it to the session-owned
       // consumer, which retains it across metadata reconciliation and activation cancellation.
@@ -790,8 +798,8 @@ async function waitForNextInput<Mode, Message>(
 }
 
 /**
- * Take the next batch from the local queue. Claimed rows are batched only when the consumer was
- * given limits and its session can bind riders to their carrier; the binding is made here, before
+ * Take the next batch from the local queue. Claimed rows are batched only when the session can
+ * bind riders to their carrier; the binding is made here, before
  * the batch leaves the consumer, so no provider outcome for the carrier can precede it.
  */
 async function collectQueuedBatch<Mode, Message>(
@@ -815,11 +823,48 @@ async function collectQueuedBatch<Mode, Message>(
   return batch;
 }
 
+function resolveClaimedRowBatchLimits(
+  opts: Pick<SessionProviderInputConsumerOptions<unknown, unknown>, 'claimedRowBatchLimits'>,
+): PendingQueueBatchLimits {
+  return opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
+}
+
+/**
+ * Claim further Pending rows, one server claim at a time, while each could still join the batch
+ * the local queue would deliver next. The server hands out the oldest eligible row each time, so
+ * the batch stays oldest first and what is over a limit stays queued on the server. Claiming
+ * stops at the first answer that adds no row. A session that cannot bind riders gets no batch,
+ * so nothing is claimed ahead for it.
+ */
+async function extendClaimedRowBatch<Mode, Message>(
+  opts: SessionProviderInputConsumerOptions<Mode, Message> & {
+    abortSignal: AbortSignal;
+    isProviderInputAdmissionOpen: () => boolean;
+    noInputLog: InputConsumerNoInputLog;
+    materialize: (pass: () => Promise<MaterializationPassOutcome>) => Promise<MaterializationPassOutcome | undefined>;
+  },
+): Promise<void> {
+  if (!opts.session.bindPendingBatchRiders) return;
+  const limits = resolveClaimedRowBatchLimits(opts);
+  while (
+    !opts.abortSignal.aborted
+    && opts.isProviderInputAdmissionOpen()
+    && opts.messageQueue.claimedRowBatchHasRoom(limits)
+  ) {
+    const sizeBefore = opts.messageQueue.size();
+    const batchHeldLocalIds = opts.messageQueue.claimedRowLocalIds();
+    await opts.materialize(() => materializePendingMessage({ ...opts, batchHeldLocalIds }));
+    if (opts.messageQueue.size() <= sizeBefore) return;
+  }
+}
+
 async function materializePendingMessage<Mode, Message>(
   opts: SessionProviderInputConsumerOptions<Mode, Message> & {
     abortSignal: AbortSignal;
     isProviderInputAdmissionOpen: () => boolean;
     noInputLog: InputConsumerNoInputLog;
+    /** Claimed rows already in the local queue that this claim would join in one batch. */
+    batchHeldLocalIds?: readonly string[];
   },
 ): Promise<MaterializationPassOutcome> {
   const reconcileWhenEmpty = opts.reconcileWhenEmpty ?? 'skip';
@@ -832,11 +877,14 @@ async function materializePendingMessage<Mode, Message>(
     pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
     result = await materializeWithRuntimeActivityTail(
       opts.session,
-      buildMaterializeOptions(
-        reconcileWhenEmpty,
-        activeTurnSteerability,
-        pendingQueueDeliveryTiming,
-      ),
+      {
+        ...buildMaterializeOptions(
+          reconcileWhenEmpty,
+          activeTurnSteerability,
+          pendingQueueDeliveryTiming,
+        ),
+        ...(opts.batchHeldLocalIds?.length ? { batchHeldLocalIds: opts.batchHeldLocalIds } : {}),
+      },
       opts.abortSignal,
       (answer) => opts.noInputLog.observe({
         source: 'waitForNextInput',
@@ -844,6 +892,7 @@ async function materializePendingMessage<Mode, Message>(
         pendingQueueDeliveryTiming,
         observation: { kind: 'answer', result: answer },
       }),
+      !opts.batchHeldLocalIds?.length,
     );
   } catch (error) {
     if (

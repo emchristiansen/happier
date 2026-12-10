@@ -70,6 +70,11 @@ export type PendingMaterializationDiagnosticPhase =
 
 export type MaterializeNextPendingOptions = {
   requestedLocalId?: string;
+  /**
+   * Claimed rows waiting in the runner's local queue, not yet handed to the provider, that the
+   * next claim would join in one batch. They do not hold this claim back.
+   */
+  batchHeldLocalIds?: readonly string[];
   expectedPendingVersion?: number;
   expectedRuntimeActivityRevision?: number;
   reconcileWhenEmpty?: PendingQueueReconcileWhenEmpty;

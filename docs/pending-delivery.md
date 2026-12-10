@@ -40,6 +40,27 @@ mistake. It is the intent."
   visible copy for the deadlock above, and a runner activity state is not reset when
   a runner dies. Tolerate copies at the receiver instead.
 
+## Batched delivery (development)
+
+Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and concatenates the messages "in some sort of structure where it's clear that they're concatenated".
+
+- **Claiming.** The input consumer claims one row, then keeps claiming one row at a time while the next row could still join the batch the local queue would deliver next (`extendClaimedRowBatch`).
+  The server hands out the oldest eligible row each time, so a batch is oldest first and what is over a limit stays queued on the server.
+  Rows the runner holds undispatched for the batch are named in `batchHeldLocalIds` and do not hold back the next claim; any other unaccepted claim still does.
+- **Limits.** At most 16 rows and 65,536 bytes of rendered batch text (`pendingQueueBatchConstants.ts`).
+  The first row is always taken, so one row over the byte cap goes alone, whole.
+  A row claimed past the cap waits locally and opens the next batch.
+- **What joins.** Consecutive claimed rows with the same mode and provider action, an `enqueue` or `steer_if_active` requested action, exactly one localId, no leading slash and no structured input.
+  Anything else is delivered alone.
+- **Text.** A batch of one is the message's own text.
+  A larger batch is the envelope of `pendingQueueBatchEnvelope.ts`: one header per message (position from 0, count, localId, send time, sender when provenance names one), then its text.
+- **Carrier and riders.** The first row is the carrier; its localId is the only identity any backend sees.
+  The session client binds the other rows as riders (`bindPendingBatchRiders`), and every outcome or block reported for the carrier applies to each rider through the exact-localId paths.
+  A rider is settled only after the provider accepted the input that contained it.
+- **Clear and compact.** A `/clear` or `/compact` keeps claimed rows already in the local queue and delivers them ahead of itself, as one-at-a-time delivery would have; unclaimed local input is still cleared.
+- **Repeats.** Delivery stays at least once.
+  A crash after the provider accepted a batch and before every row settled re-offers the unsettled rows, so up to 16 messages can be delivered twice (Eric, 2026-12-09 15:44: duplicates are "completely harmless").
+
 ## Exact Codex steering (development)
 
 An explicit pending-input action can steer the selected `localId` into the
