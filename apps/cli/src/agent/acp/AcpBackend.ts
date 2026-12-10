@@ -3624,7 +3624,11 @@ export class AcpBackend implements AgentBackend {
     this.waitingForResponse = false;
     this.providerTurn = null;
 
-    this.emit({ type: 'status', status: 'idle', turnFinished: true, ...(acpPromptStopReason ? { acpPromptStopReason } : {}) });
+    this.emit({
+      type: 'status', status: 'idle', turnFinished: true,
+      ...(outcome.kind === 'timed_out' ? { turnTimedOut: true } : {}),
+      ...(acpPromptStopReason ? { acpPromptStopReason } : {}),
+    });
 
     if (this.idleResolver) {
       const resolve = this.idleResolver;

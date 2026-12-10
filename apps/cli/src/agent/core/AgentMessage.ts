@@ -51,6 +51,11 @@ export interface StatusMessage {
   turnFinished?: true;
   /** On final idle, the provider reports that its active turn was cancelled. */
   turnCancelled?: true;
+  /**
+   * On final idle, the turn ended on the backend's own stall timer (`timed_out`). The provider or a
+   * background tool may still be working, so this idle is no turn boundary: it settles nothing.
+   */
+  turnTimedOut?: true;
   /** For `running`: the tool call whose start this reports. */
   toolCallId?: string;
   /** Present only for a stop reason received in the ACP session/prompt response. */

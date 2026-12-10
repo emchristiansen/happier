@@ -1639,7 +1639,10 @@ export function createAcpRuntime(params: {
     await flushCapturedTurn(turn);
     // Some backends resolve their completion waiter without sending a terminal status event.
     // A host flush by itself cannot establish that the provider finished.
-    void turn.responseCompletion?.then(() => reportTerminalSettlement(turn), () => {});
+    // A stall-timer timeout (`timed_out`) proves no provider stop, so it settles nothing.
+    void turn.responseCompletion?.then((outcome) => {
+      if (outcome?.kind !== 'timed_out') reportTerminalSettlement(turn);
+    }, () => {});
     return { assistantText: turn.modelOutputState.turnText || null };
   };
 
@@ -1839,7 +1842,8 @@ export function createAcpRuntime(params: {
           const completion = msg.turnFinished && !msg.turnCancelled ? waitForTurnResponse(b, turn) : undefined;
           const stopReason = msg.acpPromptStopReason;
           void flushCapturedTurn(turn, completion).finally(() => {
-            if (msg.turnFinished || stopReason) reportTerminalSettlement(turn, stopReason);
+            // A stall-timer timeout is no turn boundary: it must not release a deferred restart.
+            if ((msg.turnFinished || stopReason) && !msg.turnTimedOut) reportTerminalSettlement(turn, stopReason);
           }).catch((error) => {
             logger.infoFile(`[${params.provider}] Failed to settle provider turn`, error);
           });
