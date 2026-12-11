@@ -532,8 +532,8 @@ describe("sessionWriteService", () => {
         it("creates a message, marks changes for all participants, and returns per-recipient cursors", async () => {
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -610,8 +610,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -671,8 +671,9 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1", encryptionMode: "e2ee" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
+                    encryptionMode: "e2ee",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -736,8 +737,9 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1", encryptionMode: "plain" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
+                    encryptionMode: "plain",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -787,8 +789,9 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1", encryptionMode: "e2ee" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
+                    encryptionMode: "e2ee",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -836,8 +839,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 7,
                     pendingCount: 0,
@@ -884,8 +887,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 12,
                     pendingCount: 0,
@@ -935,8 +938,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -995,8 +998,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     latestReadyEventSeq: 11,
@@ -1060,8 +1063,9 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1", encryptionMode: "plain" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
+                    encryptionMode: "plain",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -1119,8 +1123,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "owner-1" })
                 .mockResolvedValueOnce({
+                    accountId: "owner-1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -1171,8 +1175,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,
@@ -1708,8 +1712,8 @@ describe("sessionWriteService", () => {
 
             currentTx.sessionMessage.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
-                .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
+                    accountId: "u1",
                     seq: 9,
                     lastViewedSessionSeq: 9,
                     pendingCount: 0,

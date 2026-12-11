@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSessionPublisherPresence } from "@/app/presence/sessionPublisherPresence";
 import { createSessionMessage } from "@/app/session/sessionWriteService";
 import { db } from "@/storage/db";
+import { sqliteWriteTurns } from "@/storage/sqliteWriteTurns";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 
 // The "forbidden" transcript commits of 2026-12-10: the message handler resolved the current
@@ -39,6 +40,28 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         if (current.status !== "current") throw new Error(`publisher not current: ${current.status}`);
         return { account, session, presence, binding, socket, current };
     }
+
+    it.each([false, true])("reads the session once before appending a message (publisher fence: %s)", async (fenced) => {
+        const { account, session, binding, current } = await registeredPublisher();
+        const statements = vi.spyOn(sqliteWriteTurns, "timeStatement");
+        try {
+            const result = await createSessionMessage({
+                actorUserId: account.id,
+                sessionId: session.id,
+                ciphertext: "ciphertext",
+                ...(fenced ? { trustedPublisherFence: { ...binding, publisherGeneration: current.publisherGeneration } } : {}),
+            });
+            expect(result).toMatchObject({ ok: true, didWrite: true });
+            const sessionOperations = statements.mock.calls.flatMap(([name]) =>
+                name.kind === "model" && name.model === "session" ? [name.operation] : [],
+            );
+            const update = sessionOperations.indexOf("update");
+            expect(update).toBeGreaterThanOrEqual(0);
+            expect(sessionOperations.slice(0, update)).toEqual(["findUnique"]);
+        } finally {
+            statements.mockRestore();
+        }
+    });
 
     it("accepts a current publisher's write after a heartbeat moved the session's fence", async () => {
         const { account, session, presence, binding, socket, current } = await registeredPublisher();
