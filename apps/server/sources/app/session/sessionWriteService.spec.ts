@@ -2194,7 +2194,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({ agentStateVersion: 4, content: { agentState: "aOld", metadata: "" }, })
                 .mockResolvedValueOnce({ agentStateVersion: 5, content: { agentState: "aFresh", metadata: "" }, });
-            currentTx.sessionContent.findUnique.mockResolvedValue({ metadata: "", agentState: "aFresh" });
+            currentTx.sessionContent.findUnique.mockResolvedValue({ agentState: "aFresh" });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.updateMany.mockResolvedValue({ count: 0 });
 

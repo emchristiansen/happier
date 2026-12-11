@@ -55,7 +55,7 @@ import {
 } from "./turns/parseSessionTurnState";
 import { hasCurrentSessionScopedMachineAccessInTx } from "@/app/api/socket/sessionScopedBinding";
 import { loadSessionRollbackEligibleTurnStartsInTx } from "./turns/sessionRollbackEligibilityProjection";
-import { readSessionContent, SESSION_CONTENT_SELECT } from "./content/sessionContent";
+import { readSessionContent, SESSION_CONTENT_SELECT, SessionContentMissingError } from "./content/sessionContent";
 
 type ParticipantCursor = SessionParticipantCursor;
 
@@ -1513,7 +1513,9 @@ export async function applySessionMetadataVersionCasInTx(params: Readonly<{
     }
 
     // The version won on `Session` above; the document itself is written to its own row in the
-    // same transaction, so a reader never sees the new version with the old document.
+    // same transaction, so the write is all or nothing. A reader outside a transaction may still
+    // pair a version with the next document on SQLite, where Prisma reads the relation in a second
+    // statement; a client that then writes with that version gets `version-mismatch` and refetches.
     await params.tx.sessionContent.update({
         where: { sessionId: params.sessionId },
         data: { ...(params.additionalContent ?? {}), metadata: params.metadataCiphertext },
@@ -1526,9 +1528,12 @@ export async function applySessionMetadataVersionCasInTx(params: Readonly<{
 async function readCurrentAgentStateInTx(tx: Tx, sessionId: string): Promise<string | null> {
     const content = await tx.sessionContent.findUnique({
         where: { sessionId },
-        select: { metadata: true, agentState: true },
+        select: { agentState: true },
     });
-    return readSessionContent(content, sessionId).agentState;
+    if (!content) {
+        throw new SessionContentMissingError(sessionId);
+    }
+    return content.agentState;
 }
 
 /**
