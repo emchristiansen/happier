@@ -7747,7 +7747,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         vendorResumeId: 'same-native', spawnOptions: { directory: tmpdir(), resume: 'same-native',
           backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
           ...(boundary === 'preflight' ? {} : { terminal: { mode: 'tmux' as const } }) } },
-      { reason: 'process-exit', code: 1, signal: null }, { forceRestart: true, quotaRecoveryAttemptId: 'held-automatic' });
+      { reason: 'process-exit', code: 1, signal: null }, { forcedRestart: 'connected_service' as const, quotaRecoveryAttemptId: 'held-automatic' });
       await archiveEntered;
       if (boundary !== 'preflight') {
         releaseArchive();

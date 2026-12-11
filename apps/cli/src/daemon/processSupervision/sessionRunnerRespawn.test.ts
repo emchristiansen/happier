@@ -33,7 +33,7 @@ describe('createSessionRunnerRespawnManager', () => {
       vendorResumeId: 'same-native', spawnOptions: { directory: '/fixture' } };
     try {
       manager.handleUnexpectedExit(tracked, { reason: 'process-exit', code: 1, signal: null },
-        quota ? { forceRestart: true, quotaRecoveryAttemptId: 'quota-1' } : undefined);
+        quota ? { forcedRestart: 'connected_service' as const, quotaRecoveryAttemptId: 'quota-1' } : undefined);
       await vi.advanceTimersByTimeAsync(1);
       expect(entered).toBe(true);
       manager.markStopRequested('held-session', { reason: 'daemon_stop_session', requestedAtMs: 1 });
@@ -62,7 +62,7 @@ describe('createSessionRunnerRespawnManager', () => {
     try {
       manager.handleUnexpectedExit({ startedBy: 'daemon', happySessionId: 'held-session', pid: 100,
         vendorResumeId: 'same-native', spawnOptions: { directory: '/fixture' } },
-        { reason: 'process-exit', code: 1, signal: null }, { forceRestart: true, quotaRecoveryAttemptId: 'quota-1' });
+        { reason: 'process-exit', code: 1, signal: null }, { forcedRestart: 'connected_service' as const, quotaRecoveryAttemptId: 'quota-1' });
       await vi.advanceTimersByTimeAsync(1);
       expect(entered).toBe(true);
       manager.markStopRequested('held-session', { reason: 'daemon_stop_session', requestedAtMs: 1 });
@@ -85,7 +85,7 @@ describe('createSessionRunnerRespawnManager', () => {
       const tracked: TrackedSession = { startedBy: 'daemon', happySessionId: 'quota-session', pid: 100,
         vendorResumeId: 'same-native', spawnOptions: { directory: '/fixture', resume: 'same-native' } };
       for (let index = 0; index < 4; index++) {
-        const attempt = Object.assign({ forceRestart: true }, { quotaRecoveryAttemptId: `guarded-${index}` });
+        const attempt = Object.assign({ forcedRestart: 'connected_service' as const }, { quotaRecoveryAttemptId: `guarded-${index}` });
         manager.handleUnexpectedExit(tracked, { reason: 'process-exit', code: 0, signal: null }, attempt);
         await vi.advanceTimersByTimeAsync(1);
         manager.handleUnexpectedExit(tracked, { reason: 'process-exit', code: 0, signal: null }, attempt);
@@ -377,7 +377,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
 
     await vi.advanceTimersByTimeAsync(50);
@@ -420,7 +420,7 @@ describe('createSessionRunnerRespawnManager', () => {
       manager.handleUnexpectedExit(
         tracked,
         { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-        { forceRestart: true },
+        { forcedRestart: 'connected_service' as const },
       );
       await vi.advanceTimersByTimeAsync(1_000);
     }
@@ -431,7 +431,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
     await vi.advanceTimersByTimeAsync(1_000);
     expect(spawnSession).toHaveBeenCalledTimes(2);
@@ -470,7 +470,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
     await vi.advanceTimersByTimeAsync(1_000);
     expect(spawnSession).toHaveBeenCalledTimes(1);
@@ -479,6 +479,39 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(tracked, { reason: 'process-exited', code: 1, signal: null });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(spawnSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a version-refresh relaunch as one, not as a connected-service restart', async () => {
+    vi.useFakeTimers();
+    const spawnSession = vi.fn(async (_opts: SpawnSessionOptions) => ({ type: 'success' as const, pid: 123 }));
+    const logDebug = vi.fn();
+    const manager = createSessionRunnerRespawnManager({
+      enabled: false, maxRestarts: 2, baseDelayMs: 50, maxDelayMs: 50, jitterMs: 0,
+      isSessionAlreadyRunning: async () => false,
+      spawnSession: (opts) => spawnSession(opts),
+      random: () => 0, logDebug, logWarn: () => {},
+    });
+    const tracked: TrackedSession = {
+      startedBy: 'daemon', pid: 111, happySessionId: 'sess-version-refresh',
+      spawnOptions: { directory: '/tmp', backendTarget: { kind: 'builtInAgent', agentId: 'claude' }, resume: 'claude-thread' },
+    };
+
+    manager.handleUnexpectedExit(tracked, { reason: 'process-exited', code: null, signal: 'SIGTERM' },
+      { forcedRestart: 'version_runtime_refresh' });
+    await vi.advanceTimersByTimeAsync(50);
+
+    // Forced even with generic crash respawn off, at once, like any intended restart.
+    expect(spawnSession).toHaveBeenCalledTimes(1);
+    expect(logDebug).toHaveBeenCalledWith(
+      expect.stringContaining('Respawning runner for session sess-version-refresh'),
+      expect.objectContaining({
+        respawnKind: 'version_runtime_refresh_restart',
+        exit: { type: 'spawn_error', errorName: 'VersionRuntimeRefreshRequested', errorMessage: 'version_runtime_refresh_restart_requested' },
+      }),
+    );
+    expect(logDebug).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      respawnKind: 'connected_service_intended_restart',
+    }));
   });
 
   it('logs intended connected-service restarts distinctly from respawn retries', async () => {
@@ -516,7 +549,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
 
     await vi.advanceTimersByTimeAsync(50);
@@ -565,7 +598,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
 
     await vi.advanceTimersByTimeAsync(0);
@@ -611,7 +644,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
 
     await vi.advanceTimersByTimeAsync(0);
@@ -681,7 +714,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-exited', code: null, signal: 'SIGTERM' },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
 
     await vi.advanceTimersByTimeAsync(50);
@@ -822,7 +855,7 @@ describe('createSessionRunnerRespawnManager', () => {
     manager.handleUnexpectedExit(
       tracked,
       { reason: 'process-missing', code: null, signal: null },
-      { forceRestart: true },
+      { forcedRestart: 'connected_service' as const },
     );
     await vi.advanceTimersByTimeAsync(50);
     expect(spawnSession).toHaveBeenCalledTimes(1);
@@ -1178,7 +1211,7 @@ describe('createSessionRunnerRespawnManager', () => {
         vendorResumeId: 'claude-thread', spawnOptions: { directory: '/tmp' } };
 
       manager.handleUnexpectedExit(tracked, { reason: 'process-exited', code: 1, signal: null },
-        intended ? { forceRestart: true } : undefined);
+        intended ? { forcedRestart: 'connected_service' as const } : undefined);
       await vi.advanceTimersByTimeAsync(50 * (refusalsBeforeRecovery + 2));
 
       // More refusals than either budget allows, yet the session never stops: it resumes as soon as
