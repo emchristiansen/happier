@@ -768,9 +768,16 @@ export async function applySessionTurnMutationInTx(params: Readonly<{
         }
     }
 
-    const turnRows = await params.tx.sessionTurn.findMany({
-        where: { sessionId: params.sessionId },
-        orderBy: [{ updatedAt: "asc" }, { createdAt: "asc" }],
+    // The reducer reads exactly two turns: the one the mutation names (or, without a name, the
+    // current latest turn) and the current latest turn. Load only those rows, through the
+    // `[sessionId, turnId]` unique index, instead of every turn the Session ever had: this read
+    // runs inside the write transaction, so its cost is paid by every waiting writer.
+    const relevantTurnIds = [...new Set(
+        [params.mutation.turnId ?? params.session.latestTurnId, params.session.latestTurnId]
+            .filter((turnId): turnId is string => typeof turnId === "string"),
+    )];
+    const turnRows = relevantTurnIds.length === 0 ? [] : await params.tx.sessionTurn.findMany({
+        where: { sessionId: params.sessionId, turnId: { in: relevantTurnIds } },
     }) as SessionTurnStoredRow[];
     const turns = parseStoredSessionTurns(turnRows);
     const decision = applySessionTurnMutationToTurns({
