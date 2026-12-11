@@ -2410,6 +2410,39 @@ describe("sessionWriteService", () => {
             });
         });
 
+        it("reads only the named turn and the current latest turn, never every turn of the session", async () => {
+            currentTx.session.findUnique
+                .mockResolvedValueOnce({ accountId: "u1" })
+                .mockResolvedValueOnce({
+                    id: "s1",
+                    seq: 5,
+                    lastViewedSessionSeq: 5,
+                    pendingCount: 0,
+                    pendingPermissionRequestCount: 0,
+                    pendingUserActionRequestCount: 0,
+                    latestTurnStatus: "completed",
+                    latestTurnStatusObservedAt: BigInt(100),
+                    latestTurnId: "turn-0",
+                    lastRuntimeIssue: null,
+                    active: true,
+                    archivedAt: null,
+                });
+            currentTx.sessionShare.findUnique.mockResolvedValue(null);
+            currentTx.sessionTurnMutationReceipt.findUnique.mockResolvedValue(null);
+            currentTx.sessionTurn.findMany.mockResolvedValue([]);
+            currentTx.sessionTurnMutationReceipt.create.mockResolvedValue({});
+
+            await applySessionTurnMutation({
+                actorUserId: "u1",
+                mutation: completedMutation,
+            });
+
+            expect(currentTx.sessionTurn.findMany).toHaveBeenCalledTimes(1);
+            expect(currentTx.sessionTurn.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { sessionId: "s1", turnId: { in: ["turn-1", "turn-0"] } },
+            }));
+        });
+
         it("does not finalize a new exact missing-turn receipt", async () => {
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
