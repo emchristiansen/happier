@@ -7,6 +7,7 @@ import {
   AGENT_IDS,
   LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
   inferAgentIdFromSessionMetadata,
+  resolveAgentIdFromSessionMetadata,
   resolveProviderSessionIdForBackendTarget,
   resolveMetadataStringOverrideStateV1FromAliases,
   resolveMetadataStringOverrideV1,
@@ -420,9 +421,52 @@ function selectionMatchesBinding(
   return selection.kind === 'profile' && selection.profileId === binding.profileId;
 }
 
-export function resolveSessionRuntimeSnapshot(
+/**
+ * The backend a live runner runs: its launch options' backend, or else the one the session's own
+ * record names. Undefined when the runner has ended or neither is known.
+ */
+function readLiveRunnerBackendTarget(
   params: ResolveSessionRuntimeSnapshotParams,
+): SpawnSessionOptions['backendTarget'] | undefined {
+  if (params.trackedRunnerProcess !== 'live') return undefined;
+  if (params.trackedSpawnOptions.backendTarget) return params.trackedSpawnOptions.backendTarget;
+  const recordedAgentId = resolveAgentIdFromSessionMetadata(params.persistedMetadata ?? null);
+  return recordedAgentId ? { kind: 'builtInAgent', agentId: recordedAgentId } : undefined;
+}
+
+/**
+ * A live runner's backend is a fact about the process: a refresh never re-labels it from the
+ * incoming request, whose backend may come from metadata a stale runner wrote (12-10). When the
+ * request names another backend, its backend-specific selections (vendor resume id, model, agent
+ * mode) describe that other backend and are dropped with it.
+ */
+function pinLiveRunnerBackend(params: ResolveSessionRuntimeSnapshotParams): ResolveSessionRuntimeSnapshotParams {
+  const liveBackendTarget = readLiveRunnerBackendTarget(params);
+  if (!liveBackendTarget) return params;
+  const incomingBackendTarget = params.incomingOptions.backendTarget;
+  if (incomingBackendTarget && buildBackendTargetKey(incomingBackendTarget) === buildBackendTargetKey(liveBackendTarget)) {
+    return params;
+  }
+  const {
+    resume: _resume,
+    modelId: _modelId,
+    modelUpdatedAt: _modelUpdatedAt,
+    agentModeId: _agentModeId,
+    agentModeUpdatedAt: _agentModeUpdatedAt,
+    ...backendNeutralIncoming
+  } = params.incomingOptions;
+  return {
+    ...params,
+    incomingOptions: incomingBackendTarget
+      ? { ...backendNeutralIncoming, backendTarget: liveBackendTarget }
+      : { ...params.incomingOptions, backendTarget: liveBackendTarget },
+  };
+}
+
+export function resolveSessionRuntimeSnapshot(
+  rawParams: ResolveSessionRuntimeSnapshotParams,
 ): ResolveSessionRuntimeSnapshotResult {
+  const params = pinLiveRunnerBackend(rawParams);
   const connectedServices = chooseConnectedServicesCandidate([
     readConnectedServicesCandidate(
       params.persistedMetadata?.connectedServices,

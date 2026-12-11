@@ -326,6 +326,44 @@ describe('adoptSessionsFromMarkers respawn descriptor', () => {
     expect(map.get(567)?.reattachedFromDiskMarker).toBe(true);
   });
 
+  // Incident 2026-12-10: a 12-05 Claude runner marker found a Codex runner at its reused pid.
+  it.each([
+    ['runs another backend', 'codex --happy-starting-mode remote --started-by daemon'],
+    ['names another session', 'claude --happy-starting-mode remote --started-by daemon --existing-session sess-other'],
+  ] as const)('does not adopt a legacy daemon marker whose reused pid %s', (_label, runningTail) => {
+    const runtimeEntrypoint = resolve(process.cwd(), 'dist', 'index.mjs');
+    const markerCommand = `${process.execPath} ${runtimeEntrypoint} claude --happy-starting-mode remote --started-by daemon --resume vendor-claude --existing-session sess-568`;
+    const runningCommand = `${process.execPath} ${runtimeEntrypoint} ${runningTail}`;
+    const marker = {
+      pid: 568,
+      happySessionId: 'sess-568',
+      happyHomeDir: '/tmp/happy-home',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      startedBy: 'daemon' as const,
+      cwd: '/tmp/workspace',
+      processCommandHash: hashProcessCommand(markerCommand),
+      processCommand: markerCommand,
+      respawn: {
+        version: 1,
+        directory: '/tmp/workspace',
+        backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+        resume: 'vendor-claude',
+      } satisfies SessionRunnerRespawnDescriptorV1,
+    };
+
+    const map = new Map<number, TrackedSession>();
+    const { adopted } = adoptSessionsFromMarkers({
+      markers: [marker],
+      happyProcesses: [{ pid: 568, command: runningCommand, type: 'daemon-spawned-session' } satisfies HappyProcessInfo],
+      pidToTrackedSession: map,
+      readProcessInstanceFingerprint: () => 'linux-proc:56800',
+    });
+
+    expect(adopted).toBe(0);
+    expect(map.size).toBe(0);
+  });
+
   it('adopts daemon-started markers with respawn descriptors when the live command hash drifts and runtime command identity is degraded', () => {
     const runtimeEntrypoint = resolve(process.cwd(), '.project', 'tmp', 'cli-dist-snapshot', 'src', 'index.ts');
     const markerCommand = `${process.execPath} ${runtimeEntrypoint} claude --happy-starting-mode remote --started-by daemon`;
