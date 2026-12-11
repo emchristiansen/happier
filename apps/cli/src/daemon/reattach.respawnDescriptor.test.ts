@@ -333,7 +333,7 @@ describe('adoptSessionsFromMarkers respawn descriptor', () => {
   // whose recipe said Codex. Adoption must rebuild the recipe for the backend the process runs.
   it('rebuilds the respawn recipe of a same-incarnation runner from its live command when the marker recorded another backend', () => {
     const runningCommand =
-      'happier claude --happy-starting-mode remote --started-by daemon --resume claude-native-id --existing-session sess-569';
+      'happier claude --happy-starting-mode remote --started-by daemon --resume claude-native-id --existing-session sess-569 --model claude-opus --model-updated-at 30';
     const marker = {
       pid: 569,
       happySessionId: 'sess-569',
@@ -353,6 +353,9 @@ describe('adoptSessionsFromMarkers respawn descriptor', () => {
         vendorResumeId: 'codex-thread-id',
         modelId: 'gpt-astra',
         modelUpdatedAt: 20,
+        codexBackendMode: 'acp',
+        connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all' } } },
+        connectedServicesUpdatedAt: 20,
       } satisfies SessionRunnerRespawnDescriptorV1,
     };
 
@@ -367,7 +370,9 @@ describe('adoptSessionsFromMarkers respawn descriptor', () => {
     expect(adopted).toBe(1);
     const tracked = map.get(569);
     expect(tracked?.vendorResumeId).toBe('claude-native-id');
-    expect(tracked?.spawnOptions?.modelId).toBeUndefined();
+    expect(tracked?.spawnOptions).toMatchObject({ modelId: 'claude-opus', modelUpdatedAt: 30 });
+    expect(tracked?.spawnOptions?.connectedServices).toBeUndefined();
+    expect(tracked?.spawnOptions?.codexBackendMode).toBeUndefined();
     const laterRespawn = buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(tracked!.spawnOptions!, {});
     expect(laterRespawn?.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
     expect(laterRespawn?.resume).toBe('claude-native-id');

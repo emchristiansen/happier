@@ -86,48 +86,56 @@ export function markerDescribesLiveProcess(params: Readonly<{
   return { kind: 'matches' };
 }
 
-function extractModelIdFromCommand(command: string): string | null {
-  const match = /(?:^|\s)--model(?:=|\s+)(\S+)/.exec(command);
-  const modelId = typeof match?.[1] === 'string' ? match[1].trim() : '';
-  return modelId || null;
+function extractFlagValueFromCommand(command: string, flag: string): string | null {
+  const match = new RegExp(`(?:^|\\s)${flag}(?:=|\\s+)(\\S+)`).exec(command);
+  const value = typeof match?.[1] === 'string' ? match[1].trim() : '';
+  return value || null;
+}
+
+/** The live command's model selection, as the spawn arguments write it: both flags or neither. */
+function extractModelFromCommand(command: string): Readonly<{ modelId: string; modelUpdatedAt: number }> | null {
+  const modelId = extractFlagValueFromCommand(command, '--model');
+  const updatedAtText = extractFlagValueFromCommand(command, '--model-updated-at');
+  const modelUpdatedAt = updatedAtText === null ? Number.NaN : Number(updatedAtText);
+  return modelId && Number.isFinite(modelUpdatedAt) ? { modelId, modelUpdatedAt } : null;
 }
 
 /**
  * Respawn options rebuilt from a marker, corrected by the live command they describe. A marker can
  * match its process (same incarnation) and still record another backend: the 12-10 stale-marker
- * fault left audit-owner's Claude runner with a Codex recipe. The live command's backend is the
- * fact; when it differs, the recorded resume id, model and agent mode belong to the other backend,
- * so the live command's `--resume` and `--model` replace them, and anything it does not name is
- * dropped rather than carried over.
+ * fault left audit-owner's Claude runner with a Codex recipe.
+ *
+ * - The live command names no backend: the recipe is kept (nothing contradicts it).
+ * - The recipe names no backend: the live one is added and the rest kept.
+ * - Both name the same backend: the recipe is kept.
+ * - They differ: the recipe describes another runner. Only its backend-neutral identity (directory,
+ *   session, terminal) is kept; the backend, resume id and model come from the live command and
+ *   everything else is dropped, to be refilled from the session's own record by the caller.
  */
 export function reconcileSpawnOptionsWithLiveCommand(
   spawnOptions: SpawnSessionOptions,
   liveCommand: string,
 ): SpawnSessionOptions {
   const liveBackendTarget = extractBackendTargetFromCommand(liveCommand);
+  if (!liveBackendTarget) return spawnOptions;
   const recordedBackendTarget = spawnOptions.backendTarget;
+  if (!recordedBackendTarget) return { ...spawnOptions, backendTarget: liveBackendTarget };
   if (
-    !liveBackendTarget
-    || (recordedBackendTarget?.kind === 'builtInAgent'
-      && liveBackendTarget.kind === 'builtInAgent'
-      && recordedBackendTarget.agentId === liveBackendTarget.agentId)
+    recordedBackendTarget.kind === 'builtInAgent'
+    && liveBackendTarget.kind === 'builtInAgent'
+    && recordedBackendTarget.agentId === liveBackendTarget.agentId
   ) {
     return spawnOptions;
   }
-  const {
-    resume: _resume,
-    modelId: _modelId,
-    modelUpdatedAt: _modelUpdatedAt,
-    agentModeId: _agentModeId,
-    agentModeUpdatedAt: _agentModeUpdatedAt,
-    ...backendNeutral
-  } = spawnOptions;
   const liveResume = extractResumeIdFromCommand(liveCommand);
-  const liveModelId = extractModelIdFromCommand(liveCommand);
+  const liveModel = extractModelFromCommand(liveCommand);
   return {
-    ...backendNeutral,
+    directory: spawnOptions.directory,
+    ...(spawnOptions.existingSessionId ? { existingSessionId: spawnOptions.existingSessionId } : {}),
+    ...(spawnOptions.sessionId ? { sessionId: spawnOptions.sessionId } : {}),
+    ...(spawnOptions.terminal ? { terminal: spawnOptions.terminal } : {}),
     backendTarget: liveBackendTarget,
     ...(liveResume ? { resume: liveResume } : {}),
-    ...(liveModelId ? { modelId: liveModelId } : {}),
+    ...(liveModel ?? {}),
   };
 }

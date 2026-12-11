@@ -242,9 +242,11 @@ export function adoptSessionsFromMarkers(params: {
         const restoredSpawnOptions = buildSpawnSessionOptionsFromRespawnDescriptorV1(respawnParsed.data, {
           encryptionMaterial: params.credentials?.encryption ?? undefined,
         });
-        spawnOptions = reconcileSpawnOptionsWithLiveCommand(
-          applyMarkerRuntimeSnapshot(restoredSpawnOptions, marker.metadata),
-          currentCommand,
+        // Correct the recipe for the backend the process runs first; the session record then refills
+        // what the correction dropped.
+        spawnOptions = applyMarkerRuntimeSnapshot(
+          reconcileSpawnOptionsWithLiveCommand(restoredSpawnOptions, currentCommand),
+          marker.metadata,
         );
       } catch (error) {
         respawnRestoreErrors.push({
@@ -261,8 +263,8 @@ export function adoptSessionsFromMarkers(params: {
     // A recipe the live command corrected to another backend carries no vendor identity of its own.
     const recordedBackendKept =
       !respawnParsed.success
-      || !spawnOptions?.backendTarget
       || !respawnParsed.data.backendTarget
+      || !spawnOptions?.backendTarget
       || buildBackendTargetKey(spawnOptions.backendTarget) === buildBackendTargetKey(respawnParsed.data.backendTarget);
     const vendorResumeId =
       (respawnParsed.success && recordedBackendKept ? normalizeOptionalString(respawnParsed.data.vendorResumeId) : undefined) ??
