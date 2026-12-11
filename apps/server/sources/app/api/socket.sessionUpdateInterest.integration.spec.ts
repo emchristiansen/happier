@@ -80,7 +80,7 @@ it('only delivers matching session updates to runners that declare session inter
         const machineId = randomUUID();
         await db.machine.create({ data: { id: machineId, accountId: userId, metadata: '{}' } });
         const makeRunner = async () => {
-            const { id: sessionId } = await db.session.create({ data: { accountId: userId, tag: randomUUID(), metadata: '{}' } });
+            const { id: sessionId } = await db.session.create({ data: { accountId: userId, tag: randomUUID(), content: { create: { metadata: '{}' } } } });
             await db.accessKey.create({ data: { accountId: userId, machineId, sessionId, data: 'synthetic-key' } });
             const session = makeSocket({ clientType: 'session-scoped', sessionId, machineId });
             const account = makeSocket({ clientType: 'user-scoped', sessionUpdateInterest: sessionId });

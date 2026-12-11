@@ -116,9 +116,8 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
             data: {
                 tag: `tag-ssr-${randomUUID()}`,
                 accountId: account.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

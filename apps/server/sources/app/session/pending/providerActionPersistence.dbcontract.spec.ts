@@ -38,7 +38,7 @@ describe("SessionPendingMessage providerAction DB contract", () => {
             data: {
                 accountId: account.id,
                 tag: `provider-action-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });

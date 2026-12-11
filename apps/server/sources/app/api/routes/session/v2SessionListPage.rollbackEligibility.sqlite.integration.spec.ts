@@ -115,7 +115,7 @@ describe("session rollback eligibility on list and single-session reads (SQLite 
                 id: params.id,
                 accountId: params.accountId,
                 tag: `tag-${params.id}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 meaningfulActivityAt: new Date(now),
                 createdAt: new Date(now),
                 active: params.active ?? false,

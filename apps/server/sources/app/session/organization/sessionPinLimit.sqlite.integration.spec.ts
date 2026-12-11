@@ -45,7 +45,7 @@ describe("session pin limit follows the Account's plan", () => {
         const sessions = [];
         for (let index = 0; index < count; index++) {
             sessions.push(await db.session.create({
-                data: { accountId: account.id, tag: `s-${randomUUID()}`, metadata: "{}", metadataVersion: 0, agentState: null, agentStateVersion: 0 },
+                data: { accountId: account.id, tag: `s-${randomUUID()}`, content: { create: { metadata: "{}", agentState: null } }, metadataVersion: 0, agentStateVersion: 0 },
                 select: { id: true },
             }));
         }

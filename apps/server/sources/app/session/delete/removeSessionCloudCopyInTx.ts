@@ -45,7 +45,6 @@ export async function removeSessionCloudCopyInTx(tx: Tx, params: {
             ...projection,
             updatedAt: row.updatedAt,
             cloudCopyLeftAt: now,
-            agentState: null,
             agentStateVersion: { increment: 1 },
             unreadSince: null,
             pendingCount: 0,
@@ -54,6 +53,7 @@ export async function removeSessionCloudCopyInTx(tx: Tx, params: {
         },
     });
     if (count !== 1) return false;
+    await tx.sessionContent.update({ where: { sessionId }, data: { agentState: null } });
 
     const recipient = await loadSessionDeleteRecipients(tx, { sessionId });
     if (!recipient) throw new Error('Claimed session disappeared during cloud copy removal');

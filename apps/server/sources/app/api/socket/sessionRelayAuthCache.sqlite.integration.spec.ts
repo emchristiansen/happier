@@ -72,7 +72,7 @@ describe("session relay auth cache on SQLite without a read pool", () => {
         const machineId = `machine-${randomUUID()}`;
         await db.machine.create({ data: { id: machineId, accountId: owner.id, metadata: "{}" } });
         const session = await db.session.create({
-            data: { accountId: owner.id, tag: `session-${randomUUID()}`, metadata: "{}" },
+            data: { accountId: owner.id, tag: `session-${randomUUID()}`, content: { create: { metadata: "{}" } } },
             select: { id: true },
         });
         await db.accessKey.create({ data: { accountId: owner.id, machineId, sessionId: session.id, data: "encrypted" } });

@@ -36,9 +36,8 @@ describe("session organization mutations on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

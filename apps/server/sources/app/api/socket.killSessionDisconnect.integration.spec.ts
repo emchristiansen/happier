@@ -76,7 +76,7 @@ async function seedRunnerSession() {
         data: {
             accountId: account.id,
             tag: `session-${Date.now()}`,
-            metadata: "{}",
+            content: { create: { metadata: "{}" } },
             active: false,
             runtimeActivityState: "unknown",
             runtimeActivityActiveCount: 0,

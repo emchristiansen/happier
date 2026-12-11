@@ -71,6 +71,10 @@ describe("sessionWriteService", () => {
                 update: vi.fn(),
                 updateMany: vi.fn(),
             },
+            sessionContent: {
+                findUnique: vi.fn(),
+                update: vi.fn(),
+            },
             sessionTurn: {
                 create: vi.fn(),
                 findMany: vi.fn(),
@@ -1790,7 +1794,7 @@ describe("sessionWriteService", () => {
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ metadataVersion: 4, metadata: "mSame" });
+                .mockResolvedValueOnce({ metadataVersion: 4, content: { metadata: "mSame", agentState: null }, });
 
             const res = await updateSessionMetadata({
                 actorUserId: "u1",
@@ -1816,7 +1820,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 4,
-                    metadata: '{"path":"/tmp/project","title":"Project"}',
+                    content: { metadata: '{"path":"/tmp/project","title":"Project"}', agentState: null },
                     encryptionMode: "plain",
                 });
 
@@ -1844,7 +1848,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 4,
-                    metadata: "mOld",
+                    content: { metadata: "mOld", agentState: null },
                     seq: 10,
                     lastViewedSessionSeq: null,
                     pendingCount: 0,
@@ -1876,7 +1880,11 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.updateMany).toHaveBeenCalledTimes(1);
             expect(currentTx.session.updateMany).toHaveBeenCalledWith({
                 where: { id: "s1", metadataVersion: 4 },
-                data: { metadata: "mNew", metadataVersion: 5 },
+                data: { metadataVersion: 5 },
+            });
+            expect(currentTx.sessionContent.update).toHaveBeenCalledWith({
+                where: { sessionId: "s1" },
+                data: { metadata: "mNew" },
             });
         });
 
@@ -1884,7 +1892,7 @@ describe("sessionWriteService", () => {
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ metadataVersion: 5, metadata: "mCurrent" });
+                .mockResolvedValueOnce({ metadataVersion: 5, content: { metadata: "mCurrent", agentState: null }, });
 
             const res = await updateSessionMetadata({
                 actorUserId: "u1",
@@ -1901,8 +1909,8 @@ describe("sessionWriteService", () => {
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ metadataVersion: 4, metadata: "mOld" })
-                .mockResolvedValueOnce({ metadataVersion: 5, metadata: "mFresh" });
+                .mockResolvedValueOnce({ metadataVersion: 4, content: { metadata: "mOld", agentState: null }, })
+                .mockResolvedValueOnce({ metadataVersion: 5, content: { metadata: "mFresh", agentState: null }, });
             currentTx.session.updateMany.mockResolvedValue({ count: 0 });
 
             const res = await updateSessionMetadata({
@@ -1919,7 +1927,7 @@ describe("sessionWriteService", () => {
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ metadataVersion: 4, metadata: "mOld" })
+                .mockResolvedValueOnce({ metadataVersion: 4, content: { metadata: "mOld", agentState: null }, })
                 .mockResolvedValueOnce(null);
             currentTx.session.updateMany.mockResolvedValue({ count: 0 });
 
@@ -1940,7 +1948,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     agentStateVersion: 1,
-                    agentState: "a1",
+                    content: { agentState: "a1", metadata: "" },
                     seq: 2,
                     lastViewedSessionSeq: 2,
                     pendingCount: 0,
@@ -1975,7 +1983,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     agentStateVersion: 1,
-                    agentState: "a1",
+                    content: { agentState: "a1", metadata: "" },
                     seq: 2,
                     lastViewedSessionSeq: 2,
                     pendingCount: 0,
@@ -2001,7 +2009,6 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.updateMany).toHaveBeenCalledWith({
                 where: { id: "s1", agentStateVersion: 1 },
                 data: {
-                    agentState: "a2",
                     agentStateVersion: 2,
                     pendingPermissionRequestCount: 2,
                     pendingUserActionRequestCount: 1,
@@ -2010,6 +2017,7 @@ describe("sessionWriteService", () => {
                     // from them, so this statement writes the counters and nothing else.
                 },
             });
+            expect(currentTx.sessionContent.update).toHaveBeenCalledWith({ where: { sessionId: "s1" }, data: { agentState: "a2" } });
             expect(res).toEqual({
                 ok: true,
                 version: 2,
@@ -2037,7 +2045,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     agentStateVersion: 1,
-                    agentState: "a1",
+                    content: { agentState: "a1", metadata: "" },
                     seq: 2,
                     lastViewedSessionSeq: 2,
                     pendingCount: 0,
@@ -2081,7 +2089,6 @@ describe("sessionWriteService", () => {
                     agentStateVersion: 1,
                 },
                 data: {
-                    agentState: "a2",
                     agentStateVersion: 2,
                 },
             });
@@ -2090,6 +2097,7 @@ describe("sessionWriteService", () => {
             expect(currentTx.sessionTurn.update).not.toHaveBeenCalled();
             expect(currentTx.sessionTurnMutationReceipt.create).not.toHaveBeenCalled();
             expect(currentTx.session.update).not.toHaveBeenCalled();
+            expect(currentTx.sessionContent.update).toHaveBeenCalledWith({ where: { sessionId: "s1" }, data: { agentState: "a2" } });
             expect(res).toEqual({
                 ok: true,
                 version: 2,
@@ -2133,7 +2141,7 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     agentStateVersion: 1,
-                    agentState: "a1",
+                    content: { agentState: "a1", metadata: "" },
                     seq: 2,
                     lastViewedSessionSeq: 2,
                     pendingCount: 0,
@@ -2164,7 +2172,6 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.updateMany).toHaveBeenCalledWith({
                 where: { id: "s1", agentStateVersion: 1 },
                 data: {
-                    agentState: "a2",
                     agentStateVersion: 2,
                 },
             });
@@ -2172,6 +2179,7 @@ describe("sessionWriteService", () => {
             expect(currentTx.sessionTurn.create).not.toHaveBeenCalled();
             expect(currentTx.sessionTurn.update).not.toHaveBeenCalled();
             expect(currentTx.sessionTurnMutationReceipt.create).not.toHaveBeenCalled();
+            expect(currentTx.sessionContent.update).toHaveBeenCalledWith({ where: { sessionId: "s1" }, data: { agentState: "a2" } });
             expect(res).toEqual({
                 ok: true,
                 version: 2,
@@ -2184,8 +2192,9 @@ describe("sessionWriteService", () => {
         it("re-fetches on CAS miss (count=0) and returns the fresh current value", async () => {
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ agentStateVersion: 4, agentState: "aOld" })
-                .mockResolvedValueOnce({ agentStateVersion: 5, agentState: "aFresh" });
+                .mockResolvedValueOnce({ agentStateVersion: 4, content: { agentState: "aOld", metadata: "" }, })
+                .mockResolvedValueOnce({ agentStateVersion: 5, content: { agentState: "aFresh", metadata: "" }, });
+            currentTx.sessionContent.findUnique.mockResolvedValue({ metadata: "", agentState: "aFresh" });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.updateMany.mockResolvedValue({ count: 0 });
 
@@ -2202,7 +2211,7 @@ describe("sessionWriteService", () => {
         it("returns session-not-found when CAS miss re-fetch finds no row", async () => {
             currentTx.session.findUnique
                 .mockResolvedValueOnce({ accountId: "u1" })
-                .mockResolvedValueOnce({ agentStateVersion: 4, agentState: "aOld" })
+                .mockResolvedValueOnce({ agentStateVersion: 4, content: { agentState: "aOld", metadata: "" }, })
                 .mockResolvedValueOnce(null);
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.updateMany.mockResolvedValue({ count: 0 });
@@ -4303,9 +4312,8 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 4,
-                    metadata: "mSame",
+                    content: { metadata: "mSame", agentState: null },
                     agentStateVersion: 0,
-                    agentState: null,
                 });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
 
@@ -4329,10 +4337,9 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 4,
-                    metadata: '{"path":"/tmp/project","title":"Project"}',
+                    content: { metadata: '{"path":"/tmp/project","title":"Project"}', agentState: null },
                     encryptionMode: "plain",
                     agentStateVersion: 0,
-                    agentState: null,
                 });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
 
@@ -4356,9 +4363,8 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 5,
-                    metadata: "mCurrent",
+                    content: { metadata: "mCurrent", agentState: "aCurrent" },
                     agentStateVersion: 9,
-                    agentState: "aCurrent",
                 });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
 
@@ -4385,9 +4391,8 @@ describe("sessionWriteService", () => {
                 .mockResolvedValueOnce({ accountId: "u1" })
                 .mockResolvedValueOnce({
                     metadataVersion: 1,
-                    metadata: "m1",
+                    content: { metadata: "m1", agentState: "a2" },
                     agentStateVersion: 2,
-                    agentState: "a2",
                 });
             currentTx.sessionShare.findUnique.mockResolvedValue(null);
             currentTx.session.updateMany.mockResolvedValue({ count: 1 });

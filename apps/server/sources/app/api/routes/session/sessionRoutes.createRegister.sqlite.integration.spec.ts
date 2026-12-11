@@ -256,7 +256,7 @@ describe("session create/load before publisher registration (SQLite integration)
             data: {
                 accountId: account.id,
                 tag,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: false,
                 lastActiveAt: publisherFence,
                 archivedAt,

@@ -20,7 +20,7 @@ describe("account asks on SQLite", () => {
 
     it("requires five completed turns, separates the asks, and closes each permanently", async () => {
         const account = await db.account.create({ data: { publicKey: randomUUID() } });
-        const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), metadata: "{}" } });
+        const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } } } });
         const addTurn = (status: string) => db.sessionTurn.create({
             data: { sessionId: session.id, turnId: randomUUID(), status, startedAt: 0n, updatedAt: 1n },
         });
