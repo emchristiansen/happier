@@ -779,7 +779,6 @@ export async function applySessionTurnMutationInTx(params: Readonly<{
     )];
     const turnRows = relevantTurnIds.length === 0 ? [] : await params.tx.sessionTurn.findMany({
         where: { sessionId: params.sessionId, turnId: { in: relevantTurnIds } },
-        orderBy: [{ updatedAt: "asc" }, { createdAt: "asc" }],
     }) as SessionTurnStoredRow[];
     const turns = parseStoredSessionTurns(turnRows);
     const decision = applySessionTurnMutationToTurns({
