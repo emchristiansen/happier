@@ -13,6 +13,7 @@ import {
 } from "./pendingMessageService";
 import { reofferInheritedProviderDeliveryClaims } from "./providerDeliveryClaimStaleness";
 import {
+    SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT,
     derivePendingSendAsNewLocalId,
     reofferRecoverablePendingRowsInTx,
 } from "./reofferPendingRowAsNewInTx";
@@ -282,5 +283,102 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
             actorUserId: account.id, sessionId: session.id, trustedPublisherFence,
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         })).resolves.toMatchObject({ ok: true, didMaterialize: false, pendingCount: 0 });
+    });
+
+    it("retires a consumed send-as-new replacement at the next turn boundary even after >200 agent messages", async () => {
+        const { account, session, trustedPublisherFence } = await setupSession();
+        const originalId = `busy-turn-origin-${randomUUID()}`;
+        await expect(enqueuePendingMessage({
+            actorUserId: account.id, sessionId: session.id, localId: originalId, ciphertext: "cipher-busy-turn",
+            messageRole: "user", requestedAction: { v: 1, kind: "enqueue" },
+        })).resolves.toMatchObject({ ok: true });
+
+        // First re-offer produces send-as-new replacement L1.
+        const past = new Date(Date.now() - 120_000);
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId: originalId } },
+            data: { deliveryState: "external_handoff", updatedAt: past },
+        });
+        await inTx(async (tx) => {
+            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+        });
+        const replacementId = derivePendingSendAsNewLocalId(session.id, originalId);
+
+        // User message is committed, then a long turn emits >SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT agent messages.
+        const agentCount = SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT + 25;
+        await db.session.update({ where: { id: session.id }, data: { seq: agentCount + 1 } });
+        await db.sessionMessage.create({
+            data: {
+                sessionId: session.id, seq: 1, localId: originalId, messageRole: "user",
+                content: { t: "encrypted", c: "cipher-busy-turn" },
+            },
+        });
+        await db.sessionMessage.createMany({
+            data: Array.from({ length: agentCount }, (_, i) => ({
+                sessionId: session.id,
+                seq: i + 2,
+                localId: `agent-${i}-${randomUUID()}`,
+                messageRole: "agent",
+                content: { t: "encrypted", c: `cipher-agent-${i}` },
+            })),
+        });
+
+        // L1 enters delayed re-offer window; next turn boundary materialization must retire L1 without creating L2.
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId: replacementId } },
+            data: { deliveryState: "external_handoff", updatedAt: past },
+        });
+        await expect(materializeNextPendingMessageForCurrentPublisher({
+            actorUserId: account.id, sessionId: session.id, trustedPublisherFence,
+            deliveryTiming: "after_foreground_ready", foregroundState: "ready",
+        })).resolves.toMatchObject({ ok: true, didMaterialize: false, pendingCount: 0 });
+
+        await expect(db.sessionPendingMessage.findMany({
+            where: { sessionId: session.id, status: "queued" },
+        })).resolves.toEqual([]);
+    });
+
+    it("does not mint a replacement's replacement on delayed turn-boundary recovery", async () => {
+        const { account, session, trustedPublisherFence } = await setupSession();
+        const originalId = `terminate-origin-${randomUUID()}`;
+        await expect(enqueuePendingMessage({
+            actorUserId: account.id, sessionId: session.id, localId: originalId, ciphertext: "cipher-terminate",
+            messageRole: "user", requestedAction: { v: 1, kind: "enqueue" },
+        })).resolves.toMatchObject({ ok: true });
+
+        // Original undelivered row is re-offered once (at-least-once) into replacement L1.
+        const past = new Date(Date.now() - 120_000);
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId: originalId } },
+            data: { deliveryState: "external_handoff", updatedAt: past },
+        });
+        await inTx(async (tx) => {
+            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+        });
+        const replacementId = derivePendingSendAsNewLocalId(session.id, originalId);
+        await expect(db.sessionPendingMessage.findUniqueOrThrow({
+            where: { sessionId_localId: { sessionId: session.id, localId: replacementId } },
+            select: { status: true },
+        })).resolves.toEqual({ status: "queued" });
+
+        // Replacement L1 later sits in external_handoff past the delay window with no matching transcript row.
+        // Turn-boundary recovery must not create a second replacement L2.
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId: replacementId } },
+            data: { deliveryState: "external_handoff", updatedAt: past },
+        });
+        await expect(materializeNextPendingMessageForCurrentPublisher({
+            actorUserId: account.id, sessionId: session.id, trustedPublisherFence,
+            deliveryTiming: "after_foreground_ready", foregroundState: "ready",
+        })).resolves.toMatchObject({ ok: true, didMaterialize: false });
+
+        const queued = await db.sessionPendingMessage.findMany({
+            where: { sessionId: session.id, status: "queued" },
+            select: { localId: true, deliveryState: true },
+        });
+        expect(queued).toEqual([{ localId: replacementId, deliveryState: "external_handoff" }]);
+        await expect(db.sessionPendingMessage.findUnique({
+            where: { sessionId_localId: { sessionId: session.id, localId: derivePendingSendAsNewLocalId(session.id, replacementId) } },
+        })).resolves.toBeNull();
     });
 });
