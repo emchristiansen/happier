@@ -596,4 +596,58 @@ describe('resolveSessionRuntimeSnapshot', () => {
     expect(result.spawnOptions.permissionMode).toBe('yolo');
     expect(result.spawnOptions.directory).toBe('/tmp/repo');
   });
+
+  // Incident 2026-12-10: a resume request for the running audit-owner (a Claude runner) carried
+  // `codex`, read from session metadata a stale Codex runner had written. The refresh re-labelled
+  // the live runner's spawn options, and its next marker recorded a Codex respawn recipe.
+  describe('a live runner keeps its backend through a refresh', () => {
+    const claudeLaunch = baseIncomingOptions({
+      backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+      resume: 'claude-native-id',
+      modelId: 'claude-opus',
+      modelUpdatedAt: 10,
+    });
+    const codexRequest = baseIncomingOptions({
+      backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+      resume: 'codex-thread-id',
+      modelId: 'gpt-astra',
+      modelUpdatedAt: 20,
+    });
+
+    it('keeps backend, resume id and model of a live Claude runner against a Codex request', () => {
+      const { spawnOptions, snapshot } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'live',
+        trackedSpawnOptions: claudeLaunch,
+        trackedVendorResumeId: 'claude-native-id',
+        incomingOptions: codexRequest,
+        persistedMetadata: { flavor: 'codex' },
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+      expect(spawnOptions.resume).toBe('claude-native-id');
+      expect(snapshot.vendorResumeId?.value).toBe('claude-native-id');
+      expect(spawnOptions.modelId).toBe('claude-opus');
+    });
+
+    it('takes the live backend from the session record when the launch options name none', () => {
+      const { backendTarget: _backendTarget, ...launchWithoutBackend } = claudeLaunch;
+      const { spawnOptions } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'live',
+        trackedSpawnOptions: launchWithoutBackend,
+        incomingOptions: codexRequest,
+        persistedMetadata: { flavor: 'claude' },
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+      expect(spawnOptions.resume).not.toBe('codex-thread-id');
+    });
+
+    it('lets the request decide the backend of an ended runner', () => {
+      const { spawnOptions } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'ended',
+        trackedSpawnOptions: claudeLaunch,
+        incomingOptions: codexRequest,
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'codex' });
+      expect(spawnOptions.resume).toBe('codex-thread-id');
+    });
+  });
 });

@@ -9,6 +9,7 @@ import {
   clearSessionMarkerConnectedServiceRestartIntent,
   hashProcessCommand,
   listSessionMarkers,
+  moveStaleSessionMarkerAside,
   removeSessionMarker,
   writeSessionMarker,
   type DaemonSessionMarker,
@@ -100,6 +101,7 @@ vi.mock('../reattach', () => ({
 vi.mock('../sessionRegistry', () => ({
   clearSessionMarkerConnectedServiceRestartIntent: vi.fn(async () => {}),
   listSessionMarkers: vi.fn(async () => []),
+  moveStaleSessionMarkerAside: vi.fn(async () => ({ kind: 'moved' })),
   removeSessionMarker: vi.fn(async () => {}),
   writeSessionMarker: vi.fn(async () => {}),
   hashProcessCommand: vi.fn((command: string) => `hash:${command}`),
@@ -1201,6 +1203,97 @@ describe('reattachTrackedSessionsFromMarkers', () => {
       expect(tracked?.launchedConnectedServices).toEqual(restored ? launched : undefined);
       const rewrite = vi.mocked(writeSessionMarker).mock.calls.at(-1)?.[0];
       expect(rewrite?.launchedConnectedServices).toEqual(restored ? launched : undefined);
+    } finally {
+      processFingerprints.clear();
+    }
+  });
+
+  // Incident 2026-12-10: audit-owner's 12-05 Claude runner marker found an unrelated Codex runner,
+  // started without --existing-session, at its reused pid. Recovery bound that runner to
+  // audit-owner and merged the Codex backend into the Claude resume recipe.
+  it.each([
+    ['a different process-instance fingerprint', 'linux-proc:100'],
+    ['a different recorded backend and no fingerprint', undefined],
+  ] as const)('does not lend a stale marker with %s to the runner now at its pid', async (_label, markerFingerprint) => {
+    vi.mocked(listSessionMarkers).mockResolvedValue([
+      {
+        pid: 23458,
+        happySessionId: 'session-audit-owner',
+        happyHomeDir: '/tmp/happy',
+        createdAt: 1,
+        updatedAt: 1,
+        startedBy: 'daemon',
+        cwd: '/tmp/audit-owner',
+        processCommandHash: 'a'.repeat(64),
+        ...(markerFingerprint ? { processInstanceFingerprint: markerFingerprint } : {}),
+        respawn: {
+          version: 1,
+          directory: '/tmp/audit-owner',
+          backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+          resume: 'claude-native-id',
+        },
+      } as any,
+    ]);
+    mockHappyProcessesForDiscovery([
+      {
+        pid: 23458,
+        type: 'daemon-spawned-session',
+        cwd: '/tmp/codex-worker',
+        command:
+          '/home/guest/.happier/cli-preview/current/happier codex --happy-starting-mode remote --started-by daemon --model gpt',
+      } as any,
+    ]);
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    processFingerprints.set(23458, 'linux-proc:200');
+    try {
+      const pidToTrackedSession = new Map<number, TrackedSession>();
+      const result = await reattachTrackedSessionsFromMarkers({ pidToTrackedSession });
+
+      expect(pidToTrackedSession.get(23458)).toBeUndefined();
+      expect(writeSessionMarker).not.toHaveBeenCalled();
+      // The marker's own session is not lost: it goes the dead-runner way, and the marker is set aside.
+      expect(result.orphanedDeadDaemonSessions).toEqual([{ sessionId: 'session-audit-owner', pid: 23458 }]);
+      expect(moveStaleSessionMarkerAside).toHaveBeenCalledWith(expect.objectContaining({
+        pid: 23458,
+        happySessionId: 'session-audit-owner',
+      }));
+    } finally {
+      processFingerprints.clear();
+    }
+  });
+
+  it('still recovers a runner whose marker fingerprint matches when the live command lacks --existing-session', async () => {
+    vi.mocked(listSessionMarkers).mockResolvedValue([
+      {
+        pid: 23459,
+        happySessionId: 'session-same-incarnation',
+        happyHomeDir: '/tmp/happy',
+        createdAt: 1,
+        updatedAt: 1,
+        startedBy: 'daemon',
+        cwd: '/tmp/project',
+        processCommandHash: 'a'.repeat(64),
+        processInstanceFingerprint: 'linux-proc:300',
+        respawn: { version: 1, directory: '/tmp/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' } },
+      } as any,
+    ]);
+    mockHappyProcessesForDiscovery([
+      {
+        pid: 23459,
+        type: 'daemon-spawned-session',
+        cwd: '/tmp/project',
+        command: '/home/guest/.happier/cli-preview/current/happier codex --happy-starting-mode remote --started-by daemon',
+      } as any,
+    ]);
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    processFingerprints.set(23459, 'linux-proc:300');
+    try {
+      const pidToTrackedSession = new Map<number, TrackedSession>();
+      await reattachTrackedSessionsFromMarkers({ pidToTrackedSession });
+      expect(pidToTrackedSession.get(23459)).toEqual(expect.objectContaining({
+        happySessionId: 'session-same-incarnation',
+        spawnOptions: expect.objectContaining({ backendTarget: { kind: 'builtInAgent', agentId: 'codex' } }),
+      }));
     } finally {
       processFingerprints.clear();
     }

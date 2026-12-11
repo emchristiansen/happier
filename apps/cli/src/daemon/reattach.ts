@@ -15,6 +15,7 @@ import {
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import { resolveSessionRuntimeSnapshot } from './sessions/runtimeSnapshot/resolveSessionRuntimeSnapshot';
 import { extractResumeIdFromCommand } from './sessions/extractResumeIdFromCommand';
+import { markerDescribesLiveProcess } from './sessions/markerDescribesLiveProcess';
 import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 
 type AdoptSessionsFromMarkersResult = Readonly<{
@@ -198,6 +199,17 @@ export function adoptSessionsFromMarkers(params: {
     }
     const currentHash = happyPidToCommandHash.get(marker.pid);
     if (!currentHash) {
+      continue;
+    }
+    const liveCommandForMatch = happyPidToCommand.get(marker.pid);
+    if (
+      liveCommandForMatch === undefined
+      || markerDescribesLiveProcess({
+        marker,
+        liveCommand: liveCommandForMatch,
+        liveProcessInstanceFingerprint: currentProcessInstanceFingerprint,
+      }).kind === 'stale'
+    ) {
       continue;
     }
     if (currentHash !== marker.processCommandHash && !marker.processInstanceFingerprint) {
