@@ -483,7 +483,7 @@ describe('createSessionRunnerRespawnManager', () => {
 
   it('names a version-refresh relaunch as one, not as a connected-service restart', async () => {
     vi.useFakeTimers();
-    const spawnSession = vi.fn(async () => ({ type: 'success' as const, pid: 123 }));
+    const spawnSession = vi.fn(async (_opts: SpawnSessionOptions) => ({ type: 'success' as const, pid: 123 }));
     const logDebug = vi.fn();
     const manager = createSessionRunnerRespawnManager({
       enabled: false, maxRestarts: 2, baseDelayMs: 50, maxDelayMs: 50, jitterMs: 0,

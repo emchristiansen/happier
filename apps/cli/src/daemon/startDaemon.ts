@@ -3519,6 +3519,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // The subset of restart-requested runners the daemon signalled to move them onto the current
         // CLI runtime; their relaunch is named a version refresh, not a connected-service restart.
         const versionRuntimeRefreshRestartPids = new Set<number>();
+        // Set once startup reattach is done (below); until then no stale-runner pass has run, so no
+        // session awaits a revisit. Declared here, before any exit or turn handler can reach it.
+        let staleRunnerTurnEndRevisit: StaleRunnerTurnEndRevisit | null = null;
 
         // Handle webhook from happy session reporting itself
         const onHappySessionWebhook = createOnHappySessionWebhook({
@@ -7018,6 +7021,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             }
             if (!stillLive && !wasConnectedServicesRestartRequested) {
+              staleRunnerTurnEndRevisit?.forget(trackedBeforeExit.happySessionId);
               reconnectRevisionsBySession.delete(trackedBeforeExit.happySessionId);
               connectedServiceRuntimeAuthSwitchAttempts.clearSession(trackedBeforeExit.happySessionId);
               connectedServiceSessionAuthSwitchCore.clearSession(trackedBeforeExit.happySessionId);
@@ -8344,10 +8348,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       return agentId as CatalogAgentId;
     };
 
-    // Set once startup reattach is done (below); until then no stale-runner pass has run, so no
-    // session awaits a turn-end revisit.
-    let staleRunnerTurnEndRevisit: StaleRunnerTurnEndRevisit | null = null;
-
     const refreshTrackedSessionRuntimeSnapshotForPlannedRestart = async (input: Readonly<{
       sessionId: string;
       tracked: TrackedSession;
@@ -9032,7 +9032,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             turnId: input.turnId,
           });
         }
-        let turnBoundaryObserved = false;
         const trackedTurnResult = await applyTrackedSessionTurnLifecycle({
           trackedSessions: getCurrentChildren(),
           sessionId: input.sessionId,
@@ -9042,12 +9041,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ...(input.turnId ? { turnId: input.turnId } : {}),
           onTurnBoundary: () => {
             connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId });
-            turnBoundaryObserved = true;
+            // A runner the stale-runner pass skipped mid-turn is moved onto the current runtime now that
+            // its turn ended; the revisit applies the same activity gates, so it never interrupts work.
+            void staleRunnerTurnEndRevisit?.onTurnBoundary(input.sessionId);
           },
         });
-        // A runner the stale-runner pass skipped mid-turn is moved onto the current runtime now that
-        // its turn ended; the revisit applies the same activity gates, so it never interrupts work.
-        if (turnBoundaryObserved) void staleRunnerTurnEndRevisit?.onTurnBoundary(input.sessionId);
         if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();

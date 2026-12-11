@@ -99,31 +99,65 @@ export async function restartStaleSessionRunnersAfterDaemonStart(input: StaleRun
   }
 }
 
+/**
+ * How long a revisit waits before asking again when the daemon sees no turn but the server still
+ * projects activity: a lagging projection right after the turn ended, or background agents still
+ * running. 60 s is the workstation's floor for anything we time (Eric, 2026-12-09); one server read
+ * per waiting session per minute is negligible, and a runner then moves at most a minute late.
+ */
+export const STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS = 60_000;
+
 export type StaleRunnerTurnEndRevisit = Readonly<{
-  /** The stale-runner pass found this session's runner busy; try it again when a turn ends. */
+  /** The stale-runner pass found this session's runner busy; move it once it is idle. */
   awaitTurnEnd: (sessionId: string) => void;
   /** A turn of this session reached its boundary. Resolves once any revisit it started settles. */
   onTurnBoundary: (sessionId: string) => Promise<void>;
+  /** The session's runner is gone; nothing waits for it any more. */
+  forget: (sessionId: string) => void;
 }>;
 
 /**
  * The stale-runner pass skips a runner that is mid-turn, and nothing else would move it onto the
- * current runtime. This revisits each such session at its next turn boundary, with the same
- * `if_stale` request and the same activity gates as the pass, so a runner already current or busy
- * again is left alone; a busy one waits for its following boundary. One revisit per session runs
- * at a time, and nothing is retried on a timer.
+ * current runtime. This revisits each such session with the same `if_stale` request and the same
+ * activity gates as the pass, so a runner already current or busy again is left alone and is never
+ * interrupted. It wakes at the session's next turn boundary; while the daemon sees no turn but the
+ * server still projects activity (a projection lagging the boundary, or background agents), it asks
+ * again every `STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS`, so neither a lagging projection nor a turn
+ * that ended before the session was handed over leaves it waiting for a turn that may never come.
+ * One revisit per session runs at a time.
  */
 export function createStaleRunnerTurnEndRevisit(input: StaleRunnerRestartDeps & Readonly<{
   findTrackedSession: (sessionId: string) => TrackedSession | null;
 }>): StaleRunnerTurnEndRevisit {
   const awaiting = new Set<string>();
   const inFlight = new Set<string>();
+  const recheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const revisit = async (sessionId: string): Promise<RestartSessionRunnerResult | null> => {
+  const isTurnInFlightLocally = (sessionId: string): boolean => input.resolveActivityDisabledReason?.(sessionId) != null;
+
+  const clearRecheck = (sessionId: string): void => {
+    const timer = recheckTimers.get(sessionId);
+    if (timer) clearTimeout(timer);
+    recheckTimers.delete(sessionId);
+  };
+
+  /** Waits for the next boundary; with no local turn to end, also asks again after the recheck delay. */
+  const wait = (sessionId: string): void => {
+    awaiting.add(sessionId);
+    if (isTurnInFlightLocally(sessionId) || recheckTimers.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      recheckTimers.delete(sessionId);
+      void attempt(sessionId);
+    }, STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS);
+    timer.unref?.();
+    recheckTimers.set(sessionId, timer);
+  };
+
+  const revisit = async (sessionId: string): Promise<RestartSessionRunnerResult | 'no_runner' | 'not_enabled'> => {
     const settings = await input.readSettings();
-    if (settings.restartSessionRunnersOnUpdate !== true || input.isShuttingDown()) return null;
+    if (settings.restartSessionRunnersOnUpdate !== true || input.isShuttingDown()) return 'not_enabled';
     const tracked = input.findTrackedSession(sessionId);
-    if (!tracked) return null;
+    if (!tracked) return 'no_runner';
     return await restartSessionRunnerOnCurrentRuntime({
       request: { sessionId, ...REQUEST, dryRun: false },
       tracked,
@@ -137,34 +171,35 @@ export function createStaleRunnerTurnEndRevisit(input: StaleRunnerRestartDeps & 
     });
   };
 
+  const attempt = async (sessionId: string): Promise<void> => {
+    if (!awaiting.has(sessionId) || inFlight.has(sessionId)) return;
+    awaiting.delete(sessionId);
+    clearRecheck(sessionId);
+    inFlight.add(sessionId);
+    try {
+      const result = await revisit(sessionId);
+      if (typeof result !== 'string' && result.status === 'busy') wait(sessionId);
+      input.logDebug('[DAEMON RUN] Stale session runner revisited', {
+        ...REQUEST,
+        sessionId,
+        status: typeof result === 'string' ? result : result.status,
+        ...(typeof result !== 'string' && result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+      });
+    } catch (error) {
+      // Asked again later; a failed revisit never leaves the runner forgotten.
+      wait(sessionId);
+      input.logWarn('[DAEMON RUN] Stale session runner revisit failed', { ...REQUEST, sessionId, error });
+    } finally {
+      inFlight.delete(sessionId);
+    }
+  };
+
   return {
-    awaitTurnEnd: (sessionId) => {
-      awaiting.add(sessionId);
-    },
-    onTurnBoundary: async (sessionId) => {
-      if (!awaiting.has(sessionId) || inFlight.has(sessionId)) return;
+    awaitTurnEnd: wait,
+    onTurnBoundary: attempt,
+    forget: (sessionId) => {
       awaiting.delete(sessionId);
-      inFlight.add(sessionId);
-      try {
-        const result = await revisit(sessionId);
-        if (result?.status === 'busy') awaiting.add(sessionId);
-        input.logDebug('[DAEMON RUN] Stale session runner revisited at turn end', {
-          ...REQUEST,
-          sessionId,
-          status: result?.status ?? 'not_revisited',
-          ...(result?.reasonCode ? { reasonCode: result.reasonCode } : {}),
-        });
-      } catch (error) {
-        // The next boundary tries again; a failed revisit never leaves the runner forgotten.
-        awaiting.add(sessionId);
-        input.logWarn('[DAEMON RUN] Stale session runner revisit at turn end failed', {
-          ...REQUEST,
-          sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        inFlight.delete(sessionId);
-      }
+      clearRecheck(sessionId);
     },
   };
 }
