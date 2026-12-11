@@ -24,6 +24,7 @@ import {
 import type { PendingRequestedActionV1 } from "@happier-dev/protocol";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { reconcileSessionPendingQueueState } from "./reconcileSessionPendingQueueState";
+import { PENDING_CLAIM_ACCEPTANCE_WINDOW_MS } from "./materializeNextPendingMessage";
 import { createSessionPublisherPresence } from "@/app/presence/sessionPublisherPresence";
 
 type EnqueuePendingTestParams = Parameters<typeof enqueuePendingMessageOwner>[0] extends infer T
@@ -1725,11 +1726,17 @@ describe("pendingMessageService (shared sessions)", () => {
         await expect(updatePendingRequestedAction({ actorUserId: owner.id, sessionId: session.id, localId, requestedAction })).resolves.toMatchObject({ ok: true, didUpdate: true });
         await expect(updatePendingRequestedAction({ actorUserId: owner.id, sessionId: session.id, localId, requestedAction })).resolves.toMatchObject({ ok: true, didUpdate: false });
         const params = { actorUserId: owner.id, sessionId: session.id, deliveryState: "provider" as const, foregroundState: "active_steerable" as const, ...(exact ? { requestedLocalId: localId } : {}) };
-        for (let pass = 0; pass < 2; pass++) {
-            await expect(materializeNextPendingMessage(params)).resolves.toMatchObject({
-                ok: true, didMaterialize: true, message: { localId, requestedAction, providerAction: "steer", content: { t: "encrypted", c: "bound" } },
-            });
-        }
+        const boundClaim = { ok: true, didMaterialize: true, message: { localId, requestedAction, providerAction: "steer", content: { t: "encrypted", c: "bound" } } };
+        await expect(materializeNextPendingMessage(params)).resolves.toMatchObject(boundClaim);
+        // The claim is a steer, so the steer pipeline stays open: a caller that names nothing it holds is not handed
+        // the claim again, and a claim the runner does not hold is rejoined only once its acceptance window has passed
+        // (docs/pending-delivery.md). The rejoin must carry the complete bound action.
+        await expect(materializeNextPendingMessage(params)).resolves.toMatchObject({ ok: true, didMaterialize: false });
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId } },
+            data: { claimedAt: new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS - 10_000) },
+        });
+        await expect(materializeNextPendingMessage({ ...params, heldLocalIds: [] })).resolves.toMatchObject(boundClaim);
         await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: session.id, localId: earlier } }, select: { deliveryState: true, providerAction: true } })).resolves.toEqual({ deliveryState: null, providerAction: null });
         await expect(blockPendingDelivery({ actorUserId: owner.id, sessionId: session.id, localId, reason: "conditional_steer_unavailable" })).resolves.toEqual({ ok: false, error: "delivery-settlement-conflict" });
         await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: session.id, localId } }, select: { requestedAction: true, providerAction: true } })).resolves.toEqual({ requestedAction, providerAction: "steer" });
