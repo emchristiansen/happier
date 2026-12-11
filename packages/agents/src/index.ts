@@ -442,6 +442,7 @@ export {
   type HappierReplayStrategy,
 } from './sessions/replay/happierReplayPrompt.js';
 export {
+  listAgentOwnedMetadataKeys,
   listVendorResumeIdMetadataKeys,
   projectCurrentAgentSessionView,
   type CurrentAgentSessionViewStatePolicyV1,

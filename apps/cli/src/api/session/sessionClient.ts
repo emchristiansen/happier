@@ -405,6 +405,14 @@ export type SessionProviderInputOutcomeProducer = Readonly<{
     matchesCurrentSession: (session: Readonly<{ metadata: Metadata | null }>) => boolean;
 }>;
 
+/** Why a provider input outcome producer was not bound to this session. */
+type ProviderInputOutcomeBindRefusal =
+    | Readonly<{ kind: 'producer_agent_differs_from_session_agent'; sessionAgentId: CatalogAgentId }>
+    | Readonly<{ kind: 'producer_mode_missing' }>
+    | Readonly<{ kind: 'producer_runtime_check_missing' }>
+    | Readonly<{ kind: 'producer_runtime_not_current' }>
+    | Readonly<{ kind: 'producer_runtime_check_threw'; error: unknown }>;
+
 type SessionProviderInputOutcomeIdentity = Readonly<{
     localId: string;
 }>;
@@ -6720,17 +6728,31 @@ export class ApiSessionClient extends EventEmitter {
     ): SessionProviderInputOutcomeObserver {
         const currentProviderId = resolveSessionCatalogAgentId(this.metadata);
         const mode = readNonBlankOpaqueIdentifier(producer.mode);
-        let matchesCurrentSession = producer.providerId === currentProviderId
-            && mode !== null
-            && typeof producer.matchesCurrentSession === 'function';
-        if (matchesCurrentSession) {
-            try {
-                matchesCurrentSession = producer.matchesCurrentSession({ metadata: this.metadata });
-            } catch {
-                matchesCurrentSession = false;
+        const refusal = ((): ProviderInputOutcomeBindRefusal | null => {
+            if (producer.providerId !== currentProviderId) {
+                return { kind: 'producer_agent_differs_from_session_agent', sessionAgentId: currentProviderId };
             }
+            if (mode === null) return { kind: 'producer_mode_missing' };
+            if (typeof producer.matchesCurrentSession !== 'function') return { kind: 'producer_runtime_check_missing' };
+            try {
+                return producer.matchesCurrentSession({ metadata: this.metadata })
+                    ? null
+                    : { kind: 'producer_runtime_not_current' };
+            } catch (error) {
+                return { kind: 'producer_runtime_check_threw', error };
+            }
+        })();
+        if (refusal || !mode) {
+            // Without a bound producer no delivery is ever confirmed, so every delivered message
+            // times out and is re-offered. Say why, so that loop has a visible cause.
+            logger.infoFile('[pendingQueue] provider input outcome producer not bound', {
+                sessionId: this.sessionId,
+                producerAgentId: producer.providerId,
+                producerMode: producer.mode,
+                refusal,
+            });
+            return () => {};
         }
-        if (!matchesCurrentSession || !mode) return () => {};
 
         // Only a valid canonical producer may advance the generation. Invalid bind attempts must
         // not fence the currently active runtime observer.
