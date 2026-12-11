@@ -1,6 +1,7 @@
 import { resolveCatalogAgentIdForCliSubcommand } from '@/backends/catalog';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import type { DaemonSessionMarker } from '../sessionRegistry';
+import { extractResumeIdFromCommand } from './extractResumeIdFromCommand';
 
 /**
  * Why a live marker does not describe the process now at its pid.
@@ -83,4 +84,50 @@ export function markerDescribesLiveProcess(params: Readonly<{
     return { kind: 'stale', reason: 'backend_differs' };
   }
   return { kind: 'matches' };
+}
+
+function extractModelIdFromCommand(command: string): string | null {
+  const match = /(?:^|\s)--model(?:=|\s+)(\S+)/.exec(command);
+  const modelId = typeof match?.[1] === 'string' ? match[1].trim() : '';
+  return modelId || null;
+}
+
+/**
+ * Respawn options rebuilt from a marker, corrected by the live command they describe. A marker can
+ * match its process (same incarnation) and still record another backend: the 12-10 stale-marker
+ * fault left audit-owner's Claude runner with a Codex recipe. The live command's backend is the
+ * fact; when it differs, the recorded resume id, model and agent mode belong to the other backend,
+ * so the live command's `--resume` and `--model` replace them, and anything it does not name is
+ * dropped rather than carried over.
+ */
+export function reconcileSpawnOptionsWithLiveCommand(
+  spawnOptions: SpawnSessionOptions,
+  liveCommand: string,
+): SpawnSessionOptions {
+  const liveBackendTarget = extractBackendTargetFromCommand(liveCommand);
+  const recordedBackendTarget = spawnOptions.backendTarget;
+  if (
+    !liveBackendTarget
+    || (recordedBackendTarget?.kind === 'builtInAgent'
+      && liveBackendTarget.kind === 'builtInAgent'
+      && recordedBackendTarget.agentId === liveBackendTarget.agentId)
+  ) {
+    return spawnOptions;
+  }
+  const {
+    resume: _resume,
+    modelId: _modelId,
+    modelUpdatedAt: _modelUpdatedAt,
+    agentModeId: _agentModeId,
+    agentModeUpdatedAt: _agentModeUpdatedAt,
+    ...backendNeutral
+  } = spawnOptions;
+  const liveResume = extractResumeIdFromCommand(liveCommand);
+  const liveModelId = extractModelIdFromCommand(liveCommand);
+  return {
+    ...backendNeutral,
+    backendTarget: liveBackendTarget,
+    ...(liveResume ? { resume: liveResume } : {}),
+    ...(liveModelId ? { modelId: liveModelId } : {}),
+  };
 }

@@ -15,7 +15,8 @@ import {
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import { resolveSessionRuntimeSnapshot } from './sessions/runtimeSnapshot/resolveSessionRuntimeSnapshot';
 import { extractResumeIdFromCommand } from './sessions/extractResumeIdFromCommand';
-import { markerDescribesLiveProcess } from './sessions/markerDescribesLiveProcess';
+import { markerDescribesLiveProcess, reconcileSpawnOptionsWithLiveCommand } from './sessions/markerDescribesLiveProcess';
+import { buildBackendTargetKey } from '@happier-dev/protocol';
 import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 
 type AdoptSessionsFromMarkersResult = Readonly<{
@@ -241,7 +242,10 @@ export function adoptSessionsFromMarkers(params: {
         const restoredSpawnOptions = buildSpawnSessionOptionsFromRespawnDescriptorV1(respawnParsed.data, {
           encryptionMaterial: params.credentials?.encryption ?? undefined,
         });
-        spawnOptions = applyMarkerRuntimeSnapshot(restoredSpawnOptions, marker.metadata);
+        spawnOptions = reconcileSpawnOptionsWithLiveCommand(
+          applyMarkerRuntimeSnapshot(restoredSpawnOptions, marker.metadata),
+          currentCommand,
+        );
       } catch (error) {
         respawnRestoreErrors.push({
           pid: marker.pid,
@@ -254,8 +258,14 @@ export function adoptSessionsFromMarkers(params: {
     // Restore the runner's vendor resume identity so adoption never reduces restartability.
     // Prefer the persisted descriptor field; belt-and-braces backfill from the live argv
     // (`--resume <id>`) heals runners whose marker predates identity persistence.
+    // A recipe the live command corrected to another backend carries no vendor identity of its own.
+    const recordedBackendKept =
+      !respawnParsed.success
+      || !spawnOptions?.backendTarget
+      || !respawnParsed.data.backendTarget
+      || buildBackendTargetKey(spawnOptions.backendTarget) === buildBackendTargetKey(respawnParsed.data.backendTarget);
     const vendorResumeId =
-      (respawnParsed.success ? normalizeOptionalString(respawnParsed.data.vendorResumeId) : undefined) ??
+      (respawnParsed.success && recordedBackendKept ? normalizeOptionalString(respawnParsed.data.vendorResumeId) : undefined) ??
       normalizeOptionalString(extractResumeIdFromCommand(currentCommand));
 
     params.pidToTrackedSession.set(marker.pid, {
