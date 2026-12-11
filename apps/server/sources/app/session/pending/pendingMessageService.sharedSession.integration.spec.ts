@@ -1732,11 +1732,18 @@ describe("pendingMessageService (shared sessions)", () => {
         // the claim again, and a claim the runner does not hold is rejoined only once its acceptance window has passed
         // (docs/pending-delivery.md). The rejoin must carry the complete bound action.
         await expect(materializeNextPendingMessage(params)).resolves.toMatchObject({ ok: true, didMaterialize: false });
+        const backdatedClaimedAt = new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS - 10_000);
         await db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId } },
-            data: { claimedAt: new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS - 10_000) },
+            data: { claimedAt: backdatedClaimedAt },
         });
-        await expect(materializeNextPendingMessage({ ...params, heldLocalIds: [] })).resolves.toMatchObject(boundClaim);
+        const rejoined = await materializeNextPendingMessage({ ...params, heldLocalIds: [] });
+        // A rejoin writes no message and starts a new acceptance window.
+        expect(rejoined).toMatchObject({ ...boundClaim, didWriteMessage: false });
+        if (!rejoined.ok || !rejoined.didMaterialize) throw new Error("expected the bound steer claim to be rejoined");
+        expect(rejoined.message.claimedAt.getTime()).toBeGreaterThan(backdatedClaimedAt.getTime());
+        // Inside the new window the claim is not offered again.
+        await expect(materializeNextPendingMessage({ ...params, heldLocalIds: [] })).resolves.toMatchObject({ ok: true, didMaterialize: false });
         await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: session.id, localId: earlier } }, select: { deliveryState: true, providerAction: true } })).resolves.toEqual({ deliveryState: null, providerAction: null });
         await expect(blockPendingDelivery({ actorUserId: owner.id, sessionId: session.id, localId, reason: "conditional_steer_unavailable" })).resolves.toEqual({ ok: false, error: "delivery-settlement-conflict" });
         await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: session.id, localId } }, select: { requestedAction: true, providerAction: true } })).resolves.toEqual({ requestedAction, providerAction: "steer" });
