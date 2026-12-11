@@ -37,6 +37,7 @@ import {
   extractBackendTargetFromCommand,
   extractExistingSessionIdFromCommand,
   markerDescribesLiveProcess,
+  reconcileSpawnOptionsWithLiveCommand,
 } from './markerDescribesLiveProcess';
 import {
   readTerminalAttachmentState,
@@ -282,7 +283,9 @@ async function recoverMarkerlessDaemonSpawnedSessions(params: Readonly<{
     });
     const recoveredSpawnOptions = mergeRecoveredSpawnOptions({
       liveSpawnOptions,
-      respawnSpawnOptions,
+      respawnSpawnOptions: respawnSpawnOptions
+        ? reconcileSpawnOptionsWithLiveCommand(respawnSpawnOptions, processInfo.command)
+        : undefined,
     });
     const vendorResumeId = extractResumeIdFromCommand(processInfo.command);
     const spawnOptions = applyRecoveredRuntimeSnapshot({

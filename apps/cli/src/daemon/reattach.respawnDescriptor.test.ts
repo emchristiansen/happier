@@ -7,7 +7,10 @@ import type { TrackedSession } from './types';
 import type { HappyProcessInfo } from './doctor';
 
 import { adoptSessionsFromMarkers } from './reattach';
-import type { SessionRunnerRespawnDescriptorV1 } from './processSupervision/sessionRunnerRespawnDescriptor';
+import {
+  buildSessionRunnerRespawnDescriptorV1FromSpawnOptions,
+  type SessionRunnerRespawnDescriptorV1,
+} from './processSupervision/sessionRunnerRespawnDescriptor';
 import { resolveSessionRunnerRestartEligibility } from './sessionRunnerRuntime/resolveRestartEligibility';
 import type { Credentials } from '@/persistence';
 
@@ -324,6 +327,55 @@ describe('adoptSessionsFromMarkers respawn descriptor', () => {
     expect(adopted).toBe(1);
     expect(map.get(567)?.happySessionId).toBe('sess-567');
     expect(map.get(567)?.reattachedFromDiskMarker).toBe(true);
+  });
+
+  // Incident 2026-12-10: the revived audit-owner runner (Claude, same incarnation) carried a marker
+  // whose recipe said Codex. Adoption must rebuild the recipe for the backend the process runs.
+  it('rebuilds the respawn recipe of a same-incarnation runner from its live command when the marker recorded another backend', () => {
+    const runningCommand =
+      'happier claude --happy-starting-mode remote --started-by daemon --resume claude-native-id --existing-session sess-569 --model claude-opus --model-updated-at 30';
+    const marker = {
+      pid: 569,
+      happySessionId: 'sess-569',
+      happyHomeDir: '/tmp/happy-home',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      startedBy: 'daemon' as const,
+      cwd: '/tmp/workspace',
+      processCommandHash: hashProcessCommand(runningCommand),
+      processInstanceFingerprint: 'linux-proc:56900',
+      processCommand: runningCommand,
+      respawn: {
+        version: 1,
+        directory: '/tmp/workspace',
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        resume: 'codex-thread-id',
+        vendorResumeId: 'codex-thread-id',
+        modelId: 'gpt-astra',
+        modelUpdatedAt: 20,
+        codexBackendMode: 'acp',
+        connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all' } } },
+        connectedServicesUpdatedAt: 20,
+      } satisfies SessionRunnerRespawnDescriptorV1,
+    };
+
+    const map = new Map<number, TrackedSession>();
+    const { adopted } = adoptSessionsFromMarkers({
+      markers: [marker],
+      happyProcesses: [{ pid: 569, command: runningCommand, type: 'daemon-spawned-session' } satisfies HappyProcessInfo],
+      pidToTrackedSession: map,
+      readProcessInstanceFingerprint: () => 'linux-proc:56900',
+    });
+
+    expect(adopted).toBe(1);
+    const tracked = map.get(569);
+    expect(tracked?.vendorResumeId).toBe('claude-native-id');
+    expect(tracked?.spawnOptions).toMatchObject({ modelId: 'claude-opus', modelUpdatedAt: 30 });
+    expect(tracked?.spawnOptions?.connectedServices).toBeUndefined();
+    expect(tracked?.spawnOptions?.codexBackendMode).toBeUndefined();
+    const laterRespawn = buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(tracked!.spawnOptions!, {});
+    expect(laterRespawn?.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+    expect(laterRespawn?.resume).toBe('claude-native-id');
   });
 
   // Incident 2026-12-10: a 12-05 Claude runner marker found a Codex runner at its reused pid.
