@@ -25,18 +25,33 @@ import { AGENT_IDS, type AgentId } from '../../types.js';
  * describe a runtime which no longer exists.
  */
 
+/**
+ * Flat continuity/proof facts that one Agent owns, beyond its flat resume key.
+ * Keyed by owner so a reader that must drop exactly one Agent's facts (a runner
+ * attaching over a runtime descriptor another Agent left behind) uses the same
+ * ownership the transition does.
+ */
+const AGENT_OWNED_CONTINUITY_KEYS: Readonly<Partial<Record<AgentId, readonly string[]>>> = {
+  claude: [
+    'claudeTranscriptPath',
+    'claudeLastCheckpointId',
+    'claudeLastAssistantUuid',
+    'claudeSubscriptionAccessTokenRefreshV1',
+  ],
+  pi: ['piSessionFile'],
+  codex: ['codexBackendMode'],
+  opencode: [
+    'opencodeBackendMode',
+    'opencodeServerBaseUrl',
+    'opencodeServerBaseUrlExplicit',
+    'opencodeManagedServerLaunchFingerprint',
+  ],
+  auggie: ['auggieAllowIndexing'],
+};
+
 /** Agent-scoped continuity/proof facts that are not the flat resume key itself. */
 const AGENT_SCOPED_CONTINUITY_KEYS = [
-  'claudeTranscriptPath',
-  'claudeLastCheckpointId',
-  'claudeLastAssistantUuid',
-  'claudeSubscriptionAccessTokenRefreshV1',
-  'piSessionFile',
-  'codexBackendMode',
-  'opencodeBackendMode',
-  'opencodeServerBaseUrl',
-  'opencodeServerBaseUrlExplicit',
-  'auggieAllowIndexing',
+  ...Object.values(AGENT_OWNED_CONTINUITY_KEYS).flatMap((keys) => keys ?? []),
   'agentRuntimeDescriptorV1',
   'acpConfiguredBackendV1',
   // Configured targets own their opaque session/load identity independently of
@@ -163,6 +178,13 @@ function vendorResumeIdFieldsByAgent(): readonly string[] {
 /** Every flat metadata key that names an Agent's native conversation. */
 export function listVendorResumeIdMetadataKeys(): readonly string[] {
   return vendorResumeIdFieldsByAgent();
+}
+
+/** The flat metadata keys one Agent owns: its vendor resume key and its own continuity facts. */
+export function listAgentOwnedMetadataKeys(agentId: AgentId): readonly string[] {
+  const resume = AGENTS_CORE[agentId].resume;
+  const field = 'vendorResumeIdField' in resume ? resume.vendorResumeIdField ?? null : null;
+  return [...(field ? [field] : []), ...(AGENT_OWNED_CONTINUITY_KEYS[agentId] ?? [])];
 }
 
 /**
