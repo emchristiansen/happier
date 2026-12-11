@@ -532,7 +532,6 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
         })
         .map((marker) => marker.pid),
     );
-    const markerlessRecoveryBlockedPidSet = new Set<number>([...adoptedPidSet, ...safetyBlockedMarkerPidSet]);
     // A marker is keyed only by pid. One whose pid now holds another runner must not lend that
     // runner its session or respawn recipe; the live process is recovered on its own evidence.
     const happyProcessByPid = new Map(happyProcessesForReattach.map((processInfo) => [processInfo.pid, processInfo] as const));
@@ -567,6 +566,11 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
         ...(moved.kind === 'failed' ? { error: moved.error } : {}),
       });
     }
+    // A stale marker blocks nothing: it describes no process now alive.
+    const markerlessRecoveryBlockedPidSet = new Set<number>([
+      ...adoptedPidSet,
+      ...[...safetyBlockedMarkerPidSet].filter((pid) => !staleMarkerPidSet.has(pid)),
+    ]);
     const incompleteMarkerByPid = new Map(
       aliveMarkers
         .filter((marker) => {

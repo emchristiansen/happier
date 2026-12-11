@@ -51,9 +51,9 @@ function readMarkerBuiltInAgentId(marker: Readonly<Pick<DaemonSessionMarker, 're
  * Whether a live marker may be trusted for the process at its pid. The pid alone proves nothing.
  * The checks run in one order, the same for adoption and for recovery. First, the live command's
  * own `--existing-session`, when present, decides: it names the session the process serves.
- * Without it, the process-instance fingerprints must agree when both are known, and then the
- * recorded backend must agree with the live command's backend when both are known. A legacy
- * marker that records neither cannot be disproved and still matches.
+ * Without it, when both process-instance fingerprints are known they decide. Only when one is
+ * unknown must the recorded backend agree with the live command's backend, when both are known.
+ * A legacy marker that records neither cannot be disproved and still matches.
  *
  * A marker that matches by session but not by incarnation still names the right session; what it
  * recorded about its own incarnation (launch evidence, active turn) is not carried over, which
@@ -69,12 +69,12 @@ export function markerDescribesLiveProcess(params: Readonly<{
   if (liveSessionId) {
     return liveSessionId === markerSessionId ? { kind: 'matches' } : { kind: 'stale', reason: 'session_differs' };
   }
-  if (
-    params.marker.processInstanceFingerprint
-    && params.liveProcessInstanceFingerprint
-    && params.marker.processInstanceFingerprint !== params.liveProcessInstanceFingerprint
-  ) {
-    return { kind: 'stale', reason: 'incarnation_differs' };
+  if (params.marker.processInstanceFingerprint && params.liveProcessInstanceFingerprint) {
+    // The same incarnation is proof by itself: a backend the marker recorded wrongly is a fault
+    // of that record, not evidence of another process.
+    return params.marker.processInstanceFingerprint === params.liveProcessInstanceFingerprint
+      ? { kind: 'matches' }
+      : { kind: 'stale', reason: 'incarnation_differs' };
   }
   const markerAgentId = readMarkerBuiltInAgentId(params.marker);
   const liveBackendTarget = extractBackendTargetFromCommand(params.liveCommand);
