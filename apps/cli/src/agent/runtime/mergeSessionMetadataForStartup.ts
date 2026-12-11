@@ -281,8 +281,11 @@ function dropForeignRuntimeDescriptorOnAttach(merged: Metadata, current: Metadat
     if (!attachingAgentId) return;
     const persisted = resolveSessionMetadataAgentIdentity(current);
     if (persisted.basis !== 'declared' || !persisted.agentId) return;
+    // A Session with no flavor of its own has only the descriptor to say what it is; keep it.
+    const sessionFlavorAgentId = resolveAgentIdFromFlavor(current.flavor);
+    if (!sessionFlavorAgentId) return;
     const descriptorAgentId = persisted.agentId;
-    if (descriptorAgentId === attachingAgentId || descriptorAgentId === resolveAgentIdFromFlavor(merged.flavor)) return;
+    if (descriptorAgentId === attachingAgentId || descriptorAgentId === sessionFlavorAgentId) return;
 
     const record = merged as Record<string, unknown>;
     if (next.agentRuntimeDescriptorV1 === undefined) delete record.agentRuntimeDescriptorV1;

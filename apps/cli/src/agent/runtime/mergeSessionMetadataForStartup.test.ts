@@ -487,6 +487,16 @@ describe('mergeSessionMetadataForStartup', () => {
             expect(resolveAgentIdFromSessionMetadata(merged)).toBe('codex');
         });
 
+        it('is kept, with its keys, when the Session has no flavor of its own', () => {
+            const current = { ...base, codexSessionId: 'codex-thread', agentRuntimeDescriptorV1: codexDescriptor };
+            const merged = mergeSessionMetadataForStartup({
+                current, next: { ...base, flavor: 'claude' }, nowMs: 1, mode: 'attach',
+            });
+
+            expect(merged.agentRuntimeDescriptorV1).toEqual(codexDescriptor);
+            expect(merged.codexSessionId).toBe('codex-thread');
+        });
+
         it('is kept, with its keys, when the same Agent\'s runner attaches', () => {
             const current = {
                 ...base,
