@@ -881,6 +881,14 @@ async function ensureSessionEditAccess(tx: Tx, params: { actorUserId: string; se
         return { ok: false, error: "session-not-found" };
     }
 
+    return resolveSessionEditAccess(tx, params, session);
+}
+
+async function resolveSessionEditAccess(
+    tx: Tx,
+    params: { actorUserId: string; sessionId: string },
+    session: { accountId: string; encryptionMode: string },
+): Promise<EnsureSessionEditAccessResult> {
     const sessionEncryptionMode: "e2ee" | "plain" = session.encryptionMode === "plain" ? "plain" : "e2ee";
 
     if (session.accountId === params.actorUserId) {
@@ -1063,6 +1071,40 @@ export async function createSessionMessage(
             },
         }).messageRole;
 
+    const readSessionForMessage = async (tx: Tx) => {
+        const fence = params.trustedPublisherFence;
+        if (fence && (
+            fence.accountId !== actorUserId
+            || fence.sessionId !== sessionId
+            || !await hasCurrentSessionScopedMachineAccessInTx({
+                tx, accountId: fence.accountId, machineId: fence.machineId, sessionId: fence.sessionId,
+            })
+        )) {
+            return { ok: false, error: "forbidden" } as const;
+        }
+        const session = await tx.session.findUnique({
+            where: { id: sessionId },
+            select: {
+                accountId: true,
+                encryptionMode: true,
+                ...selectSessionActivityBadgeInputs(),
+                publisherGeneration: Boolean(fence),
+                publisherGenerationLastActiveAt: Boolean(fence),
+            },
+        });
+        if (!session) return { ok: false, error: fence ? "forbidden" : "session-not-found" } as const;
+        if (fence && (
+            session.archivedAt !== null
+            || !session.active
+            || session.publisherGeneration !== fence.publisherGeneration
+            || session.publisherGenerationLastActiveAt === null
+        )) {
+            return { ok: false, error: "forbidden" } as const;
+        }
+        const access = await resolveSessionEditAccess(tx, { actorUserId, sessionId }, session);
+        return access.ok ? { ...access, session } : access;
+    };
+
     const reconcileExistingLocalId = async (args: Readonly<{
         tx: Tx;
         existing: Parameters<typeof toSessionMessageWriteRow>[0];
@@ -1182,35 +1224,7 @@ export async function createSessionMessage(
 
     try {
         return await inTx(async (tx) => {
-            if (params.trustedPublisherFence) {
-                const fence = params.trustedPublisherFence;
-                if (
-                    fence.accountId !== actorUserId
-                    || fence.sessionId !== sessionId
-                    || !await hasCurrentSessionScopedMachineAccessInTx({
-                        tx,
-                        accountId: fence.accountId,
-                        machineId: fence.machineId,
-                        sessionId: fence.sessionId,
-                    })
-                ) {
-                    return { ok: false, error: "forbidden" };
-                }
-                const currentPublisherSession = await tx.session.findUnique({
-                    where: { id: sessionId },
-                    select: { active: true, archivedAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
-                });
-                if (
-                    !currentPublisherSession
-                    || currentPublisherSession.archivedAt !== null
-                    || !currentPublisherSession.active
-                    || currentPublisherSession.publisherGeneration !== fence.publisherGeneration
-                    || currentPublisherSession.publisherGenerationLastActiveAt === null
-                ) {
-                    return { ok: false, error: "forbidden" };
-                }
-            }
-            const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
+            const access = await readSessionForMessage(tx);
             if (!access.ok) {
                 return { ok: false, error: access.error };
             }
@@ -1255,10 +1269,7 @@ export async function createSessionMessage(
                 }
             }
 
-            const beforeBadgeInputs = await tx.session.findUnique({
-                where: { id: sessionId },
-                select: selectSessionActivityBadgeInputs(),
-            });
+            const beforeBadgeInputs = access.session;
             const normalizedBeforeBadgeInputs = toSessionActivityBadgeInputs(beforeBadgeInputs);
 
             // One Session update per message. Every Session column the message moves is decided here from
@@ -1379,35 +1390,7 @@ export async function createSessionMessage(
             }
             try {
                 return await inTx(async (tx) => {
-                    if (params.trustedPublisherFence) {
-                        const fence = params.trustedPublisherFence;
-                        if (
-                            fence.accountId !== actorUserId
-                            || fence.sessionId !== sessionId
-                            || !await hasCurrentSessionScopedMachineAccessInTx({
-                                tx,
-                                accountId: fence.accountId,
-                                machineId: fence.machineId,
-                                sessionId: fence.sessionId,
-                            })
-                        ) {
-                            return { ok: false, error: "forbidden" } as const;
-                        }
-                        const currentPublisherSession = await tx.session.findUnique({
-                            where: { id: sessionId },
-                            select: { active: true, archivedAt: true, publisherGeneration: true, publisherGenerationLastActiveAt: true },
-                        });
-                        if (
-                            !currentPublisherSession
-                            || currentPublisherSession.archivedAt !== null
-                            || !currentPublisherSession.active
-                            || currentPublisherSession.publisherGeneration !== fence.publisherGeneration
-                            || currentPublisherSession.publisherGenerationLastActiveAt === null
-                        ) {
-                            return { ok: false, error: "forbidden" } as const;
-                        }
-                    }
-                    const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
+                    const access = await readSessionForMessage(tx);
                     if (!access.ok) return { ok: false, error: access.error };
                     const resolvedRole = resolveRoleForStorageMode(access.sessionEncryptionMode);
                     const trustedLocalIdAttentionImpact = access.sessionOwnerId === actorUserId && resolvedRole === "event"
