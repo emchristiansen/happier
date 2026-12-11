@@ -1600,10 +1600,16 @@ async function refreshTrackedSessionsRuntimeSnapshot(params: Readonly<{
   const effectiveCredentials = storedCredentials ?? params.credentials;
   const tokenForFetch = effectiveCredentials?.token ?? '';
 
+  // The runners are live: the backend they run, not the request's, decides which provider
+  // identity the stored record is read for (the snapshot pins the same backend).
+  const liveBackendTarget = trackedSessions
+    .map((tracked) => tracked.spawnOptions?.backendTarget)
+    .find((backendTarget) => backendTarget !== undefined);
   const attachContext = await resolveExistingSessionAttachContext({
     token: tokenForFetch,
     sessionId: params.sessionId,
-    backendTarget: params.incomingOptions.backendTarget
+    backendTarget: liveBackendTarget
+      ?? params.incomingOptions.backendTarget
       ?? { kind: 'builtInAgent', agentId: resolveCatalogAgentId(null) },
     credentials: effectiveCredentials,
   });

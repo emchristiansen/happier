@@ -7,7 +7,6 @@ import { parseOptionalBooleanEnv } from '@happier-dev/protocol';
 import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 import {
   resolveTerminalAttachmentControlDescriptorStatusThroughCatalog,
-  resolveCatalogAgentIdForCliSubcommand,
 } from '@/backends/catalog';
 import type { AgentId } from '@/agent/core';
 import { CATALOG_AGENT_IDS } from '@/backends/types';
@@ -28,22 +27,22 @@ import {
   clearSessionMarkerConnectedServiceRestartIntent,
   hashProcessCommand,
   listSessionMarkers,
+  moveStaleSessionMarkerAside,
   writeSessionMarker,
   type DaemonSessionMarker,
 } from '../sessionRegistry';
 import { readMarkerLaunchForProcess } from '../readMarkerLaunchForProcess';
 import { extractResumeIdFromCommand } from './extractResumeIdFromCommand';
 import {
+  extractBackendTargetFromCommand,
+  extractExistingSessionIdFromCommand,
+  markerDescribesLiveProcess,
+} from './markerDescribesLiveProcess';
+import {
   readTerminalAttachmentState,
 } from '@/terminal/attachment/terminalAttachmentInfo';
 import type { DisconnectedTerminalHostCandidate } from './disconnectedTerminalHostSupervision';
 import type { PendingConnectedServiceRestartIntent } from '../connectedServices/sessionAuthSwitch/resumeDeferredConnectedServiceRestarts';
-
-function extractExistingSessionIdFromCommand(command: string): string | null {
-  const match = /(?:^|\s)--existing-session(?:=|\s+)(\S+)/.exec(command);
-  const sessionId = typeof match?.[1] === 'string' ? match[1].trim() : '';
-  return sessionId || null;
-}
 
 function normalizeSessionId(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -63,16 +62,6 @@ function readRuntimeSnapshotMetadata(value: unknown): Record<string, unknown> | 
 
 function shouldRecoverMarkerlessDaemonSpawnedSessions(env: NodeJS.ProcessEnv = process.env): boolean {
   return parseOptionalBooleanEnv(env.HAPPIER_DAEMON_MARKERLESS_REATTACH_ENABLED) !== false;
-}
-
-function extractBackendTargetFromCommand(command: string): SpawnSessionOptions['backendTarget'] | undefined {
-  const happyStartingModeIndex = command.indexOf(' --happy-starting-mode');
-  if (happyStartingModeIndex <= 0) return undefined;
-  const beforeHappyStartingMode = command.slice(0, happyStartingModeIndex).trim();
-  const subcommand = beforeHappyStartingMode.split(/\s+/).pop()?.trim() ?? '';
-  if (!subcommand) return undefined;
-  const agentId = resolveCatalogAgentIdForCliSubcommand(subcommand);
-  return agentId ? { kind: 'builtInAgent', agentId } : undefined;
 }
 
 function buildRecoveredSpawnOptions(
@@ -543,11 +532,50 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
         })
         .map((marker) => marker.pid),
     );
-    const markerlessRecoveryBlockedPidSet = new Set<number>([...adoptedPidSet, ...safetyBlockedMarkerPidSet]);
+    // A marker is keyed only by pid. One whose pid now holds another runner must not lend that
+    // runner its session or respawn recipe; the live process is recovered on its own evidence.
+    const happyProcessByPid = new Map(happyProcessesForReattach.map((processInfo) => [processInfo.pid, processInfo] as const));
+    const staleMarkerPidSet = new Set<number>();
+    for (const marker of aliveMarkers) {
+      if (adoptedPidSet.has(marker.pid)) continue;
+      const liveProcess = happyProcessByPid.get(marker.pid);
+      if (!liveProcess) continue;
+      const match = markerDescribesLiveProcess({
+        marker,
+        liveCommand: liveProcess.command,
+        liveProcessInstanceFingerprint: readProcessInstanceFingerprintSync(marker.pid) ?? undefined,
+      });
+      if (match.kind !== 'stale') continue;
+      staleMarkerPidSet.add(marker.pid);
+      // The marker's own runner is gone: its session goes the dead-runner way (orphan report, then
+      // respawn from the session's own record) unless a live runner of it is recovered below.
+      const sessionId = normalizeSessionId(marker.happySessionId);
+      if (marker.startedBy === 'daemon' && sessionId) {
+        orphanedDeadDaemonSessions.push({
+          sessionId,
+          pid: marker.pid,
+          ...(marker.activeTurnId ? { activeTurnId: marker.activeTurnId } : {}),
+        });
+      }
+      const moved = await moveStaleSessionMarkerAside(marker).catch((error: unknown) => ({ kind: 'failed' as const, error }));
+      logger.warn('[DAEMON RUN] Set aside a stale session marker whose pid now holds another process', {
+        pid: marker.pid,
+        markerSessionId: marker.happySessionId,
+        reason: match.reason,
+        move: moved.kind,
+        ...(moved.kind === 'failed' ? { error: moved.error } : {}),
+      });
+    }
+    // A stale marker blocks nothing: it describes no process now alive.
+    const markerlessRecoveryBlockedPidSet = new Set<number>([
+      ...adoptedPidSet,
+      ...[...safetyBlockedMarkerPidSet].filter((pid) => !staleMarkerPidSet.has(pid)),
+    ]);
     const incompleteMarkerByPid = new Map(
       aliveMarkers
         .filter((marker) => {
           if (adoptedPidSet.has(marker.pid)) return false;
+          if (staleMarkerPidSet.has(marker.pid)) return false;
           const hasProcessCommandHash = typeof marker.processCommandHash === 'string' && marker.processCommandHash.trim().length > 0;
           const hasRespawnDescriptor = typeof marker.respawn === 'object' && marker.respawn !== null;
           return !hasProcessCommandHash || hasRespawnDescriptor;

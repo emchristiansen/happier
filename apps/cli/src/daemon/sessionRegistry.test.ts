@@ -64,6 +64,20 @@ describe('sessionRegistry', () => {
     }
   });
 
+  it('sets a stale marker aside without deleting it, and leaves a marker rewritten since', async () => {
+    const { listSessionMarkers, moveStaleSessionMarkerAside, writeSessionMarker } = await import('./sessionRegistry');
+
+    await writeSessionMarker({ pid: 4242, happySessionId: 'sess-stale', startedBy: 'daemon', cwd: '/tmp' });
+    const [stale] = await listSessionMarkers();
+    expect(await moveStaleSessionMarkerAside({ ...stale, updatedAt: stale.updatedAt - 1 })).toEqual({ kind: 'changed' });
+    expect(await listSessionMarkers()).toHaveLength(1);
+
+    expect(await moveStaleSessionMarkerAside(stale)).toEqual({ kind: 'moved' });
+    expect(await listSessionMarkers()).toHaveLength(0);
+    const asidePath = join(happyHomeDir, 'tmp', 'daemon-sessions-stale', `pid-4242-updated-${stale.updatedAt}.json`);
+    expect(JSON.parse(readFileSync(asidePath, 'utf-8')).happySessionId).toBe('sess-stale');
+  });
+
   it('should write a marker and preserve createdAt across updates', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
