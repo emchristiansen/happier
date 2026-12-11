@@ -58,19 +58,26 @@ export async function retireConsumedPendingRowIfCommittedInTx(
         if (!compatibility.ok) return null;
     } else if (row.localId.startsWith("send-as-new-")) {
         const since = row.sentAt ?? row.createdAt;
-        // Only the newest messages are read, through the (sessionId, seq) index: no index serves createdAt,
-        // and reading every message since the send time, content included, held the write turn for 39 s.
-        const newest = await tx.sessionMessage.findMany({
-            where: { sessionId },
-            orderBy: [{ seq: "desc" }],
-            take: SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT,
-            select: { id: true, content: true, messageRole: true, createdAt: true },
-        });
-        const candidates = since ? newest.filter((candidate) => candidate.createdAt >= since) : newest;
-        committed = candidates.find((candidate) => resolvePendingTranscriptCompatibility({
-            existing: candidate,
-            pending: { content: pendingContent, messageRole: pendingRole },
-        }).ok) ?? null;
+        // Scan through the (sessionId, messageRole, seq) index rather than all roles: a busy turn can
+        // emit >200 agent messages after a user input, which would otherwise crowd out every user row
+        // from a role-unfiltered scan. Check the expected non-agent role first, then legacy null-role rows.
+        const rolesToScan: readonly (string | null)[] = pendingRole !== null
+            ? [pendingRole, null]
+            : ["user", null];
+        for (const messageRole of rolesToScan) {
+            const newest = await tx.sessionMessage.findMany({
+                where: { sessionId, messageRole },
+                orderBy: [{ seq: "desc" }],
+                take: SEND_AS_NEW_COMMITTED_COPY_SCAN_LIMIT,
+                select: { id: true, content: true, messageRole: true, createdAt: true },
+            });
+            const candidates = since ? newest.filter((candidate) => candidate.createdAt >= since) : newest;
+            committed = candidates.find((candidate) => resolvePendingTranscriptCompatibility({
+                existing: candidate,
+                pending: { content: pendingContent, messageRole: pendingRole },
+            }).ok) ?? null;
+            if (committed) break;
+        }
         if (!committed) return null;
     } else {
         return null;
@@ -232,7 +239,16 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
             deliveryState: { in: params.includeInheritedClaims ? ["delivering", "blocked", "external_handoff"] : ["blocked", "external_handoff"] },
         },
         orderBy: [{ position: "asc" }, { createdAt: "asc" }, { localId: "asc" }],
-        select: { localId: true, deliveryState: true, deliveryBlockedReason: true, updatedAt: true },
+        select: {
+            localId: true,
+            content: true,
+            messageRole: true,
+            deliveryState: true,
+            deliveryBlockedReason: true,
+            sentAt: true,
+            createdAt: true,
+            updatedAt: true,
+        },
     });
     const changes: Awaited<ReturnType<typeof reofferPendingRowAsNewInTx>>[] = [];
     const delayMs = pendingReofferDelayMs();
@@ -241,9 +257,20 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
         const tier = row.deliveryState === "delivering" ? "immediate"
             : row.deliveryState === "external_handoff" ? "delayed"
                 : PENDING_DELIVERY_REOFFER_TIER[reason];
-        if (tier === "immediate" || (tier === "delayed" && params.now.getTime() - row.updatedAt.getTime() >= delayMs)) {
-            changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
+        const eligible = tier === "immediate"
+            || (tier === "delayed" && params.now.getTime() - row.updatedAt.getTime() >= delayMs);
+        if (!eligible) continue;
+        const retired = await retireConsumedPendingRowIfCommittedInTx(params.tx, params.sessionId, row);
+        if (retired) {
+            changes.push(retired);
+            continue;
         }
+        // A delayed-tier send-as-new- row was already re-offered once automatically; do not mint a
+        // replacement's replacement on turn boundaries so automatic delayed re-offer provably terminates.
+        if (tier === "delayed" && row.localId.startsWith("send-as-new-")) {
+            continue;
+        }
+        changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
     }
     return changes;
 }
