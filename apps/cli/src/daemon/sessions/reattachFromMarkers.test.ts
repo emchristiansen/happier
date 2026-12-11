@@ -1329,6 +1329,51 @@ describe('reattachTrackedSessionsFromMarkers', () => {
     expect(result.orphanedDeadDaemonSessions).toEqual([{ sessionId: 'session-old-owner', pid: 23461 }]);
   });
 
+  it('recovers a same-incarnation runner with the backend, resume id and model of its live command, not its recorded recipe', async () => {
+    vi.mocked(listSessionMarkers).mockResolvedValue([
+      {
+        pid: 23462,
+        happySessionId: 'session-recipe-poisoned',
+        happyHomeDir: '/tmp/happy',
+        createdAt: 1,
+        updatedAt: 1,
+        startedBy: 'daemon',
+        cwd: '/tmp/project',
+        processCommandHash: 'a'.repeat(64),
+        processInstanceFingerprint: 'linux-proc:500',
+        respawn: {
+          version: 1,
+          directory: '/tmp/project',
+          backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+          resume: 'codex-thread-id',
+          modelId: 'gpt-astra',
+          modelUpdatedAt: 20,
+        },
+      } as any,
+    ]);
+    mockHappyProcessesForDiscovery([
+      {
+        pid: 23462,
+        type: 'daemon-spawned-session',
+        cwd: '/tmp/project',
+        command:
+          '/home/guest/.happier/cli-preview/current/happier claude --happy-starting-mode remote --started-by daemon --resume claude-native-id --existing-session session-recipe-poisoned',
+      } as any,
+    ]);
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    processFingerprints.set(23462, 'linux-proc:500');
+    try {
+      const pidToTrackedSession = new Map<number, TrackedSession>();
+      await reattachTrackedSessionsFromMarkers({ pidToTrackedSession });
+      const spawnOptions = pidToTrackedSession.get(23462)?.spawnOptions;
+      expect(spawnOptions?.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+      expect(spawnOptions?.resume).toBe('claude-native-id');
+      expect(spawnOptions?.modelId).toBeUndefined();
+    } finally {
+      processFingerprints.clear();
+    }
+  });
+
   it('still recovers a runner whose marker fingerprint matches when the live command lacks --existing-session', async () => {
     vi.mocked(listSessionMarkers).mockResolvedValue([
       {
