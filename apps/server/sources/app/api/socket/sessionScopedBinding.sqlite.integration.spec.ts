@@ -41,7 +41,7 @@ describe("session-scoped machine access on SQLite", () => {
             data: { id: machineId, accountId: account.id, metadata: "{}" },
         });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: `session-${randomUUID()}`, metadata: "{}" },
+            data: { accountId: account.id, tag: `session-${randomUUID()}`, content: { create: { metadata: "{}" } } },
             select: { id: true },
         });
         await db.accessKey.create({

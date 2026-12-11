@@ -21,7 +21,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
     it("reports the first send time on claim while ordering by the re-offer", async () => {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}", metadataVersion: 0 },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
         });
         const machineId = randomUUID();
         await db.machine.create({ data: { id: machineId, accountId: account.id, metadata: "{}" } });
@@ -93,7 +93,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
     it("reports a claim time twelve minutes after the send time of a row left untouched", async () => {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}", metadataVersion: 0 },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
         });
         const machineId = randomUUID();
         await db.machine.create({ data: { id: machineId, accountId: account.id, metadata: "{}" } });

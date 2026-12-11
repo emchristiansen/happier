@@ -68,7 +68,7 @@ describe("removed SessionMessage attention-impact migration compatibility", () =
                 data: {
                     accountId: account.id,
                     tag: "removed-attention-migration-session",
-                    metadata: "{}",
+                    content: { create: { metadata: "{}" } },
                 },
                 select: { id: true },
             });

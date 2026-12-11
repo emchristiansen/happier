@@ -22,7 +22,7 @@ describe("session message content storage", () => {
     async function seed() {
         const owner = await db.account.create({ data: { publicKey: randomUUID() } });
         const session = await db.session.create({
-            data: { accountId: owner.id, tag: randomUUID(), metadata: "{}", encryptionMode: "plain" },
+            data: { accountId: owner.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, encryptionMode: "plain" },
         });
         return { actorUserId: owner.id, sessionId: session.id };
     }

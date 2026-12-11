@@ -48,9 +48,8 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             data: {
                 tag: `session-${randomUUID()}`,
                 accountId: owner.id,
-                metadata: "{}",
+                content: { create: { metadata: "{}", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },
@@ -150,7 +149,7 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             select: { id: true },
         });
         const session = await db.session.create({
-            data: { tag: `session-${randomUUID()}`, accountId: owner.id, metadata: "{}" },
+            data: { tag: `session-${randomUUID()}`, accountId: owner.id, content: { create: { metadata: "{}" } } },
             select: { id: true },
         });
         const machineId = `machine-${randomUUID()}`;
@@ -276,9 +275,8 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             data: {
                 tag: `session-${randomUUID()}`,
                 accountId: owner.id,
-                metadata: "{}",
+                content: { create: { metadata: "{}", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

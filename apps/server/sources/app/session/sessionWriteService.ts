@@ -55,6 +55,7 @@ import {
 } from "./turns/parseSessionTurnState";
 import { hasCurrentSessionScopedMachineAccessInTx } from "@/app/api/socket/sessionScopedBinding";
 import { loadSessionRollbackEligibleTurnStartsInTx } from "./turns/sessionRollbackEligibilityProjection";
+import { readSessionContent, SESSION_CONTENT_SELECT, SessionContentMissingError } from "./content/sessionContent";
 
 type ParticipantCursor = SessionParticipantCursor;
 
@@ -1469,7 +1470,8 @@ export type SessionMetadataVersionCasInTxResult =
  * longer in the state this write requires".
  *
  * `additionalData` is written in the SAME `updateMany`, which is what keeps the
- * cutover's projection clears on the same CAS as the metadata itself.
+ * cutover's projection clears on the same CAS as the metadata itself, and
+ * `additionalContent` in the same `SessionContent` write as the metadata.
  */
 export async function applySessionMetadataVersionCasInTx(params: Readonly<{
     tx: Tx;
@@ -1477,6 +1479,7 @@ export async function applySessionMetadataVersionCasInTx(params: Readonly<{
     expectedVersion: number;
     metadataCiphertext: string;
     additionalData?: SessionUpdateManyData;
+    additionalContent?: Readonly<{ agentState: string | null }>;
     additionalWhere?: SessionUpdateManyWhere;
 }>): Promise<SessionMetadataVersionCasInTxResult> {
     const { count } = await params.tx.session.updateMany({
@@ -1487,7 +1490,6 @@ export async function applySessionMetadataVersionCasInTx(params: Readonly<{
         },
         data: {
             ...(params.additionalData ?? {}),
-            metadata: params.metadataCiphertext,
             metadataVersion: params.expectedVersion + 1,
         },
     });
@@ -1495,26 +1497,43 @@ export async function applySessionMetadataVersionCasInTx(params: Readonly<{
     if (count === 0) {
         const fresh = await params.tx.session.findUnique({
             where: { id: params.sessionId },
-            select: { metadataVersion: true, metadata: true },
+            select: { metadataVersion: true, ...SESSION_CONTENT_SELECT },
         });
         if (!fresh) {
             return { ok: false, error: "session-not-found" };
         }
-        if (fresh.metadataVersion !== params.expectedVersion) {
-            return {
-                ok: false,
-                error: "version-mismatch",
-                current: { version: fresh.metadataVersion, metadata: fresh.metadata },
-            };
-        }
-        return {
-            ok: false,
-            error: "precondition-failed",
-            current: { version: fresh.metadataVersion, metadata: fresh.metadata },
+        const current = {
+            version: fresh.metadataVersion,
+            metadata: readSessionContent(fresh.content, params.sessionId).metadata,
         };
+        if (fresh.metadataVersion !== params.expectedVersion) {
+            return { ok: false, error: "version-mismatch", current };
+        }
+        return { ok: false, error: "precondition-failed", current };
     }
 
+    // The version won on `Session` above; the document itself is written to its own row in the
+    // same transaction, so the write is all or nothing. A reader outside a transaction may still
+    // pair a version with the next document on SQLite, where Prisma reads the relation in a second
+    // statement; a client that then writes with that version gets `version-mismatch` and refetches.
+    await params.tx.sessionContent.update({
+        where: { sessionId: params.sessionId },
+        data: { ...(params.additionalContent ?? {}), metadata: params.metadataCiphertext },
+    });
+
     return { ok: true, version: params.expectedVersion + 1, metadata: params.metadataCiphertext };
+}
+
+/** The current sealed agent state, read only when a writer must report it back. */
+async function readCurrentAgentStateInTx(tx: Tx, sessionId: string): Promise<string | null> {
+    const content = await tx.sessionContent.findUnique({
+        where: { sessionId },
+        select: { agentState: true },
+    });
+    if (!content) {
+        throw new SessionContentMissingError(sessionId);
+    }
+    return content.agentState;
 }
 
 /**
@@ -1563,7 +1582,7 @@ export async function updateSessionMetadata(params: {
                 where: { id: sessionId },
                 select: {
                     metadataVersion: true,
-                    metadata: true,
+                    ...SESSION_CONTENT_SELECT,
                     encryptionMode: true,
                     ...selectSessionActivityBadgeInputs(),
                 },
@@ -1571,9 +1590,10 @@ export async function updateSessionMetadata(params: {
             if (!session) {
                 return { ok: false, error: "session-not-found" };
             }
+            const currentMetadata = readSessionContent(session.content, sessionId).metadata;
 
             if (session.metadataVersion !== expectedVersion) {
-                return { ok: false, error: "version-mismatch", current: { version: session.metadataVersion, metadata: session.metadata } };
+                return { ok: false, error: "version-mismatch", current: { version: session.metadataVersion, metadata: currentMetadata } };
             }
 
             const nextLastViewedSessionSeq = (() => {
@@ -1586,7 +1606,7 @@ export async function updateSessionMetadata(params: {
             })();
 
             if (isSessionMetadataNoOp({
-                currentMetadata: session.metadata,
+                currentMetadata: currentMetadata,
                 nextMetadata: metadataCiphertext,
                 encryptionMode: session.encryptionMode,
             })) {
@@ -1594,7 +1614,7 @@ export async function updateSessionMetadata(params: {
                     return {
                         ok: true,
                         version: expectedVersion,
-                        metadata: session.metadata,
+                        metadata: currentMetadata,
                         participantCursors: [],
                         badgeAttentionChanged: false,
                     };
@@ -1617,7 +1637,7 @@ export async function updateSessionMetadata(params: {
                 if (count === 0) {
                     const fresh = await tx.session.findUnique({
                         where: { id: sessionId },
-                        select: { metadataVersion: true, metadata: true },
+                        select: { metadataVersion: true, ...SESSION_CONTENT_SELECT },
                     });
                     if (!fresh) {
                         return { ok: false, error: "session-not-found" };
@@ -1625,7 +1645,7 @@ export async function updateSessionMetadata(params: {
                     return {
                         ok: false,
                         error: "version-mismatch",
-                        current: { version: fresh.metadataVersion, metadata: fresh.metadata },
+                        current: { version: fresh.metadataVersion, metadata: readSessionContent(fresh.content, sessionId).metadata },
                     };
                 }
 
@@ -1633,7 +1653,7 @@ export async function updateSessionMetadata(params: {
                 return {
                     ok: true,
                     version: expectedVersion,
-                    metadata: session.metadata,
+                    metadata: currentMetadata,
                     participantCursors,
                     badgeAttentionChanged: didSessionActivityBadgeContributionChange(
                         toSessionActivityBadgeInputs(session),
@@ -1762,7 +1782,6 @@ export async function updateSessionAgentState(params: {
                 where: { id: sessionId },
                 select: {
                     agentStateVersion: true,
-                    agentState: true,
                     ...selectSessionActivityBadgeInputs(),
                 },
             });
@@ -1771,7 +1790,11 @@ export async function updateSessionAgentState(params: {
             }
 
             if (session.agentStateVersion !== expectedVersion) {
-                return { ok: false, error: "version-mismatch", current: { version: session.agentStateVersion, agentState: session.agentState } };
+                return {
+                    ok: false,
+                    error: "version-mismatch",
+                    current: { version: session.agentStateVersion, agentState: await readCurrentAgentStateInTx(tx, sessionId) },
+                };
             }
 
             const { count } = await tx.session.updateMany({
@@ -1780,7 +1803,6 @@ export async function updateSessionAgentState(params: {
                     agentStateVersion: expectedVersion,
                 },
                 data: {
-                    agentState: agentStateCiphertext,
                     agentStateVersion: expectedVersion + 1,
                     ...(typeof pendingPermissionRequestCount === "number"
                         ? { pendingPermissionRequestCount }
@@ -1800,11 +1822,7 @@ export async function updateSessionAgentState(params: {
             if (count === 0) {
                 const fresh = await tx.session.findUnique({
                     where: { id: sessionId },
-                    select: {
-                        agentStateVersion: true,
-                        agentState: true,
-                        ...selectSessionActivityBadgeInputs(),
-                    },
+                    select: { agentStateVersion: true },
                 });
                 if (!fresh) {
                     return { ok: false, error: "session-not-found" };
@@ -1812,9 +1830,16 @@ export async function updateSessionAgentState(params: {
                 return {
                     ok: false,
                     error: "version-mismatch",
-                    current: { version: fresh.agentStateVersion, agentState: fresh.agentState },
+                    current: { version: fresh.agentStateVersion, agentState: await readCurrentAgentStateInTx(tx, sessionId) },
                 };
             }
+
+            // The version won on `Session` above; the document goes to its own row in the same
+            // transaction.
+            await tx.sessionContent.update({
+                where: { sessionId },
+                data: { agentState: agentStateCiphertext },
+            });
 
             const participantCursors = await markSessionParticipantsChanged({ tx, sessionId });
             const badgeAttentionChanged = didSessionActivityBadgeContributionChange(
@@ -2223,20 +2248,25 @@ export async function patchSession(params: {
                 return { ok: false, error: access.error };
             }
 
-            const current = await tx.session.findUnique({
+            const session = await tx.session.findUnique({
                 where: { id: sessionId },
                 select: {
                     metadataVersion: true,
-                    metadata: true,
                     encryptionMode: true,
                     agentStateVersion: true,
-                    agentState: true,
+                    ...SESSION_CONTENT_SELECT,
                 },
             });
 
-            if (!current) {
+            if (!session) {
                 return { ok: false, error: "session-not-found" };
             }
+            const current = {
+                metadataVersion: session.metadataVersion,
+                encryptionMode: session.encryptionMode,
+                agentStateVersion: session.agentStateVersion,
+                ...readSessionContent(session.content, sessionId),
+            };
 
             const mismatchMetadata = metadata && current.metadataVersion !== metadata.expectedVersion;
             const mismatchAgentState = agentState && current.agentStateVersion !== agentState.expectedVersion;
@@ -2267,23 +2297,16 @@ export async function patchSession(params: {
                 };
             }
 
-            const updateData: any = {};
-            if (metadataChanged && metadata) {
-                updateData.metadata = metadata.ciphertext;
-                updateData.metadataVersion = metadata.expectedVersion + 1;
-            }
-            if (agentStateChanged && agentState) {
-                updateData.agentState = agentState.ciphertext;
-                updateData.agentStateVersion = agentState.expectedVersion + 1;
-            }
-
             const { count } = await tx.session.updateMany({
                 where: {
                     id: sessionId,
                     ...(metadata ? { metadataVersion: metadata.expectedVersion } : {}),
                     ...(agentState ? { agentStateVersion: agentState.expectedVersion } : {}),
                 },
-                data: updateData,
+                data: {
+                    ...(metadataChanged && metadata ? { metadataVersion: metadata.expectedVersion + 1 } : {}),
+                    ...(agentStateChanged && agentState ? { agentStateVersion: agentState.expectedVersion + 1 } : {}),
+                },
             });
 
             if (count === 0) {
@@ -2291,23 +2314,33 @@ export async function patchSession(params: {
                     where: { id: sessionId },
                     select: {
                         metadataVersion: true,
-                        metadata: true,
                         agentStateVersion: true,
-                        agentState: true,
+                        ...SESSION_CONTENT_SELECT,
                     },
                 });
                 if (!fresh) {
                     return { ok: false, error: "session-not-found" };
                 }
+                const freshContent = readSessionContent(fresh.content, sessionId);
                 return {
                     ok: false,
                     error: "version-mismatch",
                     current: {
-                        ...(metadata ? { metadata: { version: fresh.metadataVersion, value: fresh.metadata } } : {}),
-                        ...(agentState ? { agentState: { version: fresh.agentStateVersion, value: fresh.agentState } } : {}),
+                        ...(metadata ? { metadata: { version: fresh.metadataVersion, value: freshContent.metadata } } : {}),
+                        ...(agentState ? { agentState: { version: fresh.agentStateVersion, value: freshContent.agentState } } : {}),
                     },
                 };
             }
+
+            // The versions won on `Session` above; the documents go to their own row in the same
+            // transaction.
+            await tx.sessionContent.update({
+                where: { sessionId },
+                data: {
+                    ...(metadataChanged && metadata ? { metadata: metadata.ciphertext } : {}),
+                    ...(agentStateChanged && agentState ? { agentState: agentState.ciphertext } : {}),
+                },
+            });
 
             const participantCursors = await markSessionParticipantsChanged({ tx, sessionId });
 

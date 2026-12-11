@@ -1,3 +1,4 @@
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 import type { Prisma } from "@prisma/client";
 import {
     PrimaryTurnStatusV1Schema,
@@ -66,11 +67,10 @@ const V2_SESSION_LIST_ROW_BASE_SELECT = {
     archivedAt: true,
     cloudCopyLeftAt: true,
     encryptionMode: true,
-    metadata: true,
     metadataVersion: true,
-    agentState: true,
     agentStateVersion: true,
     lastViewedSessionSeq: true,
+    ...SESSION_CONTENT_SELECT,
     unreadSince: true,
     // Selected, not mapped: no client reads it. It is here so that adding the column to the attention
     // predicate registers it with `SESSION_LIST_PROJECTION_FALLBACK_COLUMNS` below — a binary running
@@ -318,6 +318,7 @@ function mapSelectedRollbackEligibleTurnStarts(
 export function mapV2SessionListRow(params: Readonly<{ row: V2SessionListRowCompat; userId: string }>): V2SessionRecord {
     const { row, userId } = params;
     const viewerShare = row.shares[0] ?? null;
+    const content = readSessionContent(row.content, row.id);
     const cloudCopyLeftAt = readNullableDateField(row, "cloudCopyLeftAt");
     const isOwner = row.accountId === userId;
     const latestTurnStatus = parseStoredSessionLatestTurnStatus(row.latestTurnStatus);
@@ -340,9 +341,9 @@ export function mapV2SessionListRow(params: Readonly<{ row: V2SessionListRowComp
         archivedAt: row.archivedAt?.getTime() ?? null,
         ...(isOwner && "cloudCopyLeftAt" in row ? { cloudCopyLeftAt: cloudCopyLeftAt?.getTime() ?? null } : {}),
         encryptionMode: row.encryptionMode === "plain" ? "plain" : "e2ee",
-        metadata: row.metadata,
+        metadata: content.metadata,
         metadataVersion: row.metadataVersion,
-        agentState: row.agentState,
+        agentState: content.agentState,
         agentStateVersion: row.agentStateVersion,
         lastViewedSessionSeq: row.lastViewedSessionSeq ?? null,
         // The materialized unread entry instant. Without it on the wire the client can only stamp

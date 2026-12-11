@@ -87,9 +87,8 @@ describe("pendingMessageService (shared sessions)", () => {
             data: {
                 tag: `tag-${randomUUID()}`,
                 accountId: ownerId,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select,
@@ -700,7 +699,7 @@ describe("pendingMessageService (shared sessions)", () => {
         await db.session.update({
             where: { id: session.id },
             data: {
-                metadata: JSON.stringify({
+                content: { update: { metadata: JSON.stringify({
                     sessionContinuationRecoveryV1: {
                         v: 1,
                         attemptsById: {
@@ -714,7 +713,7 @@ describe("pendingMessageService (shared sessions)", () => {
                             },
                         },
                     },
-                }),
+                }) } },
             },
         });
         const enqueueConditionalContinuation = enqueuePendingMessage as unknown as (

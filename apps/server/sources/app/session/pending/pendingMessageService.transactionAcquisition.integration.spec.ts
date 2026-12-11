@@ -118,9 +118,8 @@ describe("pendingMessageService transaction acquisition", () => {
             data: {
                 tag: `tag-pending-tx-${randomUUID()}`,
                 accountId: owner.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },
@@ -191,9 +190,8 @@ describe("pendingMessageService transaction acquisition", () => {
             data: {
                 tag: `tag-pending-enqueue-slow-${randomUUID()}`,
                 accountId: owner.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },
@@ -229,9 +227,8 @@ describe("pendingMessageService transaction acquisition", () => {
             data: {
                 tag: `tag-pending-enqueue-busy-${randomUUID()}`,
                 accountId: owner.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

@@ -41,7 +41,7 @@ describe("SessionMessage row revision (SQLite integration)", () => {
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });

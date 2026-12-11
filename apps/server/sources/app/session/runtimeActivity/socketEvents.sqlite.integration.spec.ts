@@ -62,7 +62,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: false,
                 lastActiveAt: new Date('2026-07-13T12:00:00.000Z'),
                 runtimeActivityState: 'unknown',

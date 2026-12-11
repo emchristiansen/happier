@@ -204,7 +204,7 @@ describe("Account plan state on a real database", () => {
             select: { id: true },
         });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: `s-${randomUUID()}`, metadata: "{}", metadataVersion: 0, agentState: null, agentStateVersion: 0 },
+            data: { accountId: account.id, tag: `s-${randomUUID()}`, content: { create: { metadata: "{}", agentState: null } }, metadataVersion: 0, agentStateVersion: 0 },
             select: { id: true },
         });
         await db.sessionPin.create({ data: { accountId: account.id, sessionId: session.id } });

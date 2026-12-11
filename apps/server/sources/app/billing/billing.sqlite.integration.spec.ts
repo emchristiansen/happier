@@ -114,7 +114,7 @@ describe("Polar billing end to end on a real database", () => {
         const sessionIds: string[] = [];
         for (let index = 0; index < count; index++) {
             sessionIds.push((await db.session.create({
-                data: { accountId: account.id, tag: `s-${randomUUID()}`, metadata: "{}", metadataVersion: 0, agentState: null, agentStateVersion: 0 },
+                data: { accountId: account.id, tag: `s-${randomUUID()}`, content: { create: { metadata: "{}", agentState: null } }, metadataVersion: 0, agentStateVersion: 0 },
                 select: { id: true },
             })).id);
         }
