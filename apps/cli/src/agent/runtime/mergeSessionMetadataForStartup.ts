@@ -1,13 +1,17 @@
 import type { Metadata, PermissionMode } from '@/api/types';
 import {
+    AGENT_IDS,
     computeMonotonicUpdatedAt,
     LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
+    listAgentOwnedMetadataKeys,
+    resolveAgentIdFromFlavor,
     resolveMetadataStringOverrideStateV1,
     SESSION_MODE_OVERRIDE_KEY,
 } from '@happier-dev/agents';
 import {
     buildAcpSessionModeOverrideV1,
     buildModelOverrideV1,
+    readAgentRuntimeDescriptorV1,
     readSessionMcpSelectionV1FromMetadata,
     readSessionRepositoryV1FromMetadata,
     type SessionAttachMetadataIdentityPolicy,
@@ -262,6 +266,25 @@ function resolveModelOverrideForStartup(opts: {
 }
 
 /**
+ * A runtime descriptor declares the Session's Agent more strongly than `flavor`, so one left by
+ * another Agent's runner makes the Session read as that Agent while this runner serves it. On
+ * attach, drop such a descriptor together with the flat keys its Agent owns; the attaching runner
+ * publishes its own descriptor, if it has one. A descriptor naming the attaching Agent is kept.
+ */
+function dropRuntimeDescriptorOfAnotherAgent(merged: Metadata, attachingRunner: Metadata): void {
+    const attachingAgentId = resolveAgentIdFromFlavor(attachingRunner.flavor);
+    if (!attachingAgentId) return;
+    const descriptor = readAgentRuntimeDescriptorV1(merged.agentRuntimeDescriptorV1);
+    if (!descriptor || descriptor.providerId === attachingAgentId) return;
+
+    const record = merged as Record<string, unknown>;
+    delete record.agentRuntimeDescriptorV1;
+    const descriptorAgentId = AGENT_IDS.find((agentId) => agentId === descriptor.providerId);
+    if (!descriptorAgentId) return;
+    for (const key of listAgentOwnedMetadataKeys(descriptorAgentId)) delete record[key];
+}
+
+/**
  * Merge session metadata at process startup (new session or resume attach).
  *
  * Key invariants:
@@ -319,6 +342,8 @@ export function mergeSessionMetadataForStartup(opts: {
         for (const key of ['workspaceId', 'workspaceLocationId', 'workspaceCheckoutId'] as const) {
             delete (merged as Record<string, unknown>)[key];
         }
+
+        dropRuntimeDescriptorOfAnotherAgent(merged, opts.next);
     }
 
     // The fact follows the selected placement, including a fresh observation
