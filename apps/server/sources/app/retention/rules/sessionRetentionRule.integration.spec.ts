@@ -1,3 +1,4 @@
+import { createMissingSessionContent } from "@/testkit/sessionContentFixtures";
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,13 +95,14 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
         await db.account.create({ data: { id: 'owner' } });
         await db.session.createMany({
             data: ['expired', 'previously-moved', 'scheduled', 'active', 'pinned', 'recent'].map(id => ({
-                id, tag: id, accountId: 'owner', metadata: '{}',
+                id, tag: id, accountId: 'owner',
                 active: id === 'active',
                 updatedAt: id === 'recent' ? now : stale,
                 lastActiveAt: stale,
                 cloudCopyLeftAt: id === 'previously-moved' ? stale : null,
             })),
         });
+        await createMissingSessionContent();
         await db.sessionPin.create({ data: { sessionId: 'pinned', accountId: 'owner' } });
         await db.sessionMessage.create({
             data: { sessionId: 'expired', seq: 1, content: { t: 'plain', v: {} }, createdAt: stale },
@@ -129,7 +131,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
             .toEqual([{ id: 'active' }, { id: 'pinned' }, { id: 'recent' }]);
 
         await db.session.create({
-            data: { id: 'immediate', tag: 'immediate', accountId: 'owner', metadata: '{}', updatedAt: stale, lastActiveAt: stale },
+            data: { id: 'immediate', tag: 'immediate', accountId: 'owner', content: { create: { metadata: '{}' } }, updatedAt: stale, lastActiveAt: stale },
         });
         const immediate = await runRetentionSweep({ policy: readRetentionPolicyFromEnv(env), now, env });
         expect(immediate.details.sessions).toMatchObject({ dryRun: false, deleted: 1 });
@@ -149,7 +151,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
                 id: 's1',
                 tag: 'retention-target',
                 accountId: 'owner',
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: false,
             },
         });
@@ -188,9 +190,9 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
         });
 
         expect(result.deleted).toBe(1);
-        expect(await db.session.findUnique({ where: { id: 's1' } })).toMatchObject({
+        expect(await db.session.findUnique({ where: { id: 's1' }, include: { content: true } })).toMatchObject({
             id: 's1',
-            metadata: '{}',
+            content: { metadata: '{}' },
             cloudCopyLeftAt: expect.any(Date),
         });
         expect(await db.sessionShare.count({ where: { sessionId: 's1' } })).toBe(0);
@@ -228,7 +230,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
             await db.session.create({
                 data: {
                     id, accountId: 'owner', tag: id === 'link' ? 'direct:v1:linked' : id,
-                    metadata: '{}', updatedAt: stale, lastActiveAt: stale,
+                    content: { create: { metadata: '{}' } }, updatedAt: stale, lastActiveAt: stale,
                     active: id === 'active', seq: id === 'link' ? 0 : id === 'pinned' ? 2 : 1,
                 },
             });
@@ -244,7 +246,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
             const activity = plan === 'lite' ? paidMainDate : stale;
             await db.session.create({
                 data: {
-                    id: plan, accountId: plan, tag: plan, metadata: '{}', updatedAt: activity,
+                    id: plan, accountId: plan, tag: plan, content: { create: { metadata: '{}' } }, updatedAt: activity,
                     lastActiveAt: activity, active: false, seq: 2,
                 },
             });
@@ -303,8 +305,8 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
         const enforce = { policy: { ...policy, dryRun: false }, now: startsAt, env };
         expect((await runRetentionSweep(enforce)).byRule).toMatchObject({ sessions: 1, sessionSidechainMessages: 1 });
         expect(await db.session.count()).toBe(7);
-        expect(await db.session.findUnique({ where: { id: 'expired' } })).toMatchObject({
-            metadata: '{}', seq: 1, updatedAt: stale, cloudCopyLeftAt: startsAt,
+        expect(await db.session.findUnique({ where: { id: 'expired' }, include: { content: true } })).toMatchObject({
+            content: { metadata: '{}', agentState: null }, seq: 1, updatedAt: stale, cloudCopyLeftAt: startsAt,
         });
         expect(await db.sessionMessage.findMany({ orderBy: [{ sessionId: 'asc' }, { seq: 'asc' }], select: { sessionId: true, sidechainId: true } }))
             .toEqual(['active', 'lite', 'pinned', 'plus', 'unknown'].flatMap(sessionId => [
@@ -352,7 +354,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
                 id: 's1',
                 tag: 'retention-active-cache',
                 accountId: 'owner',
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: true,
                 lastActiveAt: new Date('2025-01-01T00:00:00.000Z'),
                 updatedAt: new Date('2025-01-01T00:00:00.000Z'),
@@ -384,7 +386,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
                 id: 's1',
                 tag: 'retention-active-flag',
                 accountId: 'owner',
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: true,
                 lastActiveAt: new Date('2025-01-01T00:00:00.000Z'),
                 updatedAt: new Date('2025-01-01T00:00:00.000Z'),
@@ -412,7 +414,7 @@ describe.each(providers)('sessionRetentionRule (%s)', (provider) => {
                     id,
                     tag: id,
                     accountId: 'owner',
-                    metadata: '{}',
+                    content: { create: { metadata: '{}' } },
                     active: false,
                     lastActiveAt: new Date('2025-01-01T00:00:00.000Z'),
                     updatedAt: new Date('2025-01-01T00:00:00.000Z'),

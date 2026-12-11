@@ -70,7 +70,7 @@ describe("db portability contract", () => {
             data: {
                 accountId: account.id,
                 tag: uniq("contract-message-revision-session"),
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });
@@ -100,7 +100,7 @@ describe("db portability contract", () => {
             data: {
                 accountId: account.id,
                 tag: uniq("contract-session"),
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });
@@ -149,7 +149,7 @@ describe("db portability contract", () => {
             data: {
                 accountId: account.id,
                 tag: uniq("contract-setnull-session"),
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });
@@ -184,7 +184,7 @@ describe("db portability contract", () => {
             data: {
                 accountId: account.id,
                 tag: uniq("contract-queue-session"),
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 pendingCount: 0,
             },
             select: { id: true, pendingCount: true, pendingBlockedCount: true, pendingVersion: true },

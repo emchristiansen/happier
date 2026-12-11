@@ -352,10 +352,11 @@ model Session {
     accountId         String
     account           Account             @relation(fields: [accountId], references: [id])
     encryptionMode    String              @default("e2ee")
-    metadata          String
+    // The sealed metadata and agent-state documents live in `SessionContent`; their versions stay
+    // here, so the compare-and-set and the `updatedAt` bump remain one statement on this row.
     metadataVersion   Int                 @default(0)
-    agentState        String?
     agentStateVersion Int                 @default(0)
+    content           SessionContent?
     dataEncryptionKey Bytes?
     seq               Int                 @default(0)
     pendingVersion    Int                 @default(0)
@@ -502,6 +503,19 @@ model Session {
     @@index([accountId, needsAttention, meaningfulActivityAt(sort: Desc), id(sort: Desc)])
     @@index([accountId, archivedAt(sort: Desc)])
     @@index([lastActiveAt(sort: Asc), updatedAt(sort: Asc)])
+}
+
+// The large, rarely written documents of a Session: its sealed metadata (about 9 kB at the median,
+// tens of kB at the tail) and its sealed agent state. They live outside `Session` because every hot
+// write (seq, activity times, read cursors, the ready and turn projections) rewrites the whole
+// `Session` row; with these documents inline that row averaged 24 kB, and on SQLite each such write
+// rewrote its overflow pages. Exactly one row exists per Session: it is created in the same
+// transaction as the Session and removed with it. Their versions stay on `Session`.
+model SessionContent {
+    sessionId  String  @id
+    session    Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+    metadata   String
+    agentState String?
 }
 
 model SessionTurn {

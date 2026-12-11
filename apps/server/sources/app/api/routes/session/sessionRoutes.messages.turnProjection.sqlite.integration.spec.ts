@@ -36,7 +36,7 @@ describe("session message reads over authenticated HTTP and SQLite", () => {
     it("hydrates only the selected rows and pages by prompts without losing tool or legacy turns", async () => {
         const account = await db.account.create({ data: { publicKey: randomUUID() } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}" },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } } },
         });
         const roles = [null, "agent", "event", "user", "tool", "agent", "user", "agent"];
         await db.sessionMessage.createMany({
@@ -75,10 +75,10 @@ describe("session message reads over authenticated HTTP and SQLite", () => {
         const account = await db.account.create({ data: { publicKey: randomUUID() } });
         const otherAccount = await db.account.create({ data: { publicKey: randomUUID() } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}" },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } } },
         });
         const otherSession = await db.session.create({
-            data: { accountId: otherAccount.id, tag: randomUUID(), metadata: "{}" },
+            data: { accountId: otherAccount.id, tag: randomUUID(), content: { create: { metadata: "{}" } } },
         });
         await db.sessionMessage.createMany({
             data: [

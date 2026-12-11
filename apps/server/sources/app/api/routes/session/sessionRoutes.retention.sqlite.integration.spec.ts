@@ -25,7 +25,7 @@ describe('session retention routes', () => {
         await db.account.createMany({ data: [{ id: 'viewer' }, { id: 'other' }] });
         for (const id of ['due-a', 'due-b', 'kept', 'moved', 'shared']) {
             await db.session.create({ data: {
-                id, tag: id, seq: 2, metadata: '{}', accountId: id === 'shared' ? 'other' : 'viewer',
+                id, tag: id, seq: 2, content: { create: { metadata: '{}' } }, accountId: id === 'shared' ? 'other' : 'viewer',
                 updatedAt: activity, lastActiveAt: activity, cloudCopyLeftAt: id === 'moved' ? activity : null,
             } });
         }
@@ -84,7 +84,7 @@ describe('session retention routes', () => {
         }));
         await db.account.create({ data: { id: 'paid', plan: 'plus', planEndsAt: expiresAt } });
         await db.session.create({ data: {
-            id: 'paid-history', tag: 'paid-history', seq: 1, metadata: '{}', accountId: 'paid',
+            id: 'paid-history', tag: 'paid-history', seq: 1, content: { create: { metadata: '{}' } }, accountId: 'paid',
             updatedAt: activity, lastActiveAt: activity,
         } });
         const leaving = createRouteTestBuilder({

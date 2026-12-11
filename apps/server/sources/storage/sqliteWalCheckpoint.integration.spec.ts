@@ -65,7 +65,7 @@ describe("storage/sqliteWalCheckpoint (integration)", () => {
             select: { id: true },
         });
         const session = await db.session.create({
-            data: { tag: "wal-checkpoint-contention", accountId: account.id, metadata: "meta" },
+            data: { tag: "wal-checkpoint-contention", accountId: account.id, content: { create: { metadata: "meta" } } },
             select: { id: true },
         });
         const reader = await createDbSqliteMaintenanceClient();

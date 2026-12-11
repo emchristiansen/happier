@@ -1,3 +1,4 @@
+import { createMissingSessionContent } from "@/testkit/sessionContentFixtures";
 import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -147,7 +148,7 @@ describe("session list visibility arms (SQLite integration)", () => {
                 id: params.id,
                 accountId: params.accountId,
                 tag: `tag-${params.id}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 seq: params.unread ? 5 : 1,
                 lastViewedSessionSeq: 1,
                 unreadSince: params.unread ? new Date(params.createdAt) : null,
@@ -340,7 +341,6 @@ describe("session list visibility arms (SQLite integration)", () => {
                 id,
                 accountId: ownerId,
                 tag: `tag-${id}`,
-                metadata: "{}",
                 seq: 5,
                 lastViewedSessionSeq: 1,
                 meaningfulActivityAt: new Date(activityAt),
@@ -349,6 +349,7 @@ describe("session list visibility arms (SQLite integration)", () => {
             shareRows.push({ sessionId: id, sharedByUserId: ownerId, sharedWithUserId: viewerId });
         }
         await db.session.createMany({ data: sessionRows });
+        await createMissingSessionContent();
         await db.sessionShare.createMany({ data: shareRows });
 
         const expectedOrder = [...sessionRows]

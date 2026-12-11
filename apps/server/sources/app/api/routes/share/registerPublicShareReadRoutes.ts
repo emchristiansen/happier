@@ -1,3 +1,4 @@
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 import { type Fastify } from "../../types";
 import { db } from "@/storage/db";
 import { z } from "zod";
@@ -151,10 +152,9 @@ export function registerPublicShareReadRoutes(app: Fastify): void {
                     encryptionMode: true,
                     createdAt: true,
                     updatedAt: true,
-                    metadata: true,
                     metadataVersion: true,
-                    agentState: true,
                     agentStateVersion: true,
+                    ...SESSION_CONTENT_SELECT,
                     active: true,
                     lastActiveAt: true,
                     account: {
@@ -249,9 +249,9 @@ export function registerPublicShareReadRoutes(app: Fastify): void {
                 updatedAt: session.updatedAt.getTime(),
                 active: session.active,
                 activeAt: session.lastActiveAt.getTime(),
-                metadata: session.metadata,
+                metadata: readSessionContent(session.content, session.id).metadata,
                 metadataVersion: session.metadataVersion,
-                agentState: session.agentState,
+                agentState: readSessionContent(session.content, session.id).agentState,
                 agentStateVersion: session.agentStateVersion
             },
             owner: toShareUserProfile(session.account),

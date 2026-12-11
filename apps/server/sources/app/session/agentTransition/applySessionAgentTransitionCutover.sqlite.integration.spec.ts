@@ -66,9 +66,8 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: JSON.stringify({ flavor: "claude" }),
+                content: { create: { metadata: JSON.stringify({ flavor: "claude" }), agentState: JSON.stringify({ thinking: true }) } },
                 active: false,
-                agentState: JSON.stringify({ thinking: true }),
                 thinking: true,
                 pendingPermissionRequestCount: 2,
                 ...overrides,
@@ -104,9 +103,8 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
         const row = await db.session.findUniqueOrThrow({
             where: { id: session.id },
             select: {
-                metadata: true,
+                content: { select: { metadata: true, agentState: true } },
                 metadataVersion: true,
-                agentState: true,
                 agentStateVersion: true,
                 thinking: true,
                 pendingPermissionRequestCount: true,
@@ -115,9 +113,9 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
                 runtimeActivityActiveCount: true,
             },
         });
-        expect(JSON.parse(row.metadata)).toEqual({ flavor: "codex" });
+        expect(JSON.parse(row.content!.metadata)).toEqual({ flavor: "codex" });
         expect(row.metadataVersion).toBe(session.metadataVersion + 1);
-        expect(row.agentState).toBeNull();
+        expect(row.content!.agentState).toBeNull();
         expect(row.agentStateVersion).toBe(session.agentStateVersion + 1);
         expect(row.thinking).toBe(false);
         expect(row.pendingPermissionRequestCount).toBe(0);
@@ -140,7 +138,7 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
         });
 
         expect(result).toEqual({ ok: false, effect: "none", error: "session-active" });
-        const row = await db.session.findUniqueOrThrow({ where: { id: session.id }, select: { metadata: true } });
+        const row = await db.sessionContent.findUniqueOrThrow({ where: { sessionId: session.id }, select: { metadata: true } });
         expect(JSON.parse(row.metadata)).toEqual({ flavor: "claude" });
         await expect(db.sessionMessage.count({ where: { sessionId: session.id } })).resolves.toBe(0);
     });
@@ -154,7 +152,7 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
             usageLimit: { v: 1, resetAtMs: 9_000, retryAfterMs: null, quotaScope: "account", recoverability: "wait" },
         };
         const session = await seed({
-            metadata: JSON.stringify({ flavor: "codex" }),
+            content: { create: { metadata: JSON.stringify({ flavor: "codex" }), agentState: JSON.stringify({ thinking: true }) } },
             latestTurnId: "departed-turn", latestTurnStatus: "failed",
             latestTurnStatusObservedAt: departedObservedAt, lastRuntimeIssue: JSON.stringify(issue),
         });
@@ -248,7 +246,7 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
         });
 
         expect(result).toEqual({ ok: false, effect: "none", error: "version-mismatch" });
-        const row = await db.session.findUniqueOrThrow({ where: { id: session.id }, select: { metadata: true, agentState: true } });
+        const row = await db.sessionContent.findUniqueOrThrow({ where: { sessionId: session.id }, select: { metadata: true, agentState: true } });
         expect(JSON.parse(row.metadata)).toEqual({ flavor: "claude" });
         expect(row.agentState).not.toBeNull();
     });
@@ -278,7 +276,7 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
         });
 
         expect(result).toEqual({ ok: false, effect: "none", error: "invalid-params" });
-        const row = await db.session.findUniqueOrThrow({ where: { id: session.id }, select: { metadata: true } });
+        const row = await db.sessionContent.findUniqueOrThrow({ where: { sessionId: session.id }, select: { metadata: true } });
         expect(JSON.parse(row.metadata)).toEqual({ flavor: "claude" });
     });
 
@@ -306,7 +304,7 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
 
         const committed = await db.session.findUniqueOrThrow({
             where: { id: session.id },
-            select: { metadata: true, metadataVersion: true, agentState: true, agentStateVersion: true },
+            select: { content: { select: { metadata: true, agentState: true } }, metadataVersion: true, agentStateVersion: true },
         });
 
         // A lost route response is normally retried after the coordinator has
@@ -320,9 +318,8 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
             where: { id: session.id },
             select: {
                 active: true,
-                metadata: true,
+                content: { select: { metadata: true, agentState: true } },
                 metadataVersion: true,
-                agentState: true,
                 agentStateVersion: true,
             },
         });
@@ -347,9 +344,8 @@ describe("applySessionAgentTransitionCutover on SQLite", () => {
             where: { id: session.id },
             select: {
                 active: true,
-                metadata: true,
+                content: { select: { metadata: true, agentState: true } },
                 metadataVersion: true,
-                agentState: true,
                 agentStateVersion: true,
             },
         });

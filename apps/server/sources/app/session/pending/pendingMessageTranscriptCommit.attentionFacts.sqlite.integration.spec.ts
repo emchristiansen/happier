@@ -50,7 +50,7 @@ describe("pending transcript commit stamps session attention facts (SQLite integ
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 unreadSince: overrides.unreadSince ?? null,
             },
             select: { id: true },

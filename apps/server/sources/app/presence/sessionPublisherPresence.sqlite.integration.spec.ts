@@ -39,7 +39,7 @@ describe("session publisher presence on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: false,
                 lastActiveAt: fence,
                 runtimeActivityState: "unknown",

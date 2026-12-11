@@ -31,7 +31,7 @@ describe("exact pending delivery status route (real SQLite)", () => {
     async function fixture() {
         const owner = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
-            data: { accountId: owner.id, tag: randomUUID(), metadata: "{}", metadataVersion: 0 },
+            data: { accountId: owner.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
         });
         const localId = " exact opaque claim ";
         await db.sessionPendingMessage.create({

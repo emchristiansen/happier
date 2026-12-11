@@ -42,7 +42,7 @@ describe("terminal session turns preserve request ownership on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 // Session-wide requests may belong to independent runs and survive this foreground turn.
                 pendingPermissionRequestCount: 2,
                 pendingUserActionRequestCount: 1,
@@ -92,7 +92,7 @@ describe("terminal session turns preserve request ownership on SQLite", () => {
     it("preserves newer pending requests when enriching a completed latest turn", async () => {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: `tag-${randomUUID()}`, metadata: "{}" },
+            data: { accountId: account.id, tag: `tag-${randomUUID()}`, content: { create: { metadata: "{}" } } },
         });
         const turnId = `turn-${randomUUID()}`;
         for (const [action, observedAt] of [["begin", 100], ["complete", 200]] as const) {
@@ -128,7 +128,7 @@ describe("terminal session turns preserve request ownership on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 encryptionMode: "plain",
             },
         });
@@ -175,8 +175,8 @@ describe("terminal session turns preserve request ownership on SQLite", () => {
             },
         })).resolves.toMatchObject({ ok: true, didApply: true, latestTurnStatus: "completed" });
 
-        await expect(db.session.findUniqueOrThrow({
-            where: { id: session.id }, select: { agentState: true },
+        await expect(db.sessionContent.findUniqueOrThrow({
+            where: { sessionId: session.id }, select: { agentState: true },
         })).resolves.toEqual({ agentState });
         await expect(readPendingRequestProjection(session.id)).resolves.toEqual(pending);
     });
