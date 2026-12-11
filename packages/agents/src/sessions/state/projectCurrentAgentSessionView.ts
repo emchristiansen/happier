@@ -40,7 +40,12 @@ const AGENT_OWNED_CONTINUITY_KEYS: Readonly<Partial<Record<AgentId, readonly str
   ],
   pi: ['piSessionFile'],
   codex: ['codexBackendMode'],
-  opencode: ['opencodeBackendMode', 'opencodeServerBaseUrl', 'opencodeServerBaseUrlExplicit'],
+  opencode: [
+    'opencodeBackendMode',
+    'opencodeServerBaseUrl',
+    'opencodeServerBaseUrlExplicit',
+    'opencodeManagedServerLaunchFingerprint',
+  ],
   auggie: ['auggieAllowIndexing'],
 };
 

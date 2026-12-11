@@ -450,6 +450,7 @@ describe('mergeSessionMetadataForStartup', () => {
                 opencodeSessionId: 'opencode-session',
                 opencodeBackendMode: 'server' as const,
                 opencodeServerBaseUrl: 'http://127.0.0.1:4096',
+                opencodeManagedServerLaunchFingerprint: 'f'.repeat(64),
                 agentRuntimeDescriptorV1: buildOpenCodeAgentRuntimeDescriptorV1({
                     backendMode: 'server', vendorSessionId: 'opencode-session',
                 }),
@@ -462,7 +463,27 @@ describe('mergeSessionMetadataForStartup', () => {
             expect(merged.opencodeSessionId).toBeUndefined();
             expect(merged.opencodeBackendMode).toBeUndefined();
             expect(merged.opencodeServerBaseUrl).toBeUndefined();
+            expect((merged as Record<string, unknown>).opencodeManagedServerLaunchFingerprint).toBeUndefined();
             expect(merged.codexSessionId).toBe('codex-thread');
+            expect(resolveAgentIdFromSessionMetadata(merged)).toBe('codex');
+        });
+
+        it('is kept, with its keys, when it names the Session\'s own flavor and another Agent\'s runner attaches', () => {
+            // A wrong Claude respawn on a Codex Session must not erase the Session's identity.
+            const current = {
+                ...base,
+                flavor: 'codex',
+                codexSessionId: 'codex-thread',
+                codexBackendMode: 'appServer' as const,
+                agentRuntimeDescriptorV1: codexDescriptor,
+            };
+            const merged = mergeSessionMetadataForStartup({
+                current, next: { ...base, flavor: 'claude' }, nowMs: 1, mode: 'attach',
+            });
+
+            expect(merged.agentRuntimeDescriptorV1).toEqual(codexDescriptor);
+            expect(merged.codexSessionId).toBe('codex-thread');
+            expect(merged.codexBackendMode).toBe('appServer');
             expect(resolveAgentIdFromSessionMetadata(merged)).toBe('codex');
         });
 

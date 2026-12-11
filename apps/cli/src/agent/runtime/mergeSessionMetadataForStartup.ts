@@ -1,17 +1,16 @@
 import type { Metadata, PermissionMode } from '@/api/types';
 import {
-    AGENT_IDS,
     computeMonotonicUpdatedAt,
     LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
     listAgentOwnedMetadataKeys,
     resolveAgentIdFromFlavor,
     resolveMetadataStringOverrideStateV1,
+    resolveSessionMetadataAgentIdentity,
     SESSION_MODE_OVERRIDE_KEY,
 } from '@happier-dev/agents';
 import {
     buildAcpSessionModeOverrideV1,
     buildModelOverrideV1,
-    readAgentRuntimeDescriptorV1,
     readSessionMcpSelectionV1FromMetadata,
     readSessionRepositoryV1FromMetadata,
     type SessionAttachMetadataIdentityPolicy,
@@ -266,21 +265,27 @@ function resolveModelOverrideForStartup(opts: {
 }
 
 /**
- * A runtime descriptor declares the Session's Agent more strongly than `flavor`, so one left by
- * another Agent's runner makes the Session read as that Agent while this runner serves it. On
- * attach, drop such a descriptor together with the flat keys its Agent owns; the attaching runner
- * publishes its own descriptor, if it has one. A descriptor naming the attaching Agent is kept.
+ * A runtime descriptor declares the Session's Agent more strongly than `flavor`, so one left by a
+ * runner of another Agent makes the Session read as that Agent while this runner serves it.
+ *
+ * The persisted descriptor is foreign when its Agent is neither the attaching runner's Agent nor
+ * the Session's own `flavor`. Then it is a stray runner's leftover, and it goes together with the
+ * flat keys its Agent owns: those keys describe a conversation the Session never belonged to, and
+ * a vendor resume key left alone would still steer resume to that Agent. When the descriptor
+ * matches the Session's `flavor` it is the Session's own identity, and a runner of another Agent
+ * attaching (a wrong respawn) must not erase it, so nothing is dropped. A descriptor the attaching
+ * runner supplies itself replaces the persisted one through the ordinary merge.
  */
-function dropRuntimeDescriptorOfAnotherAgent(merged: Metadata, attachingRunner: Metadata): void {
-    const attachingAgentId = resolveAgentIdFromFlavor(attachingRunner.flavor);
+function dropForeignRuntimeDescriptorOnAttach(merged: Metadata, current: Metadata, next: Metadata): void {
+    const attachingAgentId = resolveAgentIdFromFlavor(next.flavor);
     if (!attachingAgentId) return;
-    const descriptor = readAgentRuntimeDescriptorV1(merged.agentRuntimeDescriptorV1);
-    if (!descriptor || descriptor.providerId === attachingAgentId) return;
+    const persisted = resolveSessionMetadataAgentIdentity(current);
+    if (persisted.basis !== 'declared' || !persisted.agentId) return;
+    const descriptorAgentId = persisted.agentId;
+    if (descriptorAgentId === attachingAgentId || descriptorAgentId === resolveAgentIdFromFlavor(merged.flavor)) return;
 
     const record = merged as Record<string, unknown>;
-    delete record.agentRuntimeDescriptorV1;
-    const descriptorAgentId = AGENT_IDS.find((agentId) => agentId === descriptor.providerId);
-    if (!descriptorAgentId) return;
+    if (next.agentRuntimeDescriptorV1 === undefined) delete record.agentRuntimeDescriptorV1;
     for (const key of listAgentOwnedMetadataKeys(descriptorAgentId)) delete record[key];
 }
 
@@ -343,7 +348,7 @@ export function mergeSessionMetadataForStartup(opts: {
             delete (merged as Record<string, unknown>)[key];
         }
 
-        dropRuntimeDescriptorOfAnotherAgent(merged, opts.next);
+        dropForeignRuntimeDescriptorOnAttach(merged, opts.current, opts.next);
     }
 
     // The fact follows the selected placement, including a fresh observation
