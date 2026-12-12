@@ -97,6 +97,8 @@ export function projectProviderObservedAccountMetadata(
       ? provenance.launchHome === 'group'
       : provenance.launchHome === 'member' && provenance.isDecisionLaunchedInRunner(pending.decisionId));
   // An account the pending target names is that target's to adopt (or not), never a second decision.
+  // Trade-off: until that target is adopted by its launch, the reservation stays on the old member, and
+  // if the target is then replaced before adoption, nothing here moves it; recovery's next draw does.
   const correctsMember = !adoptsPending
     && binding.member !== undefined
     && binding.member.profileId !== observation.profileId

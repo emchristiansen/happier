@@ -339,3 +339,18 @@ describe('launch records written before the launch kind was recorded', () => {
     expect(renewedStates(api).sort()).toEqual([['d-1', 'applied'], ['d-2', 'applied'], ['d-3', 'applied']]);
   });
 });
+
+describe('a provider correction and a target decided before it', () => {
+  it('does not block adopting the target at its session-runner launch', async () => {
+    const ledger = await newLedger();
+    await ledger.recordProposal({ decisionId: 'd-target', sessionId: 'sess-1', serviceId: 'openai-codex', groupId: 'codex-all', origin: 'recovery', proposal: { ...proposal('d-target', 'acct-b'), decidedAtMs: 5 }, nowMs: 5 });
+    await ledger.recordProposal({ decisionId: 'd-observed', sessionId: 'sess-1', serviceId: 'openai-codex', groupId: 'codex-all', origin: 'spawn', proposal: { ...proposal('d-observed', 'acct-c'), reason: 'provider_observed', decidedAtMs: 9 }, nowMs: 9 });
+    await ledger.markApplied('d-observed', 9);
+    const runtime = runtimeFor({ ledger, api: reservationApi() });
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
+    custody.claimLaunched(['d-target']);
+    await custody.recordRunner({ pid: 7 });
+    expect(ledger.get('d-target')).toMatchObject({ state: 'applied' });
+    expect(ledger.get('d-observed')).toBeNull();
+  });
+});

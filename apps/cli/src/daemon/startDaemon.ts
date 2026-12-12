@@ -41,7 +41,7 @@ import { checkRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeA
 import { isCurrentUsageLimitRecoverySource } from './connectedServices/runtimeAuth/isCurrentUsageLimitRecoveryCredential';
 import { continueSessionAfterUsageLimitReset, type UsageLimitContinuationResult } from './connectedServices/continuation/continueSessionAfterUsageLimitReset';
 import { buildRuntimeAuthUsageLimitRecoveryMetadataUpdater } from './connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoveryUsageLimitMetadata';
-import { ConnectedServiceBindingsV1Schema, RPC_METHODS, SessionUsageLimitRecoveryV1Schema, TIMEOUT_FLOOR_MS, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
+import { RPC_METHODS, SessionUsageLimitRecoveryV1Schema, TIMEOUT_FLOOR_MS, isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/protocol';
 import { createRuntimeAuthRecoverySchedulerForDaemon } from './connectedServices/runtimeAuth/createRuntimeAuthRecoverySchedulerForDaemon';
 import { connectRuntimeAuthRecoveryWakes } from './connectedServices/runtimeAuth/connectRuntimeAuthRecoveryWakes';
 import {
@@ -2337,17 +2337,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           })() },
         }) === 'absent' ? 'absent' : 'present',
         commitAdoptedBinding: async ({ sessionId, serviceId, groupId, decisionId, adoptedAtMs }) => {
-          // A stored copy the daemon holds that does not name the decision as pending has nothing to commit
-          // (the live view read a newer launch copy); only a held copy naming it, or none, is worth a write.
-          const held = [...pidToTrackedSession.values()]
-            .find((tracked) => tracked.happySessionId === sessionId)?.happySessionMetadataFromLocalWebhook;
-          if (held) {
-            const heldBinding = ConnectedServiceBindingsV1Schema.safeParse(held.connectedServices);
-            const pendingId = heldBinding.success
-              ? (heldBinding.data.bindingsByServiceId[serviceId] as { materializedAssignment?: { decisionId?: string } } | undefined)?.materializedAssignment?.decisionId
-              : undefined;
-            if (pendingId !== decisionId) return;
-          }
           await persistTrackedSessionBindings({ credentials, sessionId, launchedAdoption: { serviceId, groupId, decisionId, adoptedAtMs } });
         },
         log: logPerSessionEvent,
