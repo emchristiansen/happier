@@ -4,8 +4,11 @@ import {
   ConnectedServiceAssignmentReservationDeleteResponseV1Schema,
   ConnectedServiceAssignmentReservationListResponseV1Schema,
   ConnectedServiceAssignmentReservationPutResponseV1Schema,
+  ConnectedServiceAssignmentReservationRenewResponseV1Schema,
   appendConnectedServiceAuthGroupReaderCapabilities,
   type ConnectedServiceAssignmentReservationPutRequestV1,
+  type ConnectedServiceAssignmentReservationRenewOutcomeV1,
+  type ConnectedServiceAssignmentReservationRenewRequestV1,
   type ConnectedServiceAssignmentReservationV1,
   type ConnectedServiceId,
 } from '@happier-dev/protocol';
@@ -33,7 +36,7 @@ export type ConnectedServiceAssignmentReservationListResult =
 export type ConnectedServiceAssignmentReservationPutResult =
   | Readonly<{
     kind: 'reserved';
-    outcome: 'created' | 'updated' | 'unchanged';
+    outcome: 'created' | 'unchanged';
     reservationRevision: number;
     reservation: ConnectedServiceAssignmentReservationV1;
   }>
@@ -47,6 +50,16 @@ export type ConnectedServiceAssignmentReservationDeleteResult =
   | Readonly<{ kind: 'unavailable'; detail: string }>
   | Readonly<{ kind: 'uncertain'; detail: string }>;
 
+/** One owner machine's lease renewal in one group; `gone` and `not_owned` wrote nothing for that decision. */
+export type ConnectedServiceAssignmentReservationRenewResult =
+  | Readonly<{
+    kind: 'ok';
+    reservationRevision: number;
+    outcomesByDecisionId: Readonly<Record<string, ConnectedServiceAssignmentReservationRenewOutcomeV1>>;
+  }>
+  | Readonly<{ kind: 'unavailable'; detail: string }>
+  | Readonly<{ kind: 'uncertain'; detail: string }>;
+
 export type ConnectedServiceAssignmentReservationApi = Readonly<{
   listAssignmentReservations(params: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>):
     Promise<ConnectedServiceAssignmentReservationListResult>;
@@ -56,6 +69,12 @@ export type ConnectedServiceAssignmentReservationApi = Readonly<{
     decisionId: string;
     body: ConnectedServiceAssignmentReservationPutRequestV1;
   }>): Promise<ConnectedServiceAssignmentReservationPutResult>;
+  /** Renews the leases (and states) of this machine's decisions in one group in one request. */
+  renewAssignmentReservations(params: Readonly<{
+    serviceId: ConnectedServiceId;
+    groupId: string;
+    body: ConnectedServiceAssignmentReservationRenewRequestV1;
+  }>): Promise<ConnectedServiceAssignmentReservationRenewResult>;
   deleteAssignmentReservation(params: Readonly<{ serviceId: ConnectedServiceId; groupId: string; decisionId: string }>):
     Promise<ConnectedServiceAssignmentReservationDeleteResult>;
 }>;
@@ -81,7 +100,7 @@ export function createConnectedServiceAssignmentReservationApi(input: Readonly<{
   serverUrl: string;
   token: string;
   timeoutMs: number;
-  http?: Pick<AxiosInstance, 'get' | 'put' | 'delete'>;
+  http?: Pick<AxiosInstance, 'get' | 'put' | 'post' | 'delete'>;
 }>): ConnectedServiceAssignmentReservationApi {
   const http = input.http ?? axios;
   const headers = { Authorization: `Bearer ${input.token}`, 'Content-Type': 'application/json' };
@@ -125,6 +144,21 @@ export function createConnectedServiceAssignmentReservationApi(input: Readonly<{
           }
           return { kind: 'uncertain', detail: 'unreadable_409' };
         }
+        return classifyTransportFailure(error);
+      }
+    },
+
+    async renewAssignmentReservations(params) {
+      try {
+        const response = await http.post(
+          withCapabilities(`${baseUrl(params.serviceId, params.groupId)}/renew`),
+          params.body,
+          { headers, timeout: input.timeoutMs },
+        );
+        const parsed = ConnectedServiceAssignmentReservationRenewResponseV1Schema.safeParse(response.data);
+        if (!parsed.success) return { kind: 'uncertain', detail: 'invalid_renew_response' };
+        return { kind: 'ok', ...parsed.data };
+      } catch (error) {
         return classifyTransportFailure(error);
       }
     },
