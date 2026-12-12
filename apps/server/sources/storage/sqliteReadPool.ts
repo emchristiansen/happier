@@ -13,6 +13,12 @@
  * when HAPPIER_SQLITE_READ_POOL_SIZE is set, serves the allow-listed model read operations issued
  * outside a transaction. Anything not on the allow-list (writes, raw SQL, `$transaction`, and every
  * operation on a transaction client) stays on the write connection.
+ *
+ * The read connections are N clients of one connection each, not one client with a pool of N, so that
+ * a per-connection PRAGMA set when a client opens reaches its one connection and stays on it: Prisma's
+ * pool keeps idle connections in a stack and hands out the most recent, so a PRAGMA sent to a pooled
+ * client reaches whichever connection is on top. `cache_size` is set this way (sqlitePageCache.ts).
+ * Each read runs on a free read connection, or waits in order for the next to come free.
  */
 
 import { readPrismaSqliteConnectionParams } from "@happier-dev/cli-common/firstPartyRuntime";
@@ -49,7 +55,7 @@ function splitDatabaseUrl(databaseUrl: string): SplitDatabaseUrl {
     };
 }
 
-/** The read client's URL: the write URL with only `connection_limit` replaced. */
+/** A read client's URL: the write URL with only `connection_limit` replaced (1 for each read connection). */
 export function renderSqliteReadPoolDatabaseUrl(databaseUrl: string, connectionLimit: number): string {
     const { base, searchParams } = splitDatabaseUrl(databaseUrl);
     searchParams.set("connection_limit", String(connectionLimit));
@@ -257,4 +263,171 @@ export function routeSqliteDbProperty(params: Readonly<{
         return onWriteConnection(value, write, writeAccess, { kind: "client", method: prop });
     }
     return bindIfFunction(value, write);
+}
+
+type PrismaMetricValue = number | Readonly<{ buckets: ReadonlyArray<readonly [number, number]>; sum: number; count: number }>;
+type PrismaMetricEntry = Readonly<{ key: string; labels?: Readonly<Record<string, string>>; value?: PrismaMetricValue }>;
+
+function seriesKey(metric: PrismaMetricEntry): string {
+    const labels = Object.entries(metric.labels ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return JSON.stringify([metric.key, labels]);
+}
+
+function addMetricValues(a: PrismaMetricValue | undefined, b: PrismaMetricValue | undefined): PrismaMetricValue | undefined {
+    if (typeof a === "number" && typeof b === "number") return a + b;
+    if (a === undefined || typeof a === "number" || b === undefined || typeof b === "number") return a ?? b;
+    const counts = new Map<number, number>();
+    for (const [le, count] of [...a.buckets, ...b.buckets]) counts.set(le, (counts.get(le) ?? 0) + count);
+    return {
+        buckets: [...counts.entries()].sort(([x], [y]) => x - y).map(([le, count]) => [le, count] as const),
+        sum: a.sum + b.sum,
+        count: a.count + b.count,
+    };
+}
+
+/** Adds up the same series across clients, in first-seen order. */
+function sumMetricEntries<T extends PrismaMetricEntry>(lists: readonly (readonly T[])[]): T[] {
+    const summed = new Map<string, T>();
+    for (const list of lists) {
+        for (const metric of list) {
+            const key = seriesKey(metric);
+            const seen = summed.get(key);
+            summed.set(key, seen === undefined ? metric : ({ ...seen, value: addMetricValues(seen.value, metric.value) } as T));
+        }
+    }
+    return [...summed.values()];
+}
+
+/**
+ * Adds up Prometheus text expositions from several clients: each sample is the sum of the same series
+ * across them, and each metric family keeps its HELP and TYPE lines once, followed by all its samples.
+ */
+export function sumPrometheusExpositions(texts: readonly string[]): string {
+    type Family = { comments: string[]; samples: Map<string, number> };
+    const families = new Map<string, Family>();
+    const familyOf = (name: string): Family => {
+        const found = families.get(name);
+        if (found) return found;
+        const created: Family = { comments: [], samples: new Map() };
+        families.set(name, created);
+        return created;
+    };
+    for (const text of texts) {
+        let current: Family | null = null;
+        for (const line of text.split("\n")) {
+            if (line.trim() === "") continue;
+            const comment = /^# (?:HELP|TYPE) (\S+)/.exec(line);
+            if (comment) {
+                current = familyOf(comment[1]!);
+                if (!current.comments.includes(line)) current.comments.push(line);
+                continue;
+            }
+            if (line.startsWith("#")) continue;
+            const separator = line.lastIndexOf(" ");
+            const series = line.slice(0, separator);
+            const value = Number(line.slice(separator + 1));
+            const family = current ?? familyOf(series.replace(/\{.*$/, ""));
+            family.samples.set(series, (family.samples.get(series) ?? 0) + value);
+        }
+    }
+    const lines: string[] = [];
+    for (const family of families.values()) {
+        lines.push(...family.comments);
+        for (const [series, value] of family.samples) lines.push(`${series} ${value}`);
+    }
+    return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}
+
+function sumMetrics(apis: readonly PrismaMetricsApi[]): PrismaMetricsApi {
+    return {
+        json: async (options?: unknown) => {
+            const all = await Promise.all(apis.map(async (api) => await api.json(options)));
+            return {
+                counters: sumMetricEntries(all.map((metrics) => metrics.counters)),
+                gauges: sumMetricEntries(all.map((metrics) => metrics.gauges)),
+                histograms: sumMetricEntries(all.map((metrics) => metrics.histograms)),
+            };
+        },
+        prometheus: async (options?: unknown) =>
+            sumPrometheusExpositions(await Promise.all(apis.map(async (api) => await api.prometheus(options)))),
+    };
+}
+
+async function runOnAll(clients: readonly object[], method: "$connect" | "$disconnect"): Promise<void> {
+    const results = await Promise.allSettled(
+        clients.map(async (client) => await (Reflect.get(client, method) as () => Promise<void>).call(client)),
+    );
+    const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failure) throw failure.reason;
+}
+
+/**
+ * The read client `db` routes allow-listed reads to: one client in front of the read connections, each
+ * a client of one connection. Like a pool, it runs a read on a free connection (the lowest-numbered
+ * free one) and otherwise queues it, first come first served, for the next connection to come free, so
+ * a read never waits behind a slow one while another connection is idle. A read starts as soon as it
+ * has a connection, as a plain promise. `$connect` and `$disconnect` reach every connection; `$metrics`
+ * adds up their metrics.
+ */
+export type SqliteReadConnections = Readonly<{ $connect: () => Promise<void>; $disconnect: () => Promise<void> }>;
+
+export function createSqliteReadConnections(clients: readonly object[]): SqliteReadConnections {
+    const first = clients[0];
+    if (first === undefined) throw new Error("A SQLite read pool needs at least one read connection");
+    // Free connections in ascending order, and reads waiting for one, oldest first.
+    const free: number[] = clients.map((_client, index) => index);
+    const waiting: Array<(index: number) => void> = [];
+
+    function acquire(): Promise<number> {
+        const index = free.shift();
+        if (index !== undefined) return Promise.resolve(index);
+        return new Promise((resolve) => waiting.push(resolve));
+    }
+
+    function release(index: number): void {
+        const next = waiting.shift();
+        if (next) {
+            next(index);
+            return;
+        }
+        free.push(index);
+        free.sort((a, b) => a - b);
+    }
+
+    async function runOnFreeConnection(statement: (client: object) => unknown): Promise<unknown> {
+        const index = await acquire();
+        try {
+            return await statement(clients[index]!);
+        } finally {
+            release(index);
+        }
+    }
+
+    const delegates = new Map<string, object>();
+    function modelDelegate(model: string, template: object): object {
+        const cached = delegates.get(model);
+        if (cached) return cached;
+        const delegate = new Proxy({}, {
+            get: (_target, operation) => {
+                const value = Reflect.get(template, operation);
+                if (typeof value !== "function") return value;
+                return async (...args: unknown[]) => await runOnFreeConnection((client) => {
+                    const target = Reflect.get(client, model) as object;
+                    return Reflect.apply(Reflect.get(target, operation) as (...a: unknown[]) => unknown, target, args);
+                });
+            },
+        });
+        delegates.set(model, delegate);
+        return delegate;
+    }
+
+    return new Proxy({} as SqliteReadConnections, {
+        get: (_target, prop) => {
+            if (prop === "$connect" || prop === "$disconnect") return async () => await runOnAll(clients, prop);
+            if (prop === "$metrics") return sumMetrics(clients.map((client) => Reflect.get(client, "$metrics") as PrismaMetricsApi));
+            const value = Reflect.get(first, prop);
+            if (isModelDelegateProperty(prop, value)) return modelDelegate(prop, value);
+            return undefined;
+        },
+    });
 }
