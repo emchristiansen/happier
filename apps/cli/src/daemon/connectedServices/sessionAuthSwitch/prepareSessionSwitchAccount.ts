@@ -1,4 +1,7 @@
-import type { ConnectedServiceBindingSelectionV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
+import type { TrackedSession } from '@/daemon/types';
+import { resolveTrackedSessionRequiredModelIds } from '../runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
+import { readLiveConnectedServiceBinding } from '../trackedSessionConnectedServiceBindings';
+import type { ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 import { ConnectedServiceGroupMemberHeldForSpawnError, resolveConnectedServiceMemberHoldExclusion } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { ConnectedServicePerSessionSpawnError } from '../accountGroups/perSession/resolvePerSessionGroupMemberForSpawn';
 import { parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
@@ -7,8 +10,8 @@ import { ConnectedServiceSpawnAuthGroupAuthorityError, resolveSessionAccountSwit
 export async function prepareSessionSwitchAccount(input: Readonly<{
   serviceId: ConnectedServiceId;
   bindings: ConnectedServiceBindingsV1;
-  liveBinding?: ConnectedServiceBindingSelectionV1;
-  spawn: Omit<Parameters<typeof resolveSessionAccountSwitchBinding>[0], 'selections'>;
+  tracked: TrackedSession;
+  spawn: Omit<Parameters<typeof resolveSessionAccountSwitchBinding>[0], 'selections' | 'perSessionRequiredModelIds'>;
 }>) {
   const selections = parseConnectedServiceBindingSelections(input.bindings);
   const binding = selections[0];
@@ -21,12 +24,15 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
   try {
     // Pass the daemon's own assignment through spawn admission under the switch lock.
     // A usable member keeps its decision and an unusable one triggers a new draw.
-    const live = input.liveBinding;
+    const live = readLiveConnectedServiceBinding(input.tracked, input.serviceId);
     const selection = binding.kind === 'group' && live?.source === 'connected'
       && live.selection === 'group' && live.groupId === binding.groupId
       ? { ...binding, member: live.member, materializedAssignment: live.materializedAssignment }
       : binding;
-    const resolved = await resolveSessionAccountSwitchBinding({ ...input.spawn, selections: [selection] });
+    const resolved = await resolveSessionAccountSwitchBinding({
+      ...input.spawn, selections: [selection],
+      perSessionRequiredModelIds: resolveTrackedSessionRequiredModelIds(input.tracked),
+    });
     const selected = resolved.targets[0];
     if (!selected || selected.serviceId !== input.serviceId) return { ok: false as const, errorCode: 'no_eligible_member' as const };
     return {

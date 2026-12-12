@@ -1,5 +1,4 @@
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
-import { readLiveConnectedServiceBinding } from './trackedSessionConnectedServiceBindings';
 import { createPerSessionStaleQuotaRefresher } from './accountGroups/perSession/refreshStaleMemberQuotaBeforeDraw';
 import { resolveCodexConnectedServiceSwitchContinuity } from '@/backends/codex/connectedServices/resolveCodexConnectedServiceSwitchContinuity';
 import type { TrackedSession } from '@/daemon/types';
@@ -347,7 +346,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       const result = await switchSessionConnectedServiceAuth({
         core: createConnectedServiceSessionAuthSwitchCore({ locks: new ConnectedServiceSessionAuthSwitchLockRegistry() }),
         request: { sessionId, agentId, bindings: target }, getChildren: () => [tracked], api,
-        prepareAccountSwitch: async () => prepareSessionSwitchAccount({ serviceId, bindings: target, spawn, liveBinding: readLiveConnectedServiceBinding(tracked, serviceId) }),
+        prepareAccountSwitch: async () => prepareSessionSwitchAccount({ serviceId, bindings: target, spawn, tracked }),
         postSwitchVerificationMode: { kind: 'disabled_for_test_only', reason: 'fixture observes persistence and runtime handoff' },
         resolveContinuity: async (input) => {
           if (agentId === 'claude') return { mode: 'restart_rematerialize', checkedReplacementContext: { sessionDirectory: f.baseDir, vendorResumeId: resume } };
@@ -387,13 +386,18 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       const serviceId = 'claude-subscription';
       const result = await prepareSessionSwitchAccount({
         serviceId, bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool' } } },
-        liveBinding: { source: 'connected', selection: 'group', groupId: 'pool',
-          member: { assignment: 'per_session', profileId: 'b', decisionId: 'prior', reason: 'initial_sampled', appliedAtMs: NOW - 5 } },
+        tracked: { happySessionId: 'switch', pid: 123, startedBy: 'daemon',
+          happySessionMetadataFromLocalWebhook: createTestMetadata({ connectedServices: {
+            v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool',
+              member: { assignment: 'per_session', profileId: 'b', decisionId: 'prior', reason: 'initial_sampled', appliedAtMs: NOW - 5 },
+            } },
+          } }),
+        },
         spawn: {
           api: f.api, accountUsageStore: null, runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000,
           nowMs: NOW, sessionId: 'switch', predictiveSoftSwitchMode: 'unsupported', perSessionAssignment: f.deps(() => 0),
           perSessionSubjectId: 'switch', clock: () => NOW, perSessionDeadlineAtMs: NOW + 60_000,
-          perSessionRequiredModelIds: [], readMemberHolds: async () => heldView(),
+          readMemberHolds: async () => heldView(),
         },
       });
       expect(result).toMatchObject({ ok: true, bindings: { bindingsByServiceId: {
@@ -402,19 +406,55 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
       expect(f.ledger.list()).toHaveLength(remaining ? 0 : 1);
     });
 
+    it.each(['claude-fable-5', 'claude-opus-5'])('checks the live %s model after launching on Opus', async modelId => {
+      const f = await fixture('per_session_uniform');
+      const serviceId = 'claude-subscription';
+      f.runtimeQuotaSnapshots.recordSnapshot({
+        serviceId, groupId: 'pool', profileId: 'b',
+        snapshot: {
+          v: 1, serviceId, profileId: 'b', fetchedAt: NOW - 1, staleAfterMs: 300_000,
+          planLabel: 'Max', accountLabel: 'b@example.test',
+          meters: [{ meterId: 'weekly_scoped', label: 'Fable', used: null, limit: null, unit: 'unknown',
+            utilizationPct: 100, remainingPct: 0, resetsAt: NOW + 600_000, status: 'ok', details: { modelDisplayName: 'Fable' } }],
+        },
+      });
+      const tracked: TrackedSession = {
+        happySessionId: 'switch', pid: 123, startedBy: 'daemon',
+        spawnOptions: { directory: f.baseDir, modelId: 'claude-opus-5', modelUpdatedAt: 1 },
+        happySessionMetadataFromLocalWebhook: createTestMetadata({
+          modelOverrideV1: { v: 1, modelId, updatedAt: 2 },
+          connectedServices: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool',
+            member: { assignment: 'per_session', profileId: 'b', decisionId: 'prior', reason: 'initial_sampled', appliedAtMs: NOW - 5 },
+          } } },
+        }),
+      };
+      const result = await prepareSessionSwitchAccount({
+        serviceId, tracked, bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool' } } },
+        spawn: {
+          api: f.api, accountUsageStore: null, runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000,
+          nowMs: NOW, sessionId: 'switch', predictiveSoftSwitchMode: 'unsupported', perSessionAssignment: f.deps(() => 0),
+          perSessionSubjectId: 'switch', clock: () => NOW, perSessionDeadlineAtMs: NOW + 60_000,
+          readMemberHolds: async () => heldView('a'),
+        },
+      });
+      expect(result).toMatchObject(modelId === 'claude-fable-5' ? { ok: false, errorCode: 'no_eligible_member' } : { ok: true });
+      expect(f.ledger.list()).toEqual([]);
+    });
+
     it('refreshes the unheld candidate before switch-account and refuses without reserving when spent', async () => {
       const f = await fixture('per_session_uniform');
       recordServiceScores(f.runtimeQuotaSnapshots, { b: 90 }, 'claude-subscription', 'pool', NOW - 400_000);
+      const tracked: TrackedSession = { happySessionId: 'switch', pid: 123, startedBy: 'daemon' };
       const probe = vi.fn(async () => recordScores(f.runtimeQuotaSnapshots, { b: 0 }));
       const serviceId = 'claude-subscription';
       const result = await prepareSessionSwitchAccount({
-        serviceId, bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool' } } },
+        serviceId, tracked, bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'pool' } } },
         spawn: {
           api: f.api, accountUsageStore: null, runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000,
           nowMs: NOW, sessionId: 'switch', predictiveSoftSwitchMode: 'unsupported',
           perSessionAssignment: { ...f.deps(() => 0), refreshStaleQuota: createPerSessionStaleQuotaRefresher({ probe, logProbeFailure: vi.fn() }) },
           perSessionSubjectId: 'switch', clock: () => NOW, perSessionDeadlineAtMs: NOW + 60_000,
-          perSessionRequiredModelIds: [], readMemberHolds: async () => heldView('a'),
+          readMemberHolds: async () => heldView('a'),
         },
       });
       expect(probe).toHaveBeenCalledWith(expect.objectContaining({ profileIds: ['b'], deadlineAtMs: NOW + 60_000 }));

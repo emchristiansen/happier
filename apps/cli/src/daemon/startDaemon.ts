@@ -612,7 +612,6 @@ import { resolveEffectiveProviderStateMode } from './connectedServices/stateShar
 import { listProviderActivityRecoveryIdentitiesFromRuntimeBindings } from './connectedServices/continuation/continuationRecoveryIdentity';
 import {
   hasTrackedConnectedServiceGroupBinding,
-  readLiveConnectedServiceBinding,
   resolveTrackedConnectedServiceBindingsRaw,
 } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { materializeSessionConnectedServiceRuntimeAuthSelection } from './connectedServices/sessionAuthSwitch/materializeSessionConnectedServiceRuntimeAuthSelection';
@@ -8604,10 +8603,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               const nowMs = Date.now();
               const deadline = nowMs + DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS;
               const descriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(agentId);
-              const model = tracked.spawnOptions?.modelId ?? tracked.happySessionMetadataFromLocalWebhook?.modelOverrideV1?.modelId;
               const selected = await prepareSessionSwitchAccount({
                 serviceId: drawForService, bindings: input.bindings,
-                liveBinding: readLiveConnectedServiceBinding(tracked, drawForService),
+                tracked,
                 spawn: {
                   api, accountUsageStore: providerAccountUsageStore, runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
                   quotaFreshnessMs: controlSwitchQuotaFreshnessMs, nowMs, sessionId,
@@ -8615,7 +8613,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   quotaProbeDeadlineAtMs: deadline, perSessionDeadlineAtMs: deadline,
                   perSessionAssignment: perSessionAssignmentRuntime.spawnDeps,
                   perSessionSubjectId: readConnectedServiceMaterializationIdentityV1(tracked.spawnOptions?.connectedServiceMaterializationIdentityV1)?.id ?? sessionId,
-                  perSessionRequiredModelIds: typeof model === 'string' && model.trim() ? [model.trim()] : [],
                   clock: Date.now, readMemberHolds: readConfiguredConnectedServiceMemberHolds,
                 },
               });
