@@ -518,6 +518,29 @@ describe("createSqliteReadConnections", () => {
         }
     });
 
+    it("reopens a connection that a read holds when its reopen comes due, once the read releases it", async () => {
+        vi.useFakeTimers();
+        try {
+            const clients = [heldClient("r0")];
+            clients[0]!.account.findMany = vi.fn(async () => { throw new Error("engine gone"); });
+            const read = createSqliteReadConnections(clients, poolOptions({ isConnectionFailure: () => true })) as unknown as {
+                account: { findMany: () => Promise<string> };
+            };
+            await expect(read.account.findMany()).rejects.toThrow("engine gone");
+            // The only connection is unhealthy, so the next read runs on it and holds it past the 60 s.
+            clients[0]!.account.findMany = clients[0]!.findMany;
+            const holding = read.account.findMany();
+            await vi.advanceTimersByTimeAsync(SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS);
+            expect(clients[0]!.$disconnect).not.toHaveBeenCalled();
+            clients[0]!.releaseOne();
+            await expect(holding).resolves.toBe("r0:findMany");
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clients[0]!.$disconnect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("waits from 60 s and doubles to 16 minutes", () => {
         expect([0, 1, 2, 3, 4, 5, 9].map(sqliteReadConnectionReopenWaitMs))
             .toEqual([60_000, 120_000, 240_000, 480_000, 960_000, 960_000, 960_000]);
