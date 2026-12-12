@@ -1975,6 +1975,7 @@ afterEach(() => {
   async function buildGroupHomeOwnershipHarness(
     clock?: () => number,
     resolveLifecycleDescriptor?: typeof resolveConnectedServiceCredentialLifecycleDescriptor,
+    lifetimeMs = 60 * 60_000,
   ) {
     const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-group-owner-');
     const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-group-owner-');
@@ -1993,7 +1994,7 @@ afterEach(() => {
       serviceId: 'claude-subscription',
       profileId,
       kind: 'oauth',
-      expiresAt: now + 60 * 60_000,
+      expiresAt: now + lifetimeMs,
       oauth: {
         accessToken,
         refreshToken: `${profileId}-refresh`,
@@ -2031,7 +2032,7 @@ afterEach(() => {
             kind: 'oauth',
             providerEmail: `${input.profileId}@example.com`,
             providerAccountId: `acct-${input.profileId}`,
-            expiresAt: now + 60 * 60_000,
+            expiresAt: now + lifetimeMs,
           },
         };
       }),
@@ -2155,6 +2156,26 @@ afterEach(() => {
       },
     };
   }
+
+  it('rotates scheduled Claude credentials with 45 minutes left and passes the retiring expiry to restart owners', async () => {
+    let now = 1_000_000;
+    const lifetime = 8 * 60 * 60_000;
+    const harness = await buildGroupHomeOwnershipHarness(() => now, undefined, lifetime);
+    const expiresAt = now + lifetime;
+    const provider = vi.fn(async () => ({ ok: true, json: async () => ({
+      access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 28_800,
+    }) }));
+    vi.stubGlobal('fetch', provider);
+    now = expiresAt - 65 * 60_000;
+    await harness.coordinator.tickOnce();
+    expect(provider).not.toHaveBeenCalled();
+    now = expiresAt - 45 * 60_000;
+    await harness.coordinator.tickOnce();
+    expect(provider).toHaveBeenCalled();
+    expect(harness.onAuthUpdated).toHaveBeenCalledWith(expect.objectContaining({
+      trigger: 'refresh_triggered_restart', previousCredentialExpiresAt: expiresAt,
+    }));
+  });
 
   it.each(['write failed', 'acknowledgment lost', 'lease refused'] as const)('recovers without rotating again after a persistence failure (%s)', async (failure) => {
     const { coordinator, api } = await buildGroupHomeOwnershipHarness();

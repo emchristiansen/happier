@@ -143,6 +143,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
    */
   requestRestartSignal: (params: Readonly<{
     pid: number;
+    previousCredentialExpiresAt?: number;
     tracked: TrackedSession;
     sessionId: string | null;
     target: Readonly<{
@@ -184,6 +185,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
   requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
   mutation?: 'replaced' | 'deleted';
+    previousCredentialExpiresAt?: number;
   credentialRevision?: string | null;
   trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
 }>) => Promise<void> {
@@ -196,6 +198,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
     affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
     requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
     mutation?: 'replaced' | 'deleted';
+    previousCredentialExpiresAt?: number;
     credentialRevision?: string | null;
     trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
   }>, retry: number): Promise<void> {
@@ -386,6 +389,9 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
         // K5:gated_restart credential refresh inherits canonical deferral and reachability checks.
         restartRequest = params.requestRestartSignal({
           pid: target.pid,
+          ...(required && target.agentId === 'claude' && event.binding.serviceId === 'claude-subscription'
+            && trigger === 'refresh_triggered_restart' && event.previousCredentialExpiresAt !== undefined
+            ? { previousCredentialExpiresAt: event.previousCredentialExpiresAt } : {}),
           tracked,
           sessionId: tracked.happySessionId ?? null,
           target: {

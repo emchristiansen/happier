@@ -53,6 +53,8 @@ export type ConnectedServiceCredentialRefreshResult = Readonly<{
   credentialRevision?: string;
   /** Metadata attestation changes revision without proving auth or quota recovery. */
   mutationKind?: 'provider_context';
+  /** Expiry of the credential still held by a runner after a scheduled Claude rotation. */
+  previousCredentialExpiresAt?: number;
 }>;
 
 export type ConnectedServiceRuntimeAuthCredentialRefreshResult =

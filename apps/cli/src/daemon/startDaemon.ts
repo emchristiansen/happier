@@ -467,6 +467,8 @@ import {
   type ConnectedServiceSwitchDeferralQueue,
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
+import { createClaudeProviderTaskProbe } from './connectedServices/refresh/readClaudeProviderTaskActivity';
+import { createClaudeRefreshRestartGate, type ClaudeRefreshRestartDecision } from './connectedServices/refresh/claudeRefreshRestart';
 import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
 import type { PlannedRunnerRestartNotSignaledReason } from './plannedRunnerRestart/types';
@@ -2149,6 +2151,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         // Setup state - key by PID
         const pidToTrackedSession = new Map<number, TrackedSession>();
+        const claudeRefreshRestart = createClaudeRefreshRestartGate();
         const ownedRunnerGroupTails = new OwnedRunnerGroupTailCustody();
         const spawnResourceCleanupByPid = new Map<number, () => void>();
         const sessionAttachCleanupByPid = new Map<number, () => Promise<void>>();
@@ -6345,6 +6348,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           shouldSignal?: () => boolean | Promise<boolean>;
           /** Signal only at an observed boundary: no deferral, and the activity gate still refuses a live turn. */
           skipTurnDeferral?: boolean;
+          probeProviderRestart?: () => Promise<ClaudeRefreshRestartDecision>;
+          providerRestartDecision?: () => ClaudeRefreshRestartDecision;
         }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason; activityDisabledReason?: SessionRunnerRestartDisabledReason }>> => {
           // K5:gated_restart connected-service restarts route through the generic planned runner
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
@@ -6377,7 +6382,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               if (input.shouldSignal && !await input.shouldSignal()) return false;
               if (shutdownInitiated) return false;
               const activityDisabledReason = resolveSessionRunnerActivityDisabledReason(input.sessionId);
-              if (activityDisabledReason) return activityDisabledReason;
+              if (!input.probeProviderRestart && activityDisabledReason) return activityDisabledReason;
               if (refreshRestart) {
                 workAtSignal = await readCredentialRestartRunnerWork({
                   sessionId: input.sessionId,
@@ -6388,6 +6393,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     return await fetchSessionByIdCompat({ token: effectiveCredentials.token, sessionId });
                   },
                 });
+              }
+              if (input.probeProviderRestart) {
+                const decision = await input.probeProviderRestart();
+                if (decision === 'defer' || decision === 'superseded') return false;
+                if (input.shouldSignal && !await input.shouldSignal()) return false;
               }
               return true;
             },
@@ -6400,6 +6410,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 delayMs: input.restartSignalDelayMs,
                 shouldSignal,
                 isShutdownRequested: () => shutdownInitiated,
+                providerRestartDecision: input.providerRestartDecision,
                 isTurnOpen: refreshRestart
                   ? () => connectedServiceTurnDeferralQueue.isTurnInFlight(input.sessionId)
                   : undefined,
@@ -7005,6 +7016,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
         const onChildExited = async (pid: number, exit: { reason: string; code: number | null; signal: string | null }) => {
           const trackedBeforeExit = pidToTrackedSession.get(pid) ?? null;
+          if (trackedBeforeExit) claudeRefreshRestart.forget(trackedBeforeExit);
           const wasConnectedServicesRestartRequested = connectedServicesRestartRequestedPids.has(pid);
           await onChildExitedBase(pid, exit);
           if (!pidToTrackedSession.has(pid)) {
@@ -8896,6 +8908,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       resolveConnectedServiceRuntimeAuthResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
       runtimeAuthFailureReportIntake,
       runtimeAuthRecoveryScheduler: runtimeAuthRecoveryScheduler ?? undefined,
+      handleClaudeProviderTaskActivity: ({ sessionId, pid }) => {
+        const owner = getCurrentChildren().find((child) => child.happySessionId === sessionId && readTrackedSessionRunner(child).pid === pid);
+        if (owner && resolveTrackedSessionCatalogAgentId(owner) === 'claude') claudeRefreshRestart.revisit(owner);
+      },
       handleConnectedServiceTurnLifecycle: async (input) => {
         if (input.event === 'provider_identity_observed') {
           const tracked = getCurrentChildren().find((child) => child.happySessionId === input.sessionId) ?? null;
@@ -9043,6 +9059,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId });
             // A runner the stale-runner pass skipped mid-turn is moved onto the current runtime now that
             // its turn ended; the revisit applies the same activity gates, so it never interrupts work.
+            const owner = getCurrentChildren().find((child) => child.happySessionId === input.sessionId);
+            if (owner) claudeRefreshRestart.revisit(owner);
             void staleRunnerTurnEndRevisit?.onTurnBoundary(input.sessionId);
           },
         });
@@ -9390,7 +9408,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // reachability re-verified at respawn (no raw mid-turn SIGTERM). The canonical
               // planned owner alone admits requests, reserves the pid, and observes retirement.
               // A joined/cancelled caller cannot release another owner's reservation.
-              return await requestConnectedServiceRestartWithDeferral({
+              const runnerPid = readTrackedSessionRunner(signalParams.tracked).pid;
+              const request = (probeProviderRestart?: () => Promise<ClaudeRefreshRestartDecision>, providerRestartDecision?: () => ClaudeRefreshRestartDecision) => requestConnectedServiceRestartWithDeferral({
+                probeProviderRestart,
+                providerRestartDecision,
+                skipTurnDeferral: providerRestartDecision !== undefined,
                 sessionId: signalParams.sessionId ?? signalParams.tracked.happySessionId ?? '',
                 tracked: signalParams.tracked,
                 source: 'automatic',
@@ -9404,13 +9426,25 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     ? {} : { credentialRevision: signalParams.target.credentialRevision }),
                 }),
                 restartSignalDelayMs: signalParams.delayMs,
-                shouldSignal: signalParams.shouldSignal,
+                shouldSignal: probeProviderRestart ? () => readTrackedSessionRunner(signalParams.tracked).pid === runnerPid
+                  && (signalParams.shouldSignal?.() ?? true) : signalParams.shouldSignal,
                 restartDiagnostic: signalParams.restartDiagnostic ?? {
                   trigger: 'refresh_triggered_restart',
                   sessionId: signalParams.sessionId,
                 },
                 transcriptEventOwner: 'restart_signal',
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service credential-refreshed session',
+              });
+              if (signalParams.previousCredentialExpiresAt === undefined) return request();
+              return claudeRefreshRestart.run({
+                ...createClaudeProviderTaskProbe(credentials, signalParams.sessionId ?? '', runnerPid, configuration.activeServerDir),
+                binding: JSON.stringify([runnerPid, signalParams.target.serviceId, signalParams.target.profileId, signalParams.target.groupId]),
+                owner: signalParams.tracked,
+                expiresAt: signalParams.previousCredentialExpiresAt,
+                request,
+                superseded: { signaled: false, notSignaledReason: 'superseded' },
+                turnInProgress: () => Boolean(signalParams.tracked.activeTurnId || (signalParams.sessionId && connectedServiceTurnDeferralQueue.isTurnInFlight(signalParams.sessionId))),
+                log: (reason) => logger.infoFile('[ConnectedServiceRefresh] Claude credential restart decision', { sessionId: signalParams.sessionId, pid: signalParams.pid, reason }),
               });
             },
             resolveProcessGroupPid: resolveConnectedServiceRestartProcessGroupPid,
@@ -10974,6 +11008,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             // Setup signal handlers
                 const cleanupAndShutdown = async (source: 'happier-app' | 'happier-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
           shutdownInitiated = true;
+          claudeRefreshRestart.stop();
           connectedServiceQuotaActivationAbort.abort();
           eventLoopStallMonitor.stop();
           connectedServiceTurnDeferralQueue.cancelAll('daemon_shutdown');

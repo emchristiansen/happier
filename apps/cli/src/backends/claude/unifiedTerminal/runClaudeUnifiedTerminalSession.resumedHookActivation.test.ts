@@ -1099,7 +1099,10 @@ describe('runClaudeUnifiedTerminalSession resumed hook activation', () => {
     };
     const adapter: TerminalHostAdapter = {
       kind: 'tmux',
-      createOrAttachHost: vi.fn(async () => handle),
+      createOrAttachHost: vi.fn(async () => {
+        expect(runtimeActivityAdapter.readObservedState()).toBe('unknown');
+        return handle;
+      }),
       injectUserPrompt: vi.fn(async (_handle, input) => {
         runtimeOfferedBeforeInjection = runtimeActivityPublish.mock.calls.some(([snapshot]) => snapshot.state === 'idle');
         workflowArmedBeforeInjection = onWorkflowActivityObserverReady.mock.calls.length > 0;
