@@ -9,11 +9,13 @@ import {
     db,
     prismaRuntime,
     readSqlitePageCacheSizes,
+    requireSqliteConnectionsKeptOpen,
     resolveSqliteRuntimePragmasFromEnv,
     resolveSqliteStartupDiagnosticsFromEnv,
 } from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { resolveSqliteDatabaseFilePath } from "@/flavors/light/sqliteMigrations";
+import { renderSqliteCacheSizePragma } from "./sqlitePageCache";
 
 describe("storage/prisma sqlite pragmas", () => {
     let harness: LightSqliteHarness | null = null;
@@ -102,6 +104,79 @@ describe("storage/prisma sqlite pragmas", () => {
         await Promise.all(Array.from({ length: 12 }, async () => await db.account.count()));
         await expect(readSqlitePageCacheSizes()).resolves.toEqual({ write: -65536, reads: [-16384, -16384, -16384] });
         expect(resolveSqliteStartupDiagnosticsFromEnv(process.env)).toMatchObject({ writeCacheKib: 65536, readCacheKib: 16384 });
+    });
+
+    describe("a connection keeps its PRAGMAs for the life of the server", () => {
+        async function withClient(
+            query: string,
+            body: (client: { $queryRawUnsafe: <T>(sql: string) => Promise<T>; $disconnect: () => Promise<void> }) => Promise<void>,
+        ): Promise<void> {
+            const baseDir = await mkdtemp(join(tmpdir(), "happier-sqlite-connection-lifetime-"));
+            try {
+                const { PrismaClient } = await import("../../generated/sqlite-client/index.js");
+                const client = new PrismaClient({ datasources: { db: { url: `file:${join(baseDir, "test.sqlite")}?${query}` } } });
+                try {
+                    await body(client);
+                } finally {
+                    await client.$disconnect();
+                }
+            } finally {
+                await rm(baseDir, { recursive: true, force: true });
+            }
+        }
+
+        async function cacheSize(client: { $queryRawUnsafe: <T>(sql: string) => Promise<T> }): Promise<number> {
+            const [{ cache_size: size }] = await client.$queryRawUnsafe<Array<{ cache_size: number | bigint }>>(
+                "SELECT cache_size FROM pragma_cache_size;",
+            );
+            return Number(size);
+        }
+
+        const idle = async (ms: number) => await new Promise((resolve) => setTimeout(resolve, ms));
+
+        // Confirms the hazard: with an idle lifetime in the URL, Prisma replaces the idle connection and the
+        // new one is back at SQLite's default cache_size (-2000, 2 MiB).
+        it("loses cache_size when the URL lets the pool close an idle connection", async () => {
+            await withClient("connection_limit=1&max_idle_connection_lifetime=1", async (client) => {
+                await client.$queryRawUnsafe("PRAGMA cache_size=-16384;");
+                expect(await cacheSize(client)).toBe(-16384);
+                await idle(3_000);
+                expect(await cacheSize(client)).toBe(-2000);
+            });
+        });
+
+        it.each([
+            ["the server's own URL, with no lifetime parameter", "socket_timeout=60&connection_limit=1"],
+            ["lifetimes set to 0, meaning no limit", "connection_limit=1&max_idle_connection_lifetime=0&max_connection_lifetime=0"],
+        ])("keeps cache_size on an idle connection with %s", async (_label, query) => {
+            expect(() => requireSqliteConnectionsKeptOpen(`file:/tmp/x.sqlite?${query}`)).not.toThrow();
+            await withClient(query, async (client) => {
+                await client.$queryRawUnsafe("PRAGMA cache_size=-16384;");
+                await idle(3_000);
+                expect(await cacheSize(client)).toBe(-16384);
+            });
+        });
+
+        it.each([
+            "file:/tmp/x.sqlite?connection_limit=1&max_idle_connection_lifetime=300",
+            "file:/tmp/x.sqlite?max_connection_lifetime=60&connection_limit=1",
+            "file:/tmp/x.sqlite?max_idle_connection_lifetime=0&max_idle_connection_lifetime=5",
+        ])("refuses a DATABASE_URL that would recycle connections: %s", (url) => {
+            expect(() => requireSqliteConnectionsKeptOpen(url)).toThrow(/must stay open for the life of the server/);
+        });
+
+        // What the read pool does when it reopens a read connection: a client that reconnects by itself
+        // after $disconnect comes back at the default, and `open` puts the configured size on the new one.
+        it("puts cache_size back on a reconnected connection only through open", async () => {
+            await withClient("connection_limit=1", async (client) => {
+                await client.$queryRawUnsafe(renderSqliteCacheSizePragma(16384));
+                await client.$disconnect();
+                expect(await cacheSize(client)).toBe(-2000);
+                await client.$disconnect();
+                await client.$queryRawUnsafe(renderSqliteCacheSizePragma(16384));
+                expect(await cacheSize(client)).toBe(-16384);
+            });
+        });
     });
 
     it("accepts negative journal_size_limit values as SQLite no-limit opt-out", () => {

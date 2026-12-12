@@ -276,6 +276,7 @@ export async function initDbSqlite(): Promise<void> {
     const readPool = resolveSqliteReadPoolConfigFromEnv(process.env);
     const databaseUrl = String(process.env.DATABASE_URL ?? "");
     if (readPool.kind === "enabled") requireSingleSqliteWriteConnection(databaseUrl);
+    requireSqliteConnectionsKeptOpen(databaseUrl);
     const pageCache = resolveSqlitePageCacheConfigFromEnv(process.env);
     await initDbFromGeneratedClient("sqlite");
     if (!_db) {
@@ -302,7 +303,24 @@ export async function initDbSqlite(): Promise<void> {
             throw err;
         }
         _readClients = readClients;
-        _readDb = createSqliteReadConnections(readClients);
+        _readDb = createSqliteReadConnections(readClients, {
+            open: async (client) => {
+                await (client as PrismaClientType).$queryRawUnsafe(renderSqliteCacheSizePragma(pageCache.readCacheKib));
+            },
+            isConnectionFailure: isPrismaConnectionFailure,
+            onUnhealthy: (index, err) =>
+                warn(
+                    { module: "storage", event: "sqlite-read-connection-unhealthy", index, err },
+                    "SQLite read connection failed outside a query; it is out of rotation until it reopens",
+                ),
+            onReopenFailed: (index, err, nextAttemptMs) =>
+                warn(
+                    { module: "storage", event: "sqlite-read-connection-reopen-failed", index, err, nextAttemptMs },
+                    "SQLite read connection did not reopen; trying again after the next back-off",
+                ),
+            onReopened: (index) =>
+                log({ module: "storage", event: "sqlite-read-connection-reopened", index }, "SQLite read connection reopened"),
+        });
     }
     _sqliteReadinessClient = await createDbSqliteMaintenanceClient();
     const diagnostics = resolveSqliteStartupDiagnosticsFromEnv(process.env);
@@ -556,6 +574,53 @@ export async function applySqliteRuntimePragmas(client: PrismaClientType, env: N
     await client.$queryRawUnsafe(`PRAGMA journal_size_limit=${pragmas.journalSizeLimitBytes};`);
 }
 
+/**
+ * The URL parameters with which Prisma's SQLite pool would close a connection while the server runs and
+ * later open a fresh one in its place. A fresh connection starts at SQLite's defaults, without the
+ * per-connection PRAGMAs set at startup (busy_timeout, synchronous, journal_size_limit, cache_size).
+ */
+export const SQLITE_CONNECTION_RECYCLING_PARAMS = ["max_idle_connection_lifetime", "max_connection_lifetime"] as const;
+
+/**
+ * Refuses a DATABASE_URL that would let Prisma's pool replace a connection while the server runs.
+ *
+ * The PRAGMAs above are set once per connection at startup, so each connection must stay open for the
+ * life of the process. Prisma's SQLite pool (quaint, prisma-engines 6.19) never closes an idle or old
+ * connection unless the URL sets `max_idle_connection_lifetime` or `max_connection_lifetime` to a
+ * positive number of seconds: for SQLite both default to no limit, unlike Postgres and MySQL, whose
+ * idle lifetime defaults to 300 s, and `0` also means no limit. The pool replaces a SQLite connection
+ * otherwise only when the connection is already broken: its `validate` always passes, and the check
+ * the engine runs at check-out after 15 s idle (`SELECT 1`) fails only on a broken connection. A
+ * replacement write connection would still take busy_timeout from the URL's socket_timeout, which
+ * quaint sets on every connection it opens, but not the other PRAGMAs. A read connection whose client
+ * fails is reopened, PRAGMA included, by the read pool (sqliteReadPool.ts).
+ */
+export function requireSqliteConnectionsKeptOpen(databaseUrl: string): void {
+    const params = readPrismaSqliteConnectionParams(databaseUrl);
+    for (const name of SQLITE_CONNECTION_RECYCLING_PARAMS) {
+        // Prisma honours the last of repeated parameters, so every occurrence must say "no limit".
+        const recycling = params.getAll(name).filter((value) => Number(value.trim()) !== 0 || value.trim() === "");
+        if (recycling.length > 0) {
+            throw new Error(
+                `DATABASE_URL sets ${recycling.map((value) => `${name}=${value}`).join(" and ")}; SQLite connections must stay open for the life of the server because their PRAGMAs are set once at startup (leave it unset or set it to 0)`,
+            );
+        }
+    }
+}
+
+/**
+ * Whether a failed read failed in its client or connection rather than in its query: the engine
+ * panicked or could not start, or a known error in Prisma's P1 range (connection and database
+ * availability) other than P1008, a timed-out operation, which a busy database causes without anything
+ * being broken. Every other error, including an unmapped database error from one query, leaves the
+ * connection in rotation.
+ */
+function isPrismaConnectionFailure(err: unknown): boolean {
+    if (err instanceof prismaRuntime.PrismaClientRustPanicError) return true;
+    if (err instanceof prismaRuntime.PrismaClientInitializationError) return true;
+    return err instanceof prismaRuntime.PrismaClientKnownRequestError && err.code.startsWith("P1") && err.code !== "P1008";
+}
+
 export type SqlitePageCacheSizes = Readonly<{
     /** The write connection's `PRAGMA cache_size`, as SQLite reports it (negative: KiB; positive: pages). */
     write: number;
@@ -570,7 +635,12 @@ async function readCacheSize(client: PrismaClientType): Promise<number> {
     return Number(row.cache_size);
 }
 
-/** Reads `PRAGMA cache_size` back from the write connection and from each read connection. */
+/**
+ * Reads `PRAGMA cache_size` back from the write connection and from each read connection.
+ *
+ * For the startup report and tests only: it reaches each read client directly, outside the read pool's
+ * turns (sqliteReadPool.ts), and the write client outside the write turns (sqliteWriteTurns.ts).
+ */
 export async function readSqlitePageCacheSizes(): Promise<SqlitePageCacheSizes> {
     if (_provider !== "sqlite" || !_db) {
         throw new Error(`readSqlitePageCacheSizes() needs an initialized SQLite database (provider: ${_provider ?? "unset"})`);
