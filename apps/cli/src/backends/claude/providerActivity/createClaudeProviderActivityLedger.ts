@@ -1,3 +1,4 @@
+import { revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
 import { normalizeClaudeAgentSdkProviderTaskId } from '@happier-dev/protocol';
 import { readClaudeTaskLifecycleEnvelope } from '../taskNotifications/claudeTaskLifecycleEnvelope';
 
@@ -424,6 +425,7 @@ export function createClaudeProviderActivityLedger() {
          */
         isOwnedSessionId: (sessionId: string): boolean => !isForeignSession(sessionId),
         apply(activity: ClaudeProviderTaskActivity): boolean {
+            revokeClaudeProviderIdleGrant();
             // Identity gate: another session's typed lifecycle row must not raise THIS session's
             // active count, because that count holds this session's turn open.
             if (isForeignSession(activity.sessionId)) return false;
@@ -525,6 +527,7 @@ export function createClaudeProviderActivityLedger() {
             return count;
         },
         noteObservationLost(): void {
+            revokeClaudeProviderIdleGrant();
             // Retain unresolved identities for exact task operations; their old membership cannot
             // establish present liveness after the provider observer is lost.
             for (const [key, entry] of tasks) {

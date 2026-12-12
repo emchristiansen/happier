@@ -8,6 +8,7 @@ import {
   type ConnectedServiceExecutionAuthorityV1,
   type ConnectedServiceId,
 } from '@happier-dev/protocol';
+import { scheduledClaudeSubscriptionRefreshLead } from './constants';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { ApiClient } from '@/api/api';
@@ -363,6 +364,7 @@ export class ConnectedServiceRefreshCoordinator {
   // A failed or unconfirmed store write must retry the rotation under its original revision fence.
   private readonly pendingRotations = new Map<string, {
     sourceRevision: string;
+    previousExpiresAt: number | null;
     updated: ConnectedServiceCredentialRecordV1;
   }>();
   private readonly scheduledBindingTasks = new Map<string, {
@@ -417,6 +419,7 @@ export class ConnectedServiceRefreshCoordinator {
       affectedTargets: ReadonlyArray<SpawnTarget>;
       credentialRevision?: ConnectedServiceCredentialRevisionV1 | null;
       mutation?: 'replaced' | 'deleted';
+      previousCredentialExpiresAt?: number;
       trigger: 'refresh_triggered_restart' | 'reconnect_propagation';
     }>) => void | ConnectedServiceAuthUpdatedApplicationResult
       | Promise<void | ConnectedServiceAuthUpdatedApplicationResult>;
@@ -1175,6 +1178,7 @@ export class ConnectedServiceRefreshCoordinator {
     binding: BoundProfile,
     health: SameOperationDistributedBindingHealth,
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null = null,
+    previousCredentialExpiresAt?: number,
   ): Promise<RefreshedBindingDistributionResult> {
     this.observeScheduledStage(binding, 'credential_distribution');
     const rematerialization = await this.rematerializeTargetsForBindingAfterRefresh(binding, health);
@@ -1183,6 +1187,7 @@ export class ConnectedServiceRefreshCoordinator {
         binding,
         credentialRevision,
         rematerialization.rematerializedTargets,
+        previousCredentialExpiresAt,
       )
       : EMPTY_AUTH_UPDATED_APPLICATION_RESULT;
     return { ...rematerialization, ...application };
@@ -1420,6 +1425,7 @@ export class ConnectedServiceRefreshCoordinator {
             binding,
             { kind: 'provider_rotation', credentialRevision },
             credentialRevision,
+            result.previousCredentialExpiresAt,
           );
           this.lastRefreshedDistributionByKey.set(distributionKey, distribution);
           const appliedRuntimeIdentityKeys = distribution.appliedRuntimeIdentityKeys;
@@ -1619,8 +1625,10 @@ export class ConnectedServiceRefreshCoordinator {
     }
 
     const expiresAt = source.mode === 'plain' ? record.expiresAt : source.metadata.expiresAt ?? record.expiresAt;
+    const refreshWindowMs = options.reason === 'scheduled' && binding.serviceId === 'claude-subscription' && typeof expiresAt === 'number'
+      ? scheduledClaudeSubscriptionRefreshLead(this.params.refreshWindowMs, expiresAt - record.updatedAt) : this.params.refreshWindowMs;
     const refreshDue = options.force || (
-      typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt - now <= this.params.refreshWindowMs
+      typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt - now <= refreshWindowMs
     );
     const previousReprobe = this.credentialHealthReprobeState.get(bindingKey(binding));
     // A pushed healthy status can predate our failure. The exact credential read
@@ -1642,7 +1650,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'credential_health_unavailable',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1658,7 +1666,7 @@ export class ConnectedServiceRefreshCoordinator {
             status: 'blocked_by_credential_health',
             expiresAt,
             now,
-            refreshWindowMs: this.params.refreshWindowMs,
+            refreshWindowMs,
           }),
         };
       }
@@ -1669,7 +1677,7 @@ export class ConnectedServiceRefreshCoordinator {
     if (pending && source.revisionSemantics === 'revisioned' && source.credentialRevision !== pending.sourceRevision) {
       this.pendingRotations.delete(key);
       if (isDeepStrictEqual(source.record, pending.updated)) {
-        return this.finishPersistedRefresh(binding, source, options.reason, now, false);
+        return this.finishPersistedRefresh(binding, source, options.reason, now, false, pending.previousExpiresAt);
       }
     }
     const descriptor = getConnectedAccountDescriptor(binding.serviceId);
@@ -1688,7 +1696,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'not_needed',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1703,7 +1711,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'lease_not_acquired',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1719,7 +1727,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'lease_not_acquired',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1747,7 +1755,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'lease_not_acquired',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1771,7 +1779,7 @@ export class ConnectedServiceRefreshCoordinator {
           reason: options.reason,
           status: 'credential_missing',
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1785,7 +1793,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'lease_not_acquired',
           expiresAt: this.resolveExpiresAtForSource(leasedSource),
           now: this.params.now(),
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1799,7 +1807,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'not_oauth',
           expiresAt: this.resolveExpiresAtForSource(leasedSource),
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1809,7 +1817,7 @@ export class ConnectedServiceRefreshCoordinator {
     if (retained && retained.sourceRevision !== leasedSource.credentialRevision) {
       this.pendingRotations.delete(key);
       if (isDeepStrictEqual(leasedSource.record, retained.updated)) {
-        return this.finishPersistedRefresh(binding, leasedSource, options.reason, now, false);
+        return this.finishPersistedRefresh(binding, leasedSource, options.reason, now, false, retained.previousExpiresAt);
       }
     }
     const leasedExpiresAt = this.resolveExpiresAtForSource(leasedSource);
@@ -1827,6 +1835,8 @@ export class ConnectedServiceRefreshCoordinator {
         status: 'refreshed',
         credential: leasedSource.record,
         credentialRevision: leasedSource.credentialRevision,
+        ...(options.reason === 'scheduled' && binding.serviceId === 'claude-subscription' && typeof expiresAt === 'number'
+          ? { previousCredentialExpiresAt: expiresAt } : {}),
         ...(providerContextOnly ? { mutationKind: 'provider_context' as const } : {}),
         diagnostic: buildRefreshDiagnostic({
           binding,
@@ -1834,7 +1844,7 @@ export class ConnectedServiceRefreshCoordinator {
           status: 'refreshed',
           expiresAt: leasedExpiresAt,
           now: leasedObservedAtMs,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1853,7 +1863,7 @@ export class ConnectedServiceRefreshCoordinator {
           category: 'missing_refresh_token',
           expiresAt,
           now,
-          refreshWindowMs: this.params.refreshWindowMs,
+          refreshWindowMs,
         }),
       };
     }
@@ -1912,7 +1922,7 @@ export class ConnectedServiceRefreshCoordinator {
               status: 'not_needed', credential: refreshRecord, credentialRevision: leasedSource.credentialRevision,
               mutationKind: 'provider_context',
               diagnostic: buildRefreshDiagnostic({ binding, reason: options.reason, status: 'not_needed',
-                expiresAt: refreshRecord.expiresAt, now, refreshWindowMs: this.params.refreshWindowMs }),
+                expiresAt: refreshRecord.expiresAt, now, refreshWindowMs }),
             };
           }
           refreshed = { ...candidate.oauth, expiresAt: candidate.expiresAt };
@@ -1931,7 +1941,7 @@ export class ConnectedServiceRefreshCoordinator {
             status: 'not_needed', credential: refreshRecord, credentialRevision: leasedSource.credentialRevision,
             mutationKind: 'provider_context',
             diagnostic: buildRefreshDiagnostic({ binding, reason: options.reason, status: 'not_needed',
-              expiresAt: refreshRecord.expiresAt, now, refreshWindowMs: this.params.refreshWindowMs }),
+              expiresAt: refreshRecord.expiresAt, now, refreshWindowMs }),
           };
         }
         const refreshError = error instanceof ConnectedServiceOauthRefreshError ? error : null;
@@ -1952,7 +1962,7 @@ export class ConnectedServiceRefreshCoordinator {
               providerErrorCode: refreshError?.providerErrorCode,
               expiresAt,
               now,
-              refreshWindowMs: this.params.refreshWindowMs,
+              refreshWindowMs,
             }),
           };
         }
@@ -1969,7 +1979,7 @@ export class ConnectedServiceRefreshCoordinator {
             providerErrorCode: refreshError?.providerErrorCode,
             expiresAt,
             now,
-            refreshWindowMs: this.params.refreshWindowMs,
+            refreshWindowMs,
           }),
         };
       }
@@ -1977,7 +1987,7 @@ export class ConnectedServiceRefreshCoordinator {
       await renewalInFlight;
       const updated = buildUpdatedOauthRecord({ now, record: refreshRecord, next: refreshed });
       if (!providerContextOnly) {
-        this.pendingRotations.set(key, { sourceRevision: leasedSource.credentialRevision, updated });
+        this.pendingRotations.set(key, { sourceRevision: leasedSource.credentialRevision, previousExpiresAt: leasedExpiresAt, updated });
       }
       if (!leaseAuthority) {
         return {
@@ -1990,7 +2000,7 @@ export class ConnectedServiceRefreshCoordinator {
             status: 'lease_not_acquired',
             expiresAt: leasedExpiresAt,
             now: this.params.now(),
-            refreshWindowMs: this.params.refreshWindowMs,
+            refreshWindowMs,
           }),
         };
       }
@@ -2053,7 +2063,7 @@ export class ConnectedServiceRefreshCoordinator {
       };
     }
     this.pendingRotations.delete(bindingKey(binding));
-    return this.finishPersistedRefresh(binding, settledSource, reason, now, providerContextOnly);
+    return this.finishPersistedRefresh(binding, settledSource, reason, now, providerContextOnly, this.resolveExpiresAtForSource(source));
   }
 
   private async finishPersistedRefresh(
@@ -2062,6 +2072,7 @@ export class ConnectedServiceRefreshCoordinator {
     reason: ConnectedServiceRefreshReason,
     now: number,
     providerContextOnly: boolean,
+    previousExpiresAt: number | null,
   ): Promise<ConnectedServiceCredentialRefreshResult> {
     if (!providerContextOnly) await clearRegisteredGroupMemberRuntimeStateWithPositiveEvidence({
       api: this.params.api,
@@ -2073,6 +2084,8 @@ export class ConnectedServiceRefreshCoordinator {
       status: 'refreshed',
       credential: settledSource.record,
       credentialRevision: settledSource.credentialRevision,
+      ...(reason === 'scheduled' && binding.serviceId === 'claude-subscription' && previousExpiresAt !== null
+        ? { previousCredentialExpiresAt: previousExpiresAt } : {}),
       ...(providerContextOnly ? { mutationKind: 'provider_context' as const } : {}),
       diagnostic: buildRefreshDiagnostic({
         binding,
@@ -2175,6 +2188,7 @@ export class ConnectedServiceRefreshCoordinator {
     binding: BoundProfile,
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null,
     rematerializedTargets: ReadonlyArray<SpawnTarget>,
+    previousCredentialExpiresAt?: number,
   ): Promise<ConnectedServiceAuthUpdatedApplicationResult> {
     const affectedTargets = listSessionAuthUpdatedTargets(rematerializedTargets);
     if (affectedTargets.length === 0 || !this.params.onAuthUpdated) {
@@ -2190,6 +2204,7 @@ export class ConnectedServiceRefreshCoordinator {
       binding,
       affectedTargets,
       credentialRevision,
+      ...(previousCredentialExpiresAt === undefined ? {} : { previousCredentialExpiresAt }),
       trigger: 'refresh_triggered_restart',
     })).then((result) => result ?? EMPTY_AUTH_UPDATED_APPLICATION_RESULT);
     this.inFlightRefreshAuthUpdatedNotifications.set(key, promise);

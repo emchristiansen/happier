@@ -38,6 +38,8 @@ import {
     createClaudeProviderActivityLedger,
 } from './providerActivity/createClaudeProviderActivityLedger';
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
+import { armClaudeProviderIdleGrant, revokeClaudeProviderIdleGrant } from './providerActivity/claudeProviderIdleGrant';
+import { notifyDaemonClaudeProviderTaskActivity } from '@/daemon/controlClient';
 import { createClaudeProviderRuntimeActivityAdapter } from './providerActivity/createClaudeProviderRuntimeActivityAdapter';
 import {
     isSidechainSessionHook,
@@ -427,6 +429,10 @@ export class Session {
         this.observeClaudePermissionTranscript = opts.observeClaudePermissionTranscript;
         this.unregisterConnectedServiceAuthGroupRuntimeControl = this.client.registerSessionRuntimeControls?.({
             applyConnectedServiceAuthGeneration: this.applyConnectedServiceAuthGeneration,
+            readClaudeProviderTaskActivity: (arm) => {
+                const state = this.providerTaskRuntimeActivityAdapter?.readObservedState() ?? 'unknown';
+                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state };
+            },
         }) ?? (() => {});
         const providerTaskContributionHandle = opts.runtimeActivityContributions?.providerTasks ?? null;
         this.providerTaskActivityLedger = providerTaskContributionHandle
@@ -437,6 +443,7 @@ export class Session {
                 contributionHandle: providerTaskContributionHandle,
                 providerActivityLedger: this.providerTaskActivityLedger,
                 isCurrentRuntime: opts.runtimeActivityContributions?.isCurrentRuntime,
+                notifyDaemon: opts.startedBy === 'daemon' ? () => notifyDaemonClaudeProviderTaskActivity(this.client.sessionId) : undefined,
             })
             : null;
         this.pushSender = opts.pushSender ?? null;
@@ -615,6 +622,7 @@ export class Session {
      */
     cleanup = (): void => {
         this.claudeToolHookCorrelation.clear();
+        revokeClaudeProviderIdleGrant();
         this.unregisterConnectedServiceAuthGroupRuntimeControl();
         this.unregisterConnectedServiceAuthGroupRuntimeControl = () => {};
         this.connectedServiceExactApplicationHandler = null;

@@ -1,4 +1,5 @@
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
+import { revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
 import { logger } from '@/ui/logger';
 import type {
     ClaudeProviderTaskActivity,
@@ -15,6 +16,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
     contributionHandle: SessionRuntimeActivityContributionHandle;
     providerActivityLedger: ReturnType<typeof createClaudeProviderActivityLedger>;
     isCurrentRuntime?: () => boolean;
+    notifyDaemon?: () => Promise<void>;
 }>) {
     const isCurrentRuntime = (): boolean => params.isCurrentRuntime?.() !== false;
     let observationState: 'inactive' | 'activating' | 'active' | 'failed' | 'stopped' = 'inactive';
@@ -39,6 +41,11 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
         projection: ClaudeProviderRuntimeActivityProjection,
         reason: string,
     ): Promise<void> => {
+        // Wake the daemon even if the remote projection is unchanged or its publication is unavailable.
+        // This notification carries no idle authority; the signal owner probes the current runner.
+        if (isCurrentRuntime()) void params.notifyDaemon?.().catch((error) => {
+            logger.debug('[claudeProviderRuntimeActivity] Could not wake credential restart waiter', error);
+        });
         const publish = async (): Promise<void> => {
             if (!isCurrentRuntime() || sameProjection(lastPublishedProjection, projection)) return;
             try {
@@ -61,11 +68,16 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
     };
 
     return {
+        readObservedState(): ClaudeProviderRuntimeActivityProjection['state'] {
+            if (!isCurrentRuntime() || (observationState !== 'active' && observationState !== 'stopped')) return 'unknown';
+            return currentProjection().state;
+        },
         /** Live provider-task state; `unknown` (lost or incomplete observation) is never idle. */
         readCurrentState(): ClaudeProviderRuntimeActivityProjection['state'] {
             return currentProjection().state;
         },
         async publishBeforeRuntimeStart(reasonCode: string): Promise<void> {
+            revokeClaudeProviderIdleGrant();
             if (!isCurrentRuntime()) return;
             if (observationState === 'stopped') {
                 observationState = 'inactive';
@@ -85,6 +97,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
         },
         async activateObservation(reasonCode: string): Promise<void> {
             if (!isCurrentRuntime() || observationState !== 'inactive') return;
+            revokeClaudeProviderIdleGrant();
             observationState = 'activating';
             try {
                 await enqueueProjection(currentProjection(), reasonCode);
@@ -92,7 +105,10 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 observationState = 'active';
                 await enqueueProjection(currentProjection(), `${reasonCode}-current`);
             } catch (error) {
-                if (observationState === 'activating' || observationState === 'active') observationState = 'failed';
+                if (observationState === 'activating' || observationState === 'active') {
+                    revokeClaudeProviderIdleGrant();
+                    observationState = 'failed';
+                }
                 throw error;
             }
         },
@@ -126,6 +142,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 await enqueueProjection(currentProjection(), reasonCode);
                 return;
             }
+            revokeClaudeProviderIdleGrant();
             const observationOffered = observationState === 'active' || observationState === 'activating';
             observationComplete = options?.providerStopped === true;
             if (observationComplete) observationState = 'stopped';
@@ -159,6 +176,7 @@ export function createClaudeProviderRuntimeActivityBindingOwner(
             if (disposed) {
                 throw new Error('Claude provider Runtime Activity binding owner is disposed');
             }
+            revokeClaudeProviderIdleGrant();
             const epoch = ++bindingEpoch;
             return Object.freeze({
                 providerTasks: contributionHandle,
@@ -167,6 +185,7 @@ export function createClaudeProviderRuntimeActivityBindingOwner(
         },
         invalidate() {
             if (disposed) return;
+            revokeClaudeProviderIdleGrant();
             disposed = true;
             bindingEpoch += 1;
         },
