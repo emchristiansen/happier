@@ -75,16 +75,26 @@ export function hasTrackedConnectedServiceGroupBinding(input: Readonly<{
     ));
 }
 
-/** Structural equality of two binding records, independent of key order. */
-function sameConnectedServiceBindings(left: unknown, right: unknown): boolean {
-  const canonical = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.keys(value as Record<string, unknown>).sort()
-      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]));
-  };
-  return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+/**
+ * What a binding record chooses, per service: the binding kind, the pool or account, and the
+ * session's own per-session decisions (applied member and pending target, by decision id). Evidence
+ * and request fields a spawn's canonical bindings do not carry (`appliedProfileId`, a pool binding's
+ * requested `profileId`) are not a choice.
+ */
+function readConnectedServiceChoices(bindings: unknown): string {
+  const parsed = ConnectedServiceBindingsV1Schema.safeParse(bindings);
+  if (!parsed.success) return JSON.stringify(bindings ?? null);
+  const choices = Object.entries(parsed.data.bindingsByServiceId)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([serviceId, binding]) => {
+      if (!binding || binding.source !== 'connected') return [serviceId, binding?.source ?? null];
+      if (binding.selection !== 'group') return [serviceId, 'profile', binding.profileId];
+      return [serviceId, 'group', binding.groupId, binding.initialProfileId ?? null,
+        binding.member?.decisionId ?? null, binding.member?.profileId ?? null,
+        binding.materializedAssignment?.decisionId ?? null, binding.materializedAssignment?.profileId ?? null,
+        binding.materializedAssignment?.home ?? null];
+    });
+  return JSON.stringify(choices);
 }
 
 function readStamp(value: unknown): number | null {
@@ -93,7 +103,7 @@ function readStamp(value: unknown): number | null {
 
 /**
  * The stamp a launch copy carries. Bindings that only re-resolve the record the launch read (a
- * respawn, a restart, a resume of unchanged bindings) keep that record's stamp, so a stored write
+ * respawn, a restart, a resume of unchanged choices: `readConnectedServiceChoices`) keep that record's stamp, so a stored write
  * made after that record was read (an adoption, a provider correction) stays newer. A real new
  * choice (resolution drew, rebound or otherwise changed the bindings) is a binding write: stamped
  * after every stamp it was chosen over, never behind a stored stamp from a clock ahead of this one.
@@ -110,7 +120,7 @@ export function resolveLaunchConnectedServicesStamp(input: Readonly<{
 }>): number | null {
   const readAt = readStamp(input.read.connectedServicesUpdatedAt);
   if (input.launched === undefined) return readAt;
-  if (sameConnectedServiceBindings(input.launched, input.read.connectedServices)) return readAt;
+  if (readConnectedServiceChoices(input.launched) === readConnectedServiceChoices(input.read.connectedServices)) return readAt;
   const storedAt = readStamp(input.stored?.connectedServicesUpdatedAt);
   return Math.max(input.nowMs, (readAt ?? -1) + 1, (storedAt ?? -1) + 1);
 }

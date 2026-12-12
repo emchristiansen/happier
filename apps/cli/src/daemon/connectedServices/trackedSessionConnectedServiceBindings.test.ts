@@ -164,6 +164,15 @@ describe('the stamp a launch copy carries', () => {
     expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool }, launched: pool, stored: null, nowMs: 5000 })).toBeNull();
   });
 
+  it('keeps the stamp when resolution drops evidence fields a spawn does not carry (a resume of an applied member)', () => {
+    const applied = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all',
+      profileId: 'acct-a', appliedProfileId: 'acct-a',
+      member: { assignment: 'per_session', profileId: 'acct-a', decisionId: 'd-a', reason: 'initial_sampled', appliedAtMs: 1 } } } };
+    const canonical = { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'claude-all',
+      member: applied.bindingsByServiceId['claude-subscription'].member } } };
+    expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: applied, connectedServicesUpdatedAt: 1000 }, launched: canonical, stored: { connectedServicesUpdatedAt: 2000 }, nowMs: 5000 })).toBe(1000);
+  });
+
   it('stamps a new choice after every stamp it was chosen over, even from a stored clock ahead of this one', () => {
     expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool, connectedServicesUpdatedAt: 1000 }, launched: drawn, stored: { connectedServicesUpdatedAt: 2000 }, nowMs: 5000 })).toBe(5000);
     expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool, connectedServicesUpdatedAt: 1000 }, launched: drawn, stored: { connectedServicesUpdatedAt: 9000 }, nowMs: 5000 })).toBe(9001);

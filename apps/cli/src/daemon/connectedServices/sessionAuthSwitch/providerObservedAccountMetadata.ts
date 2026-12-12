@@ -65,7 +65,8 @@ export function projectLaunchedPerSessionAdoption(
  * - it names the pending target's member, from the runner that applies it (spec A.5 C3′–C4, A.4
  *   Migration, T18/T19): a member-home target becomes the applied `member` if the launch has not
  *   recorded that already; a group-home conversion target ends per-session ownership;
- * - it names another account than the applied `member`, from the runner launched for that member:
+ * - it names another account than the applied `member` and the pending target, from the runner
+ *   launched for that member:
  *   the member is replaced by the observed account under a new decision (`provider_observed`), and
  *   the renewal tick moves the reservation with it (it rebuilds the new member's decision and
  *   releases the one it replaced). No hold or capacity admission applies: the provider already
@@ -95,9 +96,11 @@ export function projectProviderObservedAccountMetadata(
     && (pending.home === 'group'
       ? provenance.launchHome === 'group'
       : provenance.launchHome === 'member' && provenance.isDecisionLaunchedInRunner(pending.decisionId));
+  // An account the pending target names is that target's to adopt (or not), never a second decision.
   const correctsMember = !adoptsPending
     && binding.member !== undefined
     && binding.member.profileId !== observation.profileId
+    && pending?.profileId !== observation.profileId
     && provenance?.launchHome === 'member'
     && provenance.isDecisionLaunchedInRunner(binding.member.decisionId);
   if (binding.appliedProfileId === observation.profileId && !adoptsPending && !correctsMember) return metadata;

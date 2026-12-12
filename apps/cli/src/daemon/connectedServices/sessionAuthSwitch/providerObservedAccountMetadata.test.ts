@@ -75,6 +75,7 @@ describe('per-session adoption through provider-observed accounts', () => {
   });
 
   it.each([
+    ['a runner the target was not launched in (delayed report of an earlier launch, R15-STALE-PROOF-02)', memberRunner('d-1')],
     ['evidence without runner provenance (old runner or shared application)', null],
     ['a group-home runner', groupHomeRunner],
   ] as const)('keeps a matching member-home target pending for %s', (_label, provenance) => {
@@ -88,19 +89,18 @@ describe('per-session adoption through provider-observed accounts', () => {
     expect(resolveAdoptedPerSessionDecisionId(metadata, projected, 'claude-subscription')).toBeNull();
   });
 
-  it('keeps a target pending that was not launched in the reporting runner (R15-STALE-PROOF-02), and moves the member that runner was launched for to the account it reports', () => {
+  it('moves the member the reporting runner was launched for to another account it reports, under a new decision', () => {
     const projected = projectProviderObservedAccountMetadata(metadata, {
-      serviceId: 'claude-subscription', groupId: 'pool', profileId: 'acct-b', observedAtMs: 99, provenance: memberRunner('d-1'),
+      serviceId: 'claude-subscription', groupId: 'pool', profileId: 'acct-c', observedAtMs: 99, provenance: memberRunner('d-1'),
     });
     const binding = (projected.connectedServices as any).bindingsByServiceId['claude-subscription'];
     expect(binding.materializedAssignment).toEqual(pending);
-    expect(binding.appliedProfileId).toBe('acct-b');
+    expect(binding.appliedProfileId).toBe('acct-c');
     expect(binding.member).toEqual({
-      assignment: 'per_session', profileId: 'acct-b', decisionId: expect.any(String), reason: 'provider_observed',
+      assignment: 'per_session', profileId: 'acct-c', decisionId: expect.any(String), reason: 'provider_observed',
       fromProfileId: 'acct-a', appliedAtMs: 99,
     });
-    expect(binding.member.decisionId).not.toBe('d-1');
-    expect(binding.member.decisionId).not.toBe('d-9');
+    expect([binding.member.decisionId]).not.toContain('d-1');
     expect(resolveAdoptedPerSessionDecisionId(metadata, projected, 'claude-subscription')).toBeNull();
   });
   it('ends per-session ownership only when a group-home conversion is proved by the observed account (T12)', () => {

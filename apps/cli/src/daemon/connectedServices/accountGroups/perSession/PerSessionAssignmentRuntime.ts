@@ -403,6 +403,11 @@ export class PerSessionAssignmentRuntime {
    * - a decision a later one replaces: it is no session's target;
    * - a decision older than an applied decision of the same session and pool: the session already
    *   serves on a later choice (a launch record surviving from before it).
+   * Adoption needs the launch, not the runner's survival: a session-runner launch that dies at once is
+   * still adopted (from spawn custody, or by the tick unless its runner is already proved gone), and the
+   * member it replaced is released then. That is the trade-off of one rule for every backend: no
+   * backend's later evidence is waited for. The session then has no live runner, and its adopted
+   * decision retires with it.
    * The tick passes `fromTick`: a launch whose runner is proved gone is retired by the release pass
    * instead, and the adopted leases are renewed as applied in the tick's one batched renewal rather
    * than one request per adoption. A failure partway is completed by the next tick.
@@ -413,8 +418,11 @@ export class PerSessionAssignmentRuntime {
       const launched = entry ? currentRunnerOf(entry) : undefined;
       if (!entry || entry.state !== 'pending' || !launched || entry.launchKind !== 'session_runner'
         || this.input.ledger.isReplaced(decisionId)) continue;
+      // A provider correction records where the runner already runs, not a later choice: it never
+      // blocks a target decided before it.
       const servesLaterChoice = this.input.ledger.list().some((other) => (
         other.decisionId !== decisionId && other.state === 'applied' && sameSubject(other, entry)
+        && other.proposal.reason !== 'provider_observed'
         && other.proposal.decidedAtMs > entry.proposal.decidedAtMs
       ));
       if (servesLaterChoice) continue;
@@ -692,9 +700,9 @@ export class PerSessionAssignmentRuntime {
     }
     const listedConversions = this.input.listProvedSharedConversions?.() ?? [];
     const conversions = [...this.settledConversions.values(), ...listedConversions];
-    // The adoption rule, completed from the durable launch record: a launch whose adoption did not
-    // finish (a crash or failed write after the runner was recorded), and a decision launched before
-    // this rule held, are adopted while their runner is not proved gone.
+    // The adoption rule, completed from the durable launch record: a session-runner launch whose
+    // adoption did not finish (a crash or failed write after the runner was recorded) is adopted while
+    // its runner is not proved gone. A launch recorded without a kind (before it existed) is not.
     await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { fromTick: true });
     const adoptedStates = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry.state]));
     const listed = this.input.listLiveDecisions().filter((decision) => !isRetiredByProvedConversion(decision, conversions));
