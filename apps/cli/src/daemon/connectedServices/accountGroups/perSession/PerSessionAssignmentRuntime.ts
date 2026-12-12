@@ -369,8 +369,8 @@ export class PerSessionAssignmentRuntime {
    */
   async markAdopted(params: Readonly<{ serviceId: ConnectedServiceId; groupId: string; decisionId: string; profileId: string }>): Promise<void> {
     const entry = this.input.ledger.get(params.decisionId);
-    await this.input.ledger.markApplied(params.decisionId, this.input.nowMs());
-    if (entry) await this.settleAdoption({ ...entry, state: 'applied' }, { includePreviouslyApplied: true });
+    if (entry) await this.recordAdoption(entry);
+    else await this.input.ledger.markApplied(params.decisionId, this.input.nowMs());
     const api = this.input.reservationApi;
     if (!api) return;
     // Not caught here: a thrown error (a ledger write, an unexpected API throw) reaches the caller, and
@@ -385,36 +385,44 @@ export class PerSessionAssignmentRuntime {
     }]);
   }
 
+  /** The ledger half of an adoption: the decision is applied and what it replaced is settled. */
+  private async recordAdoption(entry: PerSessionAssignmentLedgerEntry): Promise<void> {
+    await this.input.ledger.markApplied(entry.decisionId, this.input.nowMs());
+    await this.settleAdoption({ ...entry, state: 'applied' }, { includePreviouslyApplied: true });
+  }
+
   /**
    * The adoption rule, one for every backend: a pending decision the daemon launched the session's
    * runner for is adopted. The launch record (`currentRunnerOf`: the runner the daemon started
    * carrying it, written only once that process exists) proves the runner runs on the decision's
    * member home, because spawn materializes exactly that home for it. Not adopted:
-   * - a launch of an execution run (`launchKind`): it materialized a run home, not the session
-   *   runner's, so the session does not serve on it; its decision retires with its runner;
+   * - a launch that is not a recorded session-runner launch (`launchKind`): an execution run
+   *   materialized a run home, not the session runner's, and a launch recorded before the kind was
+   *   (no `launchKind`) may have been one; such a decision retires with its runner, or is adopted by
+   *   its next session-runner launch;
    * - a decision a later one replaces: it is no session's target;
    * - a decision older than an applied decision of the same session and pool: the session already
    *   serves on a later choice (a launch record surviving from before it).
-   * The tick passes `skipAbsentRunners`: a launch whose runner is proved gone is retired by the
-   * release pass instead. A failure partway is completed by the next tick.
+   * The tick passes `fromTick`: a launch whose runner is proved gone is retired by the release pass
+   * instead, and the adopted leases are renewed as applied in the tick's one batched renewal rather
+   * than one request per adoption. A failure partway is completed by the next tick.
    */
-  private async adoptLaunched(decisionIds: ReadonlyArray<string>, options: Readonly<{ skipAbsentRunners: boolean }>): Promise<void> {
+  private async adoptLaunched(decisionIds: ReadonlyArray<string>, options: Readonly<{ fromTick: boolean }>): Promise<void> {
     for (const decisionId of decisionIds) {
       const entry = this.input.ledger.get(decisionId);
       const launched = entry ? currentRunnerOf(entry) : undefined;
-      if (!entry || entry.state !== 'pending' || !launched || entry.launchKind === 'execution_run'
+      if (!entry || entry.state !== 'pending' || !launched || entry.launchKind !== 'session_runner'
         || this.input.ledger.isReplaced(decisionId)) continue;
       const servesLaterChoice = this.input.ledger.list().some((other) => (
         other.decisionId !== decisionId && other.state === 'applied' && sameSubject(other, entry)
         && other.proposal.decidedAtMs > entry.proposal.decidedAtMs
       ));
       if (servesLaterChoice) continue;
-      if (options.skipAbsentRunners && await this.runnerProvedAbsent(launched)) continue;
+      if (options.fromTick && await this.runnerProvedAbsent(launched)) continue;
       this.log('per_session_decision_adopted_at_launch', { decisionId, sessionId: entry.sessionId, pid: launched.pid });
       try {
-        await this.markAdopted({
-          serviceId: entry.serviceId, groupId: entry.groupId, decisionId, profileId: entry.proposal.profileId,
-        });
+        if (options.fromTick) await this.recordAdoption(entry);
+        else await this.markAdopted({ serviceId: entry.serviceId, groupId: entry.groupId, decisionId, profileId: entry.proposal.profileId });
       } catch (error) {
         this.log('per_session_decision_adoption_unsettled', { decisionId, error: error instanceof Error ? error.message : String(error) });
       }
@@ -468,7 +476,7 @@ export class PerSessionAssignmentRuntime {
         });
         // A session runner now exists on these decisions' member homes: they are adopted now (an
         // execution run's are not). A failure here is completed by the renewal tick from the launch record.
-        await this.adoptLaunched([...new Set([...decisionIds, ...launchedDecisionIds])], { skipAbsentRunners: false });
+        await this.adoptLaunched([...new Set([...decisionIds, ...launchedDecisionIds])], { fromTick: false });
       },
       releaseIfNeverLaunched: async () => {
         if (launchAttempted) return;
@@ -687,7 +695,7 @@ export class PerSessionAssignmentRuntime {
     // The adoption rule, completed from the durable launch record: a launch whose adoption did not
     // finish (a crash or failed write after the runner was recorded), and a decision launched before
     // this rule held, are adopted while their runner is not proved gone.
-    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { skipAbsentRunners: true });
+    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { fromTick: true });
     const adoptedStates = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry.state]));
     const listed = this.input.listLiveDecisions().filter((decision) => !isRetiredByProvedConversion(decision, conversions));
     // A binding not yet rewritten after an adoption still names, as its applied member, the decision

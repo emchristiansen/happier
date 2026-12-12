@@ -612,6 +612,8 @@ import { resolveEffectiveProviderStateMode } from './connectedServices/stateShar
 import { listProviderActivityRecoveryIdentitiesFromRuntimeBindings } from './connectedServices/continuation/continuationRecoveryIdentity';
 import {
   hasTrackedConnectedServiceGroupBinding,
+  mergeReportedSessionMetadata,
+  resolveLaunchConnectedServicesStamp,
   resolveTrackedConnectedServiceBindingsRaw,
 } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { materializeSessionConnectedServiceRuntimeAuthSelection } from './connectedServices/sessionAuthSwitch/materializeSessionConnectedServiceRuntimeAuthSelection';
@@ -1150,7 +1152,11 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
    * re-checks them against the runner's launch for a conversion whose settlement was interrupted.
    */
   unchangedConnectedServices: unknown;
-  /** The bindings and stamp this call committed to the stored metadata; null when it wrote nothing. */
+  /**
+   * The stored record's bindings and stamp after this call: what it committed, or, when the projection
+   * changed nothing, the stored record it read (an earlier write may have committed it). Null when
+   * there is no stamped stored record.
+   */
   committed: Readonly<{ connectedServices: unknown; connectedServicesUpdatedAt: number }> | null;
 }>> {
   let adoptedPerSessionDecisionId: string | null = null;
@@ -1182,6 +1188,10 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
           : { ...metadata, connectedServices: params.normalizedBindings };
       if (projected === metadata) {
         unchangedConnectedServices = metadata.connectedServices ?? null;
+        const storedAt = metadata.connectedServicesUpdatedAt;
+        if (metadata.connectedServices !== undefined && typeof storedAt === 'number' && Number.isFinite(storedAt)) {
+          committed = { connectedServices: metadata.connectedServices, connectedServicesUpdatedAt: storedAt };
+        }
         return metadata;
       }
       adoptedPerSessionDecisionId = params.providerObservedAccount
@@ -2284,20 +2294,22 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       heldAccountRereadTimer.unref?.();
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
-      // Every binding write committed through persistSessionConnectedServiceBindings is also the daemon's
-      // own copy of that record, so its readers (the one newest-stamp rule) see the write before the runner reports
-      // metadata again. A runner that has not reported yet brings the stored copy when it does.
+      // The stored record after every persistSessionConnectedServiceBindings call (its write, or the record it
+      // found unchanged) becomes the daemon's own copy by the one newer-stamp rule, so its readers see a write
+      // before the runner reports again. A session that has not reported yet has no copy: its runner's startup
+      // merge reads the stored record, and the next renewal tick's commit finds it unchanged and mirrors it.
       const persistTrackedSessionBindings: typeof persistSessionConnectedServiceBindings = async (params) => {
         const result = await persistSessionConnectedServiceBindings(params);
         const committed = result.committed;
         if (committed) {
           for (const tracked of pidToTrackedSession.values()) {
             if (tracked.happySessionId !== params.sessionId || !tracked.happySessionMetadataFromLocalWebhook) continue;
-            tracked.happySessionMetadataFromLocalWebhook = {
-              ...tracked.happySessionMetadataFromLocalWebhook,
+            const existing = tracked.happySessionMetadataFromLocalWebhook;
+            tracked.happySessionMetadataFromLocalWebhook = mergeReportedSessionMetadata(existing, {
+              ...existing,
               connectedServices: committed.connectedServices as Metadata['connectedServices'],
               connectedServicesUpdatedAt: committed.connectedServicesUpdatedAt,
-            };
+            });
           }
         }
         return result;
@@ -4747,10 +4759,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   ...(effectiveConnectedServicesBindings
                     ? { connectedServices: effectiveConnectedServicesBindings }
                     : {}),
-                  // The bindings this launch resolved are a binding write like any other: stamped, so the
-                  // runner's startup merge and every daemon reader take them over an older stored copy.
-                  ...(connectedServiceAuth?.connectedServicesBindings ? { connectedServicesUpdatedAt: Date.now() } : {}),
                 };
+                // A launch that only re-resolves the record it read keeps that record's stamp; a new choice is
+                // stamped after every stamp it was chosen over (resolveLaunchConnectedServicesStamp).
+                const launchConnectedServicesStamp = resolveLaunchConnectedServicesStamp({
+                  read: normalizedOptions,
+                  launched: effectiveConnectedServicesBindings,
+                  stored: existingSessionPersistedMetadata,
+                  nowMs: Date.now(),
+                });
+                if (launchConnectedServicesStamp === null) delete effectiveSpawnOptionsBase.connectedServicesUpdatedAt;
+                else effectiveSpawnOptionsBase.connectedServicesUpdatedAt = launchConnectedServicesStamp;
                 const sessionChildProcessEnv: NodeJS.ProcessEnv = { ...process.env };
                 delete sessionChildProcessEnv[HAPPIER_CLAUDE_ENDPOINT_STATE_ENV_KEY];
                 const childServerSelectionEnv = {

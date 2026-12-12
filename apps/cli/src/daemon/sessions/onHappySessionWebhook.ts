@@ -22,6 +22,7 @@ import { buildSessionRunnerRespawnDescriptorV1FromSpawnOptions } from '../proces
 import { isPidPlaceholderSessionId } from './pidPlaceholderSessionId';
 import type { SessionStartedRunnerReport } from '../sessionStartedReadiness';
 import { readTrackedSessionRunner } from '../sessionRunnerProcessIdentity';
+import { mergeReportedSessionMetadata } from '../connectedServices/trackedSessionConnectedServiceBindings';
 
 // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s, and overrides were capped at 5 s, because the lookup was a
 // synchronous `ps` on the webhook path; it is asynchronous now, so a slow `ps` holds only this report, never the daemon.
@@ -264,7 +265,10 @@ export function createOnHappySessionWebhook(params: Readonly<{
     if (trackedForPid) {
       adoptReportedSessionRunnerIdentity(trackedForPid, pid);
       adoptReportedHappySessionId(trackedForPid, sessionId);
-      trackedForPid.happySessionMetadataFromLocalWebhook = normalizedMetadata;
+      // A report built before a daemon binding write does not revert it (the one newer-stamp rule).
+      trackedForPid.happySessionMetadataFromLocalWebhook = mergeReportedSessionMetadata(
+        trackedForPid.happySessionMetadataFromLocalWebhook, normalizedMetadata,
+      );
       if (trackedForPid.startedBy !== 'daemon' && trackedForPid.reattachedFromDiskMarker) {
         trackedForPid.startedBy = normalizedMetadata.startedBy ?? trackedForPid.startedBy;
       } else if (trackedForPid.startedBy !== 'daemon') {
@@ -369,7 +373,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
         processCommandHash,
         processInstanceFingerprint,
         processCommand,
-        metadata: normalizedMetadata,
+        metadata: trackedForPid?.happySessionMetadataFromLocalWebhook ?? normalizedMetadata,
         ...(respawn ? { respawn } : {}),
         ...(trackedForPid?.launchedConnectedServices !== undefined ? { launchedConnectedServices: trackedForPid.launchedConnectedServices } : {}),
       });

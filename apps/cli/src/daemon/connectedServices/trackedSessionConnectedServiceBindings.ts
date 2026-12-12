@@ -74,3 +74,58 @@ export function hasTrackedConnectedServiceGroupBinding(input: Readonly<{
       && selection.groupId === input.groupId
     ));
 }
+
+/** Structural equality of two binding records, independent of key order. */
+function sameConnectedServiceBindings(left: unknown, right: unknown): boolean {
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value as Record<string, unknown>).sort()
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]));
+  };
+  return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+}
+
+function readStamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The stamp a launch copy carries. Bindings that only re-resolve the record the launch read (a
+ * respawn, a restart, a resume of unchanged bindings) keep that record's stamp, so a stored write
+ * made after that record was read (an adoption, a provider correction) stays newer. A real new
+ * choice (resolution drew, rebound or otherwise changed the bindings) is a binding write: stamped
+ * after every stamp it was chosen over, never behind a stored stamp from a clock ahead of this one.
+ * Null when there is nothing to stamp.
+ */
+export function resolveLaunchConnectedServicesStamp(input: Readonly<{
+  /** The record the launch read: its bindings and stamp. */
+  read: Readonly<{ connectedServices?: unknown; connectedServicesUpdatedAt?: unknown }>;
+  /** The bindings the launch carries after resolution. */
+  launched: unknown;
+  /** The session's stored record, when the launch resumes one. */
+  stored: Readonly<{ connectedServicesUpdatedAt?: unknown }> | null;
+  nowMs: number;
+}>): number | null {
+  const readAt = readStamp(input.read.connectedServicesUpdatedAt);
+  if (input.launched === undefined) return readAt;
+  if (sameConnectedServiceBindings(input.launched, input.read.connectedServices)) return readAt;
+  const storedAt = readStamp(input.stored?.connectedServicesUpdatedAt);
+  return Math.max(input.nowMs, (readAt ?? -1) + 1, (storedAt ?? -1) + 1);
+}
+
+/**
+ * The tracked copy of a session's stored record after a runner report: the report, except that its
+ * bindings give way to the copy the daemon already holds when that copy is newer by the one rule (a
+ * report built from a snapshot taken before a daemon write must not revert the write).
+ */
+export function mergeReportedSessionMetadata<T extends ConnectedServicesBindingsRecord>(
+  existing: T | null | undefined,
+  reported: T,
+): T {
+  if (!existing) return reported;
+  const current = selectCurrentConnectedServicesBindingsRecord({ launch: reported, stored: existing });
+  if (current !== existing || current === reported) return reported;
+  return { ...reported, connectedServices: existing.connectedServices, connectedServicesUpdatedAt: existing.connectedServicesUpdatedAt };
+}

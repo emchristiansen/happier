@@ -56,10 +56,12 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    */
   launchedReporter?: PerSessionAssignmentRunner;
   /**
-   * What the launch that wrote `launchedRunner` started: the session's own runner, or an execution run
-   * hosted by it (which materializes a run home, not the session runner's). Only a session-runner
-   * launch adopts (PerSessionAssignmentRuntime). Absent on entries written before it was recorded,
-   * all of which were session-runner launches or adopted already.
+   * Whether the session's own runner was launched carrying this decision (`session_runner`), or only an
+   * execution run hosted by it (`execution_run`, which materializes a run home, not the session
+   * runner's). Once a session-runner launch is recorded it stays recorded. Only a session-runner launch
+   * adopts (PerSessionAssignmentRuntime). Absent on entries whose launch was recorded before this field
+   * existed: such a launch may have been either kind, so it is never adopted on that record; the
+   * decision is adopted by its next session-runner launch, or retires with its runner.
    */
   launchKind?: PerSessionLaunchKind;
   /**
@@ -274,7 +276,8 @@ export class PerSessionAssignmentLedger {
           ...rest,
           ...(input.spawnDecisionIds.includes(decisionId) ? { runner: input.runner } : {}),
           launchedRunner: input.runner,
-          launchKind: input.launchKind,
+          // A session-runner launch, once recorded, is not undone by a later execution-run launch.
+          launchKind: entry.launchKind === 'session_runner' ? 'session_runner' : input.launchKind,
           updatedAtMs: input.nowMs,
         });
         changed = true;

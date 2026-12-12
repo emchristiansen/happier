@@ -9,7 +9,12 @@ import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedSe
 import type { TrackedSession } from '@/daemon/types';
 
 import { resolveAppliedGenerationSwitchBinding } from '../../sessionAuthSwitch/resolveAppliedGenerationSwitchBinding';
-import { resolveTrackedConnectedServiceBindingsRaw } from '../../trackedSessionConnectedServiceBindings';
+import { selectCurrentConnectedServicesBindingsRecord } from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
+import {
+  mergeReportedSessionMetadata,
+  resolveLaunchConnectedServicesStamp,
+  resolveTrackedConnectedServiceBindingsRaw,
+} from '../../trackedSessionConnectedServiceBindings';
 import { collectPerSessionLiveDecisions, collectPerSessionLiveSubjectIds } from './collectPerSessionLiveDecisions';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
@@ -109,7 +114,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     expect(ledger.get('d-1')).toMatchObject({ state: 'pending' });
   });
 
-  it('at the tick adopts a pending decision whose runner was launched (one launched before this rule included) while that runner lives, and retires one whose runner is gone', async () => {
+  it('at the tick adopts a pending decision whose session runner was launched while that runner lives, and retires one whose runner is gone', async () => {
     const ledger = await newLedger();
     await record(ledger, 'd-live', 'acct-a', { sessionId: 'sess-live' });
     await record(ledger, 'd-gone', 'acct-b', { sessionId: 'sess-gone' });
@@ -190,16 +195,25 @@ describe('12-12 08:10: an account switch read after an adoption keeps one applie
     } as unknown as TrackedSession;
 
     // A credential update for the member (a generation naming no pool) rematerializes the session's
-    // current pool binding; the switch stamps it as the new launch copy and restarts the runner,
-    // whose startup merge keeps that newer launch copy as the session's stored metadata.
+    // current pool binding; the switch stamps it (a binding write, 3000) and restarts the runner. The
+    // restart's spawn re-resolves that record, so it keeps the record's stamp; the runner's startup
+    // merge and its report go through the same rule the daemon reads by.
     const switched = resolveAppliedGenerationSwitchBinding({
       serviceId: 'claude-subscription', groupId: null, activeProfileId: 'acct-b', perSessionBinding: null,
       currentBindingsRaw: resolveTrackedConnectedServiceBindingsRaw(tracked),
     });
     if (switched.kind !== 'binding') throw new Error('expected a binding');
     const relaunched = { v: 1 as const, bindingsByServiceId: { 'claude-subscription': switched.binding } };
-    tracked.spawnOptions = { ...tracked.spawnOptions!, connectedServices: relaunched, connectedServicesUpdatedAt: 3000 };
-    tracked.happySessionMetadataFromLocalWebhook = { ...tracked.happySessionMetadataFromLocalWebhook!, connectedServices: relaunched, connectedServicesUpdatedAt: 3000 };
+    const read = { connectedServices: relaunched, connectedServicesUpdatedAt: 3000 };
+    const stored = tracked.happySessionMetadataFromLocalWebhook!;
+    const launchStamp = resolveLaunchConnectedServicesStamp({ read, launched: relaunched, stored, nowMs: 3100 });
+    expect(launchStamp).toBe(3000);
+    tracked.spawnOptions = { ...tracked.spawnOptions!, connectedServices: relaunched, connectedServicesUpdatedAt: launchStamp! };
+    const runnerMetadata = selectCurrentConnectedServicesBindingsRecord<{ connectedServices?: unknown; connectedServicesUpdatedAt?: unknown }>({ launch: tracked.spawnOptions, stored })!;
+    tracked.happySessionMetadataFromLocalWebhook = mergeReportedSessionMetadata(stored, {
+      ...stored, connectedServices: runnerMetadata.connectedServices as typeof stored.connectedServices,
+      connectedServicesUpdatedAt: runnerMetadata.connectedServicesUpdatedAt as number,
+    });
 
     const runtime = runtimeFor({
       ledger, api: reservationApi(),
@@ -282,5 +296,46 @@ describe('after a launch adoption, before its binding is rewritten', () => {
     expect(ledger.get('d-0')).toBeNull();
     expect(renewedStates(api)).toContainEqual(['d-observed', 'applied']);
     expect(api.deleteAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-0' }));
+  });
+});
+
+describe('launch records written before the launch kind was recorded', () => {
+  it('never adopts on such a record, and adopts at the next session-runner launch', async () => {
+    const ledger = await newLedger();
+    await record(ledger, 'd-0', 'acct-a');
+    await ledger.markApplied('d-0', 2);
+    await record(ledger, 'd-pre', 'acct-b', { origin: 'recovery' });
+    await ledger.recordRunner('d-pre', { pid: 7 }, 3);
+    const api = reservationApi();
+    const runtime = runtimeFor({ ledger, api, liveSubjects: () => new Set(['sess-1']),
+      live: () => [{ serviceId: 'openai-codex', groupId: 'codex-all', decisionId: 'd-0', profileId: 'acct-a', subjectId: 'sess-1', applied: true, reason: 'initial_sampled' }] });
+    await runtime.tick();
+    expect(ledger.get('d-pre')).toMatchObject({ state: 'pending' });
+    expect(ledger.get('d-0')).toMatchObject({ state: 'applied' });
+
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
+    custody.claimLaunched(['d-pre']);
+    await custody.recordRunner({ pid: 8 });
+    expect(ledger.get('d-pre')).toMatchObject({ state: 'applied', launchKind: 'session_runner' });
+  });
+
+  it('keeps a recorded session-runner launch when an execution run later carries the decision', async () => {
+    const ledger = await newLedger();
+    await record(ledger, 'd-1', 'acct-b');
+    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-1'], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-1'], runner: { pid: 7 }, launchKind: 'execution_run', nowMs: 3 });
+    expect(ledger.get('d-1')).toMatchObject({ launchKind: 'session_runner' });
+  });
+
+  it('renews the tick\'s adoptions in its one batched renewal, not one request per adoption', async () => {
+    const ledger = await newLedger();
+    for (const id of ['d-1', 'd-2', 'd-3']) {
+      await record(ledger, id, 'acct-b', { sessionId: `sess-${id}` });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: [id], launchedDecisionIds: [id], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
+    }
+    const api = reservationApi();
+    await runtimeFor({ ledger, api }).tick();
+    expect(api.renewAssignmentReservations).toHaveBeenCalledTimes(1);
+    expect(renewedStates(api).sort()).toEqual([['d-1', 'applied'], ['d-2', 'applied'], ['d-3', 'applied']]);
   });
 });

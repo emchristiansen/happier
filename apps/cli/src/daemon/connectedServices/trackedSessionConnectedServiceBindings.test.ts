@@ -4,7 +4,9 @@ import type { TrackedSession } from '@/daemon/types';
 
 import {
   hasTrackedConnectedServiceGroupBinding,
+  mergeReportedSessionMetadata,
   readLiveConnectedServiceBinding,
+  resolveLaunchConnectedServicesStamp,
   resolveTrackedConnectedServiceBindingsRaw,
 } from './trackedSessionConnectedServiceBindings';
 
@@ -148,5 +150,43 @@ describe('the session binding record holding the latest adoption (12-12 08:10)',
       spawnOptions: { directory: '/tmp/project', connectedServices: launchCopy, connectedServicesUpdatedAt: 3000 },
     });
     expect(resolveTrackedConnectedServiceBindingsRaw(switched)).toBe(launchCopy);
+  });
+});
+
+describe('the stamp a launch copy carries', () => {
+  const pool = { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all' } } };
+  const drawn = { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all',
+    materializedAssignment: { profileId: 'acct-b', decisionId: 'd-1', reason: 'initial_sampled', materializedAtMs: 5 } } } };
+
+  it('keeps the read record\'s stamp when the launch only re-resolves it (a respawn), so a later stored write stays newer', () => {
+    const reordered = { bindingsByServiceId: { 'openai-codex': { groupId: 'codex-all', selection: 'group', source: 'connected' } }, v: 1 };
+    expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool, connectedServicesUpdatedAt: 1000 }, launched: reordered, stored: { connectedServicesUpdatedAt: 2000 }, nowMs: 5000 })).toBe(1000);
+    expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool }, launched: pool, stored: null, nowMs: 5000 })).toBeNull();
+  });
+
+  it('stamps a new choice after every stamp it was chosen over, even from a stored clock ahead of this one', () => {
+    expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool, connectedServicesUpdatedAt: 1000 }, launched: drawn, stored: { connectedServicesUpdatedAt: 2000 }, nowMs: 5000 })).toBe(5000);
+    expect(resolveLaunchConnectedServicesStamp({ read: { connectedServices: pool, connectedServicesUpdatedAt: 1000 }, launched: drawn, stored: { connectedServicesUpdatedAt: 9000 }, nowMs: 5000 })).toBe(9001);
+  });
+});
+
+describe('a runner report merged into the daemon\'s copy', () => {
+  const stale = { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all',
+    materializedAssignment: { profileId: 'acct-b', decisionId: 'd-1', reason: 'initial_sampled', materializedAtMs: 5 } } } };
+  const adopted = { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all',
+    member: { assignment: 'per_session', profileId: 'acct-b', decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 50 } } } };
+
+  it('keeps a newer daemon write over a report built from an earlier snapshot, and takes the rest of the report', () => {
+    const merged = mergeReportedSessionMetadata<Record<string, unknown>>(
+      { path: '/old', connectedServices: adopted, connectedServicesUpdatedAt: 60 },
+      { path: '/new', connectedServices: stale, connectedServicesUpdatedAt: 10 },
+    );
+    expect(merged).toEqual({ path: '/new', connectedServices: adopted, connectedServicesUpdatedAt: 60 });
+  });
+
+  it('takes the report\'s bindings when they are not older', () => {
+    const report = { path: '/new', connectedServices: stale, connectedServicesUpdatedAt: 60 };
+    expect(mergeReportedSessionMetadata<Record<string, unknown>>({ path: '/old', connectedServices: adopted, connectedServicesUpdatedAt: 60 }, report)).toBe(report);
+    expect(mergeReportedSessionMetadata(null, report)).toBe(report);
   });
 });
