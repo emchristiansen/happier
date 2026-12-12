@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { renderPrismaCompatibleSqliteDatabaseUrl } from "@happier-dev/cli-common/firstPartyRuntime";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { db, prismaRuntime, resolveSqliteRuntimePragmasFromEnv, resolveSqliteStartupDiagnosticsFromEnv } from "@/storage/db";
+import {
+    db,
+    prismaRuntime,
+    readSqlitePageCacheSizes,
+    resolveSqliteRuntimePragmasFromEnv,
+    resolveSqliteStartupDiagnosticsFromEnv,
+} from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { resolveSqliteDatabaseFilePath } from "@/flavors/light/sqliteMigrations";
 
@@ -61,9 +67,41 @@ describe("storage/prisma sqlite pragmas", () => {
 
         expect(journalMode.toLowerCase()).toBe("wal");
         expect(Number(synchronous)).toBe(1); // NORMAL
-        expect(Number(timeout)).toBe(30000);
+        expect(Number(timeout)).toBe(60000);
         expect(Number(journalSizeLimit)).toBe(64 * 1024 * 1024);
-        expect(timeoutRows.flat().map((row) => Number(row.timeout))).toEqual(Array.from({ length: 16 }, () => 30000));
+        expect(timeoutRows.flat().map((row) => Number(row.timeout))).toEqual(Array.from({ length: 16 }, () => 60000));
+    });
+
+    it("sets cache_size on the write connection when there is no read pool (8 GiB by default)", async () => {
+        harness = await createLightSqliteHarness({
+            tempDirPrefix: "happier-sqlite-page-cache-default-",
+            initAuth: false,
+            initEncrypt: false,
+            initFiles: false,
+        });
+        await expect(readSqlitePageCacheSizes()).resolves.toEqual({ write: -8 * 1024 * 1024, reads: [] });
+        const [{ cache_size: cacheSize }] = await db.$queryRawUnsafe<Array<{ cache_size: number | bigint }>>(
+            "SELECT cache_size FROM pragma_cache_size;",
+        );
+        expect(Number(cacheSize)).toBe(-8 * 1024 * 1024);
+    });
+
+    it("sets the configured cache_size on the write connection and on every read connection", async () => {
+        harness = await createLightSqliteHarness({
+            tempDirPrefix: "happier-sqlite-page-cache-read-pool-",
+            initAuth: false,
+            initEncrypt: false,
+            initFiles: false,
+            env: {
+                HAPPIER_SQLITE_READ_POOL_SIZE: "3",
+                HAPPIER_SQLITE_WRITE_CACHE_KIB: "65536",
+                HAPPIER_SQLITE_READ_CACHE_KIB: "16384",
+            },
+        });
+        // Reads spread over the read connections while others are in flight; none may lose its size.
+        await Promise.all(Array.from({ length: 12 }, async () => await db.account.count()));
+        await expect(readSqlitePageCacheSizes()).resolves.toEqual({ write: -65536, reads: [-16384, -16384, -16384] });
+        expect(resolveSqliteStartupDiagnosticsFromEnv(process.env)).toMatchObject({ writeCacheKib: 65536, readCacheKib: 16384 });
     });
 
     it("accepts negative journal_size_limit values as SQLite no-limit opt-out", () => {
@@ -127,8 +165,10 @@ describe("storage/prisma sqlite pragmas", () => {
             provider: "sqlite",
             journalMode: "DELETE",
             synchronous: "FULL",
-            busyTimeoutMs: 45000,
+            busyTimeoutMs: 60000, // 45000 is raised to the 60 s floor
             journalSizeLimitBytes: 64 * 1024 * 1024,
+            writeCacheKib: 8 * 1024 * 1024,
+            readCacheKib: null,
             databaseUrlSocketTimeoutSeconds: 45,
             databaseUrlConnectionLimit: 1,
             databaseUrlConnectionLimitStatus: "configured",
