@@ -547,7 +547,9 @@ function reservationService() {
     putAssignmentReservation: async ({ decisionId, body }) => {
       await settlePut();
       const existing = rows.get(decisionId);
-      if (!existing && body.expectedReservationRevision !== revision) {
+      // PUT only creates; a decision that exists is answered unchanged.
+      if (existing) return { kind: 'reserved', outcome: 'unchanged', reservationRevision: revision, reservation: existing };
+      if (body.expectedReservationRevision !== revision) {
         refusedPuts.push(decisionId);
         return { kind: 'conflict', reservationRevision: revision, reservations: [...rows.values()] };
       }
@@ -557,7 +559,17 @@ function reservationService() {
         state: body.state, createdAtMs: NOW, leaseUntilMs: body.leaseUntilMs,
       };
       rows.set(decisionId, reservation);
-      return { kind: 'reserved', outcome: existing ? 'updated' : 'created', reservationRevision: revision, reservation };
+      return { kind: 'reserved', outcome: 'created', reservationRevision: revision, reservation };
+    },
+    renewAssignmentReservations: async ({ body }) => {
+      // A renewal extends live rows only and leaves the revision unchanged.
+      const outcomesByDecisionId: Record<string, 'renewed' | 'gone'> = {};
+      for (const [decisionId, state] of Object.entries(body.statesByDecisionId)) {
+        const row = rows.get(decisionId);
+        if (row) rows.set(decisionId, { ...row, state, leaseUntilMs: body.leaseUntilMs });
+        outcomesByDecisionId[decisionId] = row ? 'renewed' : 'gone';
+      }
+      return { kind: 'ok', reservationRevision: revision, outcomesByDecisionId };
     },
     deleteAssignmentReservation: async ({ decisionId }) => {
       rows.delete(decisionId);

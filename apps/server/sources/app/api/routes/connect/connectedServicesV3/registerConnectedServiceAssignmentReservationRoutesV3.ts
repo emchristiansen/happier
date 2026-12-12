@@ -6,7 +6,11 @@ import {
     ConnectedServiceAssignmentReservationListResponseV1Schema,
     ConnectedServiceAssignmentReservationPutRequestV1Schema,
     ConnectedServiceAssignmentReservationPutResponseV1Schema,
+    ConnectedServiceAssignmentReservationRenewRequestV1Schema,
+    ConnectedServiceAssignmentReservationRenewResponseV1Schema,
+    type ConnectedServiceAssignmentReservationRenewOutcomeV1,
     ConnectedServiceAssignmentReservationStateV1Schema,
+    type ConnectedServiceAssignmentReservationStateV1,
     type ConnectedServiceAssignmentReservationV1,
 } from "@happier-dev/protocol";
 
@@ -68,9 +72,10 @@ async function pruneExpiredReservationsInTx(tx: Tx, groupDbId: string, nowMs: nu
 }
 
 /**
- * Advances the reservation revision. `expectedRevision` makes it a compare-and-swap (new decisions);
- * `updatedAt` is rewritten to its stored value so the group's own metadata is untouched.
- * Returns the new revision, or null when the compare-and-swap lost.
+ * Advances the reservation revision: called exactly when a row is created or deleted, the only writes
+ * that change which decisions exist and so any member's count. `expectedRevision` makes it a
+ * compare-and-swap (new decisions); `updatedAt` is rewritten to its stored value so the group's own
+ * metadata is untouched. Returns the new revision, or null when the compare-and-swap lost.
  */
 async function bumpReservationRevisionInTx(tx: Tx, group: ReservationGroup, expectedRevision?: number): Promise<number | null> {
     const update = await tx.connectedServiceAuthGroup.updateMany({
@@ -91,10 +96,16 @@ async function readReservationRevisionInTx(tx: Tx, groupDbId: string): Promise<n
  * Shared assignment-reservation resource for per_session_softmax pools (spec A.3).
  *
  * This is shared counting, not a group switch: no operation here bumps group `generation`,
- * records an account-profile change, or writes member runtime state. Only entries with
- * `leaseUntilMs > now` are live. A new decision commits only against the caller's observed
- * `reservationRevision`; an existing decision keeps its target (profile, session, owner) forever
- * and may change only its state and lease, without the revision precondition.
+ * records an account-profile change, or writes member runtime state. The rules:
+ * 1. Only entries with `leaseUntilMs > now` are live and counted; every write first prunes the rest.
+ * 2. A count is the number of live rows per profile; a row's state and lease length are not part of it.
+ * 3. `reservationRevision` advances exactly when a row is created or deleted.
+ * 4. PUT only creates: a new decision commits only against the caller's observed `reservationRevision`;
+ *    a PUT for an existing decision with the same target changes nothing.
+ * 5. An existing decision keeps its target (profile, session, owner) forever. Its owner machine changes
+ *    its state and lease only through POST `renew`, for all of its decisions in the group in one
+ *    transaction, without the revision precondition and without advancing the revision (rules 2 and 3).
+ * 6. DELETE removes a decision.
  */
 export function registerConnectedServiceAssignmentReservationRoutesV3(app: Fastify): void {
     const requireFeature = createServerFeatureGatePreHandler("connectedServices.poolPerSessionSoftmax");
@@ -161,9 +172,9 @@ export function registerConnectedServiceAssignmentReservationRoutesV3(app: Fasti
                     || existing.ownerMachineId !== body.ownerMachineId) {
                     return conflict("assignment_reservation_decision_mismatch");
                 }
-                if (existing.state === body.state && Number(existing.leaseUntilMs) === body.leaseUntilMs) {
-                    return { type: "success" as const, outcome: "unchanged" as const, reservationRevision: group.reservationRevision, row: existing };
-                }
+                // PUT only creates. A replay for a decision that exists (the original landed) changes
+                // nothing; its owner renews state and lease through `renew`.
+                return { type: "success" as const, outcome: "unchanged" as const, reservationRevision: group.reservationRevision, row: existing };
             }
 
             const member = await tx.connectedServiceAuthGroupMember.findUnique({
@@ -171,16 +182,6 @@ export function registerConnectedServiceAssignmentReservationRoutesV3(app: Fasti
                 select: { id: true },
             });
             if (!member || body.leaseUntilMs <= nowMs) return { type: "invalid" as const };
-
-            if (existing) {
-                const row = await tx.connectedServiceAssignmentReservation.update({
-                    where: { id: existing.id },
-                    data: { state: body.state, leaseUntilMs: BigInt(body.leaseUntilMs) },
-                });
-                const reservationRevision = await bumpReservationRevisionInTx(tx, group);
-                if (reservationRevision === null) throw new Error("assignment reservation group disappeared inside its transaction");
-                return { type: "success" as const, outcome: "updated" as const, reservationRevision, row };
-            }
 
             const reservationRevision = await bumpReservationRevisionInTx(tx, group, body.expectedReservationRevision);
             if (reservationRevision === null) return conflict("assignment_reservation_conflict");
@@ -207,6 +208,61 @@ export function registerConnectedServiceAssignmentReservationRoutesV3(app: Fasti
             reservation: toReservation(result.row),
             outcome: result.outcome,
         });
+    });
+
+    app.post(`${base}/renew`, {
+        preHandler: [requireFeature, app.authenticate],
+        schema: {
+            params: AuthGroupParamsSchema,
+            body: ConnectedServiceAssignmentReservationRenewRequestV1Schema,
+            response: {
+                200: ConnectedServiceAssignmentReservationRenewResponseV1Schema,
+                400: AuthGroupErrorResponseSchema,
+                404: z.union([NotFoundResponseSchema, AuthGroupErrorResponseSchema]),
+            },
+        },
+    }, async (request, reply) => {
+        const { serviceId, groupId } = request.params;
+        const body = request.body;
+        const nowMs = Date.now();
+        if (body.leaseUntilMs <= nowMs) return reply.code(400).send({ error: "assignment_reservation_invalid" });
+        const decisionIds = Object.keys(body.statesByDecisionId);
+        const result = await inTx(async (tx) => {
+            const group = await findReservationGroupInTx(tx, { accountId: request.userId, serviceId, groupId });
+            if (!group) return null;
+            await pruneExpiredReservationsInTx(tx, group.id, nowMs);
+            const rows = await tx.connectedServiceAssignmentReservation.findMany({
+                where: { groupDbId: group.id, decisionId: { in: decisionIds } },
+                select: { id: true, decisionId: true, ownerMachineId: true },
+            });
+            const rowsByDecisionId = new Map(rows.map((row) => [row.decisionId, row]));
+            const outcomesByDecisionId: Record<string, ConnectedServiceAssignmentReservationRenewOutcomeV1> = {};
+            const rowIdsByState = new Map<ConnectedServiceAssignmentReservationStateV1, string[]>();
+            for (const [decisionId, state] of Object.entries(body.statesByDecisionId)) {
+                const row = rowsByDecisionId.get(decisionId);
+                if (!row) {
+                    outcomesByDecisionId[decisionId] = "gone";
+                } else if (row.ownerMachineId !== body.ownerMachineId) {
+                    outcomesByDecisionId[decisionId] = "not_owned";
+                } else {
+                    outcomesByDecisionId[decisionId] = "renewed";
+                    rowIdsByState.set(state, [...(rowIdsByState.get(state) ?? []), row.id]);
+                }
+            }
+            // Every row here is live (pruning ran first): a new lease or state changes no count, so the
+            // revision stays (rules 2, 3 and 5). One statement per state. The filter repeats the owner and
+            // liveness conditions so that, under a database's read-committed isolation, a row deleted or
+            // pruned concurrently is not written.
+            for (const [state, ids] of rowIdsByState) {
+                await tx.connectedServiceAssignmentReservation.updateMany({
+                    where: { id: { in: ids }, ownerMachineId: body.ownerMachineId, leaseUntilMs: { gt: BigInt(nowMs) } },
+                    data: { state, leaseUntilMs: BigInt(body.leaseUntilMs) },
+                });
+            }
+            return { reservationRevision: group.reservationRevision, outcomesByDecisionId };
+        });
+        if (!result) return reply.code(404).send({ error: "connect_group_not_found" });
+        return reply.send(result);
     });
 
     app.delete(`${base}/:decisionId`, {
