@@ -12,12 +12,15 @@ import { resolveLightSqliteBusyTimeoutMsFromEnv } from "@/flavors/light/sqliteCo
 import { log, warn } from "@/utils/logging/log";
 import { acquirePgliteDirLock } from "./locks/pgliteLock";
 import {
+    createSqliteReadConnections,
     renderSqliteReadPoolDatabaseUrl,
     requireSingleSqliteWriteConnection,
     resolveSqliteReadPoolConfigFromEnv,
     routeSqliteDbProperty,
+    type SqliteReadConnections,
     type WriteConnectionAccess,
 } from "./sqliteReadPool";
+import { renderSqliteCacheSizePragma, resolveSqlitePageCacheConfigFromEnv } from "./sqlitePageCache";
 // A cycle (sqliteWriteTurns reads the provider from here); both sides use the other only at call time.
 import { runOnSqliteWriteConnection } from "./sqliteWriteTurns";
 export type TransactionClient = PrismaNamespace.TransactionClient;
@@ -132,7 +135,9 @@ const DIRECT_WRITE_CONNECTION_ACCESS: WriteConnectionAccess = { kind: "direct" }
 let _db: PrismaClientType | null = null;
 // SQLite only, and only when HAPPIER_SQLITE_READ_POOL_SIZE is set: serves allow-listed model reads
 // issued outside a transaction. `_db` stays the single write connection. See sqliteReadPool.ts.
-let _readDb: PrismaClientType | null = null;
+let _readDb: SqliteReadConnections | null = null;
+// The read connections behind `_readDb`, one client of one connection each; empty without a read pool.
+let _readClients: readonly PrismaClientType[] = [];
 let _sqliteReadinessClient: PrismaClientType | null = null;
 let _pglite: PGlite | null = null;
 let _pgliteServer: PGLiteSocketServer | null = null;
@@ -271,24 +276,41 @@ export async function initDbSqlite(): Promise<void> {
     const readPool = resolveSqliteReadPoolConfigFromEnv(process.env);
     const databaseUrl = String(process.env.DATABASE_URL ?? "");
     if (readPool.kind === "enabled") requireSingleSqliteWriteConnection(databaseUrl);
+    const pageCache = resolveSqlitePageCacheConfigFromEnv(process.env);
     await initDbFromGeneratedClient("sqlite");
     if (!_db) {
         throw new Error("Database client is not initialized after initDbFromGeneratedClient(sqlite).");
     }
     await applySqliteRuntimePragmas(_db, process.env);
+    // The write client holds exactly one connection, so this reaches the connection every write uses.
+    await _db.$queryRawUnsafe(renderSqliteCacheSizePragma(pageCache.writeCacheKib));
     if (readPool.kind === "enabled") {
         // Read connections take busy_timeout from the URL's socket_timeout; they never commit, so the
         // commit-time PRAGMAs above (synchronous, journal_size_limit) matter only on the write connection.
-        _readDb = await createGeneratedPrismaClient(
-            "sqlite",
-            renderSqliteReadPoolDatabaseUrl(databaseUrl, readPool.connectionLimit),
-        );
+        // Each read connection is its own client of one connection, so its cache_size reaches it.
+        const readClients: PrismaClientType[] = [];
+        try {
+            for (let index = 0; index < readPool.connectionLimit; index += 1) {
+                const client = await createGeneratedPrismaClient("sqlite", renderSqliteReadPoolDatabaseUrl(databaseUrl, 1));
+                readClients.push(client);
+                await client.$queryRawUnsafe(renderSqliteCacheSizePragma(pageCache.readCacheKib));
+            }
+        } catch (err) {
+            await Promise.allSettled(readClients.map(async (client) => await client.$disconnect()));
+            throw err;
+        }
+        _readClients = readClients;
+        _readDb = createSqliteReadConnections(readClients);
     }
     _sqliteReadinessClient = await createDbSqliteMaintenanceClient();
     const diagnostics = resolveSqliteStartupDiagnosticsFromEnv(process.env);
     log(
         { module: "storage", event: "sqlite-startup-diagnostics", sqlite: diagnostics },
         "SQLite startup diagnostics",
+    );
+    log(
+        { module: "storage", event: "sqlite-page-cache", cacheSize: await readSqlitePageCacheSizes() },
+        "SQLite page cache sizes read back from each connection (negative values are KiB)",
     );
     if (diagnostics.ignoredDatabaseUrlQueryParameters.length > 0) {
         warn(
@@ -406,6 +428,10 @@ export type SqliteStartupDiagnostics = Readonly<{
     databaseUrlSocketTimeoutSeconds: number | null;
     databaseUrlConnectionLimit: number | null;
     databaseUrlConnectionLimitStatus: SqliteDatabaseUrlConnectionLimitStatus;
+    /** The write connection's page cache ceiling in KiB (sqlitePageCache.ts). */
+    writeCacheKib: number;
+    /** Each read connection's page cache ceiling in KiB, or null when there is no read pool. */
+    readCacheKib: number | null;
     /** Connections in the optional read pool, or null when there is none (the default). */
     readPoolConnectionLimit: number | null;
     databaseUrlPoolAcquisitionTimeoutStatus: "unbounded";
@@ -487,6 +513,7 @@ function readSqliteDatabaseUrlSearchParam(env: NodeJS.ProcessEnv, key: string): 
 export function resolveSqliteStartupDiagnosticsFromEnv(env: NodeJS.ProcessEnv): SqliteStartupDiagnostics {
     const pragmas = resolveSqliteRuntimePragmasFromEnv(env);
     const readPool = resolveSqliteReadPoolConfigFromEnv(env);
+    const pageCache = resolveSqlitePageCacheConfigFromEnv(env);
     const rawConnectionLimit = readSqliteDatabaseUrlSearchParam(env, "connection_limit");
     const databaseUrlConnectionLimit = parsePositiveInteger(rawConnectionLimit);
     const databaseUrlConnectionLimitStatus: SqliteDatabaseUrlConnectionLimitStatus =
@@ -501,6 +528,8 @@ export function resolveSqliteStartupDiagnosticsFromEnv(env: NodeJS.ProcessEnv): 
         synchronous: pragmas.synchronous,
         busyTimeoutMs: pragmas.busyTimeoutMs,
         journalSizeLimitBytes: pragmas.journalSizeLimitBytes,
+        writeCacheKib: pageCache.writeCacheKib,
+        readCacheKib: readPool.kind === "enabled" ? pageCache.readCacheKib : null,
         databaseUrlSocketTimeoutSeconds: parsePositiveInteger(readSqliteDatabaseUrlSearchParam(env, "socket_timeout")),
         databaseUrlConnectionLimit,
         databaseUrlConnectionLimitStatus,
@@ -518,6 +547,30 @@ export async function applySqliteRuntimePragmas(client: PrismaClientType, env: N
     await client.$queryRawUnsafe(`PRAGMA synchronous=${pragmas.synchronous};`);
     await client.$queryRawUnsafe(`PRAGMA busy_timeout=${pragmas.busyTimeoutMs};`);
     await client.$queryRawUnsafe(`PRAGMA journal_size_limit=${pragmas.journalSizeLimitBytes};`);
+}
+
+export type SqlitePageCacheSizes = Readonly<{
+    /** The write connection's `PRAGMA cache_size`, as SQLite reports it (negative: KiB; positive: pages). */
+    write: number;
+    /** Each read connection's `PRAGMA cache_size`, in read-connection order; empty without a read pool. */
+    reads: readonly number[];
+}>;
+
+async function readCacheSize(client: PrismaClientType): Promise<number> {
+    const rows = await client.$queryRawUnsafe<Array<{ cache_size: number | bigint }>>("SELECT cache_size FROM pragma_cache_size;");
+    const row = rows[0];
+    if (row === undefined) throw new Error("SQLite returned no row for pragma_cache_size");
+    return Number(row.cache_size);
+}
+
+/** Reads `PRAGMA cache_size` back from the write connection and from each read connection. */
+export async function readSqlitePageCacheSizes(): Promise<SqlitePageCacheSizes> {
+    if (_provider !== "sqlite" || !_db) {
+        throw new Error(`readSqlitePageCacheSizes() needs an initialized SQLite database (provider: ${_provider ?? "unset"})`);
+    }
+    const write = await readCacheSize(_db);
+    const reads = await Promise.all(_readClients.map(async (client) => await readCacheSize(client)));
+    return { write, reads };
 }
 
 // Readiness checks the database on its own SQLite connection. The server-light app pool
@@ -548,6 +601,7 @@ export async function shutdownDbClient(): Promise<void> {
     const readClient = _readDb;
     _db = null;
     _readDb = null;
+    _readClients = [];
     _provider = null;
     prismaRuntime = defaultPrismaRuntime;
     try {

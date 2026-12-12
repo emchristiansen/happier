@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderPrismaCompatibleSqliteDatabaseUrl } from "@happier-dev/cli-common/firstPartyRuntime";
 
 import {
+    createSqliteReadConnections,
     prefixSqliteReadPoolPrometheusMetrics,
     renderSqliteReadPoolDatabaseUrl,
     requireSingleSqliteWriteConnection,
@@ -9,6 +10,7 @@ import {
     routeSqliteDbProperty,
     SQLITE_READ_POOL_MODEL_OPERATIONS,
     SQLITE_READ_POOL_PROMETHEUS_PREFIX,
+    sumPrometheusExpositions,
     WRITE_CLIENT_STATEMENT_METHODS,
     type WriteConnectionAccess,
 } from "./sqliteReadPool";
@@ -315,5 +317,131 @@ describe("prefixSqliteReadPoolPrometheusMetrics", () => {
             `${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_client_queries_wait_histogram_ms_bucket{le="0"} 0`,
             "",
         ].join("\n"));
+    });
+});
+
+describe("createSqliteReadConnections", () => {
+    // A client of one connection whose reads stay in flight until released.
+    function heldClient(tag: string) {
+        const pending: Array<() => void> = [];
+        const findMany = vi.fn(async () => {
+            await new Promise<void>((resolve) => pending.push(resolve));
+            return `${tag}:findMany`;
+        });
+        return {
+            account: { findMany, fields: { id: "field" } },
+            $connect: vi.fn(async () => {}),
+            $disconnect: vi.fn(async () => {}),
+            $metrics: {
+                prometheus: vi.fn(async () => [
+                    "# HELP prisma_pool_connections_open open",
+                    "# TYPE prisma_pool_connections_open gauge",
+                    "prisma_pool_connections_open 1",
+                    "# HELP prisma_client_queries_duration_histogram_ms duration",
+                    "# TYPE prisma_client_queries_duration_histogram_ms histogram",
+                    `prisma_client_queries_duration_histogram_ms_bucket{le="1"} ${tag === "r0" ? 2 : 3}`,
+                    `prisma_client_queries_duration_histogram_ms_sum ${tag === "r0" ? 0.5 : 1.5}`,
+                    "",
+                ].join("\n")),
+                json: vi.fn(async () => ({
+                    counters: [{ key: "prisma_client_queries_total", labels: {}, value: tag === "r0" ? 5 : 7, description: "" }],
+                    gauges: [{ key: "prisma_pool_connections_open", labels: {}, value: 1, description: "" }],
+                    histograms: [{
+                        key: "prisma_client_queries_duration_histogram_ms",
+                        labels: {},
+                        value: { buckets: [[1, tag === "r0" ? 2 : 3], [5, 1]] as Array<[number, number]>, sum: 1, count: 3 },
+                        description: "",
+                    }],
+                })),
+            },
+            releaseOne: () => pending.shift()?.(),
+            findMany,
+        };
+    }
+
+    async function flush(): Promise<void> {
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    }
+
+    it("sends each read to the connection with the fewest reads in flight", async () => {
+        const clients = [heldClient("r0"), heldClient("r1"), heldClient("r2")];
+        const read = createSqliteReadConnections(clients) as unknown as { account: { findMany: () => Promise<string>; fields: unknown } };
+        const first = read.account.findMany();
+        const second = read.account.findMany();
+        const third = read.account.findMany();
+        await flush();
+        expect(clients.map((client) => client.findMany.mock.calls.length)).toEqual([1, 1, 1]);
+        clients[1]!.releaseOne();
+        await expect(second).resolves.toBe("r1:findMany");
+        const fourth = read.account.findMany();
+        await flush();
+        expect(clients.map((client) => client.findMany.mock.calls.length)).toEqual([1, 2, 1]);
+        for (const client of clients) client.releaseOne();
+        await expect(first).resolves.toBe("r0:findMany");
+        await expect(third).resolves.toBe("r2:findMany");
+        clients[1]!.releaseOne();
+        await expect(fourth).resolves.toBe("r1:findMany");
+        expect(read.account.fields).toEqual({ id: "field" });
+    });
+
+    it("frees a connection whose read fails", async () => {
+        const clients = [heldClient("r0"), heldClient("r1")];
+        clients[0]!.account.findMany = vi.fn(async () => { throw new Error("boom"); });
+        const read = createSqliteReadConnections(clients) as unknown as { account: { findMany: () => Promise<string> } };
+        await expect(read.account.findMany()).rejects.toThrow("boom");
+        const next = read.account.findMany();
+        await flush();
+        expect(clients[0]!.account.findMany).toHaveBeenCalledTimes(2);
+        await expect(next).rejects.toThrow("boom");
+    });
+
+    it("connects and disconnects every read connection", async () => {
+        const clients = [heldClient("r0"), heldClient("r1"), heldClient("r2")];
+        const read = createSqliteReadConnections(clients);
+        await read.$connect();
+        await read.$disconnect();
+        for (const client of clients) {
+            expect(client.$connect).toHaveBeenCalledTimes(1);
+            expect(client.$disconnect).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it("adds up the read connections' metrics, and db prefixes them once", async () => {
+        const read = createSqliteReadConnections([heldClient("r0"), heldClient("r1"), heldClient("r0")]);
+        const db = routed(fakeClient("write"), read as unknown as FakeClient);
+        const text = await db.$metrics.prometheus();
+        expect(text).toContain(`\n${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_pool_connections_open 3\n`);
+        expect(text).toContain(`\n${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_client_queries_duration_histogram_ms_bucket{le="1"} 7\n`);
+        expect(text).toContain(`\n${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_client_queries_duration_histogram_ms_sum 2.5\n`);
+        expect(text.match(new RegExp(`# TYPE ${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_pool_connections_open`, "g"))).toHaveLength(1);
+        const json = await db.$metrics.json();
+        expect(json.gauges).toEqual([
+            expect.objectContaining({ key: "prisma_pool_connections_open", value: 1 }),
+            expect.objectContaining({ key: `${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_pool_connections_open`, value: 3 }),
+        ]);
+        expect(json.counters).toEqual([
+            expect.objectContaining({ key: "prisma_client_queries_total", value: 10 }),
+            expect.objectContaining({ key: `${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_client_queries_total`, value: 17 }),
+        ]);
+        expect(json.histograms).toEqual([
+            expect.objectContaining({
+                key: `${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_client_queries_duration_histogram_ms`,
+                value: { buckets: [[1, 7], [5, 3]], sum: 3, count: 9 },
+            }),
+        ]);
+    });
+
+    it("refuses an empty set of read connections", () => {
+        expect(() => createSqliteReadConnections([])).toThrow(/at least one read connection/);
+    });
+});
+
+describe("sumPrometheusExpositions", () => {
+    it("keeps each family together with its HELP and TYPE once", () => {
+        expect(sumPrometheusExpositions([
+            "# HELP a A\n# TYPE a counter\na 1\n# HELP b B\n# TYPE b gauge\nb{x=\"1\"} 2\n",
+            "# HELP a A\n# TYPE a counter\na 3\n# HELP b B\n# TYPE b gauge\nb{x=\"1\"} 4\nb{x=\"2\"} 5\n",
+        ])).toBe("# HELP a A\n# TYPE a counter\na 4\n# HELP b B\n# TYPE b gauge\nb{x=\"1\"} 6\nb{x=\"2\"} 5\n");
+        expect(sumPrometheusExpositions(["", ""])).toBe("");
     });
 });
