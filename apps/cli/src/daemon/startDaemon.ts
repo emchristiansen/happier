@@ -2211,7 +2211,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         if (event === 'per_session_decision_trace') logger.infoFile(`[ConnectedServices] ${event}`, detail);
         else logger.debug(`[ConnectedServices] ${event}`, detail);
       };
-      // One stale-quota refresher for every per-session failover draw in this daemon (dedupes probes).
+      // One stale-quota refresher for spawn, switch-account and failover draws in this daemon (dedupes probes).
       const perSessionStaleQuotaRefresher = createPerSessionStaleQuotaRefresher({
         probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
         logProbeFailure: (detail) => {
@@ -2268,6 +2268,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
+        refreshStaleQuota: perSessionStaleQuotaRefresher,
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
         reservationApi: api.connectedServiceAssignmentReservations,
@@ -8602,9 +8603,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               const nowMs = Date.now();
               const deadline = nowMs + DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS;
               const descriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(agentId);
-              const model = tracked.spawnOptions?.modelId ?? tracked.happySessionMetadataFromLocalWebhook?.modelOverrideV1?.modelId;
               const selected = await prepareSessionSwitchAccount({
                 serviceId: drawForService, bindings: input.bindings,
+                tracked,
                 spawn: {
                   api, accountUsageStore: providerAccountUsageStore, runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
                   quotaFreshnessMs: controlSwitchQuotaFreshnessMs, nowMs, sessionId,
@@ -8612,7 +8613,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   quotaProbeDeadlineAtMs: deadline, perSessionDeadlineAtMs: deadline,
                   perSessionAssignment: perSessionAssignmentRuntime.spawnDeps,
                   perSessionSubjectId: readConnectedServiceMaterializationIdentityV1(tracked.spawnOptions?.connectedServiceMaterializationIdentityV1)?.id ?? sessionId,
-                  perSessionRequiredModelIds: typeof model === 'string' && model.trim() ? [model.trim()] : [],
                   clock: Date.now, readMemberHolds: readConfiguredConnectedServiceMemberHolds,
                 },
               });

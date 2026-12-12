@@ -414,11 +414,16 @@ describe('PerSessionFailoverCoordinator', () => {
 describe('PerSessionFailoverCoordinator under per_session_uniform', () => {
   const uniformPolicy = { strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' };
 
+  it('stays put when every member reports zero remaining without a reset', async () => {
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 0, c: 0 } });
+    expect(await f.coordinator.switchAfterClassifiedFailure(failure)).toMatchObject({ status: 'no_eligible_member' });
+    expect(f.applyAssignment).not.toHaveBeenCalled();
+  });
+
   it('hops many times in one turn, ignoring the 1-per-turn and 3-per-hour limits, and starts over once every member has failed', async () => {
     const clock = { now: NOW };
     let sample = 0;
-    // Every account reads as spent: eligibility is only a hint, so each hop still redraws.
-    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 0, c: 0 }, clock, uniformSample: () => (sample = (sample + 0.37) % 1) });
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 80, b: 80, c: 80 }, clock, uniformSample: () => (sample = (sample + 0.37) % 1) });
     let failed = 'a';
     const visited: string[] = [];
     for (let hop = 0; hop < 20; hop += 1) {

@@ -1,4 +1,4 @@
-import type { ConnectedServiceAuthGroupV1 } from '@happier-dev/protocol';
+import { compareConnectedServiceQuotaObservationRecency, type ConnectedServiceAuthGroupV1 } from '@happier-dev/protocol';
 
 import type { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import {
@@ -68,13 +68,19 @@ function buildPerSessionGroupQuotaState(params: Readonly<{
     });
     if (accountUsage.kind === 'source_backed') {
       if (!runtimeState) return accountUsage.state;
-      // Per member: an account-usage record wins; a member without one keeps its runtime quota
-      // snapshot. One member's record (for example after its classified failure) must not erase the
-      // other members' scores and push a failover draw into the unknown-score fallback.
+      // Uniform draws must see the latest quota even when account usage predates a runtime probe.
       const memberStatesByProfileId = new Map(accountUsage.state.memberStatesByProfileId);
       for (const member of params.group.members) {
         const profileId = member.profileId.trim();
-        if (!profileId || accountUsage.sourceRefsByProfileId.has(profileId)) continue;
+        if (!profileId) continue;
+        if (accountUsage.sourceRefsByProfileId.has(profileId)) {
+          if (params.group.policy.strategy !== 'per_session_uniform') continue;
+          const usage = memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+          const runtime = runtimeState.memberStatesByProfileId.get(member.profileId)?.quotaSnapshot;
+          if (!runtime || (usage && compareConnectedServiceQuotaObservationRecency({
+            existingObservedAtMs: usage.capturedAtMs, incomingObservedAtMs: runtime.capturedAtMs, nowMs: params.nowMs,
+          }) !== 'incoming_newer')) continue;
+        }
         memberStatesByProfileId.set(
           profileId,
           runtimeState.memberStatesByProfileId.get(member.profileId)
