@@ -37,6 +37,7 @@ export type PlannedRunnerRestartSignalResult = Readonly<{
     | 'process_already_missing'
     | 'skipped_stale_owner'
     | 'skipped_active_turn'
+    | 'skipped_provider_work'
     | 'skipped_duplicate_restart'
     | 'skipped_terminal_restart';
 }>;

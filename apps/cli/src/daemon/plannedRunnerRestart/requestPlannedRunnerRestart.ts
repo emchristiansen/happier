@@ -217,6 +217,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
         if (signalResult.status === 'skipped_stale_owner' && !notSignaledReason) {
           notSignaledReason = 'stale_owner';
         }
+        if (signalResult.status === 'skipped_provider_work') notSignaledReason = 'activity_in_progress';
         if (signalResult.status === 'skipped_active_turn') {
           notSignaledReason = 'activity_in_progress';
           activityDisabledReason = 'turn_in_progress';
@@ -231,6 +232,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
           !ownerStillCurrent
           || signalResult.status === 'skipped_stale_owner'
           || signalResult.status === 'skipped_active_turn'
+          || signalResult.status === 'skipped_provider_work'
           || signalResult.status === 'skipped_duplicate_restart'
           || signalResult.status === 'skipped_terminal_restart'
         ) {

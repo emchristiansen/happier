@@ -316,6 +316,7 @@ export const SESSION_RPC_METHODS = {
   SESSION_REVIEW_START_INLINE: 'session.review.startInline',
   SESSION_CONNECTED_SERVICE_AUTH_INVALIDATE_TRANSPORTS: 'session.connectedServiceAuth.invalidateTransports',
   SESSION_CONNECTED_SERVICE_AUTH_APPLY_GENERATION: 'session.connectedServiceAuth.applyGeneration',
+  SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY: 'session.claude.readProviderTaskActivity',
   SESSION_CONNECTED_SERVICE_AUTH_READ_RUNTIME_IDENTITY: 'session.connectedServiceAuth.readRuntimeIdentity',
   SESSION_VENDOR_PLUGIN_CATALOG_LIST: 'session.vendorPluginCatalog.list',
   SESSION_SKILL_CATALOG_LIST: 'session.skillCatalog.list',

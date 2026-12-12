@@ -15,10 +15,12 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
     contributionHandle: SessionRuntimeActivityContributionHandle;
     providerActivityLedger: ReturnType<typeof createClaudeProviderActivityLedger>;
     isCurrentRuntime?: () => boolean;
+    notifyDaemon?: () => Promise<void>;
 }>) {
     const isCurrentRuntime = (): boolean => params.isCurrentRuntime?.() !== false;
     let observationState: 'inactive' | 'activating' | 'active' | 'failed' | 'stopped' = 'inactive';
     let observationComplete = true;
+    let prelaunchObserved = false;
     let lastPublishedProjection: ClaudeProviderRuntimeActivityProjection | null = null;
     let publicationTail: Promise<void> = Promise.resolve();
 
@@ -39,6 +41,11 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
         projection: ClaudeProviderRuntimeActivityProjection,
         reason: string,
     ): Promise<void> => {
+        // Wake the daemon even if the remote projection is unchanged or its publication is unavailable.
+        // This notification carries no idle authority; the signal owner probes the current runner.
+        if (isCurrentRuntime()) void params.notifyDaemon?.().catch((error) => {
+            logger.debug('[claudeProviderRuntimeActivity] Could not wake credential restart waiter', error);
+        });
         const publish = async (): Promise<void> => {
             if (!isCurrentRuntime() || sameProjection(lastPublishedProjection, projection)) return;
             try {
@@ -61,6 +68,11 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
     };
 
     return {
+        readObservedState(): ClaudeProviderRuntimeActivityProjection['state'] {
+            if (!isCurrentRuntime() || (observationState !== 'active' && observationState !== 'stopped'
+                && !(prelaunchObserved && observationState === 'inactive'))) return 'unknown';
+            return currentProjection().state;
+        },
         /** Live provider-task state; `unknown` (lost or incomplete observation) is never idle. */
         readCurrentState(): ClaudeProviderRuntimeActivityProjection['state'] {
             return currentProjection().state;
@@ -79,6 +91,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 observationComplete = true;
             }
             if (observationState !== 'inactive' || !observationComplete) return;
+            prelaunchObserved = true;
             // A launcher that has not started its owned provider process can publish its
             // current inventory without claiming that the provider observer is installed.
             await enqueueProjection(currentProjection(), reasonCode);

@@ -719,6 +719,10 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   });
 }
 
+export async function notifyDaemonClaudeProviderTaskActivity(sessionId: string): Promise<void> {
+  await daemonPost('/claude-provider-task-activity', { sessionId, pid: process.pid });
+}
+
 export async function notifyDaemonConnectedServiceTurnLifecycle(
   body: ConnectedServiceTurnLifecycleRequestBody,
   options: DaemonControlRequestOptions & {

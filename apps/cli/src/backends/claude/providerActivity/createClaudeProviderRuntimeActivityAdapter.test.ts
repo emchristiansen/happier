@@ -248,7 +248,9 @@ describe('createClaudeProviderRuntimeActivityAdapter', () => {
 
     it('projects the current-runtime inventory and returns to idle after the last exact terminal', async () => {
         const { adapter, reports, markUnknown } = harness();
+        expect(adapter.readObservedState()).toBe('unknown');
         await adapter.activateObservation('observer-installed');
+        expect(adapter.readObservedState()).toBe('idle');
         await adapter.observeActivity({
             activity: { type: 'started', sessionId: 's1', taskId: 'same' }, evidence: 'live',
         });
@@ -262,6 +264,7 @@ describe('createClaudeProviderRuntimeActivityAdapter', () => {
             activity: { type: 'terminal', sessionId: 's2', taskId: 'same' }, evidence: 'live',
         });
 
+        expect(adapter.readObservedState()).toBe('idle');
         expect(reports.map((value) => value.activeCount)).toEqual([0, 1, 2, 1, 0]);
         expect(reports.at(-1)).toEqual({ state: 'idle', activeCount: 0 });
         expect(markUnknown).not.toHaveBeenCalled();

@@ -59,6 +59,7 @@ export type PendingMaterializationServiceability =
   | Readonly<{ state: 'unservable'; reason: 'publisher_lost'; respondent: PendingQueueWakeRunnerIncarnationV1 | null }>;
 
 export type SessionRuntimeControls = {
+  readClaudeProviderTaskActivity?: () => 'active' | 'unknown' | 'idle';
   prepareProviderCliAttach?: (
     request: Readonly<SessionProviderCliAttachPrepareRequestV1>,
   ) => Promise<SessionProviderCliAttachPrepareResultV1>;
@@ -387,6 +388,11 @@ export function registerSessionControlHandlers(
     const output = SessionConnectedServiceAuthApplyGenerationResponseV1Schema.safeParse(result);
     return output.success ? output.data : invalidRuntimeControlResult();
   });
+
+  rpc.registerHandler(SESSION_RPC_METHODS.SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY, async () => ({
+    pid: process.pid,
+    state: opts.sessionRuntimeControls?.readClaudeProviderTaskActivity?.() ?? 'unknown',
+  }));
 
   rpc.registerHandler(SESSION_RPC_METHODS.SESSION_CONNECTED_SERVICE_AUTH_READ_RUNTIME_IDENTITY, async (raw: unknown) => {
     const parsed = SessionConnectedServiceAuthReadRuntimeIdentityRequestV1Schema.safeParse(raw);

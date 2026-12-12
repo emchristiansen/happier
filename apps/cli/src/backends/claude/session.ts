@@ -38,6 +38,7 @@ import {
     createClaudeProviderActivityLedger,
 } from './providerActivity/createClaudeProviderActivityLedger';
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
+import { notifyDaemonClaudeProviderTaskActivity } from '@/daemon/controlClient';
 import { createClaudeProviderRuntimeActivityAdapter } from './providerActivity/createClaudeProviderRuntimeActivityAdapter';
 import {
     isSidechainSessionHook,
@@ -427,6 +428,7 @@ export class Session {
         this.observeClaudePermissionTranscript = opts.observeClaudePermissionTranscript;
         this.unregisterConnectedServiceAuthGroupRuntimeControl = this.client.registerSessionRuntimeControls?.({
             applyConnectedServiceAuthGeneration: this.applyConnectedServiceAuthGeneration,
+            readClaudeProviderTaskActivity: () => this.providerTaskRuntimeActivityAdapter?.readObservedState() ?? 'unknown',
         }) ?? (() => {});
         const providerTaskContributionHandle = opts.runtimeActivityContributions?.providerTasks ?? null;
         this.providerTaskActivityLedger = providerTaskContributionHandle
@@ -437,6 +439,7 @@ export class Session {
                 contributionHandle: providerTaskContributionHandle,
                 providerActivityLedger: this.providerTaskActivityLedger,
                 isCurrentRuntime: opts.runtimeActivityContributions?.isCurrentRuntime,
+                notifyDaemon: opts.startedBy === 'daemon' ? () => notifyDaemonClaudeProviderTaskActivity(this.client.sessionId) : undefined,
             })
             : null;
         this.pushSender = opts.pushSender ?? null;
