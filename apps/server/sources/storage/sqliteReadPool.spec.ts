@@ -363,24 +363,40 @@ describe("createSqliteReadConnections", () => {
         for (let i = 0; i < 5; i += 1) await Promise.resolve();
     }
 
-    it("sends each read to the connection with the fewest reads in flight", async () => {
+    it("runs a read on a free connection, and queues it in order for the next to come free", async () => {
         const clients = [heldClient("r0"), heldClient("r1"), heldClient("r2")];
         const read = createSqliteReadConnections(clients) as unknown as { account: { findMany: () => Promise<string>; fields: unknown } };
+        const calls = () => clients.map((client) => client.findMany.mock.calls.length);
         const first = read.account.findMany();
         const second = read.account.findMany();
         const third = read.account.findMany();
         await flush();
-        expect(clients.map((client) => client.findMany.mock.calls.length)).toEqual([1, 1, 1]);
-        clients[1]!.releaseOne();
-        await expect(second).resolves.toBe("r1:findMany");
+        expect(calls()).toEqual([1, 1, 1]);
         const fourth = read.account.findMany();
+        const fifth = read.account.findMany();
         await flush();
-        expect(clients.map((client) => client.findMany.mock.calls.length)).toEqual([1, 2, 1]);
-        for (const client of clients) client.releaseOne();
-        await expect(first).resolves.toBe("r0:findMany");
+        expect(calls()).toEqual([1, 1, 1]);
+        // Connection 2 comes free first: the oldest waiting read takes it, not busy connection 0.
+        clients[2]!.releaseOne();
         await expect(third).resolves.toBe("r2:findMany");
+        await flush();
+        expect(calls()).toEqual([1, 1, 2]);
+        clients[0]!.releaseOne();
+        await expect(first).resolves.toBe("r0:findMany");
+        await flush();
+        expect(calls()).toEqual([2, 1, 2]);
+        clients[2]!.releaseOne();
+        clients[0]!.releaseOne();
         clients[1]!.releaseOne();
-        await expect(fourth).resolves.toBe("r1:findMany");
+        await expect(fourth).resolves.toBe("r2:findMany");
+        await expect(fifth).resolves.toBe("r0:findMany");
+        await expect(second).resolves.toBe("r1:findMany");
+        // With every connection free again, a read takes the lowest-numbered one.
+        const sixth = read.account.findMany();
+        await flush();
+        expect(calls()).toEqual([3, 1, 2]);
+        clients[0]!.releaseOne();
+        await expect(sixth).resolves.toBe("r0:findMany");
         expect(read.account.fields).toEqual({ id: "field" });
     });
 

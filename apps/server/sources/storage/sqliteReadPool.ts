@@ -18,7 +18,7 @@
  * a per-connection PRAGMA set when a client opens reaches its one connection and stays on it: Prisma's
  * pool keeps idle connections in a stack and hands out the most recent, so a PRAGMA sent to a pooled
  * client reaches whichever connection is on top. `cache_size` is set this way (sqlitePageCache.ts).
- * Each read goes to the read connection with the fewest reads in flight.
+ * Each read runs on a free read connection, or waits in order for the next to come free.
  */
 
 import { readPrismaSqliteConnectionParams } from "@happier-dev/cli-common/firstPartyRuntime";
@@ -363,27 +363,43 @@ async function runOnAll(clients: readonly object[], method: "$connect" | "$disco
 
 /**
  * The read client `db` routes allow-listed reads to: one client in front of the read connections, each
- * a client of one connection. A read goes to the connection with the fewest reads in flight (the
- * lowest-numbered on a tie) and starts at once, as a plain promise. `$connect` and `$disconnect` reach
- * every connection; `$metrics` adds up their metrics.
+ * a client of one connection. Like a pool, it runs a read on a free connection (the lowest-numbered
+ * free one) and otherwise queues it, first come first served, for the next connection to come free, so
+ * a read never waits behind a slow one while another connection is idle. A read starts as soon as it
+ * has a connection, as a plain promise. `$connect` and `$disconnect` reach every connection; `$metrics`
+ * adds up their metrics.
  */
 export type SqliteReadConnections = Readonly<{ $connect: () => Promise<void>; $disconnect: () => Promise<void> }>;
 
 export function createSqliteReadConnections(clients: readonly object[]): SqliteReadConnections {
     const first = clients[0];
     if (first === undefined) throw new Error("A SQLite read pool needs at least one read connection");
-    const inFlight = clients.map(() => 0);
+    // Free connections in ascending order, and reads waiting for one, oldest first.
+    const free: number[] = clients.map((_client, index) => index);
+    const waiting: Array<(index: number) => void> = [];
 
-    async function runOnLeastBusy(statement: (client: object) => unknown): Promise<unknown> {
-        let index = 0;
-        for (let candidate = 1; candidate < clients.length; candidate += 1) {
-            if (inFlight[candidate]! < inFlight[index]!) index = candidate;
+    function acquire(): Promise<number> {
+        const index = free.shift();
+        if (index !== undefined) return Promise.resolve(index);
+        return new Promise((resolve) => waiting.push(resolve));
+    }
+
+    function release(index: number): void {
+        const next = waiting.shift();
+        if (next) {
+            next(index);
+            return;
         }
-        inFlight[index]! += 1;
+        free.push(index);
+        free.sort((a, b) => a - b);
+    }
+
+    async function runOnFreeConnection(statement: (client: object) => unknown): Promise<unknown> {
+        const index = await acquire();
         try {
             return await statement(clients[index]!);
         } finally {
-            inFlight[index]! -= 1;
+            release(index);
         }
     }
 
@@ -395,7 +411,7 @@ export function createSqliteReadConnections(clients: readonly object[]): SqliteR
             get: (_target, operation) => {
                 const value = Reflect.get(template, operation);
                 if (typeof value !== "function") return value;
-                return async (...args: unknown[]) => await runOnLeastBusy((client) => {
+                return async (...args: unknown[]) => await runOnFreeConnection((client) => {
                     const target = Reflect.get(client, model) as object;
                     return Reflect.apply(Reflect.get(target, operation) as (...a: unknown[]) => unknown, target, args);
                 });

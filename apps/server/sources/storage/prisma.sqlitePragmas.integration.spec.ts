@@ -67,9 +67,9 @@ describe("storage/prisma sqlite pragmas", () => {
 
         expect(journalMode.toLowerCase()).toBe("wal");
         expect(Number(synchronous)).toBe(1); // NORMAL
-        expect(Number(timeout)).toBe(30000);
+        expect(Number(timeout)).toBe(60000);
         expect(Number(journalSizeLimit)).toBe(64 * 1024 * 1024);
-        expect(timeoutRows.flat().map((row) => Number(row.timeout))).toEqual(Array.from({ length: 16 }, () => 30000));
+        expect(timeoutRows.flat().map((row) => Number(row.timeout))).toEqual(Array.from({ length: 16 }, () => 60000));
     });
 
     it("sets cache_size on the write connection when there is no read pool (8 GiB by default)", async () => {
@@ -165,7 +165,7 @@ describe("storage/prisma sqlite pragmas", () => {
             provider: "sqlite",
             journalMode: "DELETE",
             synchronous: "FULL",
-            busyTimeoutMs: 45000,
+            busyTimeoutMs: 60000, // 45000 is raised to the 60 s floor
             journalSizeLimitBytes: 64 * 1024 * 1024,
             writeCacheKib: 8 * 1024 * 1024,
             readCacheKib: null,

@@ -9,7 +9,9 @@
  *
  * A larger `cache_size` keeps the hot pages in the server process's own memory, where the host's file
  * cache cannot evict them. SQLite allocates cache pages as they are used, so the size is a ceiling: a
- * small database never grows the process to it.
+ * small database never grows the process to it. A large one grows it to the ceiling and keeps it until
+ * the connection closes, memory the host cannot reclaim under pressure, so the total of the write and
+ * read ceilings must fit the host.
  *
  * `mmap_size` is deliberately not used: on ZFS, memory-mapped pages are served from the ARC as well, so
  * they would be cached twice and would not escape the squeeze.

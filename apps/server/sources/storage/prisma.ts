@@ -282,7 +282,9 @@ export async function initDbSqlite(): Promise<void> {
         throw new Error("Database client is not initialized after initDbFromGeneratedClient(sqlite).");
     }
     await applySqliteRuntimePragmas(_db, process.env);
-    // The write client holds exactly one connection, so this reaches the connection every write uses.
+    // Like the PRAGMAs above, this reaches one connection: the only one with the default
+    // connection_limit=1, which a read pool requires. A larger write pool leaves its other connections
+    // at SQLite's default cache size.
     await _db.$queryRawUnsafe(renderSqliteCacheSizePragma(pageCache.writeCacheKib));
     if (readPool.kind === "enabled") {
         // Read connections take busy_timeout from the URL's socket_timeout; they never commit, so the
@@ -308,10 +310,15 @@ export async function initDbSqlite(): Promise<void> {
         { module: "storage", event: "sqlite-startup-diagnostics", sqlite: diagnostics },
         "SQLite startup diagnostics",
     );
-    log(
-        { module: "storage", event: "sqlite-page-cache", cacheSize: await readSqlitePageCacheSizes() },
-        "SQLite page cache sizes read back from each connection (negative values are KiB)",
-    );
+    try {
+        log(
+            { module: "storage", event: "sqlite-page-cache", cacheSize: await readSqlitePageCacheSizes() },
+            "SQLite page cache sizes read back from each connection (negative values are KiB)",
+        );
+    } catch (err) {
+        // Only the report failed; the sizes were set above, so startup goes on.
+        warn({ module: "storage", event: "sqlite-page-cache-read-back-failed", err }, "Could not read SQLite page cache sizes back");
+    }
     if (diagnostics.ignoredDatabaseUrlQueryParameters.length > 0) {
         warn(
             {
