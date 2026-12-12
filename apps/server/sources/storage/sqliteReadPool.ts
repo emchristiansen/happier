@@ -362,45 +362,189 @@ async function runOnAll(clients: readonly object[], method: "$connect" | "$disco
 }
 
 /**
+ * How long a read connection that failed outside a query stays out of rotation before the pool first
+ * tries to reopen it: 60 s, the floor Eric set on 2026-12-09 for any timeout we choose ("let's make the
+ * timeout at least 60 seconds"). Each failed reopen doubles the wait, up to the ceiling below, so a
+ * client that stays broken costs one reopen attempt per ceiling and never a burst of retries.
+ */
+export const SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS = 60_000;
+/** The longest wait between reopen attempts of a read connection: 16 minutes (60 s doubled four times). */
+export const SQLITE_READ_CONNECTION_REOPEN_MAX_WAIT_MS = 16 * 60_000;
+
+/** The wait before reopen attempt `failedAttempts` (0 for the first) of a read connection. */
+export function sqliteReadConnectionReopenWaitMs(failedAttempts: number): number {
+    return Math.min(SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS * 2 ** failedAttempts, SQLITE_READ_CONNECTION_REOPEN_MAX_WAIT_MS);
+}
+
+/**
+ * What the read pool needs from its owner beyond the clients.
+ * - `open` sets a client's per-connection state (its `cache_size`) on the connection it opens; the pool
+ *   runs it when it reopens a client, after `$disconnect`, so the new connection carries the PRAGMA.
+ * - `isConnectionFailure` says whether a failed read failed in its client or connection rather than in its
+ *   query; such a failure takes the client out of rotation until it reopens. A query error leaves it in.
+ * - The three callbacks report those events.
+ */
+export type SqliteReadConnectionsOptions = Readonly<{
+    open: (client: object) => Promise<void>;
+    isConnectionFailure: (err: unknown) => boolean;
+    onUnhealthy: (index: number, err: unknown) => void;
+    onReopenFailed: (index: number, err: unknown, nextAttemptMs: number) => void;
+    onReopened: (index: number) => void;
+}>;
+
+type ReadConnectionState =
+    | Readonly<{ kind: "healthy" }>
+    /** Out of rotation; `timer` starts the next reopen attempt, the `failedAttempts`-th. */
+    | Readonly<{ kind: "unhealthy"; failedAttempts: number; timer: ReturnType<typeof setTimeout> }>
+    /** Its reopen is due but a read still holds it (every client was unhealthy); it reopens on release. */
+    | Readonly<{ kind: "reopen-due"; failedAttempts: number }>
+    /** Held by its reopen. */
+    | Readonly<{ kind: "reopening"; failedAttempts: number }>;
+
+/**
  * The read client `db` routes allow-listed reads to: one client in front of the read connections, each
  * a client of one connection. Like a pool, it runs a read on a free connection (the lowest-numbered
  * free one) and otherwise queues it, first come first served, for the next connection to come free, so
- * a read never waits behind a slow one while another connection is idle. A read starts as soon as it
- * has a connection, as a plain promise. `$connect` and `$disconnect` reach every connection; `$metrics`
- * adds up their metrics.
+ * a read never waits behind a slow one while another connection is idle. `$connect` and `$disconnect`
+ * reach every connection; `$metrics` adds up their metrics.
+ *
+ * A read that fails in its connection (see `SqliteReadConnectionsOptions.isConnectionFailure`) marks its
+ * connection unhealthy: reads skip it while any connection is healthy, and the pool reopens it in the
+ * background (`$disconnect`, then `open`) after a back-off that starts at 60 s and doubles to 16 minutes.
+ * Only a reopen makes it healthy again, since a client that reconnected by itself would have lost its
+ * PRAGMA. While no connection is healthy, reads use the unhealthy ones rather than wait for a reopen.
+ *
+ * A read starts as soon as it has a connection and returns a plain promise, not Prisma's lazy one, as
+ * `in-write-turn` statements do (`WriteConnectionAccess`). So, on an allow-listed read made through `db`
+ * outside a transaction, the fluent relation API (`db.x.findUnique(...).relation()`) does not exist, and
+ * the read cannot be an element of a batch `$transaction([...])`: use `include` or `select`, or read
+ * inside an interactive transaction. apps/server had no such use when this was written (2026-12-11).
  */
 export type SqliteReadConnections = Readonly<{ $connect: () => Promise<void>; $disconnect: () => Promise<void> }>;
 
-export function createSqliteReadConnections(clients: readonly object[]): SqliteReadConnections {
+export function createSqliteReadConnections(
+    clients: readonly object[],
+    options: SqliteReadConnectionsOptions,
+): SqliteReadConnections {
     const first = clients[0];
     if (first === undefined) throw new Error("A SQLite read pool needs at least one read connection");
+    const states: ReadConnectionState[] = clients.map(() => ({ kind: "healthy" }));
     // Free connections in ascending order, and reads waiting for one, oldest first.
     const free: number[] = clients.map((_client, index) => index);
     const waiting: Array<(index: number) => void> = [];
+    let closed = false;
+
+    // The lowest-numbered free healthy connection; while none is healthy, the lowest-numbered free one.
+    function takeFree(): number | undefined {
+        const healthyPosition = free.findIndex((index) => states[index]!.kind === "healthy");
+        if (healthyPosition >= 0) return free.splice(healthyPosition, 1)[0];
+        if (states.some((state) => state.kind === "healthy")) return undefined;
+        return free.shift();
+    }
+
+    function dispatch(): void {
+        while (waiting.length > 0) {
+            const index = takeFree();
+            if (index === undefined) return;
+            waiting.shift()!(index);
+        }
+    }
+
+    function putFree(index: number): void {
+        free.push(index);
+        free.sort((a, b) => a - b);
+        dispatch();
+    }
 
     function acquire(): Promise<number> {
-        const index = free.shift();
+        const index = waiting.length === 0 ? takeFree() : undefined;
         if (index !== undefined) return Promise.resolve(index);
         return new Promise((resolve) => waiting.push(resolve));
     }
 
     function release(index: number): void {
-        const next = waiting.shift();
-        if (next) {
-            next(index);
+        const state = states[index]!;
+        if (state.kind === "reopen-due" && !closed) {
+            reopen(index, state.failedAttempts);
             return;
         }
-        free.push(index);
-        free.sort((a, b) => a - b);
+        putFree(index);
+    }
+
+    // A reporting callback that throws must not change what the pool does.
+    function report(callback: () => void): void {
+        try {
+            callback();
+        } catch {
+            // The report is lost; the pool's state is already decided.
+        }
+    }
+
+    function scheduleReopen(index: number, failedAttempts: number): number {
+        const waitMs = sqliteReadConnectionReopenWaitMs(failedAttempts);
+        const timer = setTimeout(() => {
+            if (closed) return;
+            const position = free.indexOf(index);
+            if (position < 0) {
+                states[index] = { kind: "reopen-due", failedAttempts };
+                return;
+            }
+            free.splice(position, 1);
+            reopen(index, failedAttempts);
+        }, waitMs);
+        timer.unref?.();
+        states[index] = { kind: "unhealthy", failedAttempts, timer };
+        return waitMs;
+    }
+
+    function markUnhealthy(index: number, err: unknown): void {
+        if (closed || states[index]!.kind !== "healthy") return;
+        scheduleReopen(index, 0);
+        report(() => options.onUnhealthy(index, err));
+    }
+
+    function reopen(index: number, failedAttempts: number): void {
+        states[index] = { kind: "reopening", failedAttempts };
+        const client = clients[index]!;
+        void (async () => {
+            try {
+                await (Reflect.get(client, "$disconnect") as () => Promise<void>).call(client);
+                await options.open(client);
+                if (!closed) states[index] = { kind: "healthy" };
+            } catch (err) {
+                if (!closed) {
+                    const nextAttemptMs = scheduleReopen(index, failedAttempts + 1);
+                    report(() => options.onReopenFailed(index, err, nextAttemptMs));
+                }
+                return;
+            } finally {
+                // Back in the free list whatever happened, so no reopen ever loses a connection.
+                if (!closed) putFree(index);
+            }
+            if (closed) {
+                // The pool closed during the reopen, which may have connected the client again.
+                await (Reflect.get(client, "$disconnect") as () => Promise<void>).call(client).catch(() => {});
+                return;
+            }
+            report(() => options.onReopened(index));
+        })();
     }
 
     async function runOnFreeConnection(statement: (client: object) => unknown): Promise<unknown> {
         const index = await acquire();
         try {
             return await statement(clients[index]!);
+        } catch (err) {
+            if (options.isConnectionFailure(err)) markUnhealthy(index, err);
+            throw err;
         } finally {
             release(index);
         }
+    }
+
+    function stopReopening(): void {
+        closed = true;
+        for (const state of states) if (state.kind === "unhealthy") clearTimeout(state.timer);
     }
 
     const delegates = new Map<string, object>();
@@ -423,7 +567,13 @@ export function createSqliteReadConnections(clients: readonly object[]): SqliteR
 
     return new Proxy({} as SqliteReadConnections, {
         get: (_target, prop) => {
-            if (prop === "$connect" || prop === "$disconnect") return async () => await runOnAll(clients, prop);
+            if (prop === "$connect") return async () => await runOnAll(clients, prop);
+            if (prop === "$disconnect") {
+                return async () => {
+                    stopReopening();
+                    await runOnAll(clients, prop);
+                };
+            }
             if (prop === "$metrics") return sumMetrics(clients.map((client) => Reflect.get(client, "$metrics") as PrismaMetricsApi));
             const value = Reflect.get(first, prop);
             if (isModelDelegateProperty(prop, value)) return modelDelegate(prop, value);
