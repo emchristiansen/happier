@@ -32,3 +32,38 @@ export function parseSessionConnectedServicesBindingsJson(raw: string | null): C
         return null;
     }
 }
+
+/** A record that may carry a session's connected-service bindings and the time they were chosen. */
+export type ConnectedServicesBindingsRecord = Readonly<{
+    connectedServices?: unknown;
+    connectedServicesUpdatedAt?: unknown;
+}>;
+
+function readBindingsChosenAtMs(record: ConnectedServicesBindingsRecord | null | undefined): number | null {
+    const value = record?.connectedServicesUpdatedAt;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The one rule for which of a session's two binding records is current: the copy a runner was
+ * launched with, or the copy stored in session metadata. Every binding write (an account switch, a
+ * launch's adoption, a provider correction) stamps `connectedServicesUpdatedAt`, so the record with
+ * the newer stamp holds the latest choice. The stored copy is current when it carries bindings and a
+ * stamp, and the launch copy carries no bindings, no stamp, or an older stamp; otherwise the launch
+ * copy is current when it carries bindings. The runner's startup merge and every daemon reader use
+ * this rule, so no reader prefers a launch copy a later write has superseded.
+ */
+export function selectCurrentConnectedServicesBindingsRecord<T extends ConnectedServicesBindingsRecord>(input: Readonly<{
+    launch: T | null | undefined;
+    stored: T | null | undefined;
+}>): T | null {
+    const storedAt = readBindingsChosenAtMs(input.stored);
+    const launchAt = readBindingsChosenAtMs(input.launch);
+    const launchHasBindings = input.launch?.connectedServices !== undefined;
+    if (input.stored?.connectedServices !== undefined && storedAt !== null
+        && (!launchHasBindings || launchAt === null || launchAt < storedAt)) {
+        return input.stored;
+    }
+    if (launchHasBindings) return input.launch!;
+    return input.stored?.connectedServices !== undefined ? input.stored : null;
+}

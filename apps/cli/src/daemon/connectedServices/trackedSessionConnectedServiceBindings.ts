@@ -4,6 +4,10 @@ import {
   type ConnectedServiceId,
 } from '@happier-dev/protocol';
 
+import {
+  selectCurrentConnectedServicesBindingsRecord,
+  type ConnectedServicesBindingsRecord,
+} from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
 import type { TrackedSession } from '@/daemon/types';
 
 import { parseConnectedServiceBindingSelections } from './parseConnectedServicesBindings';
@@ -13,22 +17,39 @@ type TrackedConnectedServiceBindingSource = Pick<
   'happySessionMetadataFromLocalWebhook' | 'spawnOptions'
 >;
 
+/**
+ * The session's current binding record, by the one rule the runner's startup merge also uses
+ * (`selectCurrentConnectedServicesBindingsRecord`): the launch copy or the stored metadata copy,
+ * whichever holds the latest stamped write. A launch copy a later adoption or correction has
+ * superseded is never current (the 12-12 08:10 restart onto a released member).
+ */
+function selectCurrentTrackedBindingsRecord(
+  tracked: Readonly<{
+    happySessionMetadataFromLocalWebhook?: ConnectedServicesBindingsRecord | null;
+    spawnOptions?: ConnectedServicesBindingsRecord | null;
+  }>,
+): ConnectedServicesBindingsRecord | null {
+  return selectCurrentConnectedServicesBindingsRecord({
+    launch: tracked.spawnOptions ?? null,
+    stored: tracked.happySessionMetadataFromLocalWebhook ?? null,
+  });
+}
+
 export function resolveTrackedConnectedServiceBindingsRaw(
   tracked: TrackedConnectedServiceBindingSource,
 ): unknown {
-  return tracked.spawnOptions?.connectedServices ?? tracked.happySessionMetadataFromLocalWebhook?.connectedServices;
+  return selectCurrentTrackedBindingsRecord(tracked)?.connectedServices;
 }
 
-/** The webhook records the adopted binding; recovery falls back to the launch copy when metadata is unavailable or invalid. */
+/** The current record's binding for one service (an unparseable current record yields none). */
 export function readLiveConnectedServiceBinding(
   tracked: Readonly<{
-    happySessionMetadataFromLocalWebhook?: Readonly<{ connectedServices?: unknown }> | null;
-    spawnOptions?: Readonly<{ connectedServices?: unknown }> | null;
+    happySessionMetadataFromLocalWebhook?: Readonly<{ connectedServices?: unknown; connectedServicesUpdatedAt?: unknown }> | null;
+    spawnOptions?: Readonly<{ connectedServices?: unknown; connectedServicesUpdatedAt?: unknown }> | null;
   }>,
   serviceId: ConnectedServiceId,
 ) {
-  const webhook = ConnectedServiceBindingsV1Schema.safeParse(tracked.happySessionMetadataFromLocalWebhook?.connectedServices);
-  const current = webhook.success ? webhook : ConnectedServiceBindingsV1Schema.safeParse(tracked.spawnOptions?.connectedServices);
+  const current = ConnectedServiceBindingsV1Schema.safeParse(selectCurrentTrackedBindingsRecord(tracked)?.connectedServices);
   return current.success ? current.data.bindingsByServiceId[serviceId] : undefined;
 }
 

@@ -50,13 +50,13 @@ async function freshLedger() {
 async function record(
   ledger: PerSessionAssignmentLedger,
   decisionId: string,
-  options: Readonly<{ profileId?: string; origin?: 'spawn' | 'recovery'; replaces?: string[]; sessionId?: string; decidedAtMs?: number }> = {},
+  options: Readonly<{ profileId?: string; origin?: 'spawn' | 'recovery'; replaces?: string[]; sessionId?: string; decidedAtMs?: number; groupId?: string }> = {},
 ) {
   await ledger.recordProposal({
     decisionId,
     sessionId: options.sessionId ?? 'subject',
     serviceId,
-    groupId: 'g',
+    groupId: options.groupId ?? 'g',
     origin: options.origin ?? 'recovery',
     proposal: proposal(decisionId, options.profileId ?? 'b', options.decidedAtMs),
     nowMs: 1,
@@ -72,7 +72,8 @@ function launchedWith(binding: Record<string, unknown>, committed?: Record<strin
   return [{
     happySessionId: 'subject',
     spawnOptions: { connectedServices: groupBindings(binding) },
-    ...(committed ? { happySessionMetadataFromLocalWebhook: { connectedServices: groupBindings(committed) } } : {}),
+    // A committed write is stamped after the launch, as every daemon metadata write is.
+    ...(committed ? { happySessionMetadataFromLocalWebhook: { connectedServices: groupBindings(committed), connectedServicesUpdatedAt: 2 } } : {}),
   }];
 }
 
@@ -552,9 +553,10 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
     if (rebuilt) expect(ledger.get('pending-b')).toBeDefined();
   });
 
-  it('records the started runner on every decision the launch carries, owned or reused', async () => {
+  it('records the started runner on every decision the launch carries, owned or reused, and adopts each', async () => {
     const { ledger } = await freshLedger();
-    await record(ledger, 'reused-c', { profileId: 'c' });
+    // One launch carries at most one decision per pool: the reused one belongs to a second pool.
+    await record(ledger, 'reused-c', { profileId: 'c', groupId: 'g2' });
     await record(ledger, 'owned-d', { profileId: 'a', origin: 'spawn' });
     const custody = runtimeFor(ledger, () => []).createSpawnCustody();
     custody.claim(['owned-d']);
@@ -563,7 +565,8 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
     await custody.recordRunner({ pid: 55 });
     expect(ledger.get('reused-c')).toMatchObject({ launchedRunner: { pid: 55 } });
     expect(ledger.get('reused-c')?.runner).toBeUndefined();
-    expect(ledger.get('owned-d')).toMatchObject({ launchedRunner: { pid: 55 }, runner: { pid: 55 } });
+    expect(ledger.get('owned-d')).toMatchObject({ launchedRunner: { pid: 55 }, runner: { pid: 55 }, state: 'applied' });
+    expect(ledger.get('reused-c')).toMatchObject({ state: 'applied' });
   });
 
   it('redraws from the fresh state that refused the target, reaching a member added meanwhile', async () => {

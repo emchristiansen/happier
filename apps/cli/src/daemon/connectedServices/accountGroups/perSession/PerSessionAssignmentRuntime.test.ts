@@ -485,13 +485,14 @@ describe('PerSessionAssignmentRuntime', () => {
 
 describe('collectPerSessionLiveDecisions', () => {
   const member = { assignment: 'per_session' as const, profileId: 'a', decisionId: 'applied-1', reason: 'initial_sampled' as const, appliedAtMs: 1 };
-  it('prefers session metadata over launch bindings and keys decisions by materialization identity', () => {
+  it('reads newer session metadata over launch bindings and keys decisions by materialization identity', () => {
     const identity = createConnectedServiceMaterializationIdentity();
     const decisions = collectPerSessionLiveDecisions([{
       happySessionId: 'sess-1',
       happySessionMetadataFromLocalWebhook: {
         connectedServiceMaterializationIdentityV1: identity,
         connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', member } } },
+        connectedServicesUpdatedAt: 2,
       },
       spawnOptions: {
         connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': {

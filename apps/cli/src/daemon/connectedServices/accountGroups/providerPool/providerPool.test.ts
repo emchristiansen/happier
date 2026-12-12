@@ -240,7 +240,9 @@ describe('repairing a direct binding stored on the relay', () => {
     const member = { assignment: 'per_session', profileId: 'work', decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 } as const;
     const roleSession: TrackedSession = { startedBy: 'terminal', happySessionId: 'sess-role', pid: 31,
       ...(spawn ? { spawnOptions: { directory: '/project', connectedServices: direct } } : {}),
-      ...(webhook !== 'absent' ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', connectedServices: {
+      ...(webhook !== 'absent' ? { happySessionMetadataFromLocalWebhook: createTestMetadata({ flavor: 'claude', 
+        // The stored copy a later daemon write stamped; the direct launch copy is older.
+        connectedServicesUpdatedAt: 5, connectedServices: {
         v: 1, bindingsByServiceId: { 'claude-subscription': {
           source: 'connected', selection: 'group', groupId: 'claude-all', initialProfileId: 'work',
           ...(webhook === 'confirmed' ? { member } : {

@@ -159,6 +159,8 @@ export type PerSessionLiveDecision = Readonly<{
   probability?: number | null;
   /** The live runner carrying the decision; a rebuilt entry keeps it for later retirement (HPI-33). */
   runner?: PerSessionAssignmentRunner;
+  /** The Happier session of the runner carrying the decision, where its stored binding is written. */
+  sessionId?: string;
   /**
    * Every live runner carrying the decision (null for a runner whose identity is unknown). Several
    * runners of one session may carry it at once, e.g. an old member-home runner and the runner
@@ -172,7 +174,9 @@ type Log = (event: string, detail: Record<string, unknown>) => void;
 /**
  * Daemon-side lifecycle of per-session assignment decisions (spec A.3, A.4):
  * - supplies spawn its ledger/reservation facilities;
- * - marks a decision applied (ledger and shared reservation) once adoption is proved;
+ * - adopts a decision (ledger, shared reservation, then the session's stored binding) when the daemon
+ *   launches a runner on its member: the one adoption rule, the same for every backend. A provider
+ *   identity report, where a backend has one, is a correction of the binding, not the adoption;
  * - renews leases of decisions a live runner carries, rebuilding ledger entries the daemon lost;
  * - releases a decision only on positive evidence that no live or pending child owns it: a definite
  *   pre-launch failure, the observed retirement of its session, proved absence of its recorded
@@ -205,6 +209,13 @@ export class PerSessionAssignmentRuntime {
      * proved provider activity (spec A.3).
      */
     readMemberSnapshotCapturedAtOrAfterMs?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileId: string; nowMs: number }>) => number | null;
+    /**
+     * Records an adoption on the session's stored binding: the pending target `decisionId` becomes the
+     * applied `member`. Idempotent; a failure is retried by the next tick from the ledger.
+     */
+    commitAdoptedBinding?: (input: Readonly<{
+      sessionId: string; serviceId: ConnectedServiceId; groupId: string; decisionId: string; adoptedAtMs: number;
+    }>) => Promise<void>;
     log?: Log;
   }>) {}
 
@@ -268,7 +279,7 @@ export class PerSessionAssignmentRuntime {
   }
 
   /**
-   * Adoption proved for `decisionId` (spec A.5 C5): record applied in the ledger, settle what it
+   * `decisionId` is adopted (its runner was launched on its member): record applied in the ledger, settle what it
    * replaced, then renew the shared reservation as applied. Each step is idempotent and the renewal
    * tick repeats the first two from the durable ledger and live bindings, so a failure partway
    * (after metadata commit, after mark-applied, during the reservation update or during
@@ -285,6 +296,31 @@ export class PerSessionAssignmentRuntime {
       profileId: params.profileId,
       subjectId: entry?.sessionId ?? params.decisionId,
     }, 'applied');
+  }
+
+  /**
+   * The adoption rule, one for every backend: a pending decision the daemon launched a runner for is
+   * adopted. The launch record (`currentRunnerOf`: the runner the daemon started carrying it, written
+   * only once that process exists) proves the runner runs on the decision's member home, because
+   * spawn materializes exactly that home for it. A decision a later one replaces is no session's
+   * target and is never adopted. The tick passes `skipAbsentRunners`: a launch whose runner is proved
+   * gone is retired by the release pass instead. A failure partway is completed by the next tick.
+   */
+  private async adoptLaunched(decisionIds: ReadonlyArray<string>, options: Readonly<{ skipAbsentRunners: boolean }>): Promise<void> {
+    for (const decisionId of decisionIds) {
+      const entry = this.input.ledger.get(decisionId);
+      const launched = entry ? currentRunnerOf(entry) : undefined;
+      if (!entry || entry.state !== 'pending' || !launched || this.input.ledger.isReplaced(decisionId)) continue;
+      if (options.skipAbsentRunners && await this.runnerProvedAbsent(launched)) continue;
+      this.log('per_session_decision_adopted_at_launch', { decisionId, sessionId: entry.sessionId, pid: launched.pid });
+      try {
+        await this.markAdopted({
+          serviceId: entry.serviceId, groupId: entry.groupId, decisionId, profileId: entry.proposal.profileId,
+        });
+      } catch (error) {
+        this.log('per_session_decision_adoption_unsettled', { decisionId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
   }
 
   /**
@@ -332,6 +368,9 @@ export class PerSessionAssignmentRuntime {
         await this.input.ledger.recordSpawnCustody({
           spawnDecisionIds: decisionIds, launchedDecisionIds, runner, nowMs: this.input.nowMs(),
         });
+        // The runner exists on these decisions' member homes: they are adopted now. A failure here is
+        // completed by the renewal tick from the launch record just written.
+        await this.adoptLaunched([...new Set([...decisionIds, ...launchedDecisionIds])], { skipAbsentRunners: false });
       },
       releaseIfNeverLaunched: async () => {
         if (launchAttempted) return;
@@ -375,7 +414,7 @@ export class PerSessionAssignmentRuntime {
   /**
    * Whether `decisionId` was launched in `runner`: the ledger's launch custody of that decision (its
    * latest launch, else the runner its own spawn recorded, as `currentRunnerOf`) names this process.
-   * Provenance for provider adoption (spec A.5 C4): evidence from any other process (an earlier
+   * Provenance for a provider identity report (spec A.5 C4): evidence from any other process (an earlier
    * runner, a replaced one) never adopts the decision. The spawn record alone suffices because launch
    * custody is two commits and a surviving child must stay adoptable when the second one is lost
    * (T5/T19). A runner merely observed carrying the decision (`carrierRunner`, from mutable session
@@ -562,6 +601,11 @@ export class PerSessionAssignmentRuntime {
       await this.recordServingRunner(decision, entry);
     }
 
+    // The adoption rule, completed from the durable launch record: a launch whose adoption did not
+    // finish (a crash or failed write after the runner was recorded), and a decision launched before
+    // this rule held, are adopted while their runner is not proved gone.
+    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { skipAbsentRunners: true });
+
     // Durable settlement (spec A.5 T20, A.4 Migration): completes adoption and conversion
     // settlement that an earlier callback did not finish (crash or failure partway).
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
@@ -575,6 +619,19 @@ export class PerSessionAssignmentRuntime {
       await this.settleProvedSharedConversion(conversion);
     }
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
+    // The stored binding follows the ledger: a live runner's binding that still names an adopted
+    // decision as its pending target records it as the applied `member`.
+    for (const decision of live.values()) {
+      if (decision.applied || !decision.sessionId || entries.get(decision.decisionId)?.state !== 'applied') continue;
+      try {
+        await this.input.commitAdoptedBinding?.({
+          sessionId: decision.sessionId, serviceId: decision.serviceId, groupId: decision.groupId,
+          decisionId: decision.decisionId, adoptedAtMs: nowMs,
+        });
+      } catch (error) {
+        this.log('per_session_adoption_binding_unsettled', { decisionId: decision.decisionId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     await this.releaseReservationsAfterActivitySnapshot(entries, live, nowMs);
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
 

@@ -618,6 +618,7 @@ import { materializeSessionConnectedServiceRuntimeAuthSelection } from './connec
 import { resolveTrackedConnectedServiceSwitchContinuityContext, resolveTrackedConnectedServiceVendorResumeId } from './connectedServices/sessionAuthSwitch/resolveTrackedConnectedServiceSwitchContinuityContext';
 import { handleProviderObservedSessionAccount } from './connectedServices/sessionAuthSwitch/reconcileProviderObservedSessionAccount';
 import {
+  projectLaunchedPerSessionAdoption,
   projectProviderObservedAccountMetadata,
   resolveAdoptedPerSessionDecisionId,
   resolveProvedSharedConversion,
@@ -1121,9 +1122,17 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
   sessionId: string;
   connectedServiceMaterializationIdentityV1?: ConnectedServiceMaterializationIdentityV1 | null;
 }> & (
-  | Readonly<{ normalizedBindings: ReturnType<typeof readConnectedServiceBindingsOrEmpty>; providerObservedAccount?: never; isCurrent?: never }>
+  | Readonly<{ normalizedBindings: ReturnType<typeof readConnectedServiceBindingsOrEmpty>; providerObservedAccount?: never; launchedAdoption?: never; isCurrent?: never }>
   | Readonly<{
     normalizedBindings?: never;
+    providerObservedAccount?: never;
+    /** The daemon launched a runner on this pending decision's member: record it as the applied member. */
+    launchedAdoption: Readonly<{ serviceId: ConnectedServiceId; groupId: string; decisionId: string; adoptedAtMs: number }>;
+    isCurrent?: never;
+  }>
+  | Readonly<{
+    normalizedBindings?: never;
+    launchedAdoption?: never;
     providerObservedAccount: Readonly<{
       serviceId: ConnectedServiceId;
       groupId: string;
@@ -1141,10 +1150,13 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
    * re-checks them against the runner's launch for a conversion whose settlement was interrupted.
    */
   unchangedConnectedServices: unknown;
+  /** The bindings and stamp this call committed to the stored metadata; null when it wrote nothing. */
+  committed: Readonly<{ connectedServices: unknown; connectedServicesUpdatedAt: number }> | null;
 }>> {
   let adoptedPerSessionDecisionId: string | null = null;
   let provedSharedConversion: Readonly<{ subjectId: string; retiresDecisionsDecidedAtOrBeforeMs: number }> | null = null;
   let unchangedConnectedServices: unknown = null;
+  let committed: Readonly<{ connectedServices: unknown; connectedServicesUpdatedAt: number }> | null = null;
   const rawSession = await fetchSessionByIdCompat({
     token: params.credentials.token,
     sessionId: params.sessionId,
@@ -1161,10 +1173,13 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
       adoptedPerSessionDecisionId = null;
       provedSharedConversion = null;
       unchangedConnectedServices = null;
+      committed = null;
       if (params.isCurrent && !params.isCurrent()) return metadata;
       const projected = params.providerObservedAccount
         ? projectProviderObservedAccountMetadata(metadata, params.providerObservedAccount)
-        : { ...metadata, connectedServices: params.normalizedBindings };
+        : params.launchedAdoption
+          ? projectLaunchedPerSessionAdoption(metadata, params.launchedAdoption)
+          : { ...metadata, connectedServices: params.normalizedBindings };
       if (projected === metadata) {
         unchangedConnectedServices = metadata.connectedServices ?? null;
         return metadata;
@@ -1191,9 +1206,11 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
       );
       const nextMaterializationIdentity =
         existingMaterializationIdentity ?? params.connectedServiceMaterializationIdentityV1 ?? null;
+      const connectedServicesUpdatedAt = Math.max(Date.now(), existingUpdatedAt + 1);
+      committed = { connectedServices: projected.connectedServices, connectedServicesUpdatedAt };
       return {
         ...projected,
-        connectedServicesUpdatedAt: Math.max(Date.now(), existingUpdatedAt + 1),
+        connectedServicesUpdatedAt,
         ...(nextMaterializationIdentity
           ? { connectedServiceMaterializationIdentityV1: nextMaterializationIdentity }
           : {}),
@@ -1201,7 +1218,7 @@ async function persistSessionConnectedServiceBindings(params: Readonly<{
     },
     maxAttempts: 6,
   });
-  return { adoptedPerSessionDecisionId, provedSharedConversion, unchangedConnectedServices };
+  return { adoptedPerSessionDecisionId, provedSharedConversion, unchangedConnectedServices, committed };
 }
 
 let lastTerminalControlServiceabilityObservation = 0;
@@ -2267,6 +2284,24 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       heldAccountRereadTimer.unref?.();
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
+      // Every binding write the daemon commits to a session's stored metadata is also its own copy of
+      // that record, so its readers (the one newest-stamp rule) see the write before the runner reports
+      // metadata again. A runner that has not reported yet brings the stored copy when it does.
+      const persistTrackedSessionBindings: typeof persistSessionConnectedServiceBindings = async (params) => {
+        const result = await persistSessionConnectedServiceBindings(params);
+        const committed = result.committed;
+        if (committed) {
+          for (const tracked of pidToTrackedSession.values()) {
+            if (tracked.happySessionId !== params.sessionId || !tracked.happySessionMetadataFromLocalWebhook) continue;
+            tracked.happySessionMetadataFromLocalWebhook = {
+              ...tracked.happySessionMetadataFromLocalWebhook,
+              connectedServices: committed.connectedServices as Metadata['connectedServices'],
+              connectedServicesUpdatedAt: committed.connectedServicesUpdatedAt,
+            };
+          }
+        }
+        return result;
+      };
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
         refreshStaleQuota: perSessionStaleQuotaRefresher,
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
@@ -2289,6 +2324,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             return processInstanceFingerprint ? { processInstanceFingerprint } : {};
           })() },
         }) === 'absent' ? 'absent' : 'present',
+        commitAdoptedBinding: async ({ sessionId, serviceId, groupId, decisionId, adoptedAtMs }) => {
+          await persistTrackedSessionBindings({ credentials, sessionId, launchedAdoption: { serviceId, groupId, decisionId, adoptedAtMs } });
+        },
         log: logPerSessionEvent,
       });
       // Revocation of a per-session member (spec A.4, T10): the affected session is moved through its
@@ -4593,7 +4631,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     perSessionSpawnCustody.claimLaunched(connectedServiceAuth?.perSessionLaunchDecisionIds ?? []);
                     if (repairedMissingMaterializationIdentity && normalizedExistingSessionId) {
                       try {
-                        await persistSessionConnectedServiceBindings({
+                        await persistTrackedSessionBindings({
                           credentials,
                           sessionId: normalizedExistingSessionId,
                           normalizedBindings: repairedMissingMaterializationIdentity.bindings,
@@ -6767,7 +6805,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               normalizedBindings,
               connectedServiceMaterializationIdentityV1,
             }) => {
-              await persistSessionConnectedServiceBindings({
+              await persistTrackedSessionBindings({
                 credentials,
                 sessionId,
                 normalizedBindings,
@@ -8784,7 +8822,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             normalizedBindings,
             connectedServiceMaterializationIdentityV1,
           }) => {
-            await persistSessionConnectedServiceBindings({
+            await persistTrackedSessionBindings({
               credentials,
               sessionId,
               normalizedBindings,
@@ -8983,7 +9021,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   candidate.serviceId === observation.serviceId && candidate.groupId === observation.groupId
                 ));
                 if (!binding) return;
-                const published = await persistSessionConnectedServiceBindings({
+                const published = await persistTrackedSessionBindings({
                   credentials, sessionId: input.sessionId,
                   providerObservedAccount: {
                     serviceId: binding.serviceId, groupId: observation.groupId, profileId: binding.profileId, provenance,
@@ -10242,7 +10280,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           if (!settledRuntimeTarget) {
             throw new Error('connected-service exact recipient runtime binding unavailable');
           }
-          await persistSessionConnectedServiceBindings({
+          await persistTrackedSessionBindings({
             credentials, sessionId,
             providerObservedAccount: {
               serviceId: providerAdoptedTarget.serviceId,

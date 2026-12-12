@@ -22,7 +22,7 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
   groupId: string;
   origin: 'spawn' | 'recovery';
   proposal: PerSessionAssignmentProposal;
-  /** pending until provider adoption proof; applied afterwards. */
+  /** pending until the daemon launches a runner on its member (adoption); applied afterwards. */
   state: 'pending' | 'applied';
   updatedAtMs: number;
   /**
