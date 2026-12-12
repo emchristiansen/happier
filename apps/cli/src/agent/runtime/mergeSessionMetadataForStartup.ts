@@ -16,6 +16,7 @@ import {
     type SessionAttachMetadataIdentityPolicy,
 } from '@happier-dev/protocol';
 import { readNonBlankSessionControlIdentifier } from '@/agent/runtime/sessionControlIdentifiers';
+import { selectCurrentConnectedServicesBindingsRecord } from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
 
 export type PermissionModeOverride = {
     mode: PermissionMode;
@@ -442,21 +443,13 @@ export function mergeSessionMetadataForStartup(opts: {
         delete (merged as any).mcpSelectionV1;
     }
     // A runner carries the connected-service binding it was launched with. A binding persisted
-    // after that launch (for example an auth switch that raced a resume) is newer intent: keep it
-    // and its timestamp so the runner does not silently revert the session to a stale account.
-    const currentBindingsAt = typeof opts.current.connectedServicesUpdatedAt === 'number'
-        ? opts.current.connectedServicesUpdatedAt
-        : null;
-    const nextBindingsAt = typeof opts.next.connectedServicesUpdatedAt === 'number'
-        ? opts.next.connectedServicesUpdatedAt
-        : null;
-    if (
-        opts.current.connectedServices !== undefined
-        && currentBindingsAt !== null
-        && (nextBindingsAt === null || nextBindingsAt < currentBindingsAt)
-    ) {
+    // after that launch (for example an auth switch that raced a resume, or the daemon's record of
+    // an adoption) is newer: keep it and its timestamp so the runner does not silently revert the
+    // session to a stale account. The choice is the one rule every reader uses.
+    const currentBindings = selectCurrentConnectedServicesBindingsRecord({ launch: opts.next, stored: opts.current });
+    if (currentBindings === opts.current && typeof opts.current.connectedServicesUpdatedAt === 'number') {
         merged.connectedServices = opts.current.connectedServices;
-        merged.connectedServicesUpdatedAt = currentBindingsAt;
+        merged.connectedServicesUpdatedAt = opts.current.connectedServicesUpdatedAt;
     }
 
     // The startup merge is the single point at which the desired MCP selection

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConnectedServiceBindingsV1Schema } from '@happier-dev/protocol';
 import {
+  projectLaunchedPerSessionAdoption,
   projectProviderObservedAccountMetadata,
   resolveAdoptedPerSessionDecisionId,
   resolveProvedSharedConversion,
@@ -87,6 +88,21 @@ describe('per-session adoption through provider-observed accounts', () => {
     expect(binding.appliedProfileId).toBe('acct-b');
     expect(resolveAdoptedPerSessionDecisionId(metadata, projected, 'claude-subscription')).toBeNull();
   });
+
+  it('moves the member the reporting runner was launched for to another account it reports, under a new decision', () => {
+    const projected = projectProviderObservedAccountMetadata(metadata, {
+      serviceId: 'claude-subscription', groupId: 'pool', profileId: 'acct-c', observedAtMs: 99, provenance: memberRunner('d-1'),
+    });
+    const binding = (projected.connectedServices as any).bindingsByServiceId['claude-subscription'];
+    expect(binding.materializedAssignment).toEqual(pending);
+    expect(binding.appliedProfileId).toBe('acct-c');
+    expect(binding.member).toEqual({
+      assignment: 'per_session', profileId: 'acct-c', decisionId: expect.any(String), reason: 'provider_observed',
+      fromProfileId: 'acct-a', appliedAtMs: 99,
+    });
+    expect([binding.member.decisionId]).not.toContain('d-1');
+    expect(resolveAdoptedPerSessionDecisionId(metadata, projected, 'claude-subscription')).toBeNull();
+  });
   it('ends per-session ownership only when a group-home conversion is proved by the observed account (T12)', () => {
     const converting = {
       connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': {
@@ -124,5 +140,33 @@ describe('per-session adoption through provider-observed accounts', () => {
       expect(resolveProvedSharedConversion(converting, memberHome, 'claude-subscription')).toBeNull();
     }
 
+  });
+});
+
+describe('the daemon records an adoption on the stored binding (launch adoption, every backend)', () => {
+  const pending = { profileId: 'acct-b', decisionId: 'd-9', reason: 'failover' as const, fromProfileId: 'acct-a', materializedAtMs: 10 };
+  const codexBinding = {
+    source: 'connected', selection: 'group', groupId: 'codex-all', appliedProfileId: 'acct-a',
+    member: { assignment: 'per_session', profileId: 'acct-a', decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
+    materializedAssignment: pending,
+  };
+  const metadata = { connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': codexBinding } }, other: 'kept' };
+
+  it('promotes the launched pending target to the applied member and leaves provider evidence alone', () => {
+    const adopted = projectLaunchedPerSessionAdoption(metadata, { serviceId: 'openai-codex', groupId: 'codex-all', decisionId: 'd-9', adoptedAtMs: 50 });
+    expect(ConnectedServiceBindingsV1Schema.parse(adopted.connectedServices).bindingsByServiceId['openai-codex']).toEqual({
+      source: 'connected', selection: 'group', groupId: 'codex-all', appliedProfileId: 'acct-a',
+      member: { assignment: 'per_session', profileId: 'acct-b', decisionId: 'd-9', reason: 'failover', fromProfileId: 'acct-a', appliedAtMs: 50 },
+    });
+    expect(adopted.other).toBe('kept');
+  });
+
+  it('changes nothing for a decision the binding does not name as its pending target, or a group-home conversion', () => {
+    expect(projectLaunchedPerSessionAdoption(metadata, { serviceId: 'openai-codex', groupId: 'codex-all', decisionId: 'd-1', adoptedAtMs: 50 })).toBe(metadata);
+    expect(projectLaunchedPerSessionAdoption(metadata, { serviceId: 'openai-codex', groupId: 'other', decisionId: 'd-9', adoptedAtMs: 50 })).toBe(metadata);
+    const converting = { connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': {
+      ...codexBinding, materializedAssignment: { ...pending, decisionId: 'conversion-1', home: 'group' },
+    } } } };
+    expect(projectLaunchedPerSessionAdoption(converting, { serviceId: 'openai-codex', groupId: 'codex-all', decisionId: 'conversion-1', adoptedAtMs: 50 })).toBe(converting);
   });
 });

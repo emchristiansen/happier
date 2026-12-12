@@ -22,7 +22,7 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
   groupId: string;
   origin: 'spawn' | 'recovery';
   proposal: PerSessionAssignmentProposal;
-  /** pending until provider adoption proof; applied afterwards. */
+  /** pending until the daemon launches a runner on its member (adoption); applied afterwards. */
   state: 'pending' | 'applied';
   updatedAtMs: number;
   /**
@@ -56,6 +56,15 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    */
   launchedReporter?: PerSessionAssignmentRunner;
   /**
+   * Whether the session's own runner was launched carrying this decision (`session_runner`), or only an
+   * execution run hosted by it (`execution_run`, which materializes a run home, not the session
+   * runner's). Once a session-runner launch is recorded it stays recorded. Only a session-runner launch
+   * adopts (PerSessionAssignmentRuntime). Absent on entries whose launch was recorded before this field
+   * existed: such a launch may have been either kind, so it is never adopted on that record; the
+   * decision is adopted by its next session-runner launch, or retires with its runner.
+   */
+  launchKind?: PerSessionLaunchKind;
+  /**
    * A live runner observed carrying this decision in its bindings. It is never launch evidence: the
    * bindings of a pending target name it before its launch (HPI-21). It ties the decision to a live
    * process, so the decision is not definitely pre-launch and retires when that process ends while
@@ -77,6 +86,8 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    */
   pendingReservationLapsedAtMs?: number;
 }>;
+
+export type PerSessionLaunchKind = 'session_runner' | 'execution_run';
 
 export type PerSessionAssignmentRunner = Readonly<{ pid: number; processInstanceFingerprint?: string }>;
 
@@ -160,7 +171,7 @@ export class PerSessionAssignmentLedger {
   }
 
   async recordProposal(
-    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs' | 'pendingReservationLapsedAtMs'>
+    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'launchKind' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs' | 'pendingReservationLapsedAtMs'>
       & Readonly<{ nowMs: number }>,
   ): Promise<void> {
     await this.mutate(() => {
@@ -178,6 +189,7 @@ export class PerSessionAssignmentLedger {
         ...(previous?.launchAttemptedAtMs === undefined ? {} : { launchAttemptedAtMs: previous.launchAttemptedAtMs }),
         ...(previous?.launchedRunner ? { launchedRunner: previous.launchedRunner } : {}),
         ...(previous?.launchedReporter ? { launchedReporter: previous.launchedReporter } : {}),
+        ...(previous?.launchKind ? { launchKind: previous.launchKind } : {}),
         ...(previous?.carrierRunner ? { carrierRunner: previous.carrierRunner } : {}),
         ...(previous?.firstProviderActivityAtMs === undefined ? {} : { firstProviderActivityAtMs: previous.firstProviderActivityAtMs }),
         ...(previous?.reservationReleasedAtMs === undefined ? {} : { reservationReleasedAtMs: previous.reservationReleasedAtMs }),
@@ -233,7 +245,8 @@ export class PerSessionAssignmentLedger {
         const entry = this.entries.get(decisionId);
         if (!entry) continue;
         const { launchedReporter: _supersededReporter, ...rest } = entry;
-        this.entries.set(decisionId, { ...rest, launchedRunner: runner, updatedAtMs: nowMs });
+        // A live session runner serving the decision (read from its bindings).
+        this.entries.set(decisionId, { ...rest, launchedRunner: runner, launchKind: 'session_runner', updatedAtMs: nowMs });
         changed = true;
       }
       return changed;
@@ -249,6 +262,7 @@ export class PerSessionAssignmentLedger {
     spawnDecisionIds: ReadonlyArray<string>;
     launchedDecisionIds: ReadonlyArray<string>;
     runner: PerSessionAssignmentRunner;
+    launchKind: PerSessionLaunchKind;
     nowMs: number;
   }>): Promise<void> {
     if (input.spawnDecisionIds.length === 0 && input.launchedDecisionIds.length === 0) return;
@@ -262,6 +276,8 @@ export class PerSessionAssignmentLedger {
           ...rest,
           ...(input.spawnDecisionIds.includes(decisionId) ? { runner: input.runner } : {}),
           launchedRunner: input.runner,
+          // A session-runner launch, once recorded, is not undone by a later execution-run launch.
+          launchKind: entry.launchKind === 'session_runner' ? 'session_runner' : input.launchKind,
           updatedAtMs: input.nowMs,
         });
         changed = true;
