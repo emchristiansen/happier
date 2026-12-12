@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { armClaudeProviderIdleGrant, consumeClaudeProviderIdleGrant, revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
 import { describe, expect, it, vi } from 'vitest';
 import { logger } from '@/ui/logger';
 import type { SessionRuntimeActivityContribution } from '@/session/runtimeActivity/types';
@@ -24,6 +28,27 @@ function harness() {
 }
 
 describe('createClaudeProviderRuntimeActivityAdapter', () => {
+    it('revokes idle permission synchronously when the provider observes new work', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'claude-provider-idle-'));
+        const { adapter } = harness();
+        try {
+            await adapter.activateObservation('observer-installed');
+            expect(adapter.readObservedState()).toBe('idle');
+            const stale = armClaudeProviderIdleGrant(dir);
+            const started = adapter.observeActivity({ activity: { type: 'started', sessionId: 's1', taskId: 'shell' }, evidence: 'live' });
+            expect(consumeClaudeProviderIdleGrant(dir, process.pid, stale)).toBe(false);
+            await started;
+            await adapter.observeActivity({ activity: { type: 'terminal', sessionId: 's1', taskId: 'shell' }, evidence: 'live' });
+            expect(adapter.readObservedState()).toBe('idle');
+            const fresh = armClaudeProviderIdleGrant(dir);
+            expect(consumeClaudeProviderIdleGrant(dir, process.pid, fresh)).toBe(true);
+            expect(consumeClaudeProviderIdleGrant(dir, process.pid, fresh)).toBe(false);
+        } finally {
+            revokeClaudeProviderIdleGrant();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('publishes settled inventory from the native stopped-child response while preserving another active child', async () => {
         const { adapter, reports, markUnknown } = harness();
         await adapter.activateObservation('observer-installed');

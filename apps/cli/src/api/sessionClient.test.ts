@@ -1509,7 +1509,7 @@ describe('ApiSessionClient connection handling', () => {
         const client = createClient('fake-token', mockSession);
         const read = () => client.rpcHandlerManager.invokeLocal(SESSION_RPC_METHODS.SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY, {});
         await expect(read()).resolves.toEqual({ pid: process.pid, state: 'unknown' });
-        const unregister = client.registerSessionRuntimeControls({ readClaudeProviderTaskActivity: () => 'active' });
+        const unregister = client.registerSessionRuntimeControls({ readClaudeProviderTaskActivity: () => ({ state: 'active' }) });
         await expect(read()).resolves.toEqual({ pid: process.pid, state: 'active' });
         unregister();
         await expect(read()).resolves.toEqual({ pid: process.pid, state: 'unknown' });

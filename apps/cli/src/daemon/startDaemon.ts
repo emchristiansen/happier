@@ -467,7 +467,7 @@ import {
   type ConnectedServiceSwitchDeferralQueue,
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
-import { readClaudeProviderTaskActivity } from './connectedServices/refresh/readClaudeProviderTaskActivity';
+import { createClaudeProviderTaskProbe } from './connectedServices/refresh/readClaudeProviderTaskActivity';
 import { createClaudeRefreshRestartGate, type ClaudeRefreshRestartDecision } from './connectedServices/refresh/claudeRefreshRestart';
 import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
@@ -9437,7 +9437,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
               if (signalParams.previousCredentialExpiresAt === undefined) return request();
               return claudeRefreshRestart.run({
-                read: () => readClaudeProviderTaskActivity(credentials, signalParams.sessionId ?? '', runnerPid),
+                ...createClaudeProviderTaskProbe(credentials, signalParams.sessionId ?? '', runnerPid, configuration.activeServerDir),
+                binding: JSON.stringify([runnerPid, signalParams.target.serviceId, signalParams.target.profileId, signalParams.target.groupId]),
                 owner: signalParams.tracked,
                 expiresAt: signalParams.previousCredentialExpiresAt,
                 request,

@@ -59,7 +59,7 @@ export type PendingMaterializationServiceability =
   | Readonly<{ state: 'unservable'; reason: 'publisher_lost'; respondent: PendingQueueWakeRunnerIncarnationV1 | null }>;
 
 export type SessionRuntimeControls = {
-  readClaudeProviderTaskActivity?: () => 'active' | 'unknown' | 'idle';
+  readClaudeProviderTaskActivity?: (arm: boolean) => { state: 'active' | 'unknown' | 'idle'; grant?: string };
   prepareProviderCliAttach?: (
     request: Readonly<SessionProviderCliAttachPrepareRequestV1>,
   ) => Promise<SessionProviderCliAttachPrepareResultV1>;
@@ -389,9 +389,11 @@ export function registerSessionControlHandlers(
     return output.success ? output.data : invalidRuntimeControlResult();
   });
 
-  rpc.registerHandler(SESSION_RPC_METHODS.SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY, async () => ({
+  rpc.registerHandler(SESSION_RPC_METHODS.SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY, async (raw: unknown) => ({
     pid: process.pid,
-    state: opts.sessionRuntimeControls?.readClaudeProviderTaskActivity?.() ?? 'unknown',
+    ...(opts.sessionRuntimeControls?.readClaudeProviderTaskActivity?.(
+      typeof raw === 'object' && raw !== null && 'arm' in raw && raw.arm === true,
+    ) ?? { state: 'unknown' }),
   }));
 
   rpc.registerHandler(SESSION_RPC_METHODS.SESSION_CONNECTED_SERVICE_AUTH_READ_RUNTIME_IDENTITY, async (raw: unknown) => {

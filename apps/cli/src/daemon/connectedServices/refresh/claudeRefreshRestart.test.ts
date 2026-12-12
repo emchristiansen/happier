@@ -18,7 +18,7 @@ function runner(initial: ClaudeProviderTaskState) {
     return { signaled: true };
   };
   const start = (expiry: number, beforeSignal = () => {}) => gate.run({
-    owner, expiresAt: Date.now() + expiry, read: async () => state, turnInProgress: () => false, log,
+    owner, binding: 'profile-A', consumeIdle: () => true, expiresAt: Date.now() + expiry, read: async () => state, turnInProgress: () => false, log,
     request: (probe, atSignal) => { beforeSignal(); return request(probe, atSignal); },
     superseded: { signaled: false },
   });
@@ -51,4 +51,55 @@ it('rechecks during the signal delay and wakes at the original deadline after an
   await expect(second).resolves.toEqual({ signaled: true });
   expect(r.signal.mock.calls).toEqual([['old_token_expiry_deadline']]);
   expect(r.log).toHaveBeenCalledWith('old_token_expiry_deadline');
+});
+
+it('keeps the old deadline when revision A is refused before revision B registers', async () => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const common = { owner: {}, binding: 'profile-A', turnInProgress: () => false, consumeIdle: () => true,
+    log: vi.fn(), superseded: { signaled: false } };
+  await gate.run({ ...common, expiresAt: Date.now() + 180_000,
+    read: async () => 'idle', request: async () => ({ signaled: false }) });
+  await vi.advanceTimersByTimeAsync(60_000);
+  const later = gate.run({ ...common, expiresAt: Date.now() + 600_000,
+    read: async () => 'active', request: async (_probe, check) => ({ signaled: check() === 'old_token_expiry_deadline' }) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(common.log).toHaveBeenCalledWith('old_token_expiry_deadline');
+  await expect(later).resolves.toEqual({ signaled: true });
+});
+
+it('refuses an idle grant revoked during binding validation before the wake arrives', async () => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const owner = {};
+  let active = false;
+  let grant = false;
+  let first = true;
+  const signal = vi.fn();
+  const done = gate.run({ owner, binding: 'profile-A', expiresAt: Date.now() + 600_000,
+    turnInProgress: () => false, superseded: { signaled: false }, log: vi.fn(),
+    read: async (arm: boolean) => {
+      if (arm && !active) grant = true;
+      return active ? 'active' : 'idle';
+    },
+    consumeIdle: () => { const held = grant; grant = false; return held; },
+    request: async (probe, check) => {
+      await probe();
+      if (first) {
+        first = false;
+        await Promise.resolve(); // Account currentness is still being checked in the daemon.
+        active = true;
+        grant = false; // The runner observes work before its notification reaches the daemon.
+      }
+      if (check() !== 'provider_idle') return { signaled: false };
+      signal();
+      return { signaled: true };
+    },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal).not.toHaveBeenCalled();
+  active = false;
+  gate.revisit(owner);
+  await expect(done).resolves.toEqual({ signaled: true });
+  expect(signal).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,5 @@
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
+import { revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
 import { logger } from '@/ui/logger';
 import type {
     ClaudeProviderTaskActivity,
@@ -20,7 +21,6 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
     const isCurrentRuntime = (): boolean => params.isCurrentRuntime?.() !== false;
     let observationState: 'inactive' | 'activating' | 'active' | 'failed' | 'stopped' = 'inactive';
     let observationComplete = true;
-    let prelaunchObserved = false;
     let lastPublishedProjection: ClaudeProviderRuntimeActivityProjection | null = null;
     let publicationTail: Promise<void> = Promise.resolve();
 
@@ -69,8 +69,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
 
     return {
         readObservedState(): ClaudeProviderRuntimeActivityProjection['state'] {
-            if (!isCurrentRuntime() || (observationState !== 'active' && observationState !== 'stopped'
-                && !(prelaunchObserved && observationState === 'inactive'))) return 'unknown';
+            if (!isCurrentRuntime() || (observationState !== 'active' && observationState !== 'stopped')) return 'unknown';
             return currentProjection().state;
         },
         /** Live provider-task state; `unknown` (lost or incomplete observation) is never idle. */
@@ -78,6 +77,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
             return currentProjection().state;
         },
         async publishBeforeRuntimeStart(reasonCode: string): Promise<void> {
+            revokeClaudeProviderIdleGrant();
             if (!isCurrentRuntime()) return;
             if (observationState === 'stopped') {
                 observationState = 'inactive';
@@ -91,13 +91,13 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 observationComplete = true;
             }
             if (observationState !== 'inactive' || !observationComplete) return;
-            prelaunchObserved = true;
             // A launcher that has not started its owned provider process can publish its
             // current inventory without claiming that the provider observer is installed.
             await enqueueProjection(currentProjection(), reasonCode);
         },
         async activateObservation(reasonCode: string): Promise<void> {
             if (!isCurrentRuntime() || observationState !== 'inactive') return;
+            revokeClaudeProviderIdleGrant();
             observationState = 'activating';
             try {
                 await enqueueProjection(currentProjection(), reasonCode);
@@ -105,7 +105,10 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 observationState = 'active';
                 await enqueueProjection(currentProjection(), `${reasonCode}-current`);
             } catch (error) {
-                if (observationState === 'activating' || observationState === 'active') observationState = 'failed';
+                if (observationState === 'activating' || observationState === 'active') {
+                    revokeClaudeProviderIdleGrant();
+                    observationState = 'failed';
+                }
                 throw error;
             }
         },
@@ -139,6 +142,7 @@ export function createClaudeProviderRuntimeActivityAdapter(params: Readonly<{
                 await enqueueProjection(currentProjection(), reasonCode);
                 return;
             }
+            revokeClaudeProviderIdleGrant();
             const observationOffered = observationState === 'active' || observationState === 'activating';
             observationComplete = options?.providerStopped === true;
             if (observationComplete) observationState = 'stopped';
@@ -172,6 +176,7 @@ export function createClaudeProviderRuntimeActivityBindingOwner(
             if (disposed) {
                 throw new Error('Claude provider Runtime Activity binding owner is disposed');
             }
+            revokeClaudeProviderIdleGrant();
             const epoch = ++bindingEpoch;
             return Object.freeze({
                 providerTasks: contributionHandle,
@@ -180,6 +185,7 @@ export function createClaudeProviderRuntimeActivityBindingOwner(
         },
         invalidate() {
             if (disposed) return;
+            revokeClaudeProviderIdleGrant();
             disposed = true;
             bindingEpoch += 1;
         },
