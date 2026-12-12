@@ -26,7 +26,7 @@ import { ConnectedServicePerSessionSpawnError, resolvePerSessionGroupMemberForSp
 const serviceId = 'claude-subscription' as const;
 const NOW = 1_000_000;
 
-type Event = Readonly<{ put: string } | { delete: string }>;
+type Event = Readonly<{ renew: string } | { delete: string }>;
 type TrackedFixture = Readonly<{
   happySessionId: string;
   pid?: number;
@@ -80,7 +80,7 @@ function launchedWith(binding: Record<string, unknown>, committed?: Record<strin
 function runtimeFor(ledger: PerSessionAssignmentLedger, sessions: () => ReadonlyArray<TrackedFixture>, options: Readonly<{
   events?: Event[];
   presence?: PerSessionRunnerPresence;
-  failPut?: boolean;
+  failRenew?: boolean;
   nowMs?: () => number;
   snapshotCapturedAt?: (profileId: string, nowMs: number) => number | null;
 }> = {}) {
@@ -98,10 +98,11 @@ function runtimeFor(ledger: PerSessionAssignmentLedger, sessions: () => Readonly
     probeRunnerPresence: async () => options.presence ?? 'unknown',
     reservationApi: {
       listAssignmentReservations: async () => ({ kind: 'unavailable', detail: 'fixture' }),
-      putAssignmentReservation: async (put: any) => {
-        events.push({ put: put.decisionId });
-        if (options.failPut) throw new Error('injected reservation transport failure');
-        return { kind: 'reserved', reservationRevision: 1, reservation: { decisionId: put.decisionId, ...put.body } };
+      renewAssignmentReservations: async (renew: any) => {
+        const decisionIds = Object.keys(renew.body.statesByDecisionId);
+        for (const decisionId of decisionIds) events.push({ renew: decisionId });
+        if (options.failRenew) throw new Error('injected reservation transport failure');
+        return { kind: 'ok', reservationRevision: 1, outcomesByDecisionId: Object.fromEntries(decisionIds.map((id) => [id, 'renewed'])) };
       },
       deleteAssignmentReservation: async (del: any) => {
         events.push({ delete: del.decisionId });
@@ -179,7 +180,7 @@ describe('replacement chain (HPI-01, amended T20)', () => {
     const events: Event[] = [];
     // Inject the failure after the ledger write but before settlement completes.
     await ledger.markApplied('new-c', NOW);
-    await expect(runtimeFor(ledger, sessions, { events, failPut: true }).markAdopted({ serviceId, groupId: 'g', decisionId: 'new-c', profileId: 'c' }))
+    await expect(runtimeFor(ledger, sessions, { events, failRenew: true }).markAdopted({ serviceId, groupId: 'g', decisionId: 'new-c', profileId: 'c' }))
       .rejects.toThrow('injected');
 
     const restartedLedger = new PerSessionAssignmentLedger(path);
@@ -293,12 +294,12 @@ describe('reservation release at the first fresh snapshot after first provider a
 
     await runtime.recordProviderActivity({ decisions: collectPerSessionLiveDecisions(sessions()), observedAtMs: NOW + 100 });
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }]); // snapshot predates the activity
+    expect(events).toEqual([{ renew: 'applied-a' }]); // snapshot predates the activity
 
     capturedAt = NOW + 200;
     await runtime.tick();
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }, { delete: 'applied-a' }]);
+    expect(events).toEqual([{ renew: 'applied-a' }, { delete: 'applied-a' }]);
     expect(ledger.get('applied-a')).toMatchObject({ state: 'applied', firstProviderActivityAtMs: NOW + 100, reservationReleasedAtMs: NOW });
     expect(ledger.localCounts(serviceId, 'g').get('a')).toBeUndefined();
 
@@ -329,7 +330,7 @@ describe('reservation release at the first fresh snapshot after first provider a
       });
     }
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }]);
+    expect(events).toEqual([{ renew: 'applied-a' }]);
     expect(ledger.get('applied-a')?.reservationReleasedAtMs).toBeUndefined();
   });
 });

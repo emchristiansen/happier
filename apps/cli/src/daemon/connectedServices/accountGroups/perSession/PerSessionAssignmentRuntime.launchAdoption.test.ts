@@ -31,11 +31,19 @@ function reservationApi() {
   return {
     listAssignmentReservations: vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 0, reservations: [] })),
     putAssignmentReservation: vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['putAssignmentReservation']>[0]) => ({
-      kind: 'reserved' as const, outcome: 'updated' as const, reservationRevision: 1,
+      kind: 'reserved' as const, outcome: 'created' as const, reservationRevision: 1,
       reservation: { decisionId: params.decisionId, ...params.body, createdAtMs: 0 },
+    })),
+    renewAssignmentReservations: vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['renewAssignmentReservations']>[0]) => ({
+      kind: 'ok' as const, reservationRevision: 1,
+      outcomesByDecisionId: Object.fromEntries(Object.keys(params.body.statesByDecisionId).map((id) => [id, 'renewed' as const])),
     })),
     deleteAssignmentReservation: vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 2, deleted: true })),
   } satisfies ConnectedServiceAssignmentReservationApi;
+}
+
+function renewedStates(api: ReturnType<typeof reservationApi>): Array<[string, string]> {
+  return vi.mocked(api.renewAssignmentReservations).mock.calls.flatMap(([params]) => Object.entries(params.body.statesByDecisionId));
 }
 
 function runtimeFor(input: Readonly<{
@@ -84,9 +92,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     await custody.recordRunner({ pid: 7, processInstanceFingerprint: 'fp-7' });
 
     expect(ledger.get('d-1')).toMatchObject({ state: 'applied', launchedRunner: { pid: 7 } });
-    expect(api.putAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({
-      decisionId: 'd-1', body: expect.objectContaining({ profileId: 'acct-b', state: 'applied' }),
-    }));
+    expect(renewedStates(api)).toContainEqual(['d-1', 'applied']);
     expect(ledger.get('d-0')).toBeNull();
     expect(api.deleteAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-0' }));
   });
@@ -115,9 +121,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     await runtime.tick();
 
     expect(ledger.get('d-live')).toMatchObject({ state: 'applied' });
-    expect(api.putAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({
-      decisionId: 'd-live', body: expect.objectContaining({ state: 'applied' }),
-    }));
+    expect(renewedStates(api)).toContainEqual(['d-live', 'applied']);
     expect(ledger.get('d-gone')).toBeNull();
   });
 
@@ -276,7 +280,7 @@ describe('after a launch adoption, before its binding is rewritten', () => {
     await runtime.tick();
     expect(ledger.get('d-observed')).toMatchObject({ state: 'applied', proposal: { profileId: 'acct-c' } });
     expect(ledger.get('d-0')).toBeNull();
-    expect(api.putAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-observed', body: expect.objectContaining({ profileId: 'acct-c', state: 'applied' }) }));
+    expect(renewedStates(api)).toContainEqual(['d-observed', 'applied']);
     expect(api.deleteAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-0' }));
   });
 });

@@ -1025,7 +1025,7 @@ export const ConnectedServiceAssignmentReservationPutResponseV1Schema = lazySche
     .object({
         reservationRevision: z.number().int().min(0),
         reservation: ConnectedServiceAssignmentReservationV1Schema,
-        outcome: z.enum(['created', 'updated', 'unchanged']),
+        outcome: z.enum(['created', 'unchanged']),
     })
     .strict());
 
@@ -1042,6 +1042,45 @@ export const ConnectedServiceAssignmentReservationDeleteResponseV1Schema = lazyS
 
 export type ConnectedServiceAssignmentReservationDeleteResponseV1 = z.infer<
     typeof ConnectedServiceAssignmentReservationDeleteResponseV1Schema
+>;
+
+/**
+ * Lease renewal of one owner machine's reservations in one group, in a single transaction. Each named
+ * decision gets the request's `leaseUntilMs` and its given state. A renewal never creates a row and never
+ * changes a row's target, so it changes no reservation count and leaves `reservationRevision` unchanged.
+ */
+export const ConnectedServiceAssignmentReservationRenewRequestV1Schema = lazySchema(() => z
+    .object({
+        ownerMachineId: z.string().min(1),
+        leaseUntilMs: z.number().int().nonnegative(),
+        statesByDecisionId: z.record(ConnectedServiceAssignmentReservationDecisionIdSchema, ConnectedServiceAssignmentReservationStateV1Schema),
+    })
+    .strict());
+
+export type ConnectedServiceAssignmentReservationRenewRequestV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewRequestV1Schema
+>;
+
+/**
+ * Per-decision renewal outcome: `renewed` (its lease and state were written), `gone` (no live row: it
+ * lapsed or was released; nothing was written) or `not_owned` (the row belongs to another machine;
+ * nothing was written).
+ */
+export const ConnectedServiceAssignmentReservationRenewOutcomeV1Schema = lazySchema(() => z.enum(['renewed', 'gone', 'not_owned']));
+
+export type ConnectedServiceAssignmentReservationRenewOutcomeV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewOutcomeV1Schema
+>;
+
+export const ConnectedServiceAssignmentReservationRenewResponseV1Schema = lazySchema(() => z
+    .object({
+        reservationRevision: z.number().int().min(0),
+        outcomesByDecisionId: z.record(ConnectedServiceAssignmentReservationDecisionIdSchema, ConnectedServiceAssignmentReservationRenewOutcomeV1Schema),
+    })
+    .strict());
+
+export type ConnectedServiceAssignmentReservationRenewResponseV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewResponseV1Schema
 >;
 
 /** HTTP 409 body for a definite reservation conflict: nothing was stored. */

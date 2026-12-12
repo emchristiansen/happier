@@ -49,7 +49,11 @@ async function scenario(options: Readonly<{ readback: boolean; oldCarrier: 'none
       deleteAssignmentReservation: async (p) => { operations.push(`DELETE ${p.decisionId}`); return { kind: 'ok', reservationRevision: 2, deleted: true }; },
       putAssignmentReservation: async (p) => {
         operations.push(`PUT ${p.decisionId} ${p.body.state}`);
-        return { kind: 'reserved', outcome: 'updated', reservationRevision: 3, reservation: { decisionId: p.decisionId, ...p.body, createdAtMs: 1 } };
+        return { kind: 'reserved', outcome: 'unchanged', reservationRevision: 3, reservation: { decisionId: p.decisionId, ...p.body, createdAtMs: 1 } };
+      },
+      renewAssignmentReservations: async (p) => {
+        for (const [decisionId, state] of Object.entries(p.body.statesByDecisionId)) operations.push(`RENEW ${decisionId} ${state}`);
+        return { kind: 'ok', reservationRevision: 3, outcomesByDecisionId: Object.fromEntries(Object.keys(p.body.statesByDecisionId).map((id) => [id, 'renewed' as const])) };
       },
       listAssignmentReservations: async () => ({ kind: 'ok', reservationRevision: 3, reservations: [] }),
     },
@@ -84,7 +88,7 @@ describe('conversion settlement and the renewal tick', () => {
     await s.runtime.tick();
     expect(s.ledger.get('d1')).toMatchObject({ decisionId: 'd1', state: 'applied' });
     expect(s.operations).not.toContain('DELETE d1');
-    expect(s.operations).toContain('PUT d1 applied');
+    expect(s.operations).toContain('RENEW d1 applied');
   });
 
   it('rebuilds a lost entry with the binding\'s own record time, not the tick time', async () => {
@@ -138,7 +142,11 @@ describe('deferred settlement of a callback-proved conversion', () => {
         deleteAssignmentReservation: async (p) => { operations.push(`DELETE ${p.decisionId}`); return { kind: 'ok', reservationRevision: 2, deleted: true }; },
         putAssignmentReservation: async (p) => {
           operations.push(`PUT ${p.decisionId} ${p.body.state}`);
-          return { kind: 'reserved', outcome: 'updated', reservationRevision: 3, reservation: { decisionId: p.decisionId, ...p.body, createdAtMs: 1 } };
+          return { kind: 'reserved', outcome: 'unchanged', reservationRevision: 3, reservation: { decisionId: p.decisionId, ...p.body, createdAtMs: 1 } };
+        },
+        renewAssignmentReservations: async (p) => {
+          for (const [decisionId, state] of Object.entries(p.body.statesByDecisionId)) operations.push(`RENEW ${decisionId} ${state}`);
+          return { kind: 'ok', reservationRevision: 3, outcomesByDecisionId: Object.fromEntries(Object.keys(p.body.statesByDecisionId).map((id) => [id, 'renewed' as const])) };
         },
         listAssignmentReservations: async () => ({ kind: 'ok', reservationRevision: 3, reservations: [] }),
       },

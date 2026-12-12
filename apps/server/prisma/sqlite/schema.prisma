@@ -1183,7 +1183,7 @@ model ConnectedServiceAuthGroup {
     activeProfileId String?
     generation      Int      @default(0)
     runtimeStateRevision Int  @default(0)
-    // Advances on every change to the live assignment-reservation set; independent of generation.
+    // Advances exactly when an assignment reservation is created or deleted; independent of generation.
     reservationRevision  Int  @default(0)
     stateJson       String?
     createdAt       DateTime @default(now())
