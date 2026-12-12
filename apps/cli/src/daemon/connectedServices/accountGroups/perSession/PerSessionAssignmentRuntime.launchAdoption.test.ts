@@ -77,7 +77,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
 
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim([]);
     custody.claimLaunched(['d-1']);
     await custody.markLaunchAttempted();
@@ -96,7 +96,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     await record(ledger, 'd-1', 'acct-b');
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['d-1']);
     await custody.markLaunchAttempted();
     await runtime.tick();
@@ -107,8 +107,8 @@ describe('one adoption rule for every backend: the daemon launched the decision\
     const ledger = await newLedger();
     await record(ledger, 'd-live', 'acct-a', { sessionId: 'sess-live' });
     await record(ledger, 'd-gone', 'acct-b', { sessionId: 'sess-gone' });
-    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-live'], launchedDecisionIds: ['d-live'], runner: { pid: 7 }, nowMs: 2 });
-    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-gone'], launchedDecisionIds: ['d-gone'], runner: { pid: 8 }, nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-live'], launchedDecisionIds: ['d-live'], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-gone'], launchedDecisionIds: ['d-gone'], runner: { pid: 8 }, launchKind: 'session_runner', nowMs: 2 });
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api, presence: (pid) => (pid === 8 ? 'absent' : 'present') });
 
@@ -124,7 +124,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
   it('never adopts a launched decision that a later decision of its session replaces', async () => {
     const ledger = await newLedger();
     await record(ledger, 'd-old', 'acct-a', { origin: 'recovery' });
-    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-old'], runner: { pid: 7 }, nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-old'], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
     await record(ledger, 'd-new', 'acct-b', { origin: 'recovery', replacesDecisionIds: ['d-old'] });
     const runtime = runtimeFor({ ledger, api: reservationApi(), liveSubjects: () => new Set(['sess-1']) });
 
@@ -137,7 +137,7 @@ describe('one adoption rule for every backend: the daemon launched the decision\
   it('records the adoption on the session\'s stored binding when its live binding still names the decision as pending', async () => {
     const ledger = await newLedger();
     await record(ledger, 'd-1', 'acct-b');
-    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-1'], launchedDecisionIds: ['d-1'], runner: { pid: 7 }, nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-1'], launchedDecisionIds: ['d-1'], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
     const tracked = {
       pid: 7, happySessionId: 'sess-1',
       spawnOptions: {
@@ -168,7 +168,7 @@ describe('12-12 08:10: an account switch read after an adoption keeps one applie
     // adopted (d-b applied in the ledger, d-a released) and the adoption written to its stored metadata.
     const ledger = await newLedger();
     await record(ledger, 'd-b', 'acct-b', { serviceId: 'claude-subscription', groupId: 'claude-all', origin: 'recovery' });
-    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-b'], runner: { pid: 22 }, nowMs: 2 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d-b'], runner: { pid: 22 }, launchKind: 'session_runner', nowMs: 2 });
     await ledger.markApplied('d-b', 3);
     const launchCopy = { v: 1, bindingsByServiceId: { 'claude-subscription': {
       source: 'connected', selection: 'group', groupId: 'claude-all',
@@ -205,5 +205,78 @@ describe('12-12 08:10: an account switch read after an adoption keeps one applie
 
     expect(switched.binding).toMatchObject({ member: { decisionId: 'd-b', profileId: 'acct-b' } });
     expect(ledger.list().filter((entry) => entry.sessionId === 'sess-1' && entry.state === 'applied').map((entry) => entry.decisionId)).toEqual(['d-b']);
+  });
+});
+
+describe('after a launch adoption, before its binding is rewritten', () => {
+  const codex = (binding: Record<string, unknown>) => ({ v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all', ...binding } } });
+  const member0 = { assignment: 'per_session', profileId: 'acct-a', decisionId: 'd-0', reason: 'initial_sampled', appliedAtMs: 1 };
+  const pending1 = { profileId: 'acct-b', decisionId: 'd-1', reason: 'failover', fromProfileId: 'acct-a', materializedAtMs: 5 };
+
+  it('keeps one applied decision: the released member the stale binding still names is not rebuilt', async () => {
+    const ledger = await newLedger();
+    await record(ledger, 'd-0', 'acct-a');
+    await ledger.markApplied('d-0', 2);
+    await record(ledger, 'd-1', 'acct-b', { origin: 'recovery' });
+    const tracked = { pid: 7, happySessionId: 'sess-1', spawnOptions: { connectedServices: codex({ member: member0, materializedAssignment: pending1 }) } };
+    const commitAdoptedBinding = vi.fn(async () => {});
+    const runtime = runtimeFor({
+      ledger, api: reservationApi(), commitAdoptedBinding,
+      live: () => collectPerSessionLiveDecisions([tracked]), liveSubjects: () => collectPerSessionLiveSubjectIds([tracked]),
+    });
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
+    custody.claimLaunched(['d-1']);
+    await custody.recordRunner({ pid: 7 });
+    await runtime.tick();
+    await runtime.tick();
+
+    expect(ledger.list().filter((entry) => entry.state === 'applied').map((entry) => entry.decisionId)).toEqual(['d-1']);
+    expect(commitAdoptedBinding).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-1', decisionId: 'd-1' }));
+  });
+
+  it('never adopts at an execution run\'s launch: it materialized a run home, not the session runner\'s', async () => {
+    const ledger = await newLedger();
+    await record(ledger, 'd-run', 'acct-b');
+    const runtime = runtimeFor({ ledger, api: reservationApi() });
+    const custody = runtime.createSpawnCustody({ launch: 'execution_run' });
+    custody.claim(['d-run']);
+    custody.claimLaunched(['d-run']);
+    await custody.recordRunner({ pid: 9 });
+    await runtime.tick();
+    expect(ledger.get('d-run')).toMatchObject({ state: 'pending', launchKind: 'execution_run', runner: { pid: 9 } });
+  });
+
+  it('never adopts a launched decision older than the session\'s applied one (a launch record from before it)', async () => {
+    const ledger = await newLedger();
+    await ledger.recordProposal({ decisionId: 'd-old', sessionId: 'sess-1', serviceId: 'openai-codex', groupId: 'codex-all', origin: 'spawn', proposal: { ...proposal('d-old', 'acct-a'), decidedAtMs: 1 }, nowMs: 1 });
+    await ledger.recordSpawnCustody({ spawnDecisionIds: ['d-old'], launchedDecisionIds: ['d-old'], runner: { pid: 7 }, launchKind: 'session_runner', nowMs: 2 });
+    await ledger.recordProposal({ decisionId: 'd-new', sessionId: 'sess-1', serviceId: 'openai-codex', groupId: 'codex-all', origin: 'recovery', proposal: { ...proposal('d-new', 'acct-b'), decidedAtMs: 5 }, nowMs: 5 });
+    await ledger.markApplied('d-new', 6);
+    const runtime = runtimeFor({
+      ledger, api: reservationApi(), liveSubjects: () => new Set(['sess-1']),
+      live: () => [{ serviceId: 'openai-codex', groupId: 'codex-all', decisionId: 'd-new', profileId: 'acct-b', subjectId: 'sess-1', applied: true, reason: 'failover' }],
+    });
+    await runtime.tick();
+    expect(ledger.get('d-new')).toMatchObject({ state: 'applied' });
+    expect(ledger.get('d-old')?.state ?? 'released').not.toBe('applied');
+  });
+
+  it('moves the reservation with a provider correction: the corrected member is rebuilt applied and the one it replaced is released', async () => {
+    const ledger = await newLedger();
+    await record(ledger, 'd-0', 'acct-a');
+    await ledger.markApplied('d-0', 2);
+    const corrected = { assignment: 'per_session', profileId: 'acct-c', decisionId: 'd-observed', reason: 'provider_observed', fromProfileId: 'acct-a', appliedAtMs: 50 };
+    const tracked = {
+      pid: 7, happySessionId: 'sess-1',
+      spawnOptions: { connectedServices: codex({ member: member0 }) },
+      happySessionMetadataFromLocalWebhook: { connectedServices: codex({ member: corrected, appliedProfileId: 'acct-c' }), connectedServicesUpdatedAt: 60 },
+    };
+    const api = reservationApi();
+    const runtime = runtimeFor({ ledger, api, live: () => collectPerSessionLiveDecisions([tracked]), liveSubjects: () => collectPerSessionLiveSubjectIds([tracked]) });
+    await runtime.tick();
+    expect(ledger.get('d-observed')).toMatchObject({ state: 'applied', proposal: { profileId: 'acct-c' } });
+    expect(ledger.get('d-0')).toBeNull();
+    expect(api.putAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-observed', body: expect.objectContaining({ profileId: 'acct-c', state: 'applied' }) }));
+    expect(api.deleteAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({ decisionId: 'd-0' }));
   });
 });

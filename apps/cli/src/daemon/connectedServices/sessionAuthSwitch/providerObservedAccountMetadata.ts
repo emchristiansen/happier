@@ -68,7 +68,8 @@ export function projectLaunchedPerSessionAdoption(
  * - it names another account than the applied `member`, from the runner launched for that member:
  *   the member is replaced by the observed account under a new decision (`provider_observed`), and
  *   the renewal tick moves the reservation with it (it rebuilds the new member's decision and
- *   releases the one it replaced);
+ *   releases the one it replaced). No hold or capacity admission applies: the provider already
+ *   runs on that account, and the reservation records where it runs;
  * - anything else (a member-home runner while a conversion is pending, an earlier launch, a delayed
  *   report of a replaced runner, a shared application) records `appliedProfileId` only.
  */

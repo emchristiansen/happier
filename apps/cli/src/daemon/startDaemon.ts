@@ -2284,8 +2284,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       heldAccountRereadTimer.unref?.();
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
-      // Every binding write the daemon commits to a session's stored metadata is also its own copy of
-      // that record, so its readers (the one newest-stamp rule) see the write before the runner reports
+      // Every binding write committed through persistSessionConnectedServiceBindings is also the daemon's
+      // own copy of that record, so its readers (the one newest-stamp rule) see the write before the runner reports
       // metadata again. A runner that has not reported yet brings the stored copy when it does.
       const persistTrackedSessionBindings: typeof persistSessionConnectedServiceBindings = async (params) => {
         const result = await persistSessionConnectedServiceBindings(params);
@@ -4747,6 +4747,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   ...(effectiveConnectedServicesBindings
                     ? { connectedServices: effectiveConnectedServicesBindings }
                     : {}),
+                  // The bindings this launch resolved are a binding write like any other: stamped, so the
+                  // runner's startup merge and every daemon reader take them over an older stored copy.
+                  ...(connectedServiceAuth?.connectedServicesBindings ? { connectedServicesUpdatedAt: Date.now() } : {}),
                 };
                 const sessionChildProcessEnv: NodeJS.ProcessEnv = { ...process.env };
                 delete sessionChildProcessEnv[HAPPIER_CLAUDE_ENDPOINT_STATE_ENV_KEY];
@@ -5910,7 +5913,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   acceptanceHooks?: SpawnSessionRunnerAcceptanceHooks,
                   automaticRespawnSignal?: AbortSignal,
                 ): Promise<SpawnSessionResult> => {
-                  const perSessionSpawnCustody = perSessionAssignmentRuntime.createSpawnCustody();
+                  const perSessionSpawnCustody = perSessionAssignmentRuntime.createSpawnCustody({ launch: 'session_runner' });
                   let result: SpawnSessionResult;
                   try {
                     result = await spawnSessionUnderPerSessionCustody(options, acceptanceHooks, automaticRespawnSignal, perSessionSpawnCustody);
@@ -8355,7 +8358,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // The run's runner already exists: it owns the decisions this materialization created, and
         // its proved exit releases them (spec A.4).
         if ((resolved?.perSessionSpawnDecisionIds?.length || resolved?.perSessionLaunchDecisionIds?.length) && params.runnerPid) {
-          const custody = perSessionAssignmentRuntime.createSpawnCustody();
+          const custody = perSessionAssignmentRuntime.createSpawnCustody({ launch: 'execution_run' });
           custody.claim(resolved.perSessionSpawnDecisionIds ?? []);
           custody.claimLaunched(resolved.perSessionLaunchDecisionIds ?? []);
           const processInstanceFingerprint = readProcessInstanceFingerprintSync(params.runnerPid);

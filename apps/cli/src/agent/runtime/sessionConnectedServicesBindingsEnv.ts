@@ -50,8 +50,9 @@ function readBindingsChosenAtMs(record: ConnectedServicesBindingsRecord | null |
  * launch's adoption, a provider correction) stamps `connectedServicesUpdatedAt`, so the record with
  * the newer stamp holds the latest choice. The stored copy is current when it carries bindings and a
  * stamp, and the launch copy carries no bindings, no stamp, or an older stamp; otherwise the launch
- * copy is current when it carries bindings. The runner's startup merge and every daemon reader use
- * this rule, so no reader prefers a launch copy a later write has superseded.
+ * copy is current when it carries bindings. Equal stamps, or no stamp on either copy, therefore
+ * read the launch copy, as the runner's startup merge always has. The runner's startup merge and
+ * every daemon reader use this rule, so no reader prefers a launch copy a later write has superseded.
  */
 export function selectCurrentConnectedServicesBindingsRecord<T extends ConnectedServicesBindingsRecord>(input: Readonly<{
     launch: T | null | undefined;

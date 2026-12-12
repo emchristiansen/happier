@@ -204,7 +204,7 @@ describe('launch-attempt custody across a daemon restart (HPI-02)', () => {
   it('refuses to redraw beside an uncertain no-pid launch when its target turns ineligible on replay', async () => {
     const { path, ledger } = await freshLedger();
     await record(ledger, 'uncertain-b', { origin: 'spawn' });
-    const custody = runtimeFor(ledger, () => []).createSpawnCustody();
+    const custody = runtimeFor(ledger, () => []).createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['uncertain-b']);
     await custody.markLaunchAttempted();
     await custody.releaseIfNeverLaunched();
@@ -555,10 +555,11 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
 
   it('records the started runner on every decision the launch carries, owned or reused, and adopts each', async () => {
     const { ledger } = await freshLedger();
-    // One launch carries at most one decision per pool: the reused one belongs to a second pool.
+    // A launch carries at most one per-session decision per pool (perSessionLaunchDecisionIds has one
+    // per group selection), so the reused one here belongs to a second pool.
     await record(ledger, 'reused-c', { profileId: 'c', groupId: 'g2' });
     await record(ledger, 'owned-d', { profileId: 'a', origin: 'spawn' });
-    const custody = runtimeFor(ledger, () => []).createSpawnCustody();
+    const custody = runtimeFor(ledger, () => []).createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['owned-d']);
     custody.claimLaunched(['reused-c', 'owned-d']);
     await custody.markLaunchAttempted();

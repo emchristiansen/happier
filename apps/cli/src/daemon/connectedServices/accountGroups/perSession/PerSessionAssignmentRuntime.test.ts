@@ -157,7 +157,7 @@ describe('PerSessionAssignmentRuntime', () => {
     const ledger = new PerSessionAssignmentLedger(await ledgerAt());
     await ledger.recordProposal({ decisionId: 'launched', sessionId: 'csm_4', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('launched', 'a'), nowMs: 0 });
     const runtime0 = runtimeFor({ ledger, api: reservationApi() });
-    const custody = runtime0.createSpawnCustody();
+    const custody = runtime0.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['launched']);
     await custody.recordRunner({ pid: 4242, processInstanceFingerprint: 'linux-proc:1' });
     expect(ledger.get('launched')?.runner).toEqual({ pid: 4242, processInstanceFingerprint: 'linux-proc:1' });
@@ -181,10 +181,10 @@ describe('PerSessionAssignmentRuntime', () => {
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
 
-    const failed = runtime.createSpawnCustody();
+    const failed = runtime.createSpawnCustody({ launch: 'session_runner' });
     failed.claim(['never-launched']);
     await failed.releaseIfNeverLaunched();
-    const launched = runtime.createSpawnCustody();
+    const launched = runtime.createSpawnCustody({ launch: 'session_runner' });
     launched.claim(['launched']);
     await launched.recordRunner({ pid: 77 });
     await launched.releaseIfNeverLaunched();
@@ -451,7 +451,7 @@ describe('PerSessionAssignmentRuntime', () => {
     await ledger.recordProposal({ decisionId: 'attempted', sessionId: 'csm_7', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('attempted', 'a'), nowMs: 0 });
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['attempted']);
     await custody.markLaunchAttempted();
     await custody.releaseIfNeverLaunched();
@@ -533,7 +533,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
   it('commits spawn custody once, and a reloaded ledger names the launched runner', async () => {
     const { path, ledger } = await pendingLedger();
     const runtime = runtimeFor({ ledger, api: reservationApi() });
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['d']);
     custody.claimLaunched(['d']);
     await custody.recordRunner(runner);
@@ -551,7 +551,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
     const reporter = { pid: 77, processInstanceFingerprint: 'fp-77' };
     async function launchedByWrapper() {
       const { path, ledger } = await pendingLedger();
-      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, nowMs: 2 });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, launchKind: 'session_runner', nowMs: 2 });
       return { path, ledger, runtime: runtimeFor({ ledger, api: reservationApi() }) };
     }
 
@@ -589,7 +589,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
     it('is superseded by a later launch of the decision', async () => {
       const { ledger, runtime } = await launchedByWrapper();
       await runtime.recordWrapperReporter({ reporter, parent: wrapper });
-      await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d'], runner: { pid: 90, processInstanceFingerprint: 'fp-90' }, nowMs: 3 });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d'], runner: { pid: 90, processInstanceFingerprint: 'fp-90' }, launchKind: 'session_runner', nowMs: 3 });
       expect(ledger.get('d')?.launchedReporter).toBeUndefined();
       expect(runtime.isDecisionLaunchedInRunner('d', reporter)).toBe(false);
     });

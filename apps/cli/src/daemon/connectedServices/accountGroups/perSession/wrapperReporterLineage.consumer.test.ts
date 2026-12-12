@@ -23,7 +23,7 @@ async function fixture(launcher = { pid: 42, processInstanceFingerprint: 'linux-
     decisionId: 'd', proposalRevision: 1, profileId: 'alpha', reason: 'initial_sampled', fromProfileId: null,
     temperature: 1.5, offsetPercent: 10, probability: 0.5, decidedAtMs: 1, custody: 'reserved', observedReservationRevision: 1,
   } });
-  await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: launcher, nowMs: 2 });
+  await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: launcher, launchKind: 'session_runner', nowMs: 2 });
   const runtime = new PerSessionAssignmentRuntime({ ledger, ownerMachineId: 'm1', nowMs: () => 100, reservationApi: {} as never,
     listLiveDecisions: () => [], listLiveSubjectIds: () => new Set(), probeRunnerPresence: async () => 'present' });
   return { ledger, runtime, path };

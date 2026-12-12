@@ -2,7 +2,13 @@ import type { ConnectedServiceGroupMemberAssignmentReasonV1, ConnectedServiceId 
 
 import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedServices/connectedServiceAssignmentReservationApi';
 
-import { isSamePerSessionRunner, type PerSessionAssignmentLedger, type PerSessionAssignmentLedgerEntry, type PerSessionAssignmentRunner } from './PerSessionAssignmentLedger';
+import {
+  isSamePerSessionRunner,
+  type PerSessionAssignmentLedger,
+  type PerSessionAssignmentLedgerEntry,
+  type PerSessionAssignmentRunner,
+  type PerSessionLaunchKind,
+} from './PerSessionAssignmentLedger';
 import type { PerSessionSpawnAssignmentDeps } from './resolvePerSessionGroupMemberForSpawn';
 
 /** Lease a live decision holds on the shared resource; renewed well before it lapses. */
@@ -299,18 +305,29 @@ export class PerSessionAssignmentRuntime {
   }
 
   /**
-   * The adoption rule, one for every backend: a pending decision the daemon launched a runner for is
-   * adopted. The launch record (`currentRunnerOf`: the runner the daemon started carrying it, written
-   * only once that process exists) proves the runner runs on the decision's member home, because
-   * spawn materializes exactly that home for it. A decision a later one replaces is no session's
-   * target and is never adopted. The tick passes `skipAbsentRunners`: a launch whose runner is proved
-   * gone is retired by the release pass instead. A failure partway is completed by the next tick.
+   * The adoption rule, one for every backend: a pending decision the daemon launched the session's
+   * runner for is adopted. The launch record (`currentRunnerOf`: the runner the daemon started
+   * carrying it, written only once that process exists) proves the runner runs on the decision's
+   * member home, because spawn materializes exactly that home for it. Not adopted:
+   * - a launch of an execution run (`launchKind`): it materialized a run home, not the session
+   *   runner's, so the session does not serve on it; its decision retires with its runner;
+   * - a decision a later one replaces: it is no session's target;
+   * - a decision older than an applied decision of the same session and pool: the session already
+   *   serves on a later choice (a launch record surviving from before it).
+   * The tick passes `skipAbsentRunners`: a launch whose runner is proved gone is retired by the
+   * release pass instead. A failure partway is completed by the next tick.
    */
   private async adoptLaunched(decisionIds: ReadonlyArray<string>, options: Readonly<{ skipAbsentRunners: boolean }>): Promise<void> {
     for (const decisionId of decisionIds) {
       const entry = this.input.ledger.get(decisionId);
       const launched = entry ? currentRunnerOf(entry) : undefined;
-      if (!entry || entry.state !== 'pending' || !launched || this.input.ledger.isReplaced(decisionId)) continue;
+      if (!entry || entry.state !== 'pending' || !launched || entry.launchKind === 'execution_run'
+        || this.input.ledger.isReplaced(decisionId)) continue;
+      const servesLaterChoice = this.input.ledger.list().some((other) => (
+        other.decisionId !== decisionId && other.state === 'applied' && sameSubject(other, entry)
+        && other.proposal.decidedAtMs > entry.proposal.decidedAtMs
+      ));
+      if (servesLaterChoice) continue;
       if (options.skipAbsentRunners && await this.runnerProvedAbsent(launched)) continue;
       this.log('per_session_decision_adopted_at_launch', { decisionId, sessionId: entry.sessionId, pid: launched.pid });
       try {
@@ -350,7 +367,7 @@ export class PerSessionAssignmentRuntime {
    * pre-launch failure). Once a launch was attempted, an unconfirmed outcome (no pid, hosted launch
    * unconfirmed, failed disposal) keeps custody until the runner's retirement is proved.
    */
-  createSpawnCustody(): PerSessionSpawnCustody {
+  createSpawnCustody(input: Readonly<{ launch: PerSessionLaunchKind }>): PerSessionSpawnCustody {
     let decisionIds: ReadonlyArray<string> = [];
     let launchedDecisionIds: ReadonlyArray<string> = [];
     let launchAttempted = false;
@@ -366,10 +383,10 @@ export class PerSessionAssignmentRuntime {
       recordRunner: async (runner) => {
         launchAttempted = true;
         await this.input.ledger.recordSpawnCustody({
-          spawnDecisionIds: decisionIds, launchedDecisionIds, runner, nowMs: this.input.nowMs(),
+          spawnDecisionIds: decisionIds, launchedDecisionIds, runner, launchKind: input.launch, nowMs: this.input.nowMs(),
         });
-        // The runner exists on these decisions' member homes: they are adopted now. A failure here is
-        // completed by the renewal tick from the launch record just written.
+        // A session runner now exists on these decisions' member homes: they are adopted now (an
+        // execution run's are not). A failure here is completed by the renewal tick from the launch record.
         await this.adoptLaunched([...new Set([...decisionIds, ...launchedDecisionIds])], { skipAbsentRunners: false });
       },
       releaseIfNeverLaunched: async () => {
@@ -586,8 +603,21 @@ export class PerSessionAssignmentRuntime {
     }
     const listedConversions = this.input.listProvedSharedConversions?.() ?? [];
     const conversions = [...this.settledConversions.values(), ...listedConversions];
-    const live = new Map(this.input.listLiveDecisions()
-      .filter((decision) => !isRetiredByProvedConversion(decision, conversions))
+    // The adoption rule, completed from the durable launch record: a launch whose adoption did not
+    // finish (a crash or failed write after the runner was recorded), and a decision launched before
+    // this rule held, are adopted while their runner is not proved gone.
+    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { skipAbsentRunners: true });
+    const adoptedStates = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry.state]));
+    const listed = this.input.listLiveDecisions().filter((decision) => !isRetiredByProvedConversion(decision, conversions));
+    // A binding not yet rewritten after an adoption still names, as its applied member, the decision
+    // that adoption replaced (and released). That member is superseded, not live: it is neither
+    // rebuilt nor renewed, and the release pass settles it.
+    const poolOf = (decision: PerSessionLiveDecision) => `${decision.subjectId}\u0000${decision.serviceId}\u0000${decision.groupId}`;
+    const adoptedTargetPools = new Set(listed
+      .filter((decision) => !decision.applied && adoptedStates.get(decision.decisionId) === 'applied')
+      .map(poolOf));
+    const live = new Map(listed
+      .filter((decision) => !(decision.applied && adoptedTargetPools.has(poolOf(decision))))
       .map((decision) => [decision.decisionId, decision]));
     let entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
 
@@ -600,11 +630,6 @@ export class PerSessionAssignmentRuntime {
       if (decision.applied && entry.state !== 'applied') await this.input.ledger.markApplied(decision.decisionId, nowMs);
       await this.recordServingRunner(decision, entry);
     }
-
-    // The adoption rule, completed from the durable launch record: a launch whose adoption did not
-    // finish (a crash or failed write after the runner was recorded), and a decision launched before
-    // this rule held, are adopted while their runner is not proved gone.
-    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { skipAbsentRunners: true });
 
     // Durable settlement (spec A.5 T20, A.4 Migration): completes adoption and conversion
     // settlement that an earlier callback did not finish (crash or failure partway).
