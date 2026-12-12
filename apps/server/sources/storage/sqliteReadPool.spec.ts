@@ -10,8 +10,11 @@ import {
     routeSqliteDbProperty,
     SQLITE_READ_POOL_MODEL_OPERATIONS,
     SQLITE_READ_POOL_PROMETHEUS_PREFIX,
+    sqliteReadConnectionReopenWaitMs,
+    SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS,
     sumPrometheusExpositions,
     WRITE_CLIENT_STATEMENT_METHODS,
+    type SqliteReadConnectionsOptions,
     type WriteConnectionAccess,
 } from "./sqliteReadPool";
 import type { SqliteStatementName } from "./sqliteWriteTurns";
@@ -359,13 +362,24 @@ describe("createSqliteReadConnections", () => {
         };
     }
 
+    function poolOptions(overrides: Partial<SqliteReadConnectionsOptions> = {}): SqliteReadConnectionsOptions {
+        return {
+            open: async () => {},
+            isConnectionFailure: () => false,
+            onUnhealthy: () => {},
+            onReopenFailed: () => {},
+            onReopened: () => {},
+            ...overrides,
+        };
+    }
+
     async function flush(): Promise<void> {
         for (let i = 0; i < 5; i += 1) await Promise.resolve();
     }
 
     it("runs a read on a free connection, and queues it in order for the next to come free", async () => {
         const clients = [heldClient("r0"), heldClient("r1"), heldClient("r2")];
-        const read = createSqliteReadConnections(clients) as unknown as { account: { findMany: () => Promise<string>; fields: unknown } };
+        const read = createSqliteReadConnections(clients, poolOptions()) as unknown as { account: { findMany: () => Promise<string>; fields: unknown } };
         const calls = () => clients.map((client) => client.findMany.mock.calls.length);
         const first = read.account.findMany();
         const second = read.account.findMany();
@@ -403,7 +417,7 @@ describe("createSqliteReadConnections", () => {
     it("frees a connection whose read fails", async () => {
         const clients = [heldClient("r0"), heldClient("r1")];
         clients[0]!.account.findMany = vi.fn(async () => { throw new Error("boom"); });
-        const read = createSqliteReadConnections(clients) as unknown as { account: { findMany: () => Promise<string> } };
+        const read = createSqliteReadConnections(clients, poolOptions()) as unknown as { account: { findMany: () => Promise<string> } };
         await expect(read.account.findMany()).rejects.toThrow("boom");
         const next = read.account.findMany();
         await flush();
@@ -411,9 +425,130 @@ describe("createSqliteReadConnections", () => {
         await expect(next).rejects.toThrow("boom");
     });
 
+    it("takes a connection that fails outside a query out of rotation and reopens it after at least 60 s", async () => {
+        vi.useFakeTimers();
+        try {
+            const clients = [heldClient("r0"), heldClient("r1")];
+            const broken = vi.fn(async () => { throw new Error("engine gone"); });
+            clients[0]!.account.findMany = broken;
+            const opened: object[] = [];
+            const events: string[] = [];
+            const read = createSqliteReadConnections(clients, poolOptions({
+                isConnectionFailure: () => true,
+                open: async (client) => { opened.push(client); },
+                onUnhealthy: (index) => events.push(`unhealthy ${index}`),
+                onReopened: (index) => events.push(`reopened ${index}`),
+            })) as unknown as { account: { findMany: () => Promise<string> } };
+            await expect(read.account.findMany()).rejects.toThrow("engine gone");
+            expect(events).toEqual(["unhealthy 0"]);
+            // Connection 0 is skipped while connection 1 is healthy, even though 0 is the lowest-numbered.
+            const second = read.account.findMany();
+            await flush();
+            expect(broken).toHaveBeenCalledTimes(1);
+            clients[1]!.releaseOne();
+            await expect(second).resolves.toBe("r1:findMany");
+            // A read waits for healthy connection 1 rather than take unhealthy connection 0.
+            const held = read.account.findMany();
+            const queued = read.account.findMany();
+            await flush();
+            expect(broken).toHaveBeenCalledTimes(1);
+            clients[1]!.releaseOne();
+            await expect(held).resolves.toBe("r1:findMany");
+            await flush();
+            clients[1]!.releaseOne();
+            await expect(queued).resolves.toBe("r1:findMany");
+            await vi.advanceTimersByTimeAsync(SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS - 1);
+            expect(clients[0]!.$disconnect).not.toHaveBeenCalled();
+            clients[0]!.account.findMany = clients[0]!.findMany;
+            await vi.advanceTimersByTimeAsync(1);
+            await flush();
+            // The reopen disconnects the client, then opens it again with its PRAGMA.
+            expect(clients[0]!.$disconnect).toHaveBeenCalledTimes(1);
+            expect(opened).toEqual([clients[0]]);
+            expect(events).toEqual(["unhealthy 0", "reopened 0"]);
+            const afterReopen = read.account.findMany();
+            await flush();
+            clients[0]!.releaseOne();
+            await expect(afterReopen).resolves.toBe("r0:findMany");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a connection whose read fails in its query", async () => {
+        const clients = [heldClient("r0"), heldClient("r1")];
+        clients[0]!.account.findMany = vi.fn(async () => { throw new Error("no such row"); });
+        const onUnhealthy = vi.fn();
+        const read = createSqliteReadConnections(clients, poolOptions({ isConnectionFailure: () => false, onUnhealthy })) as unknown as {
+            account: { findMany: () => Promise<string> };
+        };
+        await expect(read.account.findMany()).rejects.toThrow("no such row");
+        await expect(read.account.findMany()).rejects.toThrow("no such row");
+        expect(onUnhealthy).not.toHaveBeenCalled();
+    });
+
+    it("uses unhealthy connections while none is healthy, and backs off each failed reopen", async () => {
+        vi.useFakeTimers();
+        try {
+            const clients = [heldClient("r0")];
+            clients[0]!.account.findMany = vi.fn(async () => { throw new Error("engine gone"); });
+            const nextAttempts: number[] = [];
+            const read = createSqliteReadConnections(clients, poolOptions({
+                isConnectionFailure: () => true,
+                open: async () => { throw new Error("still gone"); },
+                onReopenFailed: (_index, _err, nextAttemptMs) => nextAttempts.push(nextAttemptMs),
+            })) as unknown as { account: { findMany: () => Promise<string> }; $disconnect: () => Promise<void> };
+            await expect(read.account.findMany()).rejects.toThrow("engine gone");
+            // No healthy connection: the read runs on the unhealthy one rather than wait for its reopen.
+            await expect(read.account.findMany()).rejects.toThrow("engine gone");
+            await vi.advanceTimersByTimeAsync(60_000);
+            await vi.advanceTimersByTimeAsync(120_000);
+            await vi.advanceTimersByTimeAsync(240_000);
+            await vi.advanceTimersByTimeAsync(480_000);
+            await vi.advanceTimersByTimeAsync(960_000);
+            await vi.advanceTimersByTimeAsync(960_000);
+            expect(nextAttempts).toEqual([120_000, 240_000, 480_000, 960_000, 960_000, 960_000]);
+            await read.$disconnect();
+            const disconnects = clients[0]!.$disconnect.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(10 * 960_000);
+            // After $disconnect, nothing reopens.
+            expect(clients[0]!.$disconnect.mock.calls.length).toBe(disconnects);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reopens a connection that a read holds when its reopen comes due, once the read releases it", async () => {
+        vi.useFakeTimers();
+        try {
+            const clients = [heldClient("r0")];
+            clients[0]!.account.findMany = vi.fn(async () => { throw new Error("engine gone"); });
+            const read = createSqliteReadConnections(clients, poolOptions({ isConnectionFailure: () => true })) as unknown as {
+                account: { findMany: () => Promise<string> };
+            };
+            await expect(read.account.findMany()).rejects.toThrow("engine gone");
+            // The only connection is unhealthy, so the next read runs on it and holds it past the 60 s.
+            clients[0]!.account.findMany = clients[0]!.findMany;
+            const holding = read.account.findMany();
+            await vi.advanceTimersByTimeAsync(SQLITE_READ_CONNECTION_REOPEN_FIRST_WAIT_MS);
+            expect(clients[0]!.$disconnect).not.toHaveBeenCalled();
+            clients[0]!.releaseOne();
+            await expect(holding).resolves.toBe("r0:findMany");
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clients[0]!.$disconnect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("waits from 60 s and doubles to 16 minutes", () => {
+        expect([0, 1, 2, 3, 4, 5, 9].map(sqliteReadConnectionReopenWaitMs))
+            .toEqual([60_000, 120_000, 240_000, 480_000, 960_000, 960_000, 960_000]);
+    });
+
     it("connects and disconnects every read connection", async () => {
         const clients = [heldClient("r0"), heldClient("r1"), heldClient("r2")];
-        const read = createSqliteReadConnections(clients);
+        const read = createSqliteReadConnections(clients, poolOptions());
         await read.$connect();
         await read.$disconnect();
         for (const client of clients) {
@@ -423,7 +558,7 @@ describe("createSqliteReadConnections", () => {
     });
 
     it("adds up the read connections' metrics, and db prefixes them once", async () => {
-        const read = createSqliteReadConnections([heldClient("r0"), heldClient("r1"), heldClient("r0")]);
+        const read = createSqliteReadConnections([heldClient("r0"), heldClient("r1"), heldClient("r0")], poolOptions());
         const db = routed(fakeClient("write"), read as unknown as FakeClient);
         const text = await db.$metrics.prometheus();
         expect(text).toContain(`\n${SQLITE_READ_POOL_PROMETHEUS_PREFIX}prisma_pool_connections_open 3\n`);
@@ -448,7 +583,7 @@ describe("createSqliteReadConnections", () => {
     });
 
     it("refuses an empty set of read connections", () => {
-        expect(() => createSqliteReadConnections([])).toThrow(/at least one read connection/);
+        expect(() => createSqliteReadConnections([], poolOptions())).toThrow(/at least one read connection/);
     });
 });
 
