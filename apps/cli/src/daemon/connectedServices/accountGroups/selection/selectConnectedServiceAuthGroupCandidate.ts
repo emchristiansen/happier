@@ -365,13 +365,10 @@ function ageElapsedExhaustedAllowances(
   };
 }
 
-/**
- * per_session_uniform: the last known snapshot (whatever its age) has a usage window at or over its limit
- * whose reset is still in the future. Once the reset has passed the reading says nothing (unknown).
- */
+/** Subscription pools need positive evidence of a reset before disregarding a spent reading. */
 export function hasSpentUsageWindowAwaitingReset(snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null | undefined, nowMs: number): boolean {
-  return (snapshot?.meters ?? []).some((meter) => isQuotaMeter(meter) && meterIsExhausted(meter)
-    && meter.resetAtMs !== null && meter.resetAtMs > nowMs);
+  const current = ageElapsedExhaustedAllowances(snapshot ?? null, nowMs);
+  return current !== null && resolveConnectedServiceAuthGroupQuotaUsability(current) !== 'included';
 }
 
 /**
@@ -810,6 +807,7 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
   }> = [];
 
   const hardLimitRecovery = params.switchReason === 'usage_limit' || params.switchReason === 'same_provider_account_exhausted';
+  const subscriptionOnly = params.creditsDoNotCountAsQuota === true || params.policy.strategy === 'per_session_uniform';
   const acceptLastKnownQuota = hardLimitRecovery || params.acceptLastKnownQuota === true;
   for (const member of params.members) {
     const state = params.memberStatesByProfileId.get(member.profileId) ?? null;
@@ -817,7 +815,7 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       ? state?.quotaSnapshot ?? null
       : null;
     const observedQuotaSnapshot = freshQuotaSnapshot ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : null);
-    const quotaSnapshot = acceptLastKnownQuota
+    const quotaSnapshot = acceptLastKnownQuota || subscriptionOnly
       ? ageElapsedExhaustedAllowances(observedQuotaSnapshot, params.nowMs) : observedQuotaSnapshot;
     const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
       state,
@@ -935,18 +933,11 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       });
       continue;
     }
-    // per_session_uniform is subscription-only: a spent allowance on any window excludes the member even
-    // when provider credits remain, so credits are never spent. Other strategies keep credits_only usable.
-    const creditsDoNotCountAsQuota = params.creditsDoNotCountAsQuota === true || params.policy.strategy === 'per_session_uniform';
-    // The credits_only test reads the last known snapshot whatever its age: a member last seen spent-with-credits
-    // stays out until a fresh reading shows otherwise.
-    const lastKnownSnapshot = creditsDoNotCountAsQuota ? state?.quotaSnapshot ?? null : null;
-    const staleCreditBacked = quotaSnapshot === null && lastKnownSnapshot !== null
-      && resolveConnectedServiceAuthGroupQuotaUsability(lastKnownSnapshot) === 'credits_only';
-    const staleSpentAwaitingReset = creditsDoNotCountAsQuota && quotaSnapshot === null
-      && hasSpentUsageWindowAwaitingReset(state?.quotaSnapshot, params.nowMs);
-    const blockingSnapshot = staleCreditBacked || staleSpentAwaitingReset ? lastKnownSnapshot : quotaSnapshot;
-    if (blockingSnapshot && (creditsDoNotCountAsQuota
+    // Staleness alone cannot end a spent window, even when a probe failed.
+    const blockingSnapshot = subscriptionOnly
+      ? ageElapsedExhaustedAllowances(state?.quotaSnapshot ?? null, params.nowMs)
+      : quotaSnapshot;
+    if (blockingSnapshot && (subscriptionOnly
       ? resolveConnectedServiceAuthGroupQuotaUsability(blockingSnapshot) !== 'included'
       : isQuotaExhausted(blockingSnapshot))) {
       const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(blockingSnapshot, effectiveState, params.nowMs);
@@ -1224,11 +1215,10 @@ const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown
 /**
  * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
  * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
- * least load are equally likely. Load is live sessions plus this session's recent failed attempts on
- * the member. Unknown or stale quota is eligible; no score or threshold weights the draw, because
- * quota readings lag. Load does not lag, so the draw spreads sessions instead of piling them on one
- * member (2026-12-05: about ten sessions landed on one member and filled its 5-hour window), and a
- * member that fails every session is not the favourite of every redraw.
+ * least load are equally likely.
+ * Load counts live sessions plus this session's recent failures on the member.
+ * Missing quota is eligible, but a spent window stays spent until reset or a newer reading.
+ * Load spreads sessions even when quota readings lag (2026-12-05, ten sessions on one account).
  */
 function selectPerSessionUniformCandidate(input: Readonly<{
   params: Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0];
@@ -1247,11 +1237,6 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   let selected: ConnectedServiceAuthGroupCandidate | null = null;
   let decision: ConnectedServiceAuthGroupPerSessionDecision | undefined;
   let candidates = input.candidates;
-  // Subscription-only: a member whose last known quota is spent but credit-backed is never drawn, not even in the restart set.
-  const spendsCredits = (profileId: string) => {
-    const snapshot = params.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
-    return Boolean(snapshot) && resolveConnectedServiceAuthGroupQuotaUsability(snapshot!) === 'credits_only';
-  };
   // A usage limit nothing has ended is known exhaustion, never a transient hint.
   const usageLimitStands = (profileId: string) => {
     const state = params.memberStatesByProfileId.get(profileId) ?? null;
@@ -1260,12 +1245,12 @@ function selectPerSessionUniformCandidate(input: Readonly<{
       state, quotaSnapshot: freshSnapshot, quotaFreshnessMs: params.quotaFreshnessMs, policy: params.policy, nowMs: params.nowMs,
     }), params.nowMs);
   };
-  // Failover hops indefinitely: quota readings lag, so eligibility is only a hint. When every other
-  // member is excluded for a transient reason only (cooldown, a reading of spent quota with no
-  // reset ahead, capacity), the hop starts over from that full set (never the member that just
-  // failed, never disabled, held or credential-dead, never one whose usage limit stands).
+  // Retry transient failures only when the latest applicable windows permit another turn.
   if (candidates.length === 0 && params.switchReason) {
-    const transient = new Set(input.excluded.filter((entry) => UNIFORM_FAILOVER_RESTART_REASONS.has(entry.reason) && !spendsCredits(entry.profileId) && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(entry.profileId)?.quotaSnapshot, params.nowMs) && !usageLimitStands(entry.profileId)).map((entry) => entry.profileId));
+    const transient = new Set(input.excluded.filter(({ reason, profileId }) =>
+      UNIFORM_FAILOVER_RESTART_REASONS.has(reason)
+      && !hasSpentUsageWindowAwaitingReset(params.memberStatesByProfileId.get(profileId)?.quotaSnapshot, params.nowMs)
+      && !usageLimitStands(profileId)).map(({ profileId }) => profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
   if (candidates.length > 0) {

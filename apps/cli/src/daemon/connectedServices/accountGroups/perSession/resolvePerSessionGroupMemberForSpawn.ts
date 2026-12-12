@@ -15,7 +15,7 @@ import {
   hasSpentUsageWindowAwaitingReset,
   selectConnectedServiceAuthGroupCandidate,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
-import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
+import type { PerSessionStaleQuotaRefresher } from './refreshStaleMemberQuotaBeforeDraw';
 import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
@@ -24,6 +24,7 @@ import type { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 
 /** Daemon facilities a per_session_softmax spawn needs; absent means this host cannot serve one. */
 export type PerSessionSpawnAssignmentDeps = Readonly<{
+  refreshStaleQuota?: PerSessionStaleQuotaRefresher;
   ledger: PerSessionAssignmentLedger;
   ownerMachineId: string;
   reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -95,7 +96,7 @@ export function isPerSessionMemberEligible(
   nowMs: number,
   quotaFreshnessMs: number,
   requiredModelIds: ReadonlyArray<string>,
-  /** per_session_uniform failover: a transient exclusion (cooldown, spent or lagging quota, capacity) is a hint, not a refusal. */
+  /** per_session_uniform failover: a transient exclusion (cooldown, deferred probe, capacity) is a hint, not a refusal. */
   transientExclusionsAllowed = false,
 ): boolean {
   const member = state.members.find((candidate) => candidate.profileId === profileId);
@@ -118,7 +119,6 @@ export function isPerSessionMemberEligible(
   // target whose Fable week is spent is not kept for a Fable session.
   const rawSnapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
   const snapshot = rawSnapshot ? scopeConnectedServiceAuthGroupQuotaSnapshotToModels(rawSnapshot, requiredModelIds) : rawSnapshot;
-  if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
   // A recorded usage limit is known exhaustion, not a transient hint: no strategy may draw the member
   // while it stands (hasRecordedUsageLimitAwaitingReset: until its declared reset, or, with none, until
@@ -181,10 +181,25 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       'a per-session assignment requires the spawned session id');
   }
   const sessionId = input.sessionId;
+  // Refresh before replay and resume too, since both can return without making a new reservation.
+  let state = input.state;
+  if (state.policy.strategy === 'per_session_uniform' && input.deps?.refreshStaleQuota && input.reloadState) {
+    const reload = input.reloadState;
+    state = await input.deps.refreshStaleQuota({
+      serviceId: input.serviceId, state, nowMs: input.nowMs(), quotaFreshnessMs: input.quotaFreshnessMs,
+      reason: 'spawn', deadlineAtMs: input.deadlineAtMs,
+      rebuildState: async () => {
+        const fresh = await reload();
+        if (!fresh) throw new ConnectedServicePerSessionSpawnError('per_session_target_revalidation_unavailable',
+          `group state for ${input.serviceId}/${input.groupId} could not be re-read after probing quota`);
+        return fresh;
+      },
+    });
+  }
   const nowMs = input.nowMs();
 
   // Resume: the same session's own assignment, revalidated.
-  const eligible = (profileId: string) => isPerSessionMemberEligible(input.state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
+  const eligible = (profileId: string) => isPerSessionMemberEligible(state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
   // A decision a later one replaced is no session's target (PerSessionAssignmentLedger.isReplaced):
   // reusing it made every switch's currentness check refuse it as superseded, without end.
   const replaced = (decisionId: string | undefined) => Boolean(decisionId && input.deps?.ledger.isReplaced(decisionId));
@@ -238,7 +253,6 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
         + 'it keeps custody until its child registers or is proved gone');
     }
   }
-  let state = input.state;
   for (let attempt = 1; ; attempt += 1) {
     const decisionId = resumeProposal?.decisionId ?? `spawn-${sessionId}-${input.nowMs().toString(36)}${attempt > 1 ? `-${attempt}` : ''}`;
     const decision = await decidePerSessionGroupMemberUntilSettled({

@@ -612,6 +612,7 @@ import { resolveEffectiveProviderStateMode } from './connectedServices/stateShar
 import { listProviderActivityRecoveryIdentitiesFromRuntimeBindings } from './connectedServices/continuation/continuationRecoveryIdentity';
 import {
   hasTrackedConnectedServiceGroupBinding,
+  readLiveConnectedServiceBinding,
   resolveTrackedConnectedServiceBindingsRaw,
 } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { materializeSessionConnectedServiceRuntimeAuthSelection } from './connectedServices/sessionAuthSwitch/materializeSessionConnectedServiceRuntimeAuthSelection';
@@ -2211,7 +2212,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         if (event === 'per_session_decision_trace') logger.infoFile(`[ConnectedServices] ${event}`, detail);
         else logger.debug(`[ConnectedServices] ${event}`, detail);
       };
-      // One stale-quota refresher for every per-session failover draw in this daemon (dedupes probes).
+      // One stale-quota refresher for spawn, switch-account and failover draws in this daemon (dedupes probes).
       const perSessionStaleQuotaRefresher = createPerSessionStaleQuotaRefresher({
         probe: async (probeInput) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(probeInput),
         logProbeFailure: (detail) => {
@@ -2268,6 +2269,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       // Per-session recovery state that outlives one failure call (refused decisions, pick turns).
       const perSessionFailoverDaemonState = new PerSessionFailoverDaemonState();
       const perSessionAssignmentRuntime = new PerSessionAssignmentRuntime({
+        refreshStaleQuota: perSessionStaleQuotaRefresher,
         ledger: new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(configuration.activeServerDir)),
         ownerMachineId: machineId,
         reservationApi: api.connectedServiceAssignmentReservations,
@@ -8605,6 +8607,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               const model = tracked.spawnOptions?.modelId ?? tracked.happySessionMetadataFromLocalWebhook?.modelOverrideV1?.modelId;
               const selected = await prepareSessionSwitchAccount({
                 serviceId: drawForService, bindings: input.bindings,
+                liveBinding: readLiveConnectedServiceBinding(tracked, drawForService),
                 spawn: {
                   api, accountUsageStore: providerAccountUsageStore, runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
                   quotaFreshnessMs: controlSwitchQuotaFreshnessMs, nowMs, sessionId,

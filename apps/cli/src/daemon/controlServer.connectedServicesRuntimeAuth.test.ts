@@ -58,11 +58,11 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     { selection: 'group', assignment: 'confirmed member', profileId: 'serving' },
     { selection: 'profile', assignment: 'confirmed member', profileId: 'serving' },
     { selection: 'group', assignment: 'pending only', profileId: null },
-  ] as const)('reports the webhook $assignment without switching from a $selection spawn', async ({ selection, profileId }) => {
+  ] as const)('rechecks the webhook $assignment through admission from a $selection spawn', async ({ selection, profileId }) => {
     const spawnBinding = selection === 'group'
       ? { source: 'connected', selection, groupId: 'codex-all', initialProfileId: 'initial' } as const
       : { source: 'connected', selection, profileId: 'stale' } as const;
-    const handler = vi.fn(async () => ({ ok: true, profileId: 'switched' }));
+    const handler = vi.fn(async () => ({ ok: false, errorCode: 'no_eligible_member' }));
     const app = createDaemonControlApp({
       machineId: 'machine', controlToken: 'test-control',
       getChildren: () => [{
@@ -91,10 +91,8 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         method: 'POST', url: '/session/switch-account', headers: { 'x-happier-daemon-token': 'test-control' },
         payload: { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } },
       });
-      expect(response.json()).toEqual(profileId
-        ? { ok: true, profileId }
-        : { ok: true, profileId: null, groupId: 'codex-all' });
-      expect(handler).not.toHaveBeenCalled();
+      expect(response.json()).toEqual({ ok: false, errorCode: 'no_eligible_member' });
+      expect(handler).toHaveBeenCalledOnce();
     } finally {
       await app.close();
     }
@@ -125,13 +123,13 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
       expect(handler).not.toHaveBeenCalled();
       const same = await app.inject({ method: 'POST', url, headers,
         payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
-      expect(same.json()).toEqual({ ok: true, profileId: 'serving' });
+      expect(same.json()).toEqual({ ok: true, profileId: 'available' });
       delete trackedBinding.appliedProfileId;
       trackedBinding.profileId = 'requested-fallback';
       const unassigned = await app.inject({ method: 'POST', url, headers,
         payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
-      expect(unassigned.json()).toEqual({ ok: true, groupId: 'existing', profileId: null });
-      expect(handler).not.toHaveBeenCalled();
+      expect(unassigned.json()).toEqual({ ok: true, profileId: 'available' });
+      expect(handler).toHaveBeenCalledTimes(2);
       const success = await app.inject({ method: 'POST', url, payload, headers });
       expect(success.json()).toEqual({ ok: true, profileId: 'available' });
       expect(handler).toHaveBeenCalledWith({ sessionId: 'live', agentId: 'codex', bindings: { v: 1,

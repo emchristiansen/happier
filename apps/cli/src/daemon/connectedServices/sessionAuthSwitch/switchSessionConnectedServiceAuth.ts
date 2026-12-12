@@ -32,7 +32,11 @@ import {
   readConnectedServiceChildSelectionsFromEnv,
   type ConnectedServiceChildSelection,
 } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
-import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
+import {
+  readAppliedGroupProfileId,
+  readLiveConnectedServiceBinding,
+  resolveTrackedConnectedServiceBindingsRaw,
+} from '../trackedSessionConnectedServiceBindings';
 import {
   isRetryableConnectedServiceCredentialApplyFailure,
   readConnectedServiceAuthGenerationApplyFailure,
@@ -2348,6 +2352,16 @@ export async function switchSessionConnectedServiceAuth(
       const previousBindings = readConnectedServiceBindingsOrEmpty(
         resolveTrackedConnectedServiceBindingsRaw(tracked),
       );
+      if (prepared) {
+        // Compare the replacement with the adopted member, even when the launch copy names the replacement.
+        for (const serviceId of normalized.effectiveByServiceId.keys()) {
+          const live = readLiveConnectedServiceBinding(tracked, serviceId);
+          if (!live) continue;
+          previousBindings.bindingsByServiceId[serviceId] = live.source === 'connected' && live.selection === 'group'
+            ? { ...live, profileId: readAppliedGroupProfileId(live) ?? undefined }
+            : live;
+        }
+      }
       const previousByServiceId = previousEffectiveBindings(previousBindings);
       if (prepared) {
         // The local command changes one service and preserves all other applied bindings verbatim.

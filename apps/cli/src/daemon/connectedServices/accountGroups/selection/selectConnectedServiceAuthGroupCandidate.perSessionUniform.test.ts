@@ -25,6 +25,7 @@ function withMeters(...meters: ConnectedServiceAuthGroupQuotaMeterSnapshot[]): C
 
 function select(input: Readonly<{
   members: string[];
+  requiredModelIds?: string[];
   states?: Record<string, ConnectedServiceAuthGroupMemberRuntimeState>;
   disabled?: string[];
   held?: string[];
@@ -42,6 +43,7 @@ function select(input: Readonly<{
     quotaFreshnessMs: 300_000,
     activeProfileId: input.currentProfileId ?? null,
     policy,
+    requiredModelIds: input.requiredModelIds ?? [],
     members: input.members.map((profileId, index) => ({
       profileId, priority: index + 1, createdAtMs: index + 1, enabled: !(input.disabled ?? []).includes(profileId),
     })),
@@ -53,6 +55,27 @@ function select(input: Readonly<{
 }
 
 describe('per_session_uniform selection', () => {
+  it('keeps stale weekly exhaustion without a reset out of draws and failover restarts', () => {
+    for (const meterId of ['seven_day', 'gemini-weekly']) {
+      const states = { spent: { quotaSnapshot: { capturedAtMs: NOW - 400_000,
+        meters: [meter('five_hour', 80), { ...meter(meterId, 0), resetAtMs: null }] } } };
+      for (const switchReason of [undefined, 'usage_limit']) {
+        expect(select({ members: ['spent', 'held'], held: ['held'], states, switchReason }).reason).toBe('no_eligible_members');
+      }
+    }
+  });
+
+  it('honors a model week only for its model and releases it exactly at reset', () => {
+    const pick = (model: string, resetAtMs: number) => select({
+      members: ['a'], requiredModelIds: [model],
+      states: { a: { quotaSnapshot: { capturedAtMs: NOW - 10, meters: [meter('five_hour', 80)],
+        modelScopedMeters: [{ modelScope: 'fable', meter: { ...meter('weekly_scoped', 0), resetAtMs } }] } } },
+    }).selected;
+    expect(pick('claude-fable-5', NOW + 1)).toBeNull();
+    expect(pick('claude-opus-5', NOW + 1)?.profileId).toBe('a');
+    expect(pick('claude-fable-5', NOW)?.profileId).toBe('a');
+  });
+
   it("counts the session's recent failed attempts as load, so a member that fails every session is not the favourite", () => {
     const states = { a: withMeters(meter('five_hour', 90)), b: withMeters(meter('five_hour', 90)) };
     // b holds no reservation because every session it gets fails at once.
@@ -78,7 +101,7 @@ describe('per_session_uniform selection', () => {
     expect([...decision!.probabilityByProfileId.values()].every((p) => Math.abs(p - 1 / 3) < 1e-12)).toBe(true);
   });
 
-  it('treats members with all-unknown quota as eligible', () => {
+  it('distinguishes missing quota from a stale zero balance', () => {
     const selection = select({ members: ['a', 'b'], uniformSample: 0.9 });
     expect(selection.selected?.profileId).toBe('b');
     expect(selection.reason).toBe('selected');
@@ -87,7 +110,7 @@ describe('per_session_uniform selection', () => {
       states: { a: { quotaSnapshot: { capturedAtMs: NOW - 10_000_000, effectiveRemainingPercent: 0 } } },
     });
     expect(stale.selected?.profileId).toBe('b');
-    expect(stale.excluded).toEqual([]);
+    expect(stale.excluded).toEqual([expect.objectContaining({ profileId: 'a', reason: 'quota_exhausted' })]);
   });
 
   it('keeps a known-quota member and an unknown-quota member in the same draw', () => {

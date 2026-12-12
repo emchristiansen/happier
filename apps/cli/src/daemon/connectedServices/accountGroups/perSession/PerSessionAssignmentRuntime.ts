@@ -186,6 +186,7 @@ export class PerSessionAssignmentRuntime {
   private tickInFlight: Promise<void> | null = null;
 
   constructor(private readonly input: Readonly<{
+    refreshStaleQuota?: PerSessionSpawnAssignmentDeps['refreshStaleQuota'];
     ledger: PerSessionAssignmentLedger;
     ownerMachineId: string;
     reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -209,6 +210,7 @@ export class PerSessionAssignmentRuntime {
 
   get spawnDeps(): PerSessionSpawnAssignmentDeps {
     return {
+      refreshStaleQuota: this.input.refreshStaleQuota,
       ledger: this.input.ledger,
       ownerMachineId: this.input.ownerMachineId,
       reservationApi: this.input.reservationApi,
