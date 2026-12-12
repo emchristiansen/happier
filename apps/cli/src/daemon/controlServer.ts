@@ -1,4 +1,3 @@
-import { readAppliedGroupProfileId, readLiveConnectedServiceBinding } from './connectedServices/trackedSessionConnectedServiceBindings';
 import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
@@ -1114,11 +1113,7 @@ export function createDaemonControlApp({
     if (!tracked) return { ok: false, errorCode: 'session_not_found' };
     const backend = resolveTrackedSessionBackendTarget(tracked);
     if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
-    const binding = readLiveConnectedServiceBinding(tracked, serviceId);
-    if (binding?.source === 'connected' && binding.selection === 'group' && binding.groupId === target.groupId) {
-      const profileId = readAppliedGroupProfileId(binding);
-      return profileId ? { ok: true, profileId } : { ok: true, profileId: null, groupId: target.groupId };
-    }
+    // Even the current group needs admission because its member may now be held or spent.
     return handleSessionConnectedServiceAuthSwitch({
       sessionId,
       agentId: backend.agentId,
