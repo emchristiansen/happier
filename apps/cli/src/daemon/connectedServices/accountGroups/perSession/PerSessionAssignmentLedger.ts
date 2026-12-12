@@ -69,6 +69,13 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    * activity (spec A.3). The decision still owns its session; only its reservation count ended.
    */
   reservationReleasedAtMs?: number;
+  /**
+   * A renewal of this still-pending decision found no reservation on the server (a definite
+   * `conflict`: the lease lapsed and was pruned). Renewal does not readmit a pending decision (admission
+   * is the decision owner's compare-and-swap, spec A.5 R2), so it is not renewed again while pending.
+   * The decision keeps custody of its session; adoption recreates its reservation as applied.
+   */
+  pendingReservationLapsedAtMs?: number;
 }>;
 
 export type PerSessionAssignmentRunner = Readonly<{ pid: number; processInstanceFingerprint?: string }>;
@@ -153,7 +160,7 @@ export class PerSessionAssignmentLedger {
   }
 
   async recordProposal(
-    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs'>
+    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs' | 'pendingReservationLapsedAtMs'>
       & Readonly<{ nowMs: number }>,
   ): Promise<void> {
     await this.mutate(() => {
@@ -174,6 +181,7 @@ export class PerSessionAssignmentLedger {
         ...(previous?.carrierRunner ? { carrierRunner: previous.carrierRunner } : {}),
         ...(previous?.firstProviderActivityAtMs === undefined ? {} : { firstProviderActivityAtMs: previous.firstProviderActivityAtMs }),
         ...(previous?.reservationReleasedAtMs === undefined ? {} : { reservationReleasedAtMs: previous.reservationReleasedAtMs }),
+        ...(previous?.pendingReservationLapsedAtMs === undefined ? {} : { pendingReservationLapsedAtMs: previous.pendingReservationLapsedAtMs }),
         ...((input.replacesDecisionIds ?? previous?.replacesDecisionIds)?.length
           ? { replacesDecisionIds: input.replacesDecisionIds ?? previous!.replacesDecisionIds! }
           : {}),
@@ -315,6 +323,16 @@ export class PerSessionAssignmentLedger {
       const entry = this.entries.get(decisionId);
       if (!entry || entry.reservationReleasedAtMs !== undefined) return false;
       this.entries.set(decisionId, { ...entry, reservationReleasedAtMs: nowMs, updatedAtMs: nowMs });
+      return true;
+    });
+  }
+
+  /** Records that a pending decision's reservation lapsed on the server; false if not pending or already recorded. */
+  async markPendingReservationLapsed(decisionId: string, nowMs: number): Promise<boolean> {
+    return await this.mutate(() => {
+      const entry = this.entries.get(decisionId);
+      if (!entry || entry.state !== 'pending' || entry.pendingReservationLapsedAtMs !== undefined) return false;
+      this.entries.set(decisionId, { ...entry, pendingReservationLapsedAtMs: nowMs, updatedAtMs: nowMs });
       return true;
     });
   }

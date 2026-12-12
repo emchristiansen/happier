@@ -266,6 +266,76 @@ describe('PerSessionAssignmentRuntime', () => {
     expect(ledger.get('proposed')?.proposal).toMatchObject({ custody: 'proposed', observedReservationRevision: 0, proposalRevision: 1 });
   });
 
+  it('stops renewing a pending reservation the server no longer holds, keeping custody until adoption recreates it', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'lapsed', sessionId: 'csm_l', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('lapsed', 'a'), nowMs: 0 });
+    // The row lapsed on the server: until a put recreates it at the current revision (7), every put is
+    // answered `conflict`, as the server answers a missing row whose compare-and-swap lost.
+    let held = false;
+    const put = vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['putAssignmentReservation']>[0]) => {
+      if (!held && params.body.expectedReservationRevision !== 7) return { kind: 'conflict' as const, reservationRevision: 7, reservations: [] };
+      const outcome = held ? 'updated' as const : 'created' as const;
+      held = true;
+      return { kind: 'reserved' as const, outcome, reservationRevision: 8, reservation: { decisionId: params.decisionId, ...params.body, createdAtMs: 0 } };
+    });
+    const events: string[] = [];
+    let applied = false;
+    const runtime = new PerSessionAssignmentRuntime({
+      ledger, ownerMachineId: 'm1', reservationApi: reservationApi({ putAssignmentReservation: put }), nowMs: () => 100,
+      listLiveDecisions: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'lapsed', profileId: 'a', subjectId: 'csm_l', applied, reason: 'initial_sampled' }],
+      listLiveSubjectIds: () => new Set(['csm_l']),
+      probeRunnerPresence: async () => 'present',
+      log: (event) => { events.push(event); },
+    });
+
+    await runtime.tick();
+    await runtime.tick();
+    await runtime.tick();
+
+    // One refused renewal, recorded once; the decision keeps custody of its session.
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(events.filter((event) => event.startsWith('per_session_reservation'))).toEqual(['per_session_reservation_pending_lapsed']);
+    expect(ledger.get('lapsed')).toMatchObject({ state: 'pending', pendingReservationLapsedAtMs: 100 });
+
+    // Adoption recreates the reservation as applied, and the applied lease is renewed from then on.
+    await runtime.markAdopted({ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'lapsed', profileId: 'a' });
+    applied = true;
+    await runtime.tick();
+    expect(put.mock.calls.slice(1).map(([params]) => [params.body.state, params.body.expectedReservationRevision])).toEqual([
+      ['applied', 0], ['applied', 7], ['applied', 0],
+    ]);
+    expect(events.filter((event) => event === 'per_session_reservation_lease_not_renewed')).toEqual([]);
+  });
+
+  it('stops renewing a lapsed pending reservation no live runner carries, and remembers it across a reload', async () => {
+    const path = await ledgerAt();
+    const ledger = new PerSessionAssignmentLedger(path);
+    await ledger.recordProposal({ decisionId: 'unowned', sessionId: 'csm_u', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('unowned', 'a'), nowMs: 0 });
+    const put = vi.fn(async () => ({ kind: 'conflict' as const, reservationRevision: 7, reservations: [] }));
+    await runtimeFor({ ledger, api: reservationApi({ putAssignmentReservation: put as never }) }).tick();
+
+    const reloaded = new PerSessionAssignmentLedger(path);
+    await runtimeFor({ ledger: reloaded, api: reservationApi({ putAssignmentReservation: put as never }) }).tick();
+
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(reloaded.get('unowned')).toMatchObject({ state: 'pending', pendingReservationLapsedAtMs: 100 });
+  });
+
+  it('renews a decision the ledger records as adopted as applied while its binding still names it pending', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'adopted', sessionId: 'csm_a', serviceId: 'claude-subscription', groupId: 'pool', origin: 'recovery', proposal: proposal('adopted', 'a'), nowMs: 0 });
+    await ledger.markApplied('adopted', 1);
+    const api = reservationApi();
+    const runtime = runtimeFor({
+      ledger, api, liveSubjects: () => new Set(['csm_a']),
+      live: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'adopted', profileId: 'a', subjectId: 'csm_a', applied: false, reason: 'failover' }],
+    });
+
+    await runtime.tick();
+
+    expect(vi.mocked(api.putAssignmentReservation).mock.calls.map(([params]) => [params.decisionId, params.body.state])).toEqual([['adopted', 'applied']]);
+  });
+
   it('keeps the previous applied member while a live runner also carries an unadopted target (HPI-15)', async () => {
     const ledger = new PerSessionAssignmentLedger(await ledgerAt());
     await ledger.recordProposal({ decisionId: 'old', sessionId: 's', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('old', 'a'), nowMs: 0 });

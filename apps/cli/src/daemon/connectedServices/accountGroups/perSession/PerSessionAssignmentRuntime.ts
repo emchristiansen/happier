@@ -13,12 +13,14 @@ export const PER_SESSION_RESERVATION_RENEW_INTERVAL_MS = 60_000;
  * Whether the renewal loop may refresh this decision's lease. Renewal only extends a reservation the
  * server already admitted: an applied decision, or a pending one whose custody is `reserved`.
  * Proposed, uncertain and locally degraded custody is resolved only by the decision owner's
- * identical-request replay (spec A.5 R1–R5), never by a second writer.
+ * identical-request replay (spec A.5 R1–R5), never by a second writer. A pending reservation the
+ * server no longer holds is not readmitted by renewal, so it is not renewed again until adoption.
  */
 function isRenewable(entry: PerSessionAssignmentLedgerEntry | null): boolean {
   if (!entry) return true;
   if (entry.reservationReleasedAtMs !== undefined) return false;
-  return entry.state === 'applied' || entry.proposal.custody === 'reserved';
+  if (entry.state === 'applied') return true;
+  return entry.proposal.custody === 'reserved' && entry.pendingReservationLapsedAtMs === undefined;
 }
 
 /** Every earlier decision `entry` replaces, transitively through the ledger. */
@@ -250,6 +252,15 @@ export class PerSessionAssignmentRuntime {
         serviceId: entry.serviceId, groupId: entry.groupId, decisionId: entry.decisionId,
         body: { ...body, expectedReservationRevision: result.reservationRevision },
       });
+    }
+    if (result.kind === 'conflict' && state === 'pending') {
+      // A definite 409 for an unchanged target: the server holds no reservation for this decision any
+      // more (its lease lapsed and was pruned). Renewal does not readmit it, so it stops renewing it;
+      // the decision keeps custody, and adoption recreates the reservation as applied.
+      if (await this.input.ledger.markPendingReservationLapsed(entry.decisionId, this.input.nowMs())) {
+        this.log('per_session_reservation_pending_lapsed', { decisionId: entry.decisionId, reservationRevision: result.reservationRevision });
+        return;
+      }
     }
     if (result.kind !== 'reserved') {
       this.log('per_session_reservation_lease_not_renewed', { decisionId: entry.decisionId, result: result.kind });
@@ -571,7 +582,8 @@ export class PerSessionAssignmentRuntime {
       const entry = entries.get(decision.decisionId) ?? null;
       if (entry?.reservationReleasedAtMs !== undefined) continue;
       if (decision.applied || isRenewable(entry)) {
-        await this.renewSafely(decision, decision.applied ? 'applied' : 'pending');
+        // Adoption proved in the ledger is applied even while the binding still names a pending target.
+        await this.renewSafely(decision, decision.applied || entry?.state === 'applied' ? 'applied' : 'pending');
       }
     }
 
