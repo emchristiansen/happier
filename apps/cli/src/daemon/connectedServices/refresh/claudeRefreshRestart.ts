@@ -3,23 +3,44 @@ import { CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS } from './constants';
 export type ClaudeProviderTaskState = 'idle' | 'active' | 'unknown';
 export type ClaudeRefreshRestartDecision = 'defer' | 'provider_idle' | 'auth_failed' | 'superseded';
 
+// Object identity ties a rejection to one recovery even when the provider omits its revision.
+export type ClaudeRefreshRejection = Readonly<{ credentialRevision: string | null }>;
+
 export function createClaudeRefreshRestartGate() {
+  let rejected = new WeakMap<object, { profileId: string; cause: ClaudeRefreshRejection }>();
   const pending = new Map<object, {
     wake: () => void;
     cancel: () => void;
     fail: (profileId: string) => boolean;
     rejectedProfile: () => string | undefined;
   }>();
+  function forget(owner: object) {
+    rejected.delete(owner);
+    pending.get(owner)?.cancel();
+  }
   return {
-    authFailed(owner: object, profileId: string) { return pending.get(owner)?.fail(profileId) ?? false; },
+    authFailed(owner: object, profileId: string, cause?: ClaudeRefreshRejection) {
+      if (!profileId) return false;
+      if (pending.get(owner)?.fail(profileId)) return true;
+      if (cause) rejected.set(owner, { profileId, cause });
+      // No waiter took over, so the caller must still perform recovery.
+      return false;
+    },
     revisit(owner: object) { pending.get(owner)?.wake(); },
-    forget(owner: object) { pending.get(owner)?.cancel(); },
-    stop() { for (const request of pending.values()) request.cancel(); },
+    forget,
+    hotApplied(owner: object, services: readonly string[]) {
+      if (services.includes('claude-subscription')) forget(owner);
+    },
+    stop() {
+      rejected = new WeakMap();
+      for (const request of pending.values()) request.cancel();
+    },
 
     async run<T extends { signaled: boolean }>(input: {
       owner: object;
       profileId?: string;
       authFailed?: boolean;
+      rejection?: ClaudeRefreshRejection;
       stuck?: () => void;
       read: (arm: boolean) => Promise<ClaudeProviderTaskState>;
       consumeIdle: () => boolean;
@@ -31,7 +52,11 @@ export function createClaudeRefreshRestartGate() {
       // Expiry cannot prove idleness or extend the provider's grant.
       // A rotation replaces the waiter, but cannot repair the credential still in this runner.
       const previous = pending.get(input.owner);
-      let failed = input.authFailed === true || Boolean(input.profileId && previous?.rejectedProfile() === input.profileId);
+      const early = rejected.get(input.owner);
+      const matches = early && early.profileId === input.profileId && early.cause === input.rejection;
+      if (matches || input.authFailed) rejected.delete(input.owner);
+      let failed = input.authFailed === true || matches === true
+        || Boolean(input.profileId && previous?.rejectedProfile() === input.profileId);
       previous?.cancel();
       let current = true;
       let generation = 0;
@@ -79,8 +104,11 @@ export function createClaudeRefreshRestartGate() {
         }
         return decision();
       }
+      let reportWait = false;
       const timer = setInterval(() => {
-        if (current && !failed) input.stuck?.();
+        if (!current || failed) return;
+        reportWait = true;
+        wake();
       }, CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS);
       timer.unref?.();
       try {
@@ -91,7 +119,15 @@ export function createClaudeRefreshRestartGate() {
             if (deferred) input.log(ready);
             return input.superseded;
           }
-          if (ready === 'defer') { await next; continue; }
+          if (ready === 'defer') {
+            // If a wake overtook this read, the next probe owns the report.
+            if (reportWait && next === changed) {
+              reportWait = false;
+              input.stuck?.();
+            }
+            await next;
+            continue;
+          }
           refused = false;
           const result = await input.request(() => probe(true), () => {
             let reason = decision();

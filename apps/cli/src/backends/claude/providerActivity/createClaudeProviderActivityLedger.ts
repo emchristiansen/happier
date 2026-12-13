@@ -20,6 +20,7 @@ export {
 
 export const CLAUDE_RUNTIME_ACTIVITY_PROVIDER_ID = 'claude';
 
+export type ClaudeProviderActivityKind = BackgroundTaskKindV1 | 'agent' | 'foreground';
 export type ClaudeProviderTaskIdentity = Readonly<{ sessionId: string; taskId: string }>;
 export type ClaudeProviderTaskActivity =
     | (ClaudeProviderTaskIdentity & Readonly<{
@@ -534,10 +535,12 @@ export function createClaudeProviderActivityLedger() {
                 if (entry.phase === 'active') tasks.set(key, { ...entry, observed: false });
             }
         },
-        activeTaskKinds(): string[] {
-            const kinds = new Set<string>();
+        activeTaskKinds(): ClaudeProviderActivityKind[] {
+            const kinds = new Set<ClaudeProviderActivityKind>();
             for (const entry of tasks.values()) {
-                if (entry.phase === 'active') kinds.add(entry.headlessKind ?? 'agent');
+                if (entry.phase !== 'active') continue;
+                const agent = entry.sources.has('hook-agent-launch') || entry.sources.has('hook-agent-resume');
+                kinds.add(entry.headlessKind ?? (agent ? 'agent' : 'unknown'));
             }
             return [...kinds];
         },
