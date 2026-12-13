@@ -570,7 +570,7 @@ export class PerSessionFailoverCoordinator {
     const fresh = await this.loadFreshState(params.serviceId, params.groupId, params.sessionId);
     if (!fresh) return { refusal: { errorCode: 'connected_service_group_missing', diagnostics: { groupId: params.groupId } }, fresh: null };
     const nowMs = this.deps.nowMs();
-    const holdRefusal = resolveConnectedServiceMemberHoldApplicationRefusal({ view: fresh.memberHolds, profileId: params.profileId, nowMs });
+    const holdRefusal = resolveConnectedServiceMemberHoldApplicationRefusal({ view: fresh.memberHolds, profileId: params.profileId, modelIds: fresh.requiredModelIds ?? [], nowMs });
     if (holdRefusal) return { refusal: holdRefusal, fresh };
     if (params.eligibility && !isPerSessionMemberEligible(
       fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [], fresh.policy.strategy === 'per_session_uniform',

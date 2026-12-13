@@ -1,4 +1,4 @@
-import { resolveGroupPlacement } from './descriptors/connectedAccountDescriptors';
+import { requiredSubscriptionWindow } from './descriptors/connectedAccountDescriptors';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
   isPerSessionConnectedServiceAuthGroupStrategy,
@@ -47,14 +47,16 @@ import {
 } from './connectedServiceSpawnNativeSource';
 import type { ConnectedServiceCredentialRefreshResult } from './refresh/ConnectedServiceRefreshCoordinator';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
+import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from './accountGroups/quotas/modelScopedQuota';
 import { isConnectedServiceAuthGroupQuotaSnapshotExhausted } from './accountGroups/quotas/quotaUsability';
 import type { RuntimeAccountIdentitySelectionInput } from './quotas/identity/runtimeAccountIdentityTypes';
 import {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  hasSpentUsageWindowAwaitingReset,
   selectConnectedServiceAuthGroupCandidate,
 } from './accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds } from './accountGroups/selection/resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds';
-import { buildPerSessionGroupSwitchState } from './accountGroups/perSession/buildPerSessionGroupSwitchState';
+import { buildGroupQuotaStateForSelection, buildPerSessionGroupSwitchState } from './accountGroups/perSession/buildPerSessionGroupSwitchState';
 import { readConnectedServiceProfileCredentialHealth } from './accountGroups/switching/profileCredentialHealth';
 import {
   buildConnectedServiceAuthGroupSwitchStateFromPersistedMemberState,
@@ -559,10 +561,14 @@ function isActiveGroupProfileUsageExhausted(
   state: ConnectedServiceAuthGroupSwitchState,
   nowMs: number,
   quotaFreshnessMs: number,
+  modelIds: readonly string[],
 ): boolean {
   const rememberedState = state.activeProfileId
     ? state.memberStatesByProfileId.get(state.activeProfileId) ?? null
     : null;
+  if (requiredSubscriptionWindow(state) && rememberedState?.quotaSnapshot && hasSpentUsageWindowAwaitingReset(
+    scopeConnectedServiceAuthGroupQuotaSnapshotToModels(rememberedState.quotaSnapshot, modelIds), nowMs,
+  )) return true;
   // A fresh snapshot newer than a remembered limiter failure that shows headroom (for example after
   // a plan upgrade) clears that cooldown through the same evidence owner candidate selection uses.
   const activeState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
@@ -727,8 +733,8 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
   // path (gated by switchOn.usageLimit). Selection excludes every held member, so the switch
   // lands only on an eligible member, and the decision trace names the hold.
   const activeHeld = state.activeProfileId !== null
-    && resolveConnectedServiceMemberHoldExclusion(state.memberHolds, state.activeProfileId, params.nowMs) !== null;
-  const activeUsageExhausted = activeHeld || isActiveGroupProfileUsageExhausted(state, params.nowMs, params.quotaFreshnessMs);
+    && resolveConnectedServiceMemberHoldExclusion(state.memberHolds, state.activeProfileId, params.nowMs, params.requiredModelIds) !== null;
+  const activeUsageExhausted = activeHeld || isActiveGroupProfileUsageExhausted(state, params.nowMs, params.quotaFreshnessMs, params.requiredModelIds);
   const switchReason = activeUsageExhausted ? 'usage_limit' : 'soft_threshold';
   if (switchReason === 'soft_threshold' && !params.accountUsageStore) return params.group;
   const predictivePolicy = evaluatePredictiveSoftSwitchPolicy({
@@ -997,7 +1003,7 @@ async function resolveCredentialBindings(params: Readonly<{
       // Final admission, as on the shared path: a hold written while the decision was awaited wins.
       // Nothing launched yet, so a decision this attempt created is released (definite pre-launch).
       const admissionHolds = await params.readMemberHolds(selection.serviceId);
-      const assignedHold = resolveConnectedServiceMemberHoldExclusion(admissionHolds, assignment.profileId, params.clock());
+      const assignedHold = resolveConnectedServiceMemberHoldExclusion(admissionHolds, assignment.profileId, params.clock(), params.perSessionRequiredModelIds);
       if (assignedHold) {
         if (assignment.ownedByAttempt) {
           await params.perSessionAssignment?.releaseAfterDefinitePreLaunchFailure(assignment.decisionId).catch(() => false);
@@ -1030,7 +1036,7 @@ async function resolveCredentialBindings(params: Readonly<{
         `initialProfileId applies only to per-session groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
-      requiredModelIds: resolveGroupPlacement(selection) ? params.perSessionRequiredModelIds : [],
+      requiredModelIds: requiredSubscriptionWindow(selection) ? params.perSessionRequiredModelIds : [],
       group,
       serviceId: selection.serviceId,
       groupId: selection.groupId,
@@ -1054,7 +1060,7 @@ async function resolveCredentialBindings(params: Readonly<{
     // profile selection above is the user's own choice and is not subject to group holds. The
     // selection above awaited switching and preparation, so admission uses a fresh hold read.
     const admissionHolds = await params.readMemberHolds(selection.serviceId);
-    const activeHold = resolveConnectedServiceMemberHoldExclusion(admissionHolds, activeProfileId, params.nowMs);
+    const activeHold = resolveConnectedServiceMemberHoldExclusion(admissionHolds, activeProfileId, params.nowMs, params.perSessionRequiredModelIds);
     if (activeHold) {
       throw new ConnectedServiceGroupMemberHeldForSpawnError({
         serviceId: selection.serviceId,
@@ -1063,6 +1069,19 @@ async function resolveCredentialBindings(params: Readonly<{
         exclusion: activeHold,
         unreadableError: admissionHolds.status === 'unreadable' ? admissionHolds.error : null,
       });
+    }
+    // A shared pointer can survive a failed switch or a spawn with no coordinator.
+    // Veto a known spent window before reading credentials even on that path.
+    if (requiredSubscriptionWindow(selection) && isFullAuthGroup(selectedGroup)) {
+      const state = buildGroupQuotaStateForSelection({
+        group: selectedGroup, accountUsageStore: params.accountUsageStore, runtimeQuotaSnapshots: params.runtimeQuotaSnapshots,
+        nowMs: params.clock(), memberHolds: admissionHolds,
+      });
+      const snapshot = state.memberStatesByProfileId.get(activeProfileId)?.quotaSnapshot;
+      if (snapshot && hasSpentUsageWindowAwaitingReset(
+        scopeConnectedServiceAuthGroupQuotaSnapshotToModels(snapshot, params.perSessionRequiredModelIds), params.clock(),
+      )) throw new ConnectedServicePerSessionSpawnError('no_eligible_member',
+        `Connected service group ${selection.serviceId}/${selection.groupId} has a spent active member`);
     }
     if (params.requireEligibleSharedMember && !isAuthoritativeGroupActiveProfileEligible({
       group: selectedGroup, activeProfileId, requiredModelIds: params.perSessionRequiredModelIds,

@@ -28,4 +28,8 @@ function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly
   return { qualified, deadline: qualified && resets.length === weeks.length ? Math.min(...resets) : Infinity, remaining };
 }
 
-export const claudeGroupPlacement = { groupId: 'claude-all', rank } as const;
+export const claudeGroupPlacement = {
+  groupId: 'claude-all',
+  requiredWindow: (id: string, scope: string | null) => id === 'five_hour' || id === 'seven_day' || scope !== null,
+  rank,
+} as const;

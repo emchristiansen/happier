@@ -378,7 +378,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       // Admission: holds may have been written while the candidate was being prepared or the
       // apply preflighted. Re-read the canonical store immediately before the active-profile write.
       const admissionHold = resolveConnectedServiceMemberHoldExclusion(
-        await readMemberHolds(serviceId), input.toProfileId, params.nowMs());
+        await readMemberHolds(serviceId), input.toProfileId, params.nowMs(), params.resolveRequiredModelIdsForGroup?.({ serviceId, groupId: input.groupId }) ?? []);
       if (admissionHold) {
         throw new ConnectedServiceMemberHeldAtSwitchAdmissionError({
           serviceId, groupId: input.groupId, profileId: input.toProfileId, exclusion: admissionHold,

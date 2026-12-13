@@ -354,7 +354,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         if (!this.deps.readMemberHolds) return selected;
         // A hold written while preparation was awaited must win: reselect against the fresh view.
         const currentHolds = await this.deps.readMemberHolds(input.state.serviceId);
-        if (resolveConnectedServiceMemberHoldExclusion(currentHolds, selected.selected.profileId, this.deps.nowMs()) === null) {
+        if (resolveConnectedServiceMemberHoldExclusion(currentHolds, selected.selected.profileId, this.deps.nowMs(), requiredGroupModels(input.state, input.requiredModelIds) ?? []) === null) {
           return selected;
         }
         memberHolds = currentHolds;

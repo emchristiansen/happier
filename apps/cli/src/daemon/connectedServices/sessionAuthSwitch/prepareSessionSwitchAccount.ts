@@ -19,7 +19,7 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
     return { ok: false as const, errorCode: 'unsupported_service' as const };
   }
   if (binding.kind === 'profile' && resolveConnectedServiceMemberHoldExclusion(
-    await input.spawn.readMemberHolds(input.serviceId), binding.profileId, input.spawn.clock(),
+    await input.spawn.readMemberHolds(input.serviceId), binding.profileId, input.spawn.clock(), resolveTrackedSessionRequiredModelIds(input.tracked),
   )) return { ok: false as const, errorCode: 'no_eligible_member' as const };
   try {
     // Pass the daemon's own assignment through spawn admission under the switch lock.
@@ -43,7 +43,7 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
         const applied = normalized.bindingsByServiceId[input.serviceId];
         if (applied?.source !== 'connected' || applied.profileId !== selected.profileId) return 'group_generation_conflict' as const;
         const view = await input.spawn.readMemberHolds(input.serviceId);
-        return resolveConnectedServiceMemberHoldExclusion(view, selected.profileId, input.spawn.clock()) ? 'no_eligible_member' as const : null;
+        return resolveConnectedServiceMemberHoldExclusion(view, selected.profileId, input.spawn.clock(), resolveTrackedSessionRequiredModelIds(input.tracked)) ? 'no_eligible_member' as const : null;
       },
     };
   } catch (error) {

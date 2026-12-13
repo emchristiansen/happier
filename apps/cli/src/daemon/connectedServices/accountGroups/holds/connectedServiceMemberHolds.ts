@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 
+import { connectedServiceQuotaModelScopeAppliesToModels, resolveKnownModelFamily } from '../quotas/modelScopedQuota';
 import { configuration } from '@/configuration';
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
@@ -9,14 +10,11 @@ import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 /**
  * Externally known holds on connected-service group members.
  *
- * A hold is operator/placement knowledge that a member (one connected-service profile, i.e. one
- * stored credential) must not be selected by ordinary group selection, failover or spawn, even
- * though everything Happier itself has observed says it is eligible. It is keyed by profile, so it
- * applies in every group containing that profile. It never edits the member's enabled flag, the
- * group configuration or the provider account.
- *
- * Lifetime is explicit: an `until` hold stops applying at `untilMs` (evaluated against the
- * decision's own clock; no timer), an `until_released` hold applies until it is released.
+ * A hold excludes a profile from ordinary selection, failover and spawn across groups.
+ * An optional model family limits the hold to matching sessions.
+ * Holds leave membership, group configuration and provider accounts unchanged.
+ * An `until` hold expires at `untilMs` on the decision clock.
+ * An `until_released` hold applies until released.
  */
 
 const HOLD_TEXT_MAX_LENGTH = 500;
@@ -29,6 +27,7 @@ export const ConnectedServiceMemberHoldLifetimeSchema = lazySchema(() => z.discr
 export type ConnectedServiceMemberHoldLifetime = z.infer<typeof ConnectedServiceMemberHoldLifetimeSchema>;
 
 export const ConnectedServiceMemberHoldSchema = lazySchema(() => z.object({
+  model: z.string().trim().toLowerCase().refine(value => resolveKnownModelFamily(value) === value, 'Expected a known model family').optional(),
   serviceId: z.string().trim().min(1),
   profileId: z.string().trim().min(1),
   reason: z.string().trim().min(1).max(HOLD_TEXT_MAX_LENGTH),
@@ -45,7 +44,7 @@ const ConnectedServiceMemberHoldFileSchema = lazySchema(() => z.object({
 }).strict().superRefine((file, context) => {
   const seen = new Set<string>();
   for (const [index, hold] of file.holds.entries()) {
-    const key = holdKey(hold.serviceId, hold.profileId);
+    const key = holdKey(hold.serviceId, hold.profileId, hold.model);
     if (seen.has(key)) {
       context.addIssue({ code: 'custom', path: ['holds', index], message: `duplicate hold for ${hold.serviceId}/${hold.profileId}` });
     }
@@ -60,7 +59,7 @@ type ConnectedServiceMemberHoldFile = z.infer<typeof ConnectedServiceMemberHoldF
  * empty readable set: selection must not treat a hold file it cannot read as "no holds".
  */
 export type ConnectedServiceMemberHoldView =
-  | Readonly<{ status: 'readable'; holdsByProfileId: ReadonlyMap<string, ConnectedServiceMemberHold> }>
+  | Readonly<{ status: 'readable'; holdsByProfileId: ReadonlyMap<string, ConnectedServiceMemberHold>; modelHolds?: readonly ConnectedServiceMemberHold[] }>
   | Readonly<{ status: 'unreadable'; error: string }>;
 
 export const NO_CONNECTED_SERVICE_MEMBER_HOLDS: ConnectedServiceMemberHoldView = Object.freeze({
@@ -81,10 +80,17 @@ export function resolveConnectedServiceMemberHoldExclusion(
   view: ConnectedServiceMemberHoldView,
   profileId: string,
   nowMs: number,
+  modelIds?: readonly string[],
 ): ConnectedServiceMemberHoldExclusion | null {
   if (view.status === 'unreadable') return { reason: 'hold_state_unreadable', retryAtMs: null };
-  const hold = view.holdsByProfileId.get(profileId);
-  if (!hold || !isConnectedServiceMemberHoldActive(hold, nowMs)) return null;
+  const whole = view.holdsByProfileId.get(profileId);
+  // Background probes have no session and must still refresh the account.
+  // A selection with an unknown model passes [] and respects every family hold.
+  const hold = whole && isConnectedServiceMemberHoldActive(whole, nowMs) ? whole
+    : modelIds && view.modelHolds?.find(item => item.profileId === profileId && item.model
+      && connectedServiceQuotaModelScopeAppliesToModels(item.model, modelIds)
+      && isConnectedServiceMemberHoldActive(item, nowMs));
+  if (!hold) return null;
   return {
     reason: 'held',
     retryAtMs: hold.lifetime.kind === 'until' ? hold.lifetime.untilMs : null,
@@ -93,8 +99,8 @@ export function resolveConnectedServiceMemberHoldExclusion(
   };
 }
 
-function holdKey(serviceId: string, profileId: string): string {
-  return `${serviceId}\u0000${profileId}`;
+function holdKey(serviceId: string, profileId: string, model?: string): string {
+  return JSON.stringify([serviceId, profileId, model]);
 }
 
 type HoldFileRead =
@@ -137,7 +143,7 @@ export type ConnectedServiceMemberHoldStore = Readonly<{
   /** Creates or replaces the hold for this service/profile. Refuses to overwrite an unreadable file. */
   set(hold: ConnectedServiceMemberHold): Promise<Readonly<{ previous: ConnectedServiceMemberHold | null }>>;
   /** Removes the hold for this service/profile, if any. Refuses to rewrite an unreadable file. */
-  release(input: Readonly<{ serviceId: string; profileId: string }>): Promise<Readonly<{ released: ConnectedServiceMemberHold | null }>>;
+  release(input: Readonly<{ serviceId: string; profileId: string; model?: string }>): Promise<Readonly<{ released: ConnectedServiceMemberHold | null }>>;
 }>;
 
 // Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 10 s; a lock held by a live owner is never
@@ -174,8 +180,9 @@ export function createConnectedServiceMemberHoldStore(input: Readonly<{ filePath
       if (read.status === 'absent') return NO_CONNECTED_SERVICE_MEMBER_HOLDS;
       return {
         status: 'readable',
+        modelHolds: read.file.holds.filter(hold => hold.serviceId === serviceId && hold.model),
         holdsByProfileId: new Map(read.file.holds
-          .filter((hold) => hold.serviceId === serviceId)
+          .filter((hold) => hold.serviceId === serviceId && !hold.model)
           .map((hold) => [hold.profileId, hold] as const)),
       };
     },
@@ -185,18 +192,18 @@ export function createConnectedServiceMemberHoldStore(input: Readonly<{ filePath
     async set(hold) {
       const parsed = ConnectedServiceMemberHoldSchema.parse(hold);
       return await mutate((file) => {
-        const key = holdKey(parsed.serviceId, parsed.profileId);
-        const previous = file.holds.find((item) => holdKey(item.serviceId, item.profileId) === key) ?? null;
+        const key = holdKey(parsed.serviceId, parsed.profileId, parsed.model);
+        const previous = file.holds.find((item) => holdKey(item.serviceId, item.profileId, item.model) === key) ?? null;
         return {
-          next: { v: 1, holds: [...file.holds.filter((item) => holdKey(item.serviceId, item.profileId) !== key), parsed] },
+          next: { v: 1, holds: [...file.holds.filter((item) => holdKey(item.serviceId, item.profileId, item.model) !== key), parsed] },
           result: { previous },
         };
       });
     },
     async release(target) {
-      const key = holdKey(target.serviceId.trim(), target.profileId.trim());
+      const key = holdKey(target.serviceId.trim(), target.profileId.trim(), target.model);
       return await mutate((file) => {
-        const released = file.holds.find((item) => holdKey(item.serviceId, item.profileId) === key) ?? null;
+        const released = file.holds.find((item) => holdKey(item.serviceId, item.profileId, item.model) === key) ?? null;
         return {
           next: released ? { v: 1, holds: file.holds.filter((item) => item !== released) } : null,
           result: { released },
@@ -295,8 +302,9 @@ export function resolveConnectedServiceMemberHoldApplicationRefusal(input: Reado
   view: ConnectedServiceMemberHoldView;
   profileId: string;
   nowMs: number;
+  modelIds?: readonly string[];
 }>): Readonly<{ errorCode: string; diagnostics: unknown }> | null {
-  const exclusion = resolveConnectedServiceMemberHoldExclusion(input.view, input.profileId, input.nowMs);
+  const exclusion = resolveConnectedServiceMemberHoldExclusion(input.view, input.profileId, input.nowMs, input.modelIds);
   if (!exclusion) return null;
   return {
     errorCode: exclusion.reason === 'held' ? 'connected_service_member_held' : 'connected_service_member_hold_state_unreadable',

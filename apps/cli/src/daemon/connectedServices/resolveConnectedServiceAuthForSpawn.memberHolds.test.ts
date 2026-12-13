@@ -52,19 +52,32 @@ async function spawnWith(input: Readonly<{
   selection: 'group' | 'profile';
   memberHolds: ConnectedServiceMemberHoldView;
   withCoordinator: boolean;
+  modelId?: string;
+  spent?: boolean;
 }>) {
   const dir = await mkdtemp(join(tmpdir(), 'happier-spawn-member-holds-'));
   let active: 'A' | 'B' = 'A';
   let generation = 1;
   const activeProfileWrites: string[] = [];
   const credentialReads: string[] = [];
+  const groupId = input.spent ? 'claude-all' : 'g';
+  const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+  if (input.spent) runtimeQuotaSnapshots.recordSnapshot({
+    serviceId: SERVICE_ID, groupId, profileId: 'A',
+    snapshot: {
+      v: 1, serviceId: SERVICE_ID, profileId: 'A', fetchedAt: NOW - 1, staleAfterMs: 300_000,
+      planLabel: 'Max', accountLabel: 'A',
+      meters: [{ meterId: 'seven_day_fable', label: 'Fable', used: null, limit: null, unit: 'unknown',
+        utilizationPct: 100, remainingPct: 0, resetsAt: NOW + 600_000, status: 'ok', details: {} }],
+    },
+  });
   const group = () => ({
-    v: 1, serviceId: SERVICE_ID, groupId: 'g', displayName: null, activeProfileId: active, generation,
+    v: 1, serviceId: SERVICE_ID, groupId, displayName: null, activeProfileId: active, generation,
     runtimeStateRevision: 0,
     policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ autoSwitch: true, strategy: 'priority' }),
     state: { v: 1 },
     members: (['A', 'B'] as const).map((profileId, index) => ({
-      v: 1, serviceId: SERVICE_ID, groupId: 'g', profileId, priority: index + 1, enabled: true,
+      v: 1, serviceId: SERVICE_ID, groupId, profileId, priority: index + 1, enabled: true,
       state: { v: 1 }, createdAt: 1, updatedAt: 1,
     })),
     createdAt: 1, updatedAt: 1,
@@ -98,11 +111,13 @@ async function spawnWith(input: Readonly<{
     : null;
   const outcome = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     agentId: 'claude',
+    modelId: input.modelId,
+    runtimeQuotaSnapshots,
     connectedServicesBindingsRaw: {
       v: 1,
       bindingsByServiceId: {
         [SERVICE_ID]: input.selection === 'group'
-          ? { source: 'connected', selection: 'group', groupId: 'g', profileId: 'A' }
+          ? { source: 'connected', selection: 'group', groupId, profileId: 'A' }
           : { source: 'connected', selection: 'profile', profileId: 'A' },
       },
     },
@@ -130,6 +145,25 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     providerFetch.mockClear();
+  });
+
+  it('checks family holds at the last admission before materialization', async () => {
+    const memberHolds: ConnectedServiceMemberHoldView = {
+      status: 'readable', holdsByProfileId: new Map(),
+      modelHolds: [{ serviceId: SERVICE_ID, profileId: 'A', model: 'fable', reason: 'spent',
+        source: 'operator', heldAtMs: NOW - 1, lifetime: { kind: 'until_released' } }],
+    };
+    const spawn = (modelId: string) => spawnWith({ selection: 'group', memberHolds, withCoordinator: false, modelId });
+    expect((await spawn('claude-fable-5-2')).outcome.error).toBeInstanceOf(ConnectedServiceGroupMemberHeldForSpawnError);
+    expect((await spawn('claude-sonnet-4-6')).credentialReads).toEqual(['A']);
+  });
+
+  it('refuses a spent Claude week before shared spawn even without a switch coordinator', async () => {
+    const spawn = (modelId: string) => spawnWith({
+      selection: 'group', memberHolds: heldView([]), withCoordinator: false, modelId, spent: true,
+    });
+    expect((await spawn('claude-fable-5-2')).credentialReads).toEqual([]);
+    expect((await spawn('claude-opus-5-5')).credentialReads).toEqual(['A']);
   });
 
   it('refuses a group spawn onto a held active member before any credential is read', async () => {

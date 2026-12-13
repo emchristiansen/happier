@@ -54,7 +54,9 @@ export function resolveConnectedServiceQuotaMeterModelScope(meter: ConnectedServ
     ? meter.details as Record<string, unknown>
     : {};
   const displayName = typeof details.modelDisplayName === 'string' ? details.modelDisplayName : null;
-  const source = meter.modelId ?? displayName;
+  // Top-level weekly meters can carry only the family in the meter id.
+  const weekly = meter.meterId.startsWith('seven_day_') ? resolveKnownModelFamily(meter.meterId) : null;
+  const source = weekly ?? displayName ?? meter.modelId ?? (meter.meterId === 'seven_day_overage_included' ? 'fable' : null);
   if (!source) return null;
   const tokens = scopeTokens(source);
   return tokens.length > 0 ? tokens.join('-') : null;

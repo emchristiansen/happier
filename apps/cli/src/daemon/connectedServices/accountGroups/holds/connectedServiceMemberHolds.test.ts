@@ -150,3 +150,21 @@ describe('happier connect hold', () => {
     expect(await store.list()).toEqual([]);
   });
 });
+
+it('sets and releases a family hold independently of a whole-profile hold', async () => {
+  const { store } = await storeInTempDir();
+  const run = (action: string, ...args: string[]) => runConnectHoldCommand({
+    args: [action, '--service', SERVICE, '--profile', 'A', ...args], nowMs: 100, store, write: () => {},
+  });
+  await run('set', '--model', 'fable', '--until', '5000', '--reason', 'spent', '--source', 'operator');
+  const held = async (model: string, now = 101) =>
+    resolveConnectedServiceMemberHoldExclusion(await store.readForService(SERVICE), 'A', now, [model]);
+  expect(await held('claude-fable-5-2')).toMatchObject({ reason: 'held' });
+  expect(await held('claude-opus-5-5')).toBeNull();
+  expect(await held('claude-fable-5-2', 5000)).toBeNull();
+  await store.set(hold('A', { kind: 'until_released' }));
+  await run('release', '--model', 'fable');
+  expect(await held('claude-opus-5-5')).toMatchObject({ reason: 'held' });
+  await run('release');
+  expect(await held('claude-fable-5-2')).toBeNull();
+});

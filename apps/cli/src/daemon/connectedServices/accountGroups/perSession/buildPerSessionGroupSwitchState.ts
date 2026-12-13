@@ -34,7 +34,7 @@ export function buildPerSessionGroupSwitchState(params: Readonly<{
   /** The profile list's credential health; every selection path reads the same view. */
   credentialHealth: ConnectedServiceProfileCredentialHealthView;
 }>): ConnectedServiceAuthGroupSwitchState {
-  const state = buildPerSessionGroupQuotaState(params);
+  const state = buildGroupQuotaStateForSelection(params);
   return {
     ...state,
     memberStatesByProfileId: applyProfileCredentialHealthToMemberStates({
@@ -45,7 +45,7 @@ export function buildPerSessionGroupSwitchState(params: Readonly<{
   };
 }
 
-function buildPerSessionGroupQuotaState(params: Readonly<{
+export function buildGroupQuotaStateForSelection(params: Readonly<{
   group: ConnectedServiceAuthGroupV1;
   accountUsageStore: AccountUsageStoreForAuthGroupSwitchState | null;
   runtimeQuotaSnapshots: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
