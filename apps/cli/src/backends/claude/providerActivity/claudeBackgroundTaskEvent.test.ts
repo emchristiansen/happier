@@ -28,7 +28,7 @@ describe('Claude background task facts', () => {
       toolUseId: 'toolu_bash_1',
     });
     // Same row, independent liveness projection.
-    expect(facts.activity).toEqual({ type: 'started', sessionId: 'claude-session-1', taskId: 'task_1', headless: true });
+    expect(facts.activity).toEqual({ type: 'started', sessionId: 'claude-session-1', taskId: 'task_1', headlessKind: 'command' });
   });
 
   it('projects a durable fact even when the row does not move liveness', () => {

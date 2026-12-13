@@ -176,7 +176,9 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
         await handOffRequirement(context, result.restartRequirement);
       } else if (result.ok) {
         logger.infoFile('[ConnectedServiceRefresh] Deferred refreshed credential application completed', { ...logContext, action: result.action ?? null });
-        await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
+        if (result.action !== 'hot_applied' || target.agentId !== 'claude') {
+          await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
+        }
       } else if (isAppliedByRunnerRestart(result.errorCode)) {
         await handOffRequirement(context, liveApplyRefusedRequirement(application));
       } else {
@@ -218,19 +220,19 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
       const sessionId = String(target.sessionId ?? '').trim();
       if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
       const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      // Non-Claude targets without a child selection still use the generic fallback.
       if (!selection) continue;
-      const activeProfileId = event.binding.profileId;
 
       const application: RefreshedConnectedServiceAuthApplicationInput = {
         sessionId,
         serviceId: event.binding.serviceId,
         groupId: selection.kind === 'group' ? selection.groupId : null,
-        activeProfileId,
+        activeProfileId: event.binding.profileId,
         generation: selection.kind === 'group' ? selection.generation : null,
         credentialRevision: event.credentialRevision,
         reason: event.trigger,
         switchReason: 'automatic_runtime_failure',
-        fromProfileId: activeProfileId,
+        fromProfileId: event.binding.profileId,
       };
       attemptedSessionIds.add(sessionId);
       const context: ApplicationContext = { event, target, selection, application, captured: params.captureRestartTarget?.(target) ?? null };
@@ -274,6 +276,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
           throw new Error(`connected_service_refreshed_auth_application_failed:${result.errorCode ?? 'unknown'}`);
         }
         if (result.action !== 'hot_applied') return;
+        if (target.agentId === 'claude') excludedFromGenericRestart.add(sessionId);
         for (const affectedTarget of targets) {
           if (
             affectedTarget.sessionId === sessionId

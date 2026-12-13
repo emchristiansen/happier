@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { armClaudeProviderIdleGrant, consumeClaudeProviderIdleGrant } from './providerActivity/claudeProviderIdleGrant';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -9,6 +8,7 @@ import type { SessionClientPort } from '@/api/session/sessionClientPort';
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
 
 import type { EnhancedMode } from './loop';
+import { armClaudeProviderIdleGrant, consumeClaudeProviderIdleGrant } from './providerActivity/claudeProviderIdleGrant';
 import { Session } from './session';
 
 /**
@@ -80,13 +80,13 @@ describe('Claude provider-task session ownership', () => {
     try {
       const read = registerSessionRuntimeControls.mock.calls[0]?.[0]?.readClaudeProviderTaskActivity;
       await session.getProviderTaskRuntimeActivityAdapter()!.activateObservation('installed');
-      expect(await read?.(false)).toEqual({ state: 'idle' });
+      expect(await read?.(false)).toEqual({ state: 'idle', taskKinds: [] });
       const grant = armClaudeProviderIdleGrant(directory);
       session.onThinkingChange(true);
       expect(consumeClaudeProviderIdleGrant(directory, process.pid, grant)).toBe(false);
-      expect(await read?.(false)).toEqual({ state: 'active' });
+      expect(await read?.(false)).toEqual({ state: 'active', taskKinds: ['foreground'] });
       session.onThinkingChange(false);
-      expect(await read?.(false)).toEqual({ state: 'idle' });
+      expect(await read?.(false)).toEqual({ state: 'idle', taskKinds: [] });
     } finally {
       session.cleanup();
       rmSync(directory, { recursive: true, force: true });

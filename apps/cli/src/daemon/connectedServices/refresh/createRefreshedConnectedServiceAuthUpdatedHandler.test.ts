@@ -72,6 +72,37 @@ function applyResults(
 }
 
 describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
+  it('hot applies only a shared generation and never invents one for a per-session pool member', async () => {
+    const serviceId = 'claude-subscription';
+    const groupId = 'claude-all';
+    const profileId = 'ericchristiansen-mcortex';
+    const member = {
+      ...spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId, profileId }),
+      activeBindings: [{ serviceId, profileId, groupId, generation: null, credentialRevision: null }],
+    } satisfies SpawnTarget;
+    const shared: SpawnTarget = {
+      ...member, pid: 2, sessionId: 's2', runtimeIdentityKey: 'runtime-2',
+      activeBindings: [{ ...member.activeBindings[0]!, generation: 7 }],
+      selectionsByServiceId: new Map([[serviceId, {
+        kind: 'group', serviceId, groupId, generation: 7, activeProfileId: profileId, fallbackProfileId: profileId, credentialRevision: null,
+      }]]),
+    };
+    const applyRefreshedAuth = vi.fn<RefreshedConnectedServiceAuthApplication>(applyResults({
+      s1: { ok: false, errorCode: 'hot_apply_restart_required' }, s2: { ok: true, action: 'hot_applied' },
+    }));
+    const restartAfterAuthUpdated = vi.fn();
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth, restartAfterAuthUpdated, onRestartRequired: vi.fn(), ...unlockedSessions(),
+      captureRestartTarget: (target) => ({
+        tracked: { pid: target.pid, startedBy: 'daemon', happySessionId: 's1' }, isCurrent: async () => true,
+      }),
+    });
+    const result = await handler(refreshEvent(serviceId, profileId, [member, shared]));
+    expect(applyRefreshedAuth.mock.calls.map(([input]) => [input.groupId, input.generation])).toEqual([[null, null], [groupId, 7]]);
+    expect(result?.appliedRuntimeIdentityKeys).toEqual(new Set(['runtime-2']));
+    expect(restartAfterAuthUpdated.mock.calls.map(([event]) => event.affectedTargets)).toEqual([[member]]);
+  });
+
   it('excludes other members of the same Claude pool from application and restart fallback', async () => {
     const serviceId = 'claude-subscription' as const;
     const member = (pid: number, profileId: string): SpawnTarget => ({

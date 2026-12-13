@@ -430,9 +430,10 @@ export class Session {
         this.unregisterConnectedServiceAuthGroupRuntimeControl = this.client.registerSessionRuntimeControls?.({
             applyConnectedServiceAuthGeneration: this.applyConnectedServiceAuthGeneration,
             readClaudeProviderTaskActivity: (arm) => {
-                if (this.currentTaskId !== null) return { state: 'active' };
+                const taskKinds = this.providerTaskActivityLedger?.activeTaskKinds() ?? [];
+                if (this.currentTaskId !== null) return { state: 'active', taskKinds: ['foreground', ...taskKinds] };
                 const state = this.providerTaskRuntimeActivityAdapter?.readObservedState() ?? 'unknown';
-                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state };
+                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state, taskKinds };
             },
         }) ?? (() => {});
         const providerTaskContributionHandle = opts.runtimeActivityContributions?.providerTasks ?? null;

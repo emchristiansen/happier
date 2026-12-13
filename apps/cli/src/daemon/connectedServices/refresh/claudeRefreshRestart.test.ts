@@ -1,9 +1,70 @@
-import { createClaudeProviderActivityLedger } from '@/backends/claude/providerActivity/createClaudeProviderActivityLedger';
+import { createClaudeProviderActivityLedger, readClaudeProviderTaskActivity } from '@/backends/claude/providerActivity/createClaudeProviderActivityLedger';
 import { createClaudeProviderRuntimeActivityAdapter } from '@/backends/claude/providerActivity/createClaudeProviderRuntimeActivityAdapter';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClaudeRefreshRestartGate, type ClaudeProviderTaskState, type ClaudeRefreshRestartDecision } from './claudeRefreshRestart';
 
 afterEach(() => vi.useRealTimers());
+
+it.each([['local_bash', 'command'], ['monitor', 'monitoring']])('waits for %s alone and reports it every half hour until authentication fails', async (task_type, kind) => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const owner = {};
+  const ledger = createClaudeProviderActivityLedger();
+  const adapter = createClaudeProviderRuntimeActivityAdapter({
+    providerActivityLedger: ledger,
+    contributionHandle: { report: async () => {}, markUnknown: async () => {}, dispose: async () => {} },
+  });
+  await adapter.activateObservation('observer-installed');
+  const activity = readClaudeProviderTaskActivity({ type: 'system', subtype: 'task_started', task_type, task_id: 't1', session_id: 's1' });
+  if (!activity) throw new Error('Missing typed start');
+  await adapter.observeActivity({ activity, evidence: 'live' });
+  const stuck = vi.fn(() => ledger.activeTaskKinds());
+  const signal = vi.fn();
+  const done = gate.run<{ signaled: boolean }>({
+    owner, profileId: 'work', read: async () => adapter.readObservedState(), turnInProgress: () => false,
+    consumeIdle: () => false, log: vi.fn(), stuck, superseded: { signaled: false },
+    request: async (probe, check) => {
+      expect(await probe()).toBe('auth_failed');
+      signal(check());
+      return { signaled: true };
+    },
+  });
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  expect(signal).not.toHaveBeenCalled();
+  expect(stuck).toHaveBeenCalledTimes(2);
+  expect(stuck).toHaveLastReturnedWith([kind]);
+  expect(gate.authFailed(owner, 'other')).toBe(false);
+  expect(gate.authFailed(owner, 'work')).toBe(true);
+  expect(gate.authFailed(owner, 'work')).toBe(true);
+  await done;
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(stuck).toHaveBeenCalledTimes(2);
+  expect(signal.mock.calls).toEqual([['auth_failed']]);
+});
+
+it('retains a live rejection across another refresh of the same running profile', async () => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const owner = {};
+  const signal = vi.fn();
+  const start = () => gate.run<{ signaled: boolean }>({
+    owner, profileId: 'work', turnInProgress: () => true,
+    read: () => new Promise<ClaudeProviderTaskState>(() => {}),
+    log: vi.fn(), consumeIdle: () => false, superseded: { signaled: false },
+    request: async (probe, check) => {
+      await probe();
+      signal(check());
+      return { signaled: true };
+    },
+  });
+  const first = start();
+  expect(gate.authFailed(owner, 'work')).toBe(true);
+  const next = start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal.mock.calls).toEqual([['auth_failed']]);
+  await expect(first).resolves.toEqual({ signaled: false });
+  await expect(next).resolves.toEqual({ signaled: true });
+});
 
 function runner(initial: ClaudeProviderTaskState) {
   vi.useFakeTimers();
@@ -119,7 +180,7 @@ it('waits for the last background task between turns and restarts exactly once o
   await adapter.activateObservation('observer-installed');
   const observe = (type: 'started' | 'terminal', taskId: string) =>
     adapter.observeActivity({ activity: type === 'started' && taskId !== 'agent'
-      ? { type, sessionId: 's1', taskId, headless: true }
+      ? { type, sessionId: 's1', taskId, headlessKind: taskId === 'bash' ? 'command' : 'monitoring' }
       : { type, sessionId: 's1', taskId }, evidence: 'live' });
   await observe('started', 'agent');
   await observe('started', 'bash');

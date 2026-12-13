@@ -1525,6 +1525,7 @@ async function rebindDirectRecoverySelectionToProviderPool(input: Readonly<{
 }
 
 export async function handleConnectedServiceRuntimeAuthFailureForSession(input: Readonly<{
+  wakePendingRefresh?: (tracked: TrackedSession, profileId: string) => boolean;
   getChildren: () => ReadonlyArray<TrackedSession>;
   switchCoordinator: SwitchCoordinatorLike | null;
   switchAttemptTracker?: SwitchAttemptTrackerLike | null;
@@ -1641,6 +1642,13 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       ? input.classification
       : applyAuthorizedRuntimeAuthFailureSourceBinding(input.classification, sourceAuthorization)
     : null;
+  // Only a fresh, authorized rejection can release this runner's pending refresh.
+  // Its owner retains the final binding and PID checks and owns the single signal.
+  if (tracked && input.recoveryInvocationSource !== 'scheduler_retry'
+    && classification?.serviceId === 'claude-subscription' && classification.kind === 'auth_expired'
+    && classification.profileId && input.wakePendingRefresh?.(tracked, classification.profileId)) {
+    return { status: 'credential_refreshed', restartRequested: false, pendingProviderOutcome: true };
+  }
   if (!tracked) {
     const { selection } = classification
       ? resolveConnectedServiceRuntimeAuthRecoverySelection({
