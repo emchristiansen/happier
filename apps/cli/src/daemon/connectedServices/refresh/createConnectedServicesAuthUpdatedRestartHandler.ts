@@ -143,7 +143,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
    */
   requestRestartSignal: (params: Readonly<{
     pid: number;
-    previousCredentialExpiresAt?: number;
+    requireClaudeProviderIdle: boolean;
     tracked: TrackedSession;
     sessionId: string | null;
     target: Readonly<{
@@ -389,9 +389,8 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
         // K5:gated_restart credential refresh inherits canonical deferral and reachability checks.
         restartRequest = params.requestRestartSignal({
           pid: target.pid,
-          ...(required && target.agentId === 'claude' && event.binding.serviceId === 'claude-subscription'
-            && trigger === 'refresh_triggered_restart' && event.previousCredentialExpiresAt !== undefined
-            ? { previousCredentialExpiresAt: event.previousCredentialExpiresAt } : {}),
+          // The same rotation can arrive again through reconnect projection without an expiry.
+          requireClaudeProviderIdle: target.agentId === 'claude' && event.binding.serviceId === 'claude-subscription',
           tracked,
           sessionId: tracked.happySessionId ?? null,
           target: {

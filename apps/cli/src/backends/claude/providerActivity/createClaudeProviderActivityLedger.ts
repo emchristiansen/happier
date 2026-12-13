@@ -1,5 +1,5 @@
 import { revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
-import { normalizeClaudeAgentSdkProviderTaskId } from '@happier-dev/protocol';
+import { normalizeClaudeAgentSdkProviderTaskId, type BackgroundTaskKindV1 } from '@happier-dev/protocol';
 import { readClaudeTaskLifecycleEnvelope } from '../taskNotifications/claudeTaskLifecycleEnvelope';
 
 import {
@@ -33,7 +33,7 @@ export type ClaudeProviderTaskActivity =
          * Typed start of headless work (a shell or watch loop). Its result does not report back
          * into Claude's answer the way an Agent's does, so it never holds an answer open.
          */
-        headless?: true;
+        headlessKind?: BackgroundTaskKindV1;
     }>)
     | (ClaudeProviderTaskIdentity & Readonly<{
         type: 'progress';
@@ -167,7 +167,7 @@ export function normalizeClaudeProviderTaskEvent(value: unknown, contextualSessi
                     ? { admission: 'known-only' as const }
                     : {}),
                 ...(parentTaskId ? { parentTaskId } : {}),
-                ...(headless ? { headless: true as const } : {}),
+                ...(headless ? { headlessKind: backgroundTask.kind } : {}),
             },
             interruptTarget,
             backgroundTask,
@@ -311,7 +311,7 @@ export function createClaudeProviderActivityLedger() {
             sources: Set<ClaudeProviderTaskActivitySource>;
             observed: boolean;
             parentTaskId?: string;
-            headless?: true;
+            headlessKind?: BackgroundTaskKindV1;
         }>
         | Readonly<{
             phase: 'terminal-before-confirmation';
@@ -362,7 +362,7 @@ export function createClaudeProviderActivityLedger() {
         source: ClaudeProviderTaskActivitySource,
         confirmsActivity = true,
         parentTaskId?: string,
-        headless?: true,
+        headlessKind?: BackgroundTaskKindV1,
     ): boolean => {
         const key = keyOf(identity);
         const current = tasks.get(key);
@@ -387,9 +387,9 @@ export function createClaudeProviderActivityLedger() {
             // headless classification.
             const typed = {
                 ...withParent(current.parentTaskId ?? parentTaskId),
-                ...((current.headless ?? headless) ? { headless: true as const } : {}),
+                headlessKind: current.headlessKind ?? headlessKind,
             };
-            const typedChanged = typed.parentTaskId !== current.parentTaskId || typed.headless !== current.headless;
+            const typedChanged = typed.parentTaskId !== current.parentTaskId || typed.headlessKind !== current.headlessKind;
             if (current.observed || !confirmsActivity) {
                 if (typedChanged) tasks.set(key, { ...current, ...typed });
                 return false;
@@ -403,7 +403,7 @@ export function createClaudeProviderActivityLedger() {
             sources: new Set([source]),
             observed: confirmsActivity,
             ...withParent(parentTaskId),
-            ...(headless ? { headless } : {}),
+            ...(headlessKind ? { headlessKind } : {}),
         });
         return true;
     };
@@ -490,7 +490,7 @@ export function createClaudeProviderActivityLedger() {
                 activity.source ?? 'system-task-started',
                 activity.confirmsActivity !== false,
                 activity.parentTaskId,
-                activity.headless,
+                activity.headlessKind,
             );
         },
         /**
@@ -534,6 +534,13 @@ export function createClaudeProviderActivityLedger() {
                 if (entry.phase === 'active') tasks.set(key, { ...entry, observed: false });
             }
         },
+        activeTaskKinds(): string[] {
+            const kinds = new Set<string>();
+            for (const entry of tasks.values()) {
+                if (entry.phase === 'active') kinds.add(entry.headlessKind ?? 'agent');
+            }
+            return [...kinds];
+        },
         hasActiveProviderTasks: (): boolean => {
             for (const entry of tasks.values()) {
                 if (entry.phase === 'active') return true;
@@ -547,14 +554,14 @@ export function createClaudeProviderActivityLedger() {
          */
         hasActiveProviderAgentTasks: (): boolean => {
             for (const entry of tasks.values()) {
-                if (entry.phase === 'active' && entry.headless !== true) return true;
+                if (entry.phase === 'active' && !entry.headlessKind) return true;
             }
             return false;
         },
         /** One active task of the kind {@link hasActiveProviderAgentTasks} counts. */
         isActiveProviderAgentTask: (identity: ClaudeProviderTaskIdentity): boolean => {
             const entry = tasks.get(keyOf(identity));
-            return entry?.phase === 'active' && entry.headless !== true;
+            return entry?.phase === 'active' && !entry.headlessKind;
         },
         hasActiveProviderTask: (identity: ClaudeProviderTaskIdentity): boolean => (
             tasks.get(keyOf(identity))?.phase === 'active'

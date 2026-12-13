@@ -63,6 +63,17 @@ async function intake(tracked: TrackedSession, report: ConnectedServiceRuntimeFa
 }
 
 describe('per-session recovery intake', () => {
+  it('joins a pending refresh on a live authentication failure without switching pool members', async () => {
+    const tracked = trackedOnMemberHome(memberBinding());
+    const wakePendingRefresh = vi.fn(() => true);
+    const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+      getChildren: () => [tracked], sessionId: 'sess-owned', switchesThisTurn: 0,
+      classification: classification({ kind: 'auth_expired' }), wakePendingRefresh, switchCoordinator: null,
+    });
+    expect(wakePendingRefresh).toHaveBeenCalledWith(tracked, 'b');
+    expect(result).toMatchObject({ status: 'credential_refreshed', pendingProviderOutcome: true });
+  });
+
   it('routes an attributed member-home usage limit to the group, not a direct-profile action (HPI-16)', async () => {
     const { result, switchAfterClassifiedFailure } = await intake(trackedOnMemberHome(memberBinding()), classification());
     expect(result).not.toMatchObject({ status: 'recovery_action_required' });

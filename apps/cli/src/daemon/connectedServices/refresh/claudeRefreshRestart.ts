@@ -1,20 +1,26 @@
-import { CLAUDE_SUBSCRIPTION_RESTART_RESERVE_MS } from './constants';
+import { CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS } from './constants';
 
 export type ClaudeProviderTaskState = 'idle' | 'active' | 'unknown';
-export type ClaudeRefreshRestartDecision = 'defer' | 'provider_idle' | 'old_token_expiry_deadline' | 'superseded';
+export type ClaudeRefreshRestartDecision = 'defer' | 'provider_idle' | 'auth_failed' | 'superseded';
 
 export function createClaudeRefreshRestartGate() {
-  const pending = new Map<object, { wake: () => void; cancel: () => void }>();
-  const retiring = new WeakMap<object, { binding: string; deadline: number }>();
+  const pending = new Map<object, {
+    wake: () => void;
+    cancel: () => void;
+    fail: (profileId: string) => boolean;
+    rejectedProfile: () => string | undefined;
+  }>();
   return {
+    authFailed(owner: object, profileId: string) { return pending.get(owner)?.fail(profileId) ?? false; },
     revisit(owner: object) { pending.get(owner)?.wake(); },
-    forget(owner: object) { retiring.delete(owner); pending.get(owner)?.cancel(); },
+    forget(owner: object) { pending.get(owner)?.cancel(); },
     stop() { for (const request of pending.values()) request.cancel(); },
 
     async run<T extends { signaled: boolean }>(input: {
       owner: object;
-      expiresAt: number;
-      binding: string;
+      profileId?: string;
+      authFailed?: boolean;
+      stuck?: () => void;
       read: (arm: boolean) => Promise<ClaudeProviderTaskState>;
       consumeIdle: () => boolean;
       turnInProgress: () => boolean;
@@ -22,12 +28,11 @@ export function createClaudeRefreshRestartGate() {
       superseded: T;
       log: (reason: ClaudeRefreshRestartDecision | 'restart_not_signaled') => void;
     }): Promise<T> {
-      // Later rotations change the intended revision, but the runner still has its first credential.
-      const previous = retiring.get(input.owner);
-      const deadline = Math.min(previous?.binding === input.binding ? previous.deadline : Infinity,
-        input.expiresAt - CLAUDE_SUBSCRIPTION_RESTART_RESERVE_MS);
-      retiring.set(input.owner, { binding: input.binding, deadline });
-      pending.get(input.owner)?.cancel();
+      // Expiry cannot prove idleness or extend the provider's grant.
+      // A rotation replaces the waiter, but cannot repair the credential still in this runner.
+      const previous = pending.get(input.owner);
+      let failed = input.authFailed === true || Boolean(input.profileId && previous?.rejectedProfile() === input.profileId);
+      previous?.cancel();
       let current = true;
       let generation = 0;
       let idleGeneration: number | null = null;
@@ -40,15 +45,26 @@ export function createClaudeRefreshRestartGate() {
       };
       let interrupt!: () => void;
       const interrupted = new Promise<'unknown'>((resolve) => { interrupt = () => resolve('unknown'); });
-      const owner = { wake, cancel() { current = false; interrupt(); wake(); } };
+      const owner = {
+        wake,
+        rejectedProfile: () => current && failed ? input.profileId : undefined,
+        cancel() { current = false; interrupt(); wake(); },
+        fail(profileId: string) {
+          if (!current || !profileId || input.profileId !== profileId) return false;
+          if (!failed) {
+            failed = true;
+            interrupt();
+            wake();
+          }
+          return true;
+        },
+      };
       pending.set(input.owner, owner);
-      const timer = setTimeout(() => { interrupt(); wake(); }, Math.max(0, deadline - Date.now()));
-      timer.unref?.();
       let deferred = false;
       let refused = false;
       function decision(): ClaudeRefreshRestartDecision {
         if (!current) return 'superseded';
-        if (Date.now() >= deadline) return 'old_token_expiry_deadline';
+        if (failed) return 'auth_failed';
         if (idleGeneration === generation && !input.turnInProgress()) return 'provider_idle';
         refused = true;
         if (!deferred) input.log('defer');
@@ -56,13 +72,17 @@ export function createClaudeRefreshRestartGate() {
         return 'defer';
       }
       async function probe(arm: boolean) {
-        if (current && Date.now() < deadline) {
+        if (current && !failed) {
           const observed = generation;
           const state = await Promise.race([input.read(arm).catch(() => 'unknown' as const), interrupted]);
           idleGeneration = state === 'idle' ? observed : null;
         }
         return decision();
       }
+      const timer = setInterval(() => {
+        if (current && !failed) input.stuck?.();
+      }, CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS);
+      timer.unref?.();
       try {
         for (;;) {
           const next = changed;
@@ -73,22 +93,20 @@ export function createClaudeRefreshRestartGate() {
           }
           if (ready === 'defer') { await next; continue; }
           refused = false;
-          let atSignal = ready;
           const result = await input.request(() => probe(true), () => {
             let reason = decision();
             if (reason === 'provider_idle' && !input.consumeIdle()) {
               wake();
               reason = decision();
             }
-            if (reason === 'provider_idle' || reason === 'old_token_expiry_deadline') atSignal = reason;
             return reason;
           });
           if (!result.signaled && refused) { await next; continue; }
-          if (deferred || atSignal === 'old_token_expiry_deadline') input.log(result.signaled ? atSignal : 'restart_not_signaled');
+          if (deferred || failed) input.log(result.signaled ? (failed ? 'auth_failed' : 'provider_idle') : 'restart_not_signaled');
           return result;
         }
       } finally {
-        clearTimeout(timer);
+        clearInterval(timer);
         if (pending.get(input.owner) === owner) pending.delete(input.owner);
       }
     },

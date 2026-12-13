@@ -8,9 +8,12 @@ import type { ClaudeProviderTaskState } from './claudeRefreshRestart';
 
 export function createClaudeProviderTaskProbe(credentials: Credentials, sessionId: string, pid: number, directory: string) {
   let grant: string | null = null;
+  let kinds: string[] = ['unknown'];
   return {
+    taskKinds: () => kinds,
     async read(arm: boolean): Promise<ClaudeProviderTaskState> {
       grant = null;
+      kinds = ['unknown'];
       const transport = await resolveSessionTransportContext({ credentials, idOrPrefix: sessionId });
       if (!transport.ok || transport.sessionId !== sessionId) return 'unknown';
       const response: unknown = await callSessionRpc({
@@ -19,7 +22,14 @@ export function createClaudeProviderTaskProbe(credentials: Credentials, sessionI
         timeoutMs: TIMEOUT_FLOOR_MS, request: { arm },
       });
       if (!response || typeof response !== 'object' || !('pid' in response) || response.pid !== pid || !('state' in response)) return 'unknown';
-      if (response.state !== 'idle') return response.state === 'active' ? 'active' : 'unknown';
+      if (response.state !== 'idle') {
+        if ('taskKinds' in response && Array.isArray(response.taskKinds)) {
+          const reported = response.taskKinds.filter((kind) => ['foreground', 'agent', 'command', 'monitoring', 'unknown'].includes(kind));
+          if (reported.length) kinds = reported;
+        }
+        return response.state === 'active' ? 'active' : 'unknown';
+      }
+      kinds = [];
       if (arm) {
         if (!('grant' in response) || typeof response.grant !== 'string') return 'unknown';
         grant = response.grant;
