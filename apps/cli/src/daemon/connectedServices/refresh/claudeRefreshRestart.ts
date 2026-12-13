@@ -4,6 +4,9 @@ export type ClaudeProviderTaskState = 'idle' | 'active' | 'unknown';
 export type ClaudeRefreshRestartDecision = 'defer' | 'provider_idle' | 'auth_failed' | 'superseded';
 
 export function createClaudeRefreshRestartGate() {
+  // A live rejection can initiate the rotation that creates the first waiter.
+  // Keep it on the tracked runner until that profile's waiter takes ownership.
+  let rejected = new WeakMap<object, Set<string>>();
   const pending = new Map<object, {
     wake: () => void;
     cancel: () => void;
@@ -11,10 +14,24 @@ export function createClaudeRefreshRestartGate() {
     rejectedProfile: () => string | undefined;
   }>();
   return {
-    authFailed(owner: object, profileId: string) { return pending.get(owner)?.fail(profileId) ?? false; },
+    authFailed(owner: object, profileId: string) {
+      if (!profileId) return false;
+      if (pending.get(owner)?.fail(profileId)) return true;
+      const profiles = rejected.get(owner) ?? new Set<string>();
+      profiles.add(profileId);
+      rejected.set(owner, profiles);
+      // No waiter took over, so the caller must still perform recovery.
+      return false;
+    },
     revisit(owner: object) { pending.get(owner)?.wake(); },
-    forget(owner: object) { pending.get(owner)?.cancel(); },
-    stop() { for (const request of pending.values()) request.cancel(); },
+    forget(owner: object) {
+      rejected.delete(owner);
+      pending.get(owner)?.cancel();
+    },
+    stop() {
+      rejected = new WeakMap();
+      for (const request of pending.values()) request.cancel();
+    },
 
     async run<T extends { signaled: boolean }>(input: {
       owner: object;
@@ -31,7 +48,9 @@ export function createClaudeRefreshRestartGate() {
       // Expiry cannot prove idleness or extend the provider's grant.
       // A rotation replaces the waiter, but cannot repair the credential still in this runner.
       const previous = pending.get(input.owner);
-      let failed = input.authFailed === true || Boolean(input.profileId && previous?.rejectedProfile() === input.profileId);
+      const earlyRejection = input.profileId && rejected.get(input.owner)?.delete(input.profileId);
+      let failed = input.authFailed === true || earlyRejection === true
+        || Boolean(input.profileId && previous?.rejectedProfile() === input.profileId);
       previous?.cancel();
       let current = true;
       let generation = 0;
@@ -79,8 +98,11 @@ export function createClaudeRefreshRestartGate() {
         }
         return decision();
       }
+      let reportWait = false;
       const timer = setInterval(() => {
-        if (current && !failed) input.stuck?.();
+        if (!current || failed) return;
+        reportWait = true;
+        wake();
       }, CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS);
       timer.unref?.();
       try {
@@ -91,7 +113,15 @@ export function createClaudeRefreshRestartGate() {
             if (deferred) input.log(ready);
             return input.superseded;
           }
-          if (ready === 'defer') { await next; continue; }
+          if (ready === 'defer') {
+            // If a wake overtook this read, the next probe owns the report.
+            if (reportWait && next === changed) {
+              reportWait = false;
+              input.stuck?.();
+            }
+            await next;
+            continue;
+          }
           refused = false;
           const result = await input.request(() => probe(true), () => {
             let reason = decision();

@@ -66,6 +66,70 @@ it('retains a live rejection across another refresh of the same running profile'
   await expect(next).resolves.toEqual({ signaled: true });
 });
 
+it('consumes an early rejection once for its own runner and profile, and drops it on exit', async () => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const owner = {};
+  const signal = vi.fn();
+  const start = (runner: object, profileId: string) => gate.run<{ signaled: boolean }>({
+    owner: runner, profileId, read: async () => 'active', turnInProgress: () => true,
+    consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
+    request: async (_, check) => { signal(runner, profileId, check()); return { signaled: true }; },
+  });
+  expect(gate.authFailed(owner, 'work')).toBe(false);
+  const otherRunner = start({}, 'work');
+  const otherProfile = start(owner, 'home');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal).not.toHaveBeenCalled();
+  const matching = start(owner, 'work');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal.mock.calls).toEqual([[owner, 'work', 'auth_failed']]);
+  await matching;
+  const next = start(owner, 'work');
+  await vi.advanceTimersByTimeAsync(0);
+  gate.forget(owner);
+  gate.authFailed(owner, 'work');
+  gate.forget(owner);
+  const reused = start(owner, 'work');
+  await vi.advanceTimersByTimeAsync(0);
+  gate.stop();
+  await Promise.all([otherRunner, otherProfile, next, reused]);
+  expect(signal).toHaveBeenCalledOnce();
+});
+
+it('checks again on each tick and logs only fresh blockers until a missed idle wake is recovered', async () => {
+  vi.useFakeTimers();
+  const gate = createClaudeRefreshRestartGate();
+  const states: ClaudeProviderTaskState[] = ['active', 'unknown', 'idle'];
+  let last: ClaudeProviderTaskState = 'unknown';
+  const stuck = vi.fn(() => last);
+  const signal = vi.fn();
+  const done = gate.run<{ signaled: boolean }>({
+    owner: {}, read: async () => last = states.shift() ?? 'idle', turnInProgress: () => false,
+    consumeIdle: () => true, log: vi.fn(), stuck, superseded: { signaled: false },
+    request: async (probe, check) => {
+      await probe();
+      signal(check());
+      return { signaled: true };
+    },
+  });
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(stuck).toHaveLastReturnedWith('unknown');
+  expect(signal).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  expect(signal.mock.calls).toEqual([['provider_idle']]);
+  expect(stuck).toHaveBeenCalledTimes(1);
+  await done;
+});
+
+it('does not label unclassified work as an agent', () => {
+  const ledger = createClaudeProviderActivityLedger();
+  ledger.apply({ type: 'started', sessionId: 's', taskId: 'untyped' });
+  expect(ledger.activeTaskKinds()).toEqual(['unknown']);
+  ledger.apply({ type: 'started', sessionId: 's', taskId: 'known', source: 'hook-agent-launch' });
+  expect(ledger.activeTaskKinds()).toEqual(['unknown', 'agent']);
+});
+
 function runner(initial: ClaudeProviderTaskState) {
   vi.useFakeTimers();
   const gate = createClaudeRefreshRestartGate();

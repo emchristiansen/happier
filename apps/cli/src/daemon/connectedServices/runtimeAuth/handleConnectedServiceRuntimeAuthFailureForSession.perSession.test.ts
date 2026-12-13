@@ -63,6 +63,16 @@ async function intake(tracked: TrackedSession, report: ConnectedServiceRuntimeFa
 }
 
 describe('per-session recovery intake', () => {
+  it.each(['rate_limit', 'capacity', 'usage_limit'] as const)('does not wake a refresh for %s (429, 529 or usage limit)', async (kind) => {
+    const tracked = trackedOnMemberHome(memberBinding());
+    const wakePendingRefresh = vi.fn(() => true);
+    await handleConnectedServiceRuntimeAuthFailureForSession({
+      getChildren: () => [tracked], sessionId: 'sess-owned', switchesThisTurn: 0,
+      classification: classification({ kind }), wakePendingRefresh, switchCoordinator: null,
+    });
+    expect(wakePendingRefresh).not.toHaveBeenCalled();
+  });
+
   it('joins a pending refresh on a live authentication failure without switching pool members', async () => {
     const tracked = trackedOnMemberHome(memberBinding());
     const wakePendingRefresh = vi.fn(() => true);

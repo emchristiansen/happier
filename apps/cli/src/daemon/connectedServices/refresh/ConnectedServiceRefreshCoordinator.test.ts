@@ -30,6 +30,9 @@ import {
   classifyConnectedServiceMaterializationDiagnosticForCredentialRefresh,
   ConnectedServiceRefreshCoordinator,
 } from './ConnectedServiceRefreshCoordinator';
+import { createClaudeRefreshRestartGate } from './claudeRefreshRestart';
+import { createConnectedServicesAuthUpdatedRestartHandler } from './createConnectedServicesAuthUpdatedRestartHandler';
+import { handleConnectedServiceRuntimeAuthFailureForSession } from '../runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession';
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '../connectedServiceChildEnvironment';
 import { normalizeMaterializationKeyForPath } from '../materialize/normalizeMaterializationKeyForPath';
 import { resolveConnectedServiceSelectionHomeDir, type ConnectedServiceHomeSelection } from '../homes/resolveConnectedServiceHomeDir';
@@ -2145,6 +2148,7 @@ afterEach(() => {
 
     return {
       coordinator,
+      selectionA,
       onAuthUpdated,
       groupConfigDir,
       runtimeRegistry,
@@ -2531,6 +2535,71 @@ afterEach(() => {
       await Promise.allSettled([owner]);
       info.mockRestore();
       warn.mockRestore();
+    }
+  });
+
+  it('restarts a busy Claude runner once when the first live rejection precedes refresh distribution', async () => {
+    const { coordinator, onAuthUpdated, selectionA } = await buildGroupHomeOwnershipHarness();
+    vi.stubGlobal('fetch', async () => ({
+      ok: true, json: async () => ({ access_token: 'fixture', refresh_token: 'fixture', expires_in: 3600 }),
+    }));
+    const sessionId = 'session-group-owner-a';
+    const tracked = {
+      startedBy: 'daemon' as const, happySessionId: sessionId, pid: 127,
+      spawnOptions: { directory: '/tmp/project', environmentVariables: {
+        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([selectionA]),
+      } },
+    };
+    const gate = createClaudeRefreshRestartGate();
+    const signal = vi.fn();
+    const read = vi.fn(async () => 'active' as const);
+    const restartAfterAuthUpdated = createConnectedServicesAuthUpdatedRestartHandler({
+      pidToTrackedSession: new Map([[tracked.pid, tracked]]),
+      resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
+      resolveProcessGroupPid: (child) => child.pid,
+      restartSignalDelayMs: 0,
+      requestRestartSignal: ({ tracked: owner, target, requireClaudeProviderIdle }) => {
+        expect(requireClaudeProviderIdle).toBe(true);
+        return gate.run<{ signaled: boolean }>({
+          owner, profileId: target.profileId, read, turnInProgress: () => true,
+          consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
+          request: async (probe, check) => {
+            await probe();
+            signal(check());
+            return { signaled: true };
+          },
+        });
+      },
+    });
+    onAuthUpdated.mockImplementation(createRefreshedConnectedServiceAuthUpdatedHandler({
+      restartAfterAuthUpdated,
+      applyRefreshedAuth: async () => ({ ok: false, errorCode: 'hot_apply_restart_required' }),
+      sessionLocks: new ConnectedServiceSessionAuthSwitchLockRegistry(),
+      readCurrentSelection: () => ({ ...selectionA, credentialRevision: null }),
+      captureRestartTarget: target => target.pid === tracked.pid ? { tracked, isCurrent: () => true } : null,
+      onRestartRequired: vi.fn(),
+    }));
+    try {
+      const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+        getChildren: () => [tracked], sessionId, switchesThisTurn: 0,
+        classification: {
+          kind: 'auth_expired', serviceId: selectionA.serviceId, profileId: selectionA.activeProfileId,
+          groupId: selectionA.groupId, groupGeneration: selectionA.generation, source: 'structured_provider_error',
+          resetsAtMs: null, retryAfterMs: null, planType: null, rateLimits: null,
+        },
+        credentialRefreshService: coordinator, switchCoordinator: null, wakePendingRefresh: gate.authFailed,
+      });
+      expect(result.status).toBe('credential_refreshed');
+      expect(onAuthUpdated).toHaveBeenCalledWith(expect.objectContaining({
+        binding: expect.objectContaining({ profileId: selectionA.activeProfileId }),
+        affectedTargets: expect.arrayContaining([expect.objectContaining({ pid: tracked.pid })]),
+      }));
+      expect(signal.mock.calls).toEqual([['auth_failed']]);
+      // Distribution may notify again after the rejection has been consumed.
+      // The first signal must precede any ordinary idle probe.
+      if (read.mock.calls.length) expect(signal).toHaveBeenCalledBefore(read);
+    } finally {
+      gate.stop();
     }
   });
 
