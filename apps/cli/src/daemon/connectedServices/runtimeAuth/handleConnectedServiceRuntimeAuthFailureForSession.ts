@@ -1,3 +1,4 @@
+import type { ClaudeRefreshRejection } from '../refresh/claudeRefreshRestart';
 import type { TrackedSession } from '@/daemon/types';
 import {
   ConnectedServiceIdSchema,
@@ -68,6 +69,7 @@ type SwitchAttemptTrackerLike = Pick<
 
 type RuntimeCredentialRefreshService = Readonly<{
   refreshConnectedServiceCredentialForRuntimeAuthFailure(input: Readonly<{
+    rejection?: ClaudeRefreshRejection;
     serviceId: ConnectedServiceId;
     profileId: string;
     sessionId: string;
@@ -1361,6 +1363,7 @@ async function maybeContinueAfterRuntimeAuthTargetAdoption(input: Readonly<{
 }
 
 async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
+  rejection?: ClaudeRefreshRejection;
   sessionId: string;
   tracked: TrackedSession;
   classification: ConnectedServiceRuntimeFailureClassification;
@@ -1419,6 +1422,7 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
   input.switchAttemptTracker?.recordCredentialRefreshAttempt(attempt);
 
   const result = await input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+    ...(input.rejection ? { rejection: input.rejection } : {}),
     serviceId: serviceId.data,
     profileId,
     sessionId: input.sessionId,
@@ -1525,7 +1529,7 @@ async function rebindDirectRecoverySelectionToProviderPool(input: Readonly<{
 }
 
 export async function handleConnectedServiceRuntimeAuthFailureForSession(input: Readonly<{
-  wakePendingRefresh?: (tracked: TrackedSession, profileId: string) => boolean;
+  wakePendingRefresh?: (tracked: TrackedSession, profileId: string, rejection: ClaudeRefreshRejection) => boolean;
   getChildren: () => ReadonlyArray<TrackedSession>;
   switchCoordinator: SwitchCoordinatorLike | null;
   switchAttemptTracker?: SwitchAttemptTrackerLike | null;
@@ -1644,10 +1648,14 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     : null;
   // Only a fresh, authorized rejection can release this runner's pending refresh.
   // Its owner retains the final binding and PID checks and owns the single signal.
+  let rejection: ClaudeRefreshRejection | undefined;
   if (tracked && input.recoveryInvocationSource !== 'scheduler_retry'
     && classification?.serviceId === 'claude-subscription' && classification.kind === 'auth_expired'
-    && classification.profileId && input.wakePendingRefresh?.(tracked, classification.profileId)) {
-    return { status: 'credential_refreshed', restartRequested: false, pendingProviderOutcome: true };
+    && classification.profileId && input.wakePendingRefresh) {
+    rejection = { credentialRevision: classification.credentialRevision ?? null };
+    if (input.wakePendingRefresh(tracked, classification.profileId, rejection)) {
+      return { status: 'credential_refreshed', restartRequested: false, pendingProviderOutcome: true };
+    }
   }
   if (!tracked) {
     const { selection } = classification
@@ -1790,6 +1798,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     reason: 'automatic_runtime_failure',
     execute: async () => {
       const refreshed = await maybeRefreshCredentialBeforeRuntimeRecovery({
+        rejection,
         sessionId: input.sessionId,
         tracked,
         classification,

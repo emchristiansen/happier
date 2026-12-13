@@ -1,3 +1,4 @@
+import type { ClaudeRefreshRejection } from './claudeRefreshRestart';
 import type { ConnectedServiceProfileHealth } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import { connectedServiceUsageRequiresOrganizationId } from '@happier-dev/protocol';
 import {
@@ -420,6 +421,7 @@ export class ConnectedServiceRefreshCoordinator {
       credentialRevision?: ConnectedServiceCredentialRevisionV1 | null;
       mutation?: 'replaced' | 'deleted';
       previousCredentialExpiresAt?: number;
+      rejection?: ClaudeRefreshRejection;
       trigger: 'refresh_triggered_restart' | 'reconnect_propagation';
     }>) => void | ConnectedServiceAuthUpdatedApplicationResult
       | Promise<void | ConnectedServiceAuthUpdatedApplicationResult>;
@@ -1007,6 +1009,7 @@ export class ConnectedServiceRefreshCoordinator {
   }
 
   async refreshConnectedServiceCredentialForRuntimeAuthFailure(input: Readonly<{
+    rejection?: ClaudeRefreshRejection;
     serviceId: ConnectedServiceId;
     profileId: string;
     sessionId?: string | null;
@@ -1018,7 +1021,7 @@ export class ConnectedServiceRefreshCoordinator {
     const outcome = await this.refreshOauthBindingOutcome(
       binding,
       this.params.now(),
-      { force: true, reason: 'runtime_auth_failure', adoptCredentialReadyFromInFlightRefresh: true },
+      { force: true, reason: 'runtime_auth_failure', adoptCredentialReadyFromInFlightRefresh: true, rejection: input.rejection },
     );
     const result = outcome.result;
     if (result.status !== 'refreshed') return result;
@@ -1072,9 +1075,12 @@ export class ConnectedServiceRefreshCoordinator {
           binding,
           credentialRevision,
           rematerialization.rematerializedTargets,
+          undefined,
+          input.rejection,
         );
       } else {
         await this.applyAdoptedRotationToRuntimeAuthSession({
+          rejection: input.rejection,
           binding,
           credentialRevision,
           rematerializedTargets: rematerialization.rematerializedTargets,
@@ -1092,6 +1098,7 @@ export class ConnectedServiceRefreshCoordinator {
    * would wait on the lock this caller holds.
    */
   private async applyAdoptedRotationToRuntimeAuthSession(input: Readonly<{
+    rejection?: ClaudeRefreshRejection;
     binding: BoundProfile;
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
     rematerializedTargets: ReadonlyArray<SpawnTarget>;
@@ -1104,6 +1111,7 @@ export class ConnectedServiceRefreshCoordinator {
       binding: input.binding,
       affectedTargets: sessionTargets,
       credentialRevision: input.credentialRevision,
+      ...(input.rejection ? { rejection: input.rejection } : {}),
       trigger: 'refresh_triggered_restart',
     });
   }
@@ -1179,6 +1187,7 @@ export class ConnectedServiceRefreshCoordinator {
     health: SameOperationDistributedBindingHealth,
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null = null,
     previousCredentialExpiresAt?: number,
+    rejection?: ClaudeRefreshRejection,
   ): Promise<RefreshedBindingDistributionResult> {
     this.observeScheduledStage(binding, 'credential_distribution');
     const rematerialization = await this.rematerializeTargetsForBindingAfterRefresh(binding, health);
@@ -1188,6 +1197,7 @@ export class ConnectedServiceRefreshCoordinator {
         credentialRevision,
         rematerialization.rematerializedTargets,
         previousCredentialExpiresAt,
+        rejection,
       )
       : EMPTY_AUTH_UPDATED_APPLICATION_RESULT;
     return { ...rematerialization, ...application };
@@ -1348,6 +1358,7 @@ export class ConnectedServiceRefreshCoordinator {
     binding: BoundProfile,
     now: number,
     options: Readonly<{
+      rejection?: ClaudeRefreshRejection;
       force: boolean;
       reason: ConnectedServiceRefreshReason;
       adoptCredentialReadyFromInFlightRefresh?: boolean;
@@ -1387,6 +1398,7 @@ export class ConnectedServiceRefreshCoordinator {
       const completion = credentialReady.then(async (result) => await this.finalizeRefreshResult(
         binding,
         result,
+        options.rejection,
       ));
       const inFlight = { credentialReady, completion, ensureProviderContext: options.ensureProviderContext === true } as const;
       this.inFlightRefreshes.set(key, inFlight);
@@ -1403,6 +1415,7 @@ export class ConnectedServiceRefreshCoordinator {
   private async finalizeRefreshResult(
     binding: BoundProfile,
     result: ConnectedServiceCredentialRefreshResult,
+    rejection?: ClaudeRefreshRejection,
   ): Promise<ConnectedServiceCredentialRefreshResult> {
     let finalizedResult = result;
     if (result.status === 'refreshed') {
@@ -1426,6 +1439,7 @@ export class ConnectedServiceRefreshCoordinator {
             { kind: 'provider_rotation', credentialRevision },
             credentialRevision,
             result.previousCredentialExpiresAt,
+            rejection,
           );
           this.lastRefreshedDistributionByKey.set(distributionKey, distribution);
           const appliedRuntimeIdentityKeys = distribution.appliedRuntimeIdentityKeys;
@@ -2189,6 +2203,7 @@ export class ConnectedServiceRefreshCoordinator {
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null,
     rematerializedTargets: ReadonlyArray<SpawnTarget>,
     previousCredentialExpiresAt?: number,
+    rejection?: ClaudeRefreshRejection,
   ): Promise<ConnectedServiceAuthUpdatedApplicationResult> {
     const affectedTargets = listSessionAuthUpdatedTargets(rematerializedTargets);
     if (affectedTargets.length === 0 || !this.params.onAuthUpdated) {
@@ -2204,6 +2219,7 @@ export class ConnectedServiceRefreshCoordinator {
       binding,
       affectedTargets,
       credentialRevision,
+      ...(rejection ? { rejection } : {}),
       ...(previousCredentialExpiresAt === undefined ? {} : { previousCredentialExpiresAt }),
       trigger: 'refresh_triggered_restart',
     })).then((result) => result ?? EMPTY_AUTH_UPDATED_APPLICATION_RESULT);
