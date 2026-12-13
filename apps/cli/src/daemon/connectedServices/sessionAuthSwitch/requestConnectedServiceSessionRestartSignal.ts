@@ -259,7 +259,7 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
   delayMs: number;
   shouldSignal?: () => boolean | Promise<boolean>;
   isTurnOpen?: () => boolean;
-  providerRestartDecision?: () => 'defer' | 'superseded' | 'old_token_expiry_deadline' | 'provider_idle';
+  providerRestartDecision?: () => 'defer' | 'superseded' | 'provider_idle';
   /** Synchronous daemon lifetime check, including after the final asynchronous authority check. */
   isShutdownRequested?: () => boolean;
   onSignalFailure: (error: unknown) => void;
@@ -303,7 +303,7 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
       recordDiagnostic('skipped_provider_work');
       return { status: 'skipped_provider_work' };
     }
-    if (providerDecision !== 'old_token_expiry_deadline' && params.isTurnOpen?.()) {
+    if (params.isTurnOpen?.()) {
       recordDiagnostic('skipped_active_turn');
       return { status: 'skipped_active_turn' };
     }

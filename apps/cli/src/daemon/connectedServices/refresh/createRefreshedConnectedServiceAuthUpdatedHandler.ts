@@ -200,9 +200,14 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
     // ACP renews the current grant itself on request using the refresh token loaded at launch.
     // The same renewal can also arrive through account-change projection as a replacement.
     // Filter before both session auth application and the generic restart fallback.
-    const targets = event.binding.serviceId === 'antigravity'
-      ? event.affectedTargets.filter((target) => target.agentId !== 'agy')
-      : event.affectedTargets;
+    const targets = event.affectedTargets.filter((target) => {
+      if (event.binding.serviceId === 'antigravity' && target.agentId === 'agy') return false;
+      // Scope both paths before deduplicating sessions, including the generic restart fallback.
+      const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      if (!selection) return event.binding.serviceId !== 'claude-subscription';
+      const profileId = selection.kind === 'profile' ? selection.profileId : selection.activeProfileId;
+      return profileId === event.binding.profileId;
+    });
 
     // One attempt per session per notification, whether applied now or deferred.
     const attemptedSessionIds = new Set<string>();
@@ -214,10 +219,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
       if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
       const selection = target.selectionsByServiceId.get(event.binding.serviceId);
       if (!selection) continue;
-      const activeProfileId = selection.kind === 'profile'
-        ? selection.profileId
-        : selection.activeProfileId;
-      if (activeProfileId !== event.binding.profileId) continue;
+      const activeProfileId = event.binding.profileId;
 
       const application: RefreshedConnectedServiceAuthApplicationInput = {
         sessionId,

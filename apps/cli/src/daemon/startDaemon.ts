@@ -9495,12 +9495,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 transcriptEventOwner: 'restart_signal',
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service credential-refreshed session',
               });
-              if (signalParams.previousCredentialExpiresAt === undefined) return request();
+              if (!signalParams.requireClaudeProviderIdle) return request();
               return claudeRefreshRestart.run({
                 ...createClaudeProviderTaskProbe(credentials, signalParams.sessionId ?? '', runnerPid, configuration.activeServerDir),
-                binding: JSON.stringify([runnerPid, signalParams.target.serviceId, signalParams.target.profileId, signalParams.target.groupId]),
                 owner: signalParams.tracked,
-                expiresAt: signalParams.previousCredentialExpiresAt,
                 request,
                 superseded: { signaled: false, notSignaledReason: 'superseded' },
                 turnInProgress: () => Boolean(signalParams.tracked.activeTurnId || (signalParams.sessionId && connectedServiceTurnDeferralQueue.isTurnInFlight(signalParams.sessionId))),

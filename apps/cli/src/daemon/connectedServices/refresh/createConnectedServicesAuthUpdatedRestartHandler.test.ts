@@ -221,6 +221,7 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
       pid: 1,
       processGroupPid: 1,
       delayMs: 250,
+      requireClaudeProviderIdle: true,
       restartDiagnostic: expect.objectContaining({
         trigger: 'refresh_triggered_restart',
         sessionId: 's1',
