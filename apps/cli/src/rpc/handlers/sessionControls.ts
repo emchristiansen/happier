@@ -59,7 +59,7 @@ export type PendingMaterializationServiceability =
   | Readonly<{ state: 'unservable'; reason: 'publisher_lost'; respondent: PendingQueueWakeRunnerIncarnationV1 | null }>;
 
 export type SessionRuntimeControls = {
-  readClaudeProviderTaskActivity?: (arm: boolean) => { state: 'active' | 'unknown' | 'idle'; grant?: string };
+  readClaudeProviderTaskActivity?: (arm: boolean) => { state: 'active' | 'unknown' | 'idle'; grant?: string; taskKinds?: string[] };
   prepareProviderCliAttach?: (
     request: Readonly<SessionProviderCliAttachPrepareRequestV1>,
   ) => Promise<SessionProviderCliAttachPrepareResultV1>;

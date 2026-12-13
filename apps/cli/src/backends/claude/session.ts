@@ -430,8 +430,10 @@ export class Session {
         this.unregisterConnectedServiceAuthGroupRuntimeControl = this.client.registerSessionRuntimeControls?.({
             applyConnectedServiceAuthGeneration: this.applyConnectedServiceAuthGeneration,
             readClaudeProviderTaskActivity: (arm) => {
+                const taskKinds = this.providerTaskActivityLedger?.activeTaskKinds() ?? [];
+                if (this.currentTaskId !== null) return { state: 'active', taskKinds: ['foreground', ...taskKinds] };
                 const state = this.providerTaskRuntimeActivityAdapter?.readObservedState() ?? 'unknown';
-                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state };
+                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state, taskKinds };
             },
         }) ?? (() => {});
         const providerTaskContributionHandle = opts.runtimeActivityContributions?.providerTasks ?? null;
@@ -873,6 +875,8 @@ export class Session {
                 return;
             }
             const id = randomUUID();
+            // The daemon may still hold an idle grant while the turn-start message is in flight.
+            revokeClaudeProviderIdleGrant();
             this.currentTaskId = id;
             this.client.sendAgentMessage('claude', { type: 'task_started', id });
             return;

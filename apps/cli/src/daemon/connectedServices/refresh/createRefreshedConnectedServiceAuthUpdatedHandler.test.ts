@@ -2,7 +2,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConnectedServiceId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type ConnectedServiceId } from '@happier-dev/protocol';
 import type { CatalogAgentId } from '@/backends/types';
 import type { TrackedSession } from '@/daemon/types';
 import type { ConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
@@ -72,6 +72,57 @@ function applyResults(
 }
 
 describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
+  it('hot applies only a shared generation and never invents one for a per-session pool member', async () => {
+    const serviceId = 'claude-subscription';
+    const groupId = 'claude-all';
+    const profileId = 'ericchristiansen-mcortex';
+    const member = {
+      ...spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId, profileId }),
+      activeBindings: [{ serviceId, profileId, groupId, generation: null, credentialRevision: null }],
+    } satisfies SpawnTarget;
+    const shared: SpawnTarget = {
+      ...member, pid: 2, sessionId: 's2', runtimeIdentityKey: 'runtime-2',
+      activeBindings: [{ ...member.activeBindings[0]!, generation: 7 }],
+      selectionsByServiceId: new Map([[serviceId, {
+        kind: 'group', serviceId, groupId, generation: 7, activeProfileId: profileId, fallbackProfileId: profileId, credentialRevision: null,
+      }]]),
+    };
+    const applyRefreshedAuth = vi.fn<RefreshedConnectedServiceAuthApplication>(applyResults({
+      s1: { ok: false, errorCode: 'hot_apply_restart_required' }, s2: { ok: true, action: 'hot_applied' },
+    }));
+    const restartAfterAuthUpdated = vi.fn();
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth, restartAfterAuthUpdated, onRestartRequired: vi.fn(), ...unlockedSessions(),
+      captureRestartTarget: (target) => ({
+        tracked: { pid: target.pid, startedBy: 'daemon', happySessionId: 's1' }, isCurrent: async () => true,
+      }),
+    });
+    const result = await handler(refreshEvent(serviceId, profileId, [member, shared]));
+    expect(applyRefreshedAuth.mock.calls.map(([input]) => [input.groupId, input.generation])).toEqual([[null, null], [groupId, 7]]);
+    expect(result?.appliedRuntimeIdentityKeys).toEqual(new Set(['runtime-2']));
+    expect(restartAfterAuthUpdated.mock.calls.map(([event]) => event.affectedTargets)).toEqual([[member]]);
+  });
+
+  it('excludes other members of the same Claude pool from application and restart fallback', async () => {
+    const serviceId = 'claude-subscription' as const;
+    const member = (pid: number, profileId: string): SpawnTarget => ({
+      ...spawnTarget({ pid, sessionId: 's' + pid, agentId: 'claude', serviceId, profileId }),
+      selectionsByServiceId: new Map([[serviceId, {
+        kind: 'group', serviceId, groupId: 'claude-all', generation: 1,
+        activeProfileId: profileId, fallbackProfileId: 'work', credentialRevision: null,
+      }]]),
+    });
+    const work = member(1, 'work');
+    const applyRefreshedAuth = vi.fn<RefreshedConnectedServiceAuthApplication>(async () => ({ ok: true, action: 'metadata_updated' }));
+    const restartAfterAuthUpdated = vi.fn();
+    const handler = createRefreshedConnectedServiceAuthUpdatedHandler({
+      applyRefreshedAuth, restartAfterAuthUpdated, onRestartRequired: vi.fn(), ...unlockedSessions(),
+    });
+    await handler(refreshEvent(serviceId, 'work', [work, member(2, 'other')]));
+    expect(applyRefreshedAuth.mock.calls.map(([input]) => input.sessionId)).toEqual(['s1']);
+    expect(restartAfterAuthUpdated.mock.calls.map(([event]) => event.affectedTargets)).toEqual([[work]]);
+  });
+
   it('leaves a running Antigravity Worker on its own OAuth refresh path', async () => {
     const applyRefreshedAuth = vi.fn<RefreshedConnectedServiceAuthApplication>(async () => ({ ok: true, action: 'restart_requested' }));
     const restartAfterAuthUpdated = vi.fn();
@@ -433,7 +484,7 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       }
     });
 
-    it('lets an ordinary waiter expire at 30 s while the deferred application keeps its place in the queue', async () => {
+    it('lets an ordinary waiter expire while the deferred application keeps its place in the queue', async () => {
       vi.useFakeTimers();
       const locks = new ConnectedServiceSessionAuthSwitchLockRegistry();
       const applied: string[] = [];
@@ -458,9 +509,9 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       try {
         await vi.advanceTimersByTimeAsync(10_000);
         expect(outcome).toEqual({ appliedRuntimeIdentityKeys: new Set() });
-        // Queued behind the deferral; its own bound runs until t = 40 s.
+        // The later waiter has ten seconds longer to acquire the lock.
         later = locks.runExclusive('s1', async () => { applied.push('later'); });
-        await vi.advanceTimersByTimeAsync(25_000);
+        await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS - 5_000);
         expect(earlierOutcome).toMatchObject({ reason: 'timed_out', sessionId: 's1' });
         expect(applied).toEqual([]);
         held.release();
@@ -560,7 +611,11 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
     });
   });
   describe('a refused live application is applied by restarting the runner (2026-12-08)', () => {
-    it.each(['hot_apply_restart_required', 'restart_disallowed_by_execution_policy'])('requests the restart through the real Claude descriptor: %s', async (errorCode) => {
+    it.each([
+      ['hot_apply_restart_required', 'refresh_triggered_restart'],
+      ['hot_apply_restart_required', 'reconnect_propagation'],
+      ['restart_disallowed_by_execution_policy', 'refresh_triggered_restart'],
+    ] as const)('requires provider idle after %s on %s without an expiry', async (errorCode, trigger) => {
       const { resolveConnectedServiceCredentialLifecycleDescriptor } = await import('@/backends/catalog');
       const serviceId = 'claude-subscription' as const;
       const revision = 'csr_abcdefghijklmnopqrstuv' as const;
@@ -578,11 +633,11 @@ describe('createRefreshedConnectedServiceAuthUpdatedHandler', () => {
       });
       await handler({
         ...refreshEvent(serviceId, 'work', [spawnTarget({ pid: 1, sessionId: 's1', agentId: 'claude', serviceId, profileId: 'work' })]),
-        credentialRevision: revision,
+        credentialRevision: revision, trigger,
       });
       // Before: logged as policy_refusal and dropped; the runner kept its old home.
       expect(requestRestartSignal).toHaveBeenCalledTimes(1);
-      expect(requestRestartSignal.mock.calls[0]?.[0]).toMatchObject({ tracked, sessionId: 's1', target: { serviceId, profileId: 'work', credentialRevision: revision } });
+      expect(requestRestartSignal.mock.calls[0]?.[0]).toMatchObject({ requireClaudeProviderIdle: true, tracked, sessionId: 's1', target: { serviceId, profileId: 'work', credentialRevision: revision } });
     });
   });
 

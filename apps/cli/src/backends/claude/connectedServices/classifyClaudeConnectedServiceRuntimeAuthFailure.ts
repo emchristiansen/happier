@@ -86,7 +86,7 @@ export function isClaudeRuntimeAuthFailureEvidence(error: unknown): boolean {
         || /\binvalid authentication credentials\b/u.test(text)
         || /\bnot logged in\b/u.test(text)
         || /\bplease run \/login\b/u.test(text)
-        || /\boauth token has expired\b/u.test(text)
+        || /\boauth token (?:has expired|has been revoked|revoked|expired)\b/u.test(text)
         || /\bfailed to authenticate\b/u.test(text);
 }
 

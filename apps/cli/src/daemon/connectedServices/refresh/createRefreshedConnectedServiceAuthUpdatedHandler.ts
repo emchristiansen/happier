@@ -176,7 +176,9 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
         await handOffRequirement(context, result.restartRequirement);
       } else if (result.ok) {
         logger.infoFile('[ConnectedServiceRefresh] Deferred refreshed credential application completed', { ...logContext, action: result.action ?? null });
-        await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
+        if (result.action !== 'hot_applied' || target.agentId !== 'claude') {
+          await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
+        }
       } else if (isAppliedByRunnerRestart(result.errorCode)) {
         await handOffRequirement(context, liveApplyRefusedRequirement(application));
       } else {
@@ -200,9 +202,14 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
     // ACP renews the current grant itself on request using the refresh token loaded at launch.
     // The same renewal can also arrive through account-change projection as a replacement.
     // Filter before both session auth application and the generic restart fallback.
-    const targets = event.binding.serviceId === 'antigravity'
-      ? event.affectedTargets.filter((target) => target.agentId !== 'agy')
-      : event.affectedTargets;
+    const targets = event.affectedTargets.filter((target) => {
+      if (event.binding.serviceId === 'antigravity' && target.agentId === 'agy') return false;
+      // Scope both paths before deduplicating sessions, including the generic restart fallback.
+      const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      if (!selection) return event.binding.serviceId !== 'claude-subscription';
+      const profileId = selection.kind === 'profile' ? selection.profileId : selection.activeProfileId;
+      return profileId === event.binding.profileId;
+    });
 
     // One attempt per session per notification, whether applied now or deferred.
     const attemptedSessionIds = new Set<string>();
@@ -213,22 +220,19 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
       const sessionId = String(target.sessionId ?? '').trim();
       if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
       const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      // Non-Claude targets without a child selection still use the generic fallback.
       if (!selection) continue;
-      const activeProfileId = selection.kind === 'profile'
-        ? selection.profileId
-        : selection.activeProfileId;
-      if (activeProfileId !== event.binding.profileId) continue;
 
       const application: RefreshedConnectedServiceAuthApplicationInput = {
         sessionId,
         serviceId: event.binding.serviceId,
         groupId: selection.kind === 'group' ? selection.groupId : null,
-        activeProfileId,
+        activeProfileId: event.binding.profileId,
         generation: selection.kind === 'group' ? selection.generation : null,
         credentialRevision: event.credentialRevision,
         reason: event.trigger,
         switchReason: 'automatic_runtime_failure',
-        fromProfileId: activeProfileId,
+        fromProfileId: event.binding.profileId,
       };
       attemptedSessionIds.add(sessionId);
       const context: ApplicationContext = { event, target, selection, application, captured: params.captureRestartTarget?.(target) ?? null };
@@ -272,6 +276,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
           throw new Error(`connected_service_refreshed_auth_application_failed:${result.errorCode ?? 'unknown'}`);
         }
         if (result.action !== 'hot_applied') return;
+        if (target.agentId === 'claude') excludedFromGenericRestart.add(sessionId);
         for (const affectedTarget of targets) {
           if (
             affectedTarget.sessionId === sessionId
