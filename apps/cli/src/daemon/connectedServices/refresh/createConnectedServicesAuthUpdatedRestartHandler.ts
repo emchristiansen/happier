@@ -1,3 +1,4 @@
+import type { ClaudeRefreshRejection } from './claudeRefreshRestart';
 import type { HotApplyRestartRequirement } from '../sessionAuthSwitch/sessionConnectedServiceAuthHotApply';
 import type { CatalogAgentId } from '@/backends/types';
 import type { TrackedSession } from '@/daemon/types';
@@ -25,6 +26,17 @@ type ConnectedServiceSpawnTargetRef = Readonly<{
     mode: 'daemon_callback';
     serviceIds: ReadonlyArray<ConnectedServiceId>;
   }> | null;
+}>;
+
+type AuthUpdatedEvent = Readonly<{
+  binding: ConnectedServiceBindingRef;
+  affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
+  requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
+  mutation?: 'replaced' | 'deleted';
+  previousCredentialExpiresAt?: number;
+  rejection?: ClaudeRefreshRejection;
+  credentialRevision?: string | null;
+  trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
 }>;
 
 /** Refresh-local ownership evidence; never part of the public FSM/wire result. */
@@ -144,6 +156,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   requestRestartSignal: (params: Readonly<{
     pid: number;
     requireClaudeProviderIdle: boolean;
+    rejection?: ClaudeRefreshRejection;
     tracked: TrackedSession;
     sessionId: string | null;
     target: Readonly<{
@@ -180,28 +193,11 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   nowMs?: () => number;
   onRestartSignalFailure?: (error: unknown, target: ConnectedServiceSpawnTargetRef) => void;
   onRestartBlocked?: (diagnostic: ConnectedServicesAuthUpdatedRestartBlockedDiagnostic) => void;
-}>): (event: Readonly<{
-  binding: ConnectedServiceBindingRef;
-  affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
-  requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
-  mutation?: 'replaced' | 'deleted';
-    previousCredentialExpiresAt?: number;
-  credentialRevision?: string | null;
-  trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
-}>) => Promise<void> {
+}>): (event: AuthUpdatedEvent) => Promise<void> {
   // Registrations replay the same projected credential, including after a runner changes PID.
   // Keep the reservation across respawn only if the signal was accepted.
   const reconnectRevisionsBySession = params.reconnectRevisionsBySession ?? new Map<string, Set<string>>();
-  type AuthUpdatedEvent = Parameters<typeof handle>[0];
-  async function handle(event: Readonly<{
-    binding: ConnectedServiceBindingRef;
-    affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
-    requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
-    mutation?: 'replaced' | 'deleted';
-    previousCredentialExpiresAt?: number;
-    credentialRevision?: string | null;
-    trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
-  }>, retry: number): Promise<void> {
+  async function handle(event: AuthUpdatedEvent, retry: number): Promise<void> {
     const trigger = event.trigger ?? 'refresh_triggered_restart';
     const emitBlocked = (
       target: ConnectedServiceSpawnTargetRef,
@@ -388,6 +384,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
       try {
         // K5:gated_restart credential refresh inherits canonical deferral and reachability checks.
         restartRequest = params.requestRestartSignal({
+          ...(event.rejection ? { rejection: event.rejection } : {}),
           pid: target.pid,
           // The same rotation can arrive again through reconnect projection without an expiry.
           requireClaudeProviderIdle: target.agentId === 'claude' && event.binding.serviceId === 'claude-subscription',

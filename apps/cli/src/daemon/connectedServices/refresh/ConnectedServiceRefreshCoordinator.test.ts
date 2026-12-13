@@ -2558,10 +2558,10 @@ afterEach(() => {
       resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
       resolveProcessGroupPid: (child) => child.pid,
       restartSignalDelayMs: 0,
-      requestRestartSignal: ({ tracked: owner, target, requireClaudeProviderIdle }) => {
+      requestRestartSignal: ({ tracked: owner, target, requireClaudeProviderIdle, rejection }) => {
         expect(requireClaudeProviderIdle).toBe(true);
         return gate.run<{ signaled: boolean }>({
-          owner, profileId: target.profileId, read, turnInProgress: () => true,
+          owner, profileId: target.profileId, rejection, read, turnInProgress: () => true,
           consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
           request: async (probe, check) => {
             await probe();
@@ -2597,7 +2597,7 @@ afterEach(() => {
       expect(signal.mock.calls).toEqual([['auth_failed']]);
       // Distribution may notify again after the rejection has been consumed.
       // The first signal must precede any ordinary idle probe.
-      if (read.mock.calls.length) expect(signal).toHaveBeenCalledBefore(read);
+      expect(signal).toHaveBeenCalledBefore(read);
     } finally {
       gate.stop();
     }

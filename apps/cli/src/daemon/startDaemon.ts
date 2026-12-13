@@ -468,7 +468,7 @@ import {
   type ConnectedServiceSwitchTarget,
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
 import { createClaudeProviderTaskProbe } from './connectedServices/refresh/readClaudeProviderTaskActivity';
-import { createClaudeRefreshRestartGate, type ClaudeRefreshRestartDecision } from './connectedServices/refresh/claudeRefreshRestart';
+import { createClaudeRefreshRestartGate, type ClaudeRefreshRejection, type ClaudeRefreshRestartDecision } from './connectedServices/refresh/claudeRefreshRestart';
 import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
 import type { PlannedRunnerRestartNotSignaledReason } from './plannedRunnerRestart/types';
@@ -6551,6 +6551,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           input: Parameters<typeof requestConnectedServiceRestartWithDeferral>[0],
           requireClaudeProviderIdle: boolean,
           authFailed = false,
+          rejection?: ClaudeRefreshRejection,
         ) => {
           if (!requireClaudeProviderIdle) return requestConnectedServiceRestartWithDeferral(input);
           const { tracked, sessionId, target: { profileId } } = input;
@@ -6558,7 +6559,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           const probe = createClaudeProviderTaskProbe(credentials, sessionId, pid, configuration.activeServerDir);
           const turnInProgress = () => Boolean(tracked.activeTurnId || connectedServiceTurnDeferralQueue.isTurnInFlight(sessionId));
           return claudeRefreshRestart.run<Awaited<ReturnType<typeof requestConnectedServiceRestartWithDeferral>>>({
-            ...probe, owner: tracked, profileId, authFailed, turnInProgress,
+            ...probe, owner: tracked, profileId, authFailed, rejection, turnInProgress,
             request: (probeProviderRestart, providerRestartDecision) => requestConnectedServiceRestartWithDeferral({
               ...input, probeProviderRestart, providerRestartDecision, skipTurnDeferral: true,
               shouldSignal: () => readTrackedSessionRunner(tracked).pid === pid && (input.shouldSignal?.() ?? true),
@@ -6860,6 +6861,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
             },
             registerHotApplyTargets: (switchTracked, context) => {
+              claudeRefreshRestart.hotApplied(switchTracked, [serviceId]);
               // Hot-apply keeps the runner alive, so no webhook will rewrite the durable
               // session marker — refresh it here or a daemon restart restores the
               // pre-switch bindings and treats real switch requests as 'unchanged'.
@@ -8881,6 +8883,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
           },
           registerHotApplyTargets: (tracked, context) => {
+            claudeRefreshRestart.hotApplied(tracked, serviceIds);
             // Hot-apply keeps the runner alive, so no webhook will rewrite the durable
             // session marker — refresh it here or a daemon restart restores the
             // pre-switch bindings and treats real switch requests as 'unchanged'.
@@ -9517,7 +9520,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 },
                 transcriptEventOwner: 'restart_signal',
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service credential-refreshed session',
-              }, signalParams.requireClaudeProviderIdle);
+              }, signalParams.requireClaudeProviderIdle, false, signalParams.rejection);
             },
             resolveProcessGroupPid: resolveConnectedServiceRestartProcessGroupPid,
             restartSignalDelayMs: resolvePositiveIntEnv(

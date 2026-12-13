@@ -80,7 +80,7 @@ describe('per-session recovery intake', () => {
       getChildren: () => [tracked], sessionId: 'sess-owned', switchesThisTurn: 0,
       classification: classification({ kind: 'auth_expired' }), wakePendingRefresh, switchCoordinator: null,
     });
-    expect(wakePendingRefresh).toHaveBeenCalledWith(tracked, 'b');
+    expect(wakePendingRefresh).toHaveBeenCalledWith(tracked, 'b', { credentialRevision: null });
     expect(result).toMatchObject({ status: 'credential_refreshed', pendingProviderOutcome: true });
   });
 
