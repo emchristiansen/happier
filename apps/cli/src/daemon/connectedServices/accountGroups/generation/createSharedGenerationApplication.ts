@@ -39,6 +39,7 @@ export function createSharedGenerationApplication(deps: Readonly<{
     record: ConnectedServiceCredentialRecordV1;
   }> | null>;
   validateCurrentness: (target: ConnectedServiceGroupMutationTarget) => Promise<ConnectedServiceSharedGenerationMutationCurrentness>;
+  resolveRequiredModelIdsForGroup?: ConsumerDeps['resolveRequiredModelIdsForGroup'];
   readMemberHolds: (serviceId: ConnectedServiceId) => Promise<ConnectedServiceMemberHoldView>;
   /** Whether the pool assigns each session its own member; such a pool has no shared surface to apply. */
   isPerSessionPool: (target: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<boolean>;
@@ -69,6 +70,7 @@ export function createSharedGenerationApplication(deps: Readonly<{
     if (resolveConnectedServiceMemberHoldAdmission(input.executionAuthority) === 'enforce') {
       const refusal = resolveConnectedServiceMemberHoldApplicationRefusal({
         view: await deps.readMemberHolds(target.serviceId),
+        modelIds: deps.resolveRequiredModelIdsForGroup?.({ serviceId: target.serviceId, groupId: target.groupId }) ?? [],
         profileId: target.profileId,
         nowMs: deps.nowMs(),
       });

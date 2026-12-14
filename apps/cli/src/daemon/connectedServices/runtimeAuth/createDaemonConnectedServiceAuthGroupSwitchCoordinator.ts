@@ -192,7 +192,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
   accountUsageStore?: AccountUsageStoreForAuthGroupSwitchState | null;
   leases?: InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry;
   quotaFreshnessMs: number;
-  resolveRequiredModelIdsForGroup?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => ReadonlyArray<string>;
+  resolveRequiredModelIdsForGroup?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; sessionId?: string }>) => ReadonlyArray<string>;
   consumeAvailableRecoveryCreditForProfile?: (input: Readonly<{
     serviceId: ConnectedServiceId;
     profileId: string;
@@ -271,6 +271,9 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
 }>): ConnectedServiceAuthGroupSwitchCoordinator {
   const readMemberHolds = params.readMemberHolds ?? readConfiguredConnectedServiceMemberHolds;
   return new ConnectedServiceAuthGroupSwitchCoordinator({
+    resolveRecipientModels: ({ serviceId, groupId, sessionId }) => params.resolveRequiredModelIdsForGroup?.({
+      serviceId: ConnectedServiceIdSchema.parse(serviceId), groupId, sessionId,
+    }) ?? [],
     readMemberHolds: async (serviceId) => await readMemberHolds(ConnectedServiceIdSchema.parse(serviceId)),
     leases: params.leases ?? new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
     nowMs: params.nowMs,
@@ -378,7 +381,10 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       // Admission: holds may have been written while the candidate was being prepared or the
       // apply preflighted. Re-read the canonical store immediately before the active-profile write.
       const admissionHold = resolveConnectedServiceMemberHoldExclusion(
-        await readMemberHolds(serviceId), input.toProfileId, params.nowMs());
+        await readMemberHolds(serviceId), input.toProfileId, params.nowMs(), [
+          ...(params.resolveRequiredModelIdsForGroup?.({ serviceId, groupId: input.groupId }) ?? []),
+          ...(input.requiredModelIds ?? []),
+        ]);
       if (admissionHold) {
         throw new ConnectedServiceMemberHeldAtSwitchAdmissionError({
           serviceId, groupId: input.groupId, profileId: input.toProfileId, exclusion: admissionHold,

@@ -1,3 +1,4 @@
+import { claudeFableWeek } from './claudeWeeklyMeters';
 import { connectedServiceQuotaModelScopeAppliesToModels } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 
@@ -9,8 +10,8 @@ function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly
   const usage = (id: string) => meters.find(meter => meter.limitCategory === 'usage_limit' && meter.meterId === id);
   const weekly = usage('seven_day');
   const weeks = [weekly];
-  const fable = usage('seven_day_fable') ?? usage('seven_day_overage_included');
-  if (connectedServiceQuotaModelScopeAppliesToModels('fable', models) && (fable || models.some(id => id && id !== 'default'))) {
+  const fable = usage(claudeFableWeek.usageId) ?? usage(claudeFableWeek.providerLimitId);
+  if (connectedServiceQuotaModelScopeAppliesToModels(claudeFableWeek.family, models) && (fable || models.some(id => id && id !== 'default'))) {
     weeks.push(fable);
   }
   const windows = [...weeks];
@@ -28,4 +29,8 @@ function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly
   return { qualified, deadline: qualified && resets.length === weeks.length ? Math.min(...resets) : Infinity, remaining };
 }
 
-export const claudeGroupPlacement = { groupId: 'claude-all', rank } as const;
+export const claudeGroupPlacement = {
+  groupId: 'claude-all',
+  requiredWindow: (id: string, scope: string | null) => id === 'five_hour' || id === 'seven_day' || scope !== null,
+  rank,
+} as const;

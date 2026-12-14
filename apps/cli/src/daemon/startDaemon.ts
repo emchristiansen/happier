@@ -402,7 +402,7 @@ import { activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydrati
 import { createProviderAccountUsagePersistenceScheduler } from './connectedServices/accountUsage/persistence';
 import { createProviderAccountUsageStore } from './connectedServices/accountUsage/store';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from './connectedServices/runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
-import { resolveConnectedServiceAuthGroupRequiredModelIds } from './connectedServices/runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
+import { resolveConnectedServiceAuthGroupRequiredModelIds, type ResolveRequiredModelIdsForGroup } from './connectedServices/runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
 import { createExecutionRunRuntimeAuthFailureReportIntake } from './connectedServices/runtimeAuth/executionRunReportIntake';
 import {
   authorizeConnectedServiceRuntimeAuthFailureSource,
@@ -10217,7 +10217,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         );
       };
 
+      const resolveGenerationModels: ResolveRequiredModelIdsForGroup = input => resolveConnectedServiceAuthGroupRequiredModelIds({
+        ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
+      });
       connectedServiceAuthGroupGenerationConsumer = new ConnectedServiceAuthGroupGenerationConsumer({
+        resolveRequiredModelIdsForGroup: resolveGenerationModels,
         // Canonical member holds govern every new automatic application effect this consumer dispatches.
         readMemberHolds: readConfiguredConnectedServiceMemberHolds,
         nowMs: () => Date.now(),
@@ -10262,6 +10266,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }),
         }),
         applySharedGenerationApplication: createSharedGenerationApplication({
+          resolveRequiredModelIdsForGroup: resolveGenerationModels,
           activeServerDir: configuration.activeServerDir,
           resolveDescriptor: async (ownerId) => await resolveConnectedServiceCredentialLifecycleDescriptor(ownerId as CatalogAgentId),
           resolveTargetCredential: async (target) => await resolveConnectedServiceCredentialsWithRevisions({

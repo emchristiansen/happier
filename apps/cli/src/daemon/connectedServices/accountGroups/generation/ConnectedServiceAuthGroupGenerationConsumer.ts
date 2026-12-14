@@ -1,3 +1,4 @@
+import type { ResolveRequiredModelIdsForGroup } from '../../runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
 import type { ConnectedServiceSessionAuthSwitchReason } from '../../runtimeAuth/connectedServiceSessionAuthSwitchCore';
 import { logger } from '@/ui/logger';
 import {
@@ -148,12 +149,14 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
      * surface or per-session) of a held/unreadable target is refused before it is dispatched, after
      * any exact-proof verification. Recipients never reselect or commit on refusal.
      */
+    resolveRequiredModelIdsForGroup?: ResolveRequiredModelIdsForGroup;
     readMemberHolds?(serviceId: ConnectedServiceId): Promise<ConnectedServiceMemberHoldView>;
     nowMs?(): number;
   }>) {}
 
   /** Refusal for a new application of `committedGeneration`, or null when it may proceed. */
   private async resolveApplicationHoldRefusal(input: Readonly<{
+    sessionId?: string;
     committedGeneration: ConnectedServiceAuthGroupCommittedGenerationFact;
     executionAuthority: ConnectedServiceGenerationExecutionAuthority;
   }>): Promise<Readonly<{ reconciliationDisposition: 'failed'; errorCode: string }> | null> {
@@ -162,6 +165,10 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
     const target = input.committedGeneration.decisionCommittedTarget;
     const refusal = resolveConnectedServiceMemberHoldApplicationRefusal({
       view: await this.deps.readMemberHolds(target.serviceId),
+      // Shared applications cover every session using the surface.
+      modelIds: this.deps.resolveRequiredModelIdsForGroup?.({
+        serviceId: target.serviceId, groupId: target.groupId, sessionId: input.sessionId,
+      }) ?? [],
       profileId: target.profileId,
       nowMs: this.deps.nowMs?.() ?? Date.now(),
     });

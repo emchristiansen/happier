@@ -273,6 +273,7 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   describe('member holds (composition with t_1b770ae5 HOLD-01/02)', () => {
     const heldView = (...profileIds: string[]): ConnectedServiceMemberHoldView => ({
       status: 'readable',
+      modelHolds: [],
       holdsByProfileId: new Map(profileIds.map((profileId) => [profileId, {
         serviceId: 'claude-subscription', profileId, reason: 'operator hold', source: 'test', heldAtMs: NOW - 1,
         lifetime: { kind: 'until_released' as const },
