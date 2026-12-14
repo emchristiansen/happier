@@ -48,7 +48,7 @@ function select(input: Readonly<{
       profileId, priority: index + 1, createdAtMs: index + 1, enabled: !(input.disabled ?? []).includes(profileId),
     })),
     memberStatesByProfileId: new Map(Object.entries(input.states ?? {})),
-    memberHolds: holds.size > 0 ? { status: 'readable', holdsByProfileId: holds } : NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    memberHolds: holds.size > 0 ? { status: 'readable', modelHolds: [], holdsByProfileId: holds } : NO_CONNECTED_SERVICE_MEMBER_HOLDS,
     ...(input.switchReason ? { switchReason: input.switchReason } : {}),
     perSession: { reservationCountsByProfileId: new Map(Object.entries(input.counts ?? {})), recentFailedAttemptCountsByProfileId: new Map(Object.entries(input.failures ?? {})), uniformSample: input.uniformSample ?? 0, degraded: false },
   });

@@ -488,7 +488,7 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
     const shared = () => ({
       ...groupState(),
       policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'least_limited', autoSwitch: true }),
-      memberHolds: { status: 'readable', holdsByProfileId: new Map([['b', {
+      memberHolds: { status: 'readable', modelHolds: [], holdsByProfileId: new Map([['b', {
         serviceId, profileId: 'b', reason: 'test', source: 'test', heldAtMs: 1, lifetime: { kind: 'until_released' as const },
       }]]) },
     }) as unknown as ReturnType<typeof groupState>;

@@ -127,3 +127,30 @@ describe('model-scoped quota: a meter limits exactly the sessions in its scope',
     expect(buildObservedFailureMemberRuntimeState({ ...base, quotaScope: 'account' }).quotaExhaustedUntilMs).toBe(WEEK_RESET);
   });
 });
+
+describe('Claude subscription windows at admission', () => {
+  const group = { serviceId: 'claude-subscription', groupId: 'claude-all' };
+  function eligible(spent: string, model: string, selected: boolean) {
+    const state = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+      group, capturedAtMs: NOW - 600_000,
+      selection: selected ? { mode: 'selected', providerLimitIds: ['seven_day'] } : undefined,
+      meters: ['five_hour', 'seven_day', 'seven_day_fable', 'seven_day_sonnet'].map(meterId =>
+        meter({ meterId, utilizationPct: meterId === spent ? 100 : 58 })),
+    });
+    return isPerSessionMemberEligible({
+      ...group, activeProfileId: null, generation: 1, runtimeStateRevision: 0,
+      lastSwitchReason: null, lastSwitchAt: null,
+      policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform' }),
+      members: [{ profileId: 'mcortex', priority: 0, createdAtMs: 0, enabled: true }],
+      memberStatesByProfileId: new Map([['mcortex', state]]), memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+    }, 'mcortex', NOW, 300_000, [model], true);
+  }
+  it.each([true, false])('keeps stale spent windows out until reset, weekly selection only = %s', selected => {
+    expect(eligible('seven_day_fable', 'claude-fable-5-2', selected)).toBe(false);
+    expect(eligible('seven_day_fable', 'claude-opus-5-5', selected)).toBe(true);
+    expect(eligible('seven_day_sonnet', 'claude-sonnet-4-6', selected)).toBe(false);
+    expect(eligible('seven_day_sonnet', 'claude-fable-5-2', selected)).toBe(true);
+    expect(eligible('five_hour', 'claude-opus-5-5', selected)).toBe(false);
+    expect(eligible('seven_day', 'claude-fable-5-2', selected)).toBe(false);
+  });
+});

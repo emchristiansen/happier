@@ -113,6 +113,7 @@ export type PlacementGroup = Readonly<{ serviceId: string; groupId: string }>;
 export type ConnectedAccountDescriptor = Readonly<{
   groupPlacement?: Readonly<{
     groupId: string;
+    requiredWindow: (meterId: string, modelScope: string | null) => boolean;
     rank: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, modelIds: readonly string[], nowMs: number) => { qualified: boolean; deadline: number; remaining: number | null };
   }>;
   id: ConnectedServiceId;
@@ -407,6 +408,10 @@ export const CONNECTED_ACCOUNT_DESCRIPTORS = [
 
 const DESCRIPTORS_BY_ID: ReadonlyMap<string, ConnectedAccountDescriptor> =
   new Map(CONNECTED_ACCOUNT_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor]));
+
+export function requiredSubscriptionWindow(group: PlacementGroup | undefined) {
+  return group ? DESCRIPTORS_BY_ID.get(group.serviceId)?.groupPlacement?.requiredWindow : undefined;
+}
 
 export function resolveGroupPlacement(group: PlacementGroup | undefined) {
   if (!group) return undefined;

@@ -1,5 +1,5 @@
 import { applyGroupPlacement } from './groupPlacement';
-import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
+import { requiredSubscriptionWindow, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -766,11 +766,14 @@ export type ConnectedServiceAuthGroupCandidateSelectionInput = Readonly<{
 export function selectConnectedServiceAuthGroupCandidate(
   params: ConnectedServiceAuthGroupCandidateSelectionInput,
 ): ConnectedServiceAuthGroupCandidateSelection {
+  const requiredModelIds = [...new Set([...(params.requiredModelIds ?? []), ...(params.placementModelIds ?? [])])];
   const { drawMembers, ...selection } = selectForModelScopedQuota({
     ...params,
+    requiredModelIds,
+    creditsDoNotCountAsQuota: params.creditsDoNotCountAsQuota || Boolean(requiredSubscriptionWindow(params.group)),
     memberStatesByProfileId: scopeConnectedServiceAuthGroupMemberStatesToModels(
       params.memberStatesByProfileId,
-      params.requiredModelIds ?? [],
+      requiredModelIds,
     ),
   });
   return drawMembers ? applyGroupPlacement(params, drawMembers, selection) : selection;
@@ -778,7 +781,7 @@ export function selectConnectedServiceAuthGroupCandidate(
 
 type BaseDraw = ConnectedServiceAuthGroupCandidateSelection & { drawMembers?: readonly ConnectedServiceAuthGroupCandidate[] };
 
-function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): BaseDraw {
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput & { requiredModelIds: readonly string[] }): BaseDraw {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'
@@ -838,7 +841,7 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
     // A known hold applies to the active member too (no same-account retry onto a held member),
     // and it is checked before any switch candidate is admitted, so held members never consume
     // switch budget.
-    const holdExclusion = resolveConnectedServiceMemberHoldExclusion(params.memberHolds, member.profileId, params.nowMs);
+    const holdExclusion = resolveConnectedServiceMemberHoldExclusion(params.memberHolds, member.profileId, params.nowMs, params.requiredModelIds);
     if (holdExclusion) {
       excluded.push({ profileId: member.profileId, reason: holdExclusion.reason, retryAtMs: holdExclusion.retryAtMs });
       decisionTraceCandidates.push({

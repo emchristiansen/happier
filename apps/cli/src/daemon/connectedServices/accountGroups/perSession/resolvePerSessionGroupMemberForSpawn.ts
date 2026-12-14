@@ -102,6 +102,7 @@ export function isPerSessionMemberEligible(
   const member = state.members.find((candidate) => candidate.profileId === profileId);
   if (!member) return false;
   const selection = selectConnectedServiceAuthGroupCandidate({
+    group: state,
     nowMs,
     quotaFreshnessMs,
     activeProfileId: profileId,
