@@ -7618,7 +7618,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resumePromptMode: interruptedContinuation?.resumePromptMode ?? 'off',
             customResumePrompt: interruptedContinuation?.customResumePrompt ?? null,
             recoveryKind: input.classification.kind,
-            claudeMemberHome: input.classification.serviceId === 'claude-subscription' && input.classification.perSessionMemberHome === true,
+            serviceId: input.classification.serviceId,
             runtimeAuthRecovery,
             resolveInterruption: ({ sessionId, action, switchReason }) =>
               resolveConnectedServiceContinuationInterruptionForSwitch({

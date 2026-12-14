@@ -1478,6 +1478,8 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
   }
   if (result.status === 'not_needed' && input.rejection?.credentialRevision && result.credentialRevision
     && result.credentialRevision !== input.rejection.credentialRevision && input.restartSession) {
+    // A live Claude rejection bypasses the provider-idle and turn-boundary waits.
+    // The respawn callbacks settle the restart without acquiring this session's switch lock.
     await input.restartSession(input.tracked);
     return { status: 'credential_refreshed', restartRequested: true, pendingProviderOutcome: true };
   }

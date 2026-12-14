@@ -176,7 +176,11 @@ describe('credential-refresh restart continuation', () => {
     expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:interrupted', archivedAt: 1 }, metadata: null })).toBe(false);
   });
 
-  it.each(['failed', 'in_progress'])('admits one Pending id across restart and auth retry when the turn was %s at signal', async latestTurnStatus => {
+  it.each([
+    { latestTurnStatus: 'failed', classification: { serviceId: 'claude-subscription', perSessionMemberHome: true } },
+    { latestTurnStatus: 'in_progress', classification: { serviceId: 'claude-subscription', perSessionMemberHome: true } },
+    { latestTurnStatus: 'in_progress', classification: { serviceId: 'claude-subscription', groupGeneration: 1 } },
+  ])('uses one Pending id when auth expiry wakes the restart waiter ($latestTurnStatus, $classification)', async ({ latestTurnStatus, classification }) => {
     const ids = new Set<string>();
     let turnId = 'interrupted';
     const dispatcher = createConnectedServiceContinuationMessageDispatcher({
@@ -190,12 +194,14 @@ describe('credential-refresh restart continuation', () => {
     const common = { sessionId: 'session-1', resumePromptMode: 'standard', customResumePrompt: null } as const;
     const retry = () => dispatcher.enqueueInterruptedOriginContinuation({
       ...common, attemptId: 'scheduler', interruptedOriginId: 'report', interruption: 'provider_failed_turn',
-      recoveryKind: 'auth_expired', claudeMemberHome: true,
+      recoveryKind: 'auth_expired', ...classification,
     });
     const work = await readCredentialRestartRunnerWork({
       sessionId: common.sessionId, previousPid: 2320866, trackedActiveTurnId: null,
       readServerSession: async () => ({ latestTurnId: turnId, latestTurnStatus }),
     });
+    // The woken waiter can continue the same turn as the scheduler retry.
+    // If the turn had already failed at the signal, only the retry sends.
     const [restart, recovery] = await Promise.all([
       continueSessionAfterCredentialRestart({ ...common, serviceId: 'claude-subscription', previousPid: 2320866, work, dispatcher }), retry(),
     ]);
@@ -204,7 +210,7 @@ describe('credential-refresh restart continuation', () => {
     expect(ids.size).toBe(1);
     await dispatcher.enqueueInterruptedOriginContinuation({
       ...common, attemptId: 'other', interruptedOriginId: 'other', interruption: 'provider_failed_turn',
-      recoveryKind: 'auth_expired',
+      recoveryKind: 'auth_expired', serviceId: 'openai-codex',
     });
     expect(ids.size).toBe(2);
     await continueSessionAfterCredentialRestart({

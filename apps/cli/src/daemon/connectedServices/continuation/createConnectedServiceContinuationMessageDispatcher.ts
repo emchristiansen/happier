@@ -41,7 +41,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
   resumePromptMode: SessionContinuationResumePromptModeV1;
   customResumePrompt?: string | null;
   recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
-  claudeMemberHome?: boolean;
+  serviceId?: string;
   runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
   resolveInterruption: (input: Readonly<{
     sessionId: string;
@@ -70,7 +70,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
       resumePromptMode: params.resumePromptMode,
       customResumePrompt: params.customResumePrompt,
       recoveryKind: params.recoveryKind,
-      claudeMemberHome: params.claudeMemberHome,
+      serviceId: params.serviceId,
       runtimeAuthRecovery: params.runtimeAuthRecovery,
     });
   };
@@ -143,7 +143,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
       recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
       afterUsageLimitReset?: boolean;
       claudeCredentialRestart?: boolean;
-      claudeMemberHome?: boolean;
+      serviceId?: string;
       runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
       isCurrent?: Parameters<typeof sendSessionMessage>[0]['canAdmit'];
     }>): Promise<
@@ -211,9 +211,9 @@ export function createConnectedServiceContinuationMessageDispatcher(
             throw Object.assign(new Error(code), { code, retryable });
           }
         : input.isCurrent;
-      // Both paths can race after the signal.
+      // Auth expiry can wake a Claude credential restart on either a group or a member home.
       // Pending admits the same turn once, even across daemon retries.
-      const continuationLocalIdForTurn = input.claudeCredentialRestart || (input.claudeMemberHome && input.recoveryKind === 'auth_expired')
+      const continuationLocalIdForTurn = input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
         ? (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId)
         : undefined;
       const sent = await this.sendContinuationPrompt({
