@@ -6556,10 +6556,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           if (!requireClaudeProviderIdle) return requestConnectedServiceRestartWithDeferral(input);
           const { tracked, sessionId, target: { profileId } } = input;
           const pid = readTrackedSessionRunner(tracked).pid;
+          const launch = findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, 'claude-subscription');
           const probe = createClaudeProviderTaskProbe(credentials, sessionId, pid, configuration.activeServerDir);
           const turnInProgress = () => Boolean(tracked.activeTurnId || connectedServiceTurnDeferralQueue.isTurnInFlight(sessionId));
           return claudeRefreshRestart.run<Awaited<ReturnType<typeof requestConnectedServiceRestartWithDeferral>>>({
             ...probe, owner: tracked, profileId, authFailed, rejection, turnInProgress,
+            launchRevision: launch?.kind === 'profile' && launch.profileId === profileId ? launch.credentialRevision : null,
             request: (probeProviderRestart, providerRestartDecision) => requestConnectedServiceRestartWithDeferral({
               ...input, probeProviderRestart, providerRestartDecision, skipTurnDeferral: true,
               shouldSignal: () => readTrackedSessionRunner(tracked).pid === pid && (input.shouldSignal?.() ?? true),
@@ -7480,6 +7482,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 sessionId: durableSessionId,
                 serviceId: durableClassification.serviceId,
               }),
+            matchesPendingClaudeRefresh: claudeRefreshRestart.matchesLaunch,
             resolveRegisteredRuntimeAuthFailureSource: resolveRegisteredRuntimeAuthFailureSourceForSession,
             resolveCurrentRuntimeAuthFailureSource: resolveCurrentRuntimeAuthFailureSourceForSession,
             resolveProviderQualifiedRuntimeAuthFailureSource,
@@ -7855,6 +7858,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 sessionId,
                 serviceId: classification.serviceId,
               }),
+            matchesPendingClaudeRefresh: claudeRefreshRestart.matchesLaunch,
             resolveRegisteredRuntimeAuthFailureSource: resolveRegisteredRuntimeAuthFailureSourceForSession,
             resolveCurrentRuntimeAuthFailureSource: resolveCurrentRuntimeAuthFailureSourceForSession,
             resolveProviderQualifiedRuntimeAuthFailureSource,

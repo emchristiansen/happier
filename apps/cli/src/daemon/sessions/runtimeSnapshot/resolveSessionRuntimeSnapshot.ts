@@ -254,6 +254,7 @@ function readAgentModeFromMetadata(
 
 function readModelFromMetadata(
   metadata: Record<string, unknown> | null | undefined,
+  agentId: AgentId | null,
 ): TimestampedCandidate<string> | null {
   const directValue = normalizeNonEmptyString(metadata?.modelId);
   const directUpdatedAt = normalizeFiniteTimestamp(metadata?.modelUpdatedAt);
@@ -266,6 +267,19 @@ function readModelFromMetadata(
     ? { source: 'persisted' as const, value: resolved.value, updatedAt: resolved.updatedAt }
     : null;
 
+  // Claude can report its current model without a user override.
+  // Recover it before a resume draw defaults to the flagship and skips another family's holds.
+  if (agentId === 'claude' && !direct && !resolved) {
+    const reported = (key: string, field: string) => {
+      const report = metadata?.[key];
+      return report && typeof report === 'object' && 'provider' in report && report.provider === 'claude'
+        ? resolveMetadataStringOverrideV1(metadata, key, field) : null;
+    };
+    const applied = reported('sessionAppliedModelV1', 'modelId');
+    const native = reported('sessionModelsV1', 'currentModelId');
+    const latest = chooseTimestamped([applied, native].map(model => model && { ...model, source: 'persisted' as const }));
+    if (latest && latest.value !== 'default') return { ...latest, source: 'persisted' };
+  }
   const chosen = chooseTimestamped([direct, fromOverride]);
   return chosen ? { source: 'persisted', ...chosen } : null;
 }
@@ -512,7 +526,7 @@ export function resolveSessionRuntimeSnapshot(
       readStringControlFromOptions(params.incomingOptions, 'agentModeId', 'agentModeUpdatedAt', 'incoming'),
     ]),
     modelId: chooseTimestamped([
-      readModelFromMetadata(params.persistedMetadata),
+      readModelFromMetadata(params.persistedMetadata, readAgentIdFromOptions(params.incomingOptions) ?? readAgentIdFromOptions(params.trackedSpawnOptions)),
       readStringControlFromOptions(params.trackedSpawnOptions, 'modelId', 'modelUpdatedAt', 'tracked'),
       readStringControlFromOptions(params.incomingOptions, 'modelId', 'modelUpdatedAt', 'incoming'),
     ]),

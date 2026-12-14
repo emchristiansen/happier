@@ -9,6 +9,7 @@ export type ClaudeRefreshRejection = Readonly<{ credentialRevision: string | nul
 export function createClaudeRefreshRestartGate() {
   let rejected = new WeakMap<object, { profileId: string; cause: ClaudeRefreshRejection }>();
   const pending = new Map<object, {
+    matchesLaunch: (profileId: string, revision: string) => boolean;
     wake: () => void;
     cancel: () => void;
     fail: (profileId: string) => boolean;
@@ -26,6 +27,9 @@ export function createClaudeRefreshRestartGate() {
       // No waiter took over, so the caller must still perform recovery.
       return false;
     },
+    matchesLaunch(owner: object, profileId: string, revision: string) {
+      return pending.get(owner)?.matchesLaunch(profileId, revision) ?? false;
+    },
     revisit(owner: object) { pending.get(owner)?.wake(); },
     forget,
     hotApplied(owner: object, services: readonly string[]) {
@@ -39,6 +43,7 @@ export function createClaudeRefreshRestartGate() {
     async run<T extends { signaled: boolean }>(input: {
       owner: object;
       profileId?: string;
+      launchRevision?: string | null;
       authFailed?: boolean;
       rejection?: ClaudeRefreshRejection;
       stuck?: () => void;
@@ -72,6 +77,8 @@ export function createClaudeRefreshRestartGate() {
       const interrupted = new Promise<'unknown'>((resolve) => { interrupt = () => resolve('unknown'); });
       const owner = {
         wake,
+        matchesLaunch: (profileId: string, revision: string) =>
+          current && input.profileId === profileId && Boolean(revision) && input.launchRevision === revision,
         rejectedProfile: () => current && failed ? input.profileId : undefined,
         cancel() { current = false; interrupt(); wake(); },
         fail(profileId: string) {

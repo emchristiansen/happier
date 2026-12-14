@@ -1667,7 +1667,9 @@ type ConnectedServiceSpawnAdmissionInput = Readonly<{
   /** Daemon facilities for per_session_softmax groups; null means this host cannot serve one. */
   perSessionAssignment?: PerSessionSpawnAssignmentDeps | null;
   resumingPersistedAssignment?: boolean;
-  /** The spawned session's exact model, for per-session eligibility (spec A.2); absent = provider default. */
+  /** A resumed conversation can retain a provider-side model even without a local override. */
+  vendorResumeId?: string | null;
+  /** Only fresh launches can assume the provider default when no concrete model is known. */
   modelId?: string | null;
   /** Keys a per-session decision for a spawn that has no session id yet (its materialization identity). */
   materializationKey?: string;
@@ -1709,7 +1711,10 @@ export async function admitConnectedServiceAuthForSpawnOfExactBindings(params: C
     clock,
     // The caller's existing spawn deadline; otherwise the existing switch-lease timeout.
     perSessionDeadlineAtMs: params.quotaProbeDeadlineAtMs ?? nowMs + DEFAULT_SWITCH_LEASE_TIMEOUT_MS,
-    perSessionRequiredModelIds: requiredModelsForBackend(params.agentId, [params.modelId ?? '']),
+    perSessionRequiredModelIds: requiredModelsForBackend(
+      params.vendorResumeId?.trim() || params.resumingPersistedAssignment ? null : params.agentId,
+      [params.modelId ?? ''],
+    ),
     readMemberHolds: params.readMemberHolds ?? readConfiguredConnectedServiceMemberHolds,
     userInitiated: params.userInitiated === true,
   });
@@ -1819,12 +1824,6 @@ type ConnectedServiceSpawnResolutionInput = ConnectedServiceSpawnAdmissionInput 
   nativeSource: ConnectedServiceSpawnNativeSource;
   previousMaterializedRoot?: string | null;
   existingSessionMetadata?: unknown;
-  /**
-   * The vendor `--resume` reference the spawned process will resume from. Required for the §2
-   * post-materialization reachability re-verify; null/absent means this is a fresh (non-resume)
-   * spawn and the gate is skipped.
-   */
-  vendorResumeId?: string | null;
   /**
    * Whether shared-state continuity was requested for this spawn. When true (and a `vendorResumeId`
    * is present), the reachability gate runs against the REAL materialized target before the vendor

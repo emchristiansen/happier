@@ -1,3 +1,4 @@
+import { retainSpentClaudeMeters } from '../accountGroups/quotas/modelScopedQuota';
 import {
   ConnectedServiceUsageSourceV1Schema,
   compareConnectedServiceQuotaObservationRecency,
@@ -163,6 +164,8 @@ export function createProviderAccountUsageStore(options: Readonly<{
     const subscription = mergeProviderAccountSubscription(existing?.subscription, parsed.subscription);
     const next = ProviderAccountUsageSnapshotV1Schema.parse({
       ...usage,
+      ...(existing && usage === parsed && targetRecordKey.providerId === 'claude'
+        ? { meters: retainSpentClaudeMeters(existing.meters, usage.meters, usage.fetchedAtMs) } : {}),
       ...refreshOutcome,
       ...(subscription ? { subscription } : {}),
       recordId: targetRecordId,

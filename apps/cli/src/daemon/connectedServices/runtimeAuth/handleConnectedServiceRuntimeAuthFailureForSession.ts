@@ -293,6 +293,7 @@ const defaultSwitchCore = createConnectedServiceSessionAuthSwitchCore();
 export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: Readonly<{
   getChildren: () => ReadonlyArray<TrackedSession>;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
+  matchesPendingClaudeRefresh?: (tracked: TrackedSession, profileId: string, revision: string) => boolean;
   resolveRegisteredRuntimeAuthFailureSource?: RegisteredRuntimeAuthFailureSourceBindingResolver | null;
   resolveCurrentRuntimeAuthFailureSource?: RuntimeAuthFailureSourceBindingResolver | null;
   resolveProviderQualifiedRuntimeAuthFailureSource?: ProviderQualifiedRuntimeAuthFailureSourceResolver | null;
@@ -540,6 +541,17 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     if (registeredBindingMatchesReport) {
       return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
     }
+    // Registration can advance while a busy Claude runner still uses its launch credential.
+    // Keep the original failure revision for durable intake and let the waiting restart own the signal.
+    const sameClaudeMemberHome = memberHomeFormReport && registeredMemberHome
+      && classification.serviceId === 'claude-subscription' && classification.kind === 'auth_expired'
+      && exactRegisteredBinding.serviceId === classification.serviceId
+      && registeredGroupId === reportedGroupId && registeredProfileId === reportedProfileId
+      && registeredGeneration === null;
+    if (sameClaudeMemberHome && input.recoveryInvocationSource !== 'scheduler_retry'
+      && input.matchesPendingClaudeRefresh?.(tracked, reportedProfileId, reportedCredentialRevision)) {
+      return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
+    }
     const freshQuotaReportTargetsSameLogicalMember =
       input.recoveryInvocationSource !== 'scheduler_retry'
       && !exactLiveSourceResolverApplicable
@@ -563,7 +575,8 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && registeredProfileId === reportedProfileId
       && registeredCredentialRevision !== reportedCredentialRevision
       && (
-        (registeredGroupId === null && registeredGeneration === null && reportedGeneration === null)
+        sameClaudeMemberHome
+        || (registeredGroupId === null && registeredGeneration === null && reportedGeneration === null)
         || (
           registeredGroupId !== null
           && registeredGeneration !== null
@@ -1535,6 +1548,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   switchAttemptTracker?: SwitchAttemptTrackerLike | null;
   switchCore?: ConnectedServiceSessionAuthSwitchCore | null;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
+  matchesPendingClaudeRefresh?: (tracked: TrackedSession, profileId: string, revision: string) => boolean;
   resolveRegisteredRuntimeAuthFailureSource?: RegisteredRuntimeAuthFailureSourceBindingResolver | null;
   resolveCurrentRuntimeAuthFailureSource?: RuntimeAuthFailureSourceBindingResolver | null;
   resolveProviderQualifiedRuntimeAuthFailureSource?: ProviderQualifiedRuntimeAuthFailureSourceResolver | null;

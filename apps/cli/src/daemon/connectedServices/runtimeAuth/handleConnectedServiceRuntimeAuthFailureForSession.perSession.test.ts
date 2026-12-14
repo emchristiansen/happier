@@ -63,6 +63,32 @@ async function intake(tracked: TrackedSession, report: ConnectedServiceRuntimeFa
 }
 
 describe('per-session recovery intake', () => {
+  it('joins a deferred rotation only for the busy runner’s exact launch revision and continues on its successor', async () => {
+    const tracked = trackedOnMemberHome(memberBinding());
+    const launch = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
+    const binding = { serviceId: 'claude-subscription', groupId: 'pool', profileId: 'b', generation: null,
+      credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' } as const;
+    const report = classification({ kind: 'auth_expired', groupId: 'pool', perSessionMemberHome: true, credentialRevision: launch });
+    const input = {
+      getChildren: () => [tracked], sessionId: 'sess-owned', switchesThisTurn: 0, switchCoordinator: null,
+      classification: report,
+      resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true } as const),
+      matchesPendingClaudeRefresh: (owner: TrackedSession, profile: string, revision: string) =>
+        owner === tracked && profile === 'b' && revision === launch,
+      wakePendingRefresh: vi.fn(() => true),
+    };
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession(input)).resolves.toMatchObject({
+      status: 'credential_refreshed', pendingProviderOutcome: true,
+    });
+    expect(input.wakePendingRefresh).toHaveBeenCalledWith(tracked, 'b', { credentialRevision: launch });
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession({
+      ...input, classification: { ...report, credentialRevision: 'csr_cccccccccccccccccccccc' },
+    })).resolves.toMatchObject({ status: 'recovery_superseded' });
+    const continueAfterRuntimeAuthSwitch = vi.fn(async () => {});
+    await handleConnectedServiceRuntimeAuthFailureForSession({ ...input, recoveryInvocationSource: 'scheduler_retry', continueAfterRuntimeAuthSwitch });
+    expect(continueAfterRuntimeAuthSwitch).toHaveBeenCalledOnce();
+    expect(input.wakePendingRefresh).toHaveBeenCalledOnce();
+  });
   it.each(['rate_limit', 'capacity', 'usage_limit'] as const)('does not wake a refresh for %s (429, 529 or usage limit)', async (kind) => {
     const tracked = trackedOnMemberHome(memberBinding());
     const wakePendingRefresh = vi.fn(() => true);
