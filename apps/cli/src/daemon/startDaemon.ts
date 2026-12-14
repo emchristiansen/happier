@@ -6224,6 +6224,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             sessionId,
             previousPid,
             work: entry.work,
+            serviceId: entry.serviceId,
             resumePromptMode: await resolveContinuationResumePromptMode({
               credentials: effectiveCredentials,
               serviceId: ConnectedServiceIdSchema.safeParse(entry.serviceId).data,
@@ -6556,10 +6557,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           if (!requireClaudeProviderIdle) return requestConnectedServiceRestartWithDeferral(input);
           const { tracked, sessionId, target: { profileId } } = input;
           const pid = readTrackedSessionRunner(tracked).pid;
+          const launch = findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, 'claude-subscription');
           const probe = createClaudeProviderTaskProbe(credentials, sessionId, pid, configuration.activeServerDir);
           const turnInProgress = () => Boolean(tracked.activeTurnId || connectedServiceTurnDeferralQueue.isTurnInFlight(sessionId));
           return claudeRefreshRestart.run<Awaited<ReturnType<typeof requestConnectedServiceRestartWithDeferral>>>({
             ...probe, owner: tracked, profileId, authFailed, rejection, turnInProgress,
+            launchRevision: launch?.kind === 'profile' && launch.profileId === profileId ? launch.credentialRevision : null,
             request: (probeProviderRestart, providerRestartDecision) => requestConnectedServiceRestartWithDeferral({
               ...input, probeProviderRestart, providerRestartDecision, skipTurnDeferral: true,
               shouldSignal: () => readTrackedSessionRunner(tracked).pid === pid && (input.shouldSignal?.() ?? true),
@@ -7457,6 +7460,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
         const authorizeRuntimeAuthFailureForSession = async (input: Readonly<{
+          reportingPid?: number;
           sessionId: string;
           classification: ConnectedServiceRuntimeFailureClassification | null;
           recoveryInvocationSource?: 'scheduler_retry';
@@ -7470,6 +7474,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               })
             : null;
           return await authorizeConnectedServiceRuntimeAuthFailureSource({
+            reportingPid: input.reportingPid,
             recoveryInvocationSource: input.recoveryInvocationSource,
             getChildren: getCurrentChildren,
             sessionId,
@@ -7480,6 +7485,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 sessionId: durableSessionId,
                 serviceId: durableClassification.serviceId,
               }),
+            matchesPendingClaudeRefresh: claudeRefreshRestart.matchesLaunch,
             resolveRegisteredRuntimeAuthFailureSource: resolveRegisteredRuntimeAuthFailureSourceForSession,
             resolveCurrentRuntimeAuthFailureSource: resolveCurrentRuntimeAuthFailureSourceForSession,
             resolveProviderQualifiedRuntimeAuthFailureSource,
@@ -7612,6 +7618,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resumePromptMode: interruptedContinuation?.resumePromptMode ?? 'off',
             customResumePrompt: interruptedContinuation?.customResumePrompt ?? null,
             recoveryKind: input.classification.kind,
+            serviceId: input.classification.serviceId,
             runtimeAuthRecovery,
             resolveInterruption: ({ sessionId, action, switchReason }) =>
               resolveConnectedServiceContinuationInterruptionForSwitch({
@@ -7855,6 +7862,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 sessionId,
                 serviceId: classification.serviceId,
               }),
+            matchesPendingClaudeRefresh: claudeRefreshRestart.matchesLaunch,
             resolveRegisteredRuntimeAuthFailureSource: resolveRegisteredRuntimeAuthFailureSourceForSession,
             resolveCurrentRuntimeAuthFailureSource: resolveCurrentRuntimeAuthFailureSourceForSession,
             resolveProviderQualifiedRuntimeAuthFailureSource,
@@ -8016,6 +8024,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             sessionId: input.sessionId,
             switchesThisTurn: input.switchesThisTurn,
             recoveryInvocationSource: input.source,
+            // Only the still-current durable attempt can vouch for the retired runner's launch.
+            admittedClaudeLaunchRevision: input.source === 'scheduler_retry' && runtimeAuthRecovery?.isCurrent()
+              && continuationRecovery?.classification.perSessionMemberHome === true
+              && continuationRecovery.classification.kind === 'auth_expired'
+              ? continuationRecovery.classification.credentialRevision : null,
             classification: input.classification,
           });
           if (isSupersededRuntimeAuthFailure({

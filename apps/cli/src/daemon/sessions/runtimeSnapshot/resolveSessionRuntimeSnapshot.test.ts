@@ -44,6 +44,13 @@ function baseIncomingOptions(overrides: Partial<SpawnSessionOptions> = {}): Spaw
 }
 
 describe('resolveSessionRuntimeSnapshot', () => {
+  it.each([
+    { sessionAppliedModelV1: { v: 1, provider: 'claude', modelId: 'claude-fable-5-2', updatedAt: 42 } },
+    { sessionModelsV1: { v: 1, provider: 'claude', currentModelId: 'claude-fable-5-2', updatedAt: 42, availableModels: [] } },
+  ])('restores the Claude model for family holds on inactive resume from %j', (persistedMetadata) => {
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({ incomingOptions: baseIncomingOptions(), persistedMetadata });
+    expect(spawnOptions).toMatchObject({ modelId: 'claude-fable-5-2', modelUpdatedAt: 42 });
+  });
   it('restores the AI profile identity for resume and respawn, preserving an explicit no-profile selection', () => {
     const persistedMetadata = { profileId: 'saved-profile' };
     expect(resolveSessionRuntimeSnapshot({

@@ -21,7 +21,7 @@ it.each([['local_bash', 'command'], ['monitor', 'monitoring']])('waits for %s al
   const stuck = vi.fn(() => ledger.activeTaskKinds());
   const signal = vi.fn();
   const done = gate.run<{ signaled: boolean }>({
-    owner, profileId: 'work', read: async () => adapter.readObservedState(), turnInProgress: () => false,
+    owner, profileId: 'work', launchRevision: 'launch', read: async () => adapter.readObservedState(), turnInProgress: () => false,
     consumeIdle: () => false, log: vi.fn(), stuck, superseded: { signaled: false },
     request: async (probe, check) => {
       expect(await probe()).toBe('auth_failed');
@@ -29,6 +29,10 @@ it.each([['local_bash', 'command'], ['monitor', 'monitoring']])('waits for %s al
       return { signaled: true };
     },
   });
+  expect(gate.matchesLaunch(owner, 'work', 'launch')).toBe(true);
+  expect(gate.matchesLaunch({}, 'work', 'launch')).toBe(false);
+  expect(gate.matchesLaunch(owner, 'other', 'launch')).toBe(false);
+  expect(gate.matchesLaunch(owner, 'work', 'previous')).toBe(false);
   await vi.advanceTimersByTimeAsync(60 * 60_000);
   expect(signal).not.toHaveBeenCalled();
   expect(stuck).toHaveBeenCalledTimes(2);

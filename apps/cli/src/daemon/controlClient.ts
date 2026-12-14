@@ -705,6 +705,7 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   options: DaemonControlRequestOptions & { nativeProviderSource?: NativeProviderTurnSource } = {},
 ): Promise<{ error?: string } | any> {
   return await daemonPost('/connected-service-runtime-auth/failure', {
+    reportingPid: process.pid,
     ...(body.reportId ? { reportId: body.reportId } : {}),
     sessionId: body.sessionId,
     switchesThisTurn: body.switchesThisTurn ?? 0,

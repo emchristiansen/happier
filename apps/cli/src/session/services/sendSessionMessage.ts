@@ -478,6 +478,7 @@ export async function sendSessionMessage(params: Readonly<{
   wait: boolean;
   timeoutMs: number;
   localId?: string;
+  continuationLocalIdForTurn?: (turnId: string) => string;
   resumeInactiveSession?: boolean;
   permissionModeOverride?: string;
   permissionModeCeiling?: string;
@@ -517,10 +518,14 @@ export async function sendSessionMessage(params: Readonly<{
     return { ok: false, code: 'session_archived' };
   }
 
-  if (params.localId !== undefined && readPendingLocalId(params.localId) === null) {
+  const latestTurnId = params.continuationLocalIdForTurn && sessionTarget.rawSession.latestTurnId?.trim();
+  const requestedLocalId = params.pendingAdmissionMode === 'continuation_if_no_queued_user_input' && latestTurnId
+    ? params.continuationLocalIdForTurn?.(latestTurnId) ?? params.localId
+    : params.localId;
+  if (requestedLocalId !== undefined && readPendingLocalId(requestedLocalId) === null) {
     throw new Error('Pending localId must not be blank');
   }
-  const localId = readPendingLocalId(params.localId) ?? randomUUID();
+  const localId = readPendingLocalId(requestedLocalId) ?? randomUUID();
   if (params.kind === 'notice') {
     const record = buildSessionEventContent({
       type: 'message',

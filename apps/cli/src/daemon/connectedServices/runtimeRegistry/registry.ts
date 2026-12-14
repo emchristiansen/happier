@@ -669,7 +669,9 @@ export class ConnectedServiceRuntimeRegistry {
     });
     if (options.activeBindings) {
       activeBindings = [...options.activeBindings];
-    } else if (options.preserveObservedBindings !== false && previous?.sessionId === sessionId
+    } else if (options.preserveObservedBindings !== false
+      // A replacement starts with its own materialized selection, even if both launch environments agree.
+      && previous?.pid === pid && previous.sessionId === sessionId
       && stableRuntimeRegistryFingerprint(previous.connectedServiceSelectionsEnv) === stableRuntimeRegistryFingerprint(connectedServiceSelectionsEnv)
       && stableRuntimeRegistryFingerprint(previous.connectedServicesBindingsRaw) === stableRuntimeRegistryFingerprint(connectedServicesBindingsRaw)) {
       activeBindings = activeBindings.map((binding) => previous.activeBindings.find((observed) => (

@@ -54,6 +54,7 @@ async function spawnWith(input: Readonly<{
   memberHolds: ConnectedServiceMemberHoldView;
   withCoordinator: boolean;
   modelId?: string;
+  vendorResumeId?: string;
   spent?: boolean;
 }>) {
   const dir = await mkdtemp(join(tmpdir(), 'happier-spawn-member-holds-'));
@@ -113,6 +114,7 @@ async function spawnWith(input: Readonly<{
   const outcome = await resolveConnectedServiceAuthForSpawnOfExactBindings({
     agentId: 'claude',
     modelId: input.modelId,
+    vendorResumeId: input.vendorResumeId,
     runtimeQuotaSnapshots,
     connectedServicesBindingsRaw: {
       v: 1,
@@ -157,6 +159,14 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
     const spawn = (modelId: string) => spawnWith({ selection: 'group', memberHolds, withCoordinator: false, modelId });
     expect((await spawn('claude-fable-5-2')).outcome.error).toBeInstanceOf(ConnectedServiceGroupMemberHeldForSpawnError);
     expect((await spawn('claude-sonnet-4-6')).credentialReads).toEqual(['A']);
+    const resume = await spawnWith({ selection: 'group', memberHolds, withCoordinator: false, vendorResumeId: 'busy' });
+    expect(resume.outcome.error).toBeInstanceOf(ConnectedServiceGroupMemberHeldForSpawnError);
+  });
+
+  it('checks all family windows when the model of a resumed conversation is unknown', async () => {
+    const result = await spawnWith({ selection: 'group', memberHolds: heldView([]), withCoordinator: false,
+      vendorResumeId: 'busy', spent: true });
+    expect(result.credentialReads).toEqual([]);
   });
 
   it.each([undefined, 'default', 'fable', 'claude-fable-5-2'])('scopes a spent Fable week for %s', async modelId => {
