@@ -1600,7 +1600,7 @@ export class ConnectedServiceRefreshCoordinator {
   private async refreshOauthBindingUnserialized(
     binding: BoundProfile,
     now: number,
-    options: Readonly<{ force: boolean; reason: ConnectedServiceRefreshReason; ensureProviderContext?: boolean }>,
+    options: Readonly<{ force: boolean; reason: ConnectedServiceRefreshReason; ensureProviderContext?: boolean; rejection?: ClaudeRefreshRejection }>,
   ): Promise<ConnectedServiceCredentialRefreshResult> {
     this.observeScheduledStage(binding, 'credential_read');
     const source = await readCredentialForRefresh({
@@ -1622,6 +1622,20 @@ export class ConnectedServiceRefreshCoordinator {
       };
     }
 
+    // A rejection is evidence against only the failed revision, including when another daemon won the lease.
+    const alreadyRotated = (current: ConnectedServiceCredentialSource): ConnectedServiceCredentialRefreshResult | null => {
+      const rejected = options.rejection?.credentialRevision;
+      if (binding.serviceId !== 'claude-subscription' || !rejected || current.revisionSemantics !== 'revisioned'
+        || current.credentialRevision === rejected) return null;
+      return {
+        status: 'not_needed', credential: current.record, credentialRevision: current.credentialRevision,
+        diagnostic: buildRefreshDiagnostic({
+          binding, reason: options.reason, status: 'not_needed', now, refreshWindowMs: this.params.refreshWindowMs,
+        }),
+      };
+    };
+    const successor = alreadyRotated(source);
+    if (successor) return successor;
     const record = source.record;
     if (record.kind !== 'oauth') {
       return {
@@ -1826,6 +1840,8 @@ export class ConnectedServiceRefreshCoordinator {
       };
     }
 
+    const leasedSuccessor = alreadyRotated(leasedSource);
+    if (leasedSuccessor) return leasedSuccessor;
     const refreshLeaseOwnerId = lease.ownerId ?? ownerId ?? machineId;
     const retained = this.pendingRotations.get(key);
     if (retained && retained.sourceRevision !== leasedSource.credentialRevision) {

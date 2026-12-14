@@ -1,4 +1,5 @@
 import { AGENT_IDS, getAgentStaticModels } from '@happier-dev/agents';
+import { normalizeQuotaMeter } from '../../quotas/normalization/normalizeQuotaMeter';
 import { claudeFableWeek } from '@/backends/claude/connectedServices/claudeWeeklyMeters';
 import type { ConnectedServiceQuotaMeterV1 } from '@happier-dev/protocol';
 
@@ -41,6 +42,27 @@ const KNOWN_MODEL_FAMILIES: ReadonlySet<string> = new Set(AGENT_IDS.flatMap((age
 /** The known model family a limit name or window word names, if any (`seven_day_fable` → `fable`). */
 export function resolveKnownModelFamily(text: string): string | null {
   return scopeTokens(text).find((token) => KNOWN_MODEL_FAMILIES.has(token)) ?? null;
+}
+
+// A partial Claude observation is evidence only for the meters it actually measured.
+// Carry exhaustion to the provider's original reset without extending that window.
+export function retainSpentClaudeMeters(
+  previous: readonly ConnectedServiceQuotaMeterV1[],
+  incoming: ConnectedServiceQuotaMeterV1[],
+  fetchedAt: number,
+): ConnectedServiceQuotaMeterV1[] {
+  const modelScope = resolveConnectedServiceQuotaMeterModelScope;
+  const remaining = (meter: ConnectedServiceQuotaMeterV1) => normalizeQuotaMeter({
+    ...meter, resetAtMs: meter.resetAtMs ?? meter.resetsAt,
+  }).remainingPct;
+  const measured = new Set(incoming.filter(m => remaining(m) !== null).map(modelScope));
+  const spent = previous.filter(m => {
+    const scope = modelScope(m);
+    return scope && !measured.has(scope) && remaining(m) === 0 && (m.resetAtMs ?? m.resetsAt ?? 0) > fetchedAt;
+  });
+  if (!spent.length) return incoming;
+  const retained = new Set(spent.map(modelScope));
+  return [...incoming.filter(m => !retained.has(modelScope(m))), ...spent];
 }
 
 /** Model ids that stand for no model in particular. */
