@@ -162,6 +162,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       trigger?: ConnectedServiceAuthGroupSwitchPipelineTrigger;
     }>): Promise<ConnectedServiceAuthGroupSwitchState>;
     commitSwitch(input: Readonly<{
+      requiredModelIds?: readonly string[];
       serviceId: string;
       groupId: string;
       fromProfileId: string | null;
@@ -221,6 +222,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
      * preparation; commitSwitch remains the final admission point and refuses a held target with
      * ConnectedServiceMemberHeldAtSwitchAdmissionError, which this coordinator reselects from.
      */
+    resolveRecipientModels?: (input: Readonly<{ serviceId: string; groupId: string; sessionId?: string }>) => readonly string[];
     readMemberHolds?: (serviceId: string) => Promise<ConnectedServiceMemberHoldView>;
   }>) {}
 
@@ -559,7 +561,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     try {
       return {
         kind: 'observed_generation',
-        result: await this.applyObservedGeneration(completion),
+        result: await this.applyObservedGeneration(completion, input.requiredModelIds),
       };
     } finally {
       input.lease.finish();
@@ -572,11 +574,13 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
    */
   private async resolveApplicationHoldRefusal(
     completion: LeaseCompletion,
+    requestedModels: readonly string[] | undefined,
     holdAdmission: ConnectedServiceMemberHoldAdmission,
   ): Promise<ConnectedServiceAuthGenerationApplyFailure | null> {
     if (!this.deps.readMemberHolds || holdAdmission === 'explicit_operator_choice' || !completion.activeProfileId) return null;
     return resolveConnectedServiceMemberHoldApplicationRefusal({
       view: await this.deps.readMemberHolds(completion.serviceId),
+      modelIds: [...(this.deps.resolveRecipientModels?.(completion) ?? []), ...(requestedModels ?? [])],
       profileId: completion.activeProfileId,
       nowMs: this.deps.nowMs(),
     });
@@ -584,6 +588,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
 
   private async applyObservedGeneration(
     completion: LeaseCompletion,
+    requestedModels: readonly string[] | undefined,
     holdAdmission: ConnectedServiceMemberHoldAdmission = 'enforce',
   ): Promise<ObservedGenerationApplyResult> {
     let applyResult: ConnectedServiceAuthGroupSwitchApplyGenerationResult | void;
@@ -603,7 +608,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       // divergence, recipient fanout, quota recovery) reads current canonical holds after the
       // awaited preflight. A held or unreadable target is refused, never applied; this path does
       // not select or commit, so the refusal is reported for its owner to reselect or defer.
-      const holdRefusal = await this.resolveApplicationHoldRefusal(completion, holdAdmission);
+      const holdRefusal = await this.resolveApplicationHoldRefusal(completion, requestedModels, holdAdmission);
       if (holdRefusal) {
         return buildGenerationApplyResult({
           activeProfileId: completion.activeProfileId,
@@ -1195,7 +1200,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         generation: input.generation,
         credentialRevision: input.credentialRevision ?? null,
       },
-    }), input.holdAdmission ?? 'enforce');
+    }), this.deps.resolveRecipientModels ? undefined : pool.requiredModelIds, input.holdAdmission ?? 'enforce');
     this.logSwitchPipelineResult({
       trigger: 'pre_turn', phase: 'observed_divergence', request: input,
       // Recipient application has no authoritative source generation. Keep it unknown rather
@@ -1304,7 +1309,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
         completion: observed,
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
         reason: input.reason,
-      }));
+      }), input.requiredModelIds);
       this.maybeEmitSwitchPipelineResult({
         trigger,
         phase: 'lease_loser_apply',
@@ -1422,7 +1427,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             lease.complete(completion);
             let result: ObservedGenerationApplyResult;
             try {
-              result = await this.applyObservedGeneration(completion);
+              result = await this.applyObservedGeneration(completion, input.requiredModelIds);
             } finally {
               lease.finish();
             }
@@ -1536,7 +1541,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             lease.complete(completion);
             let applied: ObservedGenerationApplyResult;
             try {
-              applied = await this.applyObservedGeneration(completion);
+              applied = await this.applyObservedGeneration(completion, input.requiredModelIds);
             } finally {
               lease.finish();
             }
@@ -1765,7 +1770,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             fromProfileId: observedProfileId, result,
           });
           lease.complete(completion);
-          try { return await this.applyObservedGeneration(completion); }
+          try { return await this.applyObservedGeneration(completion, input.requiredModelIds); }
           finally { lease.finish(); }
         }
         return this.completePipelineResult({
@@ -1840,6 +1845,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
             return result;
           }
           committed = await this.deps.commitSwitch({
+            ...(input.requiredModelIds?.length ? { requiredModelIds: input.requiredModelIds } : {}),
             serviceId: input.serviceId,
             groupId: input.groupId,
             fromProfileId: commitLoaded.activeProfileId,

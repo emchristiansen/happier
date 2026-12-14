@@ -1,4 +1,5 @@
 import { AGENT_IDS, getAgentStaticModels } from '@happier-dev/agents';
+import { claudeFableWeek } from '@/backends/claude/connectedServices/claudeWeeklyMeters';
 import type { ConnectedServiceQuotaMeterV1 } from '@happier-dev/protocol';
 
 import type {
@@ -56,7 +57,7 @@ export function resolveConnectedServiceQuotaMeterModelScope(meter: ConnectedServ
   const displayName = typeof details.modelDisplayName === 'string' ? details.modelDisplayName : null;
   // Top-level weekly meters can carry only the family in the meter id.
   const weekly = meter.meterId.startsWith('seven_day_') ? resolveKnownModelFamily(meter.meterId) : null;
-  const source = weekly ?? displayName ?? meter.modelId ?? (meter.meterId === 'seven_day_overage_included' ? 'fable' : null);
+  const source = weekly ?? displayName ?? meter.modelId ?? (meter.meterId === claudeFableWeek.providerLimitId ? claudeFableWeek.family : null);
   if (!source) return null;
   const tokens = scopeTokens(source);
   return tokens.length > 0 ? tokens.join('-') : null;

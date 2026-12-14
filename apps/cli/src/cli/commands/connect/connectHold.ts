@@ -135,14 +135,17 @@ export async function runConnectHoldCommand(input: Readonly<{
       return;
     }
     case 'release': {
-      const { released } = await store.release({ serviceId: command.serviceId, profileId: command.profileId, model: command.model });
+      const { released, remainingModels } = await store.release({ serviceId: command.serviceId, profileId: command.profileId, model: command.model });
       if (command.json) {
-        input.write(JSON.stringify({ released }, null, 2));
+        input.write(JSON.stringify({ released, remainingModels }, null, 2));
         return;
       }
       input.write(released
         ? `Released hold ${describeHold(released, input.nowMs)}`
         : `No hold for ${command.serviceId}/${command.profileId}.`);
+      if (remainingModels?.length) {
+        input.write('Family holds remain for ' + remainingModels.join(', ') + '.');
+      }
       return;
     }
   }

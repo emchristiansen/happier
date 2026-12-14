@@ -52,7 +52,7 @@ export function resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds(inpu
   if (mode === 'never') return [];
   const currentProfileId = normalizeProfileId(input.activeProfileId);
   const enabledMembers = input.members.filter((member) => member.enabled
-    && resolveConnectedServiceMemberHoldExclusion(input.memberHolds, member.profileId, input.nowMs) === null);
+    && resolveConnectedServiceMemberHoldExclusion(input.memberHolds, member.profileId, input.nowMs, 'background_probe') === null);
   const currentMembers = currentProfileId && input.allowCurrentProfileRetry
     ? enabledMembers.filter((member) => member.profileId === currentProfileId)
     : [];

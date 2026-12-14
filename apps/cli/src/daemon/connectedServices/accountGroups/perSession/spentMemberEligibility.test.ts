@@ -42,6 +42,7 @@ function spentState(policy: ReturnType<typeof policyOf>, resetsAtMs: number | nu
 
 const heldC: ConnectedServiceMemberHoldView = {
   status: 'readable',
+  modelHolds: [],
   holdsByProfileId: new Map([['c', {
     serviceId: 'openai-codex', profileId: 'c', reason: 'operator hold', source: 'test', heldAtMs: NOW - 1,
     lifetime: { kind: 'until_released' as const },

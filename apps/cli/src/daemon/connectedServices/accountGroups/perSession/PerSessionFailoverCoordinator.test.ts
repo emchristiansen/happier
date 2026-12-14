@@ -69,6 +69,7 @@ async function fixture(options: Readonly<{
   modelBlocked?: Readonly<Record<string, string>>;
   activeProfileId?: string;
   sharedSwitchResult?: Awaited<ReturnType<PerSessionFailoverCoordinator['switchAfterClassifiedFailure']>>;
+  heldModel?: string;
   heldProfileIds?: ReadonlyArray<string>;
   clock?: { now: number };
   uniformSample?: () => number;
@@ -96,6 +97,10 @@ async function fixture(options: Readonly<{
       ...(options.heldProfileIds ? {
         memberHolds: {
           status: 'readable' as const,
+          modelHolds: options.heldModel ? [{
+            serviceId: 'claude-subscription', profileId: 'b', model: options.heldModel, reason: 'spent', source: 'test',
+            heldAtMs: NOW - 1, lifetime: { kind: 'until_released' as const },
+          }] : [],
           holdsByProfileId: new Map(options.heldProfileIds.map((profileId) => [profileId, {
             serviceId: 'claude-subscription', profileId, reason: 'operator hold', source: 'test', heldAtMs: NOW - 1,
             lifetime: { kind: 'until_released' as const },
@@ -317,6 +322,12 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(f.ledger.get(replacementId)?.replacesDecisionIds).toEqual(['recovery-old']);
     // The previously applied member remains the session's proved identity.
     expect(applied.binding.member).toMatchObject({ profileId: 'a' });
+  });
+
+  it.each(['fable', 'opus'])('checks a family hold during %s failover', async model => {
+    const f = await fixture({ heldProfileIds: ['c'], heldModel: 'fable', modelsBySessionId: { 's-1': [model] } });
+    await f.coordinator.switchAfterClassifiedFailure(failure);
+    expect(f.applyAssignment.mock.calls.map(([input]) => input.profileId)).toEqual(model === 'fable' ? [] : ['b']);
   });
 
   it('never moves a session onto a held member (composition with t_1b770ae5 holds)', async () => {

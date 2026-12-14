@@ -36,6 +36,7 @@ class CredentialReadReached extends Error {
 function heldView(entries: Array<[string, 'until_released' | number]>): ConnectedServiceMemberHoldView {
   return {
     status: 'readable',
+    modelHolds: [],
     holdsByProfileId: new Map(entries.map(([profileId, lifetime]) => [profileId, {
       serviceId: SERVICE_ID, profileId, reason: 'seven_day 429', source: 'operator', heldAtMs: NOW - 1,
       lifetime: lifetime === 'until_released' ? { kind: 'until_released' as const } : { kind: 'until' as const, untilMs: lifetime },
@@ -156,6 +157,17 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
     const spawn = (modelId: string) => spawnWith({ selection: 'group', memberHolds, withCoordinator: false, modelId });
     expect((await spawn('claude-fable-5-2')).outcome.error).toBeInstanceOf(ConnectedServiceGroupMemberHeldForSpawnError);
     expect((await spawn('claude-sonnet-4-6')).credentialReads).toEqual(['A']);
+  });
+
+  it.each([undefined, 'default', 'fable', 'claude-fable-5-2'])('scopes a spent Fable week for %s', async modelId => {
+    const result = await spawnWith({ selection: 'group', memberHolds: heldView([]), withCoordinator: false, modelId, spent: true });
+    expect(result.credentialReads).toEqual(!modelId || modelId === 'default' ? ['A'] : []);
+  });
+
+  it.each([undefined, 'default'])('keeps the active account for the Claude default (%s)', async modelId => {
+    const result = await spawnWith({ selection: 'group', memberHolds: heldView([]), withCoordinator: true, modelId, spent: true });
+    expect(result.activeProfileWrites).toEqual([]);
+    expect(result.credentialReads).toEqual(['A']);
   });
 
   it('refuses a spent Claude week before shared spawn even without a switch coordinator', async () => {

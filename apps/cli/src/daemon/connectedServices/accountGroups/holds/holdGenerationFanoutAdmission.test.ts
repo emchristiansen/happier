@@ -83,6 +83,7 @@ async function reconcile(input: Readonly<{
 
 describe('HOLD-04: Claude shared-group generation fanout honours canonical holds', () => {
   async function sharedFixture(options: Readonly<{
+    model?: string;
     exactExistingProof?: boolean;
     duringCredentialResolution?: (store: ConnectedServiceMemberHoldStore, filePath: string) => Promise<void>;
   }> = {}) {
@@ -90,6 +91,7 @@ describe('HOLD-04: Claude shared-group generation fanout honours canonical holds
     const sharedApplications: string[] = [];
     const credentialResolutions: string[] = [];
     const consumer = new ConnectedServiceAuthGroupGenerationConsumer({
+      resolveRequiredModelIdsForGroup: () => options.model ? [options.model] : [],
       readMemberHolds: (serviceId) => store.readForService(serviceId),
       nowMs: () => NOW,
       // Real catalog: Claude declares shared_group_auth_surface for claude-subscription.
@@ -113,6 +115,7 @@ describe('HOLD-04: Claude shared-group generation fanout honours canonical holds
           return { credentialRevision: REVISION, record: {} as never };
         },
         validateCurrentness: async () => ({ current: true }),
+        resolveRequiredModelIdsForGroup: () => options.model ? [options.model] : [],
         readMemberHolds: (serviceId) => store.readForService(serviceId),
         isPerSessionPool: async () => false,
         nowMs: () => NOW,
@@ -160,6 +163,17 @@ describe('HOLD-04: Claude shared-group generation fanout honours canonical holds
     await released.store.release({ serviceId: 'claude-subscription', profileId: 'backup' });
     await run(released.consumer);
     expect(released.sharedApplications).toEqual(['backup']);
+  });
+
+  it.each(['fable', 'opus'])('checks %s family holds before and after preparing a shared application', async model => {
+    const held = { ...hold('claude-subscription', 'backup'), model: 'fable' };
+    const early = await sharedFixture({ model });
+    await early.store.set(held);
+    await run(early.consumer);
+    expect(early.credentialResolutions).toEqual(model === 'fable' ? [] : ['backup']);
+    const late = await sharedFixture({ model, duringCredentialResolution: async store => { await store.set(held); } });
+    await run(late.consumer);
+    expect(late.sharedApplications).toEqual(model === 'fable' ? [] : ['backup']);
   });
 
   it('refuses when the target becomes held while its credential is being resolved (post-preparation admission)', async () => {

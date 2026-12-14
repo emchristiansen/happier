@@ -1,3 +1,4 @@
+import { requiredModelsForBackend } from './runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
 import { requiredSubscriptionWindow } from './descriptors/connectedAccountDescriptors';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
@@ -1708,7 +1709,7 @@ export async function admitConnectedServiceAuthForSpawnOfExactBindings(params: C
     clock,
     // The caller's existing spawn deadline; otherwise the existing switch-lease timeout.
     perSessionDeadlineAtMs: params.quotaProbeDeadlineAtMs ?? nowMs + DEFAULT_SWITCH_LEASE_TIMEOUT_MS,
-    perSessionRequiredModelIds: resolveSpawnRequiredModelIds(params.modelId),
+    perSessionRequiredModelIds: requiredModelsForBackend(params.agentId, [params.modelId ?? '']),
     readMemberHolds: params.readMemberHolds ?? readConfiguredConnectedServiceMemberHolds,
     userInitiated: params.userInitiated === true,
   });
@@ -1916,11 +1917,6 @@ export async function resolveConnectedServiceAuthForSpawnOfExactBindings(
     await releasePerSessionSpawnDecisions(params.perSessionAssignment, perSessionSpawnDecisionIds);
     throw error;
   }
-}
-
-function resolveSpawnRequiredModelIds(modelId: string | null | undefined): ReadonlyArray<string> {
-  const trimmed = modelId?.trim();
-  return trimmed && trimmed !== 'default' ? [trimmed] : [];
 }
 
 async function materializeAdmittedConnectedServiceAuthForSpawn(

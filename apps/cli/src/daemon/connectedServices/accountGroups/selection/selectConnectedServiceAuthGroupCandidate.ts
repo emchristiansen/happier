@@ -781,7 +781,7 @@ export function selectConnectedServiceAuthGroupCandidate(
 
 type BaseDraw = ConnectedServiceAuthGroupCandidateSelection & { drawMembers?: readonly ConnectedServiceAuthGroupCandidate[] };
 
-function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput): BaseDraw {
+function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSelectionInput & { requiredModelIds: readonly string[] }): BaseDraw {
   // Shared-group machinery never moves a per-session group's shared pointer: without per-session
   // inputs, a per_session_softmax group behaves exactly like manual.
   const behavesAsManual = params.policy.strategy === 'manual'

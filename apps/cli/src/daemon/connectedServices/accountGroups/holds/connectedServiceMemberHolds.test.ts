@@ -28,26 +28,27 @@ async function storeInTempDir() {
 describe('connected-service member hold lifetime rule', () => {
   const view = (holds: ConnectedServiceMemberHold[]) => ({
     status: 'readable' as const,
+    modelHolds: [],
     holdsByProfileId: new Map(holds.map((item) => [item.profileId, item])),
   });
 
   it('applies an until-hold strictly before its expiry and not at or after it', () => {
     const holds = view([hold('A', { kind: 'until', untilMs: 5_000 })]);
-    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 4_999)).toEqual({
+    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 4_999, [])).toEqual({
       reason: 'held', retryAtMs: 5_000, holdReason: 'seven_day limit observed', holdSource: 'placement report r1',
     });
-    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 5_000)).toBeNull();
-    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 9_000)).toBeNull();
+    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 5_000, [])).toBeNull();
+    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', 9_000, [])).toBeNull();
   });
 
   it('applies an until-released hold at any time, with no retry time', () => {
     const holds = view([hold('A', { kind: 'until_released' })]);
-    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', Number.MAX_SAFE_INTEGER)).toMatchObject({ reason: 'held', retryAtMs: null });
-    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'B', 0)).toBeNull();
+    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'A', Number.MAX_SAFE_INTEGER, [])).toMatchObject({ reason: 'held', retryAtMs: null });
+    expect(resolveConnectedServiceMemberHoldExclusion(holds, 'B', 0, [])).toBeNull();
   });
 
   it('treats unreadable hold state as excluding every member, not as no holds', () => {
-    expect(resolveConnectedServiceMemberHoldExclusion({ status: 'unreadable', error: 'bad' }, 'anyone', 0))
+    expect(resolveConnectedServiceMemberHoldExclusion({ status: 'unreadable', error: 'bad' }, 'anyone', 0, []))
       .toEqual({ reason: 'hold_state_unreadable', retryAtMs: null });
   });
 });
@@ -108,6 +109,25 @@ describe('connected-service member hold store', () => {
     expect(await readFile(filePath, 'utf8')).toBe(raw);
   });
 
+  it('ignores future families for selection and preserves future data through edits', async () => {
+    const { store, filePath } = await storeInTempDir();
+    const future = hold('A', { kind: 'until_released' }, { model: 'future-family' });
+    const known = { ...hold('B', { kind: 'until_released' }), lifetime: { kind: 'until_released', note: 'future' }, annotation: true };
+    await writeFile(filePath, JSON.stringify({ v: 1, revision: 2, holds: [future, known] }));
+    const view = await store.readForService(SERVICE);
+    expect(resolveConnectedServiceMemberHoldExclusion(view, 'A', 101, [])).toBeNull();
+    expect(resolveConnectedServiceMemberHoldExclusion(view, 'B', 101, ['opus'])).toMatchObject({ reason: 'held' });
+    await store.set(hold('C', { kind: 'until_released' }));
+    expect(JSON.parse(await readFile(filePath, 'utf8'))).toMatchObject({ revision: 2, holds: [future, known, expect.anything()] });
+  });
+
+  it('identifies the duplicate family without confusing a whole hold', async () => {
+    const { store, filePath } = await storeInTempDir();
+    const item = hold('A', { kind: 'until_released' }, { model: 'fable' });
+    await writeFile(filePath, JSON.stringify({ v: 1, holds: [item, item] }));
+    await expect(store.list()).rejects.toThrow('duplicate hold for claude-subscription/A (fable)');
+  });
+
   it('validates holds at the boundary', async () => {
     const { store } = await storeInTempDir();
     await expect(store.set(hold('A', { kind: 'until_released' }, { reason: '   ' }))).rejects.toThrow();
@@ -143,12 +163,24 @@ describe('happier connect hold', () => {
     [['set', '--service', SERVICE, '--profile', 'A', '--reason', 'r', '--source', 's'], 'exactly one of --until or --until-released'],
     [['set', '--service', SERVICE, '--profile', 'A', '--reason', 'r', '--source', 's', '--until', '500'], 'not in the future'],
     [['set', '--service', SERVICE, '--profile', 'A', '--reason', 'r', '--until-released'], '--source is required'],
+    [['set', '--service', SERVICE, '--profile', 'A', '--model', 'bogus', '--reason', 'r', '--source', 's', '--until-released'], 'known model family'],
     [['set', '--service', 'not-a-service', '--profile', 'A', '--reason', 'r', '--source', 's', '--until-released'], 'invalid_value'],
   ])('refuses invalid input %j without writing', async (args, message) => {
     const { store } = await storeInTempDir();
     await expect(runConnectHoldCommand({ args, nowMs: 1_000, store, write: () => {} })).rejects.toThrow(message);
     expect(await store.list()).toEqual([]);
   });
+});
+
+it('reports family holds left by a whole-profile release', async () => {
+  const { store } = await storeInTempDir();
+  await store.set(hold('A', { kind: 'until_released' }, { model: 'fable' }));
+  const lines: string[] = [];
+  await runConnectHoldCommand({
+    args: ['release', '--service', SERVICE, '--profile', 'A', '--json'],
+    nowMs: 101, store, write: line => lines.push(line),
+  });
+  expect(JSON.parse(lines[0]!)).toMatchObject({ released: null, remainingModels: ['fable'] });
 });
 
 it('sets and releases a family hold independently of a whole-profile hold', async () => {
@@ -159,6 +191,7 @@ it('sets and releases a family hold independently of a whole-profile hold', asyn
   await run('set', '--model', 'fable', '--until', '5000', '--reason', 'spent', '--source', 'operator');
   const held = async (model: string, now = 101) =>
     resolveConnectedServiceMemberHoldExclusion(await store.readForService(SERVICE), 'A', now, [model]);
+  expect(resolveConnectedServiceMemberHoldExclusion(await store.readForService(SERVICE), 'A', 101, 'background_probe')).toBeNull();
   expect(await held('claude-fable-5-2')).toMatchObject({ reason: 'held' });
   expect(await held('claude-opus-5-5')).toBeNull();
   expect(await held('claude-fable-5-2', 5000)).toBeNull();

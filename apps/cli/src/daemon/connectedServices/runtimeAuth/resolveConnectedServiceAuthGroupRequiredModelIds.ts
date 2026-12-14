@@ -1,6 +1,18 @@
+import { providers } from '@happier-dev/agents';
 import type { ConnectedServiceId } from '@happier-dev/protocol';
 import type { TrackedSession } from '@/daemon/types';
 import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/registry';
+
+export type ResolveRequiredModelIdsForGroup = (input: Readonly<{
+  serviceId: ConnectedServiceId;
+  groupId: string;
+  sessionId?: string;
+}>) => readonly string[];
+
+export function requiredModelsForBackend(agentId: string | null | undefined, models: readonly string[]): readonly string[] {
+  const concrete = models.map(id => id.trim()).filter(id => id && id !== 'default');
+  return concrete.length === 0 && agentId === 'claude' ? [providers.claude.CURRENT_FLAGSHIP_CLAUDE_MODEL_ID] : concrete;
+}
 
 export function resolveConnectedServiceAuthGroupRequiredModelIds(input: Readonly<{
   serviceId: ConnectedServiceId;
@@ -17,12 +29,12 @@ export function resolveConnectedServiceAuthGroupRequiredModelIds(input: Readonly
     const session = input.sessions.find((candidate) => candidate.happySessionId === target.sessionId
       && (candidate.pid === target.pid || candidate.sessionRunnerPid === target.pid));
     if (!session) continue;
-    for (const id of resolveTrackedSessionRequiredModelIds(session)) models.add(id);
+    for (const id of resolveTrackedSessionRequiredModelIds(session, target.agentId ?? (input.serviceId === 'claude-subscription' ? 'claude' : null))) models.add(id);
   }
   return [...models];
 }
 
-export function resolveTrackedSessionRequiredModelIds(session: TrackedSession): ReadonlyArray<string> {
+export function resolveTrackedSessionRequiredModelIds(session: TrackedSession, agentId?: string | null): ReadonlyArray<string> {
   const models = new Set<string>();
   const metadata = session.happySessionMetadataFromLocalWebhook;
   const requested = metadata?.modelOverrideV1;
@@ -39,5 +51,5 @@ export function resolveTrackedSessionRequiredModelIds(session: TrackedSession): 
   // after the session publishes a newer selection (including an explicitly cleared override).
   const metadataUpdatedAt = Math.max(requested?.updatedAt ?? 0, applied?.updatedAt ?? 0, native?.updatedAt ?? 0);
   if (!metadataUpdatedAt || (session.spawnOptions?.modelUpdatedAt ?? 0) > metadataUpdatedAt) add(session.spawnOptions?.modelId);
-  return [...models];
+  return requiredModelsForBackend(agentId, [...models]);
 }

@@ -18,8 +18,9 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
   if (selections.length !== 1 || binding?.serviceId !== input.serviceId) {
     return { ok: false as const, errorCode: 'unsupported_service' as const };
   }
+  const requiredModelIds = resolveTrackedSessionRequiredModelIds(input.tracked, input.serviceId === 'claude-subscription' ? 'claude' : null);
   if (binding.kind === 'profile' && resolveConnectedServiceMemberHoldExclusion(
-    await input.spawn.readMemberHolds(input.serviceId), binding.profileId, input.spawn.clock(), resolveTrackedSessionRequiredModelIds(input.tracked),
+    await input.spawn.readMemberHolds(input.serviceId), binding.profileId, input.spawn.clock(), requiredModelIds,
   )) return { ok: false as const, errorCode: 'no_eligible_member' as const };
   try {
     // Pass the daemon's own assignment through spawn admission under the switch lock.
@@ -31,7 +32,7 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
       : binding;
     const resolved = await resolveSessionAccountSwitchBinding({
       ...input.spawn, selections: [selection],
-      perSessionRequiredModelIds: resolveTrackedSessionRequiredModelIds(input.tracked),
+      perSessionRequiredModelIds: requiredModelIds,
     });
     const selected = resolved.targets[0];
     if (!selected || selected.serviceId !== input.serviceId) return { ok: false as const, errorCode: 'no_eligible_member' as const };
@@ -43,7 +44,7 @@ export async function prepareSessionSwitchAccount(input: Readonly<{
         const applied = normalized.bindingsByServiceId[input.serviceId];
         if (applied?.source !== 'connected' || applied.profileId !== selected.profileId) return 'group_generation_conflict' as const;
         const view = await input.spawn.readMemberHolds(input.serviceId);
-        return resolveConnectedServiceMemberHoldExclusion(view, selected.profileId, input.spawn.clock(), resolveTrackedSessionRequiredModelIds(input.tracked)) ? 'no_eligible_member' as const : null;
+        return resolveConnectedServiceMemberHoldExclusion(view, selected.profileId, input.spawn.clock(), requiredModelIds) ? 'no_eligible_member' as const : null;
       },
     };
   } catch (error) {
