@@ -41,6 +41,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
   resumePromptMode: SessionContinuationResumePromptModeV1;
   customResumePrompt?: string | null;
   recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
+  claudeMemberHome?: boolean;
   runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
   resolveInterruption: (input: Readonly<{
     sessionId: string;
@@ -69,6 +70,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
       resumePromptMode: params.resumePromptMode,
       customResumePrompt: params.customResumePrompt,
       recoveryKind: params.recoveryKind,
+      claudeMemberHome: params.claudeMemberHome,
       runtimeAuthRecovery: params.runtimeAuthRecovery,
     });
   };
@@ -140,7 +142,8 @@ export function createConnectedServiceContinuationMessageDispatcher(
       customResumePrompt?: string | null;
       recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
       afterUsageLimitReset?: boolean;
-      credentialRestart?: boolean;
+      claudeCredentialRestart?: boolean;
+      claudeMemberHome?: boolean;
       runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
       isCurrent?: Parameters<typeof sendSessionMessage>[0]['canAdmit'];
     }>): Promise<
@@ -210,7 +213,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
         : input.isCurrent;
       // Both paths can race after the signal.
       // Pending admits the same turn once, even across daemon retries.
-      const continuationLocalIdForTurn = input.recoveryKind === 'auth_expired' || input.credentialRestart
+      const continuationLocalIdForTurn = input.claudeCredentialRestart || (input.claudeMemberHome && input.recoveryKind === 'auth_expired')
         ? (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId)
         : undefined;
       const sent = await this.sendContinuationPrompt({

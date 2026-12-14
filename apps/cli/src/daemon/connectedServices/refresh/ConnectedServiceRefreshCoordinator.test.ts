@@ -1575,6 +1575,14 @@ afterEach(() => {
       materializationKey: 'session-claude-runtime-refresh',
     });
 
+    const stale = await coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      serviceId: 'claude-subscription', profileId: 'work',
+      rejection: { credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
+    });
+    expect(stale.status).toBe('not_needed');
+    expect(api.acquireConnectedServiceRefreshLease).not.toHaveBeenCalled();
+    expect(onAuthUpdated).not.toHaveBeenCalled();
+
     const result = await coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
       serviceId: 'claude-subscription',
       profileId: 'work',

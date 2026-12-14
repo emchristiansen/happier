@@ -6224,6 +6224,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             sessionId,
             previousPid,
             work: entry.work,
+            serviceId: entry.serviceId,
             resumePromptMode: await resolveContinuationResumePromptMode({
               credentials: effectiveCredentials,
               serviceId: ConnectedServiceIdSchema.safeParse(entry.serviceId).data,
@@ -7617,6 +7618,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             resumePromptMode: interruptedContinuation?.resumePromptMode ?? 'off',
             customResumePrompt: interruptedContinuation?.customResumePrompt ?? null,
             recoveryKind: input.classification.kind,
+            claudeMemberHome: input.classification.serviceId === 'claude-subscription' && input.classification.perSessionMemberHome === true,
             runtimeAuthRecovery,
             resolveInterruption: ({ sessionId, action, switchReason }) =>
               resolveConnectedServiceContinuationInterruptionForSwitch({
@@ -8022,6 +8024,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             sessionId: input.sessionId,
             switchesThisTurn: input.switchesThisTurn,
             recoveryInvocationSource: input.source,
+            // Only the still-current durable attempt can vouch for the retired runner's launch.
+            admittedClaudeLaunchRevision: input.source === 'scheduler_retry' && runtimeAuthRecovery?.isCurrent()
+              && continuationRecovery?.classification.perSessionMemberHome === true
+              && continuationRecovery.classification.kind === 'auth_expired'
+              ? continuationRecovery.classification.credentialRevision : null,
             classification: input.classification,
           });
           if (isSupersededRuntimeAuthFailure({

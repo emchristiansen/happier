@@ -175,34 +175,46 @@ describe('credential-refresh restart continuation', () => {
     expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:newer-user-input', latestTurnStatus: 'in_progress' }, metadata: null })).toBe(false);
     expect(await canAdmit({ rawSession: { latestTurnId: 'session-turn:interrupted', archivedAt: 1 }, metadata: null })).toBe(false);
   });
-});
 
-it('admits one Pending id per interrupted turn across restart and auth retry with different origins', async () => {
-  const ids = new Set<string>();
-  let turnId = 'interrupted';
-  const dispatcher = createConnectedServiceContinuationMessageDispatcher({
-    credentials,
-    sendMessage: async (input) => {
-      const localId = input.continuationLocalIdForTurn?.(turnId) ?? input.localId!;
-      ids.add(localId);
-      return { ok: true, sessionId: 'session-1', localId, waited: false };
-    },
+  it.each(['failed', 'in_progress'])('admits one Pending id across restart and auth retry when the turn was %s at signal', async latestTurnStatus => {
+    const ids = new Set<string>();
+    let turnId = 'interrupted';
+    const dispatcher = createConnectedServiceContinuationMessageDispatcher({
+      credentials,
+      sendMessage: async (input) => {
+        const localId = input.continuationLocalIdForTurn?.(turnId) ?? input.localId!;
+        ids.add(localId);
+        return { ok: true, sessionId: 'session-1', localId, waited: false };
+      },
+    });
+    const common = { sessionId: 'session-1', resumePromptMode: 'standard', customResumePrompt: null } as const;
+    const retry = () => dispatcher.enqueueInterruptedOriginContinuation({
+      ...common, attemptId: 'scheduler', interruptedOriginId: 'report', interruption: 'provider_failed_turn',
+      recoveryKind: 'auth_expired', claudeMemberHome: true,
+    });
+    const work = await readCredentialRestartRunnerWork({
+      sessionId: common.sessionId, previousPid: 2320866, trackedActiveTurnId: null,
+      readServerSession: async () => ({ latestTurnId: turnId, latestTurnStatus }),
+    });
+    const [restart, recovery] = await Promise.all([
+      continueSessionAfterCredentialRestart({ ...common, serviceId: 'claude-subscription', previousPid: 2320866, work, dispatcher }), retry(),
+    ]);
+    expect(recovery.status).toBe('enqueued');
+    expect(restart.status).toBe(latestTurnStatus === 'failed' ? 'not_interrupted' : 'enqueued');
+    expect(ids.size).toBe(1);
+    await dispatcher.enqueueInterruptedOriginContinuation({
+      ...common, attemptId: 'other', interruptedOriginId: 'other', interruption: 'provider_failed_turn',
+      recoveryKind: 'auth_expired',
+    });
+    expect(ids.size).toBe(2);
+    await continueSessionAfterCredentialRestart({
+      ...common, previousPid: 23, serviceId: 'openai-codex', dispatcher,
+      work: { kind: 'interrupted', evidence: 'daemon_tracked_turn', interruptedOriginId: turnId,
+        latestTurnAtSignal: { kind: 'read', turnId } },
+    });
+    expect(ids.size).toBe(3);
+    turnId = 'later';
+    await retry();
+    expect(ids.size).toBe(4);
   });
-  const common = { sessionId: 'session-1', resumePromptMode: 'standard', customResumePrompt: null } as const;
-  const retry = () => dispatcher.enqueueInterruptedOriginContinuation({
-    ...common, attemptId: 'scheduler', interruptedOriginId: 'report', interruption: 'provider_failed_turn',
-    recoveryKind: 'auth_expired',
-  });
-  const work = await readCredentialRestartRunnerWork({
-    sessionId: common.sessionId, previousPid: 2320866, trackedActiveTurnId: null,
-    readServerSession: async () => ({ latestTurnId: turnId, runtimeActivityState: 'active', runtimeActivityActiveCount: 1 }),
-  });
-  const [restart, recovery] = await Promise.all([
-    continueSessionAfterCredentialRestart({ ...common, previousPid: 2320866, work, dispatcher }), retry(),
-  ]);
-  expect(restart).toEqual(recovery);
-  expect(ids.size).toBe(1);
-  turnId = 'later';
-  await retry();
-  expect(ids.size).toBe(2);
 });

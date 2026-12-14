@@ -96,9 +96,9 @@ describe('per-session recovery intake', () => {
     expect(registered?.activeBindings).toContainEqual(expect.objectContaining({ groupId, profileId, credentialRevision: launch }));
     const gate = createClaudeRefreshRestartGate();
     const signal = vi.fn();
-    const restart = (owner: TrackedSession, launchRevision: string, rejection?: ClaudeRefreshRejection) =>
+    const restart = (owner: TrackedSession, launchRevision: string, rejection?: ClaudeRefreshRejection, authFailed = false) =>
       gate.run<{ signaled: boolean }>({
-        owner, profileId, launchRevision, rejection, turnInProgress: () => false,
+        owner, profileId, launchRevision, rejection, authFailed, turnInProgress: () => false,
         read: async () => 'active', consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
         request: async (probe, check) => {
           expect(await probe()).toBe('auth_failed');
@@ -115,19 +115,26 @@ describe('per-session recovery intake', () => {
       matchesPendingClaudeRefresh: gate.matchesLaunch, wakePendingRefresh: gate.authFailed,
       classification: classification({ kind: 'auth_expired', groupId, profileId, perSessionMemberHome: true, credentialRevision: launch }),
       resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true } as const),
-      credentialRefreshService: { refreshConnectedServiceCredentialForRuntimeAuthFailure: async ({ rejection }: { rejection?: ClaudeRefreshRejection }) => {
-        await restart(tracked, launch, rejection);
-        return {
-          status: 'refreshed', credential: null,
-          diagnostic: { serviceId, profileId, reason: 'runtime_auth_failure', status: 'refreshed', refreshWindowMs: 0 },
-        } as const;
-      } },
+      restartSession: async (owner: TrackedSession) => { await restart(owner, launch, { credentialRevision: launch }, true); },
+      credentialRefreshService: { refreshConnectedServiceCredentialForRuntimeAuthFailure: vi.fn(async () => {
+        throw new Error('A retired credential must not rotate its successor');
+      }) },
     };
     await expect(handleConnectedServiceRuntimeAuthFailureForSession(input)).resolves.toMatchObject({
-      status: 'credential_refreshed', restartRequested: false,
+      status: 'credential_refreshed', restartRequested: true,
     });
+    expect(input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure).not.toHaveBeenCalled();
     expect(signal.mock.calls).toEqual([[retired.pid, 'auth_failed'], [tracked.pid, 'auth_failed']]);
     expect(tracked.spawnOptions!.environmentVariables).toEqual(selection(launch));
+    const successor = { ...tracked, pid: 4243, spawnOptions: { ...tracked.spawnOptions!, environmentVariables: selection(binding.credentialRevision) } };
+    const retry = { ...input, getChildren: () => [successor], recoveryInvocationSource: 'scheduler_retry' as const,
+      continueAfterRuntimeAuthSwitch: vi.fn(async () => {}) };
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession(retry)).resolves.toMatchObject({ status: 'recovery_superseded' });
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession({
+      ...retry, admittedClaudeLaunchRevision: launch,
+    })).resolves.toMatchObject({ status: 'credential_refreshed', pendingProviderOutcome: true });
+    expect(retry.continueAfterRuntimeAuthSwitch).toHaveBeenCalledOnce();
+    expect(input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure).not.toHaveBeenCalled();
     await expect(authorizeConnectedServiceRuntimeAuthFailureSource({
       ...input, reportingPid: retired.pid,
     })).resolves.toMatchObject({ status: 'recovery_superseded' });

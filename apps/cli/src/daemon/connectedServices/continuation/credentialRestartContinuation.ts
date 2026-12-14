@@ -101,6 +101,7 @@ export type CredentialRestartContinuationResult =
 export async function continueSessionAfterCredentialRestart(input: Readonly<{
   sessionId: string;
   previousPid: number;
+  serviceId?: string;
   work: CredentialRestartRunnerWork;
   resumePromptMode: SessionContinuationResumePromptModeV1;
   customResumePrompt: string | null;
@@ -122,7 +123,7 @@ export async function continueSessionAfterCredentialRestart(input: Readonly<{
     attemptId: `credential-restart:${input.previousPid}`,
     interruptedOriginId: input.work.interruptedOriginId,
     interruption: 'forced_turn_cancelled',
-    credentialRestart: true,
+    claudeCredentialRestart: input.serviceId === 'claude-subscription',
     resumePromptMode: input.resumePromptMode,
     customResumePrompt: input.customResumePrompt,
   });
