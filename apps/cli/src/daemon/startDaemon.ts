@@ -7459,6 +7459,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
         const authorizeRuntimeAuthFailureForSession = async (input: Readonly<{
+          reportingPid?: number;
           sessionId: string;
           classification: ConnectedServiceRuntimeFailureClassification | null;
           recoveryInvocationSource?: 'scheduler_retry';
@@ -7472,6 +7473,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               })
             : null;
           return await authorizeConnectedServiceRuntimeAuthFailureSource({
+            reportingPid: input.reportingPid,
             recoveryInvocationSource: input.recoveryInvocationSource,
             getChildren: getCurrentChildren,
             sessionId,

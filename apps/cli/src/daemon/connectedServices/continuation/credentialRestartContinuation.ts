@@ -122,6 +122,7 @@ export async function continueSessionAfterCredentialRestart(input: Readonly<{
     attemptId: `credential-restart:${input.previousPid}`,
     interruptedOriginId: input.work.interruptedOriginId,
     interruption: 'forced_turn_cancelled',
+    credentialRestart: true,
     resumePromptMode: input.resumePromptMode,
     customResumePrompt: input.customResumePrompt,
   });

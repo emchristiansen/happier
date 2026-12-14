@@ -761,6 +761,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         headers: { 'x-happier-daemon-token': 'token' },
         payload: {
           reportId: 'runtime-auth-report:refused-without-recovery',
+          reportingPid: 2320866,
           sessionId: 'sess_refused',
           switchesThisTurn: 0,
           classification: {
@@ -782,6 +783,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         '[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery',
         expect.objectContaining({
           sessionId: 'sess_refused',
+          reportingPid: 2320866,
           serviceId: 'claude-subscription',
           failureKind: 'usage_limit',
           authorization: 'recovery_superseded',

@@ -1,3 +1,4 @@
+import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '../connectedServices/connectedServiceChildEnvironment';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import { readSessionNativeEnvironment } from '@/agent/runtime/sessionNativeEnvironment';
 import { resolveCanonicalCodexBackendMode } from '@/rpc/handlers/codexBackendMode';
@@ -138,8 +139,12 @@ export function buildTrackedSessionRespawnEnvironmentVariables(params: Readonly<
 }>): Record<string, string> | undefined {
   const expandedEnvironmentVariables = pickPersistedEnvironmentVariables(params.expandedEnvironmentVariables) ?? {};
   const safeExtraEnvForChild = pickSafeRespawnEnvironmentVariables(params.extraEnvForChild) ?? {};
+  // Re-registration reads the tracked options, so the materialized launch overrides inherited selections.
+  const child = params.extraEnvForChild as Record<string, unknown> | null;
+  const selections = child?.[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
   const merged = {
     ...expandedEnvironmentVariables,
+    ...(typeof selections === 'string' ? { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: selections } : {}),
     ...safeExtraEnvForChild,
   };
   return Object.keys(merged).length > 0 ? merged : undefined;

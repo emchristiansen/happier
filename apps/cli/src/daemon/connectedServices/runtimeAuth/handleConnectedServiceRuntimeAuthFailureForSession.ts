@@ -1,6 +1,10 @@
+import { readTrackedSessionRunner } from '@/daemon/sessionRunnerProcessIdentity';
+import { logger } from '@/ui/logger';
+import { findConnectedServiceChildSelection } from '../connectedServiceChildEnvironment';
 import type { ClaudeRefreshRejection } from '../refresh/claudeRefreshRestart';
 import type { TrackedSession } from '@/daemon/types';
 import {
+  ConnectedServiceCredentialRevisionV1Schema,
   ConnectedServiceIdSchema,
   type ConnectedServiceBindingsV1,
   type ConnectedServiceId,
@@ -291,6 +295,7 @@ const unavailableSwitchCoordinator: SwitchCoordinatorLike = {
 const defaultSwitchCore = createConnectedServiceSessionAuthSwitchCore();
 
 export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: Readonly<{
+  reportingPid?: number;
   getChildren: () => ReadonlyArray<TrackedSession>;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
   matchesPendingClaudeRefresh?: (tracked: TrackedSession, profileId: string, revision: string) => boolean;
@@ -548,8 +553,17 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && exactRegisteredBinding.serviceId === classification.serviceId
       && registeredGroupId === reportedGroupId && registeredProfileId === reportedProfileId
       && registeredGeneration === null;
-    if (sameClaudeMemberHome && input.recoveryInvocationSource !== 'scheduler_retry'
-      && input.matchesPendingClaudeRefresh?.(tracked, reportedProfileId, reportedCredentialRevision)) {
+    // Opaque revisions have no ordering.
+    // Only this runner's recorded launch proves an older revision.
+    const launch = sameClaudeMemberHome
+      ? findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, 'claude-subscription')
+      : null;
+    const matchesClaudeLaunch = sameClaudeMemberHome
+      && (input.reportingPid === undefined || input.reportingPid === readTrackedSessionRunner(tracked).pid)
+      && ((launch?.kind === 'profile' && launch.profileId === reportedProfileId
+        && launch.credentialRevision === reportedCredentialRevision)
+        || input.matchesPendingClaudeRefresh?.(tracked, reportedProfileId, reportedCredentialRevision));
+    if (matchesClaudeLaunch && input.recoveryInvocationSource !== 'scheduler_retry') {
       return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
     }
     const freshQuotaReportTargetsSameLogicalMember =
@@ -575,7 +589,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && registeredProfileId === reportedProfileId
       && registeredCredentialRevision !== reportedCredentialRevision
       && (
-        sameClaudeMemberHome
+        matchesClaudeLaunch
         || (registeredGroupId === null && registeredGeneration === null && reportedGeneration === null)
         || (
           registeredGroupId !== null
@@ -669,7 +683,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       // group truth without performing another selection CAS.
       return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
     }
-    if (exactLiveSourceResolverApplicable) {
+    if (exactLiveSourceResolverApplicable && !sameClaudeMemberHome) {
       if (!input.resolveCurrentRuntimeAuthFailureSource) {
         throw new Error('connected-service exact live runtime source resolver temporarily unavailable');
       }
@@ -691,6 +705,17 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         return { status: 'authorized', tracked, sourceBinding: confirmedBinding };
       }
     }
+    const registered = { sessionId: tracked.happySessionId, pid: readTrackedSessionRunner(tracked).pid, ...exactRegisteredBinding };
+    const reported = {
+      sessionId: input.sessionId, pid: input.reportingPid ?? null, serviceId: classification.serviceId,
+      groupId: reportedGroupId, profileId: reportedProfileId, generation: reportedGeneration,
+      credentialRevision: ConnectedServiceCredentialRevisionV1Schema.safeParse(reportedCredentialRevision).data ?? null,
+    };
+    logger.info('[DAEMON RUN] Connected-service source tuple mismatch', {
+      source: input.recoveryInvocationSource ?? 'daemon_report', registered, reported,
+      mismatchedFields: (Object.keys(reported) as (keyof typeof reported)[])
+        .filter(key => !(key === 'pid' && reported.pid === null) && reported[key] !== registered[key]),
+    });
     return {
       status: 'recovery_superseded',
       reason: 'source_tuple_mismatch',

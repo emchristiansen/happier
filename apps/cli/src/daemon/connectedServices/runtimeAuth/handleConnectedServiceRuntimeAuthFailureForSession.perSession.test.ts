@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { createClaudeRefreshRestartGate, type ClaudeRefreshRejection } from '../refresh/claudeRefreshRestart';
+import { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
+import { registerConnectedServiceTrackedSessionTargetsForDaemon } from '../startup/runtimeTargetRegistration';
+import { buildTrackedSessionRespawnEnvironmentVariables } from '@/daemon/processSupervision/sessionRunnerRespawnDescriptor';
 import type { TrackedSession } from '@/daemon/types';
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '../connectedServiceChildEnvironment';
-import { handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
+import { authorizeConnectedServiceRuntimeAuthFailureSource, handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
 /**
@@ -63,7 +67,81 @@ async function intake(tracked: TrackedSession, report: ConnectedServiceRuntimeFa
 }
 
 describe('per-session recovery intake', () => {
-  it('joins a deferred rotation only for the busy runner’s exact launch revision and continues on its successor', async () => {
+  it('recovers the replacement runner’s own launch after registration advances without a waiter', async () => {
+    const sessionId = 'cmx7thheftxzjnw01vdun188l';
+    const groupId = 'claude-all';
+    const profileId = 'ericchristiansen-mcortex';
+    const serviceId = 'claude-subscription';
+    const previous = 'csr_NWcRy52lPMAILCY4HJCMtrY5KHMi5RPq';
+    const launch = 'csr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const selection = (credentialRevision: string) => ({
+      [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ kind: 'profile', serviceId, profileId, credentialRevision }]),
+    });
+    const tracked = trackedOnMemberHome(memberBinding({
+      groupId, member: { assignment: 'per_session', profileId, decisionId: 'spawn-2', reason: 'initial_sampled', appliedAtMs: 2 },
+    }));
+    tracked.happySessionId = sessionId;
+    tracked.spawnOptions!.environmentVariables = buildTrackedSessionRespawnEnvironmentVariables({
+      expandedEnvironmentVariables: selection(previous), extraEnvForChild: selection(launch),
+    });
+    const binding = { serviceId, groupId, profileId, generation: null,
+      credentialRevision: 'csr_cccccccccccccccccccccccccccccccc' } as const;
+    const runtimeRegistry = new ConnectedServiceRuntimeRegistry();
+    const retired = { ...tracked, pid: 2320866 };
+    registerConnectedServiceTrackedSessionTargetsForDaemon({ tracked: retired, runtimeRegistry });
+    runtimeRegistry.adoptProviderObservedGroupAccountForSession({
+      sessionId, serviceId, groupId, profileId: 'other-member', observedAtMs: 1,
+    });
+    const registered = registerConnectedServiceTrackedSessionTargetsForDaemon({ tracked, runtimeRegistry });
+    expect(registered?.activeBindings).toContainEqual(expect.objectContaining({ groupId, profileId, credentialRevision: launch }));
+    const gate = createClaudeRefreshRestartGate();
+    const signal = vi.fn();
+    const restart = (owner: TrackedSession, launchRevision: string, rejection?: ClaudeRefreshRejection) =>
+      gate.run<{ signaled: boolean }>({
+        owner, profileId, launchRevision, rejection, turnInProgress: () => false,
+        read: async () => 'active', consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
+        request: async (probe, check) => {
+          expect(await probe()).toBe('auth_failed');
+          signal(owner.pid, check());
+          return { signaled: true };
+        },
+      });
+    const waiting = restart(retired, previous);
+    expect(gate.authFailed(retired, profileId)).toBe(true);
+    await waiting;
+    expect(gate.matchesLaunch(retired, profileId, previous)).toBe(false);
+    const input = {
+      getChildren: () => [tracked], sessionId, switchesThisTurn: 0, switchCoordinator: null,
+      matchesPendingClaudeRefresh: gate.matchesLaunch, wakePendingRefresh: gate.authFailed,
+      classification: classification({ kind: 'auth_expired', groupId, profileId, perSessionMemberHome: true, credentialRevision: launch }),
+      resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true } as const),
+      credentialRefreshService: { refreshConnectedServiceCredentialForRuntimeAuthFailure: async ({ rejection }: { rejection?: ClaudeRefreshRejection }) => {
+        await restart(tracked, launch, rejection);
+        return {
+          status: 'refreshed', credential: null,
+          diagnostic: { serviceId, profileId, reason: 'runtime_auth_failure', status: 'refreshed', refreshWindowMs: 0 },
+        } as const;
+      } },
+    };
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession(input)).resolves.toMatchObject({
+      status: 'credential_refreshed', restartRequested: false,
+    });
+    expect(signal.mock.calls).toEqual([[retired.pid, 'auth_failed'], [tracked.pid, 'auth_failed']]);
+    expect(tracked.spawnOptions!.environmentVariables).toEqual(selection(launch));
+    await expect(authorizeConnectedServiceRuntimeAuthFailureSource({
+      ...input, reportingPid: retired.pid,
+    })).resolves.toMatchObject({ status: 'recovery_superseded' });
+    await expect(authorizeConnectedServiceRuntimeAuthFailureSource({
+      ...input, recoveryInvocationSource: 'scheduler_retry',
+    })).resolves.toMatchObject({ status: 'current_credential_revision' });
+    for (const recoveryInvocationSource of ['daemon_report', 'scheduler_retry'] as const) {
+      await expect(handleConnectedServiceRuntimeAuthFailureForSession({
+        ...input, recoveryInvocationSource, classification: { ...input.classification, credentialRevision: previous },
+      })).resolves.toMatchObject({ status: 'recovery_superseded' });
+    }
+  });
+
+  it('joins a deferred rotation only for the busy runner’s exact launch revision and lets only its matching retry continue', async () => {
     const tracked = trackedOnMemberHome(memberBinding());
     const launch = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
     const binding = { serviceId: 'claude-subscription', groupId: 'pool', profileId: 'b', generation: null,
@@ -86,6 +164,10 @@ describe('per-session recovery intake', () => {
     })).resolves.toMatchObject({ status: 'recovery_superseded' });
     const continueAfterRuntimeAuthSwitch = vi.fn(async () => {});
     await handleConnectedServiceRuntimeAuthFailureForSession({ ...input, recoveryInvocationSource: 'scheduler_retry', continueAfterRuntimeAuthSwitch });
+    await expect(handleConnectedServiceRuntimeAuthFailureForSession({
+      ...input, recoveryInvocationSource: 'scheduler_retry', continueAfterRuntimeAuthSwitch,
+      classification: { ...report, credentialRevision: 'csr_cccccccccccccccccccccc' },
+    })).resolves.toMatchObject({ status: 'recovery_superseded' });
     expect(continueAfterRuntimeAuthSwitch).toHaveBeenCalledOnce();
     expect(input.wakePendingRefresh).toHaveBeenCalledOnce();
   });

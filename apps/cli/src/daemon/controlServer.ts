@@ -80,6 +80,7 @@ import { continueSessionWithReplay } from '@/session/replay/continueWithReplay';
 import { readAuthenticationStatus } from '@/api/client/httpStatusError';
 import {
   CONNECTED_SERVICE_INTERNAL_ASSIGNMENT_FIELD_FORBIDDEN_ERROR,
+  ConnectedServiceCredentialRevisionV1Schema,
   ConnectedServiceIdSchema,
   ConnectedServiceQuotaRecoveryCreditConsumeRequestV1Schema,
   ConnectedServiceQuotaSnapshotV1Schema,
@@ -370,6 +371,7 @@ function resolveDaemonControlBodyLimitBytes(): number {
 }
 
 export type RuntimeAuthFailureReportBody = Readonly<{
+  reportingPid?: number;
   reportId?: string;
   sessionId: string;
   switchesThisTurn?: number;
@@ -511,6 +513,7 @@ export function createRuntimeAuthFailureReportIntake({
     >>> | undefined;
     try {
       sourceAuthorization = await authorizeConnectedServiceRuntimeAuthFailure?.({
+        ...(body.reportingPid ? { reportingPid: body.reportingPid } : {}),
         sessionId,
         classification,
       });
@@ -543,6 +546,9 @@ export function createRuntimeAuthFailureReportIntake({
         profileId: classification.profileId,
         failureKind: classification.kind,
         authorization: sourceAuthorization.status,
+        reportingPid: body.reportingPid ?? null,
+        generation: classification.groupGeneration ?? null,
+        credentialRevision: ConnectedServiceCredentialRevisionV1Schema.safeParse(classification.credentialRevision).data ?? null,
         ...('reason' in sourceAuthorization ? { reason: sourceAuthorization.reason } : {}),
       });
       const result = await handleConnectedServiceRuntimeAuthFailure({
@@ -898,6 +904,7 @@ export function createDaemonControlApp({
     sourceAuthorization?: RuntimeAuthFailureSourceAuthorization;
   }>) => Promise<unknown>;
   authorizeConnectedServiceRuntimeAuthFailure?: (input: Readonly<{
+    reportingPid?: number;
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization>;
@@ -1328,6 +1335,7 @@ export function createDaemonControlApp({
   typed.post('/connected-service-runtime-auth/failure', {
     schema: {
       body: z.object({
+        reportingPid: z.number().int().positive().optional(),
         reportId: z.string().min(1).max(256).optional(),
         originDaemonExecutionGenerationV1: z.string().min(1).max(256).optional(),
         sessionId: z.string().min(1),
@@ -2548,6 +2556,7 @@ export function startDaemonControlServer({
     sourceAuthorization?: RuntimeAuthFailureSourceAuthorization;
   }>) => Promise<unknown>;
   authorizeConnectedServiceRuntimeAuthFailure?: (input: Readonly<{
+    reportingPid?: number;
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization>;
