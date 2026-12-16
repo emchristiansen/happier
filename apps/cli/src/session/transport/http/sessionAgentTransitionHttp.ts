@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { SessionStoredMessageContent } from '@happier-dev/protocol';
 
 import { resolveServerHttpBaseUrl } from './serverHttpBaseUrl';
-import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, lazySchema } from '@happier-dev/protocol';
 
 /**
  * Daemon client for the owner-only Agent-transition cutover.
@@ -112,7 +112,7 @@ export async function commitSessionAgentTransitionCutover(params: Readonly<{
           Authorization: `Bearer ${params.token}`,
           'Content-Type': 'application/json',
         },
-        timeout: typeof params.timeoutMs === 'number' ? params.timeoutMs : 20_000,
+        timeout: typeof params.timeoutMs === 'number' ? params.timeoutMs : TIMEOUT_FLOOR_MS,
         validateStatus: () => true,
       },
     );

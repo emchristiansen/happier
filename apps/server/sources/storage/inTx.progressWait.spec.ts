@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The test sets short HAPPIER_DB_TX_* values; read them without the production 60 s floor.
+vi.mock("@/storage/sqliteTransactionConfig", async (importOriginal) =>
+    (await import("@/testkit/sqliteTransactionConfigTestFloor")).withTestTimeoutFloor(importOriginal));
+
 import { applyEnvValues, restoreEnv, snapshotEnv } from "@/testkit/env";
 import { installDbModuleMock } from "../app/api/testkit/dbMocks";
 

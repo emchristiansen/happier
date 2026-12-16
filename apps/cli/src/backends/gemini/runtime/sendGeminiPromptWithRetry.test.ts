@@ -5,6 +5,7 @@ import {
   type AcpPromptSubmissionEvidence,
 } from '@/agent/acp/AcpBackend';
 import {
+  resolveGeminiPromptRetryDelayMs,
   sendGeminiPromptWithRetry,
   type GeminiPromptBackend,
 } from './sendGeminiPromptWithRetry';
@@ -15,6 +16,15 @@ function exactPromptResponseEvidence(): AcpPromptSubmissionEvidence {
     response: { stopReason: 'end_turn' },
   };
 }
+
+describe('resolveGeminiPromptRetryDelayMs', () => {
+  it('doubles from the base delay, caps at 60 s and adds at most half the delay as jitter', () => {
+    expect([1, 2, 3].map((attempt) => resolveGeminiPromptRetryDelayMs(attempt, 2_000, () => 0))).toEqual([2_000, 4_000, 8_000]);
+    expect(resolveGeminiPromptRetryDelayMs(10, 2_000, () => 0)).toBe(60_000);
+    expect(resolveGeminiPromptRetryDelayMs(1, 2_000, () => 0.999_999)).toBe(3_000);
+    expect(resolveGeminiPromptRetryDelayMs(10, 2_000, () => 0.999_999)).toBe(90_000);
+  });
+});
 
 describe('sendGeminiPromptWithRetry', () => {
   it('sends prompt once when backend succeeds immediately', async () => {

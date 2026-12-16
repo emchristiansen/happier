@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 
 import { configuration } from '@/configuration';
 import { decodeJwtPayload } from '@/cloud/decodeJwtPayload';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type AccountSettingsCacheV1 = Readonly<{
   version: 1;
@@ -97,9 +98,11 @@ export async function readAccountSettingsCache(path: string): Promise<AccountSet
 
 async function acquireLock(lockFile: string): Promise<{ close: () => Promise<void> }> {
   const LOCK_RETRY_INTERVAL_MS = 100;
-  const STALE_LOCK_TIMEOUT_MS = 10_000;
-  // Ensure we keep retrying long enough to observe a lock becoming stale and removable.
-  const MAX_LOCK_ATTEMPTS = 120;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The stale age was 10 s, which let a slow holder lose its lock
+  // to a second writer, and the acquire deadline was 12 s.
+  const STALE_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+  // Ensure we keep retrying long enough to observe a lock becoming stale and removable: twice the stale age.
+  const MAX_LOCK_ATTEMPTS = Math.ceil((2 * STALE_LOCK_TIMEOUT_MS) / LOCK_RETRY_INTERVAL_MS);
 
   let attempts = 0;
   while (attempts < MAX_LOCK_ATTEMPTS) {

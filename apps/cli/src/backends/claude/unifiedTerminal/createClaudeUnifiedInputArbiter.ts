@@ -1,4 +1,5 @@
-import { resolveTerminalInjectionReadiness } from '@/agent/runtime/terminal/injection/arbiter';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { resolveTerminalInjectionReadiness, TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAKE_MS } from '@/agent/runtime/terminal/injection/arbiter';
 import type { TerminalInputInjectionResult, TerminalLifecycleObservation, TerminalTurnState } from '@/agent/runtime/terminal/_types';
 import { isNonSteerablePromptPayload, parseSpecialCommand } from '@/cli/parsers/specialCommands';
 import { logger } from '@/ui/logger';
@@ -35,13 +36,15 @@ const DEFAULT_INJECTION_RETRY_BASE_DELAY_MS = 250;
 // by the turn-end lifecycle hook. This bounded fallback wake re-evaluates the
 // deferral even if that hook never arrives, so the prompt cannot starve forever.
 // It re-defers (no mid-turn injection) while the turn is still running.
-const DEFAULT_BUSY_TURN_FALLBACK_WAKE_MS = 15_000;
+const DEFAULT_BUSY_TURN_FALLBACK_WAKE_MS = TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAKE_MS;
 // A 'running' turn state can be STALE: after a respawn, replayed transcript rows mark the
 // turn running but no live provider turn exists, so turn-end evidence never arrives and a
 // deferred ui_pending prompt starves forever (incident cmq7pyqkj, L1). When NO provider
 // lifecycle activity is observed for this bounded window, the turn is treated as not
 // running and the prompt drains normally as a new turn (never as an in-flight steer).
-const DEFAULT_STALE_TURN_RECOVERY_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 30 s; a provider that is only slow then got the next prompt as a
+// duplicate turn.
+const DEFAULT_STALE_TURN_RECOVERY_MS = TIMEOUT_FLOOR_MS;
 // A deferral (readiness gate or adapter injection result) that carries NO retryAfterMs used to
 // park the head batch with no timer at all: scheduleRetryDrain(undefined) was a silent no-op, the
 // pump stayed paused on arbiter backpressure, and a claimed pending row wedged in "delivering"
@@ -120,12 +123,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
    * absent or vetoing, the prompt keeps the existing bounded defer-until-idle behavior.
    */
   evaluateInFlightSteer?: ClaudeUnifiedInFlightSteerEvaluator<Mode> | undefined;
-  /**
-   * Provider-adapter interrupt owner for an authenticated `interrupt_and_send`. The returned
-   * promise confirms the interrupt request completed; injection remains fenced until the
-   * lifecycle owner subsequently observes the old turn as idle.
-   */
-  interruptActiveTurn?: (() => Promise<void>) | undefined;
+  /** Uses the same verified native queue control as the explicit custody-row action. */
+  interruptQueuedPrompt?: ((localId: string) => Promise<void>) | undefined;
   /**
    * Fired once per steered prompt when turn-end evidence arms its provider-acceptance expectation.
    * This is a wake signal; only the consumed transcript echo proves acceptance for a queued steer.
@@ -779,6 +778,10 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     if (queue.length > 0) {
       scheduleRetryDrain(0);
     }
+    const localId = batch.userMessageLocalIds?.[0];
+    if (batch.pendingProviderAction === 'interrupt_and_send' && localId) {
+      await opts.interruptQueuedPrompt?.(localId);
+    }
     return true;
   }
 
@@ -870,36 +873,13 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         return;
       }
       const next = queue[0];
+      const interruptAfterCustody = next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running';
       const isSteerDelivery = next.pendingProviderAction === 'steer'
         || next.pendingRequestedAction?.kind === 'steer_now';
       const isConditionalSteer = isConditionalPendingSteerClaim({
         requestedAction: next.pendingRequestedAction,
         providerAction: next.pendingProviderAction,
       });
-      if (next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running') {
-        if (!opts.interruptActiveTurn) {
-          if (await failExactDelivery(next) === 'dropped') continue;
-          return;
-        }
-        if (!interruptRequestedBatches.has(next)) {
-          interruptRequestedBatches.add(next);
-          try {
-            await opts.interruptActiveTurn();
-          } catch {
-            if (await failExactDelivery(next) === 'dropped') continue;
-            return;
-          }
-        }
-        if (disposed || queue[0] !== next) continue;
-        if (turnState === 'running') {
-          lastDeferredReason = 'terminal_busy';
-          currentHeadBlocker = { kind: 'terminal_busy', source: 'readiness' };
-          headInputState = 'waiting_for_readiness';
-          scheduleRetryDrain(busyTurnFallbackWakeMs);
-          return;
-        }
-        continue;
-      }
       const bypassQuietWindowForRunningSteer = next.origin.kind === 'ui_pending'
         && (turnState === 'running' || isSteerDelivery);
       const readiness = resolveTerminalInjectionReadiness({
@@ -938,7 +918,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         let steerTurnLikelyEnded = false;
         let canonicalTurnInactive = false;
         if (
-          (isSteerDelivery || next.pendingProviderAction === undefined)
+          ((interruptAfterCustody && opts.interruptQueuedPrompt) || isSteerDelivery || next.pendingProviderAction === undefined)
           && opts.evaluateInFlightSteer
           && !isNonSteerablePrompt(next)
         ) {
@@ -966,7 +946,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
           // possible for this prompt (slash command / no evaluator) — drain the prompt normally
           // as a new turn instead of deferring forever. A veto without turn-end screen evidence
           // keeps the bounded deferred path (fail-closed).
-          const screenAllowsStaleRecovery = !steerEvaluationAttempted || steerTurnLikelyEnded || canonicalTurnInactive;
+          const screenAllowsStaleRecovery = (!interruptAfterCustody && !steerEvaluationAttempted)
+            || steerTurnLikelyEnded || canonicalTurnInactive;
           const lastProviderEvidenceMs = lastOutputAtMs ?? firstObservedAtMs;
           if (screenAllowsStaleRecovery && nowMs() - lastProviderEvidenceMs >= staleTurnRecoveryMs) {
             turnState = 'unknown';

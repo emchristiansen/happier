@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { createWorkspaceReplicationPaths } from './workspaceReplicationPaths';
 import { isCliDaemonOwnedLeaseStealable } from './leaseOwnerPid';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type WorkspaceReplicationScopeLeaseRecord = Readonly<{
   leaseId?: string;
@@ -15,7 +16,9 @@ export type WorkspaceReplicationScopeLeaseRecord = Readonly<{
 }>;
 
 const DEFAULT_LEASE_TTL_MS = 60 * 1000;
-const MIN_LEASE_TTL_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The clamp was 5 s; a short lease lets another runner take over a
+// live job and run it twice.
+const MIN_LEASE_TTL_MS = TIMEOUT_FLOOR_MS;
 const MAX_LEASE_TTL_MS = 60 * 60 * 1000;
 
 const RELATIONSHIP_ID_REGEX = /^rel_[A-Za-z0-9_-]+$/u;

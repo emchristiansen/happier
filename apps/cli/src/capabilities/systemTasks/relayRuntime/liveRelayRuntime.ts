@@ -32,6 +32,7 @@ import { DEFAULT_MINISIGN_PUBLIC_KEY } from '@happier-dev/release-runtime/minisi
 import { downloadVerifiedReleaseAssetBundle } from '@happier-dev/release-runtime/verifiedDownload';
 
 import { resolveHappierGithubRepo, resolveRelayReleaseTag } from './_releaseTagsAndRepo';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type RelayRuntimeTaskParams = Readonly<{
   platform?: NodeJS.Platform;
@@ -269,7 +270,8 @@ async function syncPointerDirectory(params: Readonly<{
 
 async function waitForHealthyRelay(config: RelayRuntimeConfig): Promise<RelayRuntimeHealthResult> {
   const timeoutMsRaw = Number(process.env.HAPPIER_SELF_HOST_HEALTH_TIMEOUT_MS ?? '');
-  const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw >= 10_000 ? Math.floor(timeoutMsRaw) : 90_000;
+  // An override is held at the 60 s floor (Eric, 2026-12-09); it used to accept 10 s and ignored anything shorter.
+  const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? Math.max(TIMEOUT_FLOOR_MS, Math.floor(timeoutMsRaw)) : 90_000;
   const startedAt = Date.now();
   let latest: RelayRuntimeHealthResult = {
     reachable: false,
@@ -284,7 +286,8 @@ async function waitForHealthyRelay(config: RelayRuntimeConfig): Promise<RelayRun
     latest = await checkRelayRuntimeHealth({
       host: config.serverHost,
       port: config.serverPort,
-      timeoutMs: 5_000,
+      // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
+      timeoutMs: TIMEOUT_FLOOR_MS,
       probePortOpen: async ({ host, port, timeoutMs: connectTimeoutMs }) => await probePortOpen(host, port, connectTimeoutMs),
       fetchJson: async ({ url, timeoutMs: requestTimeoutMs }) => await fetchJson(url, requestTimeoutMs),
     });
@@ -477,7 +480,8 @@ export async function readRelayRuntimeStatus(params: RelayRuntimeTaskParams): Pr
   const health = await checkRelayRuntimeHealth({
     host: config.serverHost,
     port: parsePort(env.PORT, config.serverPort),
-    timeoutMs: 5_000,
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
+    timeoutMs: TIMEOUT_FLOOR_MS,
     probePortOpen: async ({ host, port, timeoutMs }) => {
       try {
         return await probePortOpen(host, port, timeoutMs);
@@ -557,7 +561,8 @@ export async function readLiveRelayRuntimeHealth(params: RelayRuntimeTaskParams)
   return await checkRelayRuntimeHealth({
     host: config.serverHost,
     port: parsePort(env.PORT, config.serverPort),
-    timeoutMs: 5_000,
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
+    timeoutMs: TIMEOUT_FLOOR_MS,
     probePortOpen: async ({ host, port, timeoutMs }) => await probePortOpen(host, port, timeoutMs),
     fetchJson: async ({ url, timeoutMs }) => await fetchJson(url, timeoutMs),
   });

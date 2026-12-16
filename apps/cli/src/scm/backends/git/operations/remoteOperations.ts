@@ -10,6 +10,7 @@ import { buildGitPullArgs, buildGitPushArgs, mapGitErrorCode, normalizeScmRemote
 import { evaluateRemoteMutationPreconditions } from '../remoteGuards';
 
 import { readGitSnapshotForChecks } from './snapshotChecks';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function gitRemoteFetch(input: {
     context: ScmBackendContext;
@@ -31,7 +32,7 @@ export async function gitRemoteFetch(input: {
         bin: 'git',
         cwd: context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return fetch.success
@@ -85,7 +86,7 @@ export async function gitRemotePull(input: {
         bin: 'git',
         cwd: context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return pull.success
@@ -139,7 +140,7 @@ export async function gitRemotePush(input: {
         bin: 'git',
         cwd: context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return push.success

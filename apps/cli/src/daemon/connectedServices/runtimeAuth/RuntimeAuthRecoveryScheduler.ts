@@ -3,6 +3,8 @@ import type { TurnCompletionContract } from '../connectedServiceTurnLifecycleCon
 import type { DaemonServerWorkErrorClassification, DaemonServerWorkErrorKind } from '@/daemon/serverWork/types';
 import { isDeepStrictEqual } from 'node:util';
 import { logger } from '@/ui/logger';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { computeRestartDelayMs } from '@/subprocess/supervision/backoff';
 import {
   ConnectedServiceAuthGroupGenerationConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
@@ -227,7 +229,11 @@ export type RuntimeAuthRecoverySchedulerDeps = Readonly<{
   readLimitResetCustomResumePrompt?: () => string | null;
   retryAfterLimitReset?: (input: RuntimeAuthLimitResetRetryInput) => Promise<RuntimeAuthLimitResetRetryResult>;
   /** Compatibility for callers without the durable exact-trial retry owner. */
-  continueAfterUsageLimitReset?: (intent: RuntimeAuthRecoveryIntent, nowMs: number) => Promise<unknown>;
+  continueAfterUsageLimitReset?: (
+    intent: RuntimeAuthRecoveryIntent,
+    nowMs: number,
+    options?: Readonly<{ probeBeforeReset: true }>,
+  ) => Promise<unknown>;
   gate?: (input: Readonly<{ sessionId: string; intent: RuntimeAuthRecoveryIntent }>) => DurableRecoveryGateResult;
   recordDiagnostic?: (event: RuntimeAuthRecoveryDiagnostic) => void;
   durableStore?: TransactionalRecoveryStore<RuntimeAuthRecoveryIntent>;
@@ -815,6 +821,15 @@ function readTemporaryRetryHandoffStatus(result: Readonly<Record<string, unknown
 
 const DEFAULT_RUNTIME_AUTH_RECOVERY_BASE_BACKOFF_MS = 1_000;
 const DEFAULT_RUNTIME_AUTH_RECOVERY_MAX_BACKOFF_MS = 60_000;
+
+/**
+ * Retry of a failed pending-visible-event drain. Eric, 2026-12-09: a retry loop backs off, so that retries never
+ * multiply load. The drain was retried every 10 s forever. It still never gives up (a lost connection is not a loss),
+ * but waits the retry delay (default 10 s), doubling per consecutive failure with up to one retry delay of jitter,
+ * capped at the 60 s floor. A returning server connection drains at once and starts the back-off again.
+ */
+const DEFAULT_PENDING_VISIBLE_EVENT_RETRY_DELAY_MS = 10_000;
+const PENDING_VISIBLE_EVENT_RETRY_MAX_DELAY_MS = TIMEOUT_FLOOR_MS;
 function resolveRuntimeAuthRecoveryDisposition(input: Readonly<{
   result: unknown;
   intent: RuntimeAuthRecoveryIntent;
@@ -1548,7 +1563,9 @@ export class RuntimeAuthRecoveryScheduler {
   private pendingVisibleEventDrainInFlight = false;
   private pendingVisibleEventDrainRequested = false;
   private pendingVisibleEventDeliver: ((delivery: RuntimeAuthRecoveryVisibleEventDelivery) => Promise<void>) | null = null;
-  private pendingVisibleEventRetryDelayMs = 10_000;
+  private pendingVisibleEventRetryDelayMs = DEFAULT_PENDING_VISIBLE_EVENT_RETRY_DELAY_MS;
+  private pendingVisibleEventConsecutiveFailedDrains = 0;
+  private pendingVisibleEventRetryMaxDelayMs = PENDING_VISIBLE_EVENT_RETRY_MAX_DELAY_MS;
   private pendingVisibleEventDrainError: ((error: unknown) => void) | null = null;
   private disposed = false;
   // Restored group-member-room waits whose saved deadline lies past the recheck cap, keyed by recovery
@@ -1833,17 +1850,23 @@ export class RuntimeAuthRecoveryScheduler {
               intent: { ...intent, limitResetTrial: undefined, status: 'resumed_awaiting_proof', pendingTargetProfileId: null, pendingTargetGeneration: null },
             };
           }
-          const dueProfileLimit = canContinueProfileLimit(intent);
-          const awaitingContinuation = dueProfileLimit && Boolean(deps.continueAfterUsageLimitReset)
+          const resetAtMs = intent.classification.resetsAtMs;
+          // The durable exact-trial owner (retryAfterLimitReset), when present, owns every limit
+          // reset; the continuation path, upstream's proof-wait and probe included, is for callers without it.
+          const dueUsageLimit = canContinueProfileLimit(intent)
+            || (!deps.retryAfterLimitReset && intent.classification.kind === 'usage_limit'
+              && intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR);
+          const awaitingContinuation = dueUsageLimit && Boolean(deps.continueAfterUsageLimitReset)
             && intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR;
+          const probeBeforeReset = !dueUsageLimit && !deps.retryAfterLimitReset && intent.groupId === null && context.reason === 'quota_observed';
           // An elapsed profile limit needs a provider retry, not another evaluation
           // of the historic failure as an action-required credential problem.
-          const result = dueProfileLimit && deps.continueAfterUsageLimitReset
+          const result = (dueUsageLimit || probeBeforeReset) && deps.continueAfterUsageLimitReset
             ? awaitingContinuation
               // Pending already owns this turn. Refresh the bounded proof wait without
               // replaying admission or attaching again while that turn is in flight.
               ? { ok: true, status: 'continuation_enqueued' }
-              : await deps.continueAfterUsageLimitReset(intent, deps.nowMs())
+              : await deps.continueAfterUsageLimitReset(intent, deps.nowMs(), probeBeforeReset ? { probeBeforeReset: true } : undefined)
             : await deps.recover({
               sessionId: intent.sessionId,
               switchesThisTurn: intent.switchesThisTurn,
@@ -1855,6 +1878,15 @@ export class RuntimeAuthRecoveryScheduler {
               interruptedOriginId: intent.attemptId ?? buildRecoveryKeyForIntent(intent),
             });
           const continuationResult = readSwitchAttemptResult(result);
+          if (probeBeforeReset && continuationResult?.status === 'not_ready') {
+            return {
+              status: 'wait',
+              nextRetryAtMs: intent.nextRetryAtMs ?? resetAtMs ?? undefined,
+              lastError: intent.lastError,
+              intent: { ...intent, attemptCount: Math.max(0, intent.attemptCount - 1) },
+              exhaustOnMaxAttempt: false,
+            };
+          }
           if (continuationResult?.status === 'continuation_cancelled') {
             const reason = readString(continuationResult.reason) ?? 'usage_limit_continuation_cancelled';
             return { status: 'terminal', lastError: reason,
@@ -2235,6 +2267,8 @@ export class RuntimeAuthRecoveryScheduler {
     deliver: (delivery: RuntimeAuthRecoveryVisibleEventDelivery) => Promise<void>;
     delayMs?: number;
     retryDelayMs?: number;
+    /** Cap of the failure back-off; the 60 s floor by default. */
+    retryMaxDelayMs?: number;
     onError?: (error: unknown) => void;
   }>): void {
     if (this.disposed) return;
@@ -2242,12 +2276,37 @@ export class RuntimeAuthRecoveryScheduler {
     if (typeof input.retryDelayMs === 'number' && Number.isFinite(input.retryDelayMs)) {
       this.pendingVisibleEventRetryDelayMs = Math.max(0, Math.trunc(input.retryDelayMs));
     }
+    if (typeof input.retryMaxDelayMs === 'number' && Number.isFinite(input.retryMaxDelayMs)) {
+      this.pendingVisibleEventRetryMaxDelayMs = Math.max(0, Math.trunc(input.retryMaxDelayMs));
+    }
     if (input.onError) this.pendingVisibleEventDrainError = input.onError;
+    // A scheduled drain starts the back-off again.
+    this.pendingVisibleEventConsecutiveFailedDrains = 0;
     this.pendingVisibleEventDrainRequested = true;
-    if (this.pendingVisibleEventDrainTimer || this.pendingVisibleEventDrainInFlight) return;
     const delayMs = typeof input.delayMs === 'number' && Number.isFinite(input.delayMs)
       ? Math.max(0, Math.trunc(input.delayMs))
       : 2_000;
+    this.armPendingVisibleEventDrainTimer(delayMs);
+  }
+
+  /**
+   * Drains pending visible events at once after the server connection returns, starting the back-off again: a drain
+   * that failed during the outage would otherwise wait out its back-off delay.
+   */
+  drainPendingVisibleEventsAfterServerReconnect(): void {
+    if (this.disposed || !this.pendingVisibleEventDeliver) return;
+    this.pendingVisibleEventConsecutiveFailedDrains = 0;
+    this.pendingVisibleEventDrainRequested = true;
+    if (this.pendingVisibleEventDrainTimer) {
+      clearTimeout(this.pendingVisibleEventDrainTimer);
+      this.pendingVisibleEventDrainTimer = null;
+    }
+    this.armPendingVisibleEventDrainTimer(0);
+  }
+
+  private armPendingVisibleEventDrainTimer(delayMs: number): void {
+    if (this.disposed) return;
+    if (this.pendingVisibleEventDrainTimer || this.pendingVisibleEventDrainInFlight) return;
     this.pendingVisibleEventDrainTimer = setTimeout(() => {
       this.pendingVisibleEventDrainTimer = null;
       void this.runScheduledPendingVisibleEventDrain();
@@ -2260,17 +2319,32 @@ export class RuntimeAuthRecoveryScheduler {
     if (!deliver || this.pendingVisibleEventDrainInFlight) return;
     this.pendingVisibleEventDrainInFlight = true;
     this.pendingVisibleEventDrainRequested = false;
+    let failed = false;
     try {
       await this.drainPendingVisibleEvents(deliver);
+      this.pendingVisibleEventConsecutiveFailedDrains = 0;
     } catch (error) {
+      failed = true;
+      this.pendingVisibleEventConsecutiveFailedDrains += 1;
       if (!this.disposed) this.pendingVisibleEventDrainRequested = true;
       this.pendingVisibleEventDrainError?.(error);
     } finally {
       this.pendingVisibleEventDrainInFlight = false;
     }
-    if (!this.disposed && this.pendingVisibleEventDrainRequested) {
-      this.schedulePendingVisibleEventDrain({ deliver, delayMs: this.pendingVisibleEventRetryDelayMs });
+    if (this.disposed || !this.pendingVisibleEventDrainRequested) return;
+    if (!failed) {
+      this.armPendingVisibleEventDrainTimer(this.pendingVisibleEventRetryDelayMs);
+      return;
     }
+    const baseDelayMs = this.pendingVisibleEventRetryDelayMs;
+    const maxDelayMs = Math.max(baseDelayMs, this.pendingVisibleEventRetryMaxDelayMs);
+    this.armPendingVisibleEventDrainTimer(Math.min(maxDelayMs, computeRestartDelayMs({
+      attempt: this.pendingVisibleEventConsecutiveFailedDrains,
+      baseDelayMs,
+      maxDelayMs,
+      jitterMs: baseDelayMs,
+      random: Math.random,
+    })));
   }
 
   private async acknowledgePendingVisibleEvent(input: Readonly<{
@@ -2471,6 +2545,32 @@ export class RuntimeAuthRecoveryScheduler {
   async cancel(input: Readonly<{ sessionId: string }>): Promise<RuntimeAuthRecoveryIntent | null> {
     const cancelled = await this.scheduler.cancelForSession(input.sessionId);
     return cancelled[0] ?? null;
+  }
+
+  async wakeMatchingQuotaRecoveries(input: Readonly<{
+    providerAccountId: string | null;
+    providerOrganizationId: string | null;
+    fetchedAtMs: number;
+    matchesSource: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
+    matchesProfile?: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
+    matchesAllowance: (providerLimitId: string | null) => boolean;
+  }>): Promise<void> {
+    await this.scheduler.wakeMatching({
+      reason: 'quota_observed',
+      matches: (intent) => {
+        const source = intent.classification;
+        const sourceOrganizationId = source.sourceProviderOrganizationId ?? null;
+        if (intent.status !== 'waiting' || !intent.attemptId || source.kind !== 'usage_limit'
+          || intent.resumePromptMode === 'off' || input.fetchedAtMs <= intent.armedAtMs
+          || !input.matchesAllowance(source.providerLimitId ?? null)) return false;
+        if (intent.groupId === null) return Boolean(this.deps.continueAfterUsageLimitReset && input.matchesProfile?.(source));
+        return input.providerAccountId !== null && source.sourceProviderAccountId === input.providerAccountId
+          && sourceOrganizationId === input.providerOrganizationId
+          && (source.quotaScope !== 'organization' || sourceOrganizationId !== null)
+          && input.matchesSource(source);
+      },
+      isSameAttempt: (observed, current) => observed.attemptId === current.attemptId,
+    });
   }
 
   async cancelExact(input: Readonly<{ sessionId: string; attemptId: string }>): Promise<ReadonlyArray<RuntimeAuthRecoveryIntent>> {

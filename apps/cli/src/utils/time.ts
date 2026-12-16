@@ -1,3 +1,5 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 export async function delay(ms: number): Promise<void> {
     return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
@@ -45,6 +47,29 @@ export function exponentialBackoffDelay(currentFailureCount: number, minDelay: n
 
 const MAX_BACKOFF_TIMER_DELAY_MS = 2_147_483_647;
 
+/** First retry delay of {@link createBackoff} when the caller names none; each later failure doubles it. */
+export const DEFAULT_BACKOFF_MIN_DELAY_MS = 250;
+/**
+ * Ceiling of a {@link createBackoff} retry delay when the caller names none.
+ * Eric, 2026-12-09: timeouts are at least 60 s, and retries must never multiply load ("things that ... time out and then retry").
+ * Was 1 s with a linear ramp, so a failing dependency was retried about once a second; the delay now doubles up to TIMEOUT_FLOOR_MS.
+ */
+export const DEFAULT_BACKOFF_MAX_DELAY_MS = TIMEOUT_FLOOR_MS;
+/** Attempts (the first one included) before {@link createBackoff} gives up when the caller names none. */
+export const DEFAULT_BACKOFF_MAX_FAILURE_COUNT = 8;
+/** Exponent cap so that the doubling never overflows to Infinity or NaN. */
+const MAX_BACKOFF_DOUBLINGS = 52;
+
+/**
+ * Full-jitter exponential delay: the upper bound starts at `minDelay` on the first failure, doubles with each
+ * further failure and never exceeds `maxDelay`; the delay is uniform below that bound and never under `minDelay`.
+ */
+export function cappedExponentialJitterDelay(currentFailureCount: number, minDelay: number, maxDelay: number): number {
+    const doublings = Math.min(Math.max(currentFailureCount - 1, 0), MAX_BACKOFF_DOUBLINGS);
+    const upper = Math.min(maxDelay, minDelay * 2 ** doublings);
+    return Math.max(minDelay, Math.round(Math.random() * upper));
+}
+
 export type BackoffFunc = <T>(callback: () => Promise<T>) => Promise<T>;
 
 export function createBackoff(
@@ -60,9 +85,9 @@ export function createBackoff(
     return async <T>(callback: () => Promise<T>): Promise<T> => {
         let currentFailureCount = 0;
         let serverNotBeforeMs = 0;
-        const minDelay = opts && opts.minDelay !== undefined ? opts.minDelay : 250;
-        const maxDelay = opts && opts.maxDelay !== undefined ? opts.maxDelay : 1000;
-        const maxFailureCount = opts && opts.maxFailureCount !== undefined ? opts.maxFailureCount : 8;
+        const minDelay = opts && opts.minDelay !== undefined ? opts.minDelay : DEFAULT_BACKOFF_MIN_DELAY_MS;
+        const maxDelay = opts && opts.maxDelay !== undefined ? opts.maxDelay : DEFAULT_BACKOFF_MAX_DELAY_MS;
+        const maxFailureCount = opts && opts.maxFailureCount !== undefined ? opts.maxFailureCount : DEFAULT_BACKOFF_MAX_FAILURE_COUNT;
         const shouldRetry = opts && opts.shouldRetry
             ? opts.shouldRetry
             : (e: any) => {
@@ -96,7 +121,7 @@ export function createBackoff(
                 if (opts && opts.onError) {
                     opts.onError(e, currentFailureCount);
                 }
-                const localDelay = exponentialBackoffDelay(currentFailureCount, minDelay, maxDelay, maxFailureCount);
+                const localDelay = cappedExponentialJitterDelay(currentFailureCount, minDelay, maxDelay);
                 const retryAfterMs = opts?.retryAfterMs?.(e);
                 const serverDelay = typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
                     ? Math.max(0, Math.ceil(retryAfterMs))
@@ -110,4 +135,3 @@ export function createBackoff(
 }
 
 export let backoff = createBackoff();
-export let backoffForever = createBackoff({ maxFailureCount: Number.POSITIVE_INFINITY });

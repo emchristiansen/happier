@@ -5,6 +5,7 @@ import { runScmCommand } from '../../runtime';
 import { buildScmNonInteractiveEnv } from '../shared/nonInteractiveEnv';
 import { parseGitWorktreeListRecords } from './worktreeListParser';
 import { logger } from '@/ui/logger';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function readGitPathOutput(stdout: string): string {
     return stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout;
@@ -74,7 +75,7 @@ async function readGitValue(cwd: string, args: string[]): Promise<string | null>
         bin: 'git',
         cwd,
         args,
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) {

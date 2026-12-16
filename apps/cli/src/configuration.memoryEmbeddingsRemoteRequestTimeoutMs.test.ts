@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { createTempDirSync, removeTempDirSync } from '@/testkit/fs/tempDir';
 
@@ -17,7 +18,7 @@ describe('configuration memoryEmbeddingsRemoteRequestTimeoutMs', () => {
     tempDirs.length = 0;
   });
 
-  it('defaults memoryEmbeddingsRemoteRequestTimeoutMs to 15000', async () => {
+  it('defaults memoryEmbeddingsRemoteRequestTimeoutMs to the 60 s floor', async () => {
     const homeDir = createTempDirSync('happier-cli-config-');
     tempDirs.push(homeDir);
     process.env.HAPPIER_HOME_DIR = homeDir;
@@ -25,7 +26,7 @@ describe('configuration memoryEmbeddingsRemoteRequestTimeoutMs', () => {
 
     const configMod = await import('./configuration');
     configMod.reloadConfiguration();
-    expect(configMod.configuration.memoryEmbeddingsRemoteRequestTimeoutMs).toBe(15_000);
+    expect(configMod.configuration.memoryEmbeddingsRemoteRequestTimeoutMs).toBe(TIMEOUT_FLOOR_MS);
   });
 
   it('falls back to the default when HAPPIER_MEMORY_EMBEDDINGS_REMOTE_REQUEST_TIMEOUT_MS is below the minimum', async () => {
@@ -36,6 +37,6 @@ describe('configuration memoryEmbeddingsRemoteRequestTimeoutMs', () => {
 
     const configMod = await import('./configuration');
     configMod.reloadConfiguration();
-    expect(configMod.configuration.memoryEmbeddingsRemoteRequestTimeoutMs).toBe(15_000);
+    expect(configMod.configuration.memoryEmbeddingsRemoteRequestTimeoutMs).toBe(TIMEOUT_FLOOR_MS);
   });
 });

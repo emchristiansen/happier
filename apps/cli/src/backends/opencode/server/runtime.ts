@@ -57,7 +57,7 @@ import {
   resolveOpenCodeDefaultProviderIdFromModelId,
 } from './openCodeModelParsing';
 import { parsePermissionRequest } from './openCodePermissionParsing';
-import { readOpenCodeUsageTelemetryFromMessageInfo } from './openCodeUsageTelemetry';
+import { readOpenCodeUsageModelId, readOpenCodeUsageTelemetryFromMessageInfo } from './openCodeUsageTelemetry';
 import { mapOpenCodeCompactionEventToAgentMessage, type OpenCodeCompactionAgentMessage } from './openCodeCompactionEvents';
 import {
   buildQuestionAnswersArray,
@@ -78,6 +78,7 @@ import { readOpenCodeSessionRuntimeHandleFromMetadata } from '../utils/opencodeS
 import { extractOpenCodeSessionDiffPayload } from './extractOpenCodeSessionDiffPayload';
 import { buildOpenCodeThinkingModelOptionsFromVariants } from '../modelOptions/openCodeThinkingModelOption';
 import { readContextWindowTokensFromModelRecord } from '@/backends/modelCapabilities/contextWindowTokens';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { buildOpenCodeTodoWorkState, OPEN_CODE_TODO_WORK_STATE_OWNED_SOURCE_FAMILIES } from './workState';
 import { mergeSessionWorkStateMetadataV1 } from '@/session/workState/sessionWorkStateMetadata';
 import { readConnectedServiceChildSelectionsFromEnv } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
@@ -160,25 +161,30 @@ function normalizeNonNegativeInteger(value: unknown): number | null {
   return normalized >= 0 ? normalized : null;
 }
 
-function openCodeRetryStatusLooksLikeRateLimit(message: string): boolean {
-  return /\brate\s+limit\b/iu.test(message);
-}
-
 function openCodeRetryStatusLooksLikeUsageLimit(message: string): boolean {
   return /\b(usage\s+limit|quota|limit\s+reached|insufficient\s+credits|billing)\b/iu.test(message);
 }
 
-function buildOpenCodeRetryStatusError(status: Record<string, unknown>): Error {
+/**
+ * OpenCode v1.19.6 `session/retry.ts:99-144` marks native allowance retries with a structured
+ * `action.reason`: `account_rate_limit` for the Go allowance and `free_tier_limit` for the Zen free
+ * tier. A retry whose text only says "rate limit" is a throttle OpenCode is already waiting out.
+ */
+function readOpenCodeRetryAllowanceErrorName(status: Record<string, unknown>, message: string): string {
+  const action = status.action && typeof status.action === 'object' ? status.action as Record<string, unknown> : null;
+  const reason = normalizeString(action?.reason);
+  if (reason === 'account_rate_limit') return 'GoUsageLimitError';
+  if (reason === 'free_tier_limit') return 'FreeUsageLimitError';
+  return openCodeRetryStatusLooksLikeUsageLimit(message) ? 'FreeUsageLimitError' : 'OpenCodeRetryStatusError';
+}
+
+export function buildOpenCodeRetryStatusError(status: Record<string, unknown>): Error {
   const message = normalizeString(status.message) || 'OpenCode session is waiting before retrying';
   const retryNextAt = normalizeNonNegativeInteger(status.next);
   const retryAfterMs = retryNextAt === null ? null : Math.max(0, retryNextAt - Date.now());
   const attempt = normalizeNonNegativeInteger(status.attempt);
   const error = new Error(message);
-  error.name = openCodeRetryStatusLooksLikeRateLimit(message)
-    ? 'GoUsageLimitError'
-    : openCodeRetryStatusLooksLikeUsageLimit(message)
-    ? 'FreeUsageLimitError'
-    : 'OpenCodeRetryStatusError';
+  error.name = readOpenCodeRetryAllowanceErrorName(status, message);
   return Object.assign(error, {
     code: 'opencode_session_retry',
     type: 'opencode_session_retry',
@@ -227,6 +233,11 @@ function buildOpenCodePromptOptionPayload(configOverrides: Readonly<Record<strin
 
 export type OpenCodeServerRuntimeDeps = Readonly<{
   createClient?: typeof createOpenCodeServerRuntimeClient;
+  /**
+   * Tests only: the lowest timeout an `HAPPIER_OPENCODE_SERVER_*_TIMEOUT_MS` override may set, so fake-timer tests can
+   * use short timeouts. Production never passes it and gets TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+   */
+  envTimeoutFloorMs?: number;
 }>;
 
 export type OpenCodeHappierMcpAdmission = Readonly<
@@ -247,7 +258,6 @@ export function createOpenCodeServerRuntime(params: {
   pendingQueue?: Readonly<{
     drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
     shouldDrainPendingMessages?: () => boolean;
-    maxPopPerWake?: number;
     drainAfterStartOrLoad?: boolean;
   }>;
 }, deps: OpenCodeServerRuntimeDeps = {}) {
@@ -334,7 +344,10 @@ export function createOpenCodeServerRuntime(params: {
   let subscriptionAbort: AbortController | null = null;
   let serverConnectedDeferred = createDeferred<void>();
   let serverConnectedGenerationKey: string | null = null;
-  let currentContextWindowTokens: number | null = null;
+  let currentContextModelId: string | null = null;
+  const contextWindowTokensByModelId = new Map<string, number>();
+  let currentStep: { assistantMessageId: string; model: Record<string, unknown> } | null = null;
+  let pendingStepUsageRecovery: AbortController | null = null;
   const observedCompactionLifecycleIds = new Set<string>();
   let manualCompactionSequence = 0;
   let activeManualCompaction: { lifecycleId: string; terminalObserved: boolean } | null = null;
@@ -838,13 +851,19 @@ export function createOpenCodeServerRuntime(params: {
       if (!sessionId) return;
       const c = await ensureClient();
 
-      const [config, agents, providers, commands] = await Promise.all([
+      const discoverySessionId = sessionId;
+      const isCurrentDiscovery = () => !resetInFlight && client === c && sessionId === discoverySessionId;
+      if (!isCurrentDiscovery()) return;
+
+      const [config, agents, discoveredModels, commands] = await Promise.all([
         c.globalConfigGet().catch(() => ({})),
         c.agentsList().catch(() => {
           logger.infoFile('[OpenCodeServer] Mode discovery failed; retaining the last available mode list');
           return null;
         }),
-        c.providersList().catch(() => {
+        c.providersList().then((providers) => (
+          isCurrentDiscovery() ? observeAvailableModels(c, providers) : null
+        )).catch(() => {
           logger.infoFile('[OpenCodeServer] Model discovery failed; retaining the last available model list');
           return null;
         }),
@@ -854,45 +873,25 @@ export function createOpenCodeServerRuntime(params: {
         }),
       ]);
 
+      if (!isCurrentDiscovery()) return;
       if (commands !== null) publishSlashCommandsToMetadata({ session: params.session, details: normalizeAvailableCommands(commands) });
 
       const defaultModelId = typeof (config as any)?.model === 'string' ? String((config as any).model).trim() : '';
-      const includedProviders = (Array.isArray(providers) ? providers : []).filter((p) => {
-        const id = normalizeString((p as any)?.id);
-        if (!id) return false;
-        return asRecord((p as any)?.models) !== null;
+      const variantCandidate = typeof configOverrides.variant === 'string' ? configOverrides.variant.trim() : null;
+      const availableModels: SessionModelEntry[] = (discoveredModels ?? []).map(({ id, modelID, model }) => {
+        const description = normalizeString(model?.family);
+        const contextWindowTokens = contextWindowTokensByModelId.get(id);
+        const modelOptions = modelSupportsReasoningVariants(model)
+          ? buildOpenCodeThinkingModelOptionsFromVariants(model?.variants, variantCandidate)
+          : null;
+        return {
+          id,
+          name: normalizeString(model?.name) || modelID,
+          ...(description ? { description } : {}),
+          ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+          ...(modelOptions ? { modelOptions } : {}),
+        };
       });
-
-      type SessionModelEntry = NonNullable<NonNullable<Metadata['sessionModelsV1']>['availableModels']>[number];
-      const variantCandidate = typeof configOverrides.variant === 'string' ? String(configOverrides.variant).trim() : null;
-      const availableModels: SessionModelEntry[] = [];
-      for (const p of includedProviders) {
-        const providerId = normalizeString((p as any)?.id);
-        if (!providerId) continue;
-        const modelsRec = asRecord((p as any)?.models);
-        if (!modelsRec) continue;
-        const keys = Object.keys(modelsRec).sort();
-        for (const key of keys) {
-          const modelRec = modelsRec[key];
-          const modelId = normalizeString(asRecord(modelRec)?.id) || key;
-          if (!isOpenCodeModelSelectable({ providerID: providerId, modelID: modelId, modelRecord: modelRec })) continue;
-          const fullId = `${providerId}/${modelId}`;
-          const name = normalizeString(asRecord(modelRec)?.name) || modelId;
-          const description = normalizeString(asRecord(modelRec)?.family) || '';
-          const supportsReasoning = modelSupportsReasoningVariants(modelRec);
-          const contextWindowTokens = readContextWindowTokensFromModelRecord(asRecord(modelRec) ?? {});
-          const modelOptions: SessionModelEntry['modelOptions'] | null = supportsReasoning
-            ? (buildOpenCodeThinkingModelOptionsFromVariants((asRecord(modelRec) as any)?.variants, variantCandidate) as SessionModelEntry['modelOptions'])
-            : null;
-          availableModels.push({
-            id: fullId,
-            name,
-            ...(description ? { description } : {}),
-            ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
-            ...(modelOptions ? { modelOptions } : {}),
-          });
-        }
-      }
 
       // Released `Agent.Info` separates the switchable `id` from the display `name`; V1 published
       // only `name`, so it remains the fallback identity.
@@ -914,12 +913,9 @@ export function createOpenCodeServerRuntime(params: {
         || (defaultModelId && availableModelIds.has(defaultModelId) ? defaultModelId : '')
         || availableModels[0]?.id
         || selectedModelId || defaultModelId || 'default';
-      if (providers !== null) {
-        currentContextWindowTokens =
-          availableModels.find((model) => model.id === currentModelId)?.contextWindowTokens ?? null;
-      }
+      if (discoveredModels !== null) currentContextModelId = currentModelId;
       const snapshot = await params.session.ensureMetadataSnapshot({ timeoutMs: 60_000 }).catch(() => null);
-      if (!snapshot) return;
+      if (!snapshot || !isCurrentDiscovery()) return;
 
       const updatedAt = Date.now();
       await params.session.updateMetadata((prev) => ({
@@ -940,7 +936,7 @@ export function createOpenCodeServerRuntime(params: {
             availableModes,
           },
         } : {}),
-        ...(providers !== null ? {
+        ...(discoveredModels !== null ? {
           sessionModelsV1: {
             v: 1 as const,
             provider,
@@ -1011,8 +1007,48 @@ export function createOpenCodeServerRuntime(params: {
     throw new Error('OpenCode server compactContext requires an active model');
   };
 
+  type OpenCodeProviderInventory = Awaited<ReturnType<OpenCodeServerRuntimeClient['providersList']>>;
+  type SessionModelEntry = NonNullable<NonNullable<Metadata['sessionModelsV1']>['availableModels']>[number];
+
+  const observeModel = (
+    inventoryClient: OpenCodeServerRuntimeClient,
+    providerID: string,
+    modelKey: string,
+    rawModel: unknown,
+  ) => {
+    const model = asRecord(rawModel);
+    const modelID = normalizeString(model?.id) || modelKey;
+    if (!isOpenCodeModelSelectable({ providerID, modelID, modelRecord: model })) return null;
+    const id = `${providerID}/${modelID}`;
+    const contextWindowTokens = readContextWindowTokensFromModelRecord(model ?? {});
+    // A missing limit does not supersede a concrete observation for the same model.
+    if (contextWindowTokens !== undefined && !resetInFlight && client === inventoryClient) {
+      contextWindowTokensByModelId.set(id, contextWindowTokens);
+    }
+    return { id, modelID, model };
+  };
+
+  const observeAvailableModels = (
+    inventoryClient: OpenCodeServerRuntimeClient,
+    providers: OpenCodeProviderInventory,
+  ) => {
+    const availableModels: NonNullable<ReturnType<typeof observeModel>>[] = [];
+    // Observe the inventory before unrelated discovery waits.
+    for (const providerInfo of providers) {
+      const providerID = normalizeString(providerInfo.id);
+      const models = asRecord(providerInfo.models);
+      if (!providerID || !models) continue;
+      for (const key of Object.keys(models).sort()) {
+        const observed = observeModel(inventoryClient, providerID, key, models[key]);
+        if (observed) availableModels.push(observed);
+      }
+    }
+    return availableModels;
+  };
+
   const findModelForProvider = (
-    providers: ReadonlyArray<{ id: string; models?: Record<string, unknown> }>,
+    inventoryClient: OpenCodeServerRuntimeClient,
+    providers: OpenCodeProviderInventory,
     providerID: string,
     modelID: string,
   ): OpenCodeModelRef | null => {
@@ -1031,17 +1067,15 @@ export function createOpenCodeServerRuntime(params: {
     const modelRecord = models[normalizedModelId]
       ?? Object.values(models).find((candidate) => normalizeString(asRecord(candidate)?.id) === normalizedModelId);
     if (!modelRecord) return null;
-    const resolvedModelId = normalizeString(asRecord(modelRecord)?.id) || normalizedModelId;
-    return isOpenCodeModelSelectable({ providerID: normalizedProviderId, modelID: resolvedModelId, modelRecord })
-      ? { providerID: normalizedProviderId, modelID: resolvedModelId }
-      : null;
+    const observed = observeModel(inventoryClient, normalizedProviderId, normalizedModelId, modelRecord);
+    return observed ? { providerID: normalizedProviderId, modelID: observed.modelID } : null;
   };
 
   const validateQualifiedModelAgainstProviderInventory = async (
     model: OpenCodeModelRef,
   ): Promise<OpenCodeModelRef> => {
     const c = await ensureClient();
-    let providers: Awaited<ReturnType<OpenCodeServerRuntimeClient['providersList']>>;
+    let providers: OpenCodeProviderInventory;
     try {
       providers = await c.providersList();
     } catch {
@@ -1055,6 +1089,7 @@ export function createOpenCodeServerRuntime(params: {
     );
     if (asRecord(providerInfo?.models)) {
       const inventoryMatch = findModelForProvider(
+        c,
         providers,
         model.providerID,
         model.modelID,
@@ -1093,12 +1128,12 @@ export function createOpenCodeServerRuntime(params: {
       normalizeString((config as Record<string, unknown>).model),
     );
     const defaultProviderMatch = defaultProviderId
-      ? findModelForProvider(providers, defaultProviderId, trimmed)
+      ? findModelForProvider(c, providers, defaultProviderId, trimmed)
       : null;
     if (defaultProviderMatch) return defaultProviderMatch;
 
     const matches = providers
-      .map((providerInfo) => findModelForProvider(providers, providerInfo.id, trimmed))
+      .map((providerInfo) => findModelForProvider(c, providers, providerInfo.id, trimmed))
       .filter((candidate): candidate is OpenCodeModelRef => candidate !== null);
     if (matches.length === 1) return matches[0];
 
@@ -1777,29 +1812,33 @@ export function createOpenCodeServerRuntime(params: {
     return Math.max(10, Math.min(2_000, configured));
   })();
 
+  const envTimeoutFloorMs = deps.envTimeoutFloorMs ?? TIMEOUT_FLOOR_MS;
+
   const abortTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_ABORT_TIMEOUT_MS ?? ''), 10);
-    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 2_500;
-    // Keep abort responsive but allow slow local servers a moment to drain.
-    return Math.max(25, Math.min(30_000, configured));
+    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap); a short abort wait misreads a slow local server.
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const nativeSessionDiffTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_SESSION_DIFF_TIMEOUT_MS ?? ''), 10);
-    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 2_500;
-    return Math.max(25, Math.min(30_000, configured));
+    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap).
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const idlePendingToolForwardingTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_IDLE_PENDING_TOOL_FORWARDING_TIMEOUT_MS ?? ''), 10);
-    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 2_500;
-    return Math.max(25, Math.min(30_000, configured));
+    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 2.5 s default, 25 ms floor, 30 s cap).
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const turnInactivityTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS ?? ''), 10);
     const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 240_000;
-    return Math.max(10_000, Math.min(1_800_000, configured));
+    return Math.max(envTimeoutFloorMs, Math.min(1_800_000, configured)); // Eric, 2026-12-09: timeouts are at least 60 s (floor was 10 s).
   })();
 
   const retryMaxWaitMs = (() => {
@@ -1823,8 +1862,9 @@ export function createOpenCodeServerRuntime(params: {
 
   const idleWithoutTerminalAssistantTimeoutMs = (() => {
     const raw = Number.parseInt(String(env.HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS ?? ''), 10);
-    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 15_000;
-    return Math.max(25, Math.min(300_000, configured));
+    const configured = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : TIMEOUT_FLOOR_MS;
+    // Eric, 2026-12-09: timeouts are at least 60 s (was 15 s default, 25 ms floor); expiry fails the turn.
+    return Math.max(envTimeoutFloorMs, Math.min(300_000, configured));
   })();
 
   const shouldTreatMessageIdAsTurnActivity = (messageID: string): boolean => {
@@ -3513,7 +3553,67 @@ export function createOpenCodeServerRuntime(params: {
       });
   };
 
-  const handleSessionNextGuardEvent = (type: string, identity: OpenCodeEventIdentity | null): boolean => {
+  const publishUsageTelemetry = (info: unknown, remoteSessionId: string): void => {
+    const modelId = readOpenCodeUsageModelId(info);
+    const usageTelemetry = readOpenCodeUsageTelemetryFromMessageInfo({
+      info,
+      fallbackContextWindowTokens: contextWindowTokensByModelId.get(modelId ?? currentContextModelId ?? '') ?? null,
+    });
+    if (!usageTelemetry) return;
+
+    params.session.sendAgentMessage(provider, {
+      type: 'token_count',
+      id: randomUUID(),
+      key: `opencode-session:${remoteSessionId}`,
+      used: usageTelemetry.used,
+      size: usageTelemetry.size,
+      ...(usageTelemetry.model ? { model: usageTelemetry.model } : {}),
+      ...(usageTelemetry.cost ? { cost: usageTelemetry.cost } : {}),
+    });
+  };
+
+  const publishNativeStepUsage = (
+    record: Record<string, unknown>,
+    remoteSessionId: string,
+    assistantMessageId: string,
+  ): void => {
+    const step = currentStep?.assistantMessageId === assistantMessageId ? currentStep : null;
+    if (step) currentStep = null;
+    if (!assistantMessageId || !asRecord(record.tokens)) return;
+
+    pendingStepUsageRecovery?.abort();
+    pendingStepUsageRecovery = null;
+    const publish = (model: unknown): boolean => {
+      const info = { ...record, role: 'assistant', model };
+      if (!readOpenCodeUsageModelId(info)) return false;
+      publishUsageTelemetry(info, remoteSessionId);
+      return true;
+    };
+    if (step && publish(step.model)) return;
+
+    // V2 does not replay a missed start. Recover its model without delaying turn events.
+    const c = client;
+    if (!c) return;
+    const generation = readCurrentServerConnectedGenerationKey();
+    const recovery = new AbortController();
+    pendingStepUsageRecovery = recovery;
+    const signal = subscriptionAbort ? AbortSignal.any([recovery.signal, subscriptionAbort.signal]) : recovery.signal;
+    void c.sessionMessageGet({ sessionId: remoteSessionId, messageId: assistantMessageId, signal }).then((message) => {
+      if (resetInFlight || signal.aborted || c !== client || remoteSessionId !== sessionId
+        || generation !== readCurrentServerConnectedGenerationKey()) return;
+      const info = asRecord(asRecord(message)?.info);
+      if (info?.role === 'assistant' && info.id === assistantMessageId) publish(info.model);
+    }).catch((error: unknown) => {
+      if (!signal.aborted) logger.infoFile('[OpenCodeServer] Could not recover the model for native step usage', error);
+    }).finally(() => {
+      if (pendingStepUsageRecovery === recovery) pendingStepUsageRecovery = null;
+    });
+  };
+
+  const handleSessionNextGuardEvent = (
+    type: string,
+    identity: OpenCodeEventIdentity | null,
+  ): boolean => {
     if (!type.startsWith('session.next.')) return false;
     if (!identity) return false;
     const rec = identity.record;
@@ -3611,6 +3711,13 @@ export function createOpenCodeServerRuntime(params: {
         );
       }
       markTurnActivity();
+      if (type === 'session.next.step.started') {
+        const model = asRecord(rec.model);
+        currentStep = assistantMessageId && model ? { assistantMessageId, model } : null;
+      }
+      if (type === 'session.next.step.ended' || type === 'session.next.step.failed') {
+        publishNativeStepUsage(rec, eventSessionId, assistantMessageId);
+      }
       return true;
     }
 
@@ -3758,21 +3865,7 @@ export function createOpenCodeServerRuntime(params: {
         }
       }
 
-      const usageTelemetry = readOpenCodeUsageTelemetryFromMessageInfo({
-        info,
-        fallbackContextWindowTokens: currentContextWindowTokens,
-      });
-      if (!usageTelemetry) return;
-
-      params.session.sendAgentMessage(provider, {
-        type: 'token_count',
-        id: randomUUID(),
-        key: `opencode-session:${infoSessionId}`,
-        used: usageTelemetry.used,
-        size: usageTelemetry.size,
-        ...(usageTelemetry.model ? { model: usageTelemetry.model } : {}),
-        ...(usageTelemetry.cost ? { cost: usageTelemetry.cost } : {}),
-      });
+      publishUsageTelemetry(info, infoSessionId);
       return;
     }
 
@@ -4223,9 +4316,6 @@ export function createOpenCodeServerRuntime(params: {
       logPrefix: '[OpenCodeServer]',
       reason: 'opencode_server_start_or_load',
     };
-    if (pendingQueue.maxPopPerWake !== undefined) {
-      drainOptions.maxPopPerWake = pendingQueue.maxPopPerWake;
-    }
     if (pendingQueue.shouldDrainPendingMessages) {
       drainOptions.shouldContinue = pendingQueue.shouldDrainPendingMessages;
     }
@@ -4895,7 +4985,11 @@ export function createOpenCodeServerRuntime(params: {
         selectedAgent = null;
         selectedModel = null;
         selectedModelWasQualifiedOverride = false;
-        currentContextWindowTokens = null;
+        currentContextModelId = null;
+        contextWindowTokensByModelId.clear();
+        currentStep = null;
+        pendingStepUsageRecovery?.abort();
+        pendingStepUsageRecovery = null;
         omitCustomMessageIdForResumedSession = false;
         suppressSessionErrorAbortNotificationForSessionId = null;
         for (const key of Object.keys(configOverrides)) delete configOverrides[key];

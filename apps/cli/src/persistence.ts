@@ -27,7 +27,7 @@ import { cleanupAtomicWriteTempFiles, cleanupAtomicWriteTempFilesSync, writeJson
 import { reclaimJsonOwnerFileLockSnapshot } from '@/utils/fs/jsonOwnerFileLock';
 import { isPidAliveBySignal } from '@/daemon/processRunState';
 import type { PublicReleaseRingLabel } from '@happier-dev/release-runtime/releaseRings';
-import { createServerUrlComparableKey } from '@happier-dev/protocol';
+import { createServerUrlComparableKey, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { MachineReplacementReason } from '@happier-dev/protocol';
 import { lazySchema } from '@happier-dev/protocol';
 
@@ -552,8 +552,12 @@ export async function updateSettings(
 
   // Timing constants
   const LOCK_RETRY_INTERVAL_MS = 100;  // How long to wait between lock attempts
-  const MAX_LOCK_ATTEMPTS = 50;        // Maximum number of attempts (5 seconds total)
-  const STALE_LOCK_TIMEOUT_MS = 10000; // Consider lock stale after 10 seconds
+  // Eric, 2026-12-09: timeouts are at least 60 s. The acquire wait was 50 attempts (5 s) and the failed write was retried by
+  // its caller; it is now the floor.
+  const MAX_LOCK_ATTEMPTS = Math.ceil(TIMEOUT_FLOOR_MS / LOCK_RETRY_INTERVAL_MS);
+  // Dead and non-Happier owners are removed in the loop below, so this age guards only a live owner: it is a timeout on a live slow
+  // writer. Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s, after which a live slow writer lost its lock.
+  const STALE_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
   const EMPTY_LOCK_GRACE_MS = 1000;    // Break empty locks quickly when a process dies before writing its pid
 
   await ensureHappyHomeDirExists();

@@ -14,7 +14,7 @@ import { resolveRespawnSessionRuntimeSnapshot } from '@/daemon/sessions/runtimeS
  * requestConnectedServiceRestartWithDeferral -> child exit -> sessionRunnerRespawnManager ->
  * resolveRespawnSessionRuntimeSnapshot -> spawnSession), with only the OS signal/process-identity
  * boundary and the spawn process boundary substituted. The signaled runner "exits" and the
- * child-exit observer reports it exactly as startDaemon's onUnexpectedExit does (forceRestart when
+ * child-exit observer reports it exactly as startDaemon's onUnexpectedExit does (forcedRestart when
  * the PID holds a restart reservation). startDaemon's wiring is a closure that cannot be imported,
  * so this reproduces it from the same owners.
  */
@@ -61,7 +61,7 @@ export function createConnectedServiceRestartReplacementHarness(input: Readonly<
     queueMicrotask(() => respawnManager.handleUnexpectedExit(
       exited,
       { reason: 'signal', code: null, signal: String(signal) },
-      { forceRestart: restartRequestedPids.has(exited.pid) },
+      restartRequestedPids.has(exited.pid) ? { forcedRestart: 'connected_service' } : undefined,
     ));
     return true;
   });

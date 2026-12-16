@@ -577,7 +577,7 @@ describe("pendingMessageService", () => {
         await expect(invoke()).resolves.toEqual({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
             correlationId,
         });
         expect(inTxMock).toHaveBeenCalledTimes(expectedAttempts);
@@ -612,7 +612,7 @@ describe("pendingMessageService", () => {
         })).resolves.toEqual({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
             correlationId: "req-accept-sqlite",
         });
         expect(inTxMock).toHaveBeenCalledTimes(1);

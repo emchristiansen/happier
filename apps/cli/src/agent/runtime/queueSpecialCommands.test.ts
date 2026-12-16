@@ -21,6 +21,7 @@ describe('pushMessageToQueueWithSpecialCommands', () => {
     const queue = {
       push: vi.fn(),
       unshift: vi.fn(),
+      pushClaimed: vi.fn(),
       pushIsolateAndClear: vi.fn(),
     };
 
@@ -43,6 +44,7 @@ describe('pushMessageToQueueWithSpecialCommands', () => {
     const queue = {
       push: vi.fn(),
       unshift: vi.fn(),
+      pushClaimed: vi.fn(),
       pushIsolateAndClear: vi.fn(),
     };
 
@@ -65,6 +67,7 @@ describe('pushMessageToQueueWithSpecialCommands', () => {
     const queue = {
       push: vi.fn(),
       unshift: vi.fn(),
+      pushClaimed: vi.fn(),
       pushIsolateAndClear: vi.fn(),
     };
 

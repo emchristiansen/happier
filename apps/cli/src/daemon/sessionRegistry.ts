@@ -1,7 +1,7 @@
 import { configuration } from '@/configuration';
 import { logger } from '@/ui/logger';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { CATALOG_AGENT_IDS } from '@/backends/types';
@@ -15,7 +15,7 @@ import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers
 import type { TerminalHostHealthState } from './types';
 import { writeJsonAtomic } from '@/utils/fs/writeJsonAtomic';
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const DaemonSessionMarkerSchema = lazySchema(() => z.object({
   pid: z.number().int().positive(),
@@ -82,7 +82,9 @@ function markerPathsForPid(pid: number): string[] {
 }
 
 const sessionMarkerMutationLocks = new Map<number, Promise<void>>();
-const SESSION_MARKER_LOCK_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 5 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const SESSION_MARKER_LOCK_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const SESSION_MARKER_LOCK_STALE_MS = 30_000;
 
 async function runWithSessionMarkerMutationLock<T>(pid: number, task: () => Promise<T>): Promise<T> {
@@ -145,7 +147,7 @@ function withoutMirroredReplaySeedText(metadata: unknown): unknown {
 
 async function writeSessionMarkerUnlocked(
   marker: Omit<DaemonSessionMarker, 'createdAt' | 'updatedAt' | 'happyHomeDir'> & { createdAt?: number; updatedAt?: number },
-  options: WriteSessionMarkerOptions = {},
+  options: WriteSessionMarkerOptions & { preserveActiveTurn?: boolean } = {},
 ): Promise<void> {
   const currentDir = currentDaemonSessionsDir();
   await ensureDir(currentDir);
@@ -199,6 +201,12 @@ async function writeSessionMarkerUnlocked(
   const { launchedConnectedServices: _statedLaunch, ...markerWithoutLaunch } = marker;
   const payload: DaemonSessionMarker = DaemonSessionMarkerSchema.parse({
     ...markerWithoutLaunch,
+    // Routine metadata refreshes may have captured their snapshot before a turn
+    // settled. Only the lifecycle updater changes custody on an existing marker.
+    activeTurnId: options.preserveActiveTurn === true
+      && existingMarkerFromDisk?.happySessionId === marker.happySessionId
+        ? existingMarkerFromDisk.activeTurnId
+        : marker.activeTurnId,
     ...(preservedConnectedServiceRestartIntent
       ? { connectedServiceRestartIntent: preservedConnectedServiceRestartIntent }
       : {}),
@@ -218,7 +226,7 @@ export async function writeSessionMarker(
   marker: Omit<DaemonSessionMarker, 'createdAt' | 'updatedAt' | 'happyHomeDir'> & { createdAt?: number; updatedAt?: number },
   options: WriteSessionMarkerOptions = {},
 ): Promise<void> {
-  await runWithSessionMarkerMutationLock(marker.pid, () => writeSessionMarkerUnlocked(marker, options));
+  await runWithSessionMarkerMutationLock(marker.pid, () => writeSessionMarkerUnlocked(marker, { ...options, preserveActiveTurn: true }));
 }
 
 export async function updateSessionMarkerActiveTurn(params: Readonly<{
@@ -436,6 +444,46 @@ async function removeSessionMarkerUnlocked(pid: number): Promise<void> {
       }
     }
   }
+}
+
+/** Where a stale marker goes: beside the markers, kept for inspection, never deleted. */
+function staleMarkerDir(markerDir: string): string {
+  return `${markerDir}-stale`;
+}
+
+export type MoveStaleSessionMarkerResult =
+  | Readonly<{ kind: 'moved' }>
+  /** The marker at this pid is gone or no longer the stale one observed: it was rewritten meanwhile. */
+  | Readonly<{ kind: 'changed' }>;
+
+/**
+ * Moves a marker that describes a dead incarnation of its pid out of the marker directory, so later
+ * starts neither adopt nor re-examine it. Moves only the marker observed stale: one rewritten since
+ * (same pid, new updatedAt or session) is left in place.
+ */
+export async function moveStaleSessionMarkerAside(
+  stale: Readonly<Pick<DaemonSessionMarker, 'pid' | 'happySessionId' | 'updatedAt'>>,
+): Promise<MoveStaleSessionMarkerResult> {
+  return await runWithSessionMarkerMutationLock(stale.pid, async () => {
+    let moved = false;
+    for (const dir of markerReadDirs()) {
+      const filePath = join(dir, `pid-${stale.pid}.json`);
+      let current: DaemonSessionMarker | null = null;
+      try {
+        const parsed = DaemonSessionMarkerSchema.safeParse(JSON.parse(await readFile(filePath, 'utf-8')));
+        current = parsed.success ? parsed.data : null;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+        throw e;
+      }
+      if (!current || current.happySessionId !== stale.happySessionId || current.updatedAt !== stale.updatedAt) continue;
+      const destinationDir = staleMarkerDir(dir);
+      await ensureDir(destinationDir);
+      await rename(filePath, join(destinationDir, `pid-${stale.pid}-updated-${stale.updatedAt}.json`));
+      moved = true;
+    }
+    return moved ? { kind: 'moved' } : { kind: 'changed' };
+  });
 }
 
 export async function removeSessionMarker(pid: number): Promise<void> {

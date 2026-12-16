@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { HAPPIER_JOBS_SLICE_NAME, HAPPIER_SLICE_NAME, type SystemdUserSliceProbeFailure } from './systemdUserResourceGovernor';
 import { sessionLaunchScopeUnitName, type SessionLaunchId } from './sessionLaunchId';
@@ -29,7 +30,9 @@ export type SessionLaunchPlacementOutcome =
   | Readonly<{ outcome: 'unknown'; lastCgroup: string | null; reason: SessionLaunchPlacementUnknownReason }>;
 
 export const SESSION_LAUNCH_PLACEMENT_POLL_INTERVAL_MS = 50;
-export const SESSION_LAUNCH_PLACEMENT_BOUND_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s; expiry ended with outcome `unknown`. The wait returns as soon as
+// the session appears in its scope.
+export const SESSION_LAUNCH_PLACEMENT_BOUND_MS = TIMEOUT_FLOOR_MS;
 
 export function buildSessionLaunchPlacementIntent(launchId: SessionLaunchId): SessionLaunchPlacementIntent {
   return { kind: 'systemd-scope', launchId, unitName: sessionLaunchScopeUnitName(launchId) };

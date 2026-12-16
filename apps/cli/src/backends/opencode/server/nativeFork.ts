@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import axios from 'axios';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 
@@ -95,7 +96,7 @@ async function fetchSingleHappyTranscriptRow(params: {
       limit: 1,
       beforeSeq: Math.max(1, Math.floor(params.beforeSeq)),
     },
-    timeout: 10_000,
+    timeout: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 10 s).
     validateStatus: () => true,
   });
 

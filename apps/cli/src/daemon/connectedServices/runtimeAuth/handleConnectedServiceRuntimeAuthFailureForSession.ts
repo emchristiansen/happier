@@ -1,3 +1,7 @@
+import { readTrackedSessionRunner } from '@/daemon/sessionRunnerProcessIdentity';
+import { logger } from '@/ui/logger';
+import { findConnectedServiceChildSelection } from '../connectedServiceChildEnvironment';
+import type { ClaudeRefreshRejection } from '../refresh/claudeRefreshRestart';
 import type { TrackedSession } from '@/daemon/types';
 import {
   ConnectedServiceIdSchema,
@@ -23,6 +27,7 @@ import {
   type ConnectedServiceSessionAuthSwitchReason,
   type ConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
+import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
 import { buildConnectedServiceSwitchContinuationAttemptId } from '../sessionAuthSwitch/buildConnectedServiceSwitchContinuationAttemptId';
 import {
   ConnectedServiceProviderPoolError,
@@ -33,6 +38,7 @@ import {
 import {
   isGroupRuntimeRecoverySelection,
   resolveConnectedServiceRuntimeAuthRecoverySelection,
+  resolveRuntimeRecoverySelectionThroughBoundPool,
   type RuntimeRecoverySelection,
 } from './resolveConnectedServiceRuntimeAuthRecoverySelection';
 import type { ConnectedServiceRuntimeAuthApplyCapability } from '../credentials/lifecycleTypes';
@@ -66,6 +72,7 @@ type SwitchAttemptTrackerLike = Pick<
 
 type RuntimeCredentialRefreshService = Readonly<{
   refreshConnectedServiceCredentialForRuntimeAuthFailure(input: Readonly<{
+    rejection?: ClaudeRefreshRejection;
     serviceId: ConnectedServiceId;
     profileId: string;
     sessionId: string;
@@ -267,7 +274,7 @@ export type RuntimeAuthRecoverySuperseded = Readonly<{
 
 type RuntimeAuthCredentialRefreshProviderOutcomeWaiting = Readonly<{
   status: 'credential_refreshed';
-  restartRequested: false;
+  restartRequested: boolean;
   pendingProviderOutcome: true;
   activeProfileId?: string;
   generation?: number | null;
@@ -287,8 +294,11 @@ const unavailableSwitchCoordinator: SwitchCoordinatorLike = {
 const defaultSwitchCore = createConnectedServiceSessionAuthSwitchCore();
 
 export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: Readonly<{
+  reportingPid?: number;
   getChildren: () => ReadonlyArray<TrackedSession>;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
+  admittedClaudeLaunchRevision?: string | null;
+  matchesPendingClaudeRefresh?: (tracked: TrackedSession, profileId: string, revision: string) => boolean;
   resolveRegisteredRuntimeAuthFailureSource?: RegisteredRuntimeAuthFailureSourceBindingResolver | null;
   resolveCurrentRuntimeAuthFailureSource?: RuntimeAuthFailureSourceBindingResolver | null;
   resolveProviderQualifiedRuntimeAuthFailureSource?: ProviderQualifiedRuntimeAuthFailureSourceResolver | null;
@@ -536,6 +546,26 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     if (registeredBindingMatchesReport) {
       return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
     }
+    // Registration can advance while a busy Claude runner still uses its launch credential.
+    // Keep the original failure revision for durable intake and let the waiting restart own the signal.
+    const sameClaudeMemberHome = memberHomeFormReport && registeredMemberHome
+      && classification.serviceId === 'claude-subscription' && classification.kind === 'auth_expired'
+      && exactRegisteredBinding.serviceId === classification.serviceId
+      && registeredGroupId === reportedGroupId && registeredProfileId === reportedProfileId
+      && registeredGeneration === null;
+    // Opaque revisions have no ordering.
+    // Only this runner's recorded launch proves an older revision.
+    const launch = sameClaudeMemberHome
+      ? findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, 'claude-subscription')
+      : null;
+    const matchesClaudeLaunch = sameClaudeMemberHome
+      && (input.reportingPid === undefined || input.reportingPid === readTrackedSessionRunner(tracked).pid)
+      && ((launch?.kind === 'profile' && launch.profileId === reportedProfileId
+        && launch.credentialRevision === reportedCredentialRevision)
+        || input.matchesPendingClaudeRefresh?.(tracked, reportedProfileId, reportedCredentialRevision));
+    if (matchesClaudeLaunch && input.recoveryInvocationSource !== 'scheduler_retry') {
+      return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
+    }
     const freshQuotaReportTargetsSameLogicalMember =
       input.recoveryInvocationSource !== 'scheduler_retry'
       && !exactLiveSourceResolverApplicable
@@ -559,7 +589,11 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && registeredProfileId === reportedProfileId
       && registeredCredentialRevision !== reportedCredentialRevision
       && (
-        (registeredGroupId === null && registeredGeneration === null && reportedGeneration === null)
+        matchesClaudeLaunch
+        || (sameClaudeMemberHome && input.admittedClaudeLaunchRevision === reportedCredentialRevision
+          && launch?.kind === 'profile' && launch.profileId === registeredProfileId
+          && launch.credentialRevision === registeredCredentialRevision)
+        || (registeredGroupId === null && registeredGeneration === null && reportedGeneration === null)
         || (
           registeredGroupId !== null
           && registeredGeneration !== null
@@ -599,6 +633,19 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         sourceBinding: exactRegisteredBinding,
       };
     }
+    const logMismatch = () => {
+      const registered = { sessionId: tracked.happySessionId, pid: readTrackedSessionRunner(tracked).pid, ...exactRegisteredBinding };
+      const reported = {
+        sessionId: input.sessionId, pid: input.reportingPid ?? null, serviceId: classification.serviceId,
+        groupId: reportedGroupId, profileId: reportedProfileId, generation: reportedGeneration,
+        credentialRevision: classification.credentialRevision,
+      };
+      logger.info('[DAEMON RUN] Connected-service source tuple mismatch', {
+        source: input.recoveryInvocationSource ?? 'daemon_report', registered, reported,
+        mismatchedFields: (Object.keys(reported) as (keyof typeof reported)[])
+          .filter(key => !(key === 'pid' && reported.pid === null) && reported[key] !== registered[key]),
+      });
+    };
     const registeredBindingProvesNewerGroupGeneration =
       exactRegisteredBinding.serviceId === classification.serviceId
       && registeredGroupId !== null
@@ -618,6 +665,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       // registry itself authoritatively supersedes the report without an additional live probe.
       // A generation-only advance retains the failure because it still describes the exact
       // current credential.
+      logMismatch();
       const supersededResult = {
         status: 'recovery_superseded',
         reason: 'source_tuple_mismatch',
@@ -652,7 +700,8 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       // group truth without performing another selection CAS.
       return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
     }
-    if (exactLiveSourceResolverApplicable) {
+    // A refreshed member home reflects shared disk state and cannot prove which revision this PID launched with.
+    if (exactLiveSourceResolverApplicable && !sameClaudeMemberHome) {
       if (!input.resolveCurrentRuntimeAuthFailureSource) {
         throw new Error('connected-service exact live runtime source resolver temporarily unavailable');
       }
@@ -674,6 +723,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         return { status: 'authorized', tracked, sourceBinding: confirmedBinding };
       }
     }
+    logMismatch();
     return {
       status: 'recovery_superseded',
       reason: 'source_tuple_mismatch',
@@ -1030,6 +1080,15 @@ function emitRuntimeGroupSwitchApplyFailureEvent(input: Readonly<{
   });
 }
 
+// `spawn_next_turn` is this session's own application of the group generation: its runtime
+// cannot adopt the account live, so only the binding moved and the running predecessor still
+// holds the failed account. This holds whether this session committed the generation (`switched`)
+// or joined one a sibling committed (`observed_generation`).
+function doesRuntimeGroupSwitchRequirePredecessorRestart(result: ConnectedServiceAuthGroupSwitchResult): boolean {
+  return (result.status === 'switched' || result.status === 'observed_generation')
+    && result.mode === 'spawn_next_turn';
+}
+
 function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
@@ -1037,8 +1096,7 @@ function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
 }>): Promise<RuntimeAuthRestartCompletion> | null {
-  if (input.result.status !== 'switched') return null;
-  if (input.result.mode !== 'spawn_next_turn') return null;
+  if (!doesRuntimeGroupSwitchRequirePredecessorRestart(input.result)) return null;
   return requestRuntimeAuthRestart({
     sessionId: input.sessionId,
     tracked: input.tracked,
@@ -1094,8 +1152,12 @@ function resolveRuntimeGroupSwitchContinuationContext(
       failedCredentialRevision,
     )
   ) {
+    // A usable pool replacement is not this runtime's adoption: a joined generation that still
+    // needs a restart continues as a restart-delivered continuation, like a committed one.
     return {
-      action: 'hot_applied', activeProfileId: result.activeProfileId, generation: result.generation,
+      action: doesRuntimeGroupSwitchRequirePredecessorRestart(result) ? 'restart_requested' : 'hot_applied',
+      activeProfileId: result.activeProfileId,
+      generation: result.generation,
     };
   }
   if (result.status !== 'switched') return null;
@@ -1347,6 +1409,7 @@ async function maybeContinueAfterRuntimeAuthTargetAdoption(input: Readonly<{
 }
 
 async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
+  rejection?: ClaudeRefreshRejection;
   sessionId: string;
   tracked: TrackedSession;
   classification: ConnectedServiceRuntimeFailureClassification;
@@ -1405,12 +1468,20 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
   input.switchAttemptTracker?.recordCredentialRefreshAttempt(attempt);
 
   const result = await input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+    ...(input.rejection ? { rejection: input.rejection } : {}),
     serviceId: serviceId.data,
     profileId,
     sessionId: input.sessionId,
   });
   if (result.runtimeAuthDisposition === 'superseded_by_current_group') {
     return null;
+  }
+  if (result.status === 'not_needed' && input.rejection?.credentialRevision && result.credentialRevision
+    && result.credentialRevision !== input.rejection.credentialRevision && input.restartSession) {
+    // A live Claude rejection bypasses the provider-idle and turn-boundary waits.
+    // The respawn callbacks settle the restart without acquiring this session's switch lock.
+    await input.restartSession(input.tracked);
+    return { status: 'credential_refreshed', restartRequested: true, pendingProviderOutcome: true };
   }
   if (result.status === 'refreshed') {
     input.switchAttemptTracker?.recordCredentialRefreshSuccess?.(attempt);
@@ -1511,11 +1582,14 @@ async function rebindDirectRecoverySelectionToProviderPool(input: Readonly<{
 }
 
 export async function handleConnectedServiceRuntimeAuthFailureForSession(input: Readonly<{
+  wakePendingRefresh?: (tracked: TrackedSession, profileId: string, rejection: ClaudeRefreshRejection) => boolean;
   getChildren: () => ReadonlyArray<TrackedSession>;
   switchCoordinator: SwitchCoordinatorLike | null;
   switchAttemptTracker?: SwitchAttemptTrackerLike | null;
   switchCore?: ConnectedServiceSessionAuthSwitchCore | null;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
+  admittedClaudeLaunchRevision?: string | null;
+  matchesPendingClaudeRefresh?: (tracked: TrackedSession, profileId: string, revision: string) => boolean;
   resolveRegisteredRuntimeAuthFailureSource?: RegisteredRuntimeAuthFailureSourceBindingResolver | null;
   resolveCurrentRuntimeAuthFailureSource?: RuntimeAuthFailureSourceBindingResolver | null;
   resolveProviderQualifiedRuntimeAuthFailureSource?: ProviderQualifiedRuntimeAuthFailureSourceResolver | null;
@@ -1627,6 +1701,27 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       ? input.classification
       : applyAuthorizedRuntimeAuthFailureSourceBinding(input.classification, sourceAuthorization)
     : null;
+  // Only a fresh, authorized rejection can release this runner's pending refresh.
+  // Its owner retains the final binding and PID checks and owns the single signal.
+  let rejection: ClaudeRefreshRejection | undefined;
+  if (tracked && input.recoveryInvocationSource !== 'scheduler_retry'
+    && classification?.serviceId === 'claude-subscription' && classification.kind === 'auth_expired'
+    && classification.profileId && (input.wakePendingRefresh || classification.perSessionMemberHome)) {
+    rejection = { credentialRevision: classification.credentialRevision ?? null };
+    if (input.wakePendingRefresh?.(tracked, classification.profileId, rejection)) {
+      return { status: 'credential_refreshed', restartRequested: false, pendingProviderOutcome: true };
+    }
+    const current = sourceAuthorization.sourceBinding;
+    if (classification.perSessionMemberHome && rejection.credentialRevision && current?.credentialRevision
+      && current.credentialRevision !== rejection.credentialRevision && current.profileId === classification.profileId
+      && current.groupId === classification.groupId && current.serviceId === classification.serviceId) {
+      // Only the launch credential failed.
+      // Restart this runner from the already updated profile without rotating it for every other session.
+      if (!input.restartSession) throw new Error('connected_service_runtime_auth_restart_unavailable');
+      await input.restartSession(tracked);
+      return { status: 'credential_refreshed', restartRequested: true, pendingProviderOutcome: true };
+    }
+  }
   if (!tracked) {
     const { selection } = classification
       ? resolveConnectedServiceRuntimeAuthRecoverySelection({
@@ -1712,6 +1807,12 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
           profileId: sourceAuthorization.sourceBinding.profileId,
         }
     : resolvedRecoverySelection;
+  if (selection) {
+    selection = resolveRuntimeRecoverySelectionThroughBoundPool({
+      selection,
+      trackedConnectedServices: resolveTrackedConnectedServiceBindingsRaw(tracked),
+    });
+  }
   if (selection?.kind === 'profile' && input.listConnectedServiceAuthGroups) {
     selection = await rebindDirectRecoverySelectionToProviderPool({
       selection,
@@ -1762,6 +1863,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     reason: 'automatic_runtime_failure',
     execute: async () => {
       const refreshed = await maybeRefreshCredentialBeforeRuntimeRecovery({
+        rejection,
         sessionId: input.sessionId,
         tracked,
         classification,
@@ -1875,8 +1977,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     });
     const runtimeFailureForInactiveProfile = isRuntimeFailureForInactiveProfile({ selection, classification });
     const restartRequired = !runtimeFailureForInactiveProfile
-      && result.result.status === 'switched'
-      && result.result.mode === 'spawn_next_turn';
+      && doesRuntimeGroupSwitchRequirePredecessorRestart(result.result);
     const restartCompletion = restartRequired
       ? maybeRestartAfterRuntimeGroupSwitch({
         sessionId: input.sessionId,

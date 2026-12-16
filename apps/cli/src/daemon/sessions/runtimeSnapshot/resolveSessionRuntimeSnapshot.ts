@@ -7,6 +7,7 @@ import {
   AGENT_IDS,
   LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
   inferAgentIdFromSessionMetadata,
+  resolveAgentIdFromSessionMetadata,
   resolveProviderSessionIdForBackendTarget,
   resolveMetadataStringOverrideStateV1FromAliases,
   resolveMetadataStringOverrideV1,
@@ -253,6 +254,7 @@ function readAgentModeFromMetadata(
 
 function readModelFromMetadata(
   metadata: Record<string, unknown> | null | undefined,
+  agentId: AgentId | null,
 ): TimestampedCandidate<string> | null {
   const directValue = normalizeNonEmptyString(metadata?.modelId);
   const directUpdatedAt = normalizeFiniteTimestamp(metadata?.modelUpdatedAt);
@@ -265,6 +267,19 @@ function readModelFromMetadata(
     ? { source: 'persisted' as const, value: resolved.value, updatedAt: resolved.updatedAt }
     : null;
 
+  // Claude can report its current model without a user override.
+  // Recover it before a resume draw defaults to the flagship and skips another family's holds.
+  if (agentId === 'claude' && !direct && !resolved) {
+    const reported = (key: string, field: string) => {
+      const report = metadata?.[key];
+      return report && typeof report === 'object' && 'provider' in report && report.provider === 'claude'
+        ? resolveMetadataStringOverrideV1(metadata, key, field) : null;
+    };
+    const applied = reported('sessionAppliedModelV1', 'modelId');
+    const native = reported('sessionModelsV1', 'currentModelId');
+    const latest = chooseTimestamped([applied, native].map(model => model && { ...model, source: 'persisted' as const }));
+    if (latest && latest.value !== 'default') return { ...latest, source: 'persisted' };
+  }
   const chosen = chooseTimestamped([direct, fromOverride]);
   return chosen ? { source: 'persisted', ...chosen } : null;
 }
@@ -420,9 +435,52 @@ function selectionMatchesBinding(
   return selection.kind === 'profile' && selection.profileId === binding.profileId;
 }
 
-export function resolveSessionRuntimeSnapshot(
+/**
+ * The backend a live runner runs: its launch options' backend, or else the one the session's own
+ * record names. Undefined when the runner has ended or neither is known.
+ */
+function readLiveRunnerBackendTarget(
   params: ResolveSessionRuntimeSnapshotParams,
+): SpawnSessionOptions['backendTarget'] | undefined {
+  if (params.trackedRunnerProcess !== 'live') return undefined;
+  if (params.trackedSpawnOptions.backendTarget) return params.trackedSpawnOptions.backendTarget;
+  const recordedAgentId = resolveAgentIdFromSessionMetadata(params.persistedMetadata ?? null);
+  return recordedAgentId ? { kind: 'builtInAgent', agentId: recordedAgentId } : undefined;
+}
+
+/**
+ * A live runner's backend is a fact about the process: a refresh never re-labels it from the
+ * incoming request, whose backend may come from metadata a stale runner wrote (12-10). When the
+ * request names another backend, its backend-specific selections (vendor resume id, model, agent
+ * mode) describe that other backend and are dropped with it.
+ */
+function pinLiveRunnerBackend(params: ResolveSessionRuntimeSnapshotParams): ResolveSessionRuntimeSnapshotParams {
+  const liveBackendTarget = readLiveRunnerBackendTarget(params);
+  if (!liveBackendTarget) return params;
+  const incomingBackendTarget = params.incomingOptions.backendTarget;
+  if (incomingBackendTarget && buildBackendTargetKey(incomingBackendTarget) === buildBackendTargetKey(liveBackendTarget)) {
+    return params;
+  }
+  const {
+    resume: _resume,
+    modelId: _modelId,
+    modelUpdatedAt: _modelUpdatedAt,
+    agentModeId: _agentModeId,
+    agentModeUpdatedAt: _agentModeUpdatedAt,
+    ...backendNeutralIncoming
+  } = params.incomingOptions;
+  return {
+    ...params,
+    incomingOptions: incomingBackendTarget
+      ? { ...backendNeutralIncoming, backendTarget: liveBackendTarget }
+      : { ...params.incomingOptions, backendTarget: liveBackendTarget },
+  };
+}
+
+export function resolveSessionRuntimeSnapshot(
+  rawParams: ResolveSessionRuntimeSnapshotParams,
 ): ResolveSessionRuntimeSnapshotResult {
+  const params = pinLiveRunnerBackend(rawParams);
   const connectedServices = chooseConnectedServicesCandidate([
     readConnectedServicesCandidate(
       params.persistedMetadata?.connectedServices,
@@ -468,7 +526,7 @@ export function resolveSessionRuntimeSnapshot(
       readStringControlFromOptions(params.incomingOptions, 'agentModeId', 'agentModeUpdatedAt', 'incoming'),
     ]),
     modelId: chooseTimestamped([
-      readModelFromMetadata(params.persistedMetadata),
+      readModelFromMetadata(params.persistedMetadata, readAgentIdFromOptions(params.incomingOptions) ?? readAgentIdFromOptions(params.trackedSpawnOptions)),
       readStringControlFromOptions(params.trackedSpawnOptions, 'modelId', 'modelUpdatedAt', 'tracked'),
       readStringControlFromOptions(params.incomingOptions, 'modelId', 'modelUpdatedAt', 'incoming'),
     ]),

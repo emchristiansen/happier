@@ -4,6 +4,7 @@ import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 import { normalizePathspec, runScmCommand } from '../../../runtime';
 import type { ScmBackendContext } from '../../../types';
 import { toLiteralPathspec } from '../literalPathspec';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function gitChangeDiscard(input: {
     context: ScmBackendContext;
@@ -43,7 +44,7 @@ export async function gitChangeDiscard(input: {
                 bin: 'git',
                 cwd: context.cwd,
                 args: ['ls-files', '--cached', '-z', '--', pathspec],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
             });
             if (!tracked.success) {
                 return {
@@ -61,7 +62,7 @@ export async function gitChangeDiscard(input: {
                 bin: 'git',
                 cwd: context.cwd,
                 args: ['restore', '--staged', '--worktree', '--', pathspec],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
             });
             if (restore.stdout) outputs.push(restore.stdout);
             if (!restore.success) {
@@ -80,7 +81,7 @@ export async function gitChangeDiscard(input: {
                 bin: 'git',
                 cwd: context.cwd,
                 args: ['clean', '-f', '--', pathspec],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
             });
             if (clean.stdout) outputs.push(clean.stdout);
             if (!clean.success) {

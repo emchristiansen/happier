@@ -6,6 +6,7 @@ import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 
 import type { ScmBackendContext } from '../../../types';
 import { normalizePathspec, runScmCommand } from '../../../runtime';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export function saplingChangeInclude(): ScmChangeApplyResponse {
     return {
@@ -66,7 +67,7 @@ export async function saplingChangeDiscard(input: {
             bin: 'sl',
             cwd: context.cwd,
             args: ['revert', '--no-backup', '--', ...revertPaths],
-            timeoutMs: 15_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
         });
         if (!revert.success) {
             return {

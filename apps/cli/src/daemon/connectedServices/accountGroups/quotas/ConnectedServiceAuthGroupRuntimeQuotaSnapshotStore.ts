@@ -10,6 +10,7 @@ import { compareConnectedServiceQuotaObservationRecency, isProviderAccountUsageO
 import { resolveFreshQuotaSnapshotCapturedAtOrAfterMs } from '../../quotas/resolveFreshQuotaSnapshotCapturedAtOrAfterMs';
 import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from './projection';
+import { retainSpentClaudeMeters } from './modelScopedQuota';
 
 type SnapshotKeyInput = Readonly<{
   serviceId: ConnectedServiceId;
@@ -101,6 +102,16 @@ function isSameObservationContext(
   if (leftOrganization !== (right.snapshot.providerOrganizationId ?? null)) return false;
   if (leftOrganization) return true;
   return (left.verifiedCredentialFingerprint ?? null) === (right.verifiedCredentialFingerprint ?? null);
+}
+
+function retainSpentModels(
+  previous: ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry | null | undefined,
+  incoming: ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry,
+): ConnectedServiceQuotaSnapshotV1 {
+  const { snapshot } = incoming;
+  if (snapshot.serviceId !== 'claude-subscription' || !previous || !isSameObservationContext(previous, incoming)) return snapshot;
+  const meters = retainSpentClaudeMeters(previous.snapshot.meters, snapshot.meters, snapshot.fetchedAt);
+  return meters === snapshot.meters ? snapshot : { ...snapshot, meters };
 }
 
 function shouldRecordSnapshot(
@@ -223,7 +234,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
         this.burnHistoryByKey.delete(key);
       }
       this.snapshotsByKey.set(key, {
-        snapshot: input.snapshot,
+        snapshot: retainSpentModels(this.getSnapshotEntry(input), input),
         verifiedCredentialFingerprint: input.verifiedCredentialFingerprint,
       });
       this.recordBurnObservation(key, input.snapshot, input.groupGeneration, nowMs);
@@ -355,7 +366,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
     this.recordCaptureEvidence(input, Date.now());
     if (shouldRecordSnapshot(this.snapshotsByProfileKey.get(key)?.snapshot, input.snapshot, Date.now())) {
       this.snapshotsByProfileKey.set(key, {
-        snapshot: input.snapshot,
+        snapshot: retainSpentModels(this.snapshotsByProfileKey.get(key), input),
         verifiedCredentialFingerprint: input.verifiedCredentialFingerprint,
       });
       const showsRoom = snapshotShowsRoom(input.snapshot);

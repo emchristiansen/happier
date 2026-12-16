@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import type { ConnectedServiceId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 
@@ -22,7 +22,7 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
   groupId: string;
   origin: 'spawn' | 'recovery';
   proposal: PerSessionAssignmentProposal;
-  /** pending until provider adoption proof; applied afterwards. */
+  /** pending until the daemon launches a runner on its member (adoption); applied afterwards. */
   state: 'pending' | 'applied';
   updatedAtMs: number;
   /**
@@ -56,6 +56,15 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    */
   launchedReporter?: PerSessionAssignmentRunner;
   /**
+   * Whether the session's own runner was launched carrying this decision (`session_runner`), or only an
+   * execution run hosted by it (`execution_run`, which materializes a run home, not the session
+   * runner's). Once a session-runner launch is recorded it stays recorded. Only a session-runner launch
+   * adopts (PerSessionAssignmentRuntime). Absent on entries whose launch was recorded before this field
+   * existed: such a launch may have been either kind, so it is never adopted on that record; the
+   * decision is adopted by its next session-runner launch, or retires with its runner.
+   */
+  launchKind?: PerSessionLaunchKind;
+  /**
    * A live runner observed carrying this decision in its bindings. It is never launch evidence: the
    * bindings of a pending target name it before its launch (HPI-21). It ties the decision to a live
    * process, so the decision is not definitely pre-launch and retires when that process ends while
@@ -69,7 +78,16 @@ export type PerSessionAssignmentLedgerEntry = Readonly<{
    * activity (spec A.3). The decision still owns its session; only its reservation count ended.
    */
   reservationReleasedAtMs?: number;
+  /**
+   * A renewal of this still-pending decision found no reservation on the server (a definite
+   * `conflict`: the lease lapsed and was pruned). Renewal does not readmit a pending decision (admission
+   * is the decision owner's compare-and-swap, spec A.5 R2), so it is not renewed again while pending.
+   * The decision keeps custody of its session; adoption recreates its reservation as applied.
+   */
+  pendingReservationLapsedAtMs?: number;
 }>;
+
+export type PerSessionLaunchKind = 'session_runner' | 'execution_run';
 
 export type PerSessionAssignmentRunner = Readonly<{ pid: number; processInstanceFingerprint?: string }>;
 
@@ -137,7 +155,8 @@ export class PerSessionAssignmentLedger {
     const run = this.writeQueue.catch(() => undefined).then(async () => {
       await withJsonOwnerFileLock({
         lockPath: `${this.filePath}.lock`,
-        timeoutMs: 10_000,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; a live owner is never stolen, so expiry only failed the write.
+        timeoutMs: TIMEOUT_FLOOR_MS,
         staleAfterMs: 30_000,
         errorCode: 'per_session_assignment_ledger_lock_timeout',
       }, async () => {
@@ -152,7 +171,7 @@ export class PerSessionAssignmentLedger {
   }
 
   async recordProposal(
-    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs'>
+    input: Omit<PerSessionAssignmentLedgerEntry, 'state' | 'updatedAtMs' | 'runner' | 'launchAttemptedAtMs' | 'launchedRunner' | 'launchedReporter' | 'launchKind' | 'carrierRunner' | 'firstProviderActivityAtMs' | 'reservationReleasedAtMs' | 'pendingReservationLapsedAtMs'>
       & Readonly<{ nowMs: number }>,
   ): Promise<void> {
     await this.mutate(() => {
@@ -170,9 +189,11 @@ export class PerSessionAssignmentLedger {
         ...(previous?.launchAttemptedAtMs === undefined ? {} : { launchAttemptedAtMs: previous.launchAttemptedAtMs }),
         ...(previous?.launchedRunner ? { launchedRunner: previous.launchedRunner } : {}),
         ...(previous?.launchedReporter ? { launchedReporter: previous.launchedReporter } : {}),
+        ...(previous?.launchKind ? { launchKind: previous.launchKind } : {}),
         ...(previous?.carrierRunner ? { carrierRunner: previous.carrierRunner } : {}),
         ...(previous?.firstProviderActivityAtMs === undefined ? {} : { firstProviderActivityAtMs: previous.firstProviderActivityAtMs }),
         ...(previous?.reservationReleasedAtMs === undefined ? {} : { reservationReleasedAtMs: previous.reservationReleasedAtMs }),
+        ...(previous?.pendingReservationLapsedAtMs === undefined ? {} : { pendingReservationLapsedAtMs: previous.pendingReservationLapsedAtMs }),
         ...((input.replacesDecisionIds ?? previous?.replacesDecisionIds)?.length
           ? { replacesDecisionIds: input.replacesDecisionIds ?? previous!.replacesDecisionIds! }
           : {}),
@@ -224,7 +245,8 @@ export class PerSessionAssignmentLedger {
         const entry = this.entries.get(decisionId);
         if (!entry) continue;
         const { launchedReporter: _supersededReporter, ...rest } = entry;
-        this.entries.set(decisionId, { ...rest, launchedRunner: runner, updatedAtMs: nowMs });
+        // A live session runner serving the decision (read from its bindings).
+        this.entries.set(decisionId, { ...rest, launchedRunner: runner, launchKind: 'session_runner', updatedAtMs: nowMs });
         changed = true;
       }
       return changed;
@@ -240,6 +262,7 @@ export class PerSessionAssignmentLedger {
     spawnDecisionIds: ReadonlyArray<string>;
     launchedDecisionIds: ReadonlyArray<string>;
     runner: PerSessionAssignmentRunner;
+    launchKind: PerSessionLaunchKind;
     nowMs: number;
   }>): Promise<void> {
     if (input.spawnDecisionIds.length === 0 && input.launchedDecisionIds.length === 0) return;
@@ -253,6 +276,8 @@ export class PerSessionAssignmentLedger {
           ...rest,
           ...(input.spawnDecisionIds.includes(decisionId) ? { runner: input.runner } : {}),
           launchedRunner: input.runner,
+          // A session-runner launch, once recorded, is not undone by a later execution-run launch.
+          launchKind: entry.launchKind === 'session_runner' ? 'session_runner' : input.launchKind,
           updatedAtMs: input.nowMs,
         });
         changed = true;
@@ -314,6 +339,16 @@ export class PerSessionAssignmentLedger {
       const entry = this.entries.get(decisionId);
       if (!entry || entry.reservationReleasedAtMs !== undefined) return false;
       this.entries.set(decisionId, { ...entry, reservationReleasedAtMs: nowMs, updatedAtMs: nowMs });
+      return true;
+    });
+  }
+
+  /** Records that a pending decision's reservation lapsed on the server; false if not pending or already recorded. */
+  async markPendingReservationLapsed(decisionId: string, nowMs: number): Promise<boolean> {
+    return await this.mutate(() => {
+      const entry = this.entries.get(decisionId);
+      if (!entry || entry.state !== 'pending' || entry.pendingReservationLapsedAtMs !== undefined) return false;
+      this.entries.set(decisionId, { ...entry, pendingReservationLapsedAtMs: nowMs, updatedAtMs: nowMs });
       return true;
     });
   }

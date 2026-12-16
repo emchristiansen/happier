@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { SocketRpcAuthorizationContext } from './rpc.js';
 import { lazySchema } from './lazySchema.js';
+import { TIMEOUT_FLOOR_MS } from './timeoutFloor.js';
 
 export const SOCKET_RPC_EVENTS = {
   REGISTER: 'rpc-register',
@@ -57,7 +58,9 @@ export const SOCKET_RPC_RESPONSE_PACKET_FRAMING_MAX_BYTES =
 
 /** Engine.IO heartbeat of the relay: it pings every interval and drops a client whose pong is late. */
 export const SOCKET_RPC_PING_INTERVAL_MS = 15_000;
-export const SOCKET_RPC_PING_TIMEOUT_MS = 45_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 45 s; a missed deadline drops the socket and every client
+// reconnects and registers again. The supported uplink below scales with it, so the default reply size stays about 11.03 MB.
+export const SOCKET_RPC_PING_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * Slowest daemon → relay uplink a single reply packet must survive.
@@ -69,7 +72,7 @@ export const SOCKET_RPC_PING_TIMEOUT_MS = 45_000;
  * SOCKET_RPC_PING_TIMEOUT_MS; only the first is guaranteed. Field evidence: an operator daemon
  * delivered 11.03 MB `scm.status.snapshot` replies for a week and lost its socket on every
  * 12–17 MB one. This floor is the slowest uplink that still carries those 11.03 MB within the
- * heartbeat deadline (~1.96 Mbit/s). Daemons on faster links can raise their ceiling with
+ * heartbeat deadline (~1.47 Mbit/s at the 60 s deadline). Daemons on faster links can raise their ceiling with
  * HAPPIER_RPC_RESPONSE_MAX_BYTES.
  */
 export const SOCKET_RPC_MIN_SUPPORTED_UPLINK_BYTES_PER_SECOND = Math.floor(11_030_000 / (SOCKET_RPC_PING_TIMEOUT_MS / 1_000));

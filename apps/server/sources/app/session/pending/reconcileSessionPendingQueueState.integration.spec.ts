@@ -37,9 +37,8 @@ describe("reconcileSessionPendingQueueState", () => {
             data: {
                 tag: `tag-${randomUUID()}`,
                 accountId,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true, pendingCount: true, pendingBlockedCount: true, pendingVersion: true },

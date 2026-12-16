@@ -17,6 +17,7 @@ import type { ApiClient } from '@/api/api';
 import type { Credentials } from '@/persistence';
 import type { ExistingSessionAttachContext } from '@/daemon/sessionEncryption/resolveExistingSessionAttachContext';
 import { verifyResumeReachableAgy } from '@/backends/agy/connectedServices/verifyResumeReachableAgy';
+import { AGY_NATIVE_TOKEN_FILE_SEGMENTS } from '@/backends/agy/cloud/nativeCredentials';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } from './accountGroups/perSession/PerSessionAssignmentLedger';
 import { PerSessionAssignmentRuntime } from './accountGroups/perSession/PerSessionAssignmentRuntime';
@@ -182,8 +183,9 @@ describe('resolveConnectedServiceAuthForSpawn on an antigravity per-session pool
       expect(f.updateConnectedServiceAuthGroupActiveProfile).not.toHaveBeenCalled();
       const geminiHome = result!.env.GEMINI_HOME!;
       expect(geminiHome.startsWith(f.memberHome(drawn))).toBe(true);
-      const token = JSON.parse(await readFile(join(geminiHome, 'antigravity-acp', 'acp_token.json'), 'utf8'));
-      expect(token).toMatchObject({ refresh_token: `${drawn}-refresh`, project_id: `${drawn}-project` });
+      // Upstream 54274160 (#958) runs agy on its CLI: the home holds the CLI's OAuth token file.
+      const token = JSON.parse(await readFile(join(geminiHome, ...AGY_NATIVE_TOKEN_FILE_SEGMENTS), 'utf8'));
+      expect(token).toMatchObject({ token: { refresh_token: `${drawn}-refresh` } });
       expect(f.ledger.list()).toEqual([expect.objectContaining({ sessionId: 'session-draw', state: 'pending', proposal: expect.objectContaining({ profileId: drawn }) })]);
     }
   });
@@ -193,7 +195,7 @@ describe('resolveConnectedServiceAuthForSpawn on an antigravity per-session pool
     recordRemaining(f.runtimeQuotaSnapshots, { [USED_MEMBER]: 0, ericmchris: 90, emchristiansen: 90 });
     // The conversation the session had on its spent member, in the native state the daemon shares.
     const vendorResumeId = 'agy-conversation-1';
-    const nativeState = join(f.daemonHome, '.gemini', 'antigravity-acp');
+    const nativeState = join(f.daemonHome, '.gemini', 'antigravity-cli');
     await mkdir(join(nativeState, 'conversations'), { recursive: true });
     await mkdir(join(nativeState, 'brain', vendorResumeId), { recursive: true });
     await writeFile(join(nativeState, 'conversations', `${vendorResumeId}.db`), 'conversation');
@@ -232,8 +234,8 @@ describe('resolveConnectedServiceAuthForSpawn on an antigravity per-session pool
     expect(binding.materializedAssignment).toMatchObject({ profileId: target });
     const geminiHome = result!.env.GEMINI_HOME!;
     expect(geminiHome.startsWith(f.memberHome(target))).toBe(true);
-    const token = JSON.parse(await readFile(join(geminiHome, 'antigravity-acp', 'acp_token.json'), 'utf8'));
-    expect(token).toMatchObject({ refresh_token: `${target}-refresh` });
+    const token = JSON.parse(await readFile(join(geminiHome, ...AGY_NATIVE_TOKEN_FILE_SEGMENTS), 'utf8'));
+    expect(token).toMatchObject({ token: { refresh_token: `${target}-refresh` } });
     // The turn resumes on the new member: its conversation is reachable from the new home.
     expect(await verifyResumeReachableAgy({
       targetMaterializedRoot: geminiHome, targetMaterializedEnv: result!.env as Record<string, string>,

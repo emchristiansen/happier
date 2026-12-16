@@ -1,6 +1,7 @@
 import type { DiscoveryLifetime } from '@/capabilities/probes/catalogProbeLifecycle';
 import { createCodexAppServerClient, type CodexAppServerClient, type CodexAppServerRequestOptions } from './createCodexAppServerClient';
 import { logger } from '@/ui/logger';
+import type { CodexSqliteLaunch } from '../../connectedServices/codexStateFileNames';
 
 /**
  * A client is cancelled by `signal`, keeping each request's own timer, or runs under a discovery
@@ -13,6 +14,7 @@ export type CodexAppServerClientLifecycle =
 export async function withCodexAppServerClient<T>(params: Readonly<{
     processEnv?: NodeJS.ProcessEnv;
     cwd?: string;
+    runtimeStore?: CodexSqliteLaunch;
     onCleanup?: (cleanup: () => Promise<void>) => void;
     run: (client: CodexAppServerClient) => Promise<T>;
 }> & CodexAppServerClientLifecycle): Promise<T> {
@@ -24,6 +26,7 @@ export async function withCodexAppServerClient<T>(params: Readonly<{
     const client = await createCodexAppServerClient({
         processEnv: params.processEnv,
         cwd: params.cwd,
+        runtimeStore: params.runtimeStore,
         ...(initializeRequestOptions ? { initializeRequestOptions } : {}),
         onCleanup: params.onCleanup,
     });

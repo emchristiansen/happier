@@ -82,6 +82,18 @@ describe('buildPerSessionGroupSwitchState', () => {
     expect(state.memberStatesByProfileId.get('beta')?.quotaSnapshot).toEqual(runtimeQuotaSnapshot('beta'));
   });
 
+  it('takes a newer runtime weekly limit over older account usage with room', () => {
+    const group = createGroup();
+    const quotaSnapshot = { capturedAtMs: 1_100, exhausted: true, effectiveRemainingPercent: 0 };
+    const state = buildPerSessionGroupSwitchState({
+      group: { ...group, policy: { ...group.policy, strategy: 'per_session_uniform' } },
+      nowMs: 1_100, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,
+      accountUsageStore: { resolveBySource: () => createSnapshot('alpha', 80) },
+      runtimeQuotaSnapshots: { buildMemberStates: () => new Map([['alpha', { quotaSnapshot }]]) } as unknown as ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore,
+    });
+    expect(state.memberStatesByProfileId.get('alpha')?.quotaSnapshot).toEqual(quotaSnapshot);
+  });
+
   it('uses account usage for every member that has a record', () => {
     const state = buildPerSessionGroupSwitchState({
       group: createGroup(), nowMs: 1_000, memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, credentialHealth: HEALTH_UNREAD,

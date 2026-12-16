@@ -23,6 +23,7 @@ const SERVICE = 'claude-subscription';
 function holds(entries: Array<[string, ConnectedServiceMemberHold['lifetime']]>): ConnectedServiceMemberHoldView {
   return {
     status: 'readable',
+    modelHolds: [],
     holdsByProfileId: new Map(entries.map(([profileId, lifetime]) => [profileId, {
       serviceId: SERVICE, profileId, reason: 'seven_day 429 observed', source: 'placement', heldAtMs: NOW - 1, lifetime,
     }])),

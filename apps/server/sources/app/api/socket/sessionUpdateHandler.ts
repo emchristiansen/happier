@@ -1,4 +1,4 @@
-import { PendingMaterializeHeldLocalIdsSchema } from "@happier-dev/protocol";
+import { PendingMaterializeHeldLocalIdsSchema, TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { socketMessageAckCounter, websocketEventsCounter } from "@/app/monitoring/metrics2";
 import {
     buildMessageUpdatedUpdate,
@@ -32,8 +32,9 @@ import { normalizeIncomingSessionMessageContent } from "@/app/session/messageCon
 import { parseSessionMessageSidechainId } from "@/app/session/parseSessionMessageSidechainId";
 import {
     ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
-    AcceptedPendingSettlementRequestV1Schema,
+    AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
+    AcceptedPendingSettlementResponseV2Schema,
     readPendingLocalId,
     ExecutionRunPublicStateSchema,
     SESSION_MESSAGE_NO_USER_ATTENTION_IMPACT,
@@ -59,8 +60,7 @@ import { db } from "@/storage/db";
 import type { createSessionPublisherPresence, CurrentPublisherResult } from "@/app/presence/sessionPublisherPresence";
 import { coordinateAcceptedPendingSettlement } from "@/app/session/pending/acceptedPendingSettlementCoordinator";
 import { isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
-
-const PENDING_TRANSACTION_RETRY_AFTER_MS = 1_000;
+import { resolvePendingTransactionRetryAfterMs } from "@/app/session/pending/pendingTransactionRetryAfter";
 
 const RELEASED_UI_V0_2_0_DIRECT_USER_MESSAGE_SENT_FROM = new Set(["web", "ios", "android", "mac", "pending_send_now", "retry"]);
 
@@ -92,6 +92,30 @@ function resolveSocketSuppliedMessageRole(data: unknown): unknown {
     if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
     if ("messageRole" in data) return (data as { messageRole?: unknown }).messageRole;
     return undefined;
+}
+
+/**
+ * Identifies a pending materialization request by its event and its whole payload, with object keys in a
+ * fixed order: two requests are the same exactly when a runner sent the same thing twice. A payload that
+ * cannot be serialized has no key and joins nothing.
+ */
+type OutstandingMaterializationKey =
+    | Readonly<{ kind: "payload"; key: string }>
+    | Readonly<{ kind: "unserializable" }>;
+
+function readOutstandingMaterializationKey(event: string, data: unknown): OutstandingMaterializationKey {
+    try {
+        return {
+            kind: "payload",
+            key: `${event}:${JSON.stringify(data ?? null, (_key, value: unknown) => (
+                value && typeof value === "object" && !Array.isArray(value)
+                    ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+                    : value
+            ))}`,
+        };
+    } catch {
+        return { kind: "unserializable" };
+    }
 }
 
 function canMutateSocketSession(connection: ClientConnection, sessionId: string): boolean {
@@ -217,10 +241,14 @@ async function resolveAuthorizedCurrentTranscriptPublisher(
  * released `message` write. Released runners (0.2.x) emit agent output as soon as the socket
  * connects and register on their first heartbeat / Runtime Activity snapshot; an in-memory
  * registration does not survive a relay restart or reconnect. The budget runs from the message's
- * receipt, so time queued behind earlier messages on the same socket is part of it and every
- * answer stays below the released client's 10s socket ACK timeout.
+ * receipt, so time queued behind earlier messages on the same socket is part of it.
+ *
+ * Eric, 2026-12-09: timeouts are at least 60 s. Was 5 s, chosen to answer inside the released client's 10 s socket
+ * ACK timeout; on expiry the runner is told `transaction-unavailable` and retries the same intent. The client's ACK
+ * timeout (`DEFAULT_SOCKET_ACK_TIMEOUT_MS`, apps/cli/src/session/transport/shared/sessionTimeouts.ts) is now 90 s,
+ * so the answer still arrives while the client waits.
  */
-const UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS = 5_000;
+const UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS = TIMEOUT_FLOOR_MS;
 
 async function resolveMessageTranscriptPublisher(params: Readonly<{
     socket: Socket;
@@ -329,7 +357,7 @@ export function sessionUpdateHandler(
                 messageRole: observation.messageRole,
                 trustedPublisherFence: {
                     ...trustedTranscriptObservationPublisher!.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 },
                 trustedSourceTimestamps: { createdAt: observation.createdAt, updatedAt: observation.updatedAt },
                 trustedTranscriptObservationProvenance: observation.provenance,
@@ -349,7 +377,7 @@ export function sessionUpdateHandler(
                 messageRole: observation.messageRole,
                 trustedPublisherFence: {
                     ...trustedTranscriptObservationPublisher!.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 },
                 trustedSourceTimestamps: { createdAt: observation.createdAt, updatedAt: observation.updatedAt },
                 trustedTranscriptObservationProvenance: observation.provenance,
@@ -845,6 +873,9 @@ export function sessionUpdateHandler(
     });
 
     const receiveMessageLock = new AsyncLock();
+    // Pending materializations this socket has received and not yet answered, by request, with the callbacks
+    // waiting for each answer.
+    const outstandingMaterializations = new Map<string, Array<(response: any) => void>>();
     socket.on('message', async (data: any, callback?: (response: any) => void) => {
         const registrationDeadlineAtMs = Date.now() + UNREGISTERED_PUBLISHER_MESSAGE_GRACE_MS;
         await receiveMessageLock.inLock(async () => {
@@ -948,7 +979,7 @@ export function sessionUpdateHandler(
                         ? {
                             trustedPublisherFence: {
                                 ...trustedTranscriptObservationPublisher!.binding,
-                                committedFence: currentTranscriptPublisher.committedFence,
+                                publisherGeneration: currentTranscriptPublisher.publisherGeneration,
                             },
                         }
                         : {}),
@@ -1016,17 +1047,19 @@ export function sessionUpdateHandler(
     });
 
     socket.on(ACCEPTED_PENDING_SETTLEMENT_EVENT_V1, async (data: unknown, callback?: (response: unknown) => void) => {
-        const respond = (response: unknown) => {
-            callback?.(AcceptedPendingSettlementResponseV1Schema.parse(response));
+        const respond = (response: unknown, version: 1 | 2 = 1) => {
+            const schema = version === 2 ? AcceptedPendingSettlementResponseV2Schema : AcceptedPendingSettlementResponseV1Schema;
+            callback?.(schema.parse(response));
         };
         try {
             await receiveMessageLock.inLock(async () => {
-                const parsed = AcceptedPendingSettlementRequestV1Schema.safeParse(data);
+                const parsed = AcceptedPendingSettlementRequestSchema.safeParse(data);
                 if (!parsed.success || !canMutateSocketSession(connection, parsed.data.sessionId)) {
                     respond({ ok: false, error: "invalid-params" });
                     return;
                 }
-                const { sessionId, localId } = parsed.data;
+                const request = parsed.data;
+                const { v, sessionId, localId } = request;
                 const trusted = trustedTranscriptObservationPublisher;
                 if (
                     connection.connectionType !== "session-scoped"
@@ -1059,6 +1092,7 @@ export function sessionUpdateHandler(
                         actorUserId: userId,
                         sessionId,
                         localId,
+                        ...(request.v === 2 ? { outcome: request.outcome } : {}),
                         trustedPublisherFence: {
                             ...trusted.binding,
                             committedFence: publisher.committedFence,
@@ -1104,7 +1138,7 @@ export function sessionUpdateHandler(
                     pendingBlockedCount: result.pendingBlockedCount,
                     pendingVersion: result.pendingVersion,
                     ...(result.message ? { message: serializePendingMaterializedMessage(result.message) } : {}),
-                });
+                }, v);
             });
         } catch (error) {
             if (isTransactionAcquisitionUnavailableError(error)) {
@@ -1115,7 +1149,7 @@ export function sessionUpdateHandler(
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
-                    retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+                    retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 });
                 return;
             }
@@ -1136,11 +1170,30 @@ export function sessionUpdateHandler(
         const materializeEvent = exactLocalIdRequired ? "pending-materialize-exact-v1" : "pending-materialize-next";
         // Answered when the claim completes: it waits its turn for the write connection, and the runner's
         // ACK timeout (90 s since 2026-12-09, above Eric's 60 s floor) is longer than any such wait should be.
-        // No earlier refusal is sent, so the runner never retries a claim still in flight.
-        const respond = (response: any) => {
-            if (typeof callback === 'function') {
-                callback(response);
+        // A request equal to one this socket already has outstanding (a runner's retry after its ACK timed
+        // out) joins that one and gets its answer, so retries never queue another claim behind it. Two equal
+        // "next" requests would get the same message anyway: the second rejoins the row the first claimed
+        // (`tryRejoinProviderClaimInTx`) unless the runner lists it in `heldLocalIds`, which makes it a
+        // different request.
+        const requestKey = readOutstandingMaterializationKey(materializeEvent, data);
+        const joined = requestKey.kind === "payload" ? outstandingMaterializations.get(requestKey.key) : undefined;
+        if (joined) {
+            if (typeof callback === 'function') joined.push(callback);
+            return;
+        }
+        const callbacks: Array<(response: any) => void> = typeof callback === 'function' ? [callback] : [];
+        if (requestKey.kind === "payload") outstandingMaterializations.set(requestKey.key, callbacks);
+        const forget = (): void => {
+            if (requestKey.kind === "payload" && outstandingMaterializations.get(requestKey.key) === callbacks) {
+                outstandingMaterializations.delete(requestKey.key);
             }
+        };
+        let answered = false;
+        const respond = (response: any) => {
+            if (answered) return;
+            answered = true;
+            forget();
+            for (const answer of callbacks) answer(response);
         };
         try {
             await receiveMessageLock.inLock(async () => {
@@ -1390,12 +1443,15 @@ export function sessionUpdateHandler(
                 respond({
                     ok: false,
                     error: "transaction-unavailable",
-                    retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS,
+                    retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
                 });
                 return;
             }
             log({ module: 'websocket', level: 'error' }, `Error admitting pending-materialize-next: ${error}`);
             respond({ ok: false, error: 'internal' });
+        } finally {
+            // Every path answers; this only keeps a request that somehow did not from swallowing later ones.
+            forget();
         }
     };
     socket.on('pending-materialize-next', (data, callback) => handlePendingMaterialize(data, callback));

@@ -55,7 +55,7 @@ describe("Session.needsAttention on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });
@@ -196,7 +196,7 @@ describe("Session.needsAttention on SQLite", () => {
     it("answers the attention predicate with an indexable needsAttention seek that matches the derived predicate", async () => {
         const owner = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` }, select: { id: true } });
         const create = async (data: Record<string, unknown>) => (await db.session.create({
-            data: { accountId: owner.id, tag: `session-${randomUUID()}`, metadata: "{}", ...data },
+            data: { accountId: owner.id, tag: `session-${randomUUID()}`, content: { create: { metadata: "{}" } }, ...data },
             select: { id: true },
         })).id;
 

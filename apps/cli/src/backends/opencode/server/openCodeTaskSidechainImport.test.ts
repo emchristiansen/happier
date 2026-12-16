@@ -60,17 +60,18 @@ describe('importOpenCodeTaskSidechainBestEffort', () => {
 
   it('times out when retryBaseDelayMs=0 and the sidechain transcript never appears', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_WAIT_MS', '5');
+    // The wait is floored at TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s), so each list takes 1 s here.
+    vi.stubEnv('HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_WAIT_MS', '60000');
     vi.stubEnv('HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_RETRY_BASE_DELAY_MS', '0');
     vi.stubEnv('HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_RETRY_MAX_DELAY_MS', '0');
 
     let callCount = 0;
     const sessionMessagesList = vi.fn((): Promise<unknown[]> => {
       callCount += 1;
-      if (callCount > 20) {
+      if (callCount > 200) {
         return new Promise<unknown[]>(() => {});
       }
-      return new Promise<unknown[]>((resolve) => setTimeout(() => resolve([]), 1));
+      return new Promise<unknown[]>((resolve) => setTimeout(() => resolve([]), 1_000));
     });
 
     const client = {
@@ -96,7 +97,7 @@ describe('importOpenCodeTaskSidechainBestEffort', () => {
       result = value;
     });
 
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(62_000);
     await Promise.resolve();
 
     expect(finished).toBe(true);

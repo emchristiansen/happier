@@ -13,6 +13,7 @@ import {
   readSessionProjectedTurnStatus,
   type SessionTurnActivity,
 } from '@/session/query/detectSessionTurnInFlight';
+import { readTranscriptSidechainId } from '@/session/shared/readTranscriptSidechainId';
 import {
   applySessionTurnLifecycleEvent,
   detectSessionTurnLifecycleEvent,
@@ -119,6 +120,7 @@ export async function waitForIdleViaSocket(params: Readonly<{
   ctx: SessionEncryptionContext;
   sessionEncryptionMode: SessionStoredContentEncryptionMode;
   timeoutMs: number;
+  signal?: AbortSignal;
   initialTurnActivity: SessionTurnActivity;
   initialTurnActivityRequiresTranscriptIdleEvidence?: boolean;
   recheckTurnActivity?: () => Promise<SessionTurnActivity>;
@@ -127,6 +129,7 @@ export async function waitForIdleViaSocket(params: Readonly<{
   // Seed with the latest agentState ciphertext from snapshot, if available.
   initialAgentStateCiphertextBase64: string | null;
 }>): Promise<{ idle: true; observedAt: number }> {
+  params.signal?.throwIfAborted();
   const initialObservedAgentState = summarizeAgentStateCiphertext({
     ciphertextBase64: params.initialAgentStateCiphertextBase64,
     sessionEncryptionMode: params.sessionEncryptionMode,
@@ -164,6 +167,7 @@ export async function waitForIdleViaSocket(params: Readonly<{
     const cleanup = () => {
       if (settled) return;
       settled = true;
+      params.signal?.removeEventListener('abort', onAbort);
       if (idleConfirmTimer) {
         clearTimeout(idleConfirmTimer);
         idleConfirmTimer = null;
@@ -190,6 +194,12 @@ export async function waitForIdleViaSocket(params: Readonly<{
       cleanup();
       reject(new Error('timeout'));
     }, timeoutMs);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(params.signal?.reason);
+    };
 
     const applyRecheckedTurnActivity = (activity: SessionTurnActivity) => {
       pendingUserTurns = activity.pendingUserTurns;
@@ -284,6 +294,7 @@ export async function waitForIdleViaSocket(params: Readonly<{
               refreshedSession = await fetchSessionById({
                 token: params.token,
                 sessionId: params.sessionId,
+                ...(params.signal ? { signal: params.signal } : {}),
               });
             } catch {
               scheduleBusyTurnActivityRecheck();
@@ -479,7 +490,7 @@ export async function waitForIdleViaSocket(params: Readonly<{
         sessionEncryptionMode: params.sessionEncryptionMode,
         ctx: params.ctx,
       });
-      if (!decrypted) return;
+      if (!decrypted || readTranscriptSidechainId(body.message?.sidechainId, decrypted)) return;
 
       if (isSessionUserMessage(decrypted)) {
         observationRevision += 1;
@@ -531,6 +542,11 @@ export async function waitForIdleViaSocket(params: Readonly<{
       resolveIdle();
     };
 
+    params.signal?.addEventListener('abort', onAbort, { once: true });
+    if (params.signal?.aborted) {
+      onAbort();
+      return;
+    }
     socket.on('connect_error', onConnectError as any);
     socket.on('update', onUpdate as any);
     socket.connect();

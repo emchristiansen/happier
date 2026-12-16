@@ -16,8 +16,10 @@ import type { ScmBackendContext } from '../../../types';
 import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { mapGitErrorCode } from '../remote';
 import { parseGitRemoteVerbose } from '../remoteListParser';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
-const GIT_REMOTE_MANAGEMENT_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; raised to the floor so a slow remote is not killed mid-operation.
+const GIT_REMOTE_MANAGEMENT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 type RemoteListResult =
     | { ok: true; remotes: ScmRemoteInfo[] }
@@ -28,7 +30,7 @@ async function readGitRemotes(context: ScmBackendContext): Promise<RemoteListRes
         bin: 'git',
         cwd: context.cwd,
         args: ['remote', '-v'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) {

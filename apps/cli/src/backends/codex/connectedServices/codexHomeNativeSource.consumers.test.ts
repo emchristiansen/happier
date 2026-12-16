@@ -24,10 +24,18 @@ import { listCodexSessionCandidates } from '../directSessions/listCodexSessionCa
  * final app-server transport is replaced, to capture its launch environment.
  */
 const transport = vi.hoisted(() => ({ launches: [] as NodeJS.ProcessEnv[] }));
+// Upstream #1006 (484167b452e3): when a home may load managed cloud configuration, the producer asks
+// the native app-server for its effective SQLite home instead of guessing. That admission query answers
+// from the launch environment here and is not a consumer launch.
 vi.mock('../appServer/client/withCodexAppServerClient', () => ({
   withCodexAppServerClient: async (params: { processEnv: NodeJS.ProcessEnv; run: (client: unknown) => Promise<unknown> }) => {
-    transport.launches.push(params.processEnv);
-    return await params.run({ request: async () => ({ data: [], nextCursor: null }) });
+    let admissionQuery = false;
+    const result = await params.run({
+      request: async () => ({ data: [], nextCursor: null }),
+      readRuntimeSqliteHome: async () => { admissionQuery = true; return params.processEnv.CODEX_SQLITE_HOME ?? null; },
+    });
+    if (!admissionQuery) transport.launches.push(params.processEnv);
+    return result;
   },
 }));
 

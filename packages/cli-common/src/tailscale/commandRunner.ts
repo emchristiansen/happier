@@ -3,6 +3,8 @@ import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 import { resolveWindowsCommandOnPath } from '../process/index.js';
 import {
   extractTailscaleServeHttpsUrl,
@@ -92,11 +94,16 @@ const MACOS_TAILSCALE_CLI_PATHS = [
   '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
 ] as const;
 
-function normalizeTimeoutMs(value: unknown, defaultMs: number): number {
+// Eric, 2026-12-09: timeouts are at least 60 s. The defaults were 750 ms (status, version), 15 s (down, reset)
+// and 30 s (up, login, serve); each is now the floor, and a caller's shorter positive value is raised to it.
+// 0 or less still means no timeout.
+const TAILSCALE_COMMAND_TIMEOUT_DEFAULT_MS = TIMEOUT_FLOOR_MS;
+
+function normalizeTimeoutMs(value: unknown): number {
   const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return defaultMs;
+  if (!Number.isFinite(numeric)) return TAILSCALE_COMMAND_TIMEOUT_DEFAULT_MS;
   if (numeric <= 0) return 0;
-  return Math.trunc(numeric);
+  return Math.max(TIMEOUT_FLOOR_MS, Math.trunc(numeric));
 }
 
 export function sanitizeTailscaleEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -167,7 +174,7 @@ export async function resolveTailscaleBin(
 }
 
 const runCommand: TailscaleCommandRunner = async (request) => {
-  const timeoutMs = normalizeTimeoutMs(request.timeoutMs, 750);
+  const timeoutMs = normalizeTimeoutMs(request.timeoutMs);
   const env = sanitizeTailscaleEnv(request.env ?? process.env);
   const command = String(request.command ?? '').trim();
   const args = Array.isArray(request.args) ? request.args.map((value) => String(value)) : [];
@@ -301,7 +308,7 @@ async function runTextCommand(
     command,
     args: params.args,
     env: sanitizeTailscaleEnv(params.env ?? process.env),
-    timeoutMs: normalizeTimeoutMs(params.timeoutMs, 750),
+    timeoutMs: normalizeTimeoutMs(params.timeoutMs),
   });
   return String(result.stdout ?? '');
 }
@@ -343,7 +350,7 @@ export async function runTailscaleLogin(params: RunTailscaleParams = {}, deps: R
   const command = await resolveCommand(params, deps);
   const runner = deps.runCommand ?? runCommand;
   const env = sanitizeTailscaleEnv(params.env ?? process.env);
-  const timeoutMs = normalizeTimeoutMs(params.timeoutMs, 30_000);
+  const timeoutMs = normalizeTimeoutMs(params.timeoutMs);
 
   try {
     const result = await runner({
@@ -386,7 +393,7 @@ export async function runTailscaleUp(
     command,
     args: ['up', ...(params.extraArgs ?? [])],
     env: sanitizeTailscaleEnv(params.env ?? process.env),
-    timeoutMs: normalizeTimeoutMs(params.timeoutMs, 30_000),
+    timeoutMs: normalizeTimeoutMs(params.timeoutMs),
   });
 }
 
@@ -396,7 +403,7 @@ export async function runTailscaleDown(params: RunTailscaleParams = {}, deps: Ru
     command,
     args: ['down'],
     env: sanitizeTailscaleEnv(params.env ?? process.env),
-    timeoutMs: normalizeTimeoutMs(params.timeoutMs, 15_000),
+    timeoutMs: normalizeTimeoutMs(params.timeoutMs),
   });
 }
 
@@ -414,7 +421,7 @@ export async function runTailscaleServeEnable(
   const command = await resolveCommand(params, deps);
   const runner = deps.runCommand ?? runCommand;
   const env = sanitizeTailscaleEnv(params.env ?? process.env);
-  const timeoutMs = normalizeTimeoutMs(params.timeoutMs, 30_000);
+  const timeoutMs = normalizeTimeoutMs(params.timeoutMs);
   const upstreamUrl = String(params.upstreamUrl ?? '').trim();
   const servePath = String(params.servePath ?? '/').trim() || '/';
   const args = ['serve', '--bg'];
@@ -473,6 +480,6 @@ export async function runTailscaleServeReset(params: RunTailscaleParams = {}, de
     command,
     args: ['serve', 'reset'],
     env: sanitizeTailscaleEnv(params.env ?? process.env),
-    timeoutMs: normalizeTimeoutMs(params.timeoutMs, 15_000),
+    timeoutMs: normalizeTimeoutMs(params.timeoutMs),
   });
 }

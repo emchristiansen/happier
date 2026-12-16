@@ -1,4 +1,7 @@
-export const DEFAULT_COMMITTED_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS = 5_000;
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 5_000; raised to the floor. The wait returns as soon as the seq commits.
+export const DEFAULT_COMMITTED_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 export const DEFAULT_COMMITTED_USER_MESSAGE_SEQ_TRACKER_MAX_ENTRIES = 256;
 
 export type CommittedUserMessageSeqWaitOptions = Readonly<{

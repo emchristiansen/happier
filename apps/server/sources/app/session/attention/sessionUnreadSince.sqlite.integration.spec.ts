@@ -34,7 +34,7 @@ describe("Session.unreadSince on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });
@@ -225,7 +225,7 @@ describe("Session.unreadSince on SQLite", () => {
                 data: {
                     accountId: owner.id,
                     tag: `session-${randomUUID()}`,
-                    metadata: "{}",
+                    content: { create: { metadata: "{}" } },
                     seq: 5,
                     lastViewedSessionSeq: 1,
                     unreadSince: stampedAt,

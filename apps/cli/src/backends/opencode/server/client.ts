@@ -40,6 +40,7 @@ import {
   type OpenCodeManagedServerIdentityChange,
   type OpenCodeManagedServerIdentityChangeReason,
 } from './openCodeManagedServerIdentity';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { applyOpenCodeManagedServerAuthHeaders } from './openCodeManagedServerCredential';
 import { resolveOpenCodeAttachTargetAuthHeaders } from '../localControl/openCodeAttachTargetAuth';
 
@@ -109,7 +110,8 @@ export function resolveOpenCodeSseReadIdleTimeoutMs(env: NodeJS.ProcessEnv): num
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   if (parsed === 0) return null;
-  return Math.max(5_000, Math.min(120_000, Math.trunc(parsed)));
+  // Eric, 2026-12-09: timeouts are at least 60 s (the override floor was 5 s).
+  return Math.max(TIMEOUT_FLOOR_MS, Math.min(120_000, Math.trunc(parsed)));
 }
 
 async function fetchOpenCodeJson<T>(params: {
@@ -131,9 +133,8 @@ async function fetchOpenCodeJson<T>(params: {
     : null;
   timer?.unref?.();
 
-  let response: Response;
   try {
-    response = await fetch(params.url, {
+    const response = await fetch(params.url, {
       method: params.method,
       headers: {
         ...params.headers,
@@ -144,6 +145,16 @@ async function fetchOpenCodeJson<T>(params: {
         ? { signal: ctrl && params.signal ? AbortSignal.any([ctrl.signal, params.signal]) : (ctrl?.signal ?? params.signal) }
         : {}),
     });
+    if (!response.ok) {
+      // Provider error bodies can echo prompt content or credentials. Keep request diagnostics to
+      // method, redacted URL, and HTTP status; do not deserialize or log the response body.
+      void response.body?.cancel().catch(() => {});
+      throw new Error(
+        `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
+      );
+    }
+    if (response.status === 204) return undefined as unknown as T;
+    return (await response.json()) as T;
   } catch (error) {
     if (timedOut && timeoutMs) {
       throw new Error(`OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} timed out after ${timeoutMs}ms`);
@@ -152,16 +163,6 @@ async function fetchOpenCodeJson<T>(params: {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (!response.ok) {
-    // Provider error bodies can echo prompt content or credentials. Keep request diagnostics to
-    // method, redacted URL, and HTTP status; do not deserialize or log the response body.
-    void response.body?.cancel().catch(() => {});
-    throw new Error(
-      `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
-    );
-  }
-  if (response.status === 204) return undefined as unknown as T;
-  return (await response.json()) as T;
 }
 
 type ManagedServerTransportFailureKind =
@@ -311,6 +312,7 @@ export type OpenCodeServerRuntimeClient = Readonly<{
   sessionSetModel: (opts: { sessionId: string; model?: OpenCodeModelRef; variant?: string }) => Promise<void>;
   /** V2 durably selects the native session agent; V1 keeps its prompt-owned selection. */
   sessionSetAgent: (opts: { sessionId: string; agent: string }) => Promise<void>;
+  sessionMessageGet: (opts: { sessionId: string; messageId: string; signal?: AbortSignal }) => Promise<unknown>;
   sessionMessagesList: (opts: { sessionId: string }) => Promise<unknown[]>;
   /** Raw provider envelope reserved for fail-closed authoritative inventory readers. */
   sessionMessagesListRaw?: (opts: { sessionId: string }) => Promise<unknown>;
@@ -650,7 +652,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
   ): Promise<boolean> => {
     try {
       const probeHeaders = auth === undefined ? headers : resolveOpenCodeServerAuthHeaders(auth);
-      const probeTimeoutMs = httpTimeoutMs ? Math.min(2_000, httpTimeoutMs) : 900;
+      // Eric, 2026-12-09: timeouts are at least 60 s (was min(2 s, HTTP timeout), or 900 ms); a slow server read as
+      // unready gets restarted. A pre-session probe still passes its remaining deadline as the HTTP timeout.
+      const probeTimeoutMs = httpTimeoutMs ?? TIMEOUT_FLOOR_MS;
       const paths = apiGeneration === 'v2'
           ? OPEN_CODE_V2_READINESS_PATHS
           : OPEN_CODE_AUTO_READINESS_PATHS;
@@ -818,7 +822,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     try {
       await trackRequest(waitForOpenCodeServerHealth({
         baseUrl,
-        timeoutMs: 2_000,
+        timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s).
         pollIntervalMs: 100,
         headers,
         signal: commandAbort.signal,
@@ -829,6 +833,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
   };
 
   /** A discovery passes its lifetime signal, which then replaces the probes' own short timer. */
+  // Eric, 2026-12-09: timeouts are at least 60 s; the probe timer was min(2 s, HTTP timeout), which misread a slow server.
   const ensureApiGeneration = async (budgetSignal?: AbortSignal): Promise<OpenCodeApiGeneration> => {
     const key = `${baseUrl}:${managedServerIdentity?.generationKey ?? ''}`;
     if (apiGeneration?.key === key) return apiGeneration;
@@ -846,7 +851,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       try {
         return await fetchJson<unknown>({
           url: buildUrl(baseUrl, path), method: 'GET', headers,
-          ...(budgetSignal ? { signal: budgetSignal } : { timeoutMs: Math.min(2_000, httpTimeoutMs ?? 2_000) }),
+          ...(budgetSignal ? { signal: budgetSignal } : { timeoutMs: httpTimeoutMs ?? TIMEOUT_FLOOR_MS }),
         });
       } catch {
         return null;
@@ -1140,6 +1145,17 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         return { api, raw };
       });
       return api.kind === 'v2' ? normalizeOpenCodeV2Session(readWrappedOpenCodeV2Data(raw)) : raw as OpenCodeSession;
+    },
+    sessionMessageGet: async ({ sessionId, messageId, signal }) => {
+      if ((await ensureApiGeneration()).kind !== 'v2') return null;
+      const raw = await fetchJson<unknown>({
+        url: buildUrl(baseUrl, `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`),
+        method: 'GET',
+        headers,
+        timeoutMs: httpTimeoutMs,
+        signal,
+      });
+      return normalizeOpenCodeV2Message(readWrappedOpenCodeV2Data(raw), sessionId);
     },
     sessionMessagesList: async ({ sessionId }) => {
       const raw = await fetchSessionMessagesListRaw(sessionId);

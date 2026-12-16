@@ -1,17 +1,22 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// The test sets short HAPPIER_DB_TX_* values; read them without the production 60 s floor.
+vi.mock("@/storage/sqliteTransactionConfig", async (importOriginal) =>
+    (await import("@/testkit/sqliteTransactionConfigTestFloor")).withTestTimeoutFloor(importOriginal));
 
 import { db } from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { inTx } from "./inTx";
 
-// The shortest acquisition window inTx accepts (HAPPIER_DB_TX_MAX_WAIT_MS has a minimum of 1 s).
+// A short acquisition window, so windows end within the test (production raises HAPPIER_DB_TX_MAX_WAIT_MS to 60 s;
+// this test reads it with the test floor).
 const ACQUISITION_WINDOW_MS = 1_000;
 // Longer than two windows, so every waiter's window ends at least twice while the holder keeps the
 // connection: the condition under which Prisma's pool alone scrambled who went next.
 const HOLD_MS = 2_500;
-// The shortest transaction timeout inTx accepts (HAPPIER_DB_TX_TIMEOUT_MS has a minimum of 1 s).
+// A short transaction timeout, read with the test floor as the acquisition window is.
 const SHORT_TIMEOUT_MS = 1_000;
 // Room for a loaded test host between the turn's bound and the next writer's commit.
 const TURN_SLACK_MS = 5_000;
@@ -73,6 +78,48 @@ describe("inTx on a real SQLite write connection: arrival order survives ended a
         await expect(db.account.findUniqueOrThrow({ where: { id: account.id }, select: { seq: true } }))
             .resolves.toEqual({ seq: 1 + 25 });
     }, 60_000);
+
+    it("queues single statements sent through db in the same turns, so a claim keeps its arrival place among them", async () => {
+        harness.resetEnv();
+        const account = await db.account.create({
+            data: { publicKey: `pk-in-tx-plain-writes-${randomUUID()}` },
+            select: { id: true },
+        });
+        const committed: string[] = [];
+        let releaseHolder!: () => void;
+        const holderGate = new Promise<void>((resolve) => { releaseHolder = resolve; });
+        let holderEntered!: () => void;
+        const holderIn = new Promise<void>((resolve) => { holderEntered = resolve; });
+        const holder = inTx(async (tx) => {
+            holderEntered();
+            await tx.account.update({ where: { id: account.id }, data: { seq: { increment: 1 } } });
+            await holderGate;
+        });
+        await holderIn;
+
+        // A single statement outside any transaction, as a publisher heartbeat sends it.
+        const plainWrite = (label: string) => db.account
+            .update({ where: { id: account.id }, data: { seq: { increment: 1 } } })
+            .then(() => { committed.push(label); });
+        const before = Array.from({ length: 12 }, (_, index) => plainWrite(`before-${index}`));
+        const claim = inTx(async (tx) => {
+            await tx.account.update({ where: { id: account.id }, data: { seq: { increment: 1 } } });
+        }).then(() => { committed.push("claim"); });
+        const after = Array.from({ length: 12 }, (_, index) => plainWrite(`after-${index}`));
+
+        await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+        releaseHolder();
+        await Promise.all([holder, ...before, claim, ...after]);
+
+        expect(committed).toEqual([
+            ...Array.from({ length: 12 }, (_, index) => `before-${index}`),
+            "claim",
+            ...Array.from({ length: 12 }, (_, index) => `after-${index}`),
+        ]);
+        await expect(db.account.findUniqueOrThrow({ where: { id: account.id }, select: { seq: true } }))
+            .resolves.toEqual({ seq: 1 + 25 });
+    }, 60_000);
+
 
     it("passes the turn on when a transaction body never settles, once Prisma has ended its transaction", async () => {
         harness.resetEnv({ HAPPIER_DB_TX_TIMEOUT_MS: String(SHORT_TIMEOUT_MS) });

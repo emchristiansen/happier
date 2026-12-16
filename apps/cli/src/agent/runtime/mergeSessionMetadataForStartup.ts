@@ -2,7 +2,10 @@ import type { Metadata, PermissionMode } from '@/api/types';
 import {
     computeMonotonicUpdatedAt,
     LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
+    listAgentOwnedMetadataKeys,
+    resolveAgentIdFromFlavor,
     resolveMetadataStringOverrideStateV1,
+    resolveSessionMetadataAgentIdentity,
     SESSION_MODE_OVERRIDE_KEY,
 } from '@happier-dev/agents';
 import {
@@ -13,6 +16,7 @@ import {
     type SessionAttachMetadataIdentityPolicy,
 } from '@happier-dev/protocol';
 import { readNonBlankSessionControlIdentifier } from '@/agent/runtime/sessionControlIdentifiers';
+import { selectCurrentConnectedServicesBindingsRecord } from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
 
 export type PermissionModeOverride = {
     mode: PermissionMode;
@@ -262,6 +266,34 @@ function resolveModelOverrideForStartup(opts: {
 }
 
 /**
+ * A runtime descriptor declares the Session's Agent more strongly than `flavor`, so one left by a
+ * runner of another Agent makes the Session read as that Agent while this runner serves it.
+ *
+ * The persisted descriptor is foreign when its Agent is neither the attaching runner's Agent nor
+ * the Session's own `flavor`. Then it is a stray runner's leftover, and it goes together with the
+ * flat keys its Agent owns: those keys describe a conversation the Session never belonged to, and
+ * a vendor resume key left alone would still steer resume to that Agent. When the descriptor
+ * matches the Session's `flavor` it is the Session's own identity, and a runner of another Agent
+ * attaching (a wrong respawn) must not erase it, so nothing is dropped. A descriptor the attaching
+ * runner supplies itself replaces the persisted one through the ordinary merge.
+ */
+function dropForeignRuntimeDescriptorOnAttach(merged: Metadata, current: Metadata, next: Metadata): void {
+    const attachingAgentId = resolveAgentIdFromFlavor(next.flavor);
+    if (!attachingAgentId) return;
+    const persisted = resolveSessionMetadataAgentIdentity(current);
+    if (persisted.basis !== 'declared' || !persisted.agentId) return;
+    // A Session with no flavor of its own has only the descriptor to say what it is; keep it.
+    const sessionFlavorAgentId = resolveAgentIdFromFlavor(current.flavor);
+    if (!sessionFlavorAgentId) return;
+    const descriptorAgentId = persisted.agentId;
+    if (descriptorAgentId === attachingAgentId || descriptorAgentId === sessionFlavorAgentId) return;
+
+    const record = merged as Record<string, unknown>;
+    if (next.agentRuntimeDescriptorV1 === undefined) delete record.agentRuntimeDescriptorV1;
+    for (const key of listAgentOwnedMetadataKeys(descriptorAgentId)) delete record[key];
+}
+
+/**
  * Merge session metadata at process startup (new session or resume attach).
  *
  * Key invariants:
@@ -319,6 +351,8 @@ export function mergeSessionMetadataForStartup(opts: {
         for (const key of ['workspaceId', 'workspaceLocationId', 'workspaceCheckoutId'] as const) {
             delete (merged as Record<string, unknown>)[key];
         }
+
+        dropForeignRuntimeDescriptorOnAttach(merged, opts.current, opts.next);
     }
 
     // The fact follows the selected placement, including a fresh observation
@@ -408,6 +442,16 @@ export function mergeSessionMetadataForStartup(opts: {
     } else if (mode === 'attach') {
         delete (merged as any).mcpSelectionV1;
     }
+    // A runner carries the connected-service binding it was launched with. A binding persisted
+    // after that launch (for example an auth switch that raced a resume, or the daemon's record of
+    // an adoption) is newer: keep it and its timestamp so the runner does not silently revert the
+    // session to a stale account. The choice is the one rule every reader uses.
+    const currentBindings = selectCurrentConnectedServicesBindingsRecord({ launch: opts.next, stored: opts.current });
+    if (currentBindings === opts.current && typeof opts.current.connectedServicesUpdatedAt === 'number') {
+        merged.connectedServices = opts.current.connectedServices;
+        merged.connectedServicesUpdatedAt = opts.current.connectedServicesUpdatedAt;
+    }
+
     // The startup merge is the single point at which the desired MCP selection
     // becomes the running configuration. Any prior applied-selection baseline
     // is therefore obsolete, including stale markers left by older clients.

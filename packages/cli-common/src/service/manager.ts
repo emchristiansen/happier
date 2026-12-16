@@ -8,6 +8,7 @@ import { buildLaunchdPlistXml } from './launchd.js';
 import { mergeServiceEnvWithPath } from './path.js';
 import { renderSystemdServiceUnit } from './systemd.js';
 import { runWindowsScheduledTaskQuery } from './runWindowsScheduledTaskQuery.js';
+import { LAUNCHCTL_KICKSTART_RETRY_BUDGET_MS, launchctlKickstartRetryDelayMs } from './launchctlKickstartRetry.js';
 import {
   buildReadWindowsScheduledTaskStatusPowerShellCommand,
   buildRegisterWindowsUserScheduledTaskPowerShellCommand,
@@ -723,11 +724,12 @@ function shouldRetryLaunchctlKickstart(params: Readonly<{ cmd: string; args: rea
 }
 
 async function retryLaunchctlKickstart(params: Readonly<{ cmd: string; args: readonly string[] }>): Promise<SpawnSyncReturns<string>> {
-  const maxAttempts = 15;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    if (attempt > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+  // Bounded by LAUNCHCTL_KICKSTART_RETRY_BUDGET_MS, with a growing delay (see launchctlKickstartRetry.ts).
+  const startedAt = Date.now();
+  for (let retryIndex = 0; ; retryIndex += 1) {
+    const delayMs = launchctlKickstartRetryDelayMs(retryIndex);
+    if (Date.now() - startedAt + delayMs > LAUNCHCTL_KICKSTART_RETRY_BUDGET_MS) break;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
     const res = spawnBackgroundSync(params.cmd, params.args, { encoding: 'utf8', env: process.env });
     if (res.error) return res;
     const status = typeof res.status === 'number' ? res.status : null;

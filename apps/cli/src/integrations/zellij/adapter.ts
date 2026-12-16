@@ -43,6 +43,7 @@ import {
   type TerminalPromptSubmitVerificationPolicy,
 } from '../terminalHost/promptSubmitVerification';
 import { resolveTerminalPromptWriteTimeoutMs } from '@/agent/runtime/terminal/injection/promptWriteTimeout';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const DEFAULT_INPUT_STABILITY_DELAY_MS = 50;
 /**
@@ -51,10 +52,13 @@ const DEFAULT_INPUT_STABILITY_DELAY_MS = 50;
  * poll tick. Short enough that injection/control paths still observe near-current pane state.
  */
 const LIVENESS_INSPECTION_FRESHNESS_MS = 100;
-const DEFAULT_ACTION_TIMEOUT_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s; production passes its own value from configuration.
+const DEFAULT_ACTION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 export const DEFAULT_ZELLIJ_STARTUP_ACTION_TIMEOUT_MS = 60_000;
 const DEFAULT_LAUNCH_PANE_DISCOVERY_POLL_MS = 50;
-const DEFAULT_SESSION_DISCOVERY_ACTION_TIMEOUT_MS = 1_000;
+// Per-attempt `list-sessions` limit inside the session-listing wait, which the outer startup deadline still bounds.
+// Eric, 2026-12-09: timeouts are at least 60 s (was 1 s).
+const DEFAULT_SESSION_DISCOVERY_ACTION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const MAX_LIVENESS_SCREEN_DUMP_CHARS = 2_000;
 
 export type ZellijForegroundClientLaunchParams = Readonly<{

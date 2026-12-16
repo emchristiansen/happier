@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios';
 import {
+  TIMEOUT_FLOOR_MS,
   projectSessionMetadataForWire,
   withConnectedServiceReaderSupport,
   type SessionStoredMessageContent,
@@ -36,6 +37,9 @@ export type RawSessionListRow = V2SessionListResponse['sessions'][number];
 export async function fetchSessionTurnsProjection(params: Readonly<{
   token: string;
   sessionId: string;
+  /** Caps the request below the session-control default, e.g. to a caller's remaining wait budget. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }>): Promise<SessionTurnsProjectionV1 | null> {
   const path = `/v1/sessions/${encodeSessionIdPathSegment(params.sessionId)}/turns`;
   const response = await axios.get(withConnectedServiceReaderSupport(`${resolveServerHttpBaseUrl()}${path}`), {
@@ -43,8 +47,11 @@ export async function fetchSessionTurnsProjection(params: Readonly<{
       Authorization: `Bearer ${params.token}`,
       'Content-Type': 'application/json',
     },
-    timeout: configuration.sessionControlHttpTimeoutMs,
+    timeout: params.timeoutMs === undefined
+      ? configuration.sessionControlHttpTimeoutMs
+      : Math.max(1, Math.min(configuration.sessionControlHttpTimeoutMs, Math.trunc(params.timeoutMs))),
     validateStatus: () => true,
+    ...(params.signal ? { signal: params.signal } : {}),
   });
   if (response.status === 404) return null;
   if (isAuthenticationStatus(response.status)) throwAuthenticationStatusError(response.status);
@@ -52,7 +59,10 @@ export async function fetchSessionTurnsProjection(params: Readonly<{
     throwUnexpectedHttpStatusError(response.status, `Unexpected status from ${path}: ${response.status}`);
   }
   const parsed = SessionTurnsProjectionV1Schema.safeParse(response.data);
-  return parsed.success && parsed.data.sessionId === params.sessionId ? parsed.data : null;
+  if (!parsed.success || parsed.data.sessionId !== params.sessionId) {
+    throw new Error('Unexpected session turns response shape');
+  }
+  return parsed.data;
 }
 
 function parseOrThrow<T>(schema: { safeParse: (value: unknown) => { success: boolean; data?: T } }, payload: unknown, message: string): T {
@@ -364,7 +374,7 @@ export async function commitSessionStoredMessage(params: Readonly<{
       'Content-Type': 'application/json',
       'Idempotency-Key': params.localId,
     },
-    timeout: 20_000,
+    timeout: TIMEOUT_FLOOR_MS,
     validateStatus: () => true,
   });
 
@@ -489,7 +499,7 @@ async function postArchiveMutation(params: Readonly<{
         Authorization: `Bearer ${params.token}`,
         'Content-Type': 'application/json',
       },
-      timeout: 10_000,
+      timeout: TIMEOUT_FLOOR_MS,
       validateStatus: () => true,
     },
   );

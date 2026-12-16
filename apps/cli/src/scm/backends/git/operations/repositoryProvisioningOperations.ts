@@ -32,6 +32,7 @@ import { detectGitRepo, getGitSnapshot } from '../repository';
 import { resolveGithubConnectedAccountAuth } from './pullRequestOperationHelpers';
 import { gitRemoteAdd, gitRemoteSetUrl } from './remoteManagementOperations';
 import { gitRemotePublish } from './publishOperations';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type GithubCliAuthDetector = typeof detectGithubCliAuth;
 
@@ -85,7 +86,7 @@ async function readGitResolvedPath(input: Readonly<{
         bin: 'git',
         cwd: input.cwd,
         args: [...input.args],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) {
@@ -163,7 +164,7 @@ async function assertBranchCanBePushed(input: {
         bin: 'git',
         cwd: input.context.cwd,
         args: ['rev-parse', '--verify', 'HEAD'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!head.success) {
@@ -316,7 +317,7 @@ export function createGitRepositoryProvisioningBackend(
                 bin: 'git',
                 cwd: input.context.cwd,
                 args: ['check-ref-format', '--branch', input.request.initialBranch],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
                 env: buildScmNonInteractiveEnv(),
             });
             if (!checkBranch.success) {
@@ -334,7 +335,7 @@ export function createGitRepositoryProvisioningBackend(
             bin: 'git',
             cwd: input.context.cwd,
             args: ['init'],
-            timeoutMs: 30_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: buildScmNonInteractiveEnv(),
         });
         if (!result.success) {
@@ -352,7 +353,7 @@ export function createGitRepositoryProvisioningBackend(
                 bin: 'git',
                 cwd: input.context.cwd,
                 args: ['symbolic-ref', 'HEAD', `refs/heads/${input.request.initialBranch}`],
-                timeoutMs: 10_000,
+                timeoutMs: TIMEOUT_FLOOR_MS,
                 env: buildScmNonInteractiveEnv(),
             });
             if (!setHead.success) {
@@ -581,7 +582,7 @@ export function createGitRepositoryProvisioningBackend(
             bin: 'git',
             cwd: input.context.cwd,
             args: ['rev-parse', '--git-path', 'index.lock'],
-            timeoutMs: 10_000,
+            timeoutMs: TIMEOUT_FLOOR_MS,
             env: buildScmNonInteractiveEnv(),
         });
         if (!gitPath.success) {

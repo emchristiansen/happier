@@ -9,22 +9,11 @@ export async function forever(
 ) {
     void keepAlive(name, async () => {
         try {
-            await backoff(
-                async () => {
-                    while (!shutdownSignal.aborted) {
-                        try {
-                            await callback();
-                        } catch (error) {
-                            if (AbortedExeption.isAborted(error)) {
-                                break;
-                            } else {
-                                throw error;
-                            }
-                        }
-                    }
-                },
-                shutdownSignal,
-            );
+            // Each iteration is retried on its own: its failures grow the delay, and its success ends them, so the
+            // next failure (however much later) starts again from the shortest delay.
+            while (!shutdownSignal.aborted) {
+                await backoff(callback, shutdownSignal);
+            }
         } catch (error) {
             // On shutdown, backoff() can abort while waiting between retries. That's not an error
             // we want to surface as an unhandled rejection.

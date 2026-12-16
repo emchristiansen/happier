@@ -45,7 +45,7 @@ describe('sessionMessageRetentionRule', () => {
                 id: params.id,
                 tag: params.id,
                 accountId: 'owner',
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: params.active,
                 lastActiveAt: params.lastActiveAt,
                 updatedAt: params.updatedAt,

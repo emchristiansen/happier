@@ -17,6 +17,7 @@ import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { mapGitErrorCode } from '../remote';
 import { gitBranchCheckoutWithoutStash } from './branchOperations';
 import { resolvePullRequestReferenceNumber } from './pullRequestReference';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type GitPullRequestCheckoutOperationDeps = Readonly<{
     readSnapshot(context: ScmBackendContext): Promise<ScmWorkingSnapshot | null>;
@@ -147,7 +148,7 @@ async function readCommitSha(cwd: string, ref: string): Promise<string | null> {
         bin: 'git',
         cwd,
         args: ['rev-parse', '--verify', `${ref}^{commit}`],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return result.success ? result.stdout.trim() || null : null;
@@ -158,7 +159,7 @@ async function readCurrentBranch(cwd: string): Promise<string | null> {
         bin: 'git',
         cwd,
         args: ['rev-parse', '--abbrev-ref', 'HEAD'],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) return null;
@@ -180,7 +181,7 @@ async function fetchPullRequestRemote(input: {
         bin: 'git',
         cwd: input.cwd ?? input.context.cwd,
         args,
-        timeoutMs: 30_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     return response.success

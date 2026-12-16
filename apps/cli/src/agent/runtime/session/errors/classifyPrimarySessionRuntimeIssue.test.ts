@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import { classifyPrimarySessionRuntimeIssue } from './classifyPrimarySessionRuntimeIssue';
-import { requireProviderCliCommand } from '@/runtime/managedTools/requireProviderCliCommand';
+import { ProviderCliVersionUnsupportedError, requireProviderCliCommand } from '@/runtime/managedTools/requireProviderCliCommand';
+import { ProviderProcessExitError } from './ProviderProcessExitError';
 import { requireProviderCliLaunchSpec } from '@/runtime/managedTools/requireProviderCliLaunchSpec';
 
 describe('classifyPrimarySessionRuntimeIssue', () => {
+  it.each([
+    [new ProviderProcessExitError({ exitCode: 1, signal: null }), 'provider_process_exit'],
+    [new ProviderCliVersionUnsupportedError({
+      agentId: 'agy', requiredFor: 'Connected Antigravity accounts', foundVersion: '1.0.0', minimumVersion: '2.0.0',
+    }), 'provider_cli_version_unsupported'],
+  ] as const)('keeps local Antigravity failures distinct from ACP failures (%s)', (error, code) => {
+    const issue = classifyPrimarySessionRuntimeIssue({ provider: 'agy', cause: 'session_error', error });
+    expect(issue.code).toBe(code);
+    expect(issue.acpFailure).toBeUndefined();
+  });
+
   it.each([requireProviderCliCommand, requireProviderCliLaunchSpec])('preserves CLI resolution failures as actionable dependency errors', (requireCli) => {
     let error: unknown;
     try {

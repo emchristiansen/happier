@@ -1,14 +1,17 @@
-import type { ConnectedServiceId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds } from '../selection/resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
 
-export type PerSessionMemberQuotaProbe = (input: Readonly<{
+type ProbeInput = Readonly<{
+  deadlineAtMs: number;
   serviceId: ConnectedServiceId;
   groupId: string;
   profileIds: ReadonlyArray<string>;
   reason: string;
-}>) => Promise<unknown>;
+}>;
+
+export type PerSessionMemberQuotaProbe = (input: ProbeInput) => Promise<unknown>;
 
 export type PerSessionStaleQuotaRefreshInput = Readonly<{
   /** The group's service, as the caller's own typed group carries it. */
@@ -17,6 +20,7 @@ export type PerSessionStaleQuotaRefreshInput = Readonly<{
   nowMs: number;
   quotaFreshnessMs: number;
   reason: string;
+  deadlineAtMs?: number;
   rebuildState: () => Promise<ConnectedServiceAuthGroupSwitchState>;
 }>;
 
@@ -43,7 +47,7 @@ export function createPerSessionStaleQuotaRefresher(deps: Readonly<{
   logProbeFailure: (detail: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileIds: ReadonlyArray<string>; cause: unknown }>) => void;
 }>): PerSessionStaleQuotaRefresher {
   const inFlight = new Map<string, Promise<void>>();
-  const probeOnce = (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileIds: ReadonlyArray<string>; reason: string }>): Promise<void> => {
+  const probeOnce = (input: ProbeInput): Promise<void> => {
     const key = JSON.stringify([input.serviceId, input.groupId, [...input.profileIds].sort()]);
     const running = inFlight.get(key);
     if (running) return running;
@@ -68,7 +72,10 @@ export function createPerSessionStaleQuotaRefresher(deps: Readonly<{
       memberHolds: input.state.memberHolds,
     });
     if (profileIds.length === 0) return input.state;
-    await probeOnce({ serviceId: input.serviceId, groupId: input.state.groupId, profileIds, reason: input.reason });
+    await probeOnce({
+      serviceId: input.serviceId, groupId: input.state.groupId, profileIds, reason: input.reason,
+      deadlineAtMs: input.deadlineAtMs ?? input.nowMs + TIMEOUT_FLOOR_MS,
+    });
     // A partial probe still published what it read, so rebuild regardless of its outcome.
     return await input.rebuildState();
   };

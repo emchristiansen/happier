@@ -1,6 +1,7 @@
 import { normalizeCursorApiEndpoint } from '@happier-dev/agents';
 
 import { AcpBackend, type AcpBackendOptions, type AcpPermissionHandler } from '@/agent/acp/AcpBackend';
+import { readAcpConfigModelEvidence, type AcpSessionModelObservation } from '@/agent/acp/runtime/sessionModelsState';
 import type {
   AgentBackend,
   AgentFactoryOptions,
@@ -19,6 +20,7 @@ import {
   type CursorAvailableModel,
 } from '@/backends/cursor/acp/models';
 import { buildCursorSessionModelsFromConfigOptions } from '@/backends/cursor/acp/cursorModelConfig';
+import { findCursorModelConfigOption } from '@/backends/cursor/acp/cursorModelConfigLookup';
 import { cursorTransport } from '@/backends/cursor/acp/transport';
 import { requireProviderCliLaunchSpec } from '@/runtime/managedTools/requireProviderCliLaunchSpec';
 
@@ -31,7 +33,7 @@ export interface CursorBackendOptions extends AgentFactoryOptions {
 export class CursorAcpBackend extends AcpBackend {
   private readonly cursorListeners: AgentMessageHandler[] = [];
   private readonly availableModelsContribution = new CursorAvailableModelsContribution({
-    onChange: () => this.emitProjectedModels(),
+    onChange: () => this.emitProjectedModels('options_ack'),
   });
 
   constructor(options: CursorBackendOptions) {
@@ -80,7 +82,8 @@ export class CursorAcpBackend extends AcpBackend {
     this.emitCursorMessage(message);
     if (message.type === 'event'
       && (message.name === 'config_options_state' || message.name === 'config_options_update')) {
-      this.emitProjectedModels();
+      const options = super.getSessionConfigOptionsState() ?? [];
+      this.emitProjectedModels(readAcpConfigModelEvidence(message.payload, findCursorModelConfigOption(options)?.id));
     }
   };
 
@@ -91,7 +94,7 @@ export class CursorAcpBackend extends AcpBackend {
     );
   }
 
-  private emitProjectedModels(): void {
+  private emitProjectedModels(modelEvidence: AcpSessionModelObservation['modelEvidence']): void {
     const standardProjection = buildCursorSessionModelsFromConfigOptions(
       super.getSessionConfigOptionsState(),
     );
@@ -100,7 +103,11 @@ export class CursorAcpBackend extends AcpBackend {
       standardProjection,
     });
     if (!projected) return;
-    this.emitCursorMessage({ type: 'event', name: 'session_models_state', payload: projected });
+    this.emitCursorMessage({ type: 'event', name: 'session_models_state', payload: {
+      ...projected,
+      // The merged picker can select an advertised row when no current row is available.
+      modelEvidence: projected.currentModelId === standardProjection?.currentModelId ? modelEvidence : 'options_ack',
+    } });
   }
 
   private emitCursorMessage(message: AgentMessage): void {

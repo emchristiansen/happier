@@ -19,6 +19,7 @@ export function resolveSessionProtocolCapabilitiesFeature(): FeaturesPayloadDelt
                 pendingInputExactLocalId: {
                     protocolVersion: PENDING_INPUT_EXACT_LOCAL_ID_PROTOCOL_VERSION_V1,
                 },
+                pendingTerminalHandoff: true,
             },
         },
     };

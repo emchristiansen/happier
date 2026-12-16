@@ -833,6 +833,9 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
         initialClassification.serviceId === 'anthropic' ? 'anthropic' : 'claude-subscription';
     const profileId = initialClassification.profileId ?? (selection ? null : buildNativeClaudeQuotaProfileId());
     const selectedGroup = selection?.kind === 'group' ? selection : null;
+    const issueSource = selection?.serviceId === 'claude-subscription'
+        ? withPerSessionMemberHomeReport({ session: session.client, launchSelection: selection, classification: initialClassification })
+        : initialClassification;
     const effectiveGroupId = initialClassification.groupId ?? selectedGroup?.groupId ?? null;
     const effectiveGroupGeneration = selectedGroup && effectiveGroupId === selectedGroup.groupId
         ? selectedGroup.generation
@@ -840,7 +843,7 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
     const connectedService: RuntimeIssueConnectedService = {
         serviceId: connectedServiceId,
         profileId,
-        groupId: effectiveGroupId,
+        groupId: issueSource.groupId ?? effectiveGroupId,
     };
     // Incident Jun-11 H-B (trigger half) / FIX-3: rows imported from `subagents/agent-*.jsonl`
     // (isSidechain) describe a SUBAGENT request, not the parent turn. They must not fail the

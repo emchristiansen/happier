@@ -3520,22 +3520,46 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(notMember.statusCode).toBe(400);
             expect(notMember.json()).toEqual({ error: "assignment_reservation_invalid" });
 
-            const applied = await put("d1", { ...entry, state: "applied", leaseUntilMs: lease + 1000, expectedReservationRevision: 0 });
-            expect(applied.statusCode).toBe(200);
-            expect(applied.json()).toMatchObject({ reservationRevision: 2, outcome: "updated", reservation: { state: "applied", leaseUntilMs: lease + 1000 } });
+            // PUT only creates: for an existing decision it changes neither state nor lease.
+            const putAgain = await put("d1", { ...entry, state: "applied", leaseUntilMs: lease + 1000, expectedReservationRevision: 0 });
+            expect(putAgain.statusCode).toBe(200);
+            expect(putAgain.json()).toMatchObject({ reservationRevision: 1, outcome: "unchanged", reservation: { state: "pending", leaseUntilMs: lease } });
 
-            const second = await put("d2", { ...entry, profileId: "b", sessionId: "s2", expectedReservationRevision: 2 });
-            expect(second.json()).toMatchObject({ reservationRevision: 3, outcome: "created" });
+            // The owner renews state and lease through `renew`, per decision, without advancing the revision.
+            const renew = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: `${base}/renew`, headers: authHeaders(user.id), payload });
+            const renewed = await renew({ ownerMachineId: "m1", leaseUntilMs: lease + 1000, statesByDecisionId: { d1: "applied", expired: "applied", missing: "pending" } });
+            expect(renewed.statusCode).toBe(200);
+            // The expired row was pruned, not resurrected: renewal never brings a lapsed reservation back.
+            expect(renewed.json()).toEqual({ reservationRevision: 1, outcomesByDecisionId: { d1: "renewed", expired: "gone", missing: "gone" } });
+            const otherOwner = await renew({ ownerMachineId: "m2", leaseUntilMs: lease + 2000, statesByDecisionId: { d1: "pending" } });
+            expect(otherOwner.json()).toEqual({ reservationRevision: 1, outcomesByDecisionId: { d1: "not_owned" } });
+            const pastLease = await renew({ ownerMachineId: "m1", leaseUntilMs: now - 1, statesByDecisionId: { d1: "applied" } });
+            expect(pastLease.statusCode).toBe(400);
+            expect(pastLease.json()).toEqual({ error: "assignment_reservation_invalid" });
+            const renewNothing = await renew({ ownerMachineId: "m1", leaseUntilMs: lease, statesByDecisionId: {} });
+            expect(renewNothing.json()).toEqual({ reservationRevision: 1, outcomesByDecisionId: {} });
+            const badDecisionId = await renew({ ownerMachineId: "m1", leaseUntilMs: lease, statesByDecisionId: { "not a decision id": "applied" } });
+            // Refused by body validation. This test app has no global error handler (enableErrorHandlers), so
+            // the refusal surfaces as a non-200 here; the server answers it 400 invalid-params.
+            expect(badDecisionId.statusCode).not.toBe(200);
+            const renewMissingGroup = await app.inject({ method: "POST", url: "/v3/connect/claude-subscription/groups/missing/assignment-reservations/renew", headers: authHeaders(user.id),
+                payload: { ownerMachineId: "m1", leaseUntilMs: lease, statesByDecisionId: { d1: "applied" } } });
+            expect(renewMissingGroup.statusCode).toBe(404);
+
+            const second = await put("d2", { ...entry, profileId: "b", sessionId: "s2", expectedReservationRevision: 1 });
+            expect(second.json()).toMatchObject({ reservationRevision: 2, outcome: "created" });
 
             const listed = await app.inject({ method: "GET", url: base, headers: authHeaders(user.id) });
-            expect(listed.json().reservationRevision).toBe(3);
-            expect(listed.json().reservations.map((r: { decisionId: string }) => r.decisionId).sort()).toEqual(["d1", "d2"]);
+            expect(listed.json().reservationRevision).toBe(2);
+            expect(listed.json().reservations.map((r: { decisionId: string; state: string; leaseUntilMs: number }) => [r.decisionId, r.state, r.leaseUntilMs]).sort()).toEqual([
+                ["d1", "applied", lease + 1000], ["d2", "pending", lease],
+            ]);
 
             const deleted = await app.inject({ method: "DELETE", url: `${base}/d1`, headers: { "x-test-user-id": user.id } });
             expect(deleted.statusCode).toBe(200);
-            expect(deleted.json()).toEqual({ reservationRevision: 4, deleted: true });
+            expect(deleted.json()).toEqual({ reservationRevision: 3, deleted: true });
             const deletedAgain = await app.inject({ method: "DELETE", url: `${base}/d1`, headers: { "x-test-user-id": user.id } });
-            expect(deletedAgain.json()).toEqual({ reservationRevision: 4, deleted: false });
+            expect(deletedAgain.json()).toEqual({ reservationRevision: 3, deleted: false });
 
             const missingGroup = await app.inject({ method: "GET", url: "/v3/connect/claude-subscription/groups/missing/assignment-reservations", headers: authHeaders(user.id) });
             expect(missingGroup.statusCode).toBe(404);
@@ -3550,6 +3574,33 @@ describe("connectRoutes connected service auth groups (integration)", () => {
             expect(after.members[0]?.stateJson).toBe(JSON.stringify({ cooldownUntilMs: 5 }));
             expect(await readAccountChangeCursor(user.id)).toBe(cursorBefore);
             expect(emitUpdate).not.toHaveBeenCalled();
+        });
+
+        it("leaves the revision unchanged on lease renewal, so a draw that read it before the renewal still commits", async () => {
+            process.env[SOFTMAX_ENV_KEY] = "1";
+            const user = await createAccount("pk-softmax-renewal-draw");
+            await createConnectedProfile(user.id, "claude-subscription", "a");
+            await createConnectedProfile(user.id, "claude-subscription", "b");
+            const app = await createReadyApp();
+            await createSoftmaxPool(user.id, app);
+            const base = "/v3/connect/claude-subscription/groups/spread/assignment-reservations";
+            const lease = Date.now() + 300_000;
+            const held = await app.inject({ method: "PUT", url: `${base}/held`, headers: authHeaders(user.id),
+                payload: { profileId: "a", sessionId: "s-held", ownerMachineId: "m1", state: "applied", leaseUntilMs: lease, expectedReservationRevision: 0 } });
+            expect(held.json()).toMatchObject({ reservationRevision: 1, outcome: "created" });
+
+            // A drawer on another machine reads the counts and the revision ...
+            const observed = await app.inject({ method: "GET", url: base, headers: authHeaders(user.id) });
+            expect(observed.json().reservationRevision).toBe(1);
+            // ... the holder renews its lease (a lease-only renewal: same row, same state) ...
+            const renewed = await app.inject({ method: "POST", url: `${base}/renew`, headers: authHeaders(user.id),
+                payload: { ownerMachineId: "m1", leaseUntilMs: lease + 60_000, statesByDecisionId: { held: "applied" } } });
+            expect(renewed.json()).toEqual({ reservationRevision: 1, outcomesByDecisionId: { held: "renewed" } });
+            // ... and the draw, whose counts are still exact, commits against the revision it read.
+            const drawn = await app.inject({ method: "PUT", url: `${base}/drawn`, headers: authHeaders(user.id),
+                payload: { profileId: "b", sessionId: "s-drawn", ownerMachineId: "m2", state: "pending", leaseUntilMs: lease, expectedReservationRevision: observed.json().reservationRevision } });
+            expect(drawn.statusCode).toBe(200);
+            expect(drawn.json()).toMatchObject({ reservationRevision: 2, outcome: "created" });
         });
     });
 });

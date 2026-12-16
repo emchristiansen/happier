@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { logger } from '@/ui/logger';
-import type { StopSessionRequestSource } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type StopSessionRequestSource } from '@happier-dev/protocol';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 import type { TerminalHostAdapter } from '@/integrations/terminalHost/_types';
 import type { TerminalHostRegistry } from '@/integrations/terminalHost/registry';
@@ -18,6 +18,7 @@ import {
   executeTerminalHostDisposition,
 } from '@/terminal/attachment/terminalHostDisposition';
 import { buildLegacyTerminalAttachmentHostHandle } from '@/terminal/attachment/legacyTerminalAttachmentHandle';
+import { isTerminalMode } from '@/terminal/runtime/terminalConfig';
 import { evaluateTerminalHostLivenessForRecovery } from '@/integrations/terminalHost/livenessPolicy';
 import { configuration } from '@/configuration';
 import {
@@ -32,6 +33,8 @@ import {
 } from '@happier-dev/cli-common/processInstance';
 import { processInstanceFingerprintsProveDifferentInstances } from '../processInstanceFingerprintEvidence';
 import { isPidSafeHappySessionProcess } from '../pidSafety';
+import { isPidAliveBySignal } from '../processRunState';
+import { listSessionMarkers } from '../sessionRegistry';
 import {
   isTrackedSessionRunnerCurrent,
   readTrackedSessionRunner,
@@ -284,7 +287,9 @@ async function forceKillTrackedRunner(params: Readonly<{
  * was sent nothing further; or its termination could not be verified. That is never completed cleanup.
  */
 // After the root exits, its process-group members normally finish their own SIGTERM handling shortly.
-const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: expiry made the Stop incomplete (runner_exit_timeout) and the
+// caller retried; a healthy group empties quickly, so only a stuck group pays the wait.
+const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const EXACT_RUNNER_GROUP_EXIT_POLL_MS = 25;
 
 type ForcedRunnerKillResult = 'signaled' | 'not_signaled' | 'exact_runner_incomplete';
@@ -303,6 +308,21 @@ export type ExactStopRunner = Readonly<{
   ownedProcessGroupLeader: ChildProcess;
 }>;
 
+function trackedSessionMatchesStop(pid: number, session: TrackedSession, normalizedSessionId: string): boolean {
+  const isPidFallback = normalizedSessionId.startsWith('PID-');
+  const fallbackPid = isPidFallback ? Number.parseInt(normalizedSessionId.replace('PID-', ''), 10) : NaN;
+  const happySessionId = typeof session.happySessionId === 'string' ? session.happySessionId : '';
+  const existingSessionId =
+    session.spawnOptions && typeof (session.spawnOptions as any).existingSessionId === 'string'
+      ? String((session.spawnOptions as any).existingSessionId).trim()
+      : '';
+  return (
+    happySessionId === normalizedSessionId ||
+    existingSessionId === normalizedSessionId ||
+    (isPidFallback && Number.isFinite(fallbackPid) && pid === fallbackPid)
+  );
+}
+
 function selectTrackedRunnersForStop(
   pidToTrackedSession: ReadonlyMap<number, TrackedSession>,
   normalizedSessionId: string,
@@ -310,21 +330,10 @@ function selectTrackedRunnersForStop(
   pidsToStop: number[];
   expectedByTrackingPid: Map<number, { session: TrackedSession; runner: ReturnType<typeof readTrackedSessionRunner> }>;
 }> {
-  const isPidFallback = normalizedSessionId.startsWith('PID-');
-  const fallbackPid = isPidFallback ? Number.parseInt(normalizedSessionId.replace('PID-', ''), 10) : NaN;
   const pidsToStop: number[] = [];
   const expectedByTrackingPid = new Map<number, { session: TrackedSession; runner: ReturnType<typeof readTrackedSessionRunner> }>();
   for (const [pid, session] of pidToTrackedSession.entries()) {
-    const happySessionId = typeof session.happySessionId === 'string' ? session.happySessionId : '';
-    const existingSessionId =
-      session.spawnOptions && typeof (session.spawnOptions as any).existingSessionId === 'string'
-        ? String((session.spawnOptions as any).existingSessionId).trim()
-        : '';
-    const matches =
-      happySessionId === normalizedSessionId ||
-      existingSessionId === normalizedSessionId ||
-      (isPidFallback && Number.isFinite(fallbackPid) && pid === fallbackPid);
-    if (matches) {
+    if (trackedSessionMatchesStop(pid, session, normalizedSessionId)) {
       pidsToStop.push(pid);
       expectedByTrackingPid.set(pid, { session, runner: readTrackedSessionRunner(session) });
     }
@@ -385,10 +394,13 @@ export function createStopSession(params: Readonly<{
   readProcessInstanceFingerprint?: (pid: number) => string | null;
   /** Liveness check for exact-runner Stop; `process.kill(pid, 0)` by default. */
   isProcessAlive?: (pid: number) => boolean;
+  /** Wait for an exact runner's process group to empty after its root exits; EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS by default. */
+  exactRunnerGroupExitTimeoutMs?: number;
 }>): (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult> {
   const { pidToTrackedSession } = params;
   const readProcessInstanceFingerprint = params.readProcessInstanceFingerprint ?? readProcessInstanceFingerprintSync;
   const isProcessAlive = params.isProcessAlive ?? isProcessAliveDefault;
+  const exactRunnerGroupExitTimeoutMs = params.exactRunnerGroupExitTimeoutMs ?? EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS;
   const logPidReuseRefusal = params.logPidReuseRefusal ?? ((message: string): void => logger.warn(message));
   const logWarning = params.logWarning ?? ((message: string, ...args: unknown[]): void => logger.warn(message, ...args));
 
@@ -423,6 +435,8 @@ export function createStopSession(params: Readonly<{
       return incompleteStopSession('runner_signal_incomplete');
     }
 
+    const matchesTrackedSession = (pid: number, session: TrackedSession): boolean =>
+      trackedSessionMatchesStop(pid, session, normalizedSessionId);
     const { pidsToStop, expectedByTrackingPid } = selectTrackedRunnersForStop(pidToTrackedSession, normalizedSessionId);
 
     const readAttachmentInfo = params.readAttachmentInfo ?? readTerminalAttachmentInfo;
@@ -482,12 +496,7 @@ export function createStopSession(params: Readonly<{
         logWarning(`[DAEMON RUN] Refusing to stop marker-derived session ${normalizedSessionId} without explicit terminal topology provenance`);
         return incompleteStopSession('missing_topology_proof');
       }
-      const matchedTerminalHost = terminalModes.some((mode) =>
-        mode === 'tmux'
-        || mode === 'zellij'
-        || mode === 'herdr'
-        || mode === 'windows_terminal'
-        || mode === 'windows_console');
+      const matchedTerminalHost = terminalModes.some((mode) => isTerminalMode(mode) && mode !== 'plain');
       if (!attachmentInfo && matchedTerminalHost) {
         logWarning(`[DAEMON RUN] Refusing to destroy terminal host without committed attachment identity for session ${normalizedSessionId}`);
         return incompleteStopSession('missing_attachment_identity');
@@ -503,9 +512,23 @@ export function createStopSession(params: Readonly<{
       }) ?? Promise.resolve(null);
       return await terminalHostAdaptersPromise;
     };
+    const readExitedMarkerRunnerPids = async (): Promise<readonly number[]> => {
+      try {
+        const markers = (await listSessionMarkers({ requireComplete: true }))
+          .filter((marker) => marker.happySessionId.trim() === normalizedSessionId);
+        for (const [pid, session] of pidToTrackedSession) {
+          if (matchesTrackedSession(pid, session)) return [];
+        }
+        if (markers.some((marker) => isPidAliveBySignal(marker.pid))) return [];
+        return markers.filter((marker) => marker.startedBy === 'daemon').map((marker) => marker.pid);
+      } catch (error) {
+        logWarning(`[DAEMON RUN] Could not verify persisted runner exit for session ${normalizedSessionId}`, error);
+        return [];
+      }
+    };
     const retireLegacyAttachmentAfterPositiveDeath = async (
       legacyAttachment: LegacyTerminalAttachmentInfo,
-      options: Readonly<{ runnerExitProven: boolean; exitedRunnerPids: readonly number[] }>,
+      trackedExitedRunnerPids?: readonly number[],
     ): Promise<StopSessionResult> => {
       const handle = buildLegacyTerminalAttachmentHostHandle(
         legacyAttachment,
@@ -516,15 +539,17 @@ export function createStopSession(params: Readonly<{
           || legacyAttachment.terminal.mode === 'windows_console'
           ? legacyAttachment.terminal.windows?.pid
           : undefined;
-        const exactWindowsRunnerExited = options.runnerExitProven
-          && typeof persistedWindowsPid === 'number'
-          && Number.isSafeInteger(persistedWindowsPid)
-          && persistedWindowsPid > 0
-          && options.exitedRunnerPids.includes(persistedWindowsPid);
-        if (
-          !exactWindowsRunnerExited
-          && (legacyAttachment.terminal.mode !== 'plain' || !options.runnerExitProven)
-        ) {
+        const isPlain = legacyAttachment.terminal.mode === 'plain';
+        if (!isPlain && (
+          typeof persistedWindowsPid !== 'number' || !Number.isSafeInteger(persistedWindowsPid) || persistedWindowsPid <= 0
+        )) {
+          return incompleteStopSession('legacy_attachment');
+        }
+        const exitedRunnerPids = trackedExitedRunnerPids ?? await readExitedMarkerRunnerPids();
+        const runnerExitProven = isPlain
+          ? exitedRunnerPids.length > 0
+          : exitedRunnerPids.some((pid) => pid === persistedWindowsPid);
+        if (!runnerExitProven) {
           return incompleteStopSession('legacy_attachment');
         }
       } else {
@@ -554,10 +579,7 @@ export function createStopSession(params: Readonly<{
 
     if (pidsToStop.length === 0) {
       if (attachmentInfo?.version === 1) {
-        return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo, {
-          runnerExitProven: false,
-          exitedRunnerPids: [],
-        });
+        return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo);
       }
       if (!isPidFallback && params.recoverStrandedTerminalControlServiceability) {
         try {
@@ -819,7 +841,7 @@ export function createStopSession(params: Readonly<{
     // runner's whole owned process group gone: a member that survived the root would keep running
     // beside the replacement. Nothing is signalled here; an unproven empty group is incomplete.
     if (exactRunner && process.platform !== 'win32' && !await waitForOwnedRunnerProcessGroupEmpty(exactRunner.pid, {
-      timeoutMs: EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS,
+      timeoutMs: exactRunnerGroupExitTimeoutMs,
       pollIntervalMs: EXACT_RUNNER_GROUP_EXIT_POLL_MS,
     })) {
       logWarning(
@@ -944,10 +966,10 @@ export function createStopSession(params: Readonly<{
         : incompleteStopSession('destroy_failed');
     }
     if (attachmentInfo?.version === 1) {
-      return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo, {
-        runnerExitProven: true,
-        exitedRunnerPids: Array.from(expectedByTrackingPid.values(), ({ runner }) => runner.pid),
-      });
+      return await retireLegacyAttachmentAfterPositiveDeath(
+        attachmentInfo,
+        Array.from(expectedByTrackingPid.values(), ({ runner }) => runner.pid),
+      );
     }
     return { status: 'stopped' };
   };

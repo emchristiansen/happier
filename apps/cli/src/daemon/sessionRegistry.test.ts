@@ -64,6 +64,20 @@ describe('sessionRegistry', () => {
     }
   });
 
+  it('sets a stale marker aside without deleting it, and leaves a marker rewritten since', async () => {
+    const { listSessionMarkers, moveStaleSessionMarkerAside, writeSessionMarker } = await import('./sessionRegistry');
+
+    await writeSessionMarker({ pid: 4242, happySessionId: 'sess-stale', startedBy: 'daemon', cwd: '/tmp' });
+    const [stale] = await listSessionMarkers();
+    expect(await moveStaleSessionMarkerAside({ ...stale, updatedAt: stale.updatedAt - 1 })).toEqual({ kind: 'changed' });
+    expect(await listSessionMarkers()).toHaveLength(1);
+
+    expect(await moveStaleSessionMarkerAside(stale)).toEqual({ kind: 'moved' });
+    expect(await listSessionMarkers()).toHaveLength(0);
+    const asidePath = join(happyHomeDir, 'tmp', 'daemon-sessions-stale', `pid-4242-updated-${stale.updatedAt}.json`);
+    expect(JSON.parse(readFileSync(asidePath, 'utf-8')).happySessionId).toBe('sess-stale');
+  });
+
   it('should write a marker and preserve createdAt across updates', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
@@ -125,6 +139,33 @@ describe('sessionRegistry', () => {
     // A launch stated without any process identity is not stored at all.
     await writeSessionMarker({ pid: 4244, happySessionId: 'sess-2', startedBy: 'daemon', launchedConnectedServices: launched });
     expect((await listSessionMarkers()).find((m) => m.pid === 4244)?.launchedConnectedServices).toBeUndefined();
+  });
+
+  it('keeps lifecycle-owned turn state when a delayed metadata refresh carries a stale snapshot', async () => {
+    const { listSessionMarkers, writeSessionMarker, updateSessionMarkerActiveTurn } = await import('./sessionRegistry');
+    const { resolveSessionRunnerActivityDisabledReason } = await import('./sessionRunnerRuntime/resolveActivityDisabledReason');
+    const marker = { pid: 12345, happySessionId: 'sess-1', startedBy: 'daemon' as const };
+    await writeSessionMarker(marker);
+    await updateSessionMarkerActiveTurn({ pid: marker.pid, sessionId: marker.happySessionId, activeTurnId: 'turn-1' });
+    const [activeSnapshot] = await listSessionMarkers();
+
+    // A webhook captured this snapshot before completion, but writes after it.
+    await updateSessionMarkerActiveTurn({ pid: marker.pid, sessionId: marker.happySessionId, activeTurnId: null });
+    await writeSessionMarker({ ...activeSnapshot!, metadata: { refreshed: true } });
+    const [settled] = await listSessionMarkers();
+    expect(settled?.metadata).toEqual({ refreshed: true });
+    expect(resolveSessionRunnerActivityDisabledReason('sess-1', {}, { ...marker, activeTurnId: settled?.activeTurnId })).toBeNull();
+
+    // The inverse ordering must not erase a real active turn either.
+    await updateSessionMarkerActiveTurn({ pid: marker.pid, sessionId: marker.happySessionId, activeTurnId: 'turn-2' });
+    await writeSessionMarker(marker);
+    const [active] = await listSessionMarkers();
+    expect(active?.activeTurnId).toBe('turn-2');
+    expect(resolveSessionRunnerActivityDisabledReason('sess-1', {}, { ...marker, activeTurnId: active?.activeTurnId })).toBe('turn_in_progress');
+
+    // A reused pid belongs to its new session, never to the old turn.
+    await writeSessionMarker({ ...marker, happySessionId: 'sess-2' });
+    expect((await listSessionMarkers())[0]?.activeTurnId).toBeUndefined();
   });
 
   it('reports an incomplete marker listing when cleanup requires complete custody evidence', async () => {

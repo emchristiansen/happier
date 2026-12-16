@@ -143,7 +143,7 @@ function isAuthenticationFailureKind(kind: string | null | undefined): boolean {
   return typeof kind === 'string' && AUTHENTICATION_FAILURE_KINDS.has(kind);
 }
 
-function hasAuthenticationFailure(state: ConnectedServiceAuthGroupMemberRuntimeState): boolean {
+export function hasAuthenticationFailure(state: ConnectedServiceAuthGroupMemberRuntimeState): boolean {
   return isAuthenticationFailureKind(state.lastFailureKind)
     || numberOrNull(state.authInvalidUntilMs) !== null
     || (state.credentialHealthStatus !== undefined && state.credentialHealthStatus !== null

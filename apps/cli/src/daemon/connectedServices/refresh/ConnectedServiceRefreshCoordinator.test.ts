@@ -30,6 +30,9 @@ import {
   classifyConnectedServiceMaterializationDiagnosticForCredentialRefresh,
   ConnectedServiceRefreshCoordinator,
 } from './ConnectedServiceRefreshCoordinator';
+import { createClaudeRefreshRestartGate } from './claudeRefreshRestart';
+import { createConnectedServicesAuthUpdatedRestartHandler } from './createConnectedServicesAuthUpdatedRestartHandler';
+import { handleConnectedServiceRuntimeAuthFailureForSession } from '../runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession';
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '../connectedServiceChildEnvironment';
 import { normalizeMaterializationKeyForPath } from '../materialize/normalizeMaterializationKeyForPath';
 import { resolveConnectedServiceSelectionHomeDir, type ConnectedServiceHomeSelection } from '../homes/resolveConnectedServiceHomeDir';
@@ -1572,6 +1575,14 @@ afterEach(() => {
       materializationKey: 'session-claude-runtime-refresh',
     });
 
+    const stale = await coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      serviceId: 'claude-subscription', profileId: 'work',
+      rejection: { credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
+    });
+    expect(stale.status).toBe('not_needed');
+    expect(api.acquireConnectedServiceRefreshLease).not.toHaveBeenCalled();
+    expect(onAuthUpdated).not.toHaveBeenCalled();
+
     const result = await coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
       serviceId: 'claude-subscription',
       profileId: 'work',
@@ -1975,6 +1986,7 @@ afterEach(() => {
   async function buildGroupHomeOwnershipHarness(
     clock?: () => number,
     resolveLifecycleDescriptor?: typeof resolveConnectedServiceCredentialLifecycleDescriptor,
+    lifetimeMs = 60 * 60_000,
   ) {
     const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-group-owner-');
     const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-group-owner-');
@@ -1993,7 +2005,7 @@ afterEach(() => {
       serviceId: 'claude-subscription',
       profileId,
       kind: 'oauth',
-      expiresAt: now + 60 * 60_000,
+      expiresAt: now + lifetimeMs,
       oauth: {
         accessToken,
         refreshToken: `${profileId}-refresh`,
@@ -2031,7 +2043,7 @@ afterEach(() => {
             kind: 'oauth',
             providerEmail: `${input.profileId}@example.com`,
             providerAccountId: `acct-${input.profileId}`,
-            expiresAt: now + 60 * 60_000,
+            expiresAt: now + lifetimeMs,
           },
         };
       }),
@@ -2144,6 +2156,7 @@ afterEach(() => {
 
     return {
       coordinator,
+      selectionA,
       onAuthUpdated,
       groupConfigDir,
       runtimeRegistry,
@@ -2155,6 +2168,26 @@ afterEach(() => {
       },
     };
   }
+
+  it('rotates scheduled Claude credentials with 45 minutes left and passes the retiring expiry to restart owners', async () => {
+    let now = 1_000_000;
+    const lifetime = 8 * 60 * 60_000;
+    const harness = await buildGroupHomeOwnershipHarness(() => now, undefined, lifetime);
+    const expiresAt = now + lifetime;
+    const provider = vi.fn(async () => ({ ok: true, json: async () => ({
+      access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 28_800,
+    }) }));
+    vi.stubGlobal('fetch', provider);
+    now = expiresAt - 65 * 60_000;
+    await harness.coordinator.tickOnce();
+    expect(provider).not.toHaveBeenCalled();
+    now = expiresAt - 45 * 60_000;
+    await harness.coordinator.tickOnce();
+    expect(provider).toHaveBeenCalled();
+    expect(harness.onAuthUpdated).toHaveBeenCalledWith(expect.objectContaining({
+      trigger: 'refresh_triggered_restart', previousCredentialExpiresAt: expiresAt,
+    }));
+  });
 
   it.each(['write failed', 'acknowledgment lost', 'lease refused'] as const)('recovers without rotating again after a persistence failure (%s)', async (failure) => {
     const { coordinator, api } = await buildGroupHomeOwnershipHarness();
@@ -2510,6 +2543,71 @@ afterEach(() => {
       await Promise.allSettled([owner]);
       info.mockRestore();
       warn.mockRestore();
+    }
+  });
+
+  it('restarts a busy Claude runner once when the first live rejection precedes refresh distribution', async () => {
+    const { coordinator, onAuthUpdated, selectionA } = await buildGroupHomeOwnershipHarness();
+    vi.stubGlobal('fetch', async () => ({
+      ok: true, json: async () => ({ access_token: 'fixture', refresh_token: 'fixture', expires_in: 3600 }),
+    }));
+    const sessionId = 'session-group-owner-a';
+    const tracked = {
+      startedBy: 'daemon' as const, happySessionId: sessionId, pid: 127,
+      spawnOptions: { directory: '/tmp/project', environmentVariables: {
+        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([selectionA]),
+      } },
+    };
+    const gate = createClaudeRefreshRestartGate();
+    const signal = vi.fn();
+    const read = vi.fn(async () => 'active' as const);
+    const restartAfterAuthUpdated = createConnectedServicesAuthUpdatedRestartHandler({
+      pidToTrackedSession: new Map([[tracked.pid, tracked]]),
+      resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
+      resolveProcessGroupPid: (child) => child.pid,
+      restartSignalDelayMs: 0,
+      requestRestartSignal: ({ tracked: owner, target, requireClaudeProviderIdle, rejection }) => {
+        expect(requireClaudeProviderIdle).toBe(true);
+        return gate.run<{ signaled: boolean }>({
+          owner, profileId: target.profileId, rejection, read, turnInProgress: () => true,
+          consumeIdle: () => false, log: vi.fn(), superseded: { signaled: false },
+          request: async (probe, check) => {
+            await probe();
+            signal(check());
+            return { signaled: true };
+          },
+        });
+      },
+    });
+    onAuthUpdated.mockImplementation(createRefreshedConnectedServiceAuthUpdatedHandler({
+      restartAfterAuthUpdated,
+      applyRefreshedAuth: async () => ({ ok: false, errorCode: 'hot_apply_restart_required' }),
+      sessionLocks: new ConnectedServiceSessionAuthSwitchLockRegistry(),
+      readCurrentSelection: () => ({ ...selectionA, credentialRevision: null }),
+      captureRestartTarget: target => target.pid === tracked.pid ? { tracked, isCurrent: () => true } : null,
+      onRestartRequired: vi.fn(),
+    }));
+    try {
+      const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+        getChildren: () => [tracked], sessionId, switchesThisTurn: 0,
+        classification: {
+          kind: 'auth_expired', serviceId: selectionA.serviceId, profileId: selectionA.activeProfileId,
+          groupId: selectionA.groupId, groupGeneration: selectionA.generation, source: 'structured_provider_error',
+          resetsAtMs: null, retryAfterMs: null, planType: null, rateLimits: null,
+        },
+        credentialRefreshService: coordinator, switchCoordinator: null, wakePendingRefresh: gate.authFailed,
+      });
+      expect(result.status).toBe('credential_refreshed');
+      expect(onAuthUpdated).toHaveBeenCalledWith(expect.objectContaining({
+        binding: expect.objectContaining({ profileId: selectionA.activeProfileId }),
+        affectedTargets: expect.arrayContaining([expect.objectContaining({ pid: tracked.pid })]),
+      }));
+      expect(signal.mock.calls).toEqual([['auth_failed']]);
+      // Distribution may notify again after the rejection has been consumed.
+      // The first signal must precede any ordinary idle probe.
+      expect(signal).toHaveBeenCalledBefore(read);
+    } finally {
+      gate.stop();
     }
   });
 
@@ -6273,6 +6371,7 @@ afterEach(() => {
       refreshWindowMs: 60_000,
       refreshLeaseMs: 30_000,
       now: () => now,
+      resolveProjectedCredentialHealth: () => ({ kind: 'present_but_unusable', status: 'needs_reauth' }),
     });
 
     coordinator.registerSpawnTarget({
@@ -6287,9 +6386,8 @@ afterEach(() => {
     await seedAdmittedCodexHomeSource(activeServerDir);
 
     await expect(coordinator.tickOnce()).resolves.toBeUndefined();
-
-    expect(api.readConnectedServiceCredentialHealth).toHaveBeenCalledWith({ serviceId: 'openai-codex', profileId: 'work' });
     expect(api.listConnectedServiceProfiles).not.toHaveBeenCalled();
+
     expect(api.acquireConnectedServiceRefreshLease).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(api.updateConnectedServiceCredentialHealth).toHaveBeenCalledWith({
@@ -6306,7 +6404,7 @@ afterEach(() => {
     });
   });
 
-  it('backs off scheduled reconnect-required reprobes after a failed probe', async () => {
+  it.each(['pushed', 'unknown', 'stale usable'] as const)('backs off reconnect-required reprobes with %s health after a transient failure', async (projection) => {
     const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-refresh-needs-reauth-backoff-');
     const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-refresh-needs-reauth-backoff-');
 
@@ -6317,12 +6415,14 @@ afterEach(() => {
     if (credentials.encryption.type !== 'legacy') throw new Error('fixture');
 
     let now = 1_000_000;
+    const expiresAt = now + 30_000;
+    let credentialRevision = 'csr_abcdefghijklmnopqrstuv';
     const record = buildConnectedServiceCredentialRecord({
       now,
       serviceId: 'openai-codex',
       profileId: 'work',
       kind: 'oauth',
-      expiresAt: now + 30_000,
+      expiresAt,
       oauth: {
         accessToken: 'old-access',
         refreshToken: 'invalid-refresh',
@@ -6343,8 +6443,9 @@ afterEach(() => {
 
     const api = {
       getConnectedServiceCredentialSealed: vi.fn(async () => ({
+        credentialRevision,
         sealed: { format: 'account_scoped_v1', ciphertext: sealedCiphertext },
-        metadata: { kind: 'oauth', providerEmail: null, providerAccountId: 'acct', expiresAt: now + 30_000 },
+        metadata: { kind: 'oauth', providerEmail: null, providerAccountId: 'acct', expiresAt },
       })),
       readConnectedServiceCredentialHealth: vi.fn(async () => ({ kind: 'found' as const, status: 'needs_reauth' as const, health: null })),
       listConnectedServiceProfiles: vi.fn(async () => {
@@ -6374,6 +6475,11 @@ afterEach(() => {
       refreshWindowMs: 60_000,
       refreshLeaseMs: 30_000,
       now: () => now,
+      resolveProjectedCredentialHealth: () => {
+        if (projection === 'pushed') return { kind: 'present_but_unusable', status: 'needs_reauth' };
+        if (projection === 'stale usable') return { kind: 'usable', status: 'connected' };
+        return { kind: 'unknown' };
+      },
       logRefreshDiagnostic,
     });
 
@@ -6386,6 +6492,33 @@ afterEach(() => {
       },
       materializationKey: 'session-1',
     });
+
+    if (projection === 'unknown') {
+      now -= 60_000;
+      await expect(coordinator.tickOnce()).resolves.toBeUndefined();
+      expect(api.listConnectedServiceProfiles).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      now += 60_000;
+    }
+
+    if (projection === 'stale usable') {
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        statusText: 'bad request',
+        text: async () => JSON.stringify({ error: 'invalid_grant' }),
+      });
+      await expect(coordinator.tickOnce()).rejects.toThrow('Connected services refresh tick failed');
+      expect(api.updateConnectedServiceCredentialHealth).toHaveBeenCalledWith(expect.objectContaining({
+        health: expect.objectContaining({ status: 'needs_reauth', reconnectRequired: true }),
+      }));
+      fetchMock.mockClear();
+      vi.mocked(api.updateConnectedServiceCredentialHealth).mockClear();
+      now += 30_000;
+      await expect(coordinator.tickOnce()).resolves.toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+      now += 30_000;
+    }
 
     await expect(coordinator.tickOnce()).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -6403,9 +6536,22 @@ afterEach(() => {
       reason: 'scheduled',
     }));
 
-    now += 30_000;
+    now += projection === 'stale usable' ? 270_000 : 30_000;
     await expect(coordinator.tickOnce()).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(api.updateConnectedServiceCredentialHealth).not.toHaveBeenCalled();
+    if (projection !== 'unknown') expect(api.listConnectedServiceProfiles).not.toHaveBeenCalled();
+
+    if (projection === 'stale usable') {
+      // A replacement from the credential authority retires the old revision's backoff.
+      credentialRevision = 'csr_0000000000000000000001';
+      await expect(coordinator.tickOnce()).rejects.toThrow('Connected services refresh tick failed');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(api.updateConnectedServiceCredentialHealth).toHaveBeenCalledWith(expect.objectContaining({
+        expectedCredentialRevision: credentialRevision,
+        health: expect.objectContaining({ status: 'refresh_failed_retryable', reconnectRequired: false }),
+      }));
+    }
   });
 
   it('returns an honest blocked-health spawn preflight result before the expiry-window shortcut', async () => {

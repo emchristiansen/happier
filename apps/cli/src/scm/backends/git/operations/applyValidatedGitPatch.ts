@@ -2,6 +2,7 @@ import type { ScmChangeApplyResponse } from '@happier-dev/protocol';
 import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 
 import { runScmCommand } from '../../../runtime';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 type GitPatchTarget = 'index' | 'worktree';
 
@@ -42,7 +43,7 @@ export async function applyValidatedGitPatch(input: {
             check: true,
         }),
         stdin: input.patch,
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: input.env,
     });
     if (!check.success) {
@@ -62,7 +63,7 @@ export async function applyValidatedGitPatch(input: {
             reverse: input.reverse,
         }),
         stdin: input.patch,
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: input.env,
     });
     return apply.success

@@ -50,7 +50,7 @@ describe.runIf(process.platform === 'linux')('wrapper reporter lineage from the 
         decisionId: 'd', proposalRevision: 1, profileId: 'alpha', reason: 'initial_sampled', fromProfileId: null,
         temperature: 1.5, offsetPercent: 10, probability: 0.5, decidedAtMs: 1, custody: 'reserved', observedReservationRevision: 1,
       } });
-      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: { pid: wrapperPid, processInstanceFingerprint: wrapperInstance }, nowMs: 2 });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: { pid: wrapperPid, processInstanceFingerprint: wrapperInstance }, launchKind: 'session_runner', nowMs: 2 });
       const runtime = runtimeOn(ledger);
 
       const tracked: TrackedSession = {

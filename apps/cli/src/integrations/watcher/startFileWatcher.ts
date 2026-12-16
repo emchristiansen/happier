@@ -1,22 +1,34 @@
 import { logger } from "@/ui/logger";
-import { delayUnrefAbortable } from "@/utils/time";
+import { cappedExponentialJitterDelay, delayUnrefAbortable } from "@/utils/time";
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 import { stat, watch } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 
 const DEFAULT_MISSING_PARENT_RETRY_DELAY_MS = 1_000;
-const DEFAULT_MISSING_PARENT_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s.
+const DEFAULT_MISSING_PARENT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// Delay before the first restart after a watch error; each further consecutive error doubles it, up to the maximum.
+// Eric, 2026-12-09: retries must never multiply load. The restart used to loop forever at a fixed 1 s.
 const DEFAULT_WATCH_RESTART_DELAY_MS = 1_000;
+const DEFAULT_WATCH_RESTART_MAX_DELAY_MS = TIMEOUT_FLOOR_MS;
+// Consecutive watch errors (with no change event between them) after which the watcher stops: about two minutes of
+// back-off at the delays above.
+const DEFAULT_WATCH_RESTART_MAX_CONSECUTIVE_FAILURES = 8;
 
 interface StartFileWatcherPolicy {
     missingParentRetryDelayMs: number;
     missingParentTimeoutMs: number;
     watchRestartDelayMs: number;
+    watchRestartMaxDelayMs: number;
+    watchRestartMaxConsecutiveFailures: number;
 }
 
 const DEFAULT_WATCHER_POLICY: StartFileWatcherPolicy = {
     missingParentRetryDelayMs: DEFAULT_MISSING_PARENT_RETRY_DELAY_MS,
     missingParentTimeoutMs: DEFAULT_MISSING_PARENT_TIMEOUT_MS,
     watchRestartDelayMs: DEFAULT_WATCH_RESTART_DELAY_MS,
+    watchRestartMaxDelayMs: DEFAULT_WATCH_RESTART_MAX_DELAY_MS,
+    watchRestartMaxConsecutiveFailures: DEFAULT_WATCH_RESTART_MAX_CONSECUTIVE_FAILURES,
 };
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -158,6 +170,7 @@ export function startFileWatcher(file: string, onFileChange: (file: string) => v
     const watcherPolicy = DEFAULT_WATCHER_POLICY;
 
     const watcherTask = (async () => {
+        let consecutiveFailures = 0;
         while (true) {
             try {
                 const fileExists = await waitForFileToExist({
@@ -181,6 +194,7 @@ export function startFileWatcher(file: string, onFileChange: (file: string) => v
                     if (abortController.signal.aborted) {
                         return;
                     }
+                    consecutiveFailures = 0;
                     logger.debug(`[FILE_WATCHER] File changed: ${file}`);
                     onFileChange(file);
                 }
@@ -188,8 +202,18 @@ export function startFileWatcher(file: string, onFileChange: (file: string) => v
                 if (abortController.signal.aborted) {
                     return;
                 }
-                logger.debug(`[FILE_WATCHER] Watch error: ${errorMessage(e)}, restarting watcher in ${watcherPolicy.watchRestartDelayMs}ms`);
-                await delayUnrefAbortable(watcherPolicy.watchRestartDelayMs, abortController.signal);
+                consecutiveFailures += 1;
+                if (consecutiveFailures >= watcherPolicy.watchRestartMaxConsecutiveFailures) {
+                    logger.debug(`[FILE_WATCHER] Watch error: ${errorMessage(e)}; stopping watcher for ${file} after ${consecutiveFailures} consecutive errors`);
+                    return;
+                }
+                const restartDelayMs = cappedExponentialJitterDelay(
+                    consecutiveFailures,
+                    watcherPolicy.watchRestartDelayMs,
+                    watcherPolicy.watchRestartMaxDelayMs,
+                );
+                logger.debug(`[FILE_WATCHER] Watch error: ${errorMessage(e)}, restarting watcher in ${restartDelayMs}ms`);
+                await delayUnrefAbortable(restartDelayMs, abortController.signal);
             }
         }
     })();

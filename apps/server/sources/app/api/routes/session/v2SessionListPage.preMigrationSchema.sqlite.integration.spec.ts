@@ -54,7 +54,7 @@ describe("session list on a pre-migration schema (SQLite integration)", () => {
                 data: {
                     accountId: ownerId,
                     tag: `tag-${randomUUID()}`,
-                    metadata: "{}",
+                    content: { create: { metadata: "{}" } },
                     seq: params.seq,
                     lastViewedSessionSeq: params.lastViewedSessionSeq,
                     meaningfulActivityAt: new Date(params.activityAt),

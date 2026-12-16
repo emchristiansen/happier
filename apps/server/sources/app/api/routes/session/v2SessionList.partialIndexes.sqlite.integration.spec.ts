@@ -222,7 +222,7 @@ describe("session list partial indexes (SQLite integration, real handlers)", () 
                     id: spec.id,
                     accountId: accountIds[spec.owner],
                     tag: `tag-${spec.id}`,
-                    metadata: "{}",
+                    content: { create: { metadata: "{}" } },
                     meaningfulActivityAt: spec.activity === "set" ? new Date(at(spec.k)) : null,
                     createdAt: new Date(spec.activity === "set" ? BASE_AT - spec.k * 1_000 : at(spec.k)),
                     archivedAt: spec.archived ? new Date(BASE_AT) : null,

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import {
   buildBrokerBridgeCallSource,
   CONNECTED_SERVICE_BROKER_LOADED_HANDSHAKE_PATH,
@@ -27,6 +28,13 @@ import {
  * revision yields a new managed fingerprint. The generated filename remains stable.
  */
 export const PI_BROKER_EXTENSION_VERSION = '1';
+
+/**
+ * Attempts the generated extension makes to deliver its load handshake before it gives up.
+ * Eric, 2026-12-09: retries are bounded and back off. With the doubling 250 ms back-off capped at 60 s, 20
+ * attempts span 12 to 18 minutes with jitter, past the Pi session-open budget (5 minutes) after which nobody reads the proof.
+ */
+export const PI_BROKER_LOAD_HANDSHAKE_MAX_ATTEMPTS = 20;
 
 function jsString(value: string): string {
   return JSON.stringify(value);
@@ -203,16 +211,29 @@ function buildOauthOverride(bridgeTag) {
 
 // Publish mandatory activation proof without blocking the Pi extension loader. Each request is
 // bounded, and a rejected/unreachable daemon remains eligible until this exact activation receives
-// an acknowledgement or the owning Pi process is stopped.
-const LOAD_HANDSHAKE_RETRY_MS = 250;
+// an acknowledgement, the owning Pi process is stopped, or the retries below run out.
+// Eric, 2026-12-09: retries are bounded and back off, so that they never multiply load. The retry
+// was a fixed 250 ms with no bound. It now doubles from 250 ms, is capped at 60 s (TIMEOUT_FLOOR_MS),
+// adds up to half again as jitter, and stops after LOAD_HANDSHAKE_MAX_ATTEMPTS attempts: 12 to 18
+// minutes, well past the Pi session-open budget (5 minutes) after which the proof is no longer read.
+const LOAD_HANDSHAKE_RETRY_BASE_MS = 250;
+const LOAD_HANDSHAKE_RETRY_MAX_MS = ${TIMEOUT_FLOOR_MS};
+const LOAD_HANDSHAKE_MAX_ATTEMPTS = ${PI_BROKER_LOAD_HANDSHAKE_MAX_ATTEMPTS};
 let handshakeSent = false;
+let handshakeAttempts = 0;
+function loadHandshakeRetryDelayMs(attempt) {
+  const exponential = Math.min(LOAD_HANDSHAKE_RETRY_MAX_MS, LOAD_HANDSHAKE_RETRY_BASE_MS * Math.pow(2, attempt - 1));
+  return Math.floor(exponential + Math.random() * exponential / 2);
+}
 async function sendLoadHandshake(providers) {
   if (handshakeSent) return;
+  if (handshakeAttempts >= LOAD_HANDSHAKE_MAX_ATTEMPTS) return;
   const selectionIdentity = process.env[SELECTION_IDENTITY_ENV];
   if (typeof selectionIdentity !== "string" || selectionIdentity.trim().length === 0) return;
   const loadNonce = process.env[LOAD_NONCE_ENV];
   if (typeof loadNonce !== "string" || loadNonce.trim().length === 0) return;
   if (providers.length === 0) return;
+  handshakeAttempts += 1;
   try {
     const daemonEndpoint = anthropicBridge.readCurrentBrokerEndpoint();
     const response = await fetch("http://127.0.0.1:" + daemonEndpoint.httpPort + LOADED_HANDSHAKE_PATH, {
@@ -226,15 +247,16 @@ async function sendLoadHandshake(providers) {
         pluginVersion: process.env[EXTENSION_VERSION_ENV] || EXTENSION_VERSION,
         processPid: process.pid,
       }),
-      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined,
+      // Eric, 2026-12-09: timeouts are at least 60 s (TIMEOUT_FLOOR_MS; was 2 s).
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(${TIMEOUT_FLOOR_MS}) : undefined,
     });
     if (response.ok) handshakeSent = true;
   } catch (error) {
     // The readiness owner reports a terminal failure if proof never arrives. Keep this producer
     // eligible for transient state-file, daemon-replacement, and transport failures in the meantime.
   } finally {
-    if (!handshakeSent) {
-      const retry = setTimeout(() => void sendLoadHandshake(providers), LOAD_HANDSHAKE_RETRY_MS);
+    if (!handshakeSent && handshakeAttempts < LOAD_HANDSHAKE_MAX_ATTEMPTS) {
+      const retry = setTimeout(() => void sendLoadHandshake(providers), loadHandshakeRetryDelayMs(handshakeAttempts));
       retry.unref?.();
     }
   }

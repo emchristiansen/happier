@@ -2,6 +2,7 @@ import type { ApiSessionClient } from '@/api/session/sessionClient';
 import type { PermissionMode } from '@/api/types';
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { hashObject } from '@/utils/deterministicJson';
+import type { PendingSteerClaimPass } from '@/agent/runtime/sessionInput/types';
 import { registerPermissionModeMessageQueueBinding, type InFlightSteerController } from '@/agent/runtime/permission/bindPermissionModeQueue';
 import { resolveAppendSystemPromptQueueKeyValue } from '@/agent/runtime/permission/appendSystemPromptField';
 import { readPermissionModeUpdatedAtFromMetadataSnapshot } from '@/agent/runtime/permission/permissionModeStateSync';
@@ -26,8 +27,11 @@ export function createPermissionModeQueueState(opts: {
   rebindSession: (session: ApiSessionClient) => void;
   getCurrentPermissionMode: () => PermissionMode | undefined;
   setCurrentPermissionMode: (mode: PermissionMode | undefined) => void;
+  guardPermissionModeRequests: (accept: (mode: PermissionMode) => boolean) => void;
   getCurrentPermissionModeUpdatedAt: () => number;
   setCurrentPermissionModeUpdatedAt: (updatedAt: number) => void;
+  /** Hand to the input consumer so its drain pass delivers held steers as one batch. */
+  steerClaimPass: PendingSteerClaimPass;
 } {
   const resolveQueueKey = opts.resolvePermissionModeQueueKey;
   const messageQueue = new MessageQueue2<{ permissionMode: PermissionMode; appendSystemPrompt?: string | null }, PermissionModeQueuedPrompt>(
@@ -38,6 +42,10 @@ export function createPermissionModeQueueState(opts: {
       }),
     {
       batcher: (messages) => combinePermissionModeQueuedPrompts(messages),
+      messageText: {
+        read: (prompt) => prompt.text,
+        replace: (prompt, text) => ({ ...prompt, text }),
+      },
     },
   );
 
@@ -46,6 +54,7 @@ export function createPermissionModeQueueState(opts: {
     opts.session.getMetadataSnapshot(),
   );
 
+  let acceptPermissionMode: ((mode: PermissionMode) => boolean) | undefined;
   const binding = registerPermissionModeMessageQueueBinding({
     session: opts.session,
     queue: messageQueue,
@@ -53,6 +62,7 @@ export function createPermissionModeQueueState(opts: {
     setCurrentPermissionMode: (mode) => {
       currentPermissionMode = mode;
     },
+    acceptPermissionMode: (mode) => acceptPermissionMode?.(mode) ?? true,
     inFlightSteer: opts.inFlightSteer ?? null,
   });
 
@@ -61,10 +71,12 @@ export function createPermissionModeQueueState(opts: {
     rebindSession: (session) => {
       binding.bindSession(session);
     },
+    steerClaimPass: binding.steerClaimPass,
     getCurrentPermissionMode: () => currentPermissionMode,
     setCurrentPermissionMode: (mode) => {
       currentPermissionMode = mode;
     },
+    guardPermissionModeRequests: (accept) => { acceptPermissionMode = accept; },
     getCurrentPermissionModeUpdatedAt: () => currentPermissionModeUpdatedAt,
     setCurrentPermissionModeUpdatedAt: (updatedAt) => {
       currentPermissionModeUpdatedAt = updatedAt;

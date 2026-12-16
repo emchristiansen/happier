@@ -38,6 +38,20 @@ async function loadStoreModule(): Promise<StoreModule | null> {
   return await import('./store').catch(() => null) as StoreModule | null;
 }
 
+it('keeps an unexpired spent family in the account source used for placement after a partial reading', async () => {
+  const { createProviderAccountUsageStore } = await import('./store');
+  const store = createProviderAccountUsageStore();
+  const weekly = { meterId: 'seven_day', label: 'Week', used: null, limit: null, unit: 'unknown' as const,
+    status: 'ok' as const, resetsAt: 5000, utilizationPct: 46, details: {} };
+  const fable = { ...weekly, meterId: 'seven_day_overage_included', utilizationPct: 100 };
+  const first = createSnapshot({ meters: [weekly, fable] });
+  store.recordSnapshot(first);
+  store.recordSnapshot({ ...first, fetchedAtMs: 2000, observedAtMs: 2000, meters: [weekly] });
+  expect(store.resolveRecordId(first.recordId)?.meters.map(m => m.meterId)).toEqual(['seven_day', 'seven_day_overage_included']);
+  store.recordSnapshot({ ...first, fetchedAtMs: 3000, observedAtMs: 3000, meters: [weekly, { ...fable, meterId: 'seven_day_fable', utilizationPct: 26 }] });
+  expect(store.resolveRecordId(first.recordId)?.meters.map(m => m.utilizationPct)).toEqual([46, 26]);
+});
+
 function createKey(accountSubjectId: string): ProviderAccountUsageRecordKeyV1 {
   return {
     providerId: 'claude',

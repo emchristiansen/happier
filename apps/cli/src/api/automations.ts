@@ -7,7 +7,7 @@ import {
   isAuthenticationStatus,
 } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
-import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, lazySchema } from '@happier-dev/protocol';
 
 const AutomationRunSummarySchema = lazySchema(() => z.object({
   id: z.string().min(1),
@@ -35,7 +35,7 @@ export async function runAutomationNow(params: Readonly<{
         Authorization: `Bearer ${params.token}`,
         ...(params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : {}),
       },
-      timeout: 15_000,
+      timeout: TIMEOUT_FLOOR_MS,
       validateStatus: () => true,
     },
   );

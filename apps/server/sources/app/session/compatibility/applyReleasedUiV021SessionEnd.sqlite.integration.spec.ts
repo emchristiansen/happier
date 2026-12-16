@@ -33,7 +33,7 @@ describe("released UI v0.2.1 Stop lifecycle compatibility", () => {
             data: {
                 accountId: owner.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: true,
                 lastActiveAt: new Date(1_000),
             },
@@ -70,7 +70,7 @@ describe("released UI v0.2.1 Stop lifecycle compatibility", () => {
             data: {
                 accountId: owner.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: true,
                 pendingPermissionRequestCount: 1,
                 pendingUserActionRequestCount: 1,

@@ -5,12 +5,11 @@ import { SessionSwitchAccountResultSchema, type SessionSwitchAccountRequest } fr
  */
 
 import { z } from 'zod';
-import { lazySchema } from '@happier-dev/protocol';
+import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 import { logger } from '@/ui/logger';
 import { readDaemonState, reclaimDeadDaemonPublication } from '@/persistence';
 import { Metadata } from '@/api/types';
-import { projectPath } from '@/projectPath';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { configuration } from '@/configuration';
 import { inspectDaemonPublicationPresence, probeDaemonAuthenticatedControl, type DaemonPublicationPresenceInspection } from './controlLiveness';
@@ -132,10 +131,26 @@ type DaemonPostOptions = DaemonControlRequestOptions & {
   runnerBoundarySource?: RunnerBoundarySource;
 };
 
-const DEFAULT_DAEMON_HTTP_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s: a slow but working daemon made callers resend the same control request.
+const DEFAULT_DAEMON_HTTP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_DAEMON_SPAWN_HTTP_TIMEOUT_MS = DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS;
-const DEFAULT_DAEMON_PING_TIMEOUT_MS = 3_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 3 s: a daemon whose event loop was busy for 3 s read as unreachable,
+// which drove start-wait loops and startup replacement of a working daemon.
+const DEFAULT_DAEMON_PING_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): the wait for a stopped daemon to exit before it is force-killed,
+// a grace before a forced kill after a deliberate stop, not a timeout that fails work.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const DEFAULT_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS = 12_000;
+// One liveness probe inside a stop-confirmation poll loop. A probe that does not answer reads as present and the
+// loop polls again; the loop's own wait is the timeout. A socket kept alive by a daemon that is closing can leave a
+// probe unanswered, so this stays at the old 3 s ping bound rather than the 60 s floor that would outlast the loop.
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): a probe inside the stop grace wait above, so it belongs with the
+// grace-period exceptions.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
+const STOP_CONFIRMATION_PROBE_TIMEOUT_MS = 3_000;
+// An exception to the 60 s floor (TIMEOUT_FLOOR_MS): how long a stopping daemon lets in-flight spawns finish before it
+// shuts down, a grace after a deliberate stop.
+// Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const DEFAULT_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS = 10_000;
 const DAEMON_STATE_FRESHNESS_GRACE_MS = 60_000;
 const DAEMON_LOCK_UNCLASSIFIED_STARTUP_GRACE_MS = 60_000;
@@ -251,6 +266,19 @@ function resolveDaemonPingTimeoutMs(): number {
     min: 100,
     max: 300_000,
   });
+}
+
+/**
+ * Wait for a stopped daemon to exit when no forced kill follows (stop-all): an explicit
+ * HAPPIER_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS, otherwise the 60 s floor. Eric, 2026-12-09: timeouts are at least
+ * 60 s; this wait was a fixed 2.5 s, whose expiry reported a working stop as failed and the operator retried it.
+ */
+export function resolveStoppedDaemonExitWaitMs(): number {
+  const rawExplicit = process.env[DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_ENV_KEY];
+  if (rawExplicit !== undefined && String(rawExplicit).trim().length > 0) {
+    return resolvePositiveIntValue(rawExplicit, TIMEOUT_FLOOR_MS, { min: 0, max: 300_000 });
+  }
+  return TIMEOUT_FLOOR_MS;
 }
 
 function resolveDaemonStopWaitForDeathTimeoutMs(): number {
@@ -677,6 +705,7 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   options: DaemonControlRequestOptions & { nativeProviderSource?: NativeProviderTurnSource } = {},
 ): Promise<{ error?: string } | any> {
   return await daemonPost('/connected-service-runtime-auth/failure', {
+    reportingPid: process.pid,
     ...(body.reportId ? { reportId: body.reportId } : {}),
     sessionId: body.sessionId,
     switchesThisTurn: body.switchesThisTurn ?? 0,
@@ -689,6 +718,10 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
     timeoutMs: null,
     ...options,
   });
+}
+
+export async function notifyDaemonClaudeProviderTaskActivity(sessionId: string): Promise<void> {
+  await daemonPost('/claude-provider-task-activity', { sessionId, pid: process.pid });
 }
 
 export async function notifyDaemonConnectedServiceTurnLifecycle(
@@ -1164,7 +1197,7 @@ export async function isDaemonRunningCurrentlyInstalledHappyVersion(params: Read
   try {
     const currentCliVersion = resolveComparableCliVersion({
       fallbackVersion: configuration.currentCliVersion,
-      projectRootPath: projectPath(),
+
       readFileSyncImpl: readFileSync,
     });
     
@@ -1250,6 +1283,9 @@ async function forceKillKnownDaemonPid(pid: number, observation?: PublishedDaemo
   }
 
   try {
+    // An exception to the 60 s floor (TIMEOUT_FLOOR_MS): 2 s after SIGTERM, then 2 s after SIGKILL, are graces of a
+    // deliberate forced stop, not timeouts that fail work.
+    // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
     process.kill(pid, 'SIGTERM');
     await waitForProcessDeath(pid, 2000).catch(() => {});
     if (isPidAliveBySignal(pid)) {
@@ -1356,7 +1392,10 @@ export function observePublishedDaemonOwner(
       });
     },
     async isPresent() {
-      const inspection = await inspectPublishedDaemonPresence(state);
+      const inspection = await inspectDaemonPublicationPresence({
+        ...state,
+        timeoutMs: Math.min(resolveDaemonPingTimeoutMs(), STOP_CONFIRMATION_PROBE_TIMEOUT_MS),
+      });
       if (inspection.status === 'running') {
         if (inspection.hiddenPid) hiddenPid = true;
         return true;

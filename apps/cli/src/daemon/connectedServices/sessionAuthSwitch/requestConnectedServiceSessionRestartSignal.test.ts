@@ -13,6 +13,14 @@ describe('requestConnectedServiceSessionRestartSignal', () => {
     vi.restoreAllMocks();
   });
 
+  it('allows a failed credential through the final open turn check', async () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    await expect(requestConnectedServiceSessionRestartSignal({
+      pid: 123, delayMs: 0, isTurnOpen: () => true, providerRestartDecision: () => 'auth_failed', onSignalFailure: () => {},
+    })).resolves.toEqual({ status: 'requested' });
+    expect(kill).toHaveBeenCalledOnce();
+  });
+
   it('refuses shutdown before consulting asynchronous signal authority', async () => {
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const shouldSignal = vi.fn(async () => true);

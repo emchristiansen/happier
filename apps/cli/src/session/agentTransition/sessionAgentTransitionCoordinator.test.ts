@@ -1,9 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
+import { ApiClient } from '@/api/api';
+import { createHttpStatusError } from '@/api/client/httpStatusError';
 import { installAxiosFastifyAdapter } from '@/testkit/http/axiosAdapter';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 
 import {
+  buildConnectedServiceCredentialRecord,
+  ConnectedServiceAuthGroupPolicyV1Schema,
+  type ConnectedServiceId,
   FeaturesResponseSchema,
   SessionStopOutcomeSchema,
   isSessionStopConfirmed,
@@ -12,6 +17,12 @@ import {
   type SessionStopOutcome,
 } from '@happier-dev/protocol';
 import type { SessionAgentTransitionRequestV1 } from '@happier-dev/protocol';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PerSessionAssignmentLedger, resolvePerSessionAssignmentLedgerPath } from '@/daemon/connectedServices/accountGroups/perSession/PerSessionAssignmentLedger';
+import { PerSessionAssignmentRuntime } from '@/daemon/connectedServices/accountGroups/perSession/PerSessionAssignmentRuntime';
+import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '@/daemon/connectedServices/accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 
 /**
  * Coordinator contract tests.
@@ -105,6 +116,114 @@ vi.mock('@/session/handoff/metadata/localAgentNativeResumeRecordStore', () => ({
 
 const { runSessionAgentTransition } = await import('./sessionAgentTransitionCoordinator');
 const { resolveCliFeatureDecision } = await import('@/features/featureDecisionService');
+
+function provideConnectedCredential(serviceId: ConnectedServiceId, profileId: string) {
+  vi.spyOn(ApiClient.prototype, 'getAccountEncryptionMode').mockResolvedValue('plain');
+  vi.spyOn(ApiClient.prototype, 'listConnectedServiceProfiles').mockResolvedValue({
+    serviceId, profiles: [{ profileId, status: 'connected' }],
+  });
+  return vi.spyOn(ApiClient.prototype, 'getConnectedServiceCredentialPlain').mockResolvedValue({
+    revisionSemantics: 'legacy_unfenced', credentialRevision: null,
+    content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
+      now: 0, serviceId, profileId, kind: 'token',
+      token: { token: 'fixture', providerAccountId: null, providerEmail: null },
+    }) },
+  });
+}
+
+/**
+ * Fork rule (Eric 2026-12-08; resolveConnectedServiceAuthForSpawn bindSpawnToProviderPools): a launch
+ * that names one account is bound to its provider's one pool, so an explicit account is admitted
+ * through that pool. The pool here is shared, with the named account active, so admission reads the
+ * same account the upstream test names.
+ */
+function provideProviderPool(serviceId: ConnectedServiceId, profileId: string) {
+  const group = {
+    v: 1 as const, serviceId, groupId: 'pool', activeProfileId: profileId, displayName: null,
+    runtimeStateRevision: 0, generation: 1,
+    policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({}),
+    state: { v: 1 as const },
+    members: [{ v: 1 as const, serviceId, groupId: 'pool', profileId, enabled: true, priority: 1,
+      state: { v: 1 as const }, createdAt: 1, updatedAt: 1 }],
+    createdAt: 1, updatedAt: 1,
+  };
+  vi.spyOn(ApiClient.prototype, 'listConnectedServiceAuthGroups').mockResolvedValue([group] as never);
+  vi.spyOn(ApiClient.prototype, 'getConnectedServiceAuthGroup').mockResolvedValue(group as never);
+  vi.spyOn(ApiClient.prototype, 'readConnectedServiceCredentialHealth')
+    .mockResolvedValue({ kind: 'found', status: 'connected', health: null });
+}
+
+/**
+ * A per-session Codex pool of members `a` and `b`, admitted through the real per-session ledger.
+ * `exhaustedModelByProfileId` gives a member a spent model-scoped meter, so it cannot serve that
+ * model (every scoped meter applies when no model is named).
+ */
+async function providePerSessionCodexPool(exhaustedModelByProfileId: Readonly<Record<string, string>> = {}) {
+  const serviceId = 'openai-codex' as const;
+  const member = (profileId: string, priority: number) => ({
+    v: 1 as const, serviceId, groupId: 'pool', profileId, enabled: true, priority,
+    state: { v: 1 as const }, createdAt: 1, updatedAt: 1,
+  });
+  const pool = {
+    v: 1 as const, serviceId, groupId: 'pool', activeProfileId: 'a', displayName: null,
+    runtimeStateRevision: 0, generation: 1,
+    policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ v: 1, strategy: 'per_session_softmax' }),
+    state: { v: 1 as const }, members: [member('a', 1), member('b', 2)], createdAt: 1, updatedAt: 1,
+  };
+  vi.spyOn(ApiClient.prototype, 'getAccountEncryptionMode').mockResolvedValue('plain');
+  vi.spyOn(ApiClient.prototype, 'listConnectedServiceAuthGroups').mockResolvedValue([pool] as never);
+  vi.spyOn(ApiClient.prototype, 'getConnectedServiceAuthGroup').mockResolvedValue(pool as never);
+  vi.spyOn(ApiClient.prototype, 'readConnectedServiceCredentialHealth')
+    .mockResolvedValue({ kind: 'found', status: 'connected', health: null });
+  vi.spyOn(ApiClient.prototype, 'getConnectedServiceCredentialPlain').mockImplementation(async ({ profileId }) => ({
+    revisionSemantics: 'legacy_unfenced', credentialRevision: null,
+    content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
+      now: 0, serviceId, profileId, kind: 'token',
+      token: { token: 'fixture', providerAccountId: null, providerEmail: null },
+    }) },
+  }));
+  const nowMs = Date.now();
+  const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+  for (const profileId of ['a', 'b']) {
+    const exhaustedModel = exhaustedModelByProfileId[profileId];
+    runtimeQuotaSnapshots.recordSnapshot({
+      serviceId, groupId: 'pool', profileId,
+      snapshot: {
+        v: 1, serviceId, profileId, fetchedAt: nowMs - 1, staleAfterMs: 300_000,
+        planLabel: 'Pro', accountLabel: `${profileId}@example.test`,
+        meters: [
+          { meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'unknown',
+            utilizationPct: 10, remainingPct: 90, resetsAt: nowMs + 600_000, status: 'ok', details: {} },
+          ...(exhaustedModel ? [{ meterId: `weekly-${exhaustedModel}`, label: exhaustedModel, used: null, limit: null,
+            unit: 'unknown' as const, utilizationPct: 100, remainingPct: 0, resetsAt: nowMs + 600_000,
+            status: 'ok' as const, details: {}, modelId: exhaustedModel }] : []),
+        ],
+      } as never,
+    });
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'transition-per-session-'));
+  const ledger = new PerSessionAssignmentLedger(resolvePerSessionAssignmentLedgerPath(dir));
+  const runtime = new PerSessionAssignmentRuntime({
+    ledger, ownerMachineId: 'machine-1', reservationApi: null, nowMs: () => Date.now(),
+    listLiveDecisions: () => [], listLiveSubjectIds: () => new Set(), probeRunnerPresence: async () => 'present',
+  });
+  const spawnDeps = runtime.spawnDeps;
+  const release = vi.fn(spawnDeps.releaseAfterDefinitePreLaunchFailure);
+  return {
+    ledger, release, runtimeQuotaSnapshots,
+    perSessionAssignment: { ...spawnDeps, releaseAfterDefinitePreLaunchFailure: release, uniformSample: () => 0 },
+  };
+}
+
+/** The pool ledger as the target launch sees it (the transition may release an unclaimed reservation after). */
+function readLedgerAtLaunch(pool: Readonly<{ ledger: PerSessionAssignmentLedger }>) {
+  const seen: ReturnType<PerSessionAssignmentLedger['list']>[] = [];
+  mocks.requestInactiveSessionResume.mockImplementation(async () => {
+    seen.push(pool.ledger.list());
+    return { ok: true };
+  });
+  return { map: <T>(read: (entry: ReturnType<PerSessionAssignmentLedger['list']>[number]) => T) => (seen[0] ?? []).map(read) };
+}
 
 const SESSION_ID = 'session-1';
 const LOCAL_ID = 'local-42';
@@ -418,6 +537,8 @@ describe('runSessionAgentTransition', () => {
       decision: resolveAgentSwitchingDecision({ status: 'ready', features: enabledAgentSwitchingFeatures }),
     });
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   describe('pre-effect rejections leave the source running', () => {
     it.each(['unrecognized-permission', '', 42])('rejects invalid authored permission %j before stopping the source', async (permissionMode) => {
@@ -876,6 +997,317 @@ describe('runSessionAgentTransition', () => {
         // id would point the target at the departed Agent's home.
         expect(written.connectedServiceMaterializationIdentityV1).not.toMatchObject({ id: 'csm_source' });
         expect(written.connectedServicesUpdatedAt).not.toBe(11);
+      });
+
+      describe('explicit account chosen before the switch', () => {
+        const ACCOUNT_DEFAULT_SETTINGS = {
+          connectedServicesDefaultAuthByAgentIdV1: {
+            v: 1,
+            bindingsByAgentId: {
+              codex: {
+                v: 1,
+                bindingsByServiceId: {
+                  'openai-codex': { source: 'connected', selection: 'group', groupId: 'happier' },
+                },
+              },
+            },
+          },
+        };
+
+        it('continues under the chosen account instead of the account default', async () => {
+          const read = provideConnectedCredential('openai-codex', 'codex2');
+          provideProviderPool('openai-codex', 'codex2');
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+          mocks.bootstrapAccountSettingsContext.mockResolvedValue({ settings: ACCOUNT_DEFAULT_SETTINGS });
+
+          await runSessionAgentTransition({
+            credentials,
+            deps: { connectedServiceAdmission: { api: await ApiClient.create(credentials) } },
+            request: request({
+              selection: {
+                v: 1,
+                agentId: 'codex',
+                connectedServices: {
+                  v: 1,
+                  bindingsByServiceId: {
+                    'openai-codex': { source: 'connected', selection: 'profile', profileId: 'codex2' },
+                  },
+                },
+              },
+            }),
+          });
+
+          const cutover = mocks.commitSessionAgentTransitionCutover.mock.calls[0]?.[0];
+          const written = JSON.parse(cutover.currentView.metadataCiphertext) as Record<string, unknown>;
+          const bindings = (written.connectedServices as { bindingsByServiceId: Record<string, unknown> })
+            .bindingsByServiceId;
+          expect(bindings['openai-codex']).toEqual({ source: 'connected', selection: 'profile', profileId: 'codex2' });
+          expect(bindings['claude-subscription']).toBeUndefined();
+          expect(written.connectedServiceMaterializationIdentityV1).toBeDefined();
+          expect(written.connectedServiceMaterializationIdentityV1).not.toMatchObject({ id: 'csm_source' });
+          expect(read).toHaveBeenCalledWith({ serviceId: 'openai-codex', profileId: 'codex2' });
+        });
+
+        describe('on a per-session pool', () => {
+          const codexPoolSelection = (modelId?: string) => request({
+            selection: {
+              v: 1, agentId: 'codex', ...(modelId ? { modelId } : {}),
+              connectedServices: { v: 1, bindingsByServiceId: {
+                'openai-codex': { source: 'connected', selection: 'group', groupId: 'pool' },
+              } },
+            },
+          });
+
+          it('releases the member it reserved, exactly once, when the source is busy', async () => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            mocks.waitForSessionIdle.mockResolvedValue({ ok: false, sessionId: SESSION_ID, idle: false, observedAt: 1 });
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            });
+            expect(result).toMatchObject({ type: 'rejected', code: 'source_not_idle' });
+            expect(pool.release).toHaveBeenCalledTimes(1);
+            expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+          });
+
+          it('reserves the member under the materialization identity the target launches with', async () => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const atLaunch = readLedgerAtLaunch(pool);
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            });
+            expect(result.type).toBe('accepted');
+            const cutover = mocks.commitSessionAgentTransitionCutover.mock.calls[0]?.[0];
+            const written = JSON.parse(cutover.currentView.metadataCiphertext) as Record<string, unknown>;
+            const identity = written.connectedServiceMaterializationIdentityV1 as { id: string };
+            expect(atLaunch.map((entry) => entry.sessionId)).toEqual([identity.id]);
+          });
+
+          it('admits only a member that can serve the selected model', async () => {
+            // a cannot serve gpt-5.2-codex-max; b cannot serve gpt-5.1-mini. Without the model,
+            // both scoped meters apply and no member is eligible.
+            const pool = await providePerSessionCodexPool({ a: 'gpt-5.2-codex-max', b: 'gpt-5.1-mini' });
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const atLaunch = readLedgerAtLaunch(pool);
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection('gpt-5.1-mini'),
+            });
+            expect(result.type).toBe('accepted');
+            expect(atLaunch.map((entry) => entry.proposal.profileId)).toEqual(['a']);
+          });
+
+          // The target never launches on these exits: the reservation this attempt made is released,
+          // exactly once, and only it.
+          it.each([
+            ['the pre-stop session read fails authentication', () => {
+              let reads = 0;
+              mocks.fetchSessionByIdCompat.mockImplementation(async () => {
+                reads += 1;
+                throw createHttpStatusError(401, 'expired');
+              });
+              return () => expect(reads).toBe(1);
+            }],
+            ['the source stop is unconfirmed', () => {
+              mocks.requestSessionStop.mockResolvedValue({ ok: true, sessionId: SESSION_ID, stopped: false });
+              return () => {};
+            }],
+            ['the input is suppressed after cutover', () => {
+              mocks.enqueuePendingQueueV2MessageViaHttp.mockResolvedValue({ didWrite: false, terminal: false, suppressed: true });
+              return () => expect(mocks.commitSessionAgentTransitionCutover).toHaveBeenCalled();
+            }],
+          ] as const)('releases the reservation it made when %s', async (_case, arrange) => {
+            const pool = await providePerSessionCodexPool();
+            primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+            const check = arrange();
+            await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: {
+                api: await ApiClient.create(credentials),
+                runtimeQuotaSnapshots: pool.runtimeQuotaSnapshots,
+                perSessionAssignment: pool.perSessionAssignment,
+              } },
+              request: codexPoolSelection(),
+            }).catch(() => null);
+            check();
+            expect(mocks.requestInactiveSessionResume).not.toHaveBeenCalled();
+            expect(pool.release).toHaveBeenCalledTimes(1);
+            expect(pool.ledger.list()).toEqual([]);
+          });
+        });
+
+        it('keeps the source running when the daemon has no connected-account admission port', async () => {
+          const read = provideConnectedCredential('openai-codex', 'codex2');
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+
+          const result = await runSessionAgentTransition({
+            credentials,
+            request: request({
+              selection: { v: 1, agentId: 'codex', connectedServices: { v: 1, bindingsByServiceId: {
+                'openai-codex': { source: 'connected', selection: 'profile', profileId: 'codex2' },
+              } } },
+            }),
+          });
+
+          expect(result).toMatchObject({
+            type: 'rejected', sourceEffect: 'none', code: 'connected_account_unavailable',
+          });
+          expect(read).not.toHaveBeenCalled();
+          expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+        });
+
+        it('keeps the source running when the selected account is confirmed missing', async () => {
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+          const selectedService = 'openai-codex';
+          provideProviderPool(selectedService, 'deleted');
+          const read = vi.spyOn(ApiClient.prototype, 'getConnectedServiceCredentialSealed').mockResolvedValue(null);
+          const profiles = vi.spyOn(ApiClient.prototype, 'listConnectedServiceProfiles')
+            .mockResolvedValue({ serviceId: selectedService, profiles: [] });
+          const mode = vi.spyOn(ApiClient.prototype, 'getAccountEncryptionMode').mockResolvedValue('e2ee');
+          try {
+            const result = await runSessionAgentTransition({
+              credentials,
+              deps: { connectedServiceAdmission: { api: await ApiClient.create(credentials) } },
+              request: request({
+                selection: {
+                  v: 1,
+                  agentId: 'codex',
+                  connectedServices: {
+                    v: 1,
+                    bindingsByServiceId: {
+                      [selectedService]: { source: 'connected', selection: 'profile', profileId: 'deleted' },
+                    },
+                  },
+                },
+              }),
+            });
+            expect(result).toMatchObject({
+              type: 'rejected', sourceEffect: 'none',
+              connectedServiceDiagnostic: { code: 'connected_service_profile_missing', profileId: 'deleted' },
+            });
+            expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+            expect(mocks.commitSessionAgentTransitionCutover).not.toHaveBeenCalled();
+          } finally {
+            mode.mockRestore();
+            profiles.mockRestore();
+            read.mockRestore();
+          }
+        });
+
+        it('recovers a selected group through launch policy before stopping the source', async () => {
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+          const serviceId = 'openai-codex' as const;
+          const groupId = 'happier';
+          const api = await ApiClient.create(credentials);
+          let activeProfileId = 'expired';
+          const getGroup = async () => ({
+            v: 1 as const, serviceId, groupId, activeProfileId, displayName: null, runtimeStateRevision: 0,
+            generation: activeProfileId === 'expired' ? 1 : 2,
+            policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({}),
+            state: { v: 1 as const },
+            members: ['expired', 'healthy'].map((profileId) => ({
+              v: 1 as const, serviceId, groupId, profileId, enabled: true, priority: 1,
+              state: { v: 1 as const }, createdAt: 1, updatedAt: 1,
+            })),
+            createdAt: 1, updatedAt: 1,
+          });
+          vi.spyOn(api, 'getConnectedServiceAuthGroup').mockImplementation(getGroup);
+          vi.spyOn(api, 'getAccountEncryptionMode').mockResolvedValue('plain');
+          // The fork reads the selected member's own credential health (exact key), not the profile list.
+          vi.spyOn(api, 'readConnectedServiceCredentialHealth')
+            .mockResolvedValue({ kind: 'found', status: 'connected', health: null });
+          const readCredential = vi.spyOn(api, 'getConnectedServiceCredentialPlain').mockImplementation(async ({ profileId }) => ({
+            revisionSemantics: 'legacy_unfenced', credentialRevision: null,
+            content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
+              now: 0, serviceId, profileId, kind: 'oauth', expiresAt: profileId === 'expired' ? 1 : null,
+              oauth: { accessToken: 'fixture', refreshToken: 'fixture', idToken: null, scope: null,
+                tokenType: 'Bearer', providerAccountId: null, providerEmail: null },
+            }) },
+          }));
+          const result = await runSessionAgentTransition({
+            credentials,
+            request: request({
+              selection: { v: 1, agentId: 'codex', connectedServices: { v: 1, bindingsByServiceId: {
+                [serviceId]: { source: 'connected', selection: 'group', groupId },
+              } } },
+            }),
+            deps: { connectedServiceAdmission: { api, createAuthGroupSwitchCoordinator: () => ({
+              switchBeforeTurn: async () => ({ status: 'no_eligible_member' }),
+              switchAfterClassifiedFailure: async (input: { sessionId?: string }) => {
+                expect(input.sessionId).toBe(SESSION_ID);
+                expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+                activeProfileId = 'healthy';
+                return { status: 'switched', activeProfileId, generation: 2 };
+              },
+            }) } },
+          });
+          expect(result.type).toBe('accepted');
+          expect(activeProfileId).toBe('healthy');
+          expect(readCredential).toHaveBeenLastCalledWith(expect.objectContaining({ serviceId, profileId: 'healthy' }));
+        });
+
+        it('honors an explicit native choice even when the account has a connected default', async () => {
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+          mocks.bootstrapAccountSettingsContext.mockResolvedValue({ settings: ACCOUNT_DEFAULT_SETTINGS });
+
+          await runSessionAgentTransition({
+            credentials,
+            request: request({
+              selection: {
+                v: 1,
+                agentId: 'codex',
+                connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'native' } } },
+              },
+            }),
+          });
+
+          const cutover = mocks.commitSessionAgentTransitionCutover.mock.calls[0]?.[0];
+          const written = JSON.parse(cutover.currentView.metadataCiphertext) as Record<string, unknown>;
+          expect(written.connectedServices).toBeUndefined();
+          expect(written.connectedServiceMaterializationIdentityV1).toBeUndefined();
+        });
+
+        it('rejects before any effect when the choice names a service the target Agent does not support', async () => {
+          primeHappyPath(sourceMetadata({ ...SOURCE_BOUND }));
+
+          const result = await runSessionAgentTransition({
+            credentials,
+            request: request({
+              selection: {
+                v: 1,
+                agentId: 'codex',
+                connectedServices: {
+                  v: 1,
+                  bindingsByServiceId: {
+                    'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'team' },
+                  },
+                },
+              },
+            }),
+          });
+
+          expect(result).toEqual({ type: 'rejected', code: 'connected_account_unsupported', sourceEffect: 'none' });
+          expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+          expect(mocks.commitSessionAgentTransitionCutover).not.toHaveBeenCalled();
+        });
       });
 
       it('leaves the target on native auth when the account configures no default for it', async () => {
@@ -1683,6 +2115,7 @@ describe('runSessionAgentTransition', () => {
         agentId: 'claude',
         identity: { v: 1, vendorResumeId: 'claude-native-1' },
         departureSeqInclusive: 100,
+        auth: { profilesByServiceId: {}, materializationIdentity: null },
       });
       // Control: the brief runs to the POST-stop head, so the fixture really
       // does distinguish the two.
@@ -1763,7 +2196,7 @@ describe('runSessionAgentTransition', () => {
       expect(mocks.readAgentNativeResumeRecord).toHaveBeenCalledWith({
         happierSessionId: SESSION_ID,
         agentId: 'codex',
-      });
+      }, { requireConclusiveAbsence: true });
       expect(readSeedSource()).not.toHaveProperty('returningAgentLastSeenSeq');
       // And the boundary records no bound either: this one genuinely had none,
       // so a later rebuild of it IS the full replay.
@@ -1800,6 +2233,78 @@ describe('runSessionAgentTransition', () => {
       // a flat resume key: exactly one Agent's key may be present.
       expect(written.claudeSessionId).toBe('claude-native-9');
       expect(written.codexSessionId).toBeUndefined();
+    });
+
+    it('returns to the same connected login using its recorded materialization and replay boundary', async () => {
+      provideConnectedCredential('claude-subscription', 'work');
+      provideProviderPool('claude-subscription', 'work');
+      primeHappyPath(codexSourceMetadata());
+      const materializationIdentity = { v: 1, id: 'csm_recorded' };
+      mocks.readAgentNativeResumeRecord.mockResolvedValue({
+        identity: { v: 1, vendorResumeId: 'claude-native-9' },
+        departureSeqInclusive: 55,
+        auth: { profilesByServiceId: { 'claude-subscription': 'work' }, materializationIdentity },
+      });
+
+      const result = await runSessionAgentTransition({
+        credentials,
+        deps: { connectedServiceAdmission: { api: await ApiClient.create(credentials) } },
+        request: request({
+          expectedCurrentAgentId: 'codex',
+          selection: {
+            v: 1, agentId: 'claude',
+            connectedServices: {
+              v: 1, bindingsByServiceId: {
+                'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' },
+              },
+            },
+          },
+        }),
+      });
+
+      expect(result.type).toBe('accepted');
+      expect(readCommittedDivider()?.returningAgentLastSeenSeqInclusive).toBe(55);
+      expect(readCommittedTargetView()).toMatchObject({
+        claudeSessionId: 'claude-native-9',
+        connectedServiceMaterializationIdentityV1: materializationIdentity,
+      });
+    });
+
+    it('starts a fresh conversation with the full replay when the owner chose an explicit account', async () => {
+      provideConnectedCredential('claude-subscription', 'claude1');
+      provideProviderPool('claude-subscription', 'claude1');
+      // The record names a conversation but not the account that produced it, and a connected
+      // account keeps its own provider home. Reusing it under an account the owner picked
+      // deliberately could resume a conversation that account cannot see, or silently start an
+      // empty one while the brief is bounded to the away delta. An unconfirmable record is ignored.
+      primeHappyPath(codexSourceMetadata());
+      mocks.readAgentNativeResumeRecord.mockResolvedValue({
+        identity: { v: 1, vendorResumeId: 'claude-native-9' },
+        departureSeqInclusive: 55,
+      });
+
+      const result = await runSessionAgentTransition({
+        credentials,
+        deps: { connectedServiceAdmission: { api: await ApiClient.create(credentials) } },
+        request: request({
+          expectedCurrentAgentId: 'codex',
+          selection: {
+            v: 1,
+            agentId: 'claude',
+            connectedServices: {
+              v: 1,
+              bindingsByServiceId: {
+                'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'claude1' },
+              },
+            },
+          },
+        }),
+      });
+
+      expect(result).toEqual({ type: 'accepted', localId: LOCAL_ID });
+      expect(readSeedSource()).not.toHaveProperty('returningAgentLastSeenSeq');
+      expect(readCommittedDivider()).not.toHaveProperty('returningAgentLastSeenSeqInclusive');
+      expect(readCommittedTargetView().claudeSessionId).toBeUndefined();
     });
 
     it('refuses a recorded id the shared eligibility owner will not resume', async () => {

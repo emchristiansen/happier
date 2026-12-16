@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createServerUrlComparableKey } from '@happier-dev/protocol';
+import { createServerUrlComparableKey, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { resolveServingThisComputerService } from '@happier-dev/cli-common/service';
 import { decodeJwtPayload } from '@/cloud/decodeJwtPayload';
 import { configuration } from '@/configuration';
@@ -14,7 +14,7 @@ import {
   reclaimDeadDaemonPublication,
 } from '@/persistence';
 import { logger } from '@/ui/logger';
-import { DaemonStopIncompleteError, inspectDaemonLockStartupProgress, inspectPublishedDaemonPresence, observePublishedDaemonOwner } from './controlClient';
+import { DaemonStopIncompleteError, inspectDaemonLockStartupProgress, inspectPublishedDaemonPresence, observePublishedDaemonOwner, resolveStoppedDaemonExitWaitMs } from './controlClient';
 import type { DaemonPublicationPresenceInspection } from './controlLiveness';
 import type { PublishedDaemonOwnerObservation } from './controlClient';
 import { resolveDaemonServiceInstallationSnapshotFromEnv } from '@/daemon/service/cli';
@@ -321,7 +321,8 @@ async function stopDaemonViaHttpBestEffort(state: NormalizedDaemonState, opts: S
   try {
     const rawTimeout = process.env.HAPPIER_DAEMON_HTTP_TIMEOUT;
     const parsedTimeout = typeof rawTimeout === 'string' ? Number.parseInt(rawTimeout, 10) : Number.NaN;
-    const timeout = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 10_000;
+    // Eric, 2026-12-09: timeouts are at least 60 s. The default was 10 s.
+    const timeout = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : TIMEOUT_FLOOR_MS;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (state.controlToken) headers['x-happier-daemon-token'] = state.controlToken;
 
@@ -419,7 +420,7 @@ export async function stopAllDaemonsBestEffort(opts: StopDaemonOptions = {}): Pr
         continue;
       }
       observation.acknowledgeStop();
-      if (!await waitForProcessDeath(observation, 2500)) {
+      if (!await waitForProcessDeath(observation, resolveStoppedDaemonExitWaitMs())) {
         incomplete ??= new DaemonStopIncompleteError({ reason: 'graceful_stop_unconfirmed', pid: state.pid });
         continue;
       }
@@ -486,7 +487,7 @@ export async function reapCurrentLifecycleDaemonOrphansBeforeStart(
     }
 
     observation.acknowledgeStop();
-    const exited = await waitForProcessDeath(observation, 2500);
+    const exited = await waitForProcessDeath(observation, resolveStoppedDaemonExitWaitMs());
     if (!exited) {
       failedPids.add(state.pid);
       continue;

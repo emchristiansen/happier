@@ -1,3 +1,4 @@
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
@@ -95,11 +96,10 @@ const V1_SESSION_LIST_ROW_SELECT = {
     meaningfulActivityAt: true,
     archivedAt: true,
     encryptionMode: true,
-    metadata: true,
     metadataVersion: true,
-    agentState: true,
     agentStateVersion: true,
     lastViewedSessionSeq: true,
+    ...SESSION_CONTENT_SELECT,
     unreadSince: true,
     pendingPermissionRequestCount: true,
     pendingUserActionRequestCount: true,
@@ -123,7 +123,7 @@ const V1_SESSION_LIST_ROW_SELECT = {
     lastActiveAt: true,
 } as const satisfies Prisma.SessionSelect;
 
-function createV1SessionShareSelect(sessionSelect: Prisma.SessionSelect): Prisma.SessionShareSelect {
+function createV1SessionShareSelect<S extends Prisma.SessionSelect>(sessionSelect: S) {
     return {
         accessLevel: true,
         canApprovePermissions: true,
@@ -131,7 +131,7 @@ function createV1SessionShareSelect(sessionSelect: Prisma.SessionSelect): Prisma
         sharedByUserId: true,
         sharedByUser: { select: PROFILE_SELECT },
         session: { select: sessionSelect },
-    };
+    } as const satisfies Prisma.SessionShareSelect;
 }
 
 const V1_SESSION_LIST_ROW_LEGACY_SELECT = omitSessionListProjectionFallbackColumns(V1_SESSION_LIST_ROW_SELECT);
@@ -203,9 +203,9 @@ export function registerSessionListingRoutes(app: Fastify) {
                 activeAt: v.lastActiveAt.getTime(),
                 archivedAt: v.archivedAt?.getTime() ?? null,
                 encryptionMode: v.encryptionMode === "plain" ? "plain" : "e2ee",
-                metadata: v.metadata,
+                metadata: readSessionContent(v.content, v.id).metadata,
                 metadataVersion: v.metadataVersion,
-                agentState: v.agentState,
+                agentState: readSessionContent(v.content, v.id).agentState,
                 agentStateVersion: v.agentStateVersion,
                 lastViewedSessionSeq: v.lastViewedSessionSeq ?? null,
                 unreadSince: v.unreadSince?.getTime() ?? null,
@@ -235,9 +235,9 @@ export function registerSessionListingRoutes(app: Fastify) {
                     activeAt: v.lastActiveAt.getTime(),
                     archivedAt: v.archivedAt?.getTime() ?? null,
                     encryptionMode: v.encryptionMode === "plain" ? "plain" : "e2ee",
-                    metadata: v.metadata,
+                    metadata: readSessionContent(v.content, v.id).metadata,
                     metadataVersion: v.metadataVersion,
-                    agentState: v.agentState,
+                    agentState: readSessionContent(v.content, v.id).agentState,
                     agentStateVersion: v.agentStateVersion,
                     lastViewedSessionSeq: v.lastViewedSessionSeq ?? null,
                     unreadSince: v.unreadSince?.getTime() ?? null,

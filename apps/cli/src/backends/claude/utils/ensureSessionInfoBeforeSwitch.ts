@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 export async function ensureSessionInfoBeforeSwitch(params: {
   session: {
     sessionId: string | null;
@@ -20,7 +21,7 @@ export async function ensureSessionInfoBeforeSwitch(params: {
   });
 
   await params.session.waitForSessionFound({
-    timeoutMs: 2000,
+    timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s).
     requireTranscriptPath: needsTranscriptPath,
   });
 }

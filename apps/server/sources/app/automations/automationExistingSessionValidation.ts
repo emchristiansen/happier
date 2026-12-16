@@ -4,6 +4,7 @@ import { openPlainAccountSettingsDbValue } from "@/app/encryption/accountSetting
 
 import type { AutomationTargetType } from "./automationTypes";
 import { AutomationValidationError } from "./automationValidation";
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 
 type ExistingSessionTemplate = Readonly<{
     existingSessionId: string;
@@ -66,7 +67,7 @@ export async function validateExistingSessionAutomationTargetTx(params: {
         select: {
             id: true,
             encryptionMode: true,
-            metadata: true,
+            ...SESSION_CONTENT_SELECT,
         },
     });
     const account = await params.tx.account.findUnique({
@@ -76,9 +77,10 @@ export async function validateExistingSessionAutomationTargetTx(params: {
     if (!session) {
         throw new AutomationValidationError("existing session target does not exist");
     }
+    const { metadata } = readSessionContent(session.content, session.id);
     if (isOpaqueStoredSessionMetadata({
         encryptionMode: session.encryptionMode,
-        metadata: session.metadata,
+        metadata,
     })) {
         return;
     }
@@ -87,7 +89,7 @@ export async function validateExistingSessionAutomationTargetTx(params: {
         dbValue: account?.settings ?? null,
     });
     const eligibility = evaluateExistingSessionAutomationEligibility({
-        metadata: session.metadata,
+        metadata,
         accountSettings: accountSettingsEnvelope?.t === "plain" && accountSettingsEnvelope.v && typeof accountSettingsEnvelope.v === "object"
             ? accountSettingsEnvelope.v as Record<string, unknown>
             : null,

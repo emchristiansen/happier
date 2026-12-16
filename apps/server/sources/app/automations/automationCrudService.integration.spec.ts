@@ -387,7 +387,7 @@ describe("automationCrudService (integration)", () => {
             data: {
                 tag: "unsupported-session",
                 accountId: account.id,
-                metadata: JSON.stringify({ flavor: "unknown-local-backend" }),
+                content: { create: { metadata: JSON.stringify({ flavor: "unknown-local-backend" }) } },
                 active: true,
             },
             select: { id: true },
@@ -426,7 +426,7 @@ describe("automationCrudService (integration)", () => {
             data: {
                 tag: "active-session",
                 accountId: account.id,
-                metadata: JSON.stringify({ flavor: "claude", claudeSessionId: "claude-session-1" }),
+                content: { create: { metadata: JSON.stringify({ flavor: "claude", claudeSessionId: "claude-session-1" }) } },
                 active: false,
             },
             select: { id: true },
@@ -476,7 +476,7 @@ describe("automationCrudService (integration)", () => {
                 tag: "encrypted-session",
                 accountId: account.id,
                 encryptionMode: "e2ee",
-                metadata: "opaque-ciphertext-metadata",
+                content: { create: { metadata: "opaque-ciphertext-metadata" } },
                 active: true,
             },
             select: { id: true },
@@ -525,7 +525,7 @@ describe("automationCrudService (integration)", () => {
             data: {
                 tag: "disabled-session",
                 accountId: account.id,
-                metadata: JSON.stringify({ flavor: "claude", claudeSessionId: "claude-session-disabled" }),
+                content: { create: { metadata: JSON.stringify({ flavor: "claude", claudeSessionId: "claude-session-disabled" }) } },
                 active: true,
             },
             select: { id: true },

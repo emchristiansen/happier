@@ -21,6 +21,7 @@ const currentPublisher: Extract<CurrentPublisherResult, { status: "current" }> =
     status: "current" as const,
     runtimeActivityProjectionRead: { status: "invalid" as const, revision: null },
     committedFence: new Date(1_000),
+    publisherGeneration: 7n,
     sessionUpdatedAt: new Date(1_000),
 };
 // The database transaction is the system boundary mocked by this socket-owner test; the
@@ -457,7 +458,7 @@ describe("sessionUpdateHandler", () => {
         expect(callback).toHaveBeenCalledWith({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
         });
         expect(warn).toHaveBeenCalledWith(
             {
@@ -584,7 +585,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: new Date(1_000),
+                publisherGeneration: 7n,
             },
             trustedSourceTimestamps: { createdAt: 1234, updatedAt: 1567 },
             trustedTranscriptObservationProvenance: { kind: "non_dependent", source: "history" },
@@ -709,7 +710,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: "invalid-params" }));
@@ -1508,6 +1509,117 @@ describe("sessionUpdateHandler", () => {
         expect(buildNewMessageUpdate).not.toHaveBeenCalled();
     });
 
+    it("joins a retried materialization to the equal one still outstanding, and runs a different one on its own", async () => {
+        let releaseMessage!: () => void;
+        createSessionMessage.mockImplementationOnce(async () => await new Promise((resolve) => {
+            releaseMessage = () => resolve({ ok: false, error: "invalid-params" });
+        }));
+        const socket = createFakeSocket();
+        registerSessionUpdateHandler(
+            "user-1",
+            socket as any,
+            { connectionType: "session-scoped", socket: socket as any, userId: "user-1", sessionId: "s-retry" } as any,
+            {
+                presence: { resolveCurrentPublisher, runAsCurrentPublisher, runAsCurrentPublisherInTx },
+                binding: { accountId: "user-1", machineId: "machine-1", sessionId: "s-retry" },
+            },
+        );
+        const heldMessage = getSocketHandler(socket, "message")({
+            sid: "s-retry",
+            message: { t: "plain", v: { type: "agent", text: "held" } },
+        }, vi.fn());
+        // The held message holds the socket's queue once it reaches the write.
+        await vi.waitFor(() => expect(typeof releaseMessage).toBe("function"));
+
+        const request = {
+            sid: "s-retry",
+            deliveryState: "provider",
+            deliveryTiming: "after_foreground_ready",
+            foregroundState: "ready",
+        };
+        // The same request with its keys in another order is the same request.
+        const retried = {
+            foregroundState: "ready",
+            deliveryTiming: "after_foreground_ready",
+            deliveryState: "provider",
+            sid: "s-retry",
+        };
+        const different = { ...request, deliveryTiming: "after_runtime_idle" };
+        const first = vi.fn();
+        const retry = vi.fn();
+        const other = vi.fn();
+        const handler = getSocketHandler(socket, "pending-materialize-next");
+        const pending = [
+            handler(request, first),
+            handler(retried, retry),
+            handler(different, other),
+        ];
+
+        releaseMessage();
+        await Promise.all([heldMessage, ...pending]);
+
+        // One claim for the request and its retry, one for the different request.
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(2);
+        expect(first).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledWith(first.mock.calls[0]![0]);
+        expect(other).toHaveBeenCalledOnce();
+
+        // Once answered, the same request runs again.
+        const later = vi.fn();
+        await handler(request, later);
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(3);
+        expect(later).toHaveBeenCalledOnce();
+    });
+
+    it("answers every joined materialization with the claim's error, then runs the same request again", async () => {
+        let releaseMessage!: () => void;
+        createSessionMessage.mockImplementationOnce(async () => await new Promise((resolve) => {
+            releaseMessage = () => resolve({ ok: false, error: "invalid-params" });
+        }));
+        const socket = createFakeSocket();
+        registerSessionUpdateHandler(
+            "user-1",
+            socket as any,
+            { connectionType: "session-scoped", socket: socket as any, userId: "user-1", sessionId: "s-retry-error" } as any,
+            {
+                presence: { resolveCurrentPublisher, runAsCurrentPublisher, runAsCurrentPublisherInTx },
+                binding: { accountId: "user-1", machineId: "machine-1", sessionId: "s-retry-error" },
+            },
+        );
+        const heldMessage = getSocketHandler(socket, "message")({
+            sid: "s-retry-error",
+            message: { t: "plain", v: { type: "agent", text: "held" } },
+        }, vi.fn());
+        await vi.waitFor(() => expect(typeof releaseMessage).toBe("function"));
+
+        materializeNextPendingMessageForCurrentPublisher.mockRejectedValueOnce(new Error("claim failed"));
+        const request = {
+            sid: "s-retry-error",
+            deliveryState: "provider",
+            deliveryTiming: "after_foreground_ready",
+            foregroundState: "ready",
+        };
+        const first = vi.fn();
+        const retry = vi.fn();
+        const handler = getSocketHandler(socket, "pending-materialize-next");
+        const pending = [handler(request, first), handler(request, retry)];
+        releaseMessage();
+        await Promise.all([heldMessage, ...pending]);
+
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledOnce();
+        expect(first).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry).toHaveBeenCalledWith(first.mock.calls[0]![0]);
+        expect(first.mock.calls[0]![0]).toMatchObject({ ok: false });
+
+        // The error cleared the outstanding request: the same request makes a claim of its own.
+        const later = vi.fn();
+        await handler(request, later);
+        expect(materializeNextPendingMessageForCurrentPublisher).toHaveBeenCalledTimes(2);
+        expect(later).toHaveBeenCalledOnce();
+    });
+
     it("sends no early refusal while the socket mutation queue is held, and answers once with the claim's own result when it completes in its place", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000);
@@ -1591,7 +1703,7 @@ describe("sessionUpdateHandler", () => {
         expect(callback).toHaveBeenCalledWith({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
         });
         expect(materializeNextPendingMessageForCurrentPublisher).not.toHaveBeenCalled();
     });

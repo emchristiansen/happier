@@ -1609,7 +1609,7 @@ describe('Claude subscription placement', () => {
     });
     const early = state(2000, 2);
     const late = state(3000, 20);
-    expect(early.quotaSnapshot?.meters?.map(row => row.meterId)).toEqual(['seven_day']);
+    expect(early.quotaSnapshot?.meters?.map(row => row.meterId)).toEqual(['seven_day', 'five_hour']);
     const result = selectConnectedServiceAuthGroupCandidate({
       group, nowMs: 1000, quotaFreshnessMs: 60000, activeProfileId: null, policy: basePolicy,
       members: [member('early', 1, 0), member('late', 2, 0)], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,

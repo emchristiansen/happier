@@ -3,11 +3,21 @@ import { structuredPatch } from 'diff';
 import { buildPlaceholderUnifiedDiff } from './derivePendingNormalizedToolChange';
 
 /**
- * CPU guards for local diff computation on oversized files. Whichever trips first aborts the
- * diff and degrades the file to a truncated placeholder.
+ * CPU guards for local diff computation on oversized files, both bounds on the work rather than on time.
+ * A file over either degrades to a truncated placeholder.
+ *
+ * DIFF_MAX_EDIT_LENGTH caps the edit distance jsdiff explores (unchanged).
+ *
+ * DIFF_MAX_INPUT_BYTES caps the old and new texts together before any diff is computed.
+ * Eric, 2026-12-09: timeouts are at least 60 s; the 1 s jsdiff time limit this replaces was under that floor, and
+ * raising it would let one oversized file block the event loop for a minute.
+ * Bounding the input instead keeps the synchronous diff short: jsdiff works in O((N+M) x D) line steps, so 256 KiB
+ * (some 6,000 source lines at about 40 bytes a line) with D at most DIFF_MAX_EDIT_LENGTH stays near 10^7 steps.
+ * Chosen by the runtime engineer on 2026-12-10 from that estimate, not a measurement; measure the diff time of a
+ * 256 KiB pair with a large edit distance on the workstation before raising it.
  */
-const DIFF_MAX_EDIT_LENGTH = 10_000;
-const DIFF_TIMEOUT_MS = 1_000;
+export const DIFF_MAX_EDIT_LENGTH = 10_000;
+export const DIFF_MAX_INPUT_BYTES = 256 * 1024;
 const DIFF_CONTEXT_LINES = 3;
 
 export type TurnDiffFileEntry = Readonly<{
@@ -68,7 +78,6 @@ function computeBoundedUnifiedDiff(params: Readonly<{
             {
                 context: DIFF_CONTEXT_LINES,
                 maxEditLength: DIFF_MAX_EDIT_LENGTH,
-                timeout: DIFF_TIMEOUT_MS,
             },
         );
     } catch {
@@ -140,12 +149,14 @@ export function boundTurnDiffFiles(params: Readonly<{
                 remainingTurnBudget -= oldTextBytes + newTextBytes;
                 continue;
             }
-            const boundedDiff = computeBoundedUnifiedDiff({
-                filePath: entry.file_path,
-                oldText: entry.oldText!,
-                newText: entry.newText!,
-                maxBytes: allowed,
-            });
+            const boundedDiff = oldTextBytes + newTextBytes > DIFF_MAX_INPUT_BYTES
+                ? null
+                : computeBoundedUnifiedDiff({
+                    filePath: entry.file_path,
+                    oldText: entry.oldText!,
+                    newText: entry.newText!,
+                    maxBytes: allowed,
+                });
             if (boundedDiff !== null) {
                 files.push({
                     file_path: entry.file_path,

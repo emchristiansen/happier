@@ -22,12 +22,14 @@ import {
     runGitlabCliCommand,
 } from './gitlabCliDetection';
 import { mapGitlabMergeRequest } from './gitlabMergeRequestMapping';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
-const DEFAULT_GITLAB_CLI_MR_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; the env override is also held at the floor.
+const DEFAULT_GITLAB_CLI_MR_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveGitlabCliMrTimeoutMs(): number {
     const parsed = Number(String(process.env.HAPPIER_GITLAB_CLI_MR_TIMEOUT_MS ?? '').replaceAll('_', '').trim());
-    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : DEFAULT_GITLAB_CLI_MR_TIMEOUT_MS;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, Math.trunc(parsed)) : DEFAULT_GITLAB_CLI_MR_TIMEOUT_MS;
 }
 
 function buildRepoSelector(provider: ScmHostingProvider): string {

@@ -1,8 +1,10 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
+
 import { delay } from "@/utils/runtime/delay";
 import { sqliteWriteTurns, type SqliteWriteTurn } from "@/storage/sqliteWriteTurns";
+import { timeTransactionStatements } from "@/storage/timedTransactionClient";
 import {
     readSqliteTransactionConfigFromEnv,
-    readSqliteWriteTurnHoldBoundMs,
     readTransactionMaxRetriesFromEnv,
     type SqliteTransactionConfig,
 } from "@/storage/sqliteTransactionConfig";
@@ -202,7 +204,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
         // The wait for the first attempt starts on arrival, so the slow-wait log covers the wait for a turn.
         const firstWait = beginWriteConnectionWait(registration);
         committed = await sqliteWriteTurns.run({
-            holdBoundMs: readSqliteWriteTurnHoldBoundMs(sqliteTransactionConfig),
+            bound: { kind: "transaction-start", timeoutMs: sqliteTransactionConfig.timeoutMs },
             callSite: () => writeConnectionActivity.callSiteOf(firstWait.token) ?? readAfterTxCallSite(registration),
             writer: async (turn) => await attemptUntilCommitted({
                 fn,
@@ -258,6 +260,7 @@ function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
                 waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
                 waiterCallSite: writeConnectionActivity.callSiteOf(token),
                 holders: writeConnectionActivity.holders(),
+                turnHolder: sqliteWriteTurns.holder(),
                 quietForMs: writeConnectionActivity.quietForMs(),
             },
             "A transaction has waited for the SQLite write connection past the slow-wait threshold",
@@ -295,9 +298,11 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     let noProgressReported = false;
     let wrapped = async (tx: Tx) => {
         transactionCallbackEntered = true;
+        params.turn?.transactionStarted();
         if (writeToken) writeConnectionActivity.acquired(writeToken);
         (tx as any)[symbol] = [];
-        let result = await fn(tx);
+        // On SQLite the body's statements are timed against the turn, for the write-connection diagnostics.
+        let result = await fn(sqliteTransactionConfig ? timeTransactionStatements(tx, sqliteWriteTurns) : tx);
         let callbacks = (tx as any)[symbol] as ScheduledAfterTxCallback[];
         return { result, callbacks };
     }
@@ -316,12 +321,16 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                 }
                 : {
                     isolationLevel: "Serializable" as const,
-                    timeout: 10_000,
+                    // Eric, 2026-12-09: timeouts are at least 60 s. The timeout was 10 s and the acquisition wait
+                    // was Prisma's default of 2 s; both now wait the floor before failing.
+                    timeout: TIMEOUT_FLOOR_MS,
+                    maxWait: TIMEOUT_FLOOR_MS,
                 };
             try {
                 return await db.$transaction(wrapped, txOpts);
             } finally {
                 if (attemptWait) endWriteConnectionWait(attemptWait);
+                params.turn?.transactionSettled();
             }
         } catch (e) {
             const acquisitionTimeout = isTransactionAcquisitionTimeout(e) && !transactionCallbackEntered;
@@ -329,11 +338,11 @@ async function attemptUntilCommitted<T>(params: Readonly<{
             if (acquisitionTimeout && sqliteTransactionConfig) {
                 writeConnectionActivity.recordAcquisitionTimeout();
                 // Waiting for the write connection is a wait, not a failure: nothing fails on elapsed time.
-                // The caller holds its turn, so only a write made outside `inTx`, or a statement a timed-out
-                // transaction left running, can hold the connection now. Ask again without spending a retry,
-                // until the connection is acquired. When the connection has not changed hands for longer than
-                // any `inTx` holder may keep it, report that once for this call as a typed diagnostic, and
-                // keep waiting.
+                // The caller holds its turn, and every statement `db` sends to the write client takes a turn too,
+                // so only a statement a timed-out transaction left running can hold the connection now.
+                // Ask again without spending a retry, until the connection is acquired. When the connection
+                // has not changed hands for longer than any `inTx` holder may keep it, report that once for
+                // this call as a typed diagnostic, and keep waiting.
                 const holdBoundMs = sqliteTransactionConfig.timeoutMs + sqliteTransactionConfig.maxWaitMs;
                 const quietForMs = writeConnectionActivity.quietForMs();
                 if (quietForMs >= holdBoundMs && !noProgressReported) {
@@ -343,6 +352,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                         quietForMs,
                         holdBoundMs,
                         holders: writeConnectionActivity.holders(),
+                        turnHolder: sqliteWriteTurns.holder(),
                     };
                     warn(
                         { module: "storage", event: "sqlite-write-connection-no-progress", stall, waitedMs: Date.now() - startedAtMs },

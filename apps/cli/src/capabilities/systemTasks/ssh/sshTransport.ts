@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
 
+import { TIMEOUT_FLOOR_SECONDS } from '@happier-dev/protocol';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. ssh gave up connecting after 10 s and dropped a peer silent for
+// 30 s (bootstrap, 15 s x 2) or 45 s (relay host, 15 s x 3); a transient stall then cut a long remote install short.
+export const SSH_CONNECT_TIMEOUT_SEC = TIMEOUT_FLOOR_SECONDS;
+/** Keep-alive interval; nothing fails when it elapses. */
+export const SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
+/** Unanswered keep-alives before ssh drops the peer: interval x count is the 60 s floor. */
+export const SSH_SERVER_ALIVE_COUNT_MAX = Math.ceil(TIMEOUT_FLOOR_SECONDS / SSH_SERVER_ALIVE_INTERVAL_SEC);
+
 export type SshAuth =
   | Readonly<{ mode: 'agent' }>
   | Readonly<{ mode: 'keyFile'; privateKeyPath: string }>

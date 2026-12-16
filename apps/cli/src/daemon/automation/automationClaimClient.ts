@@ -1,7 +1,12 @@
 import axios from 'axios';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { configuration } from '@/configuration';
 import type { AutomationClaimRunResponse, AutomationDaemonAssignmentsResponse } from './automationTypes';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s on every automation call: the worker retried with back-off, and a
+// claim that timed out after the server accepted it left a lease the next claim contended with.
+const AUTOMATION_HTTP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function authHeaders(token: string): Record<string, string> {
   return {
@@ -23,7 +28,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         {
           headers: authHeaders(token),
           params: { machineId },
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
       return response.data;
@@ -38,7 +43,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         },
         {
           headers: authHeaders(token),
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
       return response.data;
@@ -57,7 +62,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         },
         {
           headers: authHeaders(token),
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
     },
@@ -68,7 +73,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         { machineId: paramsStart.machineId },
         {
           headers: authHeaders(token),
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
     },
@@ -88,7 +93,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         },
         {
           headers: authHeaders(token),
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
     },
@@ -108,7 +113,7 @@ export function createAutomationClaimClient(params: { token: string }) {
         },
         {
           headers: authHeaders(token),
-          timeout: 15_000,
+          timeout: AUTOMATION_HTTP_TIMEOUT_MS,
         },
       );
     },

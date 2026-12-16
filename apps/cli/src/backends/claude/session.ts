@@ -20,6 +20,7 @@ import type { PushNotificationClient } from '@/api/pushNotifications';
 import { createHappierMcpBridge } from '@/agent/runtime/createHappierMcpBridge';
 import { applyRunnerMcpSessionContext } from '@/mcp/runtime/applyRunnerMcpSessionContext';
 import type { McpServerConfig } from '@/agent';
+import { projectClaudeMcpServers, type ClaudeMcpServerConfig } from '@/backends/claude/utils/projectClaudeMcpServers';
 import {
     type AccountSettings,
     SessionConnectedServiceAuthCurrentGroupTruthV1Schema,
@@ -37,6 +38,8 @@ import {
     createClaudeProviderActivityLedger,
 } from './providerActivity/createClaudeProviderActivityLedger';
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
+import { armClaudeProviderIdleGrant, revokeClaudeProviderIdleGrant } from './providerActivity/claudeProviderIdleGrant';
+import { notifyDaemonClaudeProviderTaskActivity } from '@/daemon/controlClient';
 import { createClaudeProviderRuntimeActivityAdapter } from './providerActivity/createClaudeProviderRuntimeActivityAdapter';
 import {
     isSidechainSessionHook,
@@ -48,6 +51,7 @@ import type { SessionProviderInputConsumer } from '@/agent/runtime/sessionInput/
 import { readJsonlFileForward } from '@/api/directSessions/filePaging/jsonlForwardReader';
 import { readClaudeTranscriptRecordSessionId } from './utils/readClaudeTranscriptRecordSessionId';
 import { readSessionTranscriptStorage } from '@/agent/runtime/readSessionTranscriptStorage';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type SessionFoundInfo = {
     sessionId: string;
@@ -339,7 +343,7 @@ export class Session {
     private permissionRpcRouter: ClaudePermissionRpcRouter | null = null;
     private happierMcpBridge:
         | {
-              mcpServers: Record<string, McpServerConfig>;
+              mcpServers: Record<string, ClaudeMcpServerConfig>;
               mcpConfigJson: string;
               stop: () => void;
           }
@@ -358,7 +362,7 @@ export class Session {
      * Applied on the next Claude subprocess spawn (local + remote).
      */
     claudeCodeExperimentalAgentTeamsEnabled: boolean = false;
-    claudeCodeIncludeInNativeHistory: boolean = false;
+    claudeCodeIncludeInNativeHistory?: boolean;
 
     /**
      * Timestamp of the most recent user-initiated abort request (UI abort, Ctrl-C exit,
@@ -425,6 +429,12 @@ export class Session {
         this.observeClaudePermissionTranscript = opts.observeClaudePermissionTranscript;
         this.unregisterConnectedServiceAuthGroupRuntimeControl = this.client.registerSessionRuntimeControls?.({
             applyConnectedServiceAuthGeneration: this.applyConnectedServiceAuthGeneration,
+            readClaudeProviderTaskActivity: (arm) => {
+                const taskKinds = this.providerTaskActivityLedger?.activeTaskKinds() ?? [];
+                if (this.currentTaskId !== null) return { state: 'active', taskKinds: ['foreground', ...taskKinds] };
+                const state = this.providerTaskRuntimeActivityAdapter?.readObservedState() ?? 'unknown';
+                return arm && state === 'idle' ? { state, grant: armClaudeProviderIdleGrant(configuration.activeServerDir) } : { state, taskKinds };
+            },
         }) ?? (() => {});
         const providerTaskContributionHandle = opts.runtimeActivityContributions?.providerTasks ?? null;
         this.providerTaskActivityLedger = providerTaskContributionHandle
@@ -435,6 +445,7 @@ export class Session {
                 contributionHandle: providerTaskContributionHandle,
                 providerActivityLedger: this.providerTaskActivityLedger,
                 isCurrentRuntime: opts.runtimeActivityContributions?.isCurrentRuntime,
+                notifyDaemon: opts.startedBy === 'daemon' ? () => notifyDaemonClaudeProviderTaskActivity(this.client.sessionId) : undefined,
             })
             : null;
         this.pushSender = opts.pushSender ?? null;
@@ -469,9 +480,12 @@ export class Session {
         this.scheduleNextKeepAlive();
 
         if (opts.precomputedMcpBridge) {
-            const mcpConfigJson = JSON.stringify({ mcpServers: opts.precomputedMcpBridge.mcpServers });
+            const mcpServers = projectClaudeMcpServers(opts.precomputedMcpBridge.mcpServers, {
+                preferDirectEndpoints: configuration.claudeMcpDirectHttpEnabled,
+            });
+            const mcpConfigJson = JSON.stringify({ mcpServers });
             const stored = {
-                mcpServers: opts.precomputedMcpBridge.mcpServers,
+                mcpServers,
                 mcpConfigJson,
                 stop: opts.precomputedMcpBridge.stop,
             };
@@ -610,6 +624,7 @@ export class Session {
      */
     cleanup = (): void => {
         this.claudeToolHookCorrelation.clear();
+        revokeClaudeProviderIdleGrant();
         this.unregisterConnectedServiceAuthGroupRuntimeControl();
         this.unregisterConnectedServiceAuthGroupRuntimeControl = () => {};
         this.connectedServiceExactApplicationHandler = null;
@@ -734,7 +749,7 @@ export class Session {
         }
     };
 
-    async getOrCreateHappierMcpBridge(): Promise<{ mcpServers: Record<string, McpServerConfig>; mcpConfigJson: string }> {
+    async getOrCreateHappierMcpBridge(): Promise<{ mcpServers: Record<string, ClaudeMcpServerConfig>; mcpConfigJson: string }> {
         if (this.happierMcpBridge) {
             return { mcpServers: this.happierMcpBridge.mcpServers, mcpConfigJson: this.happierMcpBridge.mcpConfigJson };
         }
@@ -761,10 +776,14 @@ export class Session {
                 });
                 const bridge = await createHappierMcpBridge(mcpSession, {
                     accountSettings: this.accountSettings,
+                    advertiseDirectEndpoint: configuration.claudeMcpDirectHttpEnabled,
                 });
-                const mcpConfigJson = JSON.stringify({ mcpServers: bridge.mcpServers });
+                const mcpServers = projectClaudeMcpServers(bridge.mcpServers, {
+                    preferDirectEndpoints: configuration.claudeMcpDirectHttpEnabled,
+                });
+                const mcpConfigJson = JSON.stringify({ mcpServers });
                 const stored = {
-                    mcpServers: bridge.mcpServers,
+                    mcpServers,
                     mcpConfigJson,
                     stop: bridge.happierMcpServer.stop,
                 };
@@ -856,6 +875,8 @@ export class Session {
                 return;
             }
             const id = randomUUID();
+            // The daemon may still hold an idle grant while the turn-start message is in flight.
+            revokeClaudeProviderIdleGrant();
             this.currentTaskId = id;
             this.client.sendAgentMessage('claude', { type: 'task_started', id });
             return;
@@ -1089,7 +1110,8 @@ export class Session {
      * Used to avoid switching modes before the session is actually initialized on disk.
      */
     waitForSessionFound = async (opts: { timeoutMs?: number; requireTranscriptPath?: boolean } = {}): Promise<SessionFoundInfo | null> => {
-        const timeoutMs = opts.timeoutMs ?? 2000;
+        // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); on expiry the switch went ahead without the session id.
+        const timeoutMs = opts.timeoutMs ?? TIMEOUT_FLOOR_MS;
         const requireTranscriptPath = opts.requireTranscriptPath ?? false;
 
         const isReady = (): boolean => {

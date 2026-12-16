@@ -2,7 +2,7 @@ import { parseSpecialCommand } from '@/cli/parsers/specialCommands';
 import type { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 
 export type SpecialCommandQueue<Mode, Message> = Pick<MessageQueue2<Mode, Message>,
-  'push' | 'unshift' | 'pushIsolateAndClear'>;
+  'push' | 'unshift' | 'pushClaimed' | 'pushIsolateAndClear'>;
 
 type EnqueueOptions<Mode, Message> = NonNullable<Parameters<MessageQueue2<Mode, Message>['push']>[2]>;
 
@@ -31,7 +31,10 @@ export function pushMessageToQueueWithSpecialCommands<Mode, Message>(opts: Enque
     queue.pushIsolateAndClear(message, mode, queueOptions);
     return;
   }
-  if (prioritize) {
+  if (prioritize && opts.providerAcceptancePending === true) {
+    // A fresh claim keeps claim order behind earlier claims, ahead of local input.
+    queue.pushClaimed(message, mode, queueOptions);
+  } else if (prioritize) {
     queue.unshift(message, mode, queueOptions);
   } else {
     queue.push(message, mode, queueOptions);

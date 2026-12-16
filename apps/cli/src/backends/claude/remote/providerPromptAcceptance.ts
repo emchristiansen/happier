@@ -120,6 +120,7 @@ export type ClaudeRemoteResultAdmission = Readonly<{
  */
 export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
     onAccepted?: ClaudeRemoteProviderPromptAcceptedHandler | null;
+    onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
 }>) {
     const unresolved = new Map<ClaudeRemoteProviderAcceptedPrompt, string | null>();
@@ -171,6 +172,9 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         submit(prompt: ClaudeRemoteProviderAcceptedPrompt): string {
             if (!unresolved.has(prompt)) throw new Error('Cannot submit an untracked Claude prompt');
             const uuid = randomUUID();
+            if (options.onHostPromptSubmitted && readClaudeRemoteProviderPromptAcceptance(prompt).userMessageLocalIds.length > 0) {
+                options.onHostPromptSubmitted(uuid);
+            }
             unresolved.set(prompt, uuid);
             awaitingResultUuids.add(uuid);
             latestSubmittedUuid = uuid;

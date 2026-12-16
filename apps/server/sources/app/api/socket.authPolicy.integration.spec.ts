@@ -661,7 +661,7 @@ describe("startSocket (auth policy enforcement)", () => {
         });
 
         await db.session.create({
-            data: { id: "s-test", tag: `t-${Date.now()}`, accountId: account.id, encryptionMode: "e2ee", metadata: "{}" },
+            data: { id: "s-test", tag: `t-${Date.now()}`, accountId: account.id, encryptionMode: "e2ee", content: { create: { metadata: "{}" } } },
         });
 
         const token = await auth.createToken(account.id);
@@ -714,7 +714,7 @@ describe("startSocket (auth policy enforcement)", () => {
         });
 
         await db.session.create({
-            data: { id: "s-foreign", tag: `t-${Date.now()}`, accountId: owner.id, encryptionMode: "e2ee", metadata: "{}" },
+            data: { id: "s-foreign", tag: `t-${Date.now()}`, accountId: owner.id, encryptionMode: "e2ee", content: { create: { metadata: "{}" } } },
         });
 
         const token = await auth.createToken(otherAccount.id);
