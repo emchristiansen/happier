@@ -1,8 +1,9 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+
+import { resolveTestProcessTempDir } from '@/testkit/fs/testProcessTempDirs';
 
 import { writeClaudeConnectedServiceHomeProvenance } from './claudeConnectedServiceHomeProvenance';
 import {
@@ -14,7 +15,7 @@ import { verifyClaudeSharedGroupGenerationApplication } from './verifyClaudeShar
 
 describe('verifyClaudeSharedGroupGenerationApplication', () => {
   it('proves the provider-owned stable group surface only for its materialized group member', async () => {
-    const claudeConfigDir = await mkdtemp(join(tmpdir(), 'happier-claude-generation-proof-'));
+    const claudeConfigDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'happier-claude-generation-proof-'));
     await writeClaudeCodeCredentialsFile({
       claudeConfigDir,
       payload: {

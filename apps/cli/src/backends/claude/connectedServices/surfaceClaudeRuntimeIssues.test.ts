@@ -5,10 +5,11 @@ import type { notifyDaemonConnectedServiceRuntimeAuthFailure, notifyDaemonConnec
 import { sanitizeConnectedServiceRuntimeFailureClassification } from '@/daemon/connectedServices/runtimeAuth/sanitizeConnectedServiceRuntimeFailureClassification';
 import { resolveRuntimeAuthFailureSourceProfile } from '@/daemon/connectedServices/runtimeAuth/resolveRuntimeAuthFailureSourceProfile';
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { resolveTestProcessTempDir } from '@/testkit/fs/testProcessTempDirs';
 import { authorizeConnectedServiceRuntimeAuthFailureSource } from '@/daemon/connectedServices/runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession';
 import { isPerSessionMemberHomeRegistration } from '@/daemon/connectedServices/runtimeAuth/isPerSessionMemberHomeRegistration';
 import { logger } from '@/ui/logger';
@@ -1772,7 +1773,7 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
   }
 
   beforeEach(async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'claude-r34-'));
+    tmpDir = await mkdtemp(join(resolveTestProcessTempDir('home'), 'claude-r34-'));
     previousSelectionEnv = installClaudeSelectionEnv();
     installConfigDir();
   });
