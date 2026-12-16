@@ -455,9 +455,14 @@ export async function materializeClaudeSubscriptionNativeAuthHome(params: Readon
       credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
     }>,
   ) => Promise<Readonly<{ current: boolean }>>;
+  /** A per-session member home written for one session's switch: its check, run inside the write lock. */
+  validateMemberCurrentBeforeMutation?: () => Promise<Readonly<{ current: boolean }>>;
 }>): Promise<ClaudeSubscriptionNativeAuthHomeMaterializationResult> {
   const validateGroupMutationCurrentness = async (): Promise<boolean> => {
-    if (params.selectionDescriptor.kind !== 'group' || !params.validateGroupMutationCurrentness) return true;
+    if (params.selectionDescriptor.kind !== 'group') {
+      return params.validateMemberCurrentBeforeMutation ? (await params.validateMemberCurrentBeforeMutation()).current : true;
+    }
+    if (!params.validateGroupMutationCurrentness) return true;
     const result = await params.validateGroupMutationCurrentness({
       serviceId: 'claude-subscription',
       groupId: params.selectionDescriptor.groupId,

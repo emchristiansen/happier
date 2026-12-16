@@ -228,6 +228,9 @@ export interface TransportHandler {
    */
   getPostToolCallIdleTimeoutMs?(): number;
 
+  /** A quiet interval cannot finish a turn on transports with an authoritative prompt stop reason. */
+  readonly requiresPromptStopReason?: boolean;
+
   /**
    * Get the additional quiet-period timeout to require after an idle candidate when the
    * current prompt has not produced any assistant message chunks yet.

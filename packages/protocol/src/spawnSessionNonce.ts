@@ -11,6 +11,7 @@
  */
 
 import type { SpawnSessionErrorCode, SpawnSessionErrorDetail } from './spawnSession.js';
+import { TIMEOUT_FLOOR_MS } from './timeoutFloor.js';
 
 export type SpawnSessionNonceResolution =
   | { status: 'success'; sessionId: string }
@@ -42,7 +43,8 @@ export type SettleSpawnSessionNonceResult =
   | { status: 'not_found' }
   | { status: 'unsupported' };
 
-const DEFAULT_NOT_FOUND_GRACE_MS = 15_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s; after it a caller may spawn the session again.
+const DEFAULT_NOT_FOUND_GRACE_MS = TIMEOUT_FLOOR_MS;
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));

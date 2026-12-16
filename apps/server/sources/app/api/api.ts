@@ -11,6 +11,7 @@ import { connectRoutes } from "./routes/connect/connectRoutes";
 import { accountRoutes } from "./routes/account/accountRoutes";
 import { changesRoutes } from "./routes/changes/changesRoutes";
 import { startSocket } from "./socket";
+import type { LiveSessionPublishers } from "@/app/presence/timeout";
 import { machinesRoutes } from "./routes/machines/machinesRoutes";
 import { devRoutes } from "./routes/dev/devRoutes";
 import { versionRoutes } from "./routes/version/versionRoutes";
@@ -30,6 +31,7 @@ import { featuresRoutes } from "./routes/features/featuresRoutes";
 import { sessionPendingRoutes } from "./routes/session/pendingRoutes";
 import { bugReportDiagnosticsRoutes } from "./routes/diagnostics/bugReportDiagnosticsRoutes";
 import { automationRoutes } from "./routes/automations/automationRoutes";
+import { billingRoutes } from "@/app/billing/registerBillingRoutes";
 import { V2_SESSION_LIST_SERVER_TIMING_REQUEST_HEADER } from "./routes/session/v2SessionListServerTiming";
 import { resolveApiRateLimitPluginOptions, resolveApiTrustProxy } from "./utils/apiRateLimitPolicy";
 import { enableApiCompression } from "./utils/enableApiCompression";
@@ -94,7 +96,7 @@ export function enableContentTypeParsers(
     app.addContentTypeParser('*', { parseAs: 'string' }, parseUnsupportedBody);
 }
 
-export async function startApi() {
+export async function startApi(): Promise<LiveSessionPublishers> {
 
     // Configure
     log('Starting API...');
@@ -146,6 +148,7 @@ export async function startApi() {
     shareRoutes(typed);
     publicShareRoutes(typed);
     automationRoutes(typed);
+    billingRoutes(typed);
 
     // Start HTTP 
     const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3005;
@@ -155,8 +158,9 @@ export async function startApi() {
     });
 
     // Start Socket
-    startSocket(typed);
+    const livePublishers = startSocket(typed);
 
     // End
     log('API ready on port http://localhost:' + port);
+    return livePublishers;
 }

@@ -39,13 +39,21 @@ export function createSharedGenerationApplication(deps: Readonly<{
     record: ConnectedServiceCredentialRecordV1;
   }> | null>;
   validateCurrentness: (target: ConnectedServiceGroupMutationTarget) => Promise<ConnectedServiceSharedGenerationMutationCurrentness>;
+  resolveRequiredModelIdsForGroup?: ConsumerDeps['resolveRequiredModelIdsForGroup'];
   readMemberHolds: (serviceId: ConnectedServiceId) => Promise<ConnectedServiceMemberHoldView>;
+  /** Whether the pool assigns each session its own member; such a pool has no shared surface to apply. */
+  isPerSessionPool: (target: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => Promise<boolean>;
   nowMs: () => number;
   /** Evidence only: must not throw or block the application. */
   recordGroupGenerationApplied?: (event: GroupGenerationAppliedEvent) => void;
 }>): SharedApply {
   return async (input) => {
     const target = input.committedGeneration.decisionCommittedTarget;
+    // The same rule as the per-session recipient guard (applyCommittedGeneration): a per-session
+    // pool's sessions are not recipients of its shared generation.
+    if (await deps.isPerSessionPool({ serviceId: target.serviceId, groupId: target.groupId })) {
+      return { reconciliationDisposition: 'not_a_recipient', errorCode: null };
+    }
     const descriptor = await deps.resolveDescriptor(input.applicationOwnerId);
     if (!descriptor.applySharedGenerationApplication) {
       return { reconciliationDisposition: 'failed', errorCode: 'shared_generation_application_unavailable' };
@@ -62,6 +70,7 @@ export function createSharedGenerationApplication(deps: Readonly<{
     if (resolveConnectedServiceMemberHoldAdmission(input.executionAuthority) === 'enforce') {
       const refusal = resolveConnectedServiceMemberHoldApplicationRefusal({
         view: await deps.readMemberHolds(target.serviceId),
+        modelIds: deps.resolveRequiredModelIdsForGroup?.({ serviceId: target.serviceId, groupId: target.groupId }) ?? [],
         profileId: target.profileId,
         nowMs: deps.nowMs(),
       });

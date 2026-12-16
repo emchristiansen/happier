@@ -3,6 +3,7 @@ import { readAuthenticationStatus, isPermanentRequestError } from '@/api/client/
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { PendingInputRetryEpisode } from '@/api/session/pendingInputRetryEpisode';
 import { logger } from '@/ui/logger';
+import { EmptyPassBackoff } from '@/agent/runtime/sessionInput/emptyPassBackoff';
 import {
   DEFAULT_SESSION_METADATA_WAIT_RETRY_BACKOFF_MS,
   waitForSessionMetadataRetryBackoff,
@@ -17,11 +18,12 @@ import type {
   PendingQueueDeliveryTiming,
   PendingMaterializationReconcileWhenEmpty,
   PendingMaterializationResult,
+  PendingSteerClaimPass,
   SessionProviderInputConsumer,
 } from './types';
-import { PENDING_QUEUE_ONE_AT_A_TIME_MAX_POP_PER_WAKE } from './pendingQueueDrainPolicy';
 import { readPendingLocalId } from '@happier-dev/protocol';
 import type { RuntimeActivitySnapshotTail } from '@/api/session/mutations/createSessionMutationOutbox';
+import { PENDING_QUEUE_BATCH_LIMITS, type PendingQueueBatchLimits } from './pendingQueueBatchConstants';
 import type {
   MaterializeNextPendingOptions,
   PendingMaterializationDiagnosticPhase,
@@ -49,9 +51,17 @@ export interface SessionProviderInputConsumerSession {
     localIds: readonly string[];
     reason: 'unknown';
   }>) => Promise<boolean>) | undefined;
+  /**
+   * Binds a batch's riders to its carrier so every carrier outcome applies to them. A session
+   * without it never receives a batch of several claimed rows.
+   */
+  bindPendingBatchRiders?: ((params: Readonly<{
+    carrierLocalId: string;
+    riderLocalIds: readonly string[];
+  }>) => void) | undefined;
   waitForPendingEligibilityUpdate: (abortSignal?: AbortSignal) => Promise<boolean>;
   waitForMetadataUpdate?: ((abortSignal?: AbortSignal) => Promise<boolean>) | undefined;
-  readRuntimeActivitySnapshotTail?: (() => RuntimeActivitySnapshotTail) | undefined;
+  readRuntimeActivitySnapshotTail?: (() => RuntimeActivitySnapshotTail | undefined) | undefined;
   waitForRuntimeActivitySnapshotTailChange?: ((sequence: number, signal?: AbortSignal) => Promise<boolean>) | undefined;
 }
 
@@ -65,7 +75,14 @@ export interface SessionProviderInputConsumerOptions<Mode, Message> {
   pendingQueueDeliveryTiming?: PendingQueueDeliveryTiming | undefined;
   resolvePendingQueueDeliveryTiming?: (() => PendingQueueDeliveryTiming | undefined) | undefined;
   metadataWaitRetryBackoffMs?: number | undefined;
-  pendingDrainMaxPopPerWake?: number | undefined;
+  /** Limits on one batch of claimed rows; `PENDING_QUEUE_BATCH_LIMITS` when absent. */
+  claimedRowBatchLimits?: PendingQueueBatchLimits | undefined;
+  /**
+   * Claimed steers the backend holds while a drain pass is open. When supplied, a drain pass that
+   * claims a steer keeps claiming while the held steers have room, so the steer it sends at the
+   * pass end carries everything waiting.
+   */
+  steerClaimPass?: PendingSteerClaimPass | undefined;
 }
 
 type WakeWinner =
@@ -120,6 +137,8 @@ async function materializeWithRuntimeActivityTail(
   options: ReturnType<typeof buildMaterializeOptions>,
   abortSignal: AbortSignal,
   observeAnswer: (result: PendingMaterializationResult) => void,
+  /** False for a claim that only extends a batch: its rows are already admitted, so it never waits. */
+  waitForRuntimeActivityTail = true,
 ): Promise<PendingMaterializationResult> {
   const first = await observePendingInputPhase(
     'materialize',
@@ -129,11 +148,8 @@ async function materializeWithRuntimeActivityTail(
     }),
   );
   observeAnswer(first);
-  if (
-    options.pendingQueueDeliveryTiming !== 'after_runtime_idle'
-    || first.type !== 'deferred'
-    || first.reason !== 'runtime_activity_unknown'
-  ) return first;
+  if (!waitForRuntimeActivityTail) return first;
+  if (first.type !== 'deferred' || first.reason !== 'runtime_activity_unknown') return first;
 
   while (!abortSignal.aborted) {
     const tail = session.readRuntimeActivitySnapshotTail?.();
@@ -187,25 +203,58 @@ function buildAttemptOptions(
   };
 }
 
-function logInputConsumerMaterializationDecision(opts: {
-  source: 'waitForNextInput' | 'drainPending';
-  reconcileWhenEmpty: PendingMaterializationReconcileWhenEmpty;
-  activeTurnSteerability: PendingForegroundSteerability | undefined;
-  result: PendingMaterializationResult;
-}): void {
-  logger.infoFile('[pendingQueue] input consumer materialization decision', {
-    source: opts.source,
-    reconcileWhenEmpty: opts.reconcileWhenEmpty,
-    activeTurnSteerability: opts.activeTurnSteerability ?? 'unsteerable',
-    resultType: opts.result.type,
-    ...(opts.result.type === 'materialized'
-      ? {
-          localId: opts.result.localId,
-          seq: opts.result.seq,
-        }
-      : {}),
-    ...(opts.result.type === 'deferred' ? { deferredReason: opts.result.reason } : {}),
-  });
+type InputConsumerSource = 'waitForNextInput' | 'drainPending';
+
+/**
+ * File-level (info) record of each materialization decision one input consumer makes, logged once
+ * per change of state. A consumer that waits behind a foreground turn asks the server again on
+ * every wake and gets the same answer each time; logging every answer wrote about 2,500 identical
+ * lines per 10 minutes (incident of 2026-12-10). So a decision is logged when its
+ * (reconcileWhenEmpty, steerability, result, reason) differs from the last one logged for the same
+ * source, with the count of identical decisions since that line. Every materialized decision is
+ * logged: each names its own input.
+ */
+class InputConsumerDecisionLog {
+  private readonly lastBySource = new Map<InputConsumerSource, Readonly<{ key: string; repeats: number }>>();
+
+  observe(opts: Readonly<{
+    source: InputConsumerSource;
+    reconcileWhenEmpty: PendingMaterializationReconcileWhenEmpty;
+    activeTurnSteerability: PendingForegroundSteerability | undefined;
+    result: PendingMaterializationResult;
+  }>): void {
+    const activeTurnSteerability = opts.activeTurnSteerability ?? 'unsteerable';
+    const deferredReason = opts.result.type === 'deferred' ? opts.result.reason : undefined;
+    const last = this.lastBySource.get(opts.source);
+    if (opts.result.type === 'materialized') {
+      this.lastBySource.delete(opts.source);
+    } else {
+      const key = [opts.reconcileWhenEmpty, activeTurnSteerability, opts.result.type, deferredReason ?? ''].join('|');
+      if (last?.key === key) {
+        this.lastBySource.set(opts.source, { key, repeats: last.repeats + 1 });
+        return;
+      }
+      this.lastBySource.set(opts.source, { key, repeats: 0 });
+    }
+    try {
+      logger.infoFile('[pendingQueue] input consumer materialization decision', {
+        source: opts.source,
+        reconcileWhenEmpty: opts.reconcileWhenEmpty,
+        activeTurnSteerability,
+        resultType: opts.result.type,
+        ...(opts.result.type === 'materialized'
+          ? {
+              localId: opts.result.localId,
+              seq: opts.result.seq,
+            }
+          : {}),
+        ...(deferredReason ? { deferredReason } : {}),
+        ...(last && last.repeats > 0 ? { previousDecisionRepeats: last.repeats } : {}),
+      });
+    } catch {
+      // A diagnostic sink failure never changes input delivery.
+    }
+  }
 }
 
 /** An identical non-materialized answer is logged again at most once per this interval. */
@@ -226,6 +275,8 @@ type InputConsumerNoInputObservation =
  * line. A materialized answer ends the streak, so the next stall is logged at once.
  */
 class InputConsumerNoInputLog {
+  /** The same consumer's materialization decisions, logged once per change of state. */
+  readonly decisions = new InputConsumerDecisionLog();
   private lastKey: string | null = null;
   private lastLoggedAtMs = 0;
   private suppressedSinceLastLog = 0;
@@ -392,7 +443,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
         const result = await opts.session.materializeNextPendingMessageSafely(materializeOpts);
         if (!providerInputAdmissionOpen && result.type === 'materialized') {
           const localId = readPendingLocalId(result.localId);
+          // This block is the row's one disposition: a steer held for the pass is released first.
           if (localId && opts.session.blockPendingMessageDelivery) {
+            opts.steerClaimPass?.release(localId);
             await opts.session.blockPendingMessageDelivery({
               localIds: [localId],
               reason: 'unknown',
@@ -435,6 +488,11 @@ export function createSessionProviderInputConsumer<Mode, Message>(
       ? {
           blockPendingMessageDelivery: (params) =>
             opts.session.blockPendingMessageDelivery!(params),
+        }
+      : {}),
+    ...(opts.session.bindPendingBatchRiders
+      ? {
+          bindPendingBatchRiders: (params) => opts.session.bindPendingBatchRiders!(params),
         }
       : {}),
   };
@@ -483,7 +541,6 @@ export function createSessionProviderInputConsumer<Mode, Message>(
       return await drainPendingMessages({
         ...withDefaultDrainOptions(
           admissionTrackedSession,
-          opts.pendingDrainMaxPopPerWake,
           opts.activeTurnSteerability,
           opts.resolveActiveTurnSteerability,
           opts.pendingQueueDeliveryTiming,
@@ -497,6 +554,8 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           },
         ),
         noInputLog,
+        claimedRowBatchLimits: resolveClaimedRowBatchLimits(opts),
+        ...(opts.steerClaimPass ? { steerClaimPass: opts.steerClaimPass } : {}),
       });
     }, (passResult) => passResult.stoppedReason === 'retryable_transport'
       ? { retryAfterMs: passResult.retryAfterMs } : null);
@@ -593,6 +652,7 @@ async function pumpPendingWhileActive(
   }>,
 ): Promise<void> {
   const retryEpisode = opts.retryEpisode;
+  const emptyPasses = new EmptyPassBackoff();
   while (!opts.abortSignal.aborted && (opts.shouldContinue?.() ?? true)) {
     const wakeController = new AbortController();
     const onAbort = () => wakeController.abort(opts.abortSignal.reason);
@@ -614,8 +674,10 @@ async function pumpPendingWhileActive(
         opts.abortSignal.aborted || !(opts.shouldContinue?.() ?? true)
         || result.stoppedReason === 'aborted' || result.stoppedReason === 'auth_failure'
       ) return;
+      if (result.materialized > 0) emptyPasses.reset();
       if (passDirty) {
         retryEpisode.freshEvent();
+        if (result.materialized === 0) await emptyPasses.afterEmptyPass(opts.abortSignal);
         continue;
       }
       const state = retryEpisode.state;
@@ -635,6 +697,7 @@ async function pumpPendingWhileActive(
       }
       if (!await armedWake) return;
       retryEpisode.freshEvent();
+      if (result.materialized === 0) await emptyPasses.afterEmptyPass(opts.abortSignal);
     } finally {
       opts.abortSignal.removeEventListener('abort', onAbort);
       wakeController.abort('active-turn-pending-pass-complete');
@@ -697,6 +760,16 @@ async function waitForNextInput<Mode, Message>(
 ): Promise<MessageBatch<Mode, Message> | null> {
   const metadataWaitRetryBackoffMs = opts.metadataWaitRetryBackoffMs ?? DEFAULT_SESSION_METADATA_WAIT_RETRY_BACKOFF_MS;
   const retryEpisode = opts.retryEpisode;
+  // Every pass that reaches a wake below found no input. Local input is a real change and ends
+  // the streak; a storm of other wakes is paced (timer-driven retries keep their own schedule).
+  const emptyPasses = new EmptyPassBackoff();
+  const paceEmptyWake = async (winner: WakeWinner): Promise<void> => {
+    if (winner.kind === 'queue') {
+      emptyPasses.reset();
+      return;
+    }
+    await emptyPasses.afterEmptyPass(opts.abortSignal);
+  };
 
   while (!opts.abortSignal.aborted && opts.isProviderInputAdmissionOpen()) {
     // Arm before the complete pass: an event during any await dirties the pass.
@@ -727,20 +800,27 @@ async function waitForNextInput<Mode, Message>(
     try {
       if (!await opts.session.waitForProviderInputAdmission(opts.abortSignal)
         || opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
-      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+      // Rows already queued locally may still take further claims into their batch first.
+      await extendClaimedRowBatch(opts);
+      if (!opts.isProviderInputAdmissionOpen()) return null;
+      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       let recheckAfterMs: number | undefined;
       if (!batch) {
         const outcome = await opts.materialize(() => materializePendingMessage(opts));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
-        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+        await extendClaimedRowBatch(opts);
+        if (!opts.isProviderInputAdmissionOpen()) return null;
+        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts));
       }
       // A dequeued batch is no longer visible in the queue. Hand it to the session-owned
       // consumer, which retains it across metadata reconciliation and activation cancellation.
       if (batch) return batch;
       if (opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
       if (passDirty) {
-        if (!await applyWake(await wakePromise)) return null;
+        const winner = await wakePromise;
+        if (!await applyWake(winner)) return null;
+        await paceEmptyWake(winner);
         continue;
       }
       const state = retryEpisode.state;
@@ -771,7 +851,9 @@ async function waitForNextInput<Mode, Message>(
         if (recheckOrWake.kind === 'wake' && !await applyWake(recheckOrWake.winner)) return null;
         continue;
       }
-      if (!await applyWake(await wakePromise)) return null;
+      const winner = await wakePromise;
+      if (!await applyWake(winner)) return null;
+      await paceEmptyWake(winner);
     } finally {
       controller.abort('sessionProviderInputConsumer-pass-complete');
       opts.abortSignal.removeEventListener('abort', onAbort);
@@ -780,14 +862,65 @@ async function waitForNextInput<Mode, Message>(
   return null;
 }
 
+/**
+ * Take the next batch from the local queue. Claimed rows are batched only when the session can
+ * bind riders to their carrier; the binding is made here, before
+ * the batch leaves the consumer, so no provider outcome for the carrier can precede it.
+ */
 async function collectQueuedBatch<Mode, Message>(
   messageQueue: MessageQueue2<Mode, Message>,
   abortSignal: AbortSignal,
+  session: SessionProviderInputConsumerSession,
+  claimedRowBatchLimits: PendingQueueBatchLimits | undefined,
 ): Promise<MessageBatch<Mode, Message> | null> {
   if (messageQueue.size() <= 0) {
     return null;
   }
-  return await messageQueue.waitForMessagesAndGetAsString(abortSignal);
+  const bindRiders = session.bindPendingBatchRiders;
+  const batch = await messageQueue.waitForMessagesAndGetAsString(
+    abortSignal,
+    claimedRowBatchLimits && bindRiders ? { claimedRowBatchLimits } : undefined,
+  );
+  const carrierLocalId = batch?.userMessageLocalIds[0];
+  if (batch?.riderLocalIds && batch.riderLocalIds.length > 0 && carrierLocalId && bindRiders) {
+    bindRiders({ carrierLocalId, riderLocalIds: batch.riderLocalIds });
+  }
+  return batch;
+}
+
+function resolveClaimedRowBatchLimits(
+  opts: Pick<SessionProviderInputConsumerOptions<unknown, unknown>, 'claimedRowBatchLimits'>,
+): PendingQueueBatchLimits {
+  return opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
+}
+
+/**
+ * Claim further Pending rows, one server claim at a time, while each could still join the batch
+ * the local queue would deliver next. The server hands out the oldest eligible row each time, so
+ * the batch stays oldest first and what is over a limit stays queued on the server. Claiming
+ * stops at the first answer that adds no row. A session that cannot bind riders gets no batch,
+ * so nothing is claimed ahead for it.
+ */
+async function extendClaimedRowBatch<Mode, Message>(
+  opts: SessionProviderInputConsumerOptions<Mode, Message> & {
+    abortSignal: AbortSignal;
+    isProviderInputAdmissionOpen: () => boolean;
+    noInputLog: InputConsumerNoInputLog;
+    materialize: (pass: () => Promise<MaterializationPassOutcome>) => Promise<MaterializationPassOutcome | undefined>;
+  },
+): Promise<void> {
+  if (!opts.session.bindPendingBatchRiders) return;
+  const limits = resolveClaimedRowBatchLimits(opts);
+  while (
+    !opts.abortSignal.aborted
+    && opts.isProviderInputAdmissionOpen()
+    && opts.messageQueue.claimedRowBatchHasRoom(limits)
+  ) {
+    const sizeBefore = opts.messageQueue.size();
+    const batchHeldLocalIds = opts.messageQueue.claimedRowLocalIds();
+    await opts.materialize(() => materializePendingMessage({ ...opts, batchHeldLocalIds }));
+    if (opts.messageQueue.size() <= sizeBefore) return;
+  }
 }
 
 async function materializePendingMessage<Mode, Message>(
@@ -795,6 +928,8 @@ async function materializePendingMessage<Mode, Message>(
     abortSignal: AbortSignal;
     isProviderInputAdmissionOpen: () => boolean;
     noInputLog: InputConsumerNoInputLog;
+    /** Claimed rows already in the local queue that this claim would join in one batch. */
+    batchHeldLocalIds?: readonly string[];
   },
 ): Promise<MaterializationPassOutcome> {
   const reconcileWhenEmpty = opts.reconcileWhenEmpty ?? 'skip';
@@ -807,11 +942,14 @@ async function materializePendingMessage<Mode, Message>(
     pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
     result = await materializeWithRuntimeActivityTail(
       opts.session,
-      buildMaterializeOptions(
-        reconcileWhenEmpty,
-        activeTurnSteerability,
-        pendingQueueDeliveryTiming,
-      ),
+      {
+        ...buildMaterializeOptions(
+          reconcileWhenEmpty,
+          activeTurnSteerability,
+          pendingQueueDeliveryTiming,
+        ),
+        ...(opts.batchHeldLocalIds?.length ? { batchHeldLocalIds: opts.batchHeldLocalIds } : {}),
+      },
       opts.abortSignal,
       (answer) => opts.noInputLog.observe({
         source: 'waitForNextInput',
@@ -819,6 +957,7 @@ async function materializePendingMessage<Mode, Message>(
         pendingQueueDeliveryTiming,
         observation: { kind: 'answer', result: answer },
       }),
+      !opts.batchHeldLocalIds?.length,
     );
   } catch (error) {
     if (
@@ -851,7 +990,7 @@ async function materializePendingMessage<Mode, Message>(
     }
     return null;
   }
-  logInputConsumerMaterializationDecision({
+  opts.noInputLog.decisions.observe({
     source: 'waitForNextInput',
     reconcileWhenEmpty,
     activeTurnSteerability,
@@ -887,7 +1026,6 @@ async function materializePendingMessage<Mode, Message>(
 
 function withDefaultDrainOptions(
   session: SessionProviderInputConsumerSession,
-  defaultMaxPopPerWake: number | undefined,
   defaultActiveTurnSteerability: PendingForegroundSteerability | undefined,
   defaultResolveActiveTurnSteerability: (() => PendingForegroundSteerability) | undefined,
   defaultPendingQueueDeliveryTiming: PendingQueueDeliveryTiming | undefined,
@@ -900,7 +1038,6 @@ function withDefaultDrainOptions(
   return {
     ...(drainOpts ?? {}),
     session,
-    maxPopPerWake: drainOpts?.maxPopPerWake ?? defaultMaxPopPerWake,
     activeTurnSteerability: drainOpts?.activeTurnSteerability ?? defaultActiveTurnSteerability,
     resolveActiveTurnSteerability: drainOpts?.resolveActiveTurnSteerability
       ?? (steerabilityOverride ? undefined : defaultResolveActiveTurnSteerability),
@@ -911,54 +1048,79 @@ function withDefaultDrainOptions(
 }
 
 async function drainPendingMessages(
-  opts: DrainPendingOptions & { session: SessionProviderInputConsumerSession; noInputLog: InputConsumerNoInputLog },
+  opts: DrainPendingOptions & {
+    session: SessionProviderInputConsumerSession;
+    noInputLog: InputConsumerNoInputLog;
+    claimedRowBatchLimits?: PendingQueueBatchLimits;
+    steerClaimPass?: PendingSteerClaimPass;
+  },
 ): Promise<DrainPendingResult> {
   // A materialized row has already left durable server custody and may be replaced locally by a
-  // later isolate/control prompt. Keep the claim boundary one row wide regardless of legacy
-  // drain-all configuration; the provider loop must consume this invocation before another claim.
-  const maxPopPerWake = PENDING_QUEUE_ONE_AT_A_TIME_MAX_POP_PER_WAKE;
-  let materialized = 0;
+  // later isolate/control prompt, so one drain claims one row; the provider loop consumes that
+  // invocation before the next drain. The server claim rule decides which row comes next.
+  // Claimed steers are the exception: the backend holds them while the pass is open, and the pass
+  // keeps claiming while they have room, so the one steer sent at its end takes everything waiting.
+  try {
+    if (opts.abortSignal?.aborted) {
+      return { materialized: 0, stoppedReason: 'aborted' };
+    }
+    if (opts.shouldContinue && !opts.shouldContinue()) {
+      return { materialized: 0, stoppedReason: 'drain_disallowed' };
+    }
 
-  for (let i = 0; i < maxPopPerWake; i += 1) {
-    try {
+    const activeTurnSteerability = readActiveTurnSteerability(opts);
+    const pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
+    const attemptOpts = buildAttemptOptions(activeTurnSteerability, pendingQueueDeliveryTiming, opts.requestedLocalId);
+    const canMaterialize = opts.session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true;
+    if (!canMaterialize) {
+      await opts.session.reconcilePendingQueueState?.({ force: true });
       if (opts.abortSignal?.aborted) {
-        return { materialized, stoppedReason: 'aborted' };
+        return { materialized: 0, stoppedReason: 'aborted' };
       }
-      if (opts.shouldContinue && !opts.shouldContinue()) {
-        return { materialized, stoppedReason: 'drain_disallowed' };
+      if (!(opts.session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true)) {
+        return { materialized: 0, stoppedReason: 'materialization_blocked' };
       }
+    }
 
-      const activeTurnSteerability = readActiveTurnSteerability(opts);
-      const pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
-      const attemptOpts = buildAttemptOptions(activeTurnSteerability, pendingQueueDeliveryTiming, opts.requestedLocalId);
-      const canMaterialize = opts.session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true;
-      if (!canMaterialize) {
-        await opts.session.reconcilePendingQueueState?.({ force: true });
-        if (opts.abortSignal?.aborted) {
-          return { materialized, stoppedReason: 'aborted' };
-        }
-        if (!(opts.session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true)) {
-          return { materialized, stoppedReason: 'materialization_blocked' };
-        }
-      }
-
+    const steerClaimPass = opts.requestedLocalId === undefined ? opts.steerClaimPass : undefined;
+    steerClaimPass?.begin();
+    let materialized = 0;
+    try {
       const result = await materializeNextPendingForDrain(
         opts.session,
         opts,
       );
-      if (result === 'materialized') {
-        materialized += 1;
-        continue;
+      if (result !== 'materialized') {
+        return typeof result === 'string'
+          ? { materialized: 0, stoppedReason: result }
+          : { materialized: 0, ...result };
       }
-      return typeof result === 'string'
-        ? { materialized, stoppedReason: result }
-        : { materialized, ...result };
-    } catch (error) {
-      return { materialized, ...readDrainErrorResult(error, opts) };
+      materialized = 1;
+      const limits = opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
+      while (
+        steerClaimPass?.hasRoom(limits)
+        && !opts.abortSignal?.aborted
+        && (opts.shouldContinue?.() ?? true)
+      ) {
+        const next = await materializeNextPendingForDrain(opts.session, opts);
+        if (next === 'materialized') {
+          materialized += 1;
+          continue;
+        }
+        // An answer that adds no row ends the pass; a failure is reported with the rows held.
+        if (typeof next !== 'string') return { materialized, ...next };
+        if (next === 'auth_failure' || next === 'error' || next === 'publisher_lost') {
+          return { materialized, stoppedReason: next };
+        }
+        break;
+      }
+      return { materialized, stoppedReason: 'max_pop_per_wake' };
+    } finally {
+      steerClaimPass?.end();
     }
+  } catch (error) {
+    return { materialized: 0, ...readDrainErrorResult(error, opts) };
   }
-
-  return { materialized, stoppedReason: 'max_pop_per_wake' };
 }
 
 async function materializeNextPendingForDrain(
@@ -989,7 +1151,7 @@ async function materializeNextPendingForDrain(
         observation: { kind: 'answer', result: answer },
       }),
     );
-    logInputConsumerMaterializationDecision({
+    opts.noInputLog.decisions.observe({
       source: 'drainPending',
       reconcileWhenEmpty,
       activeTurnSteerability,

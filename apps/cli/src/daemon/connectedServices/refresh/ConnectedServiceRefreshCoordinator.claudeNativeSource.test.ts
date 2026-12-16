@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildConnectedServiceCredentialRecord, type AccountSettings } from '@happier-dev/protocol';
 
 import type { ApiClient } from '@/api/api';
+import { produceSingleAccountHomeAsCaller } from '@/testkit/connectedServices/produceSingleAccountHomeAsCaller';
 import { CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE } from '@/backends/claude/connectedServices/nativeAuth/claudeCodeCredentialScopes';
 import { configuration } from '@/configuration';
 import type { Credentials } from '@/persistence';
@@ -127,7 +128,7 @@ async function writeProviderCliStub(dir: string): Promise<string> {
 }
 
 /**
- * Real direct producer (the caller's CLAUDE_CONFIG_DIR) -> real terminal registration from the
+ * Real caller-side production, the direct launch's resolver arguments (the caller's CLAUDE_CONFIG_DIR) -> real terminal registration from the
  * session's webhook metadata -> real daemon refresh coordinator whose own environment names a
  * different Claude config dir (a sentinel). Server HTTP is synthetic; filesystem effects are real.
  */
@@ -201,7 +202,7 @@ async function createComposedFixture(params: Readonly<{
     selection: { kind: 'profile', profileId },
   }), 'claude-config');
 
-  const { resolveDirectConnectedServiceEnvironment, resolveDirectConnectedServiceMaterializationIdentity } =
+  const { resolveDirectConnectedServiceMaterializationIdentity } =
     await import('@/cli/connectedServices/resolveDirectConnectedServiceEnvironment');
 
   /** The direct producer, run with the caller's own CLAUDE_CONFIG_DIR. */
@@ -209,15 +210,20 @@ async function createComposedFixture(params: Readonly<{
     const identity = resolveDirectConnectedServiceMaterializationIdentity(null);
     vi.stubEnv('HAPPIER_CLAUDE_PATH', providerCli);
     vi.stubEnv('CLAUDE_CONFIG_DIR', input.source);
+    // A Happier-launched parent session exports its native config dir; the caller here names its own.
+    vi.stubEnv('HAPPIER_CLAUDE_NATIVE_CONFIG_DIR', '');
     try {
-      const launched = await settle(resolveDirectConnectedServiceEnvironment({
+      // The subject is one account's own home and its direct credential revisions, which no pool form
+      // expresses; the direct CLI launch now binds pools only, so the caller produces the home here.
+      const launched = await settle(produceSingleAccountHomeAsCaller({
         agentId: 'claude',
         credentials,
+        api,
         accountSettings: sharedSettings,
         directory: dir,
         sessionId: input.sessionId,
         connectedServices: bindings,
-        sessionMetadata: { connectedServiceMaterializationIdentityV1: identity },
+        identity,
       }));
       return { identity, launched };
     } finally {

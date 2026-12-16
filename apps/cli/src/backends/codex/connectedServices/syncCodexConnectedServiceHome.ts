@@ -1,5 +1,5 @@
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { stringify, type TomlTable, type TomlValue } from 'smol-toml';
 
@@ -11,6 +11,7 @@ import {
 
 import { codexConnectedServiceStateSharingDescriptor } from '@/backends/codex/connectedServices/codexConnectedServiceStateSharingDescriptor';
 import { resolveConfiguredCodexHome } from '@/backends/codex/utils/resolveConfiguredCodexHome';
+import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 import { isCodexRolloutFilePath, isMatchingCodexRolloutFileName, normalizeCodexVendorResumeId, parseCodexRolloutFilename } from '@/backends/codex/utils/codexSessionFiles';
 import { resolveConnectedServiceHomesDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { isConnectedServiceStateRootWithin } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
@@ -38,7 +39,8 @@ import {
   type CodexAdmittedNativeSource,
   type CodexHomeProvenance,
 } from './codexHomeNativeSource';
-import { resolveConfiguredCodexSqliteHome } from './codexStateFileNames';
+import { withCodexAppServerClient } from '../appServer/client/withCodexAppServerClient';
+import { resolveCodexSqliteLaunch } from './codexStateFileNames';
 import { isCodexFixedJsonlStateFile, reconcileCodexSharedJsonlState } from './reconcileCodexSharedJsonlState';
 
 const CODEX_IMPORTABLE_SESSION_HOME_ENTRIES = Object.freeze([
@@ -73,6 +75,35 @@ export type CodexConnectedServiceStateSharingDiagnostic = Readonly<{
 }>;
 
 /**
+ * The caller's Codex SQLite home, recorded as part of its admitted native source: its configuration
+ * when that decides it. Otherwise, for shared state, the native app-server's own answer (upstream
+ * #1006: a guessed index is never used where managed requirements may override the configuration;
+ * upstream asks only for shared state); for isolated state, which never uses the source SQLite home,
+ * the home its environment names (CODEX_SQLITE_HOME, else CODEX_HOME), so isolated admission never
+ * starts a native process.
+ */
+async function resolveCallerCodexSqliteHome(
+  processEnv: NodeJS.ProcessEnv,
+  stateMode: CodexStateMode,
+): Promise<string> {
+  const cwd = process.cwd();
+  const store = await resolveCodexSqliteLaunch({ env: processEnv, cwd });
+  if (store.sqliteHome) return resolve(store.sqliteHome);
+  if (stateMode === 'isolated') {
+    const named = processEnv.CODEX_SQLITE_HOME?.trim();
+    return named
+      ? resolve(cwd, expandHomeDirPath(named, processEnv))
+      : resolve(resolveConfiguredCodexHome(processEnv));
+  }
+  const sqliteHome = await withCodexAppServerClient({
+    processEnv, cwd, runtimeStore: store,
+    run: async client => await client.readRuntimeSqliteHome?.() ?? null,
+  });
+  if (!sqliteHome) throw new Error('Codex native source requires a resolved SQLite home');
+  return resolve(sqliteHome);
+}
+
+/**
  * Decide, before any lock, traversal or write, which native source this materialization may use.
  *
  * The admitted source belongs to the session's homes for their whole lifecycle: once the destination or
@@ -89,6 +120,8 @@ async function admitCodexNativeSource(params: Readonly<{
   destinationCodexHome: string;
   previousCodexHome: string | null;
   processEnv: NodeJS.ProcessEnv;
+  activeServerDir: string | null;
+  stateMode: CodexStateMode;
 }>): Promise<CodexAdmittedNativeSource> {
   const destination = await readCodexHomeProvenance(params.destinationCodexHome);
   const previous = params.previousCodexHome && resolve(params.previousCodexHome) !== resolve(params.destinationCodexHome)
@@ -100,29 +133,101 @@ async function admitCodexNativeSource(params: Readonly<{
     }
   };
   if (params.nativeSourceAuthority === 'caller_env') {
+    const requestedHome = resolve(resolveConfiguredCodexHome(params.processEnv));
+    // A different CODEX_HOME conflicts whatever its SQLite home is. Refuse it before resolving that
+    // SQLite home, which may need the native app-server (upstream #1006) and can fail on its own.
+    for (const recorded of [destination, previous]) {
+      if (recorded?.kind === 'recorded' && recorded.source.CODEX_HOME !== requestedHome) {
+        const namedSqlite = params.processEnv.CODEX_SQLITE_HOME?.trim();
+        throw new CodexConnectedServiceNativeSourceConflictError(params.destinationCodexHome, recorded.source, {
+          CODEX_HOME: requestedHome,
+          // As the caller named it; the home alone decides this conflict.
+          CODEX_SQLITE_HOME: namedSqlite ? resolve(namedSqlite) : requestedHome,
+        });
+      }
+    }
     const requested: CodexAdmittedNativeSource = {
-      CODEX_HOME: resolve(resolveConfiguredCodexHome(params.processEnv)),
-      CODEX_SQLITE_HOME: resolve(resolveConfiguredCodexSqliteHome(params.processEnv)),
+      CODEX_HOME: requestedHome,
+      CODEX_SQLITE_HOME: await resolveCallerCodexSqliteHome(params.processEnv, params.stateMode),
     };
     refuseUnless(destination, requested);
     refuseUnless(previous, requested);
     return requested;
   }
-  const recorded = destination.kind === 'recorded'
-    ? destination.source
-    : destination.kind === 'absent' && previous?.kind === 'recorded'
-      ? previous.source
-      : null;
-  if (!recorded) {
-    throw new ConnectedServiceNativeSourceProvenanceError(
-      'connected_service_native_source_unrecorded',
-      params.destinationCodexHome,
-      `Codex connected-service home ${params.destinationCodexHome} records no admitted native source; `
-        + 'refusing to rematerialize it from any other source',
-    );
+  if (destination.kind === 'recorded') {
+    refuseUnless(previous, destination.source);
+    return destination.source;
   }
-  refuseUnless(previous, recorded);
-  return recorded;
+  // A never-produced home (or a pool member's home that records no source) takes the session's own
+  // source from its previous home; failing that, the one source every recorded member home of the
+  // provider's pool shares (all were produced by the daemon from the same admitted source).
+  const memberHome = params.activeServerDir
+    ? isCodexPoolMemberHome({ activeServerDir: params.activeServerDir, codexHome: params.destinationCodexHome })
+    : false;
+  const inherited = previous?.kind === 'recorded'
+    ? previous.source
+    : memberHome && params.activeServerDir
+      ? await readCodexPoolMemberHomesSource({ activeServerDir: params.activeServerDir, except: params.destinationCodexHome })
+      : null;
+  if (inherited && destination.kind === 'absent') {
+    refuseUnless(previous, inherited);
+    return inherited;
+  }
+  if (inherited && destination.kind === 'unrecorded' && memberHome) {
+    // A member home left from before sources were recorded is never used as it is and never imported
+    // from: it is set aside, kept, and the home is produced afresh (2026-12-08: an 11-09 home of a
+    // held account blocked every switch and respawn onto that account).
+    await setAsideUnrecordedCodexHome(params.destinationCodexHome);
+    refuseUnless(previous, inherited);
+    return inherited;
+  }
+  throw new ConnectedServiceNativeSourceProvenanceError(
+    'connected_service_native_source_unrecorded',
+    params.destinationCodexHome,
+    `Codex connected-service home ${params.destinationCodexHome} records no admitted native source; `
+      + 'refusing to rematerialize it from any other source',
+    {
+      destinationProvenance: destination.kind,
+      previousHome: params.previousCodexHome,
+      previousProvenance: previous ? previous.kind : 'none',
+    },
+  );
+}
+
+/** Where a set-aside home goes: beside it, named with this suffix and the time it was set aside. */
+export const CODEX_UNRECORDED_HOME_ASIDE_SUFFIX = '.unrecorded-aside-';
+
+/** A home kept beside the original, never deleted: it may hold the only copy of old local state. */
+async function setAsideUnrecordedCodexHome(codexHome: string): Promise<void> {
+  await rename(codexHome, `${codexHome}${CODEX_UNRECORDED_HOME_ASIDE_SUFFIX}${Date.now()}`);
+}
+
+/** A pool member's own home: <homes>/openai-codex/<profileId>/codex/codex-home. */
+function isCodexPoolMemberHome(input: Readonly<{ activeServerDir: string; codexHome: string }>): boolean {
+  const serviceDir = join(resolveConnectedServiceHomesDir({ activeServerDir: input.activeServerDir }), 'openai-codex');
+  const home = resolve(input.codexHome);
+  return basename(home) === 'codex-home'
+    && basename(dirname(home)) === 'codex'
+    && resolve(dirname(dirname(dirname(home)))) === resolve(serviceDir);
+}
+
+/**
+ * The one admitted source every recorded member home of the provider's pool shares; null when none
+ * is recorded or they disagree (a home produced from another source is never assumed).
+ */
+async function readCodexPoolMemberHomesSource(input: Readonly<{ activeServerDir: string; except: string }>): Promise<CodexAdmittedNativeSource | null> {
+  const serviceDir = join(resolveConnectedServiceHomesDir({ activeServerDir: input.activeServerDir }), 'openai-codex');
+  const entries = await readdir(serviceDir, { withFileTypes: true }).catch(() => []);
+  const sources: CodexAdmittedNativeSource[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const home = join(serviceDir, entry.name, 'codex', 'codex-home');
+    if (resolve(home) === resolve(input.except)) continue;
+    const provenance = await readCodexHomeProvenance(home).catch(() => null);
+    if (provenance?.kind === 'recorded') sources.push(provenance.source);
+  }
+  const [first] = sources;
+  return first && sources.every((source) => isSameCodexAdmittedNativeSource(source, first)) ? first : null;
 }
 
 /**
@@ -141,6 +246,7 @@ export class CodexConnectedServiceNativeSourceConflictError extends ConnectedSer
       `Codex connected-service home ${destinationCodexHome} was produced from native source `
         + `${recorded.CODEX_HOME} (SQLite ${recorded.CODEX_SQLITE_HOME}); refusing to materialize it from `
         + `${requested.CODEX_HOME} (SQLite ${requested.CODEX_SQLITE_HOME})`,
+      null,
     );
     this.name = 'CodexConnectedServiceNativeSourceConflictError';
   }
@@ -151,7 +257,7 @@ export type SyncCodexConnectedServiceHomeResult = Readonly<{
   requestedStateMode: CodexStateMode;
   effectiveStateMode: CodexStateMode;
   diagnostics: readonly CodexConnectedServiceStateSharingDiagnostic[];
-  targetSqliteHome: string;
+  targetSqliteHome: string | null;
 }>;
 
 function resolveCodexHomeSharingSettings(
@@ -360,6 +466,8 @@ export async function syncCodexConnectedServiceHome(params: Readonly<{
     destinationCodexHome: params.destinationCodexHome,
     previousCodexHome: params.previousCodexHome ?? null,
     processEnv: params.processEnv ?? process.env,
+    activeServerDir: params.activeServerDir ?? null,
+    stateMode: settings.stateMode,
   });
   const processEnv: NodeJS.ProcessEnv = params.nativeSourceAuthority === 'recorded'
     ? admittedSource

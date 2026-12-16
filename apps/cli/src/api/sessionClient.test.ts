@@ -1505,6 +1505,16 @@ describe('ApiSessionClient connection handling', () => {
         });
     });
 
+    it('reads Claude provider task state from the installed runner control and returns unknown when it is absent', async () => {
+        const client = createClient('fake-token', mockSession);
+        const read = () => client.rpcHandlerManager.invokeLocal(SESSION_RPC_METHODS.SESSION_CLAUDE_PROVIDER_TASK_ACTIVITY, {});
+        await expect(read()).resolves.toEqual({ pid: process.pid, state: 'unknown' });
+        const unregister = client.registerSessionRuntimeControls({ readClaudeProviderTaskActivity: () => ({ state: 'active' }) });
+        await expect(read()).resolves.toEqual({ pid: process.pid, state: 'active' });
+        unregister();
+        await expect(read()).resolves.toEqual({ pid: process.pid, state: 'unknown' });
+    });
+
     it('updates connected-service auth apply and identity session controls when runtime controls change', async () => {
         const client = createClient('fake-token', mockSession);
         const applyConnectedServiceAuthGeneration = vi.fn(async () => ({

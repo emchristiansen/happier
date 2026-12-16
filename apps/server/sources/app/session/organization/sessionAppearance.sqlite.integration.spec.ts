@@ -1,3 +1,4 @@
+import { createMissingSessionContent } from "@/testkit/sessionContentFixtures";
 import { randomUUID } from "node:crypto";
 
 import FastifyApp from "fastify";
@@ -33,8 +34,7 @@ function snapshotRoute() {
 async function createAccountWithSession(encryptionMode: "plain" | "e2ee" = "e2ee") {
     const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}`, encryptionMode } });
     const session = await db.session.create({ data: {
-        accountId: account.id, tag: `session-${randomUUID()}`, metadata: "{}", metadataVersion: 0,
-        agentState: null, agentStateVersion: 0,
+        accountId: account.id, tag: `session-${randomUUID()}`, content: { create: { metadata: "{}", agentState: null } }, metadataVersion: 0, agentStateVersion: 0,
     } });
     return { accountId: account.id, sessionId: session.id };
 }
@@ -170,8 +170,9 @@ describe("session appearances on SQLite", () => {
         const { accountId, sessionId } = await createAccountWithSession();
         const ids = Array.from({ length: 1_000 }, () => randomUUID());
         await db.session.createMany({ data: ids.map((id) => ({
-            id, accountId, tag: id, metadata: "{}", metadataVersion: 0, agentStateVersion: 0,
+            id, accountId, tag: id, metadataVersion: 0, agentStateVersion: 0,
         })) });
+        await createMissingSessionContent();
         await db.sessionAppearance.createMany({ data: ids.map((id) => ({
             accountId, sessionId: id, displayDbValue: JSON.stringify(encryptedDisplay),
         })) });
@@ -189,7 +190,7 @@ describe("session appearances on SQLite", () => {
         expect((await route.invoke({ userId: accountId, params: { sessionId }, body: { display: encryptedDisplay } })).reply.statusCode).toBe(200);
         await expect(db.sessionAppearance.count({ where: { accountId } })).resolves.toBe(1_000);
         await db.session.updateMany({ where: { accountId, id: { not: sessionId } }, data: { archivedAt: new Date() } });
-        const nextSession = await db.session.create({ data: { accountId, tag: randomUUID(), metadata: "{}" } });
+        const nextSession = await db.session.create({ data: { accountId, tag: randomUUID(), content: { create: { metadata: "{}" } } } });
         const next = await route.invoke({ userId: accountId, params: { sessionId: nextSession.id }, body: { display: encryptedDisplay } });
         expect(next.reply.statusCode).toBe(200);
         await expect(db.sessionAppearance.count({ where: { accountId } })).resolves.toBe(1_001);

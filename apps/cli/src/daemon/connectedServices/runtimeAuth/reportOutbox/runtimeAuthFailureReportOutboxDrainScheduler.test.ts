@@ -78,17 +78,24 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
     });
   });
 
-  it('backs off and retries when daemon intake keeps queued reports retryable', async () => {
+  it('backs off and retries while the outbox still holds reports', async () => {
     const drain = vi
       .fn()
       .mockResolvedValueOnce({ delivered: 0, dropped: 0, retried: 1 })
       .mockResolvedValueOnce({ delivered: 1, dropped: 0, retried: 0 });
+    const queuedItem = buildQueuedItem({
+      reportId: 'runtime-auth-report:retry', sessionId: 'session-retry',
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000, attemptCount: 1,
+    });
+    const peekQueuedItems = vi.fn()
+      .mockResolvedValueOnce([queuedItem])
+      .mockResolvedValueOnce([]);
 
     scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
       delayMs: 10,
       retryDelayMs: 20,
       drain,
-      peekQueuedItems: peekNothingQueued,
+      peekQueuedItems,
     });
 
     await vi.advanceTimersByTimeAsync(10);
@@ -99,78 +106,24 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(drain).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(drain).toHaveBeenCalledTimes(2);
   });
 
-  it('stops after three automatic attempts and allows a later trigger to retry the retained item', async () => {
+  // Incident 2026-12-06: the daemon refused the explainer's and the queue-owner's limit reports with a
+  // retryable 503 for 9 minutes; the chain stopped after 8 passes and the reports sat queued until a
+  // person restarted the sessions. The chain now never gives up while reports are queued.
+  it('never gives up while reports stay queued, at a backoff capped at 60 s, and says so once', async () => {
     const drain = vi.fn(async () => ({ delivered: 0, dropped: 0, retried: 1 }));
-
-    scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
-      delayMs: 10,
-      retryDelayMs: 20,
-      maxAutomaticAttempts: 3,
-      drain,
-      peekQueuedItems: peekNothingQueued,
-    });
-
-    await vi.advanceTimersByTimeAsync(10);
-    await vi.advanceTimersByTimeAsync(20);
-    await vi.advanceTimersByTimeAsync(20);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(drain).toHaveBeenCalledTimes(3);
-
-    scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
-      delayMs: 10,
-      retryDelayMs: 20,
-      drain,
-      peekQueuedItems: peekNothingQueued,
-    });
-    await vi.advanceTimersByTimeAsync(10);
-
-    expect(drain).toHaveBeenCalledTimes(4);
-  });
-
-  it('keeps retrying within the bounded daemon-replacement horizon', async () => {
-    const drain = vi.fn(async () => ({ delivered: 0, dropped: 0, retried: 1 }));
-
-    scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
-      delayMs: 10,
-      retryDelayMs: 20,
-      drain,
-      peekQueuedItems: peekNothingQueued,
-    });
-
-    await vi.advanceTimersByTimeAsync(10);
-    for (let attempt = 1; attempt < 8; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(20 * (2 ** (attempt - 1)));
-    }
-
-    expect(drain).toHaveBeenCalledTimes(8);
-  });
-  it('warns once with the oldest queued report when the automatic chain stops with reports still queued', async () => {
-    const drain = vi.fn(async () => ({ delivered: 0, dropped: 0, retried: 2 }));
-    const peekQueuedItems = vi.fn(async () => [
-      buildQueuedItem({
-        reportId: 'runtime-auth-report:older',
-        sessionId: 'session-older',
-        createdAtMs: 1_700_000_000_000,
-        updatedAtMs: 1_700_000_030_000,
-        attemptCount: 4,
-      }),
-      buildQueuedItem({
-        reportId: 'runtime-auth-report:newer',
-        sessionId: 'session-newer',
-        createdAtMs: 1_700_000_010_000,
-        updatedAtMs: 1_700_000_010_000,
-        attemptCount: 1,
-      }),
-    ]);
+    const peekQueuedItems = vi.fn(async () => [buildQueuedItem({
+      reportId: 'runtime-auth-report:refused', sessionId: 'session-refused',
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000, attemptCount: 9,
+    })]);
     const logger = { debug: vi.fn(), warnFile: vi.fn() };
 
     scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
-      outboxDir: '/outbox-under-test',
       delayMs: 10,
-      retryDelayMs: 20,
-      maxAutomaticAttempts: 3,
+      retryDelayMs: 10_000,
       nowMs: () => 1_700_000_090_000,
       logger,
       logPrefix: '[test]',
@@ -179,76 +132,76 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
     });
 
     await vi.advanceTimersByTimeAsync(10);
-    await vi.advanceTimersByTimeAsync(20);
-    expect(logger.warnFile).not.toHaveBeenCalled();
-    expect(peekQueuedItems).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(40);
-    await vi.advanceTimersByTimeAsync(10_000);
+    // Passes 1 to 3 wait 10, 20 and 40 s; every later pass waits the 60 s cap.
+    await vi.advanceTimersByTimeAsync(10_000 + 20_000 + 40_000);
+    expect(drain).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(drain).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(drain).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(60_000 * 100);
+    expect(drain).toHaveBeenCalledTimes(105);
 
-    expect(drain).toHaveBeenCalledTimes(3);
-    expect(peekQueuedItems).toHaveBeenCalledOnce();
-    expect(peekQueuedItems).toHaveBeenCalledWith({ outboxDir: '/outbox-under-test' });
     expect(logger.warnFile).toHaveBeenCalledOnce();
     expect(logger.warnFile).toHaveBeenCalledWith(
-      '[test] Connected-service runtime auth failure report outbox automatic drain chain stopped with reports still queued',
+      '[test] Connected-service runtime auth failure reports are still queued; the drain chain keeps retrying at its capped delay',
       {
-        automaticPasses: 3,
-        maxAutomaticPasses: 3,
-        stopReason: 'automatic_pass_limit_reached',
-        queuedItemCount: 2,
+        automaticPasses: 4,
+        retryDelayMs: 60_000,
+        queuedItemCount: 1,
         oldestQueuedItem: {
-          reportId: 'runtime-auth-report:older',
-          sessionId: 'session-older',
+          reportId: 'runtime-auth-report:refused',
+          sessionId: 'session-refused',
           createdAtMs: 1_700_000_000_000,
-          updatedAtMs: 1_700_000_030_000,
+          updatedAtMs: 1_700_000_000_000,
           ageSinceCreatedMs: 90_000,
-          attemptCount: 4,
+          attemptCount: 9,
         },
       },
     );
   });
 
-  it('warns when the last pass left reports queued without a retryable delivery', async () => {
+  it('keeps draining when a full pass leaves reports beyond its limit', async () => {
     const drain = vi.fn(async () => ({ delivered: 8, dropped: 0, retried: 0 }));
-    const peekQueuedItems = vi.fn(async () => [
-      buildQueuedItem({
-        reportId: 'runtime-auth-report:beyond-limit',
-        sessionId: 'session-beyond-limit',
-        createdAtMs: 1_700_000_000_000,
-        updatedAtMs: 1_700_000_000_000,
-        attemptCount: 1,
-      }),
-    ]);
-    const logger = { debug: vi.fn(), warnFile: vi.fn() };
+    const peekQueuedItems = vi.fn()
+      .mockResolvedValueOnce([buildQueuedItem({
+        reportId: 'runtime-auth-report:beyond-limit', sessionId: 'session-beyond-limit',
+        createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000, attemptCount: 1,
+      })])
+      .mockResolvedValueOnce([]);
 
     scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
       delayMs: 10,
-      nowMs: () => 1_700_000_005_000,
-      logger,
-      logPrefix: '[test]',
+      retryDelayMs: 20,
       drain,
       peekQueuedItems,
     });
     await vi.advanceTimersByTimeAsync(10);
     await vi.advanceTimersByTimeAsync(120_000);
 
-    expect(drain).toHaveBeenCalledOnce();
+    expect(drain).toHaveBeenCalledTimes(2);
     expect(peekQueuedItems).toHaveBeenCalledWith({});
-    expect(logger.warnFile).toHaveBeenCalledOnce();
-    expect(logger.warnFile).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      automaticPasses: 1,
-      maxAutomaticPasses: 8,
-      stopReason: 'last_pass_left_nothing_retryable',
-      queuedItemCount: 1,
-      oldestQueuedItem: expect.objectContaining({
-        reportId: 'runtime-auth-report:beyond-limit',
-        ageSinceCreatedMs: 5_000,
-      }),
-    }));
   });
 
-  it('writes the chain-end warning only to the default log file when the caller passes a debug-only logger', async () => {
+  it('retries when the outbox cannot be read after a pass', async () => {
     const drain = vi.fn(async () => ({ delivered: 0, dropped: 0, retried: 0 }));
+    const peekQueuedItems = vi.fn()
+      .mockRejectedValueOnce(new Error('EIO'))
+      .mockResolvedValueOnce([]);
+    const logger = { debug: vi.fn(), warnFile: vi.fn() };
+
+    scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
+      delayMs: 10, retryDelayMs: 20, logger, logPrefix: '[test]', drain, peekQueuedItems,
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(drain).toHaveBeenCalledTimes(2);
+    expect(logger.debug).toHaveBeenCalledOnce();
+  });
+
+  it('writes the still-queued warning only to the default log file when the caller passes a debug-only logger', async () => {
+    const drain = vi.fn(async () => ({ delivered: 0, dropped: 0, retried: 1 }));
     const peekQueuedItems = vi.fn(async () => [
       buildQueuedItem({
         reportId: 'runtime-auth-report:default-sink',
@@ -264,6 +217,7 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
 
     scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
       delayMs: 10,
+      retryDelayMs: 60_000,
       nowMs: () => 1_700_000_001_000,
       logger: { debug: vi.fn() },
       logPrefix: '[test]',
@@ -287,7 +241,11 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
       .fn()
       .mockResolvedValueOnce({ delivered: 0, dropped: 0, retried: 1 })
       .mockResolvedValueOnce({ delivered: 1, dropped: 0, retried: 0 });
-    const peekQueuedItems = vi.fn(peekNothingQueued);
+    const queuedOnce = buildQueuedItem({
+      reportId: 'runtime-auth-report:clean', sessionId: 'session-clean',
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000, attemptCount: 1,
+    });
+    const peekQueuedItems = vi.fn().mockResolvedValueOnce([queuedOnce]).mockResolvedValueOnce([]);
     const logger = { debug: vi.fn(), warnFile: vi.fn() };
 
     scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
@@ -302,7 +260,7 @@ describe('runtimeAuthFailureReportOutboxDrainScheduler', () => {
     await vi.advanceTimersByTimeAsync(120_000);
 
     expect(drain).toHaveBeenCalledTimes(2);
-    expect(peekQueuedItems).toHaveBeenCalledOnce();
+    expect(peekQueuedItems).toHaveBeenCalledTimes(2);
     expect(logger.warnFile).not.toHaveBeenCalled();
     expect(logger.debug).not.toHaveBeenCalled();
   });

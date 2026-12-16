@@ -1,5 +1,7 @@
 import { ConnectedServiceBindingsV1Schema, type ConnectedServiceId } from '@happier-dev/protocol';
 
+import { selectCurrentConnectedServicesBindingsRecord } from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
+
 import { readConnectedServiceMaterializationIdentityV1 } from '../../materialize/createConnectedServiceMaterializationIdentity';
 import type { PerSessionLiveDecision, PerSessionProvedSharedConversion } from './PerSessionAssignmentRuntime';
 import { readTrackedLauncherIdentity } from './readTrackedLauncherIdentity';
@@ -12,15 +14,17 @@ type TrackedSessionLike = Readonly<{
   happySessionMetadataFromLocalWebhook?: Readonly<Record<string, unknown>> | null;
   spawnOptions?: Readonly<{
     connectedServices?: unknown;
+    connectedServicesUpdatedAt?: unknown;
     connectedServiceMaterializationIdentityV1?: unknown;
   }> | null;
 }>;
 
 /**
  * Per-session decisions carried by live runners: the applied member and any pending per-session
- * target (a group-home conversion target is not a member decision). The session's own metadata is
- * preferred (it records adoption), falling back to the launch bindings. The reservation subject is the
- * session's materialization identity, the key its decision was made under before a session id existed.
+ * target (a group-home conversion target is not a member decision), read from the session's current
+ * binding record (`selectCurrentConnectedServicesBindingsRecord`: the newer of its launch and stored
+ * copies). The reservation subject is the session's materialization identity, the key its decision
+ * was made under before a session id existed.
  */
 function readSubjectId(session: TrackedSessionLike): string | null {
   const metadata = session.happySessionMetadataFromLocalWebhook ?? null;
@@ -46,8 +50,10 @@ export function collectPerSessionLiveDecisions(tracked: Iterable<TrackedSessionL
     const metadata = session.happySessionMetadataFromLocalWebhook ?? null;
     const subjectId = readSubjectId(session);
     if (!subjectId) continue;
-    const fromMetadata = ConnectedServiceBindingsV1Schema.safeParse(metadata?.connectedServices);
-    const parsed = fromMetadata.success ? fromMetadata : ConnectedServiceBindingsV1Schema.safeParse(session.spawnOptions?.connectedServices);
+    const parsed = ConnectedServiceBindingsV1Schema.safeParse(selectCurrentConnectedServicesBindingsRecord({
+      launch: session.spawnOptions ?? null,
+      stored: metadata,
+    })?.connectedServices);
     if (!parsed.success) continue;
     const runner = readTrackedLauncherIdentity(session);
     for (const [serviceId, binding] of Object.entries(parsed.data.bindingsByServiceId)) {
@@ -77,6 +83,7 @@ export function collectPerSessionLiveDecisions(tracked: Iterable<TrackedSessionL
           ...(assignment.offsetPercent === undefined ? {} : { offsetPercent: assignment.offsetPercent }),
           ...(assignment.probability === undefined ? {} : { probability: assignment.probability }),
           ...(runner ? { runner } : {}),
+          ...(session.happySessionId ? { sessionId: session.happySessionId } : {}),
           carriers,
         });
       }

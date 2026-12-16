@@ -57,6 +57,10 @@ export type ConnectedServiceProviderAdoptedGenerationTarget = ConnectedServiceAu
 
 export type ConnectedServiceAuthGenerationReconciliationDisposition =
   | 'converged'
+  // The session is not a recipient of this shared generation: its pool assigns each session its own
+  // member (a per-session pool has no shared generation for any one session). Nothing was applied,
+  // and nothing is owed; the generation is acknowledged for it.
+  | 'not_a_recipient'
   | 'superseded_after_apply'
   | 'deferred_restart'
   | 'failed';

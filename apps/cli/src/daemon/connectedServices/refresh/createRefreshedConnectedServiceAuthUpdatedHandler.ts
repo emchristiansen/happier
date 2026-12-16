@@ -49,6 +49,24 @@ export type RefreshedConnectedServiceAuthSessionLocks = Pick<
 type RefreshedConnectedServiceAuthApplicationInput = Parameters<RefreshedConnectedServiceAuthApplication>[0];
 type RefreshedConnectedServiceAuthApplicationResult = Awaited<ReturnType<RefreshedConnectedServiceAuthApplication>>;
 
+/** Refusals of a live application that a runner restart applies instead. */
+function isAppliedByRunnerRestart(errorCode: string | undefined): boolean {
+  return errorCode === 'hot_apply_restart_required' || errorCode === 'restart_disallowed_by_execution_policy';
+}
+
+/** The restart that applies a refreshed credential the session refused to take live. */
+function liveApplyRefusedRequirement(application: RefreshedConnectedServiceAuthApplicationInput): HotApplyRestartRequirement {
+  return {
+    kind: 'restart_resume',
+    source: 'live_apply_refused',
+    serviceId: application.serviceId,
+    profileId: application.activeProfileId,
+    groupId: application.groupId,
+    generation: application.generation,
+    credentialRevision: application.credentialRevision ?? null,
+  };
+}
+
 function isSameSessionSelection(
   current: ConnectedServiceChildSelection | null,
   applied: ConnectedServiceChildSelection,
@@ -65,9 +83,13 @@ function isSameSessionSelection(
 
 /**
  * Applies refreshes without waiting for another auth-lock owner. Immediate and deferred
- * application completion hand actual adapter requirements to the existing restart owner.
- * Pre-side-effect policy refusals never become restart requirements. Held acquisitions remain
- * FIFO, cancellable by Stop, and unbounded only while nobody awaits their completion.
+ * application completion hand actual adapter requirements to the existing restart owner. A refresh
+ * the session cannot take live (`hot_apply_restart_required` with no adapter requirement, or
+ * `restart_disallowed_by_execution_policy` under this path's passive policy) is applied by
+ * restarting its runner through the same owner (`restartAfterAuthUpdated`), never dropped: on
+ * 2026-12-08 246 such refusals were logged as `policy_refusal` and dropped, so the runners kept the
+ * home they had while account moves of their sessions were requested again and again. Held acquisitions remain FIFO, cancellable by Stop, and
+ * unbounded only while nobody awaits their completion.
  */
 export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readonly<{
   applyRefreshedAuth: RefreshedConnectedServiceAuthApplication;
@@ -154,10 +176,12 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
         await handOffRequirement(context, result.restartRequirement);
       } else if (result.ok) {
         logger.infoFile('[ConnectedServiceRefresh] Deferred refreshed credential application completed', { ...logContext, action: result.action ?? null });
-        await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
-      } else if (result.errorCode === 'hot_apply_restart_required') {
-        reportRestartRequired(event, target, application.sessionId);
-      } else if (result.errorCode !== 'restart_disallowed_by_execution_policy') {
+        if (result.action !== 'hot_applied' || target.agentId !== 'claude') {
+          await params.restartAfterAuthUpdated({ ...event, affectedTargets: [target] });
+        }
+      } else if (isAppliedByRunnerRestart(result.errorCode)) {
+        await handOffRequirement(context, liveApplyRefusedRequirement(application));
+      } else {
         logger.warn('[ConnectedServiceRefresh] Deferred refreshed credential application failed', { ...logContext, errorCode: result.errorCode ?? 'unknown' });
       }
     }).catch((error: unknown) => {
@@ -175,31 +199,40 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
       return { appliedRuntimeIdentityKeys: new Set<string>() };
     }
 
+    // ACP renews the current grant itself on request using the refresh token loaded at launch.
+    // The same renewal can also arrive through account-change projection as a replacement.
+    // Filter before both session auth application and the generic restart fallback.
+    const targets = event.affectedTargets.filter((target) => {
+      if (event.binding.serviceId === 'antigravity' && target.agentId === 'agy') return false;
+      // Scope both paths before deduplicating sessions, including the generic restart fallback.
+      const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      if (!selection) return event.binding.serviceId !== 'claude-subscription';
+      const profileId = selection.kind === 'profile' ? selection.profileId : selection.activeProfileId;
+      return profileId === event.binding.profileId;
+    });
+
     // One attempt per session per notification, whether applied now or deferred.
     const attemptedSessionIds = new Set<string>();
     const applications: Promise<void>[] = [];
     const appliedRuntimeIdentityKeys = new Set<string>();
     const excludedFromGenericRestart = new Set<string>();
-    for (const target of event.affectedTargets) {
+    for (const target of targets) {
       const sessionId = String(target.sessionId ?? '').trim();
       if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
       const selection = target.selectionsByServiceId.get(event.binding.serviceId);
+      // Non-Claude targets without a child selection still use the generic fallback.
       if (!selection) continue;
-      const activeProfileId = selection.kind === 'profile'
-        ? selection.profileId
-        : selection.activeProfileId;
-      if (activeProfileId !== event.binding.profileId) continue;
 
       const application: RefreshedConnectedServiceAuthApplicationInput = {
         sessionId,
         serviceId: event.binding.serviceId,
         groupId: selection.kind === 'group' ? selection.groupId : null,
-        activeProfileId,
+        activeProfileId: event.binding.profileId,
         generation: selection.kind === 'group' ? selection.generation : null,
         credentialRevision: event.credentialRevision,
         reason: event.trigger,
         switchReason: 'automatic_runtime_failure',
-        fromProfileId: activeProfileId,
+        fromProfileId: event.binding.profileId,
       };
       attemptedSessionIds.add(sessionId);
       const context: ApplicationContext = { event, target, selection, application, captured: params.captureRestartTarget?.(target) ?? null };
@@ -222,25 +255,29 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
             await handOffRequirement(context, result.restartRequirement);
             return;
           }
-          if (result.errorCode === 'restart_disallowed_by_execution_policy') {
-            excludedFromGenericRestart.add(sessionId);
-            return;
-          }
           if (result.errorCode === 'restart_replacement_unavailable') {
             // A generic restart would retire this runner with no replacement launch as well.
             excludedFromGenericRestart.add(sessionId);
             logger.warn('[ConnectedServiceRefresh] Refreshed credential application refused: runner has no replacement launch', { sessionId });
             return;
           }
-          if (result.errorCode === 'hot_apply_restart_required') {
+          if (result.errorCode === 'single_account_binding_refused') {
+            // The session holds no pool binding to re-apply; it is never rebound to one account. Its
+            // home already holds the refreshed credential; other sessions of this update go on.
             excludedFromGenericRestart.add(sessionId);
-            reportRestartRequired(event, target, sessionId);
+            logger.warn('[ConnectedServiceRefresh] Refreshed credential application refused: session has no pool binding', { sessionId });
+            return;
+          }
+          if (isAppliedByRunnerRestart(result.errorCode)) {
+            excludedFromGenericRestart.add(sessionId);
+            await handOffRequirement(context, liveApplyRefusedRequirement(application));
             return;
           }
           throw new Error(`connected_service_refreshed_auth_application_failed:${result.errorCode ?? 'unknown'}`);
         }
         if (result.action !== 'hot_applied') return;
-        for (const affectedTarget of event.affectedTargets) {
+        if (target.agentId === 'claude') excludedFromGenericRestart.add(sessionId);
+        for (const affectedTarget of targets) {
           if (
             affectedTarget.sessionId === sessionId
             && affectedTarget.pid === target.pid
@@ -258,7 +295,7 @@ export function createRefreshedConnectedServiceAuthUpdatedHandler(params: Readon
     const failure = outcomes.find((outcome) => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
 
-    const genericTargets = event.affectedTargets.filter((target) => !excludedFromGenericRestart.has(String(target.sessionId ?? '').trim()));
+    const genericTargets = targets.filter((target) => !excludedFromGenericRestart.has(String(target.sessionId ?? '').trim()));
     if (genericTargets.length > 0) await params.restartAfterAuthUpdated({ ...event, affectedTargets: genericTargets });
     return { appliedRuntimeIdentityKeys };
   };

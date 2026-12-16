@@ -3,7 +3,14 @@ import {
   type ConnectedServiceMemberHoldView,
 } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { logger } from '@/ui/logger';
+import { isConnectedServiceAccountReadConsented, readActiveConnectedServiceAccountUsageReadSettings } from '../consent/isConnectedServiceAccountReadConsented';
+import {
+  resolveConnectedServiceAccountUsageReads,
+  resolveConnectedServicePoolConsentPolicy,
+  type ConnectedServiceAccountUsageReadSettings,
+} from '@happier-dev/agents';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   connectedServiceUsageRequiresOrganizationId,
   buildRecoveryCreditConsumeIdempotencyKey,
@@ -27,6 +34,7 @@ import {
   projectProviderAccountUsageSnapshotToConnectedServiceQuotaSnapshotV1,
   sealProviderAccountUsageSnapshot,
   splitProviderAccountUsageSubscription,
+  TIMEOUT_FLOOR_MS,
   type ConnectedServiceCredentialHealthV1,
   type ConnectedServiceCredentialHealthStatusV1,
   type ConnectedServiceCredentialRecordV1,
@@ -39,10 +47,15 @@ import {
   type ProviderAccountSubscriptionV1,
   type ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
   type ConnectedServiceQuotaSnapshotV1,
+  type ConnectedServiceAuthGroupQuotaLimitSelectionV1,
 } from '@happier-dev/protocol';
 
 import { requireEncryptionCredentials, type Credentials } from '@/persistence';
-import { ConnectedServiceAuthGroupRuntimeStateRevisionConflictError } from '@/api/connectedServices/connectedServiceCredentialApi';
+import {
+  ConnectedServiceAuthGroupGuardedMemberPatchRejectedError,
+  ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
+  ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
+} from '@/api/connectedServices/connectedServiceCredentialApi';
 import { assertConnectedServiceCredentialRecordBinding } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import {
   invalidateConnectedServiceAccountMode,
@@ -81,8 +94,11 @@ import {
 } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import {
   logMemberRuntimeStatePositiveEvidenceClear,
+  reconcileMemberRuntimeStateWithAnsweredQuotaFetch,
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  type ConnectedServiceAnsweredQuotaFetch,
 } from '../accountGroups/memberRuntimeState';
+import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../accountGroups/quotas/projection';
 import { ConnectedServiceQuotaFetchError, type ConnectedServiceQuotaFetcher, type ConnectedServiceSubscriptionFetcher } from './types';
 import {
   buildQuotaPersistenceKey,
@@ -154,6 +170,7 @@ import {
 } from '../accountGroups/quotas/lifecycle';
 import {
   buildProviderAccountUsageSnapshotFromConnectedServiceQuotaObservation,
+  isRuntimeConnectedServiceQuotaSource,
 } from '../accountUsage/fromConnectedServiceQuotaObservation';
 import {
   authorizeProviderAccountUsageObservation,
@@ -256,7 +273,44 @@ type QuotaSnapshotFetchResult =
   | Readonly<{ type: 'timeout' }>
   | Readonly<{ type: 'result'; snapshot: ConnectedServiceQuotaSnapshotV1 | null; verifiedCredentialFingerprint?: string }>;
 
-export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS = 15_000;
+/**
+ * How the observation that triggers a member reconcile was obtained. A stored observation (the
+ * shared snapshot store, or a fetch another lease holder stored) reconciles quota fields only; the
+ * provider's answer to this daemon's own read of the stored credential may also lift an
+ * authentication failure.
+ */
+type MemberQuotaObservation =
+  | Readonly<{ kind: 'stored_observation' }>
+  | Readonly<{ kind: 'answered_fetch'; answeredFetch: ConnectedServiceAnsweredQuotaFetch }>;
+
+function answeredQuotaFetchObservation(input: Readonly<{
+  snapshot: ConnectedServiceQuotaSnapshotV1;
+  quotaLimitSelection: ConnectedServiceAuthGroupQuotaLimitSelectionV1 | undefined;
+  credentialReadStartedAtMs: number;
+  credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+}>): MemberQuotaObservation {
+  // Meter selection can hide every placeholder from a synthetic snapshot.
+  if (input.credentialRevision === null || isQuotaUnknownFallbackSnapshot(input.snapshot)) {
+    return { kind: 'stored_observation' };
+  }
+  const credentialRevision = input.credentialRevision;
+  const answeredQuotaSnapshot = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+    capturedAtMs: input.snapshot.fetchedAt,
+    meters: input.snapshot.meters,
+    subscription: input.snapshot.subscription,
+    selection: input.quotaLimitSelection,
+  }).quotaSnapshot;
+  return answeredQuotaSnapshot
+    ? { kind: 'answered_fetch', answeredFetch: { answeredQuotaSnapshot, credentialReadStartedAtMs: input.credentialReadStartedAtMs, credentialRevision } }
+    : { kind: 'stored_observation' };
+}
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 15 s: a failed fetch fed the failure back-off and the loop retried.
+export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+// The quota-fetch lease covers the fetch it guards, so another daemon does not start a duplicate fetch mid-flight.
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s, which once exceeded the 15 s fetch timeout; now the raised
+// fetch timeout plus the old 30 s as margin.
+export const DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS = DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS + 30_000;
 const CONNECTED_SERVICE_GROUP_QUOTA_PROBE_MAX_CONCURRENCY = 4;
 
 export type AutomaticQuotaResetContext = Readonly<{ groupId: string; sessionId?: string; providerLimitIds?: ReadonlyArray<string> }>;
@@ -296,6 +350,7 @@ export class ConnectedServiceQuotasCoordinator {
   private readonly failureBackoffJitterPct: number;
   private readonly discoveryEnabled: boolean;
   private readonly discoveryIntervalMs: number;
+  private readonly readAccountUsageReadSettings: () => ConnectedServiceAccountUsageReadSettings | null;
   private readonly runtimeQuotaSnapshots: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
   private readonly accountUsageStore: AccountUsageStoreForQuotaPolicy | null;
   private readonly readMemberHolds: (serviceId: ConnectedServiceId) => Promise<ConnectedServiceMemberHoldView>;
@@ -330,6 +385,9 @@ export class ConnectedServiceQuotasCoordinator {
   private readonly sameAccountFanoutMinIntervalMs: number;
   private readonly runtimeRegistry: ConnectedServiceRuntimeRegistry;
   private readonly failureStateByBindingKey = new Map<string, FailureState>();
+  /** Enabled pool members per pool-consent service, re-read on the discovery cadence. */
+  private readonly poolMemberProfileIdsByServiceId = new Map<ConnectedServiceId, ReadonlySet<string>>();
+  private lastPoolMembershipLoadAt = 0;
   private readonly quotaFetchesByKey = new Map<string, {
     promise: Promise<QuotaSnapshotFetchResult>;
     controller: AbortController;
@@ -368,6 +426,8 @@ export class ConnectedServiceQuotasCoordinator {
     failureBackoffJitterPct?: number;
     discoveryEnabled?: boolean;
     discoveryIntervalMs?: number;
+    /** The account's per-agent account-status setting; defaults to the process's active account settings. */
+    readAccountUsageReadSettings?: () => ConnectedServiceAccountUsageReadSettings | null;
     runtimeQuotaSnapshots?: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
     accountUsageStore?: AccountUsageStoreForQuotaPolicy | null;
     accountUsagePersistence?: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot'> | null;
@@ -436,6 +496,8 @@ export class ConnectedServiceQuotasCoordinator {
         ? Math.min(1, Math.max(0, params.failureBackoffJitterPct))
         : 0.2;
     this.discoveryEnabled = typeof params.discoveryEnabled === 'boolean' ? params.discoveryEnabled : true;
+    this.readAccountUsageReadSettings = params.readAccountUsageReadSettings
+      ?? readActiveConnectedServiceAccountUsageReadSettings;
     this.discoveryIntervalMs =
       typeof params.discoveryIntervalMs === 'number' && Number.isFinite(params.discoveryIntervalMs)
         ? Math.max(1, Math.trunc(params.discoveryIntervalMs))
@@ -449,7 +511,7 @@ export class ConnectedServiceQuotasCoordinator {
     this.quotaFetchLeaseMs =
       typeof params.quotaFetchLeaseMs === 'number' && Number.isFinite(params.quotaFetchLeaseMs)
         ? Math.max(1, Math.trunc(params.quotaFetchLeaseMs))
-        : 30_000;
+        : DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_LEASE_MS;
     this.quotaFetchLeaseContentionWaitMaxMs =
       typeof params.quotaFetchLeaseContentionWaitMaxMs === 'number' && Number.isFinite(params.quotaFetchLeaseContentionWaitMaxMs)
         ? Math.max(0, Math.trunc(params.quotaFetchLeaseContentionWaitMaxMs))
@@ -671,6 +733,8 @@ export class ConnectedServiceQuotasCoordinator {
     key: string;
     retryAfterMs?: number | null;
     retryAfterBackoffMinMs?: number | null;
+    /** Background polling of this binding stops once the backoff reaches its cap. */
+    suspendAtCap?: boolean;
   }>): void {
     const existing = this.failureStateByBindingKey.get(params.key);
     const consecutiveFailures = Math.min((existing?.consecutiveFailures ?? 0) + 1, 30);
@@ -689,9 +753,16 @@ export class ConnectedServiceQuotasCoordinator {
     const expMs = this.failureBackoffMinMs * Math.pow(2, consecutiveFailures - 1);
     const cappedMs = Math.min(expMs, this.failureBackoffMaxMs);
     const jitteredMs = this.computeJitteredBackoffMs(cappedMs);
+    const suspended = params.suspendAtCap === true && expMs >= this.failureBackoffMaxMs;
+    if (suspended && !existing?.suspended) {
+      const [serviceId, profileId] = params.key.split('\u0000');
+      logger.infoFile('[ConnectedServices] Quota polling paused after repeated failures; resumes on next use or manual refresh', {
+        serviceId, profileId, consecutiveFailures });
+    }
     this.failureStateByBindingKey.set(params.key, {
       consecutiveFailures,
       nextAllowedAt: params.now + jitteredMs,
+      ...(suspended ? { suspended: true as const } : {}),
       ...(existing?.inconclusiveRefreshProbeCount !== undefined
         ? { inconclusiveRefreshProbeCount: existing.inconclusiveRefreshProbeCount }
         : {}),
@@ -1621,6 +1692,7 @@ export class ConnectedServiceQuotasCoordinator {
       };
     }
     const selection = selectConnectedServiceAuthGroupCandidate({
+      group: switchState,
       ...switchState,
       nowMs: now,
       quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
@@ -2527,7 +2599,7 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedServiceId;
     groupId: string;
     profileId: string;
-    now: number;
+    observation: MemberQuotaObservation;
     signal?: AbortSignal;
   }>): Promise<void> {
     if (!this.runtimeQuotaSnapshots) return;
@@ -2541,11 +2613,13 @@ export class ConnectedServiceQuotasCoordinator {
     if (!group) return;
     if (input.signal?.aborted) return;
 
-    const reconciledGroup = await this.clearStaleMemberLimitersWithFreshEvidence({ group, ...input });
+    // The fetcher timestamps its snapshot after the probe starts.
+    const now = Math.max(0, Math.trunc(this.now()));
+    const reconciledGroup = await this.clearStaleMemberLimitersWithFreshEvidence({ group, ...input, now });
     await this.evaluateGroupQuotaLifecycle({
       group: reconciledGroup ?? group,
       changedProfileId: input.profileId,
-      now: input.now,
+      now,
     });
   }
 
@@ -2554,6 +2628,7 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedServiceId;
     groupId: string;
     profileId: string;
+    observation: MemberQuotaObservation;
     now: number;
   }>): Promise<ConnectedServiceAuthGroupV1 | null> {
     if (!this.runtimeQuotaSnapshots) return null;
@@ -2569,17 +2644,38 @@ export class ConnectedServiceQuotasCoordinator {
     if (!quotaSnapshot) return null;
 
     let group = input.group;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let observation = input.observation;
+    let refreshedGroup = false;
+    for (;;) {
       const member = group.members.find((candidate) => candidate.profileId === input.profileId) ?? null;
       if (!member) return null;
-      const reconciledState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
-        state: member.state as ConnectedServiceAuthGroupMemberRuntimeState,
+      const memberState = member.state as ConnectedServiceAuthGroupMemberRuntimeState;
+      const policy = normalizeConnectedServiceAuthGroupPolicy(group.policy);
+      const quotaOnlyState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+        state: memberState,
         quotaSnapshot,
         quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
-        policy: normalizeConnectedServiceAuthGroupPolicy(group.policy),
+        policy,
         nowMs: input.now,
       });
+      // Only the provider's own answer to this daemon's read may lift an authentication failure;
+      // a stored observation (shared store, or another lease holder's fetch) stays quota-only.
+      const reconciledState = observation.kind === 'answered_fetch'
+        ? reconcileMemberRuntimeStateWithAnsweredQuotaFetch({
+            state: memberState,
+            answeredFetch: observation.answeredFetch,
+            quotaSnapshot,
+            quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
+            policy,
+            nowMs: input.now,
+          })
+        : quotaOnlyState;
       if (!reconciledState || reconciledState === member.state) return null;
+      // A state the answer changed beyond the quota-only reading is proved by that one credential:
+      // the server commits it only while that credential is still stored.
+      const boundCredentialRevision = observation.kind === 'answered_fetch' && !isDeepStrictEqual(reconciledState, quotaOnlyState)
+        ? observation.answeredFetch.credentialRevision
+        : null;
       try {
         const updated = await this.api.updateConnectedServiceAuthGroupRuntimeState({
           serviceId: input.serviceId,
@@ -2589,6 +2685,7 @@ export class ConnectedServiceQuotasCoordinator {
           memberStates: [{
             profileId: input.profileId,
             state: reconciledState,
+            ...(boundCredentialRevision === null ? {} : { expectedCredentialRevision: boundCredentialRevision }),
           }],
         });
         logMemberRuntimeStatePositiveEvidenceClear({
@@ -2599,9 +2696,21 @@ export class ConnectedServiceQuotasCoordinator {
           before: member.state,
           after: reconciledState,
         });
+        this.runtimeQuotaSnapshots.recordMemberBlockersCleared({
+          serviceId: input.serviceId,
+          groupId: input.groupId,
+          profileId: input.profileId,
+        });
         return updated;
       } catch (error) {
-        if (!(error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError) || attempt === 1) return null;
+        if (boundCredentialRevision !== null && (error instanceof ConnectedServiceAuthGroupMemberCredentialRevisionConflictError
+          || error instanceof ConnectedServiceAuthGroupGuardedMemberPatchRejectedError)) {
+          // Recompute only the quota change when the server cannot commit the credential guard.
+          observation = { kind: 'stored_observation' };
+          continue;
+        }
+        if (!(error instanceof ConnectedServiceAuthGroupRuntimeStateRevisionConflictError) || refreshedGroup) return null;
+        refreshedGroup = true;
         const latest = await this.api.getConnectedServiceAuthGroup?.({
           serviceId: input.serviceId,
           groupId: input.groupId,
@@ -2610,7 +2719,6 @@ export class ConnectedServiceQuotasCoordinator {
         group = latest;
       }
     }
-    return null;
   }
 
   private resolveActiveSessionIdsForGroup(serviceId: ConnectedServiceId, groupId: string): string[] {
@@ -3076,6 +3184,10 @@ export class ConnectedServiceQuotasCoordinator {
     const runtimeQuotaSnapshots = this.runtimeQuotaSnapshots;
     try {
       if (!groupId || profileIds.length === 0) return outcome;
+      // Reads off: nothing to probe. Selection proceeds on runtime evidence and classified failures.
+      if (!isConnectedServiceAccountReadConsented({ serviceId, poolMember: true, settings: this.readAccountUsageReadSettings() })) {
+        return outcome;
+      }
       if (this.checkQuotaWorkGate('probe_group').status !== 'open' || !runtimeQuotaSnapshots) {
         outcome = result('incomplete', 'probe_unavailable');
         return outcome;
@@ -3179,7 +3291,7 @@ export class ConnectedServiceQuotasCoordinator {
                 serviceId,
                 groupId,
                 profileId,
-                now,
+                observation: { kind: 'stored_observation' },
                 signal: deadlineAtMs === null ? undefined : deadlineController.signal,
               });
               if (deadlineExceeded()) return;
@@ -3188,6 +3300,7 @@ export class ConnectedServiceQuotasCoordinator {
             return;
           }
 
+          const credentialReadStartedAtMs = Math.max(0, Math.trunc(this.now()));
           const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId }, await this.readCredentialForQuota({
             accountMode,
             serviceId,
@@ -3240,7 +3353,12 @@ export class ConnectedServiceQuotasCoordinator {
             serviceId,
             groupId,
             profileId,
-            now,
+            observation: answeredQuotaFetchObservation({
+              snapshot,
+              quotaLimitSelection: group?.policy.quotaLimitSelection,
+              credentialReadStartedAtMs,
+              credentialRevision: credential.credentialRevision,
+            }),
             signal: deadlineAtMs === null ? undefined : deadlineController.signal,
           });
           if (deadlineExceeded()) return;
@@ -3601,6 +3719,32 @@ export class ConnectedServiceQuotasCoordinator {
       nowMs: input.now,
       maxAgeMs: effectiveStaleAfterMs,
     });
+  }
+
+  /**
+   * A fresh runtime-event snapshot this daemon holds for the account (a live session's in-band
+   * quota events, pool- or profile-bound) makes the endpoint poll unnecessary until it goes stale,
+   * through the same freshness budget as a persisted snapshot. Happier's own earlier reads keep the
+   * persisted-snapshot path. Retention against the current credential is applied where the
+   * service requires it (`readCredentialForQuota`).
+   */
+  private isLocalQuotaObservationFresh(input: Readonly<{
+    serviceId: ConnectedServiceId;
+    profileId: string;
+    now: number;
+    fetcher: ConnectedServiceQuotaFetcher;
+    forcedRefresh: boolean;
+  }>): boolean {
+    if (input.forcedRefresh) return false;
+    const entry = this.runtimeQuotaSnapshots?.getSnapshotEntry({ serviceId: input.serviceId, profileId: input.profileId })?.snapshot;
+    const runtime = entry && isRuntimeConnectedServiceQuotaSource(entry.source) ? entry : null;
+    const local = this.accountUsageStore?.resolveBySource({ serviceId: input.serviceId, profileId: input.profileId, bindingKind: 'profile' });
+    const projected = local?.source === 'runtimeSignal' ? projectProviderAccountUsageSnapshotToConnectedServiceQuotaSnapshotV1({
+      snapshot: local, source: { serviceId: input.serviceId, profileId: input.profileId, bindingKind: 'profile' },
+    }) : null;
+    return [runtime, projected].some((snapshot) => snapshot != null && this.isExistingQuotaSnapshotFresh({
+      existing: null, preopenedSnapshot: snapshot, now: input.now, fetcher: input.fetcher, forcedRefresh: false,
+    }));
   }
 
   private shouldForceQuotaRefresh(existing: ExistingQuotaSnapshotResponse, preopenedSnapshot?: ConnectedServiceQuotaSnapshotV1): boolean {
@@ -4306,6 +4450,50 @@ export class ConnectedServiceQuotasCoordinator {
     });
   }
 
+  /**
+   * Account-usage read gate for every service that declares Happier-side usage reads: an account is
+   * read only when the service's "Read account usage" switch is on (its declared default when
+   * unset) or, for a service whose reads are off by default, it is a member of one of the
+   * service's pools (a live session bound through a pool, or the pool list re-read on the
+   * discovery cadence). Without consent nothing is read; runtime-event snapshots are unaffected.
+   */
+  private async retainConsentedProfiles(input: Readonly<{
+    now: number;
+    bindingsByServiceId: Map<ConnectedServiceId, Set<string>>;
+    poolBoundBindingKeys: ReadonlySet<string>;
+  }>): Promise<void> {
+    const gated = [...input.bindingsByServiceId.keys()].filter((serviceId) => resolveConnectedServiceAccountUsageReads(serviceId) !== null);
+    if (gated.length === 0) return;
+    const settings = this.readAccountUsageReadSettings();
+    const membershipConsents = gated.filter((serviceId) => resolveConnectedServicePoolConsentPolicy(serviceId).required
+      && !isConnectedServiceAccountReadConsented({ serviceId, poolMember: false, settings }));
+    const membershipDue = this.lastPoolMembershipLoadAt <= 0 || input.now - this.lastPoolMembershipLoadAt >= this.discoveryIntervalMs;
+    if (membershipConsents.length > 0 && membershipDue && typeof this.api.listConnectedServiceAuthGroups === 'function') {
+      let loaded = true;
+      for (const serviceId of membershipConsents) {
+        try {
+          const groups = await this.api.listConnectedServiceAuthGroups({ serviceId });
+          this.poolMemberProfileIdsByServiceId.set(serviceId, new Set(groups.flatMap((group) =>
+            group.members.filter((member) => member.enabled).map((member) => member.profileId.trim()))));
+        } catch {
+          loaded = false;
+          logger.infoFile('[ConnectedServices] Pool membership unavailable; keeping the last known members', { serviceId });
+        }
+      }
+      if (loaded) this.lastPoolMembershipLoadAt = input.now;
+    }
+    for (const serviceId of gated) {
+      const profileIds = input.bindingsByServiceId.get(serviceId);
+      if (!profileIds) continue;
+      const members = this.poolMemberProfileIdsByServiceId.get(serviceId);
+      for (const profileId of [...profileIds]) {
+        const poolMember = members?.has(profileId) === true
+          || input.poolBoundBindingKeys.has(this.makeBindingKey({ serviceId, profileId }));
+        if (!isConnectedServiceAccountReadConsented({ serviceId, poolMember, settings })) profileIds.delete(profileId);
+      }
+    }
+  }
+
   public async tickOnce(): Promise<void> {
     const now = Math.max(0, Math.trunc(this.now()));
     if (this.checkQuotaWorkGate('tick').status !== 'open') return;
@@ -4425,11 +4613,17 @@ export class ConnectedServiceQuotasCoordinator {
       }
     }
 
+    const inUseBindingKeys = new Set<string>();
+    const poolBoundBindingKeys = new Set<string>();
     for (const target of this.runtimeRegistry.listQuotaTargets()) {
       const activeBindings = extractActiveBindings(target);
       for (const entry of activeBindings) {
         const profileId = String(entry.profileId ?? '').trim();
         if (!profileId) continue;
+        inUseBindingKeys.add(this.makeBindingKey({ serviceId: entry.serviceId, profileId }));
+        if (typeof entry.groupId === 'string' && entry.groupId.trim()) {
+          poolBoundBindingKeys.add(this.makeBindingKey({ serviceId: entry.serviceId, profileId }));
+        }
         const existing = bindingsByServiceId.get(entry.serviceId);
         if (existing) {
           existing.add(profileId);
@@ -4502,6 +4696,8 @@ export class ConnectedServiceQuotasCoordinator {
       }
     }
 
+    await this.retainConsentedProfiles({ now, bindingsByServiceId, poolBoundBindingKeys });
+
     for (const [serviceId, profileIds] of bindingsByServiceId.entries()) {
       const fetcher = this.quotaFetchersByServiceId.get(serviceId);
       const subscriptionFetcher = this.subscriptionFetchersByServiceId.get(serviceId);
@@ -4540,8 +4736,10 @@ export class ConnectedServiceQuotasCoordinator {
           failureStorageMode = existing.storageMode;
 
           const failureState = this.failureStateByBindingKey.get(bindingKey);
-          const quotaFresh = fetcher && this.isExistingQuotaSnapshotFresh({ existing: existing.existing, preopenedSnapshot: existing.preopenedSnapshot, now, fetcher, forcedRefresh });
-          const quotaDue = fetcher && !quotaFresh && (forcedRefresh || !(failureState && now < failureState.nextAllowedAt));
+          const quotaFresh = fetcher && (this.isExistingQuotaSnapshotFresh({ existing: existing.existing, preopenedSnapshot: existing.preopenedSnapshot, now, fetcher, forcedRefresh })
+            || this.isLocalQuotaObservationFresh({ serviceId, profileId, now, fetcher, forcedRefresh }));
+          const quotaDue = fetcher && !quotaFresh && (forcedRefresh || !(failureState && now < failureState.nextAllowedAt))
+            && (forcedRefresh || !failureState?.suspended || inUseBindingKeys.has(bindingKey));
           const storedSubscription = this.accountUsageStore?.resolveBySource({ serviceId, profileId, bindingKind: 'profile' })?.subscription;
           const previousSubscription = storedSubscription ?? this.openExistingQuotaSnapshot({ storageMode: existing.storageMode,
             serviceId, profileId, existing: existing.existing, preopenedSnapshot: existing.preopenedSnapshot })?.subscription;
@@ -4694,13 +4892,16 @@ export class ConnectedServiceQuotasCoordinator {
               key: bindingKey,
               retryAfterMs: readQuotaRetryAfterMs(error),
               retryAfterBackoffMinMs: fetcher?.pollPolicy?.retryAfterBackoffMinMs,
+              suspendAtCap: true,
             });
           }
           // Failure completes the attempt, never the provider observation. The same
           // PAU owner publishes old meters and empty first-read failures alike.
           const code = error instanceof ConnectedServiceQuotaFetchError ? error.quotaFetchErrorCode : 'network';
           const status = error instanceof ConnectedServiceQuotaFetchError ? error.status : null;
-          logger.infoFile('[ConnectedServices] Quota refresh unavailable', { serviceId, profileId, code, status });
+          // The fetch error message is a fixed reason code (e.g. antigravity_quota_malformed:<check>), never response data.
+          const reason = error instanceof ConnectedServiceQuotaFetchError ? error.message : null;
+          logger.infoFile('[ConnectedServices] Quota refresh unavailable', { serviceId, profileId, code, status, reason });
           if (quotaAttemptStarted && recordsRefreshOutcome && failureCredential && failureStorageMode !== null) {
             const identity = readCredentialAccountIdentity(failureCredential);
             const failureAt = Math.max(0, Math.trunc(this.now()));

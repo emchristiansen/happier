@@ -5,6 +5,7 @@ import type { ACPProvider } from '../sessionMessageTypes';
 import type { StreamedTranscriptWriterSession } from './types';
 import type { StreamedTranscriptSegmentRuntime, StreamedTranscriptSegmentState } from './segmentRuntime';
 import type { SessionMessageCommitResult } from '../sessionMessageCommitResult';
+import type { StreamedTranscriptCheckpointFailureRetry } from './durableCommitFailureBackoff';
 import {
   buildStreamedTranscriptSegmentSnapshotBody,
   buildStreamedTranscriptSegmentSnapshotMeta,
@@ -17,7 +18,7 @@ export function commitStreamedTranscriptSegmentSnapshot(params: {
   state: StreamedTranscriptSegmentState;
   interruptedReason?: string;
   admissionOnly?: boolean;
-  failureRetryDelayMs?: number;
+  resolveStreamingFailureRetry?: (consecutiveFailures: number) => StreamedTranscriptCheckpointFailureRetry;
   onStreamingCommitFailure?: () => void;
 }) {
   const { provider, session, segment, state, interruptedReason } = params;
@@ -124,11 +125,24 @@ export function commitStreamedTranscriptSegmentSnapshot(params: {
     if (state === 'streaming' && segment.lastCommittedState !== null && segment.lastCommittedState !== 'streaming') return;
     segment.lastCommitFailedAtMs = Date.now();
     segment.lastCommitError = error;
-    if (state === 'streaming' && params.failureRetryDelayMs !== undefined) {
-      segment.durableRetryNotBeforeMs = Date.now() + params.failureRetryDelayMs;
-    }
     const serializedError = serializeAxiosErrorForLog(error);
     const failure = segment.durableCommitFailure;
+    const consecutiveFailures = failure ? failure.count + 1 : 1;
+    if (state === 'streaming' && params.resolveStreamingFailureRetry !== undefined) {
+      const retry = params.resolveStreamingFailureRetry(consecutiveFailures);
+      // Giving up holds streaming checkpoints back until a commit succeeds; the terminal snapshot is not gated.
+      segment.durableRetryNotBeforeMs = retry.kind === 'retry_after'
+        ? Date.now() + retry.delayMs
+        : Number.POSITIVE_INFINITY;
+      if (retry.kind === 'give_up_until_terminal') {
+        logger.debug('[StreamedTranscriptWriter] Streaming checkpoints paused after bounded failures; terminal snapshot still commits', {
+          consecutiveFailures,
+          localId: durableLocalId,
+          kind: segment.kind,
+          sidechainId: segment.sidechainId,
+        });
+      }
+    }
     if (failure) {
       failure.count += 1;
       failure.suppressedCount += 1;
@@ -176,7 +190,7 @@ export function commitStreamedTranscriptSegmentSnapshot(params: {
           segment,
           state: pendingCommit.state,
           interruptedReason: pendingCommit.interruptedReason,
-          failureRetryDelayMs: params.failureRetryDelayMs,
+          resolveStreamingFailureRetry: params.resolveStreamingFailureRetry,
           onStreamingCommitFailure: params.onStreamingCommitFailure,
         });
         return;

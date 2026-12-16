@@ -10,6 +10,7 @@ import type {
 import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol';
 import type { ScmBackendContext } from '../../../types';
 import { normalizeCommitRef, normalizePathspec, runScmCommand } from '../../../runtime';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function parseLogTimestamp(hgDateValue: string): number {
     const seconds = Number((hgDateValue || '').split(' ')[0] || 0);
@@ -61,7 +62,7 @@ export async function saplingDiffFile(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: ['diff', '-g', '--', pathspec.pathspec],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return result.success
         ? { success: true, diff: result.stdout }
@@ -89,7 +90,7 @@ export async function saplingDiffCommit(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: ['show', '-g', commitRef.commit],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return result.success
         ? { success: true, diff: result.stdout }
@@ -118,7 +119,7 @@ export async function saplingLogList(input: {
             '--template',
             '{node}\\0{node|short}\\0{author|person}\\0{author|email}\\0{date|hgdate}\\0{desc|firstline}\\0{desc}\\0',
         ],
-        timeoutMs: 15_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!log.success) {
         return {

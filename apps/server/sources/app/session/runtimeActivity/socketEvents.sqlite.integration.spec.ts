@@ -3,10 +3,14 @@ import { Expo } from 'expo-server-sdk';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// The test sets short HAPPIER_DB_TX_* values; read them without the production 60 s floor.
+vi.mock("@/storage/sqliteTransactionConfig", async (importOriginal) =>
+    (await import("@/testkit/sqliteTransactionConfigTestFloor")).withTestTimeoutFloor(importOriginal));
+
 import { createSessionPublisherPresence } from '@/app/presence/sessionPublisherPresence';
 import { computeAccountActivityBadgeCounts } from '@/app/activity/accountActivityBadge';
 import { expireSessionPublisherCandidates } from '@/app/presence/sessionPublisherPresenceTimeout';
-import { resolvePresenceTimeoutConfig, runPresenceTimeoutTick } from '@/app/presence/timeout';
+import { NO_LIVE_SESSION_PUBLISHERS, resolvePresenceTimeoutConfig, runPresenceTimeoutTick } from '@/app/presence/timeout';
 import { applySessionTurnMutation } from '@/app/session/sessionWriteService';
 import { db } from '@/storage/db';
 import { inTx } from '@/storage/inTx';
@@ -16,6 +20,22 @@ import { registerSessionRuntimeActivitySnapshotSocketEvent } from './socketEvent
 import { publishSessionPublisherLifecycleUpdate } from './publishPublisherLifecycleUpdate';
 
 type Handler = (value: unknown, acknowledge?: (value: unknown) => void) => void | Promise<void>;
+
+/**
+ * Test-only fault injection at the real database boundary: every interactive transaction fails with
+ * a retryable SQLite socket timeout (P1008), which `inTx` rethrows once its retries (0 here) are spent.
+ * Returns the restore function.
+ */
+function failEveryTransaction(): () => void {
+    const mutableDb = db as unknown as { $transaction: (...args: unknown[]) => Promise<unknown> };
+    const originalTransaction = mutableDb.$transaction;
+    mutableDb.$transaction = async () => {
+        throw Object.assign(new Error('Socket timeout'), { code: 'P1008' });
+    };
+    return () => {
+        mutableDb.$transaction = originalTransaction;
+    };
+}
 
 describe('Runtime Activity snapshot socket event on SQLite', () => {
     let harness: LightSqliteHarness;
@@ -42,7 +62,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: false,
                 lastActiveAt: new Date('2026-07-13T12:00:00.000Z'),
                 runtimeActivityState: 'unknown',
@@ -114,7 +134,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 } else if (closeKind === 'legacy end with an open turn') {
                     await handlers.get('session-end')?.({ sid: seeded.sessionId, time: Date.now() });
                 } else if (closeKind === 'timeout') {
-                    await runPresenceTimeoutTick({ sessionTimeoutMs: 1_000, machineTimeoutMs: 600_000, tickMs: 1_000 });
+                    await runPresenceTimeoutTick({ sessionTimeoutMs: 1_000, machineTimeoutMs: 600_000, tickMs: 1_000 }, NO_LIVE_SESSION_PUBLISHERS);
                 }
                 await expect(db.session.findUniqueOrThrow({
                     where: { id: seeded.sessionId },
@@ -657,7 +677,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 clockMs = startedAt + elapsedMs;
                 // Check the expiry owner before a coincident heartbeat, so ordering cannot hide
                 // a stale durable fence that already permits an active publisher to be expired.
-                await runPresenceTimeoutTick(timeoutConfig);
+                await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
                 await expect(db.session.findUniqueOrThrow({
                     where: { id: seeded.sessionId },
                     select: { active: true },
@@ -679,12 +699,12 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 expect(persisted.lastActiveAt.getTime()).toBe(lastHeartbeatAtMs);
             });
             clockMs = lastHeartbeatAtMs + sessionTimeoutMs - 1;
-            await runPresenceTimeoutTick(timeoutConfig);
+            await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
             await expect(db.session.findUniqueOrThrow({
                 where: { id: seeded.sessionId }, select: { active: true },
             })).resolves.toEqual({ active: true });
             clockMs += 1;
-            await runPresenceTimeoutTick(timeoutConfig);
+            await runPresenceTimeoutTick(timeoutConfig, NO_LIVE_SESSION_PUBLISHERS);
             await expect(db.session.findUniqueOrThrow({
                 where: { id: seeded.sessionId },
                 select: { active: true },
@@ -810,11 +830,12 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
         }
     });
 
-    it('recovers on the next released alive heartbeat after SQLite transaction acquisition is exhausted', async () => {
+    it('recovers on the next released alive heartbeat after a SQLite transaction fails', async () => {
         process.env.HAPPIER_DB_TX_MAX_RETRIES = '0';
         // Values below the transaction owner's 1000ms minimum fall back to 5000ms.
         process.env.HAPPIER_DB_TX_MAX_WAIT_MS = '1000';
-        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '2000';
+        // The holder runs under a 30s timeout; see below for the waiters' settings.
+        process.env.HAPPIER_DB_TX_TIMEOUT_MS = '30000';
 
         const seeded = await seed();
         const handlers = new Map<string, Handler>();
@@ -832,17 +853,9 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             select: { active: true, lastActiveAt: true },
         });
 
-        let resolveHolderEntered!: () => void;
-        const holderEntered = new Promise<void>((resolve) => { resolveHolderEntered = resolve; });
-        let releaseHolder!: () => void;
-        const holderRelease = new Promise<void>((resolve) => { releaseHolder = resolve; });
-        const holderReleased = new Error('release acquisition holder');
-        const holder = inTx(async () => {
-            resolveHolderEntered();
-            await holderRelease;
-            throw holderReleased;
-        });
-        await holderEntered;
+        // Every transaction fails while this holds. A deadline-free waiter no longer gives up on the write
+        // connection, so the failure is injected at the database boundary instead of by holding it.
+        const restoreTransactions = failEveryTransaction();
 
         try {
             await alive({
@@ -856,8 +869,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 select: { active: true, lastActiveAt: true },
             })).resolves.toEqual(initial);
         } finally {
-            releaseHolder();
-            await expect(holder).rejects.toBe(holderReleased);
+            restoreTransactions();
         }
 
         await alive({
@@ -920,17 +932,9 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
             select: { active: true, lastActiveAt: true },
         });
 
-        let resolveHolderEntered!: () => void;
-        const holderEntered = new Promise<void>((resolve) => { resolveHolderEntered = resolve; });
-        let releaseHolder!: () => void;
-        const holderRelease = new Promise<void>((resolve) => { releaseHolder = resolve; });
-        const holderReleased = new Error('release acquisition holder');
-        const holder = inTx(async () => {
-            resolveHolderEntered();
-            await holderRelease;
-            throw holderReleased;
-        });
-        await holderEntered;
+        // Every transaction fails while this holds. A deadline-free waiter no longer gives up on the write
+        // connection, so the failure is injected at the database boundary instead of by holding it.
+        const restoreTransactions = failEveryTransaction();
 
         try {
             // A first failure still retries on the very next heartbeat: a one-off transient error
@@ -940,8 +944,7 @@ describe('Runtime Activity snapshot socket event on SQLite', () => {
                 await heartbeat();
             }
         } finally {
-            releaseHolder();
-            await expect(holder).rejects.toBe(holderReleased);
+            restoreTransactions();
         }
         await expect(db.session.findUniqueOrThrow({
             where: { id: seeded.sessionId },

@@ -11,6 +11,7 @@ import {
 } from '@/capabilities/systemTasks/relayRuntime/_releaseTagsAndRepo';
 
 import { extractSemverFromReleaseJson, withTimeout } from './_updateCheck';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 /**
  * Resolve the latest published relay version for a channel.
@@ -27,7 +28,8 @@ import { extractSemverFromReleaseJson, withTimeout } from './_updateCheck';
  * `capabilities/systemTasks/relayRuntime/_releaseTagsAndRepo.ts`.
  */
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const DEFAULT_FETCH_TIMEOUT_MS = 2_500;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 2.5 s.
+const DEFAULT_FETCH_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function relayUpdateCacheFilePath(channel: PublicReleaseRingLabel): string {
   const fileName = channel === 'stable'

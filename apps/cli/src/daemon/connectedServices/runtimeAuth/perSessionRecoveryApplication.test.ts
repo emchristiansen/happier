@@ -7,7 +7,7 @@ import { ConnectedServiceAuthGroupPolicyV1Schema } from '@happier-dev/protocol';
 
 import { createConnectedServiceMemberHoldStore } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { PerSessionAssignmentLedger } from '../accountGroups/perSession/PerSessionAssignmentLedger';
-import { PerSessionFailoverCoordinator } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
+import { PerSessionFailoverCoordinator, PerSessionFailoverDaemonState } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
 import { switchSessionConnectedServiceAuth } from '../sessionAuthSwitch/switchSessionConnectedServiceAuth';
 import {
   ConnectedServiceSessionAuthSwitchLockRegistry,
@@ -81,6 +81,7 @@ async function recover(options: Readonly<{ trigger: 'automatic_runtime_failure' 
       request: { sessionId: 's', agentId: 'claude', bindings: { v: 1, bindingsByServiceId: { [serviceId]: assignment.binding } } },
     } as any),
     ledger,
+    daemonState: new PerSessionFailoverDaemonState(),
     releaseUnappliedDecision: async (decisionId) => { await ledger.remove(decisionId); },
     ownerMachineId: 'm',
     nowMs: () => NOW,

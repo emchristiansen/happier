@@ -70,7 +70,7 @@ describe("session list projections deliver Session.unreadSince (SQLite integrati
             data: {
                 accountId: account.id,
                 tag: `unread-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 seq: 7,
                 lastViewedSessionSeq: 3,
                 unreadSince: UNREAD_SINCE,
@@ -82,7 +82,7 @@ describe("session list projections deliver Session.unreadSince (SQLite integrati
             data: {
                 accountId: account.id,
                 tag: `read-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 seq: 4,
                 lastViewedSessionSeq: 4,
                 unreadSince: null,

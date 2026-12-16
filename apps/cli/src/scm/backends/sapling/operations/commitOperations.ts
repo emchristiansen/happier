@@ -15,6 +15,7 @@ import { normalizeCommitRef, normalizePathspec, runScmCommand } from '../../../r
 import { mapSaplingErrorCode } from '../errorCodes';
 import { getSaplingHead } from '../repository';
 import { parseSaplingStatusLine } from '../statusParser';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function saplingCommitCreate(input: {
     context: ScmBackendContext;
@@ -48,7 +49,7 @@ export async function saplingCommitCreate(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: ['status', '--root-relative'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!status.success) {
         return {
@@ -127,7 +128,7 @@ export async function saplingCommitCreate(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: commitArgs,
-        timeoutMs: 20_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!commit.success) {
         return {
@@ -162,7 +163,7 @@ export async function saplingCommitBackout(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: ['status', '--root-relative'],
-        timeoutMs: 5000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     if (!status.success) {
         return {
@@ -183,7 +184,7 @@ export async function saplingCommitBackout(input: {
         bin: 'sl',
         cwd: context.cwd,
         args: ['backout', '--rev', commitRef.commit],
-        timeoutMs: 20_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
 
     return backout.success

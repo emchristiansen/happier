@@ -47,6 +47,7 @@ export async function readCodexHomeProvenance(codexHome: string): Promise<CodexH
     codexHome,
     `Codex connected-service home ${codexHome} has an untrustworthy native source record (${reason}); `
       + 'refusing to use it',
+    null,
   );
 }
 
@@ -60,7 +61,7 @@ export async function readCodexHomeProvenance(codexHome: string): Promise<CodexH
 export async function resolveCodexConnectedServiceHomeSqliteHome(params: Readonly<{
   codexHome: string;
   processEnv: NodeJS.ProcessEnv;
-}>): Promise<string> {
+}>): Promise<string | null> {
   const manifest = await readConnectedServiceStateSharingManifest(params.codexHome);
   if (manifest.effectiveStateMode !== 'shared') return params.codexHome;
   const provenance = await readCodexHomeProvenance(params.codexHome);

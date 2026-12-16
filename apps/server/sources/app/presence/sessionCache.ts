@@ -1,4 +1,5 @@
 import { db } from "@/storage/db";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 import { log } from "@/utils/logging/log";
 import { sessionCacheCounter, databaseUpdatesSkippedCounter } from "@/app/monitoring/metrics2";
 import { checkSessionAccess } from "@/app/share/accessControl";
@@ -282,14 +283,15 @@ class ActivityCache {
         if (machineUpdates.length > 0) {
             let okCount = 0;
             try {
-                const operations = machineUpdates.map((update) =>
+                // Built inside the turn: there `db` hands back Prisma's own unstarted statements, which a
+                // batch transaction requires; outside a turn each would start at once in a turn of its own.
+                await inWriteTurn(() => db.$transaction(machineUpdates.map((update) =>
                     db.machine.updateMany(createMachinePresenceUpdateManyArgs({
                         accountId: update.entry.userId,
                         machineId: update.machineId,
                         timestamp: update.timestamp,
                     })),
-                );
-                await db.$transaction(operations);
+                )));
 
                 for (const update of machineUpdates) {
                     update.entry.lastUpdateSent = update.timestamp;

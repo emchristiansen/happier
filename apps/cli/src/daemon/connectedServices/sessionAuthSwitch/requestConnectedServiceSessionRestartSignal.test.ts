@@ -13,6 +13,14 @@ describe('requestConnectedServiceSessionRestartSignal', () => {
     vi.restoreAllMocks();
   });
 
+  it('allows a failed credential through the final open turn check', async () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    await expect(requestConnectedServiceSessionRestartSignal({
+      pid: 123, delayMs: 0, isTurnOpen: () => true, providerRestartDecision: () => 'auth_failed', onSignalFailure: () => {},
+    })).resolves.toEqual({ status: 'requested' });
+    expect(kill).toHaveBeenCalledOnce();
+  });
+
   it('refuses shutdown before consulting asynchronous signal authority', async () => {
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const shouldSignal = vi.fn(async () => true);
@@ -455,4 +463,23 @@ describe('requestConnectedServiceSessionRestartSignal', () => {
     expect(shouldSignal).toHaveBeenCalledOnce();
     expect(kill).not.toHaveBeenCalled();
   });
+});
+
+it('leaves the runner alive when a new turn opens during refresh signal authorization', async () => {
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+  let open = false;
+  try {
+    const result = await requestConnectedServiceSessionRestartSignal({
+      pid: 123, delayMs: 0, isTurnOpen: () => open,
+      shouldSignal: () => {
+        queueMicrotask(() => { open = true; });
+        return true;
+      },
+      onSignalFailure: () => {},
+    });
+    expect(kill).not.toHaveBeenCalled();
+    expect(result.status).toBe('skipped_active_turn');
+  } finally {
+    kill.mockRestore();
+  }
 });

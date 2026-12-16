@@ -83,9 +83,8 @@ function pagedSessionRow(id: string) {
         updatedAt: createdAt,
         meaningfulActivityAt: createdAt,
         archivedAt: null,
-        metadata: "{}",
+        content: { metadata: "{}", agentState: null },
         metadataVersion: 1,
-        agentState: null,
         agentStateVersion: 0,
         runtimeActivityState: "unknown",
         runtimeActivityActiveCount: 0,
@@ -629,7 +628,7 @@ describe("session organization routes", () => {
         });
 
         expect(reply.code).toHaveBeenCalledWith(409);
-        expect(response).toEqual({ error: "session-pin-limit-exceeded" });
+        expect(response).toEqual({ error: "session-pin-limit-exceeded", limit: SESSION_ORGANIZATION_MAX_PINNED_SESSIONS });
         expect(txSessionPinCount).toHaveBeenCalledWith({
             where: {
                 accountId: "u1",
@@ -1260,7 +1259,7 @@ describe("session organization routes", () => {
         });
 
         expect(reply.code).toHaveBeenCalledWith(409);
-        expect(response).toEqual({ error: "session-pin-limit-exceeded" });
+        expect(response).toEqual({ error: "session-pin-limit-exceeded", limit: SESSION_ORGANIZATION_MAX_PINNED_SESSIONS });
         expect(txSessionPinCount).toHaveBeenCalledWith({
             where: {
                 accountId: "u1",

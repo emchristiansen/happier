@@ -10,6 +10,7 @@ import { createSessionProviderInputConsumer } from './SessionProviderInputConsum
 type TestMode = { id: string };
 
 const NO_INPUT_LOG = '[pendingQueue] input consumer received no input';
+const DECISION_LOG = '[pendingQueue] input consumer materialization decision';
 
 function waitForAbortOnly(signal?: AbortSignal): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
@@ -157,6 +158,35 @@ describe('SessionProviderInputConsumer input-wait diagnostics', () => {
       deferredReason: 'waiting_for_foreground_turn',
       repeatsSinceLastLog: 0,
     });
+  });
+
+  it('logs a materialization decision once per change of state, not once per wake', async () => {
+    const infoFile = vi.spyOn(logger, 'infoFile').mockImplementation(() => {});
+    let answer: MaterializeNextPendingResult = { type: 'deferred', reason: 'waiting_for_foreground_turn' };
+    const consumer = createSessionProviderInputConsumer({
+      messageQueue: new MessageQueue2<TestMode>(() => 'hash'),
+      session: {
+        waitForProviderInputAdmission: async (signal) => !signal.aborted,
+        materializeNextPendingMessageSafely: async () => answer,
+        waitForPendingEligibilityUpdate: waitForAbortOnly,
+      },
+    });
+    const decisions = () => infoFile.mock.calls
+      .filter((call) => call[0] === DECISION_LOG)
+      .map((call) => call[1]);
+
+    for (let i = 0; i < 50; i += 1) {
+      await consumer.drainPending({ reason: 'wake-storm' });
+    }
+    expect(decisions()).toEqual([
+      expect.objectContaining({ source: 'drainPending', resultType: 'deferred', deferredReason: 'waiting_for_foreground_turn' }),
+    ]);
+
+    answer = { type: 'no_pending' };
+    await consumer.drainPending({ reason: 'changed-answer' });
+    await consumer.drainPending({ reason: 'same-again' });
+    expect(decisions()).toHaveLength(2);
+    expect(decisions()[1]).toMatchObject({ resultType: 'no_pending', previousDecisionRepeats: 49 });
   });
 
   it('keeps message content out of the diagnostic', async () => {

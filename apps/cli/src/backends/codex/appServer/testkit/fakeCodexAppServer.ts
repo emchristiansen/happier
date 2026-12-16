@@ -141,6 +141,7 @@ export async function writeFakeCodexAppServerThreadListScript(params: Readonly<{
     initializeName?: string;
     nativeItemsPath?: string;
     requestsPath?: string;
+    threadListGateUrl?: string;
 }>): Promise<string> {
     return await writeFakeCodexAppServerScript({
         dir: params.dir,
@@ -161,6 +162,7 @@ export async function writeFakeCodexAppServerThreadListScript(params: Readonly<{
             '  if (!line.trim()) continue;',
             '  const msg = JSON.parse(line);',
             '  if (requestsPath && msg.method) await import("node:fs/promises").then(({ appendFile }) => appendFile(requestsPath, JSON.stringify(msg) + "\\n"));',
+            ...(params.threadListGateUrl ? [`  if (msg.method === "thread/list") await fetch(${JSON.stringify(params.threadListGateUrl)});`] : []),
             '  if (msg.method === "initialize") {',
             `    process.stdout.write(JSON.stringify({ id: msg.id, result: { serverInfo: { name: ${JSON.stringify(params.initializeName ?? 'fake-codex-app-server')}, version: "0.0.0" } } }) + "\\n");`,
             '    continue;',
@@ -207,7 +209,7 @@ export async function writeFakeCodexAppServerProxyScript(root: string, socketPat
 }
 
 export async function withFakeCodexAppServerWebSocket<T>(
-    params: Readonly<{ dir: string; loadedThreadIds: readonly string[] }>,
+    params: Readonly<{ dir: string; loadedThreadIds: readonly string[]; sqliteHome?: string }>,
     run: (fixture: Readonly<{ socketPath: string; proxyPath: string }>) => Promise<T>,
 ): Promise<T> {
     return await withSocketTempDir(async (socketDir) => {
@@ -226,6 +228,10 @@ export async function withFakeCodexAppServerWebSocket<T>(
                 const message = JSON.parse(payload.toString('utf8')) as { id?: number; method?: string };
                 if (message.method === 'initialize') {
                     socket.send(JSON.stringify({ id: message.id, result: {} }));
+                } else if (message.method === 'configRequirements/read') {
+                    socket.send(JSON.stringify({ id: message.id, result: { requirements: null } }));
+                } else if (message.method === 'config/read') {
+                    socket.send(JSON.stringify({ id: message.id, result: { config: { sqlite_home: params.sqliteHome } } }));
                 } else if (message.method === 'thread/loaded/list') {
                     socket.send(JSON.stringify({ id: message.id, result: { data: params.loadedThreadIds } }));
                 }

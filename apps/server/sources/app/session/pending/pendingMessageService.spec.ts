@@ -572,12 +572,12 @@ describe("pendingMessageService", () => {
             new Error("Transaction API error: Unable to start a transaction in the given time."),
             { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
         );
-        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error));
+        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error, { kind: "retries-exhausted" }));
 
         await expect(invoke()).resolves.toEqual({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
             correlationId,
         });
         expect(inTxMock).toHaveBeenCalledTimes(expectedAttempts);
@@ -602,7 +602,7 @@ describe("pendingMessageService", () => {
             new Error("Transaction API error: Unable to start a transaction in the given time."),
             { code: "P2028", meta: { error: "Unable to start a transaction in the given time." } },
         );
-        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error));
+        inTxMock.mockRejectedValue(new TransactionAcquisitionUnavailableError(error, { kind: "retries-exhausted" }));
 
         await expect(resolveAcceptedPendingDelivery({
             actorUserId: "u1",
@@ -612,7 +612,7 @@ describe("pendingMessageService", () => {
         })).resolves.toEqual({
             ok: false,
             error: "transaction-unavailable",
-            retryAfterMs: 1_000,
+            retryAfterMs: expect.any(Number),
             correlationId: "req-accept-sqlite",
         });
         expect(inTxMock).toHaveBeenCalledTimes(1);

@@ -116,6 +116,7 @@ export async function readClaudeHomeProvenance(claudeConfigDir: string): Promise
     claudeConfigDir,
     `Claude connected-service home ${claudeConfigDir} has an untrustworthy native source record (${reason}); `
       + 'refusing to use it',
+    null,
   );
 }
 
@@ -134,6 +135,7 @@ export class ClaudeConnectedServiceNativeSourceConflictError extends ConnectedSe
       claudeConfigDir,
       `Claude connected-service home ${claudeConfigDir} was produced from native source ${describe(recorded)}; `
         + `refusing to materialize it from ${describe(requested)}`,
+      null,
     );
     this.name = 'ClaudeConnectedServiceNativeSourceConflictError';
   }
@@ -219,5 +221,6 @@ export async function admitClaudeNativeSource(params: Readonly<{
     params.claudeConfigDir,
     `Claude connected-service home ${params.claudeConfigDir} records no admitted native source; `
       + 'refusing to rematerialize it from any other source',
+    null,
   );
 }

@@ -65,6 +65,27 @@ describe('resolveConnectedServiceRuntimeAuthRecoverySelection', () => {
     });
   });
 
+  it('recovers a session running in one member home through its group binding, so a usage limit moves it', () => {
+    // 2026-12-05: Codex workers stopped on profile_action_required ("needs attention before this
+    // session can continue") after "You've hit your usage limit. Visit https://chatgpt.com/settings/usage
+    // to purchase more credits or try again at Dec 12th, 2026 1:14 AM." instead of failing over.
+    expect(resolveConnectedServiceRuntimeAuthRecoverySelection({
+      classification: { ...baseClassification, profileId: 'member-a' },
+      environmentVariables: {
+        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+          kind: 'profile', serviceId: 'openai-codex', profileId: 'member-a',
+        }]),
+      },
+      trackedConnectedServices: bindings('member-a'),
+    })).toEqual({
+      source: 'tracked_spawn_options',
+      selection: {
+        kind: 'group', serviceId: 'openai-codex', groupId: 'main',
+        activeProfileId: 'member-a', fallbackProfileId: 'member-a',
+      },
+    });
+  });
+
   it('uses child-env selection before tracked and metadata bindings', () => {
     expect(resolveConnectedServiceRuntimeAuthRecoverySelection({
       classification: baseClassification,

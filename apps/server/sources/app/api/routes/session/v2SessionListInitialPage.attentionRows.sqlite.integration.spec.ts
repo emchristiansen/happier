@@ -1,3 +1,4 @@
+import { createMissingSessionContent } from "@/testkit/sessionContentFixtures";
 import { randomUUID } from "node:crypto";
 
 import Fastify from "fastify";
@@ -129,7 +130,6 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                 id,
                 accountId: account.id,
                 tag: `tag-${index}`,
-                metadata: "{}",
                 seq: needsAttention ? 1 : 0,
                 lastViewedSessionSeq: null,
                 meaningfulActivityAt: new Date(now - index * 1_000),
@@ -139,6 +139,7 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
             });
         }
         await db.session.createMany({ data: rows });
+        await createMissingSessionContent();
         return { userId: account.id, sessionIds, attentionSessionIds };
     }
 
@@ -301,7 +302,6 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                 id,
                 accountId: account.id,
                 tag: `tag-${id}`,
-                metadata: "{}",
                 seq: 4,
                 lastViewedSessionSeq: 4,
                 latestTurnStatus: null as string | null,
@@ -326,6 +326,7 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                     { ...base("failed-no-issue", 6), latestTurnStatus: "failed" },
                 ],
             });
+            await createMissingSessionContent();
             return account.id;
         }
 
@@ -365,7 +366,6 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                 id,
                 accountId: account.id,
                 tag: `tag-${id}`,
-                metadata: "{}",
                 seq: 4,
                 lastViewedSessionSeq: 4,
                 meaningfulActivityAt: new Date(now - activityOffset),
@@ -392,6 +392,7 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                     },
                 ],
             });
+            await createMissingSessionContent();
 
             const body = await fetchSessionList({
                 userId: account.id,
@@ -486,7 +487,6 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                     id: `s-${String(index).padStart(4, "0")}`,
                     accountId: account.id,
                     tag: `tag-${index}`,
-                    metadata: "{}",
                     seq: needsAttention ? 1 : 0,
                     lastViewedSessionSeq: null,
                     meaningfulActivityAt: new Date(now - index * 1_000),
@@ -496,6 +496,7 @@ describe("v2 session list initial page: attention rows (SQLite integration)", ()
                 });
             }
             await db.session.createMany({ data: rows });
+            await createMissingSessionContent();
             await db.sessionPin.createMany({
                 data: PINNED_SESSION_IDS.map((sessionId, order) => ({
                     id: `pin-${sessionId}`,

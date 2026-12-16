@@ -57,6 +57,9 @@ function createFakeReservationServer(options: Readonly<{ beforePut?: (decisionId
       if (deleted) revision += 1;
       return { kind: 'ok', reservationRevision: revision, deleted };
     },
+    async renewAssignmentReservations() {
+      throw new Error('a draw never renews');
+    },
   };
   return {
     api,
@@ -99,6 +102,7 @@ function baseInput(overrides: Partial<Parameters<typeof decidePerSessionGroupMem
     nowMs: () => NOW,
     currentProfileId: null,
     reservationApi: null,
+    recentFailedAttemptCountsByProfileId: new Map<string, number>(),
     localReservationCountsByProfileId: () => new Map<string, number>(),
     uniformSample: () => 0,
     persistProposal: async (proposal: PerSessionAssignmentProposal) => { persisted.push(proposal); },
@@ -109,6 +113,22 @@ function baseInput(overrides: Partial<Parameters<typeof decidePerSessionGroupMem
 }
 
 describe('decidePerSessionGroupMember', () => {
+  it.each([
+    { remainingPct: 80, expected: { kind: 'assigned', proposal: { profileId: 'a', reason: 'initial_sampled' } } },
+    { remainingPct: 4, expected: { kind: 'assigned', proposal: { profileId: 'a', reason: 'initial_sampled' } } },
+    { remainingPct: null, expected: { kind: 'no_candidate' } },
+  ])('handles an unnamed initial spawn with five-hour room $remainingPct and no weekly reading', async ({ remainingPct, expected }) => {
+    const { input } = baseInput({
+      groupId: 'claude-all',
+      scores: { a: null },
+      memberStatesByProfileId: new Map([['a', { quotaSnapshot: {
+        capturedAtMs: NOW - 1, effectiveRemainingPercent: remainingPct,
+        meters: [{ meterId: 'five_hour', providerLimitId: 'five_hour', limitCategory: 'usage_limit', remainingPct, resetAtMs: null }],
+      } }]]),
+    });
+    expect(await decidePerSessionGroupMember(input)).toMatchObject(expected);
+  });
+
   it('persists a proposed decision before reserving, then records reserved custody', async () => {
     const server = createFakeReservationServer();
     const order: string[] = [];
@@ -265,11 +285,38 @@ describe('decidePerSessionGroupMember', () => {
     }
   });
 
+  // Incident 2026-12-06 (brain-designer): a Fable failover drew a member with no quota reading
+  // (`score: null`, probability 1), and the trace said neither that nor why every other member was
+  // out. Every member of the group is recorded with its reading after the re-read and its exclusion.
+  it('records every member with its quota reading and exclusion reason', async () => {
+    const traces: Array<Record<string, any>> = [];
+    const scores = { failed: 40, unread: null, stale: 70, fresh: 90, picked: 60 };
+    const { memberStatesByProfileId } = poolOf(scores);
+    memberStatesByProfileId.set('stale', { quotaSnapshot: { capturedAtMs: NOW - 400_000, effectiveRemainingPercent: 70 } });
+    const { input } = baseInput({
+      scores,
+      memberStatesByProfileId,
+      currentProfileId: 'failed',
+      additionallyExcludedProfileIds: new Set(['fresh']),
+      log: (event, detail) => { if (event === 'per_session_decision_trace') traces.push(detail); },
+    });
+    await decidePerSessionGroupMember(input);
+    expect(traces).toHaveLength(1);
+    expect(traces[0]!.members).toEqual([
+      { profileId: 'failed', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'current_active' } },
+      { profileId: 'unread', quotaReading: { kind: 'none' }, exclusion: null },
+      { profileId: 'stale', quotaReading: { kind: 'stale', capturedAtMs: NOW - 400_000, ageMs: 400_000 }, exclusion: null },
+      { profileId: 'fresh', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: { reason: 'excluded_by_caller' } },
+      { profileId: 'picked', quotaReading: { kind: 'fresh', capturedAtMs: NOW - 1, ageMs: 1 }, exclusion: null },
+    ]);
+  });
+
   it('uses local degraded mode with doubled temperature only when the route is definitely unavailable', async () => {
     const unavailable: ConnectedServiceAssignmentReservationApi = {
       listAssignmentReservations: async () => ({ kind: 'unavailable', detail: 'http_404' }),
       putAssignmentReservation: async () => { throw new Error('must not PUT when degraded'); },
       deleteAssignmentReservation: async () => ({ kind: 'unavailable', detail: 'http_404' }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const events: string[] = [];
     const { input, persisted } = baseInput({
@@ -312,6 +359,7 @@ describe('decidePerSessionGroupMember', () => {
       })(),
       putAssignmentReservation: async () => ({ kind: 'uncertain', detail: 'timeout' }),
       deleteAssignmentReservation: async () => ({ kind: 'uncertain', detail: 'timeout' }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const { input } = baseInput({ scores: { a: 100, b: 50 }, reservationApi: api, deadlineAtMs: NOW });
     expect(await decidePerSessionGroupMember(input)).toMatchObject({
@@ -522,6 +570,7 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
       listAssignmentReservations: async () => ({ kind: 'ok', reservationRevision: 0, reservations: [] }),
       putAssignmentReservation: async () => (++puts === 1 ? { kind: 'uncertain', detail: 'timeout' } : { kind: 'unavailable', detail: 'ECONNREFUSED' }),
       deleteAssignmentReservation: async () => ({ kind: 'unavailable', detail: 'ECONNREFUSED' }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const { input, persisted } = baseInput({ scores: { a: 100, b: 50 }, reservationApi: api, deadlineAtMs: NOW });
     const decision = await decidePerSessionGroupMember(input);
@@ -535,6 +584,7 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
       listAssignmentReservations: async () => ({ kind: 'unavailable', detail: 'http_404' }),
       putAssignmentReservation: async () => ({ kind: 'unavailable', detail: 'http_404' }),
       deleteAssignmentReservation: async () => ({ kind: 'unavailable', detail: 'http_404' }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const resumeProposal: PerSessionAssignmentProposal = {
       decisionId: 'decision-1', proposalRevision: 1, profileId: 'b', reason: 'initial_sampled', fromProfileId: null,
@@ -559,6 +609,7 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
           state: 'pending', createdAtMs: NOW, leaseUntilMs: NOW + 300_000 }],
       }),
       deleteAssignmentReservation: async () => ({ kind: 'ok', reservationRevision: 1, deleted: false }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const { input, persisted } = baseInput({ scores: { a: 100, b: 50 }, reservationApi: api });
     const error = await decidePerSessionGroupMember(input).catch((caught: unknown) => caught);
@@ -583,6 +634,7 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
         : { kind: 'ok', reservationRevision: 1, reservations: [stored] }),
       putAssignmentReservation: async () => ({ kind: 'uncertain', detail: 'timeout' }),
       deleteAssignmentReservation: async () => ({ kind: 'ok', reservationRevision: 1, deleted: false }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const { input, persisted } = baseInput({ scores: { a: 100, b: 50 }, reservationApi: api });
     await expect(decidePerSessionGroupMember(input)).rejects.toBeInstanceOf(PerSessionReservationDecisionMismatchError);
@@ -638,6 +690,7 @@ describe('decidePerSessionGroupMember reservation custody (A.5 R1–R5)', () => 
       listAssignmentReservations: async () => ({ kind: 'uncertain', detail: 'timeout' }),
       putAssignmentReservation: async () => ({ kind: 'uncertain', detail: 'timeout' }),
       deleteAssignmentReservation: async () => ({ kind: 'uncertain', detail: 'timeout' }),
+      renewAssignmentReservations: async () => { throw new Error('a draw never renews'); },
     };
     const resumeProposal: PerSessionAssignmentProposal = {
       decisionId: 'decision-1', proposalRevision: 3, profileId: 'b', reason: 'initial_sampled', fromProfileId: null,

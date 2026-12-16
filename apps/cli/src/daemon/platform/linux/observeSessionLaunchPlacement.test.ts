@@ -11,6 +11,8 @@ const LAUNCH_ID = '3c2b1a09-8f7e-4d6c-9b5a-493827160504' as SessionLaunchId;
 const UNIT = `happier-launch-${LAUNCH_ID}.scope`;
 const SCOPED_CGROUP = `/user.slice/user-1000.slice/user@1000.service/happier.slice/happier-jobs.slice/${UNIT}`;
 const DAEMON_CGROUP = '/system.slice/happier-daemon.service';
+// The production bound is the 60 s floor; these cases run on a 2 s bound so the poll counts stay small.
+const TEST_BOUND_MS = 2_000;
 
 function stat(pid: number, startTime: string): string {
   // `comm` with spaces and a parenthesis must not shift the fields.
@@ -50,7 +52,7 @@ type Observation = { outcome: Awaited<ReturnType<typeof observeSessionLaunchPlac
 /** Starts an observation and records its outcome without awaiting it, so a hang cannot hang the test. */
 function start(params: Parameters<typeof observeSessionLaunchPlacement>[0]): Observation {
   const observation: Observation = { outcome: null };
-  void observeSessionLaunchPlacement(params).then((outcome) => { observation.outcome = outcome; });
+  void observeSessionLaunchPlacement({ boundMs: TEST_BOUND_MS, ...params }).then((outcome) => { observation.outcome = outcome; });
   return observation;
 }
 

@@ -1,80 +1,41 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { AsyncLock } from "./lock";
 
-type DeadlineBoundLock = <T>(
-    operation: () => Promise<T> | T,
-    options?: Readonly<{ deadlineAtMs?: number }>,
-) => Promise<T>;
+describe("AsyncLock admission order", () => {
+    it("admits waiters in arrival order, one at a time, and a newcomer never passes a waiter", async () => {
+        const lock = new AsyncLock();
+        const order: number[] = [];
+        let releaseFirst!: () => void;
+        const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+        let running = 0;
+        let maxRunning = 0;
+        const run = (id: number, hold?: Promise<void>) => lock.inLock(async () => {
+            running += 1;
+            maxRunning = Math.max(maxRunning, running);
+            order.push(id);
+            if (hold) await hold;
+            await Promise.resolve();
+            running -= 1;
+        });
 
-describe("AsyncLock deadline admission", () => {
-    it("removes a waiter whose deadline expires before admission and never starts it later", async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(1_000);
-        try {
-            const lock = new AsyncLock();
-            let releaseFirst!: () => void;
-            const firstStarted = new Promise<void>((resolve) => {
-                releaseFirst = resolve;
-            });
-            const first = lock.inLock(async () => {
-                await firstStarted;
-            });
-            await vi.advanceTimersByTimeAsync(0);
+        const first = run(0, firstHeld);
+        const waiters = [1, 2, 3, 4].map((id) => run(id));
+        releaseFirst();
+        // Arrives after the permit was handed on, while waiters 2 to 4 still wait.
+        await Promise.resolve();
+        const late = run(5);
+        await Promise.all([first, ...waiters, late]);
 
-            const secondOperation = vi.fn(async () => "started");
-            const thirdOperation = vi.fn(async () => "next");
-            const boundedInLock = lock.inLock.bind(lock) as DeadlineBoundLock;
-            const second = boundedInLock(secondOperation, { deadlineAtMs: 1_025 });
-            const third = lock.inLock(thirdOperation);
-            let observedSettlement: Readonly<{ status: "fulfilled"; value: unknown }> | Readonly<{ status: "rejected"; reason: unknown }> | null = null;
-            void second.then(
-                (value) => { observedSettlement = { status: "fulfilled", value }; },
-                (reason: unknown) => { observedSettlement = { status: "rejected", reason }; },
-            );
-
-            await vi.advanceTimersByTimeAsync(25);
-            const settlementAtDeadline = observedSettlement;
-
-            releaseFirst();
-            await vi.runAllTimersAsync();
-            await Promise.allSettled([first, second, third]);
-            expect(settlementAtDeadline).toMatchObject({
-                status: "rejected",
-                reason: { name: "LockAdmissionDeadlineExceededError" },
-            });
-            expect(secondOperation).not.toHaveBeenCalled();
-            expect(thirdOperation).toHaveBeenCalledOnce();
-        } finally {
-            vi.useRealTimers();
-        }
+        expect(order).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(maxRunning).toBe(1);
     });
 
-    it("rejects a waiter at its deadline during handoff and admits the next ordinary waiter", async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(2_000);
-        try {
-            const lock = new AsyncLock();
-            let releaseFirst!: () => void;
-            const first = lock.inLock(async () => {
-                await new Promise<void>((resolve) => { releaseFirst = resolve; });
-            });
-            await vi.advanceTimersByTimeAsync(0);
-
-            const expiredOperation = vi.fn();
-            const nextOperation = vi.fn(() => "next");
-            const expired = lock.inLock(expiredOperation, { deadlineAtMs: 2_025 });
-            const next = lock.inLock(nextOperation);
-
-            vi.setSystemTime(2_025);
-            releaseFirst();
-            await Promise.allSettled([first, expired, next]);
-
-            await expect(expired).rejects.toMatchObject({ name: "LockAdmissionDeadlineExceededError" });
-            expect(expiredOperation).not.toHaveBeenCalled();
-            expect(nextOperation).toHaveBeenCalledOnce();
-        } finally {
-            vi.useRealTimers();
-        }
+    it("passes the permit on when an operation throws", async () => {
+        const lock = new AsyncLock();
+        const failed = lock.inLock(async () => { throw new Error("boom"); });
+        const next = lock.inLock(async () => "next");
+        await expect(failed).rejects.toThrow("boom");
+        await expect(next).resolves.toBe("next");
     });
 });

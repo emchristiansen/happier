@@ -1,5 +1,7 @@
 import { ConnectedServiceCredentialRevisionV1Schema } from '@happier-dev/protocol';
 
+import { PER_SESSION_POOL_HAS_NO_SHARED_GENERATION } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
+
 import {
   buildConnectedServiceAuthGroupCommittedGenerationFact,
   buildConnectedServiceAuthGroupTargetEpochIdentity,
@@ -12,6 +14,7 @@ import {
   isExactAcceptedConnectedServiceAccountVerification,
   type AcceptedConnectedServiceAccountVerificationByServiceId,
 } from '../../accountTransitions/acceptedConnectedServiceAccountVerification';
+import { CONNECTED_SERVICE_SWITCH_HELD_UNTIL_TURN_END } from '../../sessionAuthSwitch/connectedServiceSwitchBeforeTurnDeferral';
 
 type RawApplyResult = Readonly<{
   status: string;
@@ -35,6 +38,9 @@ export function mapCommittedGenerationApplyResult(input: Readonly<{
   providerAdoptedTarget?: ConnectedServiceProviderAdoptedGenerationTarget;
   restartRequested?: boolean;
 }> {
+  if (input.result.status === 'generation_apply_failed' && input.result.errorCode === PER_SESSION_POOL_HAS_NO_SHARED_GENERATION) {
+    return { reconciliationDisposition: 'not_a_recipient', errorCode: null };
+  }
   if (input.result.status === 'switched' || input.result.status === 'observed_generation') {
     const target = input.committedGeneration.decisionCommittedTarget;
     const profileId = typeof input.result.activeProfileId === 'string' ? input.result.activeProfileId.trim() : '';
@@ -132,6 +138,14 @@ export function mapCommittedGenerationApplyResult(input: Readonly<{
     return {
       reconciliationDisposition: 'deferred_restart',
       errorCode: 'restart_disallowed_by_execution_policy',
+      restartRequested: false,
+    };
+  }
+  if (input.result.errorCode === CONNECTED_SERVICE_SWITCH_HELD_UNTIL_TURN_END) {
+    // Queued for the recipient's turn end; not a failure. Not acknowledged until the runner adopts it.
+    return {
+      reconciliationDisposition: 'deferred_restart',
+      errorCode: CONNECTED_SERVICE_SWITCH_HELD_UNTIL_TURN_END,
       restartRequested: false,
     };
   }

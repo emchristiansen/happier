@@ -9,13 +9,14 @@ import { appendFile, rename, rm, stat } from 'node:fs/promises';
 import { expandHomeDirPath } from '@happier-dev/cli-common/providers';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
 
+import { readNativeCodexSqliteHome, type CodexSqliteLaunch } from '../../connectedServices/codexStateFileNames';
 import { CODEX_APP_SERVER_OVERRIDE_ENV_KEYS, resolveCodexCliInvocation } from '../../utils/resolveCodexCliInvocation';
 import { readCodexNativeStartupVersion, withCodexNativeStartupLock } from '../../utils/withCodexNativeStartupLock';
 import { appendCodexCliConfigOverridesArgs } from '../../utils/appendCodexCliConfigOverridesArgs';
 import { resolveConfiguredCodexConfigTomlPath } from '../../utils/resolveConfiguredCodexHome';
 import { createCodexAppServerJsonLineReader } from './codexAppServerJsonLineReader';
 import { createCodexWebSocket, type CodexWebSocket } from './createCodexWebSocket';
-import { readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
+import { codexAppServerRpcClock, readCodexAppServerRequestTimeoutMs } from './codexAppServerRpcTimeout';
 import {
     sanitizeCodexAppServerRpcDiagnosticString,
     sanitizeCodexAppServerRpcLogValue,
@@ -47,6 +48,7 @@ export type CodexAppServerRequestOptions = Readonly<{
 }>;
 
 export type CodexAppServerClient = Readonly<{
+    readRuntimeSqliteHome?: (options?: CodexAppServerRequestOptions) => Promise<string | null>;
     request: (method: string, params?: unknown, options?: CodexAppServerRequestOptions) => Promise<unknown>;
     notify: (method: string, params?: unknown) => Promise<void>;
     registerRequestHandler: (method: string, handler: JsonRpcRequestHandler) => () => void;
@@ -124,6 +126,7 @@ type CodexAppServerClientParameters = Readonly<{
     cwd?: string;
     configOverrides?: ReadonlyArray<string>;
     disableUserMcpServers?: boolean;
+    runtimeStore?: CodexSqliteLaunch | null;
     initializeRequestOptions?: CodexAppServerRequestOptions;
     onCleanup?: (cleanup: () => Promise<void>) => void;
     transport?:
@@ -473,11 +476,13 @@ export async function createCodexAppServerClient(params: CodexAppServerClientPar
             targetLabel: 'Codex app-server',
         });
         const versionOutput = await readCodexNativeStartupVersion(baseInvocation, processEnv, params.cwd, params.initializeRequestOptions?.signal);
-        const timeoutMs = params.initializeRequestOptions?.timeoutMs
-            ?? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env);
-        return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async configOverrides => (
-            await createOwnedCodexAppServerClient({ ...params, configOverrides }, privateOwner, baseInvocation)
-        ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput });
+        // `null` is a lifetime-owned initialize: the startup lock waits on its signal alone.
+        const timeoutMs = params.initializeRequestOptions?.timeoutMs === undefined
+            ? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env)
+            : params.initializeRequestOptions.timeoutMs;
+        return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async (configOverrides, runtimeStore) => (
+            await createOwnedCodexAppServerClient({ ...params, configOverrides, runtimeStore }, privateOwner, baseInvocation)
+        ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput, runtimeStore: params.runtimeStore });
     } catch (error) {
         if (!privateOwner) throw error;
         const failure = privateIoFailure(privateOwner, 'construction', error);
@@ -1116,9 +1121,9 @@ async function createOwnedCodexAppServerClient(
             const cleanup = () => {
                 if (onAbort) signal?.removeEventListener('abort', onAbort);
             };
-            const timer = timeoutMs === null
-                ? null
-                : setTimeout(() => {
+            const cancelDeadline = timeoutMs === null
+                ? undefined
+                : codexAppServerRpcClock.schedule(() => {
                     pendingRequests.delete(requestKey);
                     cleanup();
                     reject(new Error(`Codex app-server request ${method} timed out after ${timeoutMs}ms`));
@@ -1126,12 +1131,12 @@ async function createOwnedCodexAppServerClient(
             pendingRequests.set(requestKey, {
                 method,
                 resolve: (value) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     resolve(value);
                 },
                 reject: (error) => {
-                    if (timer !== null) clearTimeout(timer);
+                    cancelDeadline?.();
                     cleanup();
                     reject(error);
                 },
@@ -1295,17 +1300,29 @@ async function createOwnedCodexAppServerClient(
             await notify('initialized');
         }
 
+        const exposedRequest: typeof request = privateOwner ? async (...args: Parameters<typeof request>) => {
+            assertPrivateWorkAdmission();
+            try { return await request(...args); }
+            catch (error) { throw audienceFailure('request', error); }
+        } : request;
+        const store = params.runtimeStore;
+        // A proxy attaches to an independently launched daemon. Its environment
+        // cannot prove the daemon's store when the native config omits it.
+        const readEffectiveSqliteHome = transport.kind === 'daemonProxy'
+            ? (read: Parameters<CodexSqliteLaunch['readEffectiveSqliteHome']>[0]) =>
+                readNativeCodexSqliteHome({ cwd: params.cwd ?? process.cwd() }, read)
+            : store?.readEffectiveSqliteHome;
         return {
-            request: privateOwner ? async (...args: Parameters<typeof request>) => {
-                assertPrivateWorkAdmission();
-                try { return await request(...args); }
-                catch (error) { throw audienceFailure('request', error); }
-            } : request,
+            request: exposedRequest,
             notify: privateOwner ? async (...args: Parameters<typeof notify>) => {
                 try { await notify(...args); }
                 catch (error) { throw audienceFailure('notification', error); }
             } : notify,
             registerRequestHandler, registerNotificationHandler, onExit, dispose,
+            ...(readEffectiveSqliteHome ? {
+                readRuntimeSqliteHome: (options?: CodexAppServerRequestOptions) =>
+                    readEffectiveSqliteHome((method, input) => exposedRequest(method, input, options)),
+            } : {}),
         };
     } catch (error) {
         // Record the constructor failure before disposal performs the owner's final flush.

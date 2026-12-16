@@ -124,6 +124,7 @@ import {
     createClaudeRemoteProviderInputOutcomeBridge,
     createClaudeRemoteUnifiedProviderInputOutcomeGeneration,
 } from './remote/claudeRemoteProviderInputOutcome';
+import { createClaudeRemotePromptTurn } from './remote/claudeRemotePromptTurn';
 import {
     createClaudeRuntimeActivityEvidence,
     handleClaudeRuntimeActivityLoss,
@@ -892,12 +893,24 @@ export async function claudeRemoteLauncher(
         }
     };
 
-    async function recordClaudeRemotePromptTurnStarted(): Promise<void> {
+    const promptTurn = createClaudeRemotePromptTurn({
+        readLifecycle: () => session.client.sessionTurnLifecycle,
+    });
+
+    async function recordClaudeRemotePromptTurnStarted(localIds: readonly string[]): Promise<void> {
         try {
-            await session.client.sessionTurnLifecycle?.beginTurn({ provider: 'claude' });
+            await promptTurn.begin(localIds);
         } catch (error) {
             logger.debug('[remote]: Failed to record Claude remote turn start (non-fatal)', error);
         }
+    }
+
+    function settleClaudeRemotePromptTurnRejectedBeforeEffect(localIds: readonly string[]): void {
+        void promptTurn.settleRejectedBeforeEffect(localIds).catch((error) => {
+            logger.infoFile('[remote]: failed to settle the turn of a prompt rejected before effect', {
+                error: formatErrorForUi(error),
+            });
+        });
     }
 
     // Schedules and team coordination may live inside the child. Until their release/resume contract
@@ -1502,9 +1515,9 @@ export async function claudeRemoteLauncher(
                     }));
                 }
             };
-            const beginPromptTurn = async (): Promise<void> => {
+            const beginPromptTurn = async (localIds: readonly string[]): Promise<void> => {
                 beginReadyNotificationTurn();
-                await recordClaudeRemotePromptTurnStarted();
+                await recordClaudeRemotePromptTurnStarted(localIds);
             };
             const isUnifiedTerminalTranscriptActive = (): boolean =>
                 activeRuntimeModeKind === 'unifiedTerminal';
@@ -1612,6 +1625,7 @@ export async function claudeRemoteLauncher(
                     await replaySeedRetirement.drain();
                     const resolution = await resolveClaudeQueuedPromptForDispatch({
                         sessionClient: session.client,
+                        sessionDirectory: session.path,
                         batch,
                         didBootstrap: didReplaySeedBootstrap,
                     });
@@ -1782,7 +1796,7 @@ export async function claudeRemoteLauncher(
                             permissionHandler.admitPromptPermissionMode(p.mode.permissionMode);
                             const providerMessage = await resolveQueuedPromptForProvider(p);
                             if (p.pendingProviderAction !== 'steer' && !shouldDeferTurnStartUntilTerminalInjection(p.mode)) {
-                                await beginPromptTurn();
+                                await beginPromptTurn(p.userMessageLocalIds ?? []);
                             } else {
                                 unifiedBinding.noteNextInjectedPromptShouldSuppressEcho();
                             }
@@ -1824,7 +1838,7 @@ export async function claudeRemoteLauncher(
                         permissionHandler.admitPromptPermissionMode(nextMode.permissionMode);
                         const providerMessage = await resolveQueuedPromptForProvider(msg);
                         if (msg.pendingProviderAction !== 'steer' && !shouldDeferTurnStartUntilTerminalInjection(nextMode)) {
-                            await beginPromptTurn();
+                            await beginPromptTurn(msg.userMessageLocalIds ?? []);
                         } else {
                             unifiedBinding.noteNextInjectedPromptShouldSuppressEcho();
                         }
@@ -2024,11 +2038,15 @@ export async function claudeRemoteLauncher(
                     ) => {
                         await unifiedBinding.sessionOptions.onTerminalPromptInjected?.(acceptedPrompt);
                     },
+                    onHostPromptSubmitted: (uuid: string) => {
+                        session.client.recordClaudeJsonlMessageConsumed?.({ type: 'user', uuid });
+                    },
                     onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
                         maxUserMessageSeq: number | null;
                         userMessageLocalIds: readonly string[];
                         appliedModelId?: string;
                     }) => {
+                        promptTurn.observeReachedProvider(userMessageLocalIds);
                         remoteProviderInputOutcomes?.observeAccepted(userMessageLocalIds, appliedModelId);
                         replaySeedRetirement.confirmProviderAccepted(userMessageLocalIds);
                         resetUnifiedParkRelaunchBudget();
@@ -2042,8 +2060,10 @@ export async function claudeRemoteLauncher(
                                 userMessageLocalIds: failure.userMessageLocalIds,
                                 reason: 'provider_unavailable_before_acceptance',
                             });
+                            settleClaudeRemotePromptTurnRejectedBeforeEffect(failure.userMessageLocalIds);
                             return;
                         }
+                        promptTurn.observeReachedProvider(failure.userMessageLocalIds);
                         remoteProviderInputOutcomes?.observeEffectMayHaveOccurred({
                             userMessageLocalIds: failure.userMessageLocalIds,
                         });
@@ -2062,7 +2082,7 @@ export async function claudeRemoteLauncher(
                             return unifiedBinding.sessionOptions.onProviderPromptStarted?.();
                         }
                         if (activeRemoteRunnerKind === 'agentSdk') {
-                            return beginPromptTurn();
+                            return beginPromptTurn([]);
                         }
                         beginReadyNotificationTurn();
                         return undefined;

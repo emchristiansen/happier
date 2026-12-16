@@ -18,6 +18,7 @@ import { dirname } from 'node:path';
 import tweetnacl from 'tweetnacl';
 import {
   MachineInstallationIdentityV1Schema,
+  TIMEOUT_FLOOR_MS,
   type MachineInstallationIdentityV1,
 } from '@happier-dev/protocol';
 
@@ -25,8 +26,14 @@ import { encodeBase64 } from '@/api/encryption';
 import { configuration } from '@/configuration';
 
 const CREATION_LOCK_RETRY_INTERVAL_MS = 25;
-const CREATION_LOCK_MAX_ATTEMPTS = 400;
-const CREATION_LOCK_STALE_MS = 10_000;
+// The creation lock is removed by age alone, with no owner liveness check, so this age is a timeout on a live creator.
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s: a live but slow creator lost its lock and a second creator
+// proceeded.
+const CREATION_LOCK_STALE_MS = TIMEOUT_FLOOR_MS;
+// How long one call waits for the lock: long enough to outlast a stale lock and then wait the floor for a live one.
+// Was 400 attempts of 25 ms (10 s), equal to the old stale age.
+const CREATION_LOCK_ACQUIRE_TIMEOUT_MS = CREATION_LOCK_STALE_MS + TIMEOUT_FLOOR_MS;
+const CREATION_LOCK_MAX_ATTEMPTS = Math.ceil(CREATION_LOCK_ACQUIRE_TIMEOUT_MS / CREATION_LOCK_RETRY_INTERVAL_MS);
 
 function createInstallationIdentity(now: number): MachineInstallationIdentityV1 {
   const keyPair = tweetnacl.sign.keyPair();

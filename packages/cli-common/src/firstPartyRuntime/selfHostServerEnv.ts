@@ -1,7 +1,11 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, normalize, win32 as win32Path } from 'node:path';
 
-export const DEFAULT_PRISMA_SQLITE_BUSY_TIMEOUT_MS = 30_000;
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; SQLITE_BUSY at expiry is retried by the server's inTx,
+// so a short busy timeout turned a slow writer into retries. It also sets Prisma's socket_timeout.
+export const DEFAULT_PRISMA_SQLITE_BUSY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 export const DEFAULT_SERVER_LIGHT_SQLITE_CONNECTION_LIMIT = 1;
 const PRISMA_SQLITE_BUSY_TIMEOUT_MS_MAX = 600_000;
 const PRISMA_SQLITE_CONNECTION_LIMIT_MAX = 64;
@@ -256,6 +260,11 @@ function parsePrismaSqliteIntegerEnv(params: Readonly<{
     return parsed;
 }
 
+/** An override of 0 means no busy timeout; any other override is at least Eric's 60 s floor (2026-12-09). */
+function raiseSqliteBusyTimeoutToFloor(busyTimeoutMs: number): number {
+    return busyTimeoutMs === 0 ? 0 : Math.max(TIMEOUT_FLOOR_MS, busyTimeoutMs);
+}
+
 export function resolvePrismaSqliteDatabaseUrlOptionsFromEnv(
     env: Readonly<Record<string, unknown>>,
 ): PrismaSqliteDatabaseUrlOptions {
@@ -271,12 +280,12 @@ export function resolvePrismaSqliteDatabaseUrlOptionsFromEnv(
     );
     return {
         busyTimeoutMs: busyTimeoutRaw
-            ? parsePrismaSqliteIntegerEnv({
+            ? raiseSqliteBusyTimeoutToFloor(parsePrismaSqliteIntegerEnv({
                 raw: busyTimeoutRaw,
                 name: 'HAPPIER_SQLITE_BUSY_TIMEOUT_MS/HAPPY_SQLITE_BUSY_TIMEOUT_MS',
                 min: 0,
                 max: PRISMA_SQLITE_BUSY_TIMEOUT_MS_MAX,
-            })
+            }))
             : DEFAULT_PRISMA_SQLITE_BUSY_TIMEOUT_MS,
         connectionLimit: connectionLimitRaw
             ? parsePrismaSqliteIntegerEnv({

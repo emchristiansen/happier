@@ -49,3 +49,6 @@ happy-coder-*.tgz
 
 # Local publish/cache directories
 .npm-cache/
+
+# Test runs write debug files here
+debug/

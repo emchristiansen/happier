@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 
@@ -70,7 +71,8 @@ async function withConnectedServiceStateSharingRootLock<T>(
     try {
       return await withJsonOwnerFileLock({
         lockPath,
-        timeoutMs: options.acquireTimeoutMs ?? 10_000,
+        // Eric, 2026-12-09: timeouts are at least 60 s. The default was 10 s; a live owner is never stolen, so expiry only failed the caller.
+        timeoutMs: options.acquireTimeoutMs ?? TIMEOUT_FLOOR_MS,
         pollIntervalMs: options.retryDelayMs ?? 25,
         staleAfterMs: options.staleLockTimeoutMs ?? 5 * 60_000,
         errorCode: 'state_sharing_lock_unavailable',

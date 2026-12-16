@@ -44,6 +44,13 @@ function baseIncomingOptions(overrides: Partial<SpawnSessionOptions> = {}): Spaw
 }
 
 describe('resolveSessionRuntimeSnapshot', () => {
+  it.each([
+    { sessionAppliedModelV1: { v: 1, provider: 'claude', modelId: 'claude-fable-5-2', updatedAt: 42 } },
+    { sessionModelsV1: { v: 1, provider: 'claude', currentModelId: 'claude-fable-5-2', updatedAt: 42, availableModels: [] } },
+  ])('restores the Claude model for family holds on inactive resume from %j', (persistedMetadata) => {
+    const { spawnOptions } = resolveSessionRuntimeSnapshot({ incomingOptions: baseIncomingOptions(), persistedMetadata });
+    expect(spawnOptions).toMatchObject({ modelId: 'claude-fable-5-2', modelUpdatedAt: 42 });
+  });
   it('restores the AI profile identity for resume and respawn, preserving an explicit no-profile selection', () => {
     const persistedMetadata = { profileId: 'saved-profile' };
     expect(resolveSessionRuntimeSnapshot({
@@ -54,6 +61,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
     }).spawnOptions.profileId).toBe('');
     expect(resolveSessionRuntimeSnapshot({
       incomingOptions: baseIncomingOptions(),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({ profileId: 'tracked-profile' }),
     }).spawnOptions.profileId).toBe('tracked-profile');
   });
@@ -73,6 +81,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
     }]);
     const originalIdentity = JSON.stringify({ ...materializationIdentity, id: 'csm_original' });
     const { spawnOptions } = resolveSessionRuntimeSnapshot({
+      trackedRunnerProcess: 'live',
       trackedSpawnOptions: baseIncomingOptions({
         connectedServices: { v: 1, bindingsByServiceId: {
           'claude-subscription': { source: 'connected', selection: 'group', groupId: 'team' },
@@ -102,21 +111,42 @@ describe('resolveSessionRuntimeSnapshot', () => {
     })]);
   });
 
-  it.each(['assigned', 'foreign'])('retains only the assigned profile on group resume (%s)', (profileId) => {
+  // Incident 2026-12-06: explainer and queue-owner were resumed while running; their stored record
+  // named another member than the one each runner was launched on, the retention filter dropped the
+  // live runner's selection, and the next registration was `bindings:[]`. A live runner keeps its
+  // launch selection unconditionally; only an ended runner's next spawn follows the stored record.
+  it.each([
+    ['live', 'launched', true],
+    ['live', 'drifted', true],
+    ['ended', 'launched', true],
+    ['ended', 'drifted', false],
+  ] as const)('a %s runner with a %s recorded member keeps its launch selection: %s', (process, recorded, kept) => {
     const key = 'HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON';
-    const selection = JSON.stringify([{ kind: 'profile', serviceId: 'claude-subscription', profileId,
+    const selection = JSON.stringify([{ kind: 'profile', serviceId: 'claude-subscription', profileId: 'launched',
       credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }]);
+    const groupBinding = (profileId: string) => ({ v: 1, bindingsByServiceId: { 'claude-subscription': {
+      source: 'connected', selection: 'group', groupId: 'team',
+      member: { assignment: 'per_session', profileId, decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
+    } } }) as const;
     const { spawnOptions } = resolveSessionRuntimeSnapshot({
       incomingOptions: baseIncomingOptions(),
+      persistedMetadata: { connectedServices: groupBinding(recorded), connectedServicesUpdatedAt: 20 },
+      trackedRunnerProcess: process,
       trackedSpawnOptions: baseIncomingOptions({
-        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': {
-          source: 'connected', selection: 'group', groupId: 'team',
-          member: { assignment: 'per_session', profileId: 'assigned', decisionId: 'd-1', reason: 'initial_sampled', appliedAtMs: 1 },
-        } } },
+        connectedServices: groupBinding('launched'),
+        connectedServicesUpdatedAt: 10,
         environmentVariables: { [key]: selection },
       }),
     });
-    expect(spawnOptions.environmentVariables?.[key]).toBe(profileId === 'assigned' ? selection : undefined);
+    expect(spawnOptions.environmentVariables?.[key]).toBe(kept ? selection : undefined);
+    const target = registerConnectedServiceTrackedSessionTargetsForDaemon({
+      runtimeRegistry: new ConnectedServiceRuntimeRegistry(),
+      tracked: { pid: 4321, startedBy: 'daemon', happySessionId: 'session-1', spawnOptions },
+    });
+    // An ended runner's next spawn materializes the recorded member; until then nothing is bound.
+    expect(target?.activeBindings ?? []).toEqual(kept ? [expect.objectContaining({
+      serviceId: 'claude-subscription', groupId: 'team', profileId: 'launched',
+    })] : []);
   });
 
   it('restores native account directories through the runtime snapshot while preserving explicit overrides', () => {
@@ -149,6 +179,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
     const result = resolveSessionRuntimeSnapshot({
       incomingOptions: baseIncomingOptions(),
       persistedMetadata: { mcpSelectionV1: mcpSelection },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         mcpSelection: {
           v: 1,
@@ -300,6 +331,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         connectedServices: persistedConnectedServices,
         connectedServicesUpdatedAt: 500,
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,
@@ -324,6 +356,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         sessionModeOverrideV1: { v: 1, modeId: 'plan', updatedAt: 100 },
         modelOverrideV1: { v: 1, modelId: 'persisted-model', updatedAt: 100 },
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,
@@ -422,7 +455,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
   });
 
   it.each([
-    ['tracked spawn resume', { trackedSpawnOptions: baseIncomingOptions({ resume: 'stale-resume' }) }],
+    ['tracked spawn resume', { trackedRunnerProcess: 'ended', trackedSpawnOptions: baseIncomingOptions({ resume: 'stale-resume' }) }],
     ['tracked vendor resume', { trackedVendorResumeId: 'stale-resume' }],
     ['persisted vendor resume', { persistedVendorResumeId: 'stale-resume' }],
   ] as const)('rejects %s when exact configured metadata belongs to another target', (_label, source) => {
@@ -451,6 +484,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
       incomingOptions: baseIncomingOptions({
         backendTarget: { kind: 'configuredAcpBackend', backendId: 'custom-kiro' },
       }),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         backendTarget: { kind: 'configuredAcpBackend', backendId: 'other-backend' },
         resume: 'other-session',
@@ -476,6 +510,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
       incomingOptions: baseIncomingOptions({
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
       }),
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: baseIncomingOptions({
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
         resume: 'tracked-codex-session',
@@ -526,6 +561,7 @@ describe('resolveSessionRuntimeSnapshot', () => {
         connectedServices: persistedConnectedServices,
         connectedServiceMaterializationIdentityV1: materializationIdentity,
       },
+      trackedRunnerProcess: 'ended',
       trackedSpawnOptions: {
         directory: '/tmp/repo',
         connectedServices: incomingConnectedServices,
@@ -566,5 +602,59 @@ describe('resolveSessionRuntimeSnapshot', () => {
     // Durable runtime controls are preserved.
     expect(result.spawnOptions.permissionMode).toBe('yolo');
     expect(result.spawnOptions.directory).toBe('/tmp/repo');
+  });
+
+  // Incident 2026-12-10: a resume request for the running audit-owner (a Claude runner) carried
+  // `codex`, read from session metadata a stale Codex runner had written. The refresh re-labelled
+  // the live runner's spawn options, and its next marker recorded a Codex respawn recipe.
+  describe('a live runner keeps its backend through a refresh', () => {
+    const claudeLaunch = baseIncomingOptions({
+      backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+      resume: 'claude-native-id',
+      modelId: 'claude-opus',
+      modelUpdatedAt: 10,
+    });
+    const codexRequest = baseIncomingOptions({
+      backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+      resume: 'codex-thread-id',
+      modelId: 'gpt-astra',
+      modelUpdatedAt: 20,
+    });
+
+    it('keeps backend, resume id and model of a live Claude runner against a Codex request', () => {
+      const { spawnOptions, snapshot } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'live',
+        trackedSpawnOptions: claudeLaunch,
+        trackedVendorResumeId: 'claude-native-id',
+        incomingOptions: codexRequest,
+        persistedMetadata: { flavor: 'codex' },
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+      expect(spawnOptions.resume).toBe('claude-native-id');
+      expect(snapshot.vendorResumeId?.value).toBe('claude-native-id');
+      expect(spawnOptions.modelId).toBe('claude-opus');
+    });
+
+    it('takes the live backend from the session record when the launch options name none', () => {
+      const { backendTarget: _backendTarget, ...launchWithoutBackend } = claudeLaunch;
+      const { spawnOptions } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'live',
+        trackedSpawnOptions: launchWithoutBackend,
+        incomingOptions: codexRequest,
+        persistedMetadata: { flavor: 'claude' },
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'claude' });
+      expect(spawnOptions.resume).not.toBe('codex-thread-id');
+    });
+
+    it('lets the request decide the backend of an ended runner', () => {
+      const { spawnOptions } = resolveSessionRuntimeSnapshot({
+        trackedRunnerProcess: 'ended',
+        trackedSpawnOptions: claudeLaunch,
+        incomingOptions: codexRequest,
+      });
+      expect(spawnOptions.backendTarget).toEqual({ kind: 'builtInAgent', agentId: 'codex' });
+      expect(spawnOptions.resume).toBe('codex-thread-id');
+    });
   });
 });

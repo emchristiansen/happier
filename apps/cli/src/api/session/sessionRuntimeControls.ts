@@ -12,6 +12,7 @@ const SESSION_RUNTIME_CONTROL_KEYS = [
     'invalidateConnectedServiceAuthTransports',
     'applyConnectedServiceAuthGeneration',
     'readConnectedServiceRuntimeIdentity',
+    'readClaudeProviderTaskActivity',
     'enableUsageLimitWaitResume',
     'cancelUsageLimitWaitResume',
     'checkUsageLimitRecoveryNow',

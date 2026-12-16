@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -13,7 +14,9 @@ type RecoveryIntentFileSnapshot = Readonly<{
   effectClaimsByRecoveryKey?: Readonly<Record<string, string>>;
 }>;
 
-const lockAcquireTimeoutMs = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The lock acquire wait was 10 s; a lock held by a live owner is never
+// stolen, so expiry only failed the operation and its caller retried. The wait returns once the lock is free.
+const lockAcquireTimeoutMs = TIMEOUT_FLOOR_MS;
 const staleLockAfterMs = 30_000;
 
 type RecoveryIntentFileStoreOptions = Readonly<{
@@ -104,7 +107,7 @@ export function createRecoveryIntentFileStore<TIntent>(
     };
     await mkdir(dirname(filePath), { recursive: true });
     try {
-      await writeFile(tmpPath, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+      await writeFile(tmpPath, JSON.stringify(snapshot), { mode: 0o600 });
       await rename(tmpPath, filePath);
       await bestEffortChmod0600(filePath);
     } finally {
@@ -130,10 +133,21 @@ export function createRecoveryIntentFileStore<TIntent>(
     transaction,
   ) => await enqueueMutation(async () => {
     const currentIntent = (intentsByRecoveryKey.get(recoveryKey) as TIntent | undefined) ?? null;
+    const previousJson = JSON.stringify(currentIntent);
+    const currentClaim = effectClaimsByRecoveryKey.get(recoveryKey) ?? null;
     const next = transaction({
       intent: currentIntent,
-      effectClaimToken: effectClaimsByRecoveryKey.get(recoveryKey) ?? null,
+      effectClaimToken: currentClaim,
     });
+    const nextClaim = next.intent === null ? null : next.effectClaimToken;
+    if (currentClaim === nextClaim) {
+      // Compare just this record in its persisted JSON representation.
+      // Transactions can mutate their input, and a normalizer can reorder keys.
+      const nextJson = JSON.stringify(next.intent);
+      if (nextJson === previousJson || (nextJson !== undefined && isDeepStrictEqual(JSON.parse(previousJson), JSON.parse(nextJson)))) {
+        return next.result;
+      }
+    }
     if (next.intent === null) {
       intentsByRecoveryKey.delete(recoveryKey);
       effectClaimsByRecoveryKey.delete(recoveryKey);

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol';
 
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { logger } from '@/ui/logger';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import {
@@ -53,6 +54,92 @@ function createDeferred<T>(): Readonly<{
 }
 
 describe('createDaemonControlApp connected-service runtime auth handling', () => {
+  it.each([
+    { selection: 'group', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'profile', assignment: 'confirmed member', profileId: 'serving' },
+    { selection: 'group', assignment: 'pending only', profileId: null },
+  ] as const)('rechecks the webhook $assignment through admission from a $selection spawn', async ({ selection, profileId }) => {
+    const spawnBinding = selection === 'group'
+      ? { source: 'connected', selection, groupId: 'codex-all', initialProfileId: 'initial' } as const
+      : { source: 'connected', selection, profileId: 'stale' } as const;
+    const handler = vi.fn(async () => ({ ok: false, errorCode: 'no_eligible_member' }));
+    const app = createDaemonControlApp({
+      machineId: 'machine', controlToken: 'test-control',
+      getChildren: () => [{
+        happySessionId: 'live', pid: 123, startedBy: 'daemon',
+        spawnOptions: {
+          directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+          connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': spawnBinding } },
+        },
+        happySessionMetadataFromLocalWebhook: createTestMetadata({ connectedServices: {
+          v: 1, bindingsByServiceId: { 'openai-codex': {
+            source: 'connected', selection: 'group', groupId: 'codex-all',
+            appliedProfileId: 'old',
+            materializedAssignment: { profileId: 'next', decisionId: 'pending', reason: 'initial_sampled', materializedAtMs: 2 },
+            ...(profileId ? {
+              member: { assignment: 'per_session', profileId, decisionId: 'first', reason: 'initial_sampled', appliedAtMs: 1 },
+            } : {}),
+          } },
+        } }),
+      }],
+      stopSession: async () => ({ status: 'not_found' }),
+      spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
+      requestShutdown: () => {}, onHappySessionWebhook: () => {}, handleSessionConnectedServiceAuthSwitch: handler,
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/session/switch-account', headers: { 'x-happier-daemon-token': 'test-control' },
+        payload: { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } },
+      });
+      expect(response.json()).toEqual({ ok: false, errorCode: 'no_eligible_member' });
+      expect(handler).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('requires local daemon authentication and derives the switch agent from the live session', async () => {
+    const handler = vi.fn(async () => ({ ok: true, profileId: 'available' }));
+    const trackedBinding: { source: 'connected'; selection: 'group'; groupId: string; appliedProfileId?: string; profileId?: string } = { source: 'connected' as const, selection: 'group' as const, groupId: 'existing',
+      appliedProfileId: 'serving' };
+    const app = createDaemonControlApp({
+      machineId: 'machine', controlToken: 'test-control',
+      getChildren: () => [{ happySessionId: 'live', pid: 123, startedBy: 'daemon',
+        spawnOptions: { directory: '/project', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+          connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': trackedBinding } } } }],
+      stopSession: async () => ({ status: 'not_found' }), spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
+      requestShutdown: () => {}, onHappySessionWebhook: () => {}, handleSessionConnectedServiceAuthSwitch: handler,
+    });
+    const payload = { sessionId: 'live', serviceId: 'openai-codex', target: { selection: 'group', groupId: 'codex-all' } };
+    const url = '/session/switch-account';
+    const headers = { 'x-happier-daemon-token': 'test-control' };
+    try {
+      expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+      const missing = await app.inject({ method: 'POST', url, headers, payload: { ...payload, sessionId: 'missing' } });
+      expect(missing.json()).toEqual({ ok: false, errorCode: 'session_not_found' });
+      const singleAccount = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'profile', profileId: 'work' } } });
+      expect(singleAccount.statusCode).toBe(400);
+      expect(handler).not.toHaveBeenCalled();
+      const same = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
+      expect(same.json()).toEqual({ ok: true, profileId: 'available' });
+      delete trackedBinding.appliedProfileId;
+      trackedBinding.profileId = 'requested-fallback';
+      const unassigned = await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, target: { selection: 'group', groupId: 'existing' } } });
+      expect(unassigned.json()).toEqual({ ok: true, profileId: 'available' });
+      expect(handler).toHaveBeenCalledTimes(2);
+      const success = await app.inject({ method: 'POST', url, payload, headers });
+      expect(success.json()).toEqual({ ok: true, profileId: 'available' });
+      expect(handler).toHaveBeenCalledWith({ sessionId: 'live', agentId: 'codex', bindings: { v: 1,
+        bindingsByServiceId: { 'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all' } },
+      } }, 'openai-codex');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('returns typed reconnect-required bridge failure instead of HTTP 500', async () => {
     const handleCodexChatGptAuthTokensRefresh = vi.fn(async () => {
       throw new ConnectedServiceCredentialRefreshError({
@@ -629,6 +716,82 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
         expect.objectContaining({ sourceAuthorization }),
       );
     } finally {
+      await app.close();
+    }
+  });
+
+  // Incident 2026-12-09: adulting's 05:27:24 report started no recovery and left no trace.
+  it('logs the authorization verdict and reason of a report that starts no recovery', async () => {
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const sourceAuthorization = {
+      status: 'recovery_superseded' as const,
+      reason: 'source_tuple_mismatch' as const,
+      serviceId: 'claude-subscription',
+      groupId: 'claude-all',
+      profileId: 'mcortex-eric',
+    };
+    const beginClassifiedFailure = vi.fn();
+    const handleConnectedServiceRuntimeAuthFailure = vi.fn(async () => ({
+      status: 'recovery_superseded' as const,
+      reason: 'source_tuple_mismatch' as const,
+    }));
+    const app = createDaemonControlApp({
+      getChildren: () => [],
+      machineId: 'machine',
+      stopSession: async () => ({ status: 'not_found' as const }),
+      spawnSession: async () => ({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED,
+        errorMessage: 'unused',
+      }),
+      requestShutdown: () => {},
+      onHappySessionWebhook: () => {},
+      controlToken: 'token',
+      authorizeConnectedServiceRuntimeAuthFailure: async () => sourceAuthorization,
+      handleConnectedServiceRuntimeAuthFailure,
+      runtimeAuthRecoveryScheduler: {
+        beginClassifiedFailure,
+      } as unknown as NonNullable<Parameters<typeof createDaemonControlApp>[0]['runtimeAuthRecoveryScheduler']>,
+    });
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/connected-service-runtime-auth/failure',
+        headers: { 'x-happier-daemon-token': 'token' },
+        payload: {
+          reportId: 'runtime-auth-report:refused-without-recovery',
+          reportingPid: 2320866,
+          sessionId: 'sess_refused',
+          switchesThisTurn: 0,
+          classification: {
+            kind: 'usage_limit',
+            serviceId: 'claude-subscription',
+            profileId: 'mcortex-eric',
+            groupId: 'claude-all',
+            resetsAtMs: null,
+            planType: null,
+            rateLimits: null,
+            source: 'stable_provider_message',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(beginClassifiedFailure).not.toHaveBeenCalled();
+      expect(infoSpy).toHaveBeenCalledWith(
+        '[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery',
+        expect.objectContaining({
+          sessionId: 'sess_refused',
+          reportingPid: 2320866,
+          serviceId: 'claude-subscription',
+          failureKind: 'usage_limit',
+          authorization: 'recovery_superseded',
+          reason: 'source_tuple_mismatch',
+        }),
+      );
+    } finally {
+      infoSpy.mockRestore();
       await app.close();
     }
   });
@@ -2301,7 +2464,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
   it('keeps an exhausted runtime-auth recovery dead-letter when in-band handling returns only generic verification', async () => {
     const reportId = 'runtime-auth-report:exhausted-generic-verification';
     const recoveryClassification: ConnectedServiceRuntimeFailureClassification = {
-      kind: 'usage_limit',
+      kind: 'auth_expired',
       serviceId: 'openai-codex',
       profileId: 'primary',
       groupId: 'main',
@@ -3046,7 +3209,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     const reportId = `runtime-auth-report:terminal-${name}`;
     const sessionId = 'sess_1';
     const classification = {
-      kind: 'usage_limit',
+      kind: 'auth_expired',
       serviceId: 'openai-codex',
       profileId: 'primary',
       groupId: 'main',

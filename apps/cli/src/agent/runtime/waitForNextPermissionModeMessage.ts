@@ -22,6 +22,9 @@ export async function waitForNextPermissionModeMessage<Mode, Message>(opts: {
     reconcilePendingQueueState: async (reconcileOpts) => {
       await opts.session.reconcilePendingQueueState?.(reconcileOpts);
     },
+    ...(typeof opts.session.bindPendingBatchRiders === 'function'
+      ? { bindPendingBatchRiders: opts.session.bindPendingBatchRiders.bind(opts.session) }
+      : {}),
     waitForPendingEligibilityUpdate: (signal) => opts.session.waitForPendingEligibilityUpdate(signal),
     ...(typeof opts.session.waitForMetadataUpdate === 'function'
       ? { waitForMetadataUpdate: (signal?: AbortSignal) => opts.session.waitForMetadataUpdate(signal) }

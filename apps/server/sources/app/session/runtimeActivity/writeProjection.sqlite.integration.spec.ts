@@ -53,7 +53,7 @@ describe("session Runtime Activity projection writer on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 ...overrides,
             },
             select: { id: true },

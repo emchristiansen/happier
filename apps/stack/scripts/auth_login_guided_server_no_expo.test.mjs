@@ -69,8 +69,9 @@ async function reserveUnusedPort() {
 
 function buildSuccessfulAuthBinScript() {
   return [
-    `import { mkdirSync, writeFileSync } from 'node:fs';`,
+    `import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';`,
     `import { dirname } from 'node:path';`,
+    `if (process.env.HAPPIER_TEST_AUTH_CLI_CALLS) appendFileSync(process.env.HAPPIER_TEST_AUTH_CLI_CALLS, JSON.stringify(process.argv.slice(2)) + '\\n');`,
     `const credentialPath = process.env.HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH || '';`,
     `if (credentialPath) {`,
     `  mkdirSync(dirname(credentialPath), { recursive: true });`,
@@ -975,6 +976,14 @@ test('hstack auth login (auto) does not attempt Expo in service mode', async (t)
   }
 });
 
+async function assertLifecycleOwnerHandoff(fixture, stderr, method) {
+  const calls = (await readFile(join(fixture.tmp, 'cli-calls'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(calls.some((args) => args.includes('login') && args.includes(method)));
+  assert.ok(calls.every((args) => !args.includes('daemon')), 'the live lifecycle owner handles the daemon after login');
+  assert.doesNotMatch(stderr, /post-auth daemon start|verification timed out/i);
+  assert.equal((await readFile(fixture.env.HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH, 'utf-8')).trim(), 'test-token');
+}
+
 test('hstack auth login (auto) keeps the stack-served web UI when Expo is not ready even if a public URL exists', async (t) => {
   const scriptsDir = dirname(fileURLToPath(import.meta.url));
   const rootDir = dirname(scriptsDir);
@@ -982,7 +991,7 @@ test('hstack auth login (auto) keeps the stack-served web UI when Expo is not re
   let fixture;
   try {
     try {
-      fixture = await buildGuidedNoExpoFixture({ publicServerUrl: 'https://example.invalid' });
+      fixture = await buildGuidedNoExpoFixture({ publicServerUrl: 'https://example.invalid', runtimeOwnerAlive: true });
     } catch (e) {
       if (e && typeof e === 'object' && 'code' in e && e.code === 'EPERM') {
         t.skip('sandbox disallows binding localhost test server (EPERM)');
@@ -992,10 +1001,11 @@ test('hstack auth login (auto) keeps the stack-served web UI when Expo is not re
     }
     const res = await runNodeCapture([authScriptPath(rootDir), 'login', '--method', 'web'], {
       cwd: rootDir,
-      env: fixture.env,
+      env: { ...fixture.env, HAPPIER_TEST_AUTH_CLI_CALLS: join(fixture.tmp, 'cli-calls') },
       input: '2\n',
     });
     assert.equal(res.code, 0, `expected exit 0 when auto auth keeps the stack-served web UI\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
+    await assertLifecycleOwnerHandoff(fixture, res.stderr, 'web');
     assert.doesNotMatch(res.stderr, /falling back to hosted/i, `stderr:\n${res.stderr}`);
     assert.doesNotMatch(res.stdout, /Pick \[1-\d+\]/i, `expected no interactive hosted fallback prompt\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
   } finally {
@@ -1010,7 +1020,7 @@ test('hstack auth login --method=mobile succeeds even when Expo web UI is not ru
   let fixture;
   try {
     try {
-      fixture = await buildGuidedNoExpoFixture();
+      fixture = await buildGuidedNoExpoFixture({ runtimeOwnerAlive: true });
     } catch (e) {
       if (e && typeof e === 'object' && 'code' in e && e.code === 'EPERM') {
         t.skip('sandbox disallows binding localhost test server (EPERM)');
@@ -1026,10 +1036,12 @@ test('hstack auth login --method=mobile succeeds even when Expo web UI is not ru
         ...fixture.env,
         // Guard against shell-env leakage from other stack sessions.
         HAPPIER_HOME_DIR: leakedCliHomeDir,
+        HAPPIER_TEST_AUTH_CLI_CALLS: join(fixture.tmp, 'cli-calls'),
       },
       input: '\n\n',
     });
     assert.equal(res.code, 0, `expected exit 0 for mobile auth without Expo\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
+    await assertLifecycleOwnerHandoff(fixture, res.stderr, 'mobile');
     assert.doesNotMatch(res.stderr, /Expo web UI/i, `stderr:\n${res.stderr}`);
     assert.doesNotMatch(res.stderr, /attempted to start stack UI in background/i, `stderr:\n${res.stderr}`);
   } finally {

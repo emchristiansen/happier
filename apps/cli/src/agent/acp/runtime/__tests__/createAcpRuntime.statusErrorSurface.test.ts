@@ -52,6 +52,41 @@ describe('createAcpRuntime (status error surfacing)', () => {
     await runtime.reset();
   });
 
+  it.each(['idle', 'cancel', 'error', 'failTurn', 'waiter'] as const)('reports the exact settled turn without a prompt stop reason on %s', async (ending) => {
+    const backend = createFakeAcpRuntimeBackend(ending === 'waiter'
+      ? { waitForResponseComplete: async () => ({ kind: 'aborted', stopReason: 'cancelled' }) }
+      : {});
+    const reportAcpTurnSettlement = vi.fn();
+    const lifecycle = createSessionTurnLifecycle({ sessionId: 'session', enqueueSessionTurn: async () => {} });
+    const runtime = createAcpRuntime({
+      provider: 'agy', directory: '/tmp', messageBuffer: new MessageBuffer(), mcpServers: {},
+      session: { ...createBasicSessionClientWithOverrides(), sessionTurnLifecycle: lifecycle, reportAcpTurnSettlement },
+      permissionHandler: createApprovedPermissionHandler(), onThinkingChange: () => {}, ensureBackend: async () => backend,
+    });
+    try {
+      await runtime.startOrLoad({});
+      const handle = await lifecycle.beginTurn({ provider: 'agy' });
+      runtime.beginTurn();
+      if (ending === 'waiter') {
+        await runtime.sendPrompt('hello');
+      } else if (ending === 'cancel') {
+        await runtime.cancel();
+        backend.emit({ type: 'status', status: 'idle', turnFinished: true, acpPromptStopReason: 'cancelled' });
+      } else if (ending === 'failTurn') {
+        await runtime.failTurn(new Error('transport closed'));
+      } else if (ending === 'error') {
+        backend.emit({ type: 'status', status: 'error', detail: 'process exited' });
+      } else {
+        backend.emit({ type: 'status', status: 'idle', turnFinished: true });
+      }
+      await runtime.flushTurn();
+      expect(reportAcpTurnSettlement.mock.calls).toEqual([[handle.turnId, undefined]]);
+    } finally {
+      await runtime.reset();
+      lifecycle.dispose();
+    }
+  });
+
   afterEach(() => {
     delete process.env.HAPPIER_ACP_FAILURE_TRACE;
     vi.restoreAllMocks();

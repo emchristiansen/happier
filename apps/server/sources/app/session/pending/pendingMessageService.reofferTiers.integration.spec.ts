@@ -55,7 +55,7 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
     async function fixture() {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}", metadataVersion: 0 },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
         });
         const machineId = randomUUID();
         await db.machine.create({ data: { id: machineId, accountId: account.id, metadata: "{}" } });

@@ -46,6 +46,26 @@ describe('createRecoveryIntentFileStore', () => {
     vi.clearAllMocks();
   });
 
+  it('writes compact intents and replaces the file only when the intent or claim changes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'recovery-writes-'));
+    const path = join(dir, 'recovery.json');
+    const store = createRecoveryIntentFileStore<{ status: string }>(path);
+    try {
+      await store.write('s', { status: 'waiting' });
+      const raw = await readFile(path, 'utf8');
+      expect.soft(raw).toBe(JSON.stringify(JSON.parse(raw)));
+      await store.merge!('s', { status: 'waiting' }, (_current, next) => next);
+      await store.remove!('absent');
+      expect.soft(vi.mocked(renameMock).mock.calls.filter(([, to]) => to === path)).toHaveLength(1);
+      await store.transact('s', (current) => ({ ...current, effectClaimToken: 'owner', result: undefined }));
+      const fresh = createRecoveryIntentFileStore(path);
+      expect(await fresh.transact('s', (current) => ({ ...current, result: current.effectClaimToken }))).toBe('owner');
+      expect(vi.mocked(renameMock).mock.calls.filter(([, to]) => to === path)).toHaveLength(2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('does not steal a stale-looking transaction lock from a live owning process', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'happier-recovery-intents-live-lock-'));
     const filePath = join(dir, 'runtime-auth.json');

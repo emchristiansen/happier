@@ -140,14 +140,14 @@ function restoreEnvironment(params: Readonly<{ options: SpawnSessionOptions; hap
 }
 
 /** Called after live adoption/runtime recovery and immediately before the final environment validation. */
-export function preparePiResumeEnvironment(params: Readonly<{ options: SpawnSessionOptions; catalogAgentId: CatalogAgentId; happyHomeDir: string; logger: ResumeLogger }>):
+export function preparePiResumeEnvironment(params: Readonly<{ options: SpawnSessionOptions; catalogAgentId: CatalogAgentId; happyHomeDir: string; logger: ResumeLogger; savedPiPath?: string }>):
   | Readonly<{ ok: true; options: SpawnSessionOptions }>
   | Readonly<{ ok: false; errorCode: 'SPAWN_VALIDATION_FAILED'; errorMessage: string }> {
   const sessionId = typeof params.options.existingSessionId === 'string' ? params.options.existingSessionId.trim() : '';
   if (params.catalogAgentId !== 'pi' || !sessionId) return { ok: true, options: params.options };
-  const options = restoreEnvironment({ ...params, sessionId });
+  const options = params.savedPiPath ? params.options : restoreEnvironment({ ...params, sessionId });
   const env = options.environmentVariables;
-  const path = env && Object.hasOwn(env, 'HAPPIER_PI_PATH') ? env.HAPPIER_PI_PATH : undefined;
+  const path = env && Object.hasOwn(env, 'HAPPIER_PI_PATH') ? env.HAPPIER_PI_PATH : params.savedPiPath;
   if (typeof path === 'string' && path.trim()) return { ok: true, options };
   params.logger.warn(`[DAEMON RUN] ${REFUSAL}; nothing spawned`, { sessionId, environmentVariableKeys: env ? Object.keys(env) : [] });
   return { ok: false, errorCode: 'SPAWN_VALIDATION_FAILED', errorMessage: `${REFUSAL}; start a fresh session` };

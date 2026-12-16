@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS, TIMEOUT_FLOOR_SECONDS } from '@happier-dev/protocol';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { spawnBackgroundSync } from '../process/index.js';
@@ -22,7 +23,7 @@ import {
 } from '../service/index.js';
 import { buildLaunchdPlistXml } from '../service/launchd.js';
 import { renderSystemdServiceUnit } from '../service/systemd.js';
-import { checkRelayRuntimeHealth, resolveRelayRuntimeDefaults, type RelayRuntimeDefaults } from '../firstPartyRuntime/relayRuntime.js';
+import { checkRelayRuntimeHealth, observeRelayRuntimeHealth, resolveRelayRuntimeDefaults, type RelayRuntimeDefaults } from '../firstPartyRuntime/relayRuntime.js';
 import {
   installOrUpdateRelayRuntimeLocal,
   shouldMigrateLegacyUnsuffixedRelayRuntimeInstallRoot,
@@ -239,21 +240,28 @@ async function fetchLocalJson(params: Readonly<{ url: string; timeoutMs: number 
   }
 }
 
+/** How a local health read looks at the relay: once, as it is now, or again until it is healthy or a wait ends. */
+type LocalRelayHealthLook =
+  | Readonly<{ kind: 'observe' }>
+  | Readonly<{ kind: 'wait-until-healthy'; timeoutMs: number }>;
+
 async function resolveLocalRelayHealth(params: Readonly<{
   baseUrl: string;
   healthPath: string;
-  timeoutMs: number;
+  look: LocalRelayHealthLook;
 }>): Promise<boolean> {
   const parsedUrl = new URL(params.baseUrl);
   const port = Number.parseInt(parsedUrl.port, 10);
-  const result = await checkRelayRuntimeHealth({
+  const target = {
     host: parsedUrl.hostname,
     port: Number.isInteger(port) && port > 0 ? port : 80,
     path: params.healthPath,
-    timeoutMs: params.timeoutMs,
     probePortOpen: async ({ host, port: localPort, timeoutMs }) => await probeLocalPortOpen({ host, port: localPort, timeoutMs }),
     fetchJson: async ({ url, timeoutMs }) => await fetchLocalJson({ url, timeoutMs }),
-  });
+  } satisfies Parameters<typeof observeRelayRuntimeHealth>[0];
+  const result = params.look.kind === 'observe'
+    ? await observeRelayRuntimeHealth(target)
+    : await checkRelayRuntimeHealth({ ...target, timeoutMs: params.look.timeoutMs });
   return result.reachable;
 }
 
@@ -341,6 +349,8 @@ async function resolveRemoteRelayHealth(params: Readonly<{
   healthPath: string;
   maxAttempts?: number;
   sleepSeconds?: number;
+  // The whole probe's deadline; a single status probe gets the 60 s floor.
+  deadlineSeconds?: number;
 }>): Promise<boolean> {
   const probeResult = await params.deps.runRemoteText({
     ssh: params.ssh,
@@ -350,6 +360,7 @@ async function resolveRemoteRelayHealth(params: Readonly<{
       path: params.healthPath,
       maxAttempts: params.maxAttempts ?? 1,
       sleepSeconds: params.sleepSeconds ?? 0,
+      deadlineSeconds: params.deadlineSeconds ?? TIMEOUT_FLOOR_SECONDS,
     }),
   }).catch(() => ({ status: 1, stdout: '', stderr: '' }));
   const probeStdout = String(probeResult.stdout ?? '');
@@ -1285,7 +1296,9 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
       ? await resolveLocalRelayHealth({
         baseUrl,
         healthPath: defaults.healthPath,
-        timeoutMs: 1_500,
+        // A status read looks once (it polled for 1.5 s); each probe may wait up to the 60 s floor (Eric, 2026-12-09),
+        // so the status call waits that long only if the relay does not answer.
+        look: { kind: 'observe' },
       }).catch(() => false)
       : service.active === null
         ? null
@@ -1829,8 +1842,11 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
           knownHostsMode,
           relayUrl: requestedRelayUrl,
           healthPath: defaults.healthPath,
-          maxAttempts: 30,
+          // One-second polls (it was 30 of them) within one 60 s deadline for the whole probe (Eric, 2026-12-09:
+          // timeouts are at least 60 s), so a relay that accepts and never answers costs a minute, not an hour.
+          maxAttempts: TIMEOUT_FLOOR_SECONDS,
           sleepSeconds: 1,
+          deadlineSeconds: TIMEOUT_FLOOR_SECONDS,
         });
       if (legacyHealthMismatch) {
         return { relayUrl: requestedRelayUrl, mode };
@@ -1868,6 +1884,8 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
       path: params.healthPath,
       maxAttempts: 120,
       sleepSeconds: 1,
+      // The 120 one-second polls after an install, within one deadline of twice the 60 s floor for the whole probe.
+      deadlineSeconds: 2 * TIMEOUT_FLOOR_SECONDS,
     });
 
     const probeResult = await params.deps.runRemoteText({
@@ -1970,7 +1988,8 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
             if (typeof raw !== 'string' || raw.trim().length === 0) return 120_000;
             const parsedTimeout = Number.parseInt(raw, 10);
             if (!Number.isFinite(parsedTimeout)) return 120_000;
-            return Math.max(1, Math.min(120_000, Math.floor(parsedTimeout)));
+            // Eric, 2026-12-09: timeouts are at least 60 s. An override under the floor (it could be 1 ms) is raised to it.
+            return Math.max(TIMEOUT_FLOOR_MS, Math.min(120_000, Math.floor(parsedTimeout)));
           };
           const envPath = join(defaults.configDir, 'server.env');
           const envText = existsSync(envPath) ? await readFile(envPath, 'utf8').catch(() => '') : '';
@@ -1981,7 +2000,7 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
           const healthy = await resolveLocalRelayHealth({
             baseUrl,
             healthPath: defaults.healthPath,
-            timeoutMs: resolveRelayStartHealthcheckTimeoutMs(),
+            look: { kind: 'wait-until-healthy', timeoutMs: resolveRelayStartHealthcheckTimeoutMs() },
           }).catch(() => false);
           if (!healthy) {
             throw new Error(`Local relay runtime did not become healthy at ${baseUrl}.`);

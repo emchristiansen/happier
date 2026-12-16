@@ -2,6 +2,7 @@ import {
   isSpawnSessionErrorDetail,
   settleSpawnSessionNonce,
   SPAWN_SESSION_ERROR_CODES,
+  TIMEOUT_FLOOR_MS,
   type SpawnSessionErrorDetail,
   type SpawnSessionErrorCode,
   type SpawnSessionNonceResolution,
@@ -65,6 +66,10 @@ const DEFAULT_TIMEOUT_MS = 90_000;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_ABANDON_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_ABANDON_POLL_INTERVAL_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The env floors of the resolve timeout (100), the not-found grace (100)
+// and the abandon timeout (1_000) are now the floor, and the default not-found grace is min(timeout, 60 s), was
+// min(timeout, 15_000): a spawn whose nonce is briefly unknown is not declared not_found and retried within a minute.
+const SPAWN_SESSION_ID_TIMEOUT_ENV_MIN_MS = TIMEOUT_FLOOR_MS;
 
 function resolveBoundedIntEnv(raw: string | undefined, fallback: number, bounds: Readonly<{ min: number; max: number }>): number {
   const parsed = typeof raw === 'string' && raw.trim().length > 0 ? Number(raw.trim()) : NaN;
@@ -186,15 +191,15 @@ export async function awaitSpawnedSessionId(params: Readonly<{
   const timeoutMs = params.timeoutMs === null
     ? null
     : params.timeoutMs
-      ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_SESSION_ID_RESOLVE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, { min: 100, max: 10 * 60_000 });
+      ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_SESSION_ID_RESOLVE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, { min: SPAWN_SESSION_ID_TIMEOUT_ENV_MIN_MS, max: 10 * 60_000 });
   const pollIntervalMs = params.pollIntervalMs
     ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_SESSION_ID_RESOLVE_POLL_INTERVAL_MS, DEFAULT_POLL_INTERVAL_MS, { min: 25, max: 10_000 });
   const notFoundGraceMs = timeoutMs === null
     ? null
     : resolveBoundedIntEnv(
       process.env.HAPPIER_SPAWN_SESSION_ID_RESOLVE_NOT_FOUND_GRACE_MS,
-      Math.min(timeoutMs, 15_000),
-      { min: 100, max: 10 * 60_000 },
+      Math.min(timeoutMs, TIMEOUT_FLOOR_MS),
+      { min: SPAWN_SESSION_ID_TIMEOUT_ENV_MIN_MS, max: 10 * 60_000 },
     );
 
   const settled = await settleSpawnSessionNonce({
@@ -289,7 +294,7 @@ export function abandonSpawnedSessionBestEffort(params: Readonly<{
   pollIntervalMs?: number;
 }>): void {
   const timeoutMs = params.timeoutMs
-    ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_ABANDON_TIMEOUT_MS, DEFAULT_ABANDON_TIMEOUT_MS, { min: 1_000, max: 60 * 60_000 });
+    ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_ABANDON_TIMEOUT_MS, DEFAULT_ABANDON_TIMEOUT_MS, { min: SPAWN_SESSION_ID_TIMEOUT_ENV_MIN_MS, max: 60 * 60_000 });
   const pollIntervalMs = params.pollIntervalMs
     ?? resolveBoundedIntEnv(process.env.HAPPIER_SPAWN_ABANDON_POLL_INTERVAL_MS, DEFAULT_ABANDON_POLL_INTERVAL_MS, { min: 100, max: 60_000 });
 

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createCatalogCliAuthSpec } from '@/capabilities/cliAuth/createCatalogCliAuthSpec';
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
 
@@ -11,7 +12,7 @@ export const kiloCliAuthSpec = createCatalogCliAuthSpec('kilo', {
     const result = await runCliCommandBestEffort({
       resolvedPath,
       args: ['auth', 'list'],
-      timeoutMs: 2_000,
+      timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s); an expired probe misreports the auth state.
     });
     if (!result.ok) {
       return { state: 'unknown', reason: 'probe_failed', source: 'command' };

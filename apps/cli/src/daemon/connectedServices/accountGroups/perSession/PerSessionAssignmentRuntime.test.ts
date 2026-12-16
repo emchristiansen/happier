@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,8 +10,8 @@ import { createConnectedServiceMaterializationIdentity } from '../../materialize
 import { collectPerSessionLiveDecisions } from './collectPerSessionLiveDecisions';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
+import { PER_SESSION_RESERVATION_LEASE_MS } from './constants';
 import {
-  PER_SESSION_RESERVATION_LEASE_MS,
   PerSessionAssignmentRuntime,
   type PerSessionLiveDecision,
   type PerSessionProvedSharedConversion,
@@ -57,15 +57,42 @@ function reservationApi(overrides: Partial<ConnectedServiceAssignmentReservation
   return {
     listAssignmentReservations: vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 0, reservations: [] })),
     putAssignmentReservation: vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['putAssignmentReservation']>[0]) => ({
-      kind: 'reserved' as const, outcome: 'updated' as const, reservationRevision: 1,
+      kind: 'reserved' as const, outcome: 'created' as const, reservationRevision: 1,
       reservation: { decisionId: params.decisionId, ...params.body, createdAtMs: 0 },
+    })),
+    renewAssignmentReservations: vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['renewAssignmentReservations']>[0]) => ({
+      kind: 'ok' as const, reservationRevision: 1,
+      outcomesByDecisionId: Object.fromEntries(Object.keys(params.body.statesByDecisionId).map((id) => [id, 'renewed' as const])),
     })),
     deleteAssignmentReservation: vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 2, deleted: true })),
     ...overrides,
   } satisfies ConnectedServiceAssignmentReservationApi;
 }
 
+/** Every (decision, state) a renewal request named, in call order. */
+function renewedStates(api: Pick<ReturnType<typeof reservationApi>, 'renewAssignmentReservations'>): Array<[string, string]> {
+  return vi.mocked(api.renewAssignmentReservations).mock.calls.flatMap(([params]) => Object.entries(params.body.statesByDecisionId));
+}
+
 describe('PerSessionAssignmentLedger', () => {
+  it('keeps the compact ledger file unchanged for repeated activity, release and unknown removal', async () => {
+    const path = await ledgerAt();
+    const ledger = new PerSessionAssignmentLedger(path);
+    await ledger.recordProposal({ decisionId: 'd', sessionId: 's', serviceId: 'claude-subscription',
+      groupId: 'pool', origin: 'spawn', proposal: proposal('d', 'a'), nowMs: 1 });
+    await ledger.markApplied('d', 2);
+    await ledger.recordFirstProviderActivity('d', 3);
+    await ledger.markReservationReleased('d', 4);
+    const raw = await readFile(path, 'utf8');
+    expect.soft(raw).toBe(JSON.stringify(JSON.parse(raw)));
+    await utimes(path, new Date(0), new Date(0));
+    expect(await ledger.recordFirstProviderActivity('d', 5)).toBe(false);
+    await ledger.markReservationReleased('d', 6);
+    expect(await ledger.remove('missing')).toBeNull();
+    expect((await stat(path)).mtimeMs).toBe(0);
+    expect(new PerSessionAssignmentLedger(path).get('d')).toMatchObject({ firstProviderActivityAtMs: 3, reservationReleasedAtMs: 4 });
+  });
+
   it('persists decisions across instances, marks applied, removes and counts by member', async () => {
     const path = await ledgerAt();
     const first = new PerSessionAssignmentLedger(path);
@@ -95,10 +122,11 @@ describe('PerSessionAssignmentRuntime', () => {
     await runtime.markAdopted({ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'new', profileId: 'b' });
 
     expect(ledger.get('new')).toMatchObject({ state: 'applied' });
-    expect(api.putAssignmentReservation).toHaveBeenCalledWith(expect.objectContaining({
-      decisionId: 'new',
-      body: expect.objectContaining({ profileId: 'b', sessionId: 'csm_1', ownerMachineId: 'm1', state: 'applied', leaseUntilMs: 100 + PER_SESSION_RESERVATION_LEASE_MS }),
-    }));
+    expect(api.renewAssignmentReservations).toHaveBeenCalledWith({
+      serviceId: 'claude-subscription', groupId: 'pool',
+      body: { ownerMachineId: 'm1', leaseUntilMs: 100 + PER_SESSION_RESERVATION_LEASE_MS, statesByDecisionId: { new: 'applied' } },
+    });
+    expect(api.putAssignmentReservation).not.toHaveBeenCalled();
     expect(ledger.get('old')).toBeNull();
     expect(api.deleteAssignmentReservation).toHaveBeenCalledWith({ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'old' });
   });
@@ -115,8 +143,9 @@ describe('PerSessionAssignmentRuntime', () => {
     await runtime.tick();
 
     expect(ledger.get('lost')).toMatchObject({ state: 'applied', sessionId: 'csm_1', proposal: { profileId: 'b', reason: 'failover' } });
-    const renewed = vi.mocked(api.putAssignmentReservation).mock.calls.map(([params]) => params.decisionId).sort();
-    expect(renewed).toEqual(['fresh', 'lost']);
+    // One request for the group, naming both decisions.
+    expect(api.renewAssignmentReservations).toHaveBeenCalledTimes(1);
+    expect(renewedStates(api).map(([decisionId]) => decisionId).sort()).toEqual(['fresh', 'lost']);
     expect(api.deleteAssignmentReservation).not.toHaveBeenCalled();
   });
 
@@ -132,14 +161,14 @@ describe('PerSessionAssignmentRuntime', () => {
 
     expect(ledger.get('pre-registration')).not.toBeNull();
     expect(api.deleteAssignmentReservation).not.toHaveBeenCalled();
-    expect(vi.mocked(api.putAssignmentReservation).mock.calls.map(([params]) => params.decisionId)).toEqual(['pre-registration', 'pre-registration']);
+    expect(renewedStates(api)).toEqual([['pre-registration', 'pending'], ['pre-registration', 'pending']]);
   });
 
   it('releases an unowned decision only once its recorded runner is proved absent', async () => {
     const ledger = new PerSessionAssignmentLedger(await ledgerAt());
     await ledger.recordProposal({ decisionId: 'launched', sessionId: 'csm_4', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('launched', 'a'), nowMs: 0 });
     const runtime0 = runtimeFor({ ledger, api: reservationApi() });
-    const custody = runtime0.createSpawnCustody();
+    const custody = runtime0.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['launched']);
     await custody.recordRunner({ pid: 4242, processInstanceFingerprint: 'linux-proc:1' });
     expect(ledger.get('launched')?.runner).toEqual({ pid: 4242, processInstanceFingerprint: 'linux-proc:1' });
@@ -163,10 +192,10 @@ describe('PerSessionAssignmentRuntime', () => {
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
 
-    const failed = runtime.createSpawnCustody();
+    const failed = runtime.createSpawnCustody({ launch: 'session_runner' });
     failed.claim(['never-launched']);
     await failed.releaseIfNeverLaunched();
-    const launched = runtime.createSpawnCustody();
+    const launched = runtime.createSpawnCustody({ launch: 'session_runner' });
     launched.claim(['launched']);
     await launched.recordRunner({ pid: 77 });
     await launched.releaseIfNeverLaunched();
@@ -213,18 +242,134 @@ describe('PerSessionAssignmentRuntime', () => {
     expect(ledger.get('ended')).toBeNull();
   });
 
-  it('recreates a lapsed reservation against the revision a conflict returns', async () => {
+  it('recreates a lapsed applied reservation against the renewal revision, then once against a conflict revision', async () => {
     const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    const renew = vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { d: 'gone' as const } }));
     const put = vi.fn()
-      .mockResolvedValueOnce({ kind: 'conflict', reservationRevision: 7, reservations: [] })
-      .mockResolvedValueOnce({ kind: 'reserved', outcome: 'created', reservationRevision: 8, reservation: {} });
+      .mockResolvedValueOnce({ kind: 'conflict', reservationRevision: 9, reservations: [] })
+      .mockResolvedValueOnce({ kind: 'reserved', outcome: 'created', reservationRevision: 10, reservation: {} });
     const runtime = runtimeFor({
-      ledger, api: reservationApi({ putAssignmentReservation: put }), now: () => 10,
+      ledger, api: reservationApi({ putAssignmentReservation: put, renewAssignmentReservations: renew }), now: () => 10,
       live: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'd', profileId: 'a', subjectId: 'csm', applied: true, reason: 'initial_sampled' }],
     });
     await runtime.tick();
-    expect(put).toHaveBeenCalledTimes(2);
-    expect(put.mock.calls[1]![0].body).toMatchObject({ profileId: 'a', state: 'applied', expectedReservationRevision: 7 });
+    expect(put.mock.calls.map((call) => call[0].body)).toEqual([
+      expect.objectContaining({ profileId: 'a', sessionId: 'csm', state: 'applied', expectedReservationRevision: 7 }),
+      expect.objectContaining({ profileId: 'a', sessionId: 'csm', state: 'applied', expectedReservationRevision: 9 }),
+    ]);
+  });
+
+  it('gives up a recreation after two conflicts, logging it, and carries the newest revision to the next one', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    const renew = vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { d1: 'gone' as const, d2: 'gone' as const } }));
+    const put = vi.fn()
+      .mockResolvedValueOnce({ kind: 'conflict', reservationRevision: 8, reservations: [] })
+      .mockResolvedValueOnce({ kind: 'conflict', reservationRevision: 9, reservations: [] })
+      .mockResolvedValueOnce({ kind: 'reserved', outcome: 'created', reservationRevision: 10, reservation: {} });
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const runtime = new PerSessionAssignmentRuntime({
+      ledger, ownerMachineId: 'm1', reservationApi: reservationApi({ putAssignmentReservation: put, renewAssignmentReservations: renew }), nowMs: () => 100,
+      listLiveDecisions: () => ['d1', 'd2'].map((decisionId) => ({
+        serviceId: 'claude-subscription' as const, groupId: 'pool', decisionId, profileId: 'a', subjectId: `csm_${decisionId}`, applied: true, reason: 'initial_sampled' as const,
+      })),
+      listLiveSubjectIds: () => new Set(['csm_d1', 'csm_d2']),
+      probeRunnerPresence: async () => 'present',
+      log: (event, detail) => { events.push([event, detail]); },
+    });
+
+    await runtime.tick();
+
+    expect(put.mock.calls.map((call) => [call[0].decisionId, call[0].body.expectedReservationRevision])).toEqual([
+      ['d1', 7], ['d1', 8], ['d2', 9],
+    ]);
+    expect(events.filter(([event]) => event.startsWith('per_session_reservation'))).toEqual([
+      ['per_session_reservation_lease_not_renewed', { decisionId: 'd1', result: 'conflict' }],
+    ]);
+  });
+
+  it('does not recreate a decision released while its renewal was in flight', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'd', sessionId: 'csm', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('d', 'a'), nowMs: 0 });
+    await ledger.markApplied('d', 1);
+    const renew = vi.fn(async () => {
+      await ledger.remove('d');
+      return { kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { d: 'gone' as const } };
+    });
+    const api = reservationApi({ renewAssignmentReservations: renew });
+    const runtime = runtimeFor({
+      ledger, api, liveSubjects: () => new Set(['csm']),
+      live: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'd', profileId: 'a', subjectId: 'csm', applied: true, reason: 'initial_sampled' }],
+    });
+
+    await runtime.tick();
+
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(api.putAssignmentReservation).not.toHaveBeenCalled();
+  });
+
+  it('renews the other groups when one group\'s renewal throws', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    const renew = vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['renewAssignmentReservations']>[0]) => {
+      if (params.groupId === 'broken') throw new Error('injected renewal failure');
+      return { kind: 'ok' as const, reservationRevision: 1, outcomesByDecisionId: { ok: 'renewed' as const } };
+    });
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const runtime = new PerSessionAssignmentRuntime({
+      ledger, ownerMachineId: 'm1', reservationApi: reservationApi({ renewAssignmentReservations: renew }), nowMs: () => 100,
+      listLiveDecisions: () => [['bad', 'broken'], ['ok', 'pool']].map(([decisionId, groupId]) => ({
+        serviceId: 'claude-subscription' as const, groupId: groupId!, decisionId: decisionId!, profileId: 'a', subjectId: `csm_${decisionId}`, applied: true, reason: 'initial_sampled' as const,
+      })),
+      listLiveSubjectIds: () => new Set(['csm_bad', 'csm_ok']),
+      probeRunnerPresence: async () => 'present',
+      log: (event, detail) => { events.push([event, detail]); },
+    });
+
+    await runtime.tick();
+
+    expect(renew.mock.calls.map(([params]) => params.groupId).sort()).toEqual(['broken', 'pool']);
+    expect(events.filter(([event]) => event.startsWith('per_session_reservation'))).toEqual([
+      ['per_session_reservation_lease_error', { decisionIds: ['bad'], error: 'injected renewal failure' }],
+    ]);
+  });
+
+  it('renews each group in one request, the groups concurrently, and handles outcomes per decision', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    const decision = (decisionId: string, groupId: string): PerSessionLiveDecision => ({
+      serviceId: 'claude-subscription', groupId, decisionId, profileId: 'a', subjectId: `csm_${decisionId}`, applied: true, reason: 'initial_sampled',
+    });
+    const outcomes: Record<string, 'renewed' | 'gone' | 'not_owned'> = { a1: 'renewed', a2: 'not_owned', b1: 'renewed' };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const renew = vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['renewAssignmentReservations']>[0]) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight -= 1;
+      return {
+        kind: 'ok' as const, reservationRevision: 4,
+        outcomesByDecisionId: Object.fromEntries(Object.keys(params.body.statesByDecisionId).map((id) => [id, outcomes[id]!])),
+      };
+    });
+    const api = reservationApi({ renewAssignmentReservations: renew });
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const runtime = new PerSessionAssignmentRuntime({
+      ledger, ownerMachineId: 'm1', reservationApi: api, nowMs: () => 100,
+      listLiveDecisions: () => [decision('a1', 'pool-a'), decision('a2', 'pool-a'), decision('b1', 'pool-b')],
+      listLiveSubjectIds: () => new Set(['csm_a1', 'csm_a2', 'csm_b1']),
+      probeRunnerPresence: async () => 'present',
+      log: (event, detail) => { events.push([event, detail]); },
+    });
+
+    await runtime.tick();
+
+    expect(renew.mock.calls.map(([params]) => [params.groupId, Object.keys(params.body.statesByDecisionId).sort()]).sort()).toEqual([
+      ['pool-a', ['a1', 'a2']], ['pool-b', ['b1']],
+    ]);
+    expect(maxInFlight).toBe(2);
+    expect(api.putAssignmentReservation).not.toHaveBeenCalled();
+    expect(events.filter(([event]) => event.startsWith('per_session_reservation'))).toEqual([
+      ['per_session_reservation_lease_not_renewed', { decisionId: 'a2', result: 'not_owned' }],
+    ]);
   });
 
   it('never renews or CAS-refreshes a decision whose admission the decision owner has not settled (HPI-14)', async () => {
@@ -234,18 +379,92 @@ describe('PerSessionAssignmentRuntime', () => {
       proposal: { ...proposal('proposed', 'a'), custody: 'proposed', observedReservationRevision: 0 }, nowMs: 0,
     });
     await ledger.recordProposal({ decisionId: 'reserved', sessionId: 'csm_r', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('reserved', 'b'), nowMs: 0 });
-    const put = vi.fn(async () => ({ kind: 'conflict' as const, reservationRevision: 7, reservations: [] }));
+    const renew = vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { reserved: 'gone' as const } }));
+    const api = reservationApi({ renewAssignmentReservations: renew });
     const runtime = runtimeFor({
-      ledger, api: reservationApi({ putAssignmentReservation: put as never }),
+      ledger, api,
       live: () => [
         { serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'proposed', profileId: 'a', subjectId: 'csm_p', applied: false, reason: 'initial_sampled' },
         { serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'reserved', profileId: 'b', subjectId: 'csm_r', applied: false, reason: 'initial_sampled' },
       ],
     });
     await runtime.tick();
-    // Only the admitted pending reservation is renewed, once; its conflict is not resolved by renewal.
-    expect(put.mock.calls.map((call) => (call as unknown as [{ decisionId: string }])[0].decisionId)).toEqual(['reserved']);
+    // Only the admitted pending reservation is renewed, once; its absence is not resolved by renewal.
+    expect(renewedStates(api)).toEqual([['reserved', 'pending']]);
+    expect(api.putAssignmentReservation).not.toHaveBeenCalled();
     expect(ledger.get('proposed')?.proposal).toMatchObject({ custody: 'proposed', observedReservationRevision: 0, proposalRevision: 1 });
+  });
+
+  it('stops renewing a pending reservation the server no longer holds, keeping custody until adoption recreates it', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'lapsed', sessionId: 'csm_l', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('lapsed', 'a'), nowMs: 0 });
+    // The row lapsed on the server: renewal answers `gone` until a put recreates it at the current
+    // revision (7); any other put is answered `conflict`, as the server answers a lost compare-and-swap.
+    let held = false;
+    const renew = vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { lapsed: held ? 'renewed' as const : 'gone' as const } }));
+    const put = vi.fn(async (params: Parameters<ConnectedServiceAssignmentReservationApi['putAssignmentReservation']>[0]) => {
+      if (!held && params.body.expectedReservationRevision !== 7) return { kind: 'conflict' as const, reservationRevision: 7, reservations: [] };
+      const outcome = held ? 'unchanged' as const : 'created' as const;
+      held = true;
+      return { kind: 'reserved' as const, outcome, reservationRevision: 8, reservation: { decisionId: params.decisionId, ...params.body, createdAtMs: 0 } };
+    });
+    const api = reservationApi({ putAssignmentReservation: put, renewAssignmentReservations: renew });
+    const events: string[] = [];
+    let applied = false;
+    const runtime = new PerSessionAssignmentRuntime({
+      ledger, ownerMachineId: 'm1', reservationApi: api, nowMs: () => 100,
+      listLiveDecisions: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'lapsed', profileId: 'a', subjectId: 'csm_l', applied, reason: 'initial_sampled' }],
+      listLiveSubjectIds: () => new Set(['csm_l']),
+      probeRunnerPresence: async () => 'present',
+      log: (event) => { events.push(event); },
+    });
+
+    await runtime.tick();
+    await runtime.tick();
+    await runtime.tick();
+
+    // One renewal finds it gone, recorded once; the decision keeps custody of its session.
+    expect(renewedStates(api)).toEqual([['lapsed', 'pending']]);
+    expect(put).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.startsWith('per_session_reservation'))).toEqual(['per_session_reservation_pending_lapsed']);
+    expect(ledger.get('lapsed')).toMatchObject({ state: 'pending', pendingReservationLapsedAtMs: 100 });
+
+    // Adoption recreates the reservation as applied, and the applied lease is renewed from then on.
+    await runtime.markAdopted({ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'lapsed', profileId: 'a' });
+    applied = true;
+    await runtime.tick();
+    expect(renewedStates(api)).toEqual([['lapsed', 'pending'], ['lapsed', 'applied'], ['lapsed', 'applied']]);
+    expect(put.mock.calls.map(([params]) => [params.body.state, params.body.expectedReservationRevision])).toEqual([['applied', 7]]);
+    expect(events.filter((event) => event === 'per_session_reservation_lease_not_renewed')).toEqual([]);
+  });
+
+  it('stops renewing a lapsed pending reservation no live runner carries, and remembers it across a reload', async () => {
+    const path = await ledgerAt();
+    const ledger = new PerSessionAssignmentLedger(path);
+    await ledger.recordProposal({ decisionId: 'unowned', sessionId: 'csm_u', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('unowned', 'a'), nowMs: 0 });
+    const renew = vi.fn(async () => ({ kind: 'ok' as const, reservationRevision: 7, outcomesByDecisionId: { unowned: 'gone' as const } }));
+    await runtimeFor({ ledger, api: reservationApi({ renewAssignmentReservations: renew }) }).tick();
+
+    const reloaded = new PerSessionAssignmentLedger(path);
+    await runtimeFor({ ledger: reloaded, api: reservationApi({ renewAssignmentReservations: renew }) }).tick();
+
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(reloaded.get('unowned')).toMatchObject({ state: 'pending', pendingReservationLapsedAtMs: 100 });
+  });
+
+  it('renews a decision the ledger records as adopted as applied while its binding still names it pending', async () => {
+    const ledger = new PerSessionAssignmentLedger(await ledgerAt());
+    await ledger.recordProposal({ decisionId: 'adopted', sessionId: 'csm_a', serviceId: 'claude-subscription', groupId: 'pool', origin: 'recovery', proposal: proposal('adopted', 'a'), nowMs: 0 });
+    await ledger.markApplied('adopted', 1);
+    const api = reservationApi();
+    const runtime = runtimeFor({
+      ledger, api, liveSubjects: () => new Set(['csm_a']),
+      live: () => [{ serviceId: 'claude-subscription', groupId: 'pool', decisionId: 'adopted', profileId: 'a', subjectId: 'csm_a', applied: false, reason: 'failover' }],
+    });
+
+    await runtime.tick();
+
+    expect(renewedStates(api)).toEqual([['adopted', 'applied']]);
   });
 
   it('keeps the previous applied member while a live runner also carries an unadopted target (HPI-15)', async () => {
@@ -363,7 +582,7 @@ describe('PerSessionAssignmentRuntime', () => {
     await ledger.recordProposal({ decisionId: 'attempted', sessionId: 'csm_7', serviceId: 'claude-subscription', groupId: 'pool', origin: 'spawn', proposal: proposal('attempted', 'a'), nowMs: 0 });
     const api = reservationApi();
     const runtime = runtimeFor({ ledger, api });
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['attempted']);
     await custody.markLaunchAttempted();
     await custody.releaseIfNeverLaunched();
@@ -397,13 +616,14 @@ describe('PerSessionAssignmentRuntime', () => {
 
 describe('collectPerSessionLiveDecisions', () => {
   const member = { assignment: 'per_session' as const, profileId: 'a', decisionId: 'applied-1', reason: 'initial_sampled' as const, appliedAtMs: 1 };
-  it('prefers session metadata over launch bindings and keys decisions by materialization identity', () => {
+  it('reads newer session metadata over launch bindings and keys decisions by materialization identity', () => {
     const identity = createConnectedServiceMaterializationIdentity();
     const decisions = collectPerSessionLiveDecisions([{
       happySessionId: 'sess-1',
       happySessionMetadataFromLocalWebhook: {
         connectedServiceMaterializationIdentityV1: identity,
         connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'group', groupId: 'pool', member } } },
+        connectedServicesUpdatedAt: 2,
       },
       spawnOptions: {
         connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': {
@@ -444,7 +664,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
   it('commits spawn custody once, and a reloaded ledger names the launched runner', async () => {
     const { path, ledger } = await pendingLedger();
     const runtime = runtimeFor({ ledger, api: reservationApi() });
-    const custody = runtime.createSpawnCustody();
+    const custody = runtime.createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['d']);
     custody.claimLaunched(['d']);
     await custody.recordRunner(runner);
@@ -462,7 +682,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
     const reporter = { pid: 77, processInstanceFingerprint: 'fp-77' };
     async function launchedByWrapper() {
       const { path, ledger } = await pendingLedger();
-      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, nowMs: 2 });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, launchKind: 'session_runner', nowMs: 2 });
       return { path, ledger, runtime: runtimeFor({ ledger, api: reservationApi() }) };
     }
 
@@ -500,7 +720,7 @@ describe('per-session launch custody as adoption provenance (R16-CUSTODY-01)', (
     it('is superseded by a later launch of the decision', async () => {
       const { ledger, runtime } = await launchedByWrapper();
       await runtime.recordWrapperReporter({ reporter, parent: wrapper });
-      await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d'], runner: { pid: 90, processInstanceFingerprint: 'fp-90' }, nowMs: 3 });
+      await ledger.recordSpawnCustody({ spawnDecisionIds: [], launchedDecisionIds: ['d'], runner: { pid: 90, processInstanceFingerprint: 'fp-90' }, launchKind: 'session_runner', nowMs: 3 });
       expect(ledger.get('d')?.launchedReporter).toBeUndefined();
       expect(runtime.isDecisionLaunchedInRunner('d', reporter)).toBe(false);
     });

@@ -541,6 +541,8 @@ describe('RelayHostEngine (local health control)', () => {
 
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
+    // An override under the 60 s floor is raised to it (Eric, 2026-12-09); fake timers pass the floor without waiting.
+    vi.useFakeTimers();
     try {
       process.env.HAPPIER_RELAY_HOST_LOCAL_HEALTHCHECK_TIMEOUT_MS = '250';
       globalThis.fetch = vi.fn(async () => ({
@@ -601,12 +603,15 @@ describe('RelayHostEngine (local health control)', () => {
         installRemoteComponent: async () => ({ binaryPath: '$HOME/.happier/happier-server/current/happier-server', versionId: 'publicdev-1' }),
       });
 
-      await expect(engine.control({
+      const controlPromise = engine.control({
         target: { kind: 'local' },
         mode: 'user',
         channel: 'dev',
         action: 'restart',
-      })).rejects.toThrow(/healthy/i);
+      });
+      const expectation = expect(controlPromise).rejects.toThrow(/healthy/i);
+      await vi.advanceTimersByTimeAsync(60_500);
+      await expectation;
     } finally {
       if (originalTimeoutEnv === undefined) {
         delete process.env.HAPPIER_RELAY_HOST_LOCAL_HEALTHCHECK_TIMEOUT_MS;
@@ -615,6 +620,7 @@ describe('RelayHostEngine (local health control)', () => {
       }
       Object.defineProperty(process, 'platform', { value: originalPlatform });
       globalThis.fetch = originalFetch;
+      vi.useRealTimers();
       vi.resetModules();
       vi.clearAllMocks();
     }

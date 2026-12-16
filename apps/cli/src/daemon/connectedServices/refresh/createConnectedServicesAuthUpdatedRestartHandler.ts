@@ -1,3 +1,4 @@
+import type { ClaudeRefreshRejection } from './claudeRefreshRestart';
 import type { HotApplyRestartRequirement } from '../sessionAuthSwitch/sessionConnectedServiceAuthHotApply';
 import type { CatalogAgentId } from '@/backends/types';
 import type { TrackedSession } from '@/daemon/types';
@@ -25,6 +26,17 @@ type ConnectedServiceSpawnTargetRef = Readonly<{
     mode: 'daemon_callback';
     serviceIds: ReadonlyArray<ConnectedServiceId>;
   }> | null;
+}>;
+
+type AuthUpdatedEvent = Readonly<{
+  binding: ConnectedServiceBindingRef;
+  affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
+  requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
+  mutation?: 'replaced' | 'deleted';
+  previousCredentialExpiresAt?: number;
+  rejection?: ClaudeRefreshRejection;
+  credentialRevision?: string | null;
+  trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
 }>;
 
 /** Refresh-local ownership evidence; never part of the public FSM/wire result. */
@@ -59,6 +71,25 @@ export type ConnectedServicesAuthUpdatedRestartBlockedDiagnostic = Readonly<{
   hasProcessGroupPid: boolean;
   reattachedFromDiskMarker: boolean;
 }>;
+
+/**
+ * A required restart whose currentness could not be proven (the authority read failed, or the
+ * revision moved) is checked again rather than dropped, so a runner left on a revoked credential is
+ * not left for good (build-master, 2026-12-10 09:15). Eric's rule (2026-12-09): a timeout that
+ * retries waits at least 60 s, backs off and is bounded, so it never multiplies load. Doubling from
+ * 60 s over four retries checks again for about 15 minutes after the first refusal.
+ */
+export const REQUIRED_RESTART_CURRENTNESS_RETRY_FIRST_DELAY_MS = 60_000;
+export const REQUIRED_RESTART_CURRENTNESS_RETRY_MAX_DELAY_MS = 480_000;
+export const REQUIRED_RESTART_CURRENTNESS_RETRY_MAX_RETRIES = 4;
+
+/** The wait before currentness retry `retry` (0-based). */
+export function resolveRequiredRestartCurrentnessRetryDelayMs(retry: number): number {
+  return Math.min(
+    REQUIRED_RESTART_CURRENTNESS_RETRY_FIRST_DELAY_MS * 2 ** Math.max(0, Math.trunc(retry)),
+    REQUIRED_RESTART_CURRENTNESS_RETRY_MAX_DELAY_MS,
+  );
+}
 
 export class ConnectedServiceCredentialDeletionNotSettledError extends Error {
   constructor(
@@ -111,6 +142,7 @@ function resolveConnectedServiceBindingGroupMetadata(input: Readonly<{
 
 export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonly<{
   pidToTrackedSession: Map<number, TrackedSession>;
+  reconnectRevisionsBySession?: Map<string, Set<string>>;
   resolveLifecycleDescriptor: (agentId: CatalogAgentId) => Promise<ConnectedServiceCredentialLifecycleDescriptor>;
   /**
    * K3: the handler hands the resolved tracked session, its session id, and the
@@ -123,6 +155,8 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
    */
   requestRestartSignal: (params: Readonly<{
     pid: number;
+    requireClaudeProviderIdle: boolean;
+    rejection?: ClaudeRefreshRejection;
     tracked: TrackedSession;
     sessionId: string | null;
     target: Readonly<{
@@ -159,14 +193,11 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   nowMs?: () => number;
   onRestartSignalFailure?: (error: unknown, target: ConnectedServiceSpawnTargetRef) => void;
   onRestartBlocked?: (diagnostic: ConnectedServicesAuthUpdatedRestartBlockedDiagnostic) => void;
-}>): (event: Readonly<{
-  binding: ConnectedServiceBindingRef;
-  affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
-  requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
-  mutation?: 'replaced' | 'deleted';
-  trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
-}>) => Promise<void> {
-  return async (event) => {
+}>): (event: AuthUpdatedEvent) => Promise<void> {
+  // Registrations replay the same projected credential, including after a runner changes PID.
+  // Keep the reservation across respawn only if the signal was accepted.
+  const reconnectRevisionsBySession = params.reconnectRevisionsBySession ?? new Map<string, Set<string>>();
+  async function handle(event: AuthUpdatedEvent, retry: number): Promise<void> {
     const trigger = event.trigger ?? 'refresh_triggered_restart';
     const emitBlocked = (
       target: ConnectedServiceSpawnTargetRef,
@@ -224,6 +255,24 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
         && required.tracked.happySessionId === required.sessionId
         && required.tracked.childProcess?.exitCode == null
         && required.tracked.childProcess?.signalCode == null);
+      let currentnessUnproven = false;
+      // A required restart refused only because its currentness was unproven is checked again
+      // later, on the same live runner, instead of being dropped.
+      const scheduleCurrentnessRetry = () => {
+        if (!required || !currentnessUnproven || !capturedOwnerIsCurrent()) return;
+        if (retry >= REQUIRED_RESTART_CURRENTNESS_RETRY_MAX_RETRIES) return;
+        const retryEvent: AuthUpdatedEvent = {
+          ...event,
+          affectedTargets: [target],
+          requiredRestarts: new Map([[target.pid, required]]),
+        };
+        const timer = setTimeout(() => {
+          void handle(retryEvent, retry + 1).catch((error) => {
+            params.onRestartSignalFailure?.(error, target);
+          });
+        }, resolveRequiredRestartCurrentnessRetryDelayMs(retry));
+        timer.unref?.();
+      };
       const requirementIsCurrent = async (): Promise<boolean> => {
         if (!required) return params.pidToTrackedSession.get(target.pid) === tracked;
         if (!capturedOwnerIsCurrent()) {
@@ -236,7 +285,10 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
           emitBlocked(target, tracked ?? null, null, 'stale_restart_requirement');
           return false;
         }
-        if (!current) emitBlocked(target, tracked ?? null, null, 'restart_requirement_currentness_unproven');
+        if (!current) {
+          currentnessUnproven = true;
+          emitBlocked(target, tracked ?? null, null, 'restart_requirement_currentness_unproven');
+        }
         return current;
       };
       if (params.restartEnabled === false) {
@@ -245,7 +297,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
       }
       if (required) {
         const requirement = required.requirement;
-        if (requirement.kind !== 'restart_resume' || requirement.source !== 'failed_adapter_hot_apply'
+        if (requirement.kind !== 'restart_resume' || (requirement.source !== 'failed_adapter_hot_apply' && requirement.source !== 'live_apply_refused')
           || !required.sessionId || !required.runtimeIdentityKey || !requirement.profileId || !requirement.credentialRevision
           || requirement.serviceId !== event.binding.serviceId || requirement.profileId !== event.binding.profileId
           || (requirement.groupId !== null && (requirement.generation === null || !Number.isSafeInteger(requirement.generation)))
@@ -309,15 +361,33 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
         ? { groupId: required.requirement.groupId, generation: required.requirement.generation }
         : resolveConnectedServiceBindingGroupMetadata({ tracked, binding: event.binding });
       // Descriptor lookup can yield; validate the captured request afterward, before reserving.
-      if (required && !await requirementIsCurrent()) continue;
+      if (required && !await requirementIsCurrent()) {
+        scheduleCurrentnessRetry();
+        continue;
+      }
       // The canonical queue coalesces pending requests; its executing owner alone reserves the PID.
       // Schedule without retaining refresh custody until a future turn boundary. This call may join
       // another owner's restart, so its own no-signal result grants no reservation cleanup authority.
       let restartRequest: Promise<Readonly<{ signaled: boolean; notSignaledReason?: string }>>;
+      const credentialRevision = required?.requirement.credentialRevision
+        ?? (trigger === 'reconnect_propagation' ? event.credentialRevision : null);
+      let reconnects: Set<string> | undefined;
+      const reconnectKey = trigger === 'reconnect_propagation' && credentialRevision && tracked.happySessionId
+        ? JSON.stringify([event.binding.serviceId, event.binding.profileId, credentialRevision])
+        : null;
+      if (reconnectKey !== null && tracked.happySessionId) {
+        reconnects = reconnectRevisionsBySession.get(tracked.happySessionId) ?? new Set();
+        reconnectRevisionsBySession.set(tracked.happySessionId, reconnects);
+        if (reconnects.has(reconnectKey)) continue;
+        reconnects.add(reconnectKey);
+      }
       try {
         // K5:gated_restart credential refresh inherits canonical deferral and reachability checks.
         restartRequest = params.requestRestartSignal({
+          ...(event.rejection ? { rejection: event.rejection } : {}),
           pid: target.pid,
+          // The same rotation can arrive again through reconnect projection without an expiry.
+          requireClaudeProviderIdle: target.agentId === 'claude' && event.binding.serviceId === 'claude-subscription',
           tracked,
           sessionId: tracked.happySessionId ?? null,
           target: {
@@ -325,8 +395,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
             profileId: event.binding.profileId,
             groupId: bindingGroupMetadata.groupId ?? '',
             generation: bindingGroupMetadata.generation,
-            ...(required?.requirement.credentialRevision == null
-              ? {} : { credentialRevision: required.requirement.credentialRevision }),
+            ...(credentialRevision == null ? {} : { credentialRevision }),
           },
           processGroupPid,
           delayMs: params.restartSignalDelayMs,
@@ -348,18 +417,23 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
           },
         });
       } catch (error) {
+        if (reconnectKey !== null) reconnects?.delete(reconnectKey);
         params.onRestartSignalFailure?.(error, target);
         if (required) emitBlocked(target, tracked, processGroupPid, 'restart_request_failed');
         continue;
       }
       void restartRequest.then(({ signaled, notSignaledReason }) => {
         if (!signaled) {
+          if (reconnectKey !== null) reconnects?.delete(reconnectKey);
           if (required) emitBlocked(target, tracked, processGroupPid, 'restart_not_signaled', notSignaledReason);
+          scheduleCurrentnessRetry();
         }
       }).catch((error) => {
+        if (reconnectKey !== null) reconnects?.delete(reconnectKey);
         params.onRestartSignalFailure?.(error, target);
         if (required) emitBlocked(target, tracked, processGroupPid, 'restart_request_failed');
       });
     }
-  };
+  }
+  return async (event) => await handle(event, 0);
 }

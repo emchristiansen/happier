@@ -155,6 +155,38 @@ describe('composed connected-service pool recovery (synthetic boundaries)', () =
     await vi.waitFor(() => expectContinued(fixture), { timeout: 5_000, interval: 20 });
     await expectSettledAfterProviderOutput(fixture);
   });
+  it('moves waiting sessions onto a member that gains room long before the guaranteed reset', async () => {
+    const fixture = await setup({ membersRegainRoomEarly: true });
+    await fixture.fail();
+    const waiting = fixture.scheduler().hydratePassive()[0];
+    expect(waiting).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member' });
+    expect(waiting!.nextRetryAtMs!).toBeLessThan(fixture.guaranteedResetAt);
+    await advanceClock(30_000);
+    expect(fixture.prompts).toEqual([]);
+    const gainedAtMs = Date.now();
+    await fixture.gainRoom('B');
+    await advanceClock(5_000, () => fixture.prompts.length === fixture.sessions.length);
+    await vi.waitFor(() => expectContinued(fixture), { timeout: 5_000, interval: 20 });
+    // Woken by the gain, not by the bounded recheck.
+    expect(Date.now() - gainedAtMs).toBeLessThan(waiting!.nextRetryAtMs! - gainedAtMs);
+    expect(fixture.wakeFailures).toEqual([]);
+    await expectSettledAfterProviderOutput(fixture);
+  });
+
+  it('settles a waiting recovery and resumes the turn when a restart puts the session on a good member', async () => {
+    const fixture = await setup({ membersRegainRoomEarly: true });
+    await fixture.fail();
+    expect(fixture.scheduler().hydratePassive()[0]).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member' });
+    await advanceClock(30_000);
+    expect(fixture.prompts).toEqual([]);
+    fixture.restartOnto('B');
+    await advanceClock(5_000, () => fixture.prompts.length === fixture.sessions.length);
+    await vi.waitFor(() => expectContinued(fixture), { timeout: 5_000, interval: 20 });
+    expect(fixture.scheduler().hydratePassive().some(intent => intent.status === 'waiting')).toBe(false);
+    expect(fixture.wakeFailures).toEqual([]);
+    await expectSettledAfterProviderOutput(fixture);
+  });
+
   it('rejects a distinct newer failed turn before continuation admission', async () => {
     const fixture = await setup({ newerTurnBeforeAdmission: true });
     await fixture.fail();

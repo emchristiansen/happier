@@ -1,3 +1,4 @@
+import { writeListenerMarkerLsof } from '../../testkit/listener_marker_lsof.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -40,20 +41,7 @@ async function allocateTestPort() {
 }
 
 function buildListenerDiscoveryFixtureEnv(t, { root, extraEnv }) {
-  const { binDir } = writeFakeBin({
-    root,
-    name: 'lsof',
-    content: `#!/bin/sh
-port=''
-for arg in "$@"; do case "$arg" in -iTCP:*) port="\${arg#-iTCP:}" ;; esac; done
-owner_file="\${TEST_EXPO_LISTENER_DIR:-}/listener-$port"
-if [ -f "$owner_file" ]; then
-  /bin/cat "$owner_file"
-  exit 0
-fi
-exit 1
-`,
-  });
+  const { binDir } = writeListenerMarkerLsof(root);
   const env = buildStackHarnessEnv({
     baseEnv: process.env,
     binDirs: [binDir],
@@ -149,7 +137,7 @@ console.log('test-expo-env:' + JSON.stringify({
 const http = require('node:http');
 const port = Number(process.env.RCT_METRO_PORT);
 http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok'))
-  .listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid)));
+  .listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n'));
 `,
       'utf-8'
     );
@@ -355,7 +343,7 @@ test('ensureDevExpoServer records Tailscale disabled when the forwarder is unava
 const http = require('node:http');
 const port = Number(process.env.RCT_METRO_PORT);
 http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok'))
-  .listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid)));
+  .listen(port, '127.0.0.1', () => require('node:fs').writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n'));
 `,
       'utf-8'
     );

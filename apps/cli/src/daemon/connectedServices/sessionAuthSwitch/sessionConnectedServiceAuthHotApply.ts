@@ -13,6 +13,9 @@ import type {
   ConnectedServiceRuntimeAuthTargetInput,
 } from '../runtimeAuth/types';
 import type { TrackedSession } from '@/daemon/types';
+import { configuration } from '@/configuration';
+import { readPerSessionCommittedTargetProfileId } from '../accountGroups/perSession/readPerSessionCommittedTargetProfileId';
+import { resolvePerSessionBindingTargetProfileId } from '../parseConnectedServicesBindings';
 import { isRetryableConnectedServiceCredentialApplyFailure } from '../runtimeAuth/connectedServiceAuthGenerationApplyFailure';
 import type {
   AcceptedConnectedServiceAccountVerification,
@@ -24,10 +27,15 @@ type HotApplyServiceResult = Readonly<{
   errorCode?: string;
 }>;
 
-/** A failed adapter explicitly requires restart/resume; policy refusals never produce this. */
+/** A live application that did not take, applied instead by restarting the runner and resuming. */
 export type HotApplyRestartRequirement = Readonly<{
   kind: 'restart_resume';
-  source: 'failed_adapter_hot_apply';
+  /**
+   * Why the live application did not take: the adapter's hot apply failed, or the switch refused a
+   * live application (`hot_apply_restart_required`, `restart_disallowed_by_execution_policy`).
+   * Either way a runner restart applies the credential.
+   */
+  source: 'failed_adapter_hot_apply' | 'live_apply_refused';
   serviceId: ConnectedServiceId;
   profileId: string | null;
   groupId: string | null;
@@ -187,6 +195,8 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
     profileId: string;
     generation: number;
     credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+    /** Present for a write for one session's own per-session member. */
+    session?: Readonly<{ readAssignedProfileId: () => string | null }>;
   }>) => ReturnType<NonNullable<ConnectedServiceRuntimeAuthTargetInput['validateCurrentBeforeMutation']>>;
 }>) {
   const resolveRuntimeAuthAdapter = deps?.resolveRuntimeAuthAdapter
@@ -234,12 +244,18 @@ export function createSessionConnectedServiceAuthHotApply(deps?: Readonly<{
             ) {
               return { current: false as const };
             }
+            // A per-session binding names the session's own member: the write is current only while the
+            // session's committed decision (the decision ledger) still chose that member.
+            const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(binding);
             return await deps.validateGroupMutationCurrentness({
               serviceId,
               groupId,
               profileId,
               generation: groupGeneration as number,
               credentialRevision: credentialRevision.success ? credentialRevision.data : null,
+              ...(perSessionTargetProfileId
+                ? { session: { readAssignedProfileId: () => readPerSessionCommittedTargetProfileId({ activeServerDir: configuration.activeServerDir, binding }) } }
+                : {}),
             });
           }
         : undefined;

@@ -21,6 +21,7 @@ import {
 import { resolveRequestedSessionModeRejectionCode } from "@/app/session/encryptionRejectionCodes";
 import { mapStoredSessionRuntimeActivityProjection } from "./v2SessionListRows";
 import { mapPendingActivationAuthorization } from "@/app/session/pending/pendingActivationAuthorization";
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 
 import { type Fastify } from "../../types";
 
@@ -72,6 +73,7 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                     accountId: userId,
                     tag: tag,
                 },
+                include: SESSION_CONTENT_SELECT,
             });
 
             if (existing) {
@@ -98,21 +100,23 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                         data: loadData,
                     });
                     if (transitioned.count === 1) {
-                        session = await tx.session.findUniqueOrThrow({ where: { id: existing.id } });
+                        session = await tx.session.findUniqueOrThrow({ where: { id: existing.id }, include: SESSION_CONTENT_SELECT });
                     } else {
-                        const concurrent = await tx.session.findUniqueOrThrow({ where: { id: existing.id } });
+                        const concurrent = await tx.session.findUniqueOrThrow({ where: { id: existing.id }, include: SESSION_CONTENT_SELECT });
                         if (concurrent.archivedAt !== null) {
                             throw new Error("Concurrent session unarchive did not converge");
                         }
                         session = await tx.session.update({
                             where: { id: existing.id },
                             data: { meaningfulActivityAt: meaningfulActivityAtDate },
+                            include: SESSION_CONTENT_SELECT,
                         });
                     }
                 } else {
                     session = await tx.session.update({
                         where: { id: existing.id },
                         data: loadData,
+                        include: SESSION_CONTENT_SELECT,
                     });
                 }
                 const participantCursors = await markSessionParticipantsChanged({
@@ -173,8 +177,7 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                     accountId: userId,
                     tag,
                     encryptionMode: effectiveEncryptionMode,
-                    metadata,
-                    agentState: agentState ?? null,
+                    content: { create: { metadata, agentState: agentState ?? null } },
                     createdAt,
                     meaningfulActivityAt: new Date(meaningfulActivityAtMs),
                     dataEncryptionKey:
@@ -184,6 +187,7 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                                 ? new Uint8Array(Buffer.from(dataEncryptionKey, "base64"))
                                 : undefined,
                 },
+                include: SESSION_CONTENT_SELECT,
             });
 
             const cursor = await markAccountChanged(tx, { accountId: userId, kind: "session", entityId: created.id });
@@ -193,9 +197,9 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                 const updatePayload = buildNewSessionUpdate({
                     id: created.id,
                     seq: created.seq,
-                    metadata: created.metadata,
+                    metadata: readSessionContent(created.content, created.id).metadata,
                     metadataVersion: created.metadataVersion,
-                    agentState: created.agentState,
+                    agentState: readSessionContent(created.content, created.id).agentState,
                     agentStateVersion: created.agentStateVersion,
                     dataEncryptionKey: created.dataEncryptionKey,
                     active: created.active,
@@ -253,6 +257,7 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
         }
 
         const resolvedSession = resolved.session;
+        const resolvedContent = readSessionContent(resolvedSession.content, resolvedSession.id);
         log({ module: "session-create", sessionId: resolvedSession.id, userId }, `Session resolved: ${resolvedSession.id}`);
         return reply.send({
             resolution: resolved.resolution,
@@ -260,9 +265,9 @@ export function registerSessionCreateOrLoadRoute(app: Fastify) {
                 id: resolvedSession.id,
                 seq: resolvedSession.seq,
                 encryptionMode: resolvedSession.encryptionMode,
-                metadata: resolvedSession.metadata,
+                metadata: resolvedContent.metadata,
                 metadataVersion: resolvedSession.metadataVersion,
-                agentState: resolvedSession.agentState,
+                agentState: resolvedContent.agentState,
                 agentStateVersion: resolvedSession.agentStateVersion,
                 dataEncryptionKey: resolvedSession.dataEncryptionKey
                     ? Buffer.from(resolvedSession.dataEncryptionKey).toString("base64")

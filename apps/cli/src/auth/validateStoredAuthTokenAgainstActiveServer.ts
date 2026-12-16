@@ -1,5 +1,6 @@
 import { isAuthenticationStatus } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type ActiveServerStoredTokenValidationResult = Readonly<
   /**
@@ -71,7 +72,8 @@ export async function validateStoredAuthTokenAgainstServer(params: Readonly<{
         Authorization: `Bearer ${trimmedToken}`,
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(params.timeoutMs ?? 5_000),
+      // Eric, 2026-12-09: timeouts are at least 60 s. The default was 5 s, which made a slow server look like a lost login.
+      signal: AbortSignal.timeout(params.timeoutMs ?? TIMEOUT_FLOOR_MS),
     });
 
     const body = await readJsonBody(response);

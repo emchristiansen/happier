@@ -1,6 +1,7 @@
 import { CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES } from '@happier-dev/protocol';
 
 import { buildConnectedServiceUxDiagnostic } from '../diagnostics/connectedServiceUxDiagnostics';
+import type { ClaudeRefreshRestartDecision } from '../refresh/claudeRefreshRestart';
 
 export type ConnectedServiceDaemonRestartTrigger =
   | 'manual_switch'
@@ -15,6 +16,8 @@ export type ConnectedServiceDaemonRestartDiagnosticStatus =
   | 'process_already_missing'
   | 'signal_failed'
   | 'skipped_stale_owner'
+  | 'skipped_active_turn'
+  | 'skipped_provider_work'
   | 'duplicate_restart_suppressed'
   | 'terminal_restart_suppressed';
 
@@ -23,6 +26,8 @@ export type ConnectedServiceSessionRestartSignalResult = Readonly<{
     | 'requested'
     | 'process_already_missing'
     | 'skipped_stale_owner'
+    | 'skipped_active_turn'
+  | 'skipped_provider_work'
     | 'skipped_duplicate_restart'
     | 'skipped_terminal_restart';
 }>;
@@ -254,6 +259,8 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
   processGroupPid?: number | null;
   delayMs: number;
   shouldSignal?: () => boolean | Promise<boolean>;
+  isTurnOpen?: () => boolean;
+  providerRestartDecision?: () => ClaudeRefreshRestartDecision;
   /** Synchronous daemon lifetime check, including after the final asynchronous authority check. */
   isShutdownRequested?: () => boolean;
   onSignalFailure: (error: unknown) => void;
@@ -291,6 +298,15 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
     if (params.isShutdownRequested?.()) {
       recordDiagnostic('skipped_stale_owner');
       return { status: 'skipped_stale_owner' };
+    }
+    const providerDecision = params.providerRestartDecision?.();
+    if (providerDecision === 'defer' || providerDecision === 'superseded') {
+      recordDiagnostic('skipped_provider_work');
+      return { status: 'skipped_provider_work' };
+    }
+    if (providerDecision !== 'auth_failed' && params.isTurnOpen?.()) {
+      recordDiagnostic('skipped_active_turn');
+      return { status: 'skipped_active_turn' };
     }
     const reservation = params.restartDiagnostic
       ? params.restartAmplificationGuard?.reserve({ pid: params.pid, diagnostic: params.restartDiagnostic })

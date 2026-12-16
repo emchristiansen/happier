@@ -34,6 +34,7 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     });
     const { commitConnectedServiceRuntimeAuthRecoverySessionEvent } = await import('./commitConnectedServiceRuntimeAuthRecoverySessionEvent');
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials: { token: 'test', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
       sessionId: 'sess-wait', attemptId: 'attempt-wait', transition: 'scheduled',
       event: {
@@ -96,6 +97,7 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     const postSpy = vi.spyOn(axios, 'post');
 
     await expect(commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials: {
         token: 'token-1',
         encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3, 4]) },
@@ -174,6 +176,7 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     };
 
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials: {
         token: 'token-1',
         encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3, 4]) },
@@ -297,11 +300,13 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     };
 
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event,
     });
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event: {
@@ -378,11 +383,13 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     } as const;
 
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event,
     });
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event: {
@@ -476,11 +483,13 @@ describe('commitConnectedServiceRuntimeAuthRecoverySessionEvent', () => {
     } as const;
 
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event,
     });
     await commitConnectedServiceRuntimeAuthRecoverySessionEvent({
+      nowMs: Date.now(),
       credentials,
       sessionId: 'sess-recovery',
       event,

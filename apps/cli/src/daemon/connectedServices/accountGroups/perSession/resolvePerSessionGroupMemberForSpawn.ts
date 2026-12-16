@@ -1,5 +1,5 @@
+import { isConnectedServicePerSessionPoolSupported } from '@happier-dev/agents';
 import {
-  CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
   type ConnectedServiceGroupMaterializedAssignmentV1,
   type ConnectedServiceGroupMemberAssignmentV1,
   type ConnectedServiceId,
@@ -9,8 +9,14 @@ import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedSe
 import type { ConnectedServiceBindingSelection } from '../../parseConnectedServicesBindings';
 import { resolvePerSessionTargetProfileId } from '../../parseConnectedServicesBindings';
 import type { ConnectedServiceAuthGroupSwitchState } from '../switching/ConnectedServiceAuthGroupSwitchCoordinator';
-import { hasSpentUsageWindowAwaitingReset, selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
-import { resolveConnectedServiceAuthGroupQuotaUsability } from '../quotas/quotaUsability';
+import {
+  hasRecordedUsageLimitAwaitingReset,
+  reconcileMemberRuntimeStateWithFreshQuotaEvidence,
+  hasSpentUsageWindowAwaitingReset,
+  selectConnectedServiceAuthGroupCandidate,
+} from '../selection/selectConnectedServiceAuthGroupCandidate';
+import type { PerSessionStaleQuotaRefresher } from './refreshStaleMemberQuotaBeforeDraw';
+import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
 import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
@@ -18,6 +24,7 @@ import type { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 
 /** Daemon facilities a per_session_softmax spawn needs; absent means this host cannot serve one. */
 export type PerSessionSpawnAssignmentDeps = Readonly<{
+  refreshStaleQuota?: PerSessionStaleQuotaRefresher;
   ledger: PerSessionAssignmentLedger;
   ownerMachineId: string;
   reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -89,12 +96,13 @@ export function isPerSessionMemberEligible(
   nowMs: number,
   quotaFreshnessMs: number,
   requiredModelIds: ReadonlyArray<string>,
-  /** per_session_uniform failover: a transient exclusion (cooldown, spent or lagging quota, capacity) is a hint, not a refusal. */
+  /** per_session_uniform failover: a transient exclusion (cooldown, deferred probe, capacity) is a hint, not a refusal. */
   transientExclusionsAllowed = false,
 ): boolean {
   const member = state.members.find((candidate) => candidate.profileId === profileId);
   if (!member) return false;
   const selection = selectConnectedServiceAuthGroupCandidate({
+    group: state,
     nowMs,
     quotaFreshnessMs,
     activeProfileId: profileId,
@@ -108,9 +116,25 @@ export function isPerSessionMemberEligible(
   });
   if (selection.selected?.profileId === profileId) return true;
   const reason = selection.excluded.find((entry) => entry.profileId === profileId)?.reason;
-  const snapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
-  if (snapshot && resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return false;
+  // The fallback reads the same model-scoped quota the selector judged (#130 read, follow-up 4): a
+  // target whose Fable week is spent is not kept for a Fable session.
+  const rawSnapshot = state.memberStatesByProfileId.get(profileId)?.quotaSnapshot;
+  const snapshot = rawSnapshot ? scopeConnectedServiceAuthGroupQuotaSnapshotToModels(rawSnapshot, requiredModelIds) : rawSnapshot;
   if (hasSpentUsageWindowAwaitingReset(snapshot, nowMs)) return false;
+  // A recorded usage limit is known exhaustion, not a transient hint: no strategy may draw the member
+  // while it stands (hasRecordedUsageLimitAwaitingReset: until its declared reset, or, with none, until
+  // fresh quota proves room), whichever blocker the selection happened to report first (a capacity
+  // limit can overlap it). Only fresh positive quota evidence clears it, as the selection reconciles it.
+  const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state: state.memberStatesByProfileId.get(profileId) ?? null,
+    quotaSnapshot: snapshot ?? null,
+    quotaFreshnessMs,
+    policy: state.policy,
+    nowMs,
+  });
+  if (hasRecordedUsageLimitAwaitingReset(effectiveState, nowMs)) {
+    return false;
+  }
   return transientExclusionsAllowed && (reason === 'cooldown' || reason === 'quota_exhausted' || reason === 'capacity_limited' || reason === 'quota_probe_deferred');
 }
 
@@ -143,31 +167,46 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   nowMs: () => number;
   deadlineAtMs: number;
   deps: PerSessionSpawnAssignmentDeps | null;
+  resumingPersistedAssignment?: boolean;
   /** This session's exact model (spec A.2, T13); empty when it runs the provider default. */
   requiredModelIds: ReadonlyArray<string>;
   /** Fresh group state for re-evaluating eligibility after a definite reservation conflict. */
   reloadState?: () => Promise<ConnectedServiceAuthGroupSwitchState | null>;
 }>): Promise<PerSessionSpawnAssignment> {
-  if (!(CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS as readonly string[]).includes(input.serviceId)) {
+  if (!isConnectedServicePerSessionPoolSupported(input.serviceId)) {
     throw new ConnectedServicePerSessionSpawnError('connect_group_strategy_unsupported_for_service',
-      `per-session strategies are supported only for claude-subscription and openai-codex groups (${input.serviceId}/${input.groupId})`);
-  }
-  if (!input.deps) {
-    throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
-      `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
+      `no agent declares per-session pools for this service (${input.serviceId}/${input.groupId})`);
   }
   if (!input.sessionId) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_session_required',
       'a per-session assignment requires the spawned session id');
   }
-  const deps = input.deps;
   const sessionId = input.sessionId;
+  // Refresh before replay and resume too, since both can return without making a new reservation.
+  let state = input.state;
+  if (state.policy.strategy === 'per_session_uniform' && input.deps?.refreshStaleQuota && input.reloadState) {
+    const reload = input.reloadState;
+    state = await input.deps.refreshStaleQuota({
+      serviceId: input.serviceId, state, nowMs: input.nowMs(), quotaFreshnessMs: input.quotaFreshnessMs,
+      reason: 'spawn', deadlineAtMs: input.deadlineAtMs,
+      rebuildState: async () => {
+        const fresh = await reload();
+        if (!fresh) throw new ConnectedServicePerSessionSpawnError('per_session_target_revalidation_unavailable',
+          `group state for ${input.serviceId}/${input.groupId} could not be re-read after probing quota`);
+        return fresh;
+      },
+    });
+  }
   const nowMs = input.nowMs();
 
   // Resume: the same session's own assignment, revalidated.
-  const eligible = (profileId: string) => isPerSessionMemberEligible(input.state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
-  const ownTarget = resolvePerSessionTargetProfileId(input.selection);
-  if (ownTarget && eligible(ownTarget)) {
+  const eligible = (profileId: string) => isPerSessionMemberEligible(state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
+  // A decision a later one replaced is no session's target (PerSessionAssignmentLedger.isReplaced):
+  // reusing it made every switch's currentness check refuse it as superseded, without end.
+  const replaced = (decisionId: string | undefined) => Boolean(decisionId && input.deps?.ledger.isReplaced(decisionId));
+  const ownDecisionId = input.selection.materializedAssignment?.decisionId ?? input.selection.member?.decisionId;
+  const ownTarget = replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
+  if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
       return {
         profileId: ownTarget,
@@ -184,9 +223,16 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
     };
   }
 
+  if (!input.deps) {
+    throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
+      `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
+  }
+  const deps = input.deps;
+
   // Replay of an unadopted spawn decision for this session and group.
   const replay = deps.ledger.list().find((entry) => entry.origin === 'spawn' && entry.sessionId === sessionId
-    && entry.serviceId === input.serviceId && entry.groupId === input.groupId && entry.state === 'pending');
+    && entry.serviceId === input.serviceId && entry.groupId === input.groupId && entry.state === 'pending'
+    && !deps.ledger.isReplaced(entry.decisionId));
   const replayEligible = !ownTarget && replay && eligible(replay.proposal.profileId);
   if (replayEligible && replay.proposal.custody !== 'proposed') {
     return {
@@ -208,7 +254,6 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
         + 'it keeps custody until its child registers or is proved gone');
     }
   }
-  let state = input.state;
   for (let attempt = 1; ; attempt += 1) {
     const decisionId = resumeProposal?.decisionId ?? `spawn-${sessionId}-${input.nowMs().toString(36)}${attempt > 1 ? `-${attempt}` : ''}`;
     const decision = await decidePerSessionGroupMemberUntilSettled({
@@ -227,6 +272,8 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       initialProfileId: ownTarget ? null : (input.selection.initialProfileId ?? null),
       ...(input.requiredModelIds.length > 0 ? { requiredModelIds: input.requiredModelIds } : {}),
       reservationApi: deps.reservationApi,
+      // A spawn has made no attempt on any member yet.
+      recentFailedAttemptCountsByProfileId: new Map(),
       resumeProposal,
       localReservationCountsByProfileId: () => deps.ledger.localCounts(input.serviceId, input.groupId, decisionId),
       uniformSample: deps.uniformSample ?? createCryptoUniformSample,

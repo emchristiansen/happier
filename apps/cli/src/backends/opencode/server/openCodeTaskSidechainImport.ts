@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
 import type { ACPProvider } from '@/api/session/sessionMessageTypes';
 
@@ -39,7 +40,8 @@ export async function importOpenCodeTaskSidechainBestEffort(params: Readonly<{
     return Math.min(bounds.max, Math.max(bounds.min, Math.trunc(parsed)));
   };
 
-  const maxWaitMs = resolvePositiveIntEnv(process.env.HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_WAIT_MS, 25_000, { min: 0, max: 120_000 });
+  // Eric, 2026-12-09: timeouts are at least 60 s (the wait was 25 s, and an override could go to 0).
+  const maxWaitMs = resolvePositiveIntEnv(process.env.HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_WAIT_MS, TIMEOUT_FLOOR_MS, { min: TIMEOUT_FLOOR_MS, max: 120_000 });
   const retryBaseDelayMs = resolvePositiveIntEnv(process.env.HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_RETRY_BASE_DELAY_MS, 250, { min: 0, max: 10_000 });
   const retryMaxDelayMs = resolvePositiveIntEnv(process.env.HAPPIER_OPENCODE_TASK_SIDECHAIN_IMPORT_RETRY_MAX_DELAY_MS, 2_000, { min: 0, max: 30_000 });
 

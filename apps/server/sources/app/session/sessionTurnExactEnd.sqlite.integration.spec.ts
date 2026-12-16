@@ -28,7 +28,7 @@ describe("exact session turn end ordering on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
         });
         const turnId = `turn-${randomUUID()}`;

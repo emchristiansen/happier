@@ -23,7 +23,7 @@ async function boundLedgerPath(): Promise<string> {
       temperature: 1.5, offsetPercent: 10, probability: 0.4, decidedAtMs: 1, custody: 'reserved', observedReservationRevision: 1,
     },
   });
-  await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, nowMs: 2 });
+  await ledger.recordSpawnCustody({ spawnDecisionIds: ['d'], launchedDecisionIds: ['d'], runner: wrapper, launchKind: 'session_runner', nowMs: 2 });
   await ledger.recordLaunchedReporter({ launcher: wrapper, reporter, nowMs: 3 });
   return path;
 }
@@ -52,7 +52,8 @@ describe('per-session retirement with a bound wrapper reporter', () => {
   it('retires the decision on the tick once the wrapper and its reporter are both proved absent', async () => {
     const { runtime, ledger, probes } = runtimeOn(await boundLedgerPath(), () => false);
     await runtime.tick();
-    expect(probes).toEqual([wrapper.pid, reporter.pid]);
+    // Both are probed (the adoption pass probes the launched wrapper first, finding it gone).
+    expect([...new Set(probes)]).toEqual([wrapper.pid, reporter.pid]);
     expect(ledger.get('d') ?? null).toBeNull();
   });
 

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   buildUsageLimitIssueFingerprint,
   readPendingLocalId,
+  TIMEOUT_FLOOR_MS,
   type SessionContinuationResumePromptModeV1,
 } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
@@ -40,6 +41,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
   resumePromptMode: SessionContinuationResumePromptModeV1;
   customResumePrompt?: string | null;
   recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
+  serviceId?: string;
   runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
   resolveInterruption: (input: Readonly<{
     sessionId: string;
@@ -68,6 +70,7 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
       resumePromptMode: params.resumePromptMode,
       customResumePrompt: params.customResumePrompt,
       recoveryKind: params.recoveryKind,
+      serviceId: params.serviceId,
       runtimeAuthRecovery: params.runtimeAuthRecovery,
     });
   };
@@ -99,8 +102,9 @@ export function createConnectedServiceContinuationMessageDispatcher(
       sessionId: string;
       prompt: string;
       localId: string;
+      continuationLocalIdForTurn?: (turnId: string) => string;
       isCurrent?: Parameters<typeof sendSessionMessage>[0]['canAdmit'];
-    }>): Promise<Readonly<{ suppressed: boolean }>> {
+    }>): Promise<Readonly<{ suppressed: boolean; localId: string }>> {
       const sent = await sendMessage({
         credentials: deps.credentials,
         ...(deps.preserveAdmission ? { preserveAdmission: deps.preserveAdmission } : {}),
@@ -108,12 +112,15 @@ export function createConnectedServiceContinuationMessageDispatcher(
         idOrPrefix: input.sessionId,
         message: input.prompt,
         localId: input.localId,
+        ...(input.continuationLocalIdForTurn ? { continuationLocalIdForTurn: input.continuationLocalIdForTurn } : {}),
         requestedAction: { v: 1, kind: 'send_now' },
         pendingAdmissionMode: 'continuation_if_no_queued_user_input',
         ...(input.isCurrent ? { canAdmit: input.isCurrent } : {}),
         resumeInactiveSession: false,
         wait: false,
-        timeoutMs: 1,
+        // Eric, 2026-12-09: timeouts are at least 60 s. Was 1 ms, which timed out the runner wake nudge before it could answer;
+        // with wait: false nothing else waits on it, and the nudge returns as soon as the runner answers.
+        timeoutMs: TIMEOUT_FLOOR_MS,
       });
       if (!sent.ok) {
         if (sent.code === 'session_archived') {
@@ -123,7 +130,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
         }
         throw new Error(`continuation_prompt_send_failed:${sent.code}`);
       }
-      return { suppressed: sent.suppressed === true };
+      return { suppressed: sent.suppressed === true, localId: sent.localId };
     },
 
     async enqueueInterruptedOriginContinuation(input: Readonly<{
@@ -135,6 +142,8 @@ export function createConnectedServiceContinuationMessageDispatcher(
       customResumePrompt?: string | null;
       recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
       afterUsageLimitReset?: boolean;
+      claudeCredentialRestart?: boolean;
+      serviceId?: string;
       runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
       isCurrent?: Parameters<typeof sendSessionMessage>[0]['canAdmit'];
     }>): Promise<
@@ -202,11 +211,18 @@ export function createConnectedServiceContinuationMessageDispatcher(
             throw Object.assign(new Error(code), { code, retryable });
           }
         : input.isCurrent;
-      const sent = await this.sendContinuationPrompt({ sessionId: input.sessionId, prompt, localId, isCurrent });
+      // Auth expiry can wake a Claude credential restart on either a group or a member home.
+      // Pending admits the same turn once, even across daemon retries.
+      const continuationLocalIdForTurn = input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
+        ? (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId)
+        : undefined;
+      const sent = await this.sendContinuationPrompt({
+        sessionId: input.sessionId, prompt, localId, isCurrent, continuationLocalIdForTurn,
+      });
       if (sent.suppressed) {
         return { status: 'suppressed_newer_user_input' };
       }
-      return { status: 'enqueued', localId };
+      return { status: 'enqueued', localId: sent.localId };
     },
   };
 }

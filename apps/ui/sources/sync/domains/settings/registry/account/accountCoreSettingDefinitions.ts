@@ -1,10 +1,8 @@
 import {
     DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING,
-    DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE,
     DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1,
     SessionPendingQueueDeliveryTimingSchema,
     DEFAULT_WINDOWS_TERMINAL_WINDOW_NAME,
-    SessionPendingQueueDrainModeSchema,
     UsageLimitRecoverySettingsV1Schema as ProtocolUsageLimitRecoverySettingsV1Schema,
     buildSettingArtifacts,
     defineSettingDefinitions,
@@ -26,6 +24,7 @@ import {
     DEFAULT_SESSION_INACTIVE_RESUME_POLICY,
     SESSION_INACTIVE_RESUME_POLICY_VALUES,
 } from '@/sync/domains/session/control/inactiveResumePolicy';
+import { EXTENDED_TERMINAL_HOSTS, RELEASED_ACCOUNT_TERMINAL_HOSTS } from '../../terminalHostValues';
 
 export const SessionListDensitySchema = z.preprocess((raw) => {
     if (raw === 'compact') return 'cozy';
@@ -103,11 +102,17 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'boolean', privacy: 'safe', identityScope: 'person' },
     },
     sessionTerminalHost: {
-        schema: z.enum(['legacy', 'none', 'tmux', 'zellij', 'herdr']),
+        schema: z.enum(['legacy', ...RELEASED_ACCOUNT_TERMINAL_HOSTS]),
         default: 'legacy',
         description: 'Terminal host for new sessions; legacy uses the existing tmux preference',
         storageScope: 'account',
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
+    },
+    sessionExtendedTerminalHost: {
+        schema: z.enum(EXTENDED_TERMINAL_HOSTS).nullable(),
+        default: null,
+        description: 'Account terminal host for newer hosts, used with the legacy plain-session projection',
+        storageScope: 'account',
     },
     sessionWindowsRemoteSessionLaunchMode: {
         schema: z.enum(['hidden', 'windows_terminal', 'console']),
@@ -387,13 +392,6 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         schema: z.enum(SESSION_INACTIVE_RESUME_POLICY_VALUES),
         default: DEFAULT_SESSION_INACTIVE_RESUME_POLICY,
         description: 'How ordinary sends may resume an inactive or offline session runtime',
-        storageScope: 'account',
-        analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
-    },
-    sessionPendingQueueDrainMode: {
-        schema: SessionPendingQueueDrainModeSchema,
-        default: DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE,
-        description: 'How many pending queue messages a running session should materialize at the next agent-ready boundary',
         storageScope: 'account',
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
     },

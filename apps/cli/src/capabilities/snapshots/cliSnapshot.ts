@@ -17,6 +17,7 @@ import { resolveWindowsCommandInvocation, resolveWindowsCommandOnPath } from '@h
 
 import { CliVersionCache, type CliVersionProbeResult } from './cliVersionCache';
 import { logger } from '@/ui/logger';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const execFileAsync = promisify(execFile);
 type ExecFileBestEffortOptions = ExecOptions & Readonly<{ windowsVerbatimArguments?: boolean }>;
@@ -107,8 +108,10 @@ function createCliSnapshotCache() {
 
 let cliSnapshotCache = createCliSnapshotCache();
 
-const DEFAULT_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = process.env.CI ? 3_000 : 1_500;
-const DEFAULT_CLI_SNAPSHOT_LOGIN_STATUS_PROBE_TIMEOUT_MS = process.env.CI ? 7_000 : 6_500;
+// Eric, 2026-12-09: timeouts are at least 60 s. These were 1.5 s (3 s in CI) and 6.5 s (7 s in CI); a probe killed
+// by its timeout was retried at once and a failed snapshot was rebuilt after 2 s. Env overrides are held at the floor too.
+const DEFAULT_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+const DEFAULT_CLI_SNAPSHOT_LOGIN_STATUS_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const CLI_SNAPSHOT_PROBE_TIMEOUT = Symbol('CLI_SNAPSHOT_PROBE_TIMEOUT');
 
 function resolveCliSnapshotProbeTimeoutMs(slowProbes: boolean): number {
@@ -116,14 +119,14 @@ function resolveCliSnapshotProbeTimeoutMs(slowProbes: boolean): number {
         const rawLoginStatus = process.env.HAPPIER_CLI_SNAPSHOT_LOGIN_STATUS_PROBE_TIMEOUT_MS;
         const parsedLoginStatus = typeof rawLoginStatus === 'string' ? Number(rawLoginStatus) : Number.NaN;
         if (Number.isFinite(parsedLoginStatus) && parsedLoginStatus > 0) {
-            return parsedLoginStatus;
+            return Math.max(TIMEOUT_FLOOR_MS, parsedLoginStatus);
         }
     }
 
     const raw = process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS;
     const parsed = typeof raw === 'string' ? Number(raw) : Number.NaN;
     if (Number.isFinite(parsed) && parsed > 0) {
-        return parsed;
+        return Math.max(TIMEOUT_FLOOR_MS, parsed);
     }
     return slowProbes
         ? DEFAULT_CLI_SNAPSHOT_LOGIN_STATUS_PROBE_TIMEOUT_MS
@@ -426,10 +429,9 @@ async function detectCliVersion(params: {
 async function probeCliVersion(params: { name: DetectCliName; resolvedPath: string; verifyVersion: boolean; probeTimeoutMs: number }): Promise<CliVersionProbeResult> {
     // Best-effort, must never throw.
     try {
-        // Ambient listing keeps each attempt short (runs in parallel for many CLIs) so one retry
-        // fits in the probe budget. Verification gives an attempt the whole (slow) budget: a
-        // slow `--version` right after an install must not read as "no version".
-        const timeoutMs = params.verifyVersion ? params.probeTimeoutMs : (process.env.CI ? 2500 : 1200);
+        // Each attempt gets the whole probe budget, at least 60 s (Eric, 2026-12-09). The ambient attempt was 1.2 s
+        // (2.5 s in CI) so that a retry fitted in the budget; an attempt killed by its timeout is no longer retried.
+        const timeoutMs = params.probeTimeoutMs;
         const isWindows = process.platform === 'win32';
         const isCmdScript = isWindows && /\.(cmd|bat)$/i.test(params.resolvedPath);
         const needsJavaScriptRuntime = providerCliPathRequiresJavaScriptRuntime(params.resolvedPath);
@@ -452,7 +454,6 @@ async function probeCliVersion(params: { name: DetectCliName; resolvedPath: stri
             if (!error || typeof error !== 'object' || Array.isArray(error)) return false;
             const code = (error as any).code;
             if (typeof code === 'string' && ['EAGAIN', 'EMFILE', 'ENFILE', 'ETXTBSY'].includes(code)) return true;
-            if ((error as any).killed === true) return true;
             return false;
         };
 
@@ -498,7 +499,8 @@ async function probeCliVersion(params: { name: DetectCliName; resolvedPath: stri
 	                || (!first.error && first.combinedTrimmed.length === 0);
 	            if (!shouldRetry) return { version: null, successful: false };
 
-	            // Best-effort retry for transient spawn/timeout failures (can happen under load).
+	            // Best-effort retry for transient spawn failures (can happen under load). A timeout is not retried:
+	            // retrying after a timeout is the cascade Eric ruled out on 2026-12-09.
 	            await new Promise((resolve) => setTimeout(resolve, 0));
 	            const second = await probeSemverOnce(file, args, options);
 	            return { version: second.semver, successful: second.error === null };
@@ -549,7 +551,8 @@ async function probeCliVersion(params: { name: DetectCliName; resolvedPath: stri
 async function detectTmuxVersion(params: { resolvedPath: string }): Promise<string | null> {
     // Best-effort, must never throw.
     try {
-        const timeoutMs = 1500;
+        // Eric, 2026-12-09: timeouts are at least 60 s (was 1.5 s).
+        const timeoutMs = TIMEOUT_FLOOR_MS;
         const isWindows = process.platform === 'win32';
         const isCmdScript = isWindows && /\.(cmd|bat)$/i.test(params.resolvedPath);
 

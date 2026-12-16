@@ -48,6 +48,7 @@
  * @module serverConnectionErrors
  */
 
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import axios from 'axios';
 import chalk from 'chalk';
 import { writeConsoleLogBestEffort } from '@/utils/writeConsoleBestEffort';
@@ -162,7 +163,7 @@ export function startOfflineReconnection<TSession>(
      */
     const defaultHealthCheck = async () => {
         await axios.get(`${config.serverUrl}/v1/sessions`, {
-            timeout: 5000,
+            timeout: TIMEOUT_FLOOR_MS,
             validateStatus: (status) => status < 500 // 4xx = server is up, 5xx = server error
         });
     };

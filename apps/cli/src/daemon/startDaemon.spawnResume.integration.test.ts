@@ -43,6 +43,7 @@ import { handleConnectedServiceRuntimeAuthFailure } from './connectedServices/ru
 import { buildRuntimeAuthRecoveryKey } from './connectedServices/runtimeAuth/recoveryKey/runtimeAuthRecoveryKey';
 import type { ConnectedServiceRuntimeFailureClassification } from './connectedServices/runtimeAuth/types';
 import { withHerdrApi } from '@/integrations/herdr/herdrApi.testkit';
+import { withHerdrCoreApi } from '@/integrations/herdrCore/herdrCoreApi.testkit';
 import { createProviderCliFixture } from '@/testkit/process/providerCliFixture';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { parseAndStripTerminalRuntimeFlags } from '@/terminal/runtime/terminalRuntimeFlags';
@@ -193,6 +194,7 @@ const archiveHttp = vi.hoisted(() => ({
 
 vi.mock('axios', () => ({
   default: {
+    interceptors: { response: { use: vi.fn(() => 0), eject: vi.fn() } },
     get: vi.fn(async (url: string) => {
       const parsed = new URL(url);
       if (parsed.origin === 'https://relay.example.invalid' && parsed.pathname === '/v1/account/profile' && archiveHttp.accountProfile) {
@@ -341,6 +343,25 @@ const zellijSpawnCapture = vi.hoisted(() => ({
     },
   })),
   evaluateLiveness: vi.fn(async () => ({ paneAlive: true, panePid: 12346, observedAt: 1 })),
+  dispose: vi.fn(async () => undefined),
+}));
+const agentManagerSpawnCapture = vi.hoisted(() => ({
+  createOrAttachHost: vi.fn(async (_opts: Readonly<{ spawnArgv: readonly string[]; spawnEnv: Readonly<Record<string, string>> }>) => ({
+    kind: 'agent_manager' as const,
+    sessionName: 'am_0123abcd',
+    paneId: '@7',
+    socketPath: '/tmp/tmux-501/agentmgr',
+    terminalId: '0123abcd',
+    attachMetadata: {
+      attachStrategy: 'terminal_host' as const,
+      topology: 'exclusive' as const,
+      locality: 'same_machine' as const,
+      maxClients: null,
+      requiresLocalAttachmentInfo: true,
+      liveProbe: 'required' as const,
+    },
+  })),
+  evaluateLiveness: vi.fn(async () => ({ paneAlive: true, panePid: 12347, observedAt: 1 })),
   dispose: vi.fn(async () => undefined),
 }));
 const harness = vi.hoisted(() => {
@@ -535,6 +556,7 @@ vi.mock('@/ui/logger', () => ({
     info: vi.fn(),
     infoFile: vi.fn(),
     warn: vi.fn(),
+    warnFile: vi.fn(),
     logFilePath: '/tmp/happier-daemon.log',
   },
 }));
@@ -914,6 +936,14 @@ vi.mock('@/integrations/terminalHost/defaultRegistry', async importOriginal => (
       evaluateLiveness: zellijSpawnCapture.evaluateLiveness,
       dispose: zellijSpawnCapture.dispose,
     },
+    agent_manager: {
+      kind: 'agent_manager' as const,
+      createOrAttachHost: agentManagerSpawnCapture.createOrAttachHost,
+      injectUserPrompt: vi.fn(),
+      interruptTurn: vi.fn(),
+      evaluateLiveness: agentManagerSpawnCapture.evaluateLiveness,
+      dispose: agentManagerSpawnCapture.dispose,
+    },
     herdr: {
       kind: 'herdr' as const,
       createOrAttachHost: vi.fn(async (opts: Readonly<{
@@ -1167,6 +1197,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   let firedShutdownTimerWork: Promise<unknown>[] = [];
   let providerCliRoot: string | undefined;
   let providerCliEnvironment: ReturnType<typeof createEnvKeyScope> | undefined;
+  let activeServerFixture: { originalDirectory: string; temporaryDirectory: string };
 
   async function restoreDaemonExitBoundary(exitSpy: MockInstance) {
     // clearTimeout cannot retire an async watchdog callback that already fired.
@@ -1178,6 +1209,12 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   let providerCliEnvScope: ReturnType<typeof createEnvKeyScope>;
 
   beforeEach(async () => {
+    const { configuration } = await import('@/configuration');
+    activeServerFixture = {
+      originalDirectory: configuration.activeServerDir,
+      temporaryDirectory: await mkdtemp(join(tmpdir(), 'happier-daemon-server-')),
+    };
+    Object.defineProperty(configuration, 'activeServerDir', { value: activeServerFixture.temporaryDirectory });
     providerCliEnvScope = createEnvKeyScope(['HAPPIER_CLAUDE_PATH', 'HAPPIER_CODEX_PATH']);
     providerCliEnvScope.patch(await createProviderCliFixture(['claude', 'codex']));
     archiveHttp.archivedAt = null;
@@ -1219,6 +1256,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   afterEach(async () => {
+    const { configuration } = await import('@/configuration');
+    Object.defineProperty(configuration, 'activeServerDir', { value: activeServerFixture.originalDirectory });
+    await rm(activeServerFixture.temporaryDirectory, { recursive: true, force: true });
     providerCliEnvScope.restore();
     await Promise.all(firedShutdownTimerWork);
     closeHerdrFixture?.();
@@ -1239,6 +1279,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     zellijSpawnCapture.createOrAttachHost.mockClear();
     zellijSpawnCapture.evaluateLiveness.mockClear();
     zellijSpawnCapture.dispose.mockClear();
+    agentManagerSpawnCapture.createOrAttachHost.mockClear();
+    agentManagerSpawnCapture.evaluateLiveness.mockClear();
+    agentManagerSpawnCapture.dispose.mockClear();
     resolveHappyCliSubprocessRuntimeDecision.mockReset();
     resolveHappyCliSubprocessRuntimeDecision.mockReturnValue(null);
     spawnHappyCliCapture.children.length = 0;
@@ -1461,6 +1504,78 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         harness.requestShutdown('happier-cli');
         await run.catch(() => {});
       }
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
+  it.each(['same daemon', 'restarted daemon'])('keeps create --env when a pending message resumes a stopped session on the %s', async (mode) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const refreshEnv = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'HAPPIER_TEST_CREATE_ENV_SOURCE']);
+    refreshEnv.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', HAPPIER_TEST_CREATE_ENV_SOURCE: 'original' });
+    const { configuration } = await import('@/configuration');
+    const directory = configuration.activeServerDir;
+    const sessionId = 'sess_plain';
+    const requestId = 'pending-after-explicit-stop';
+    const spawnNonce = 'create-session-with-environment';
+    const rawSession = createSessionRecordFixture({
+      id: sessionId, seq: 12, active: false, encryptionMode: 'plain',
+      metadata: JSON.stringify({ machineId: 'machine-1', flavor: 'codex', codexSessionId: 'vendor-plain-1', path: directory }),
+      dataEncryptionKey: null, pendingCount: 1, pendingVersion: 9,
+      pendingActivationAuthorization: { requestId, requestedAt: 10, status: 'waiting' },
+    });
+    vi.mocked(fetchSessionByIdCompat).mockResolvedValue(rawSession);
+    vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockResolvedValue('eligible');
+    const { parseSessionCreateSpawnOptions } = await import('@/cli/commands/session/create/parseSessionCreateSpawnOptions');
+    const { actionInput } = parseSessionCreateSpawnOptions([
+      '--path', directory, '--backend', 'codex', '--env', 'PAGER=cat',
+      '--env', 'HAPPIER_TEST_CREATE_ENV=${HAPPIER_TEST_CREATE_ENV_SOURCE}',
+    ]);
+    stopSessionMocks.createStopSession.mockImplementation(({ pidToTrackedSession }) => {
+      stopSessionMocks.stopSession.mockImplementation(async () => {
+        pidToTrackedSession.clear();
+        return { status: 'stopped' };
+      });
+      return stopSessionMocks.stopSession;
+    });
+    let run: Promise<void> | null = null;
+    try {
+      const { startDaemon } = await import('./startDaemon');
+      run = startDaemon();
+      const spawnSession = await waitForSpawnSessionRegistration();
+      await expect(spawnSession({
+        directory,
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        environmentVariables: actionInput.environmentVariables,
+        spawnNonce,
+      })).resolves.toMatchObject({ type: 'success' });
+      await vi.waitFor(async () => {
+        expect(await harness.getResolveSpawnSessionByNonce()?.(spawnNonce)).toMatchObject({ status: 'success', sessionId });
+      });
+      expect(spawnHappyCLI.mock.calls[0]?.[1]).toMatchObject({
+        env: { PAGER: 'cat', HAPPIER_TEST_CREATE_ENV: 'original' },
+      });
+      await expect(harness.getStopSession()?.(sessionId)).resolves.toEqual({ status: 'stopped' });
+      refreshEnv.patch({ HAPPIER_TEST_CREATE_ENV_SOURCE: 'replacement' });
+      if (mode === 'restarted daemon') {
+        harness.requestShutdown('happier-cli');
+        await run;
+        harness.resetControlRefs();
+        run = startDaemon();
+        await waitForSpawnSessionRegistration();
+      }
+      await vi.waitFor(() => expect(harness.apiMachine.onPendingSessionActivationHint).toHaveBeenCalled());
+      await harness.emitPendingSessionActivationHint({ sessionId, requestId, pendingVersion: 9, source: 'live' });
+      expect(spawnHappyCLI).toHaveBeenCalledTimes(2);
+      const restarted = spawnHappyCLI.mock.calls[1]?.[1] as { env?: NodeJS.ProcessEnv } | undefined;
+      expect(restarted?.env?.PAGER).toBe('cat');
+      expect(restarted?.env?.HAPPIER_TEST_CREATE_ENV).toBe('original');
+    } finally {
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run.catch(() => {});
+      }
+      stopSessionMocks.createStopSession.mockImplementation(() => stopSessionMocks.stopSession);
+      refreshEnv.restore();
       await restoreDaemonExitBoundary(exitSpy);
     }
   });
@@ -3625,6 +3740,139 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
+  describe('agent-manager terminal host', () => {
+    type HostedAgent = 'claude' | 'codex';
+    type AgentManagerSpawnStep = Readonly<{ spawn: Readonly<Record<string, unknown>>; before?: () => void }>;
+    /** Runs the spawns in order against one daemon run. */
+    const runAgentManagerSpawns = async (params: Readonly<{
+      agent: HostedAgent;
+      claudeUnified?: boolean;
+      steps: readonly AgentManagerSpawnStep[];
+    }>) => {
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const previousRefresh = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+      process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
+      let run: Promise<void> | null = null;
+      const catalog = await import('@/backends/catalog');
+      const { buildHappyCliSubprocessLaunchSpec } = await import('@/utils/spawnHappyCLI');
+      try {
+        const hooks = params.agent === 'claude'
+          ? (await import('@/backends/claude/daemon/spawnHooks')).claudeDaemonSpawnHooks
+          : (await import('@/backends/codex/daemon/spawnHooks')).codexDaemonSpawnHooks;
+        vi.mocked(buildHappyCliSubprocessLaunchSpec).mockImplementation((args) => ({
+          runtime: 'node', filePath: '/test/admitted-happier', args: [...args],
+        }));
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: params.agent, cliSubcommand: params.agent, vendorResumeSupport: 'supported',
+          getDaemonSpawnHooks: async () => ({ ...hooks, validateSpawn: async () => ({ ok: true as const }) }),
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue(params.agent);
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue(params.agent);
+        const { startDaemon } = await import('./startDaemon');
+        run = startDaemon();
+        const spawnSession = await waitForSpawnSessionRegistration();
+        setActiveAccountSettingsSnapshot({
+          source: 'network', settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [],
+          settings: accountSettingsParse({ claudeUnifiedTerminalEnabled: params.claudeUnified === true }),
+        });
+        const results: Awaited<ReturnType<typeof spawnSession>>[] = [];
+        for (const step of params.steps) {
+          step.before?.();
+          results.push(await spawnSession({
+            directory: '/tmp',
+            backendTarget: { kind: 'builtInAgent', agentId: params.agent },
+            terminal: { mode: 'agent_manager' },
+            token: 't',
+            ...step.spawn,
+          } as Parameters<typeof spawnSession>[0]));
+        }
+        return results;
+      } finally {
+        if (run) {
+          harness.requestShutdown('happier-cli');
+          await run;
+        }
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: 'codex', cliSubcommand: 'codex', vendorResumeSupport: 'supported',
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('codex');
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('codex');
+        vi.mocked(buildHappyCliSubprocessLaunchSpec).mockReset();
+        if (previousRefresh === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+        else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = previousRefresh;
+        await restoreDaemonExitBoundary(exitSpy);
+      }
+    };
+    const runAgentManagerSpawn = async (params: Readonly<{
+      agent: HostedAgent;
+      claudeUnified?: boolean;
+      spawn: Readonly<Record<string, unknown>>;
+    }>) => (await runAgentManagerSpawns({ ...params, steps: [{ spawn: params.spawn }] }))[0]!;
+
+    it.each([
+      { agent: 'codex' as const, spawn: { codexBackendMode: 'appServer' }, startingMode: 'local' },
+      { agent: 'claude' as const, claudeUnified: true, spawn: {}, startingMode: 'remote' },
+    ])('starts a headless $agent controller that opens its own agent-manager row', async ({ agent, claudeUnified, spawn, startingMode }) => {
+      const result = await runAgentManagerSpawn({ agent, claudeUnified, spawn });
+
+      if (result.type !== 'success') throw new Error(JSON.stringify(result));
+      const [argv] = spawnHappyCLI.mock.calls[0];
+      expect(argv).toEqual(expect.arrayContaining([
+        agent, '--happy-starting-mode', startingMode,
+        '--happy-terminal-mode', 'plain', '--happy-terminal-requested', 'agent_manager',
+      ]));
+      expect(agentManagerSpawnCapture.createOrAttachHost).not.toHaveBeenCalled();
+    });
+
+    it('launches a remote Claude runner in its own agent-manager row, the Zellij way', async () => {
+      const result = await runAgentManagerSpawn({ agent: 'claude', spawn: {} });
+
+      if (result.type !== 'success') throw new Error(JSON.stringify(result));
+      expect(spawnHappyCLI).not.toHaveBeenCalled();
+      expect(agentManagerSpawnCapture.createOrAttachHost).toHaveBeenCalledTimes(1);
+      const [{ spawnArgv, spawnEnv }] = agentManagerSpawnCapture.createOrAttachHost.mock.calls[0];
+      expect(spawnArgv).toEqual(expect.arrayContaining([
+        'claude', '--happy-starting-mode', 'remote',
+        '--happy-terminal-mode', 'agent_manager', '--happy-terminal-requested', 'agent_manager',
+        '--happy-terminal-attachment-id',
+      ]));
+      expect(spawnEnv).toMatchObject({ HAPPIER_CLAUDE_UNIFIED_TERMINAL_PIN: '0' });
+    });
+
+    it('returns typed host setup recovery when agent-manager is absent, then admits it once installed without a daemon restart', async () => {
+      const previousBinary = process.env.AGENT_MANAGER_BIN_PATH;
+      const fixtureHome = await mkdtemp(join(tmpdir(), 'happier-agent-manager-unavailable-'));
+      process.env.AGENT_MANAGER_BIN_PATH = join(fixtureHome, 'absent-agent-manager');
+      const hosts = await import('@/integrations/terminalHost/defaultRegistry');
+      const registry = vi.mocked(hosts.createDefaultTerminalHostRegistry);
+      try {
+        // Keep registry/version admission real; the missing executable is the OS boundary.
+        const actual = await vi.importActual<typeof import('@/integrations/terminalHost/defaultRegistry')>('@/integrations/terminalHost/defaultRegistry');
+        registry.mockImplementation(() => actual.createDefaultTerminalHostRegistry({ zellijBinary: null }));
+
+        const [missing, installed] = await runAgentManagerSpawns({ agent: 'claude', steps: [
+          { spawn: {} },
+          // The user installs agent-manager and retries in the same daemon run; mockReset
+          // returns to the module fixture, whose registry includes agent-manager.
+          { spawn: {}, before: () => { registry.mockReset(); } },
+        ] });
+
+        expect(missing).toMatchObject({
+          type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+          errorDetail: { kind: 'terminal_host_unavailable', host: 'agent_manager', reason: 'installation_unavailable' },
+        });
+        if (installed?.type !== 'success') throw new Error(JSON.stringify(installed));
+        expect(agentManagerSpawnCapture.createOrAttachHost).toHaveBeenCalledTimes(1);
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      } finally {
+        registry.mockReset();
+        if (previousBinary === undefined) delete process.env.AGENT_MANAGER_BIN_PATH;
+        else process.env.AGENT_MANAGER_BIN_PATH = previousBinary;
+        await rm(fixtureHome, { recursive: true, force: true });
+      }
+    });
+  });
+
   it('launches app-created unified Claude in one daemon-owned Herdr pane', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const previousRefresh = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
@@ -3696,6 +3944,62 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       vi.mocked(buildHappyCliSubprocessLaunchSpec).mockReset();
       if (previousRefresh === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
       else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = previousRefresh;
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
+  it('admits the herdr-core the session runner will reach, not only the daemon\'s own', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const envScope = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'HC_SOCKET']);
+    let run: Promise<void> | null = null;
+    try {
+      await withHerdrCoreApi(async (core) => {
+        envScope.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', HC_SOCKET: core.socketPath });
+        const catalog = await import('@/backends/catalog');
+        const { claudeDaemonSpawnHooks } = await import('@/backends/claude/daemon/spawnHooks');
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: 'claude',
+          cliSubcommand: 'claude',
+          vendorResumeSupport: 'supported',
+          getDaemonSpawnHooks: async () => ({ ...claudeDaemonSpawnHooks, validateSpawn: async () => ({ ok: true as const }) }),
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('claude');
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('claude');
+        const { startDaemon } = await import('./startDaemon');
+        run = startDaemon();
+        const spawnSession = await waitForSpawnSessionRegistration();
+        setActiveAccountSettingsSnapshot({
+          source: 'network', settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [],
+          settings: accountSettingsParse({ claudeUnifiedTerminalEnabled: true }),
+        });
+
+        // The session's own environment points its runner at a core that is not running.
+        const result = await spawnSession({
+          directory: '/tmp',
+          backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+          terminal: { mode: 'herdr_core' },
+          environmentVariables: { HC_SOCKET: join(dirname(core.socketPath), 'absent.sock') },
+          token: 't',
+        });
+
+        expect(result).toMatchObject({
+          type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+          errorDetail: { kind: 'terminal_host_unavailable', host: 'herdr_core', reason: 'installation_unavailable' },
+        });
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      });
+    } finally {
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run;
+      }
+      const catalog = await import('@/backends/catalog');
+      vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+        id: 'codex', cliSubcommand: 'codex', vendorResumeSupport: 'supported',
+      }));
+      vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('codex');
+      vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('codex');
+      envScope.restore();
       await restoreDaemonExitBoundary(exitSpy);
     }
   });
@@ -4667,7 +4971,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
-  it('ignores live connected-service restart intents during startup without signalling the runner', async () => {
+  it('resumes a live connected-service restart intent through the deferral path without signalling an unverified runner at startup', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
       if (signal === 0) {
@@ -7443,7 +7747,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         vendorResumeId: 'same-native', spawnOptions: { directory: tmpdir(), resume: 'same-native',
           backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
           ...(boundary === 'preflight' ? {} : { terminal: { mode: 'tmux' as const } }) } },
-      { reason: 'process-exit', code: 1, signal: null }, { forceRestart: true, quotaRecoveryAttemptId: 'held-automatic' });
+      { reason: 'process-exit', code: 1, signal: null }, { forcedRestart: 'connected_service' as const, quotaRecoveryAttemptId: 'held-automatic' });
       await archiveEntered;
       if (boundary !== 'preflight') {
         releaseArchive();

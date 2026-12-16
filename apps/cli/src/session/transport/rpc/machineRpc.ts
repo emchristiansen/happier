@@ -7,7 +7,7 @@ import { waitForSocketConnect } from '@/session/transport/socket/waitForSocketCo
 import { resolveSessionControlSocketConnectTimeoutMs } from '@/session/transport/shared/sessionTimeouts';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { isRpcMethodNotAvailableError } from '@happier-dev/protocol/rpcErrors';
-import { resolveCanonicalMachineId } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, resolveCanonicalMachineId } from '@happier-dev/protocol';
 import type { SocketRpcAuthorizationContext } from '@happier-dev/protocol/rpc';
 import { randomUUID } from 'node:crypto';
 import {
@@ -35,7 +35,7 @@ export async function callExactMachineRpc(params: Readonly<{
   const socket = createUserScopedSocket({ token: params.credentials.token });
   const timeoutMs = params.timeoutMs === null
     ? null
-    : typeof params.timeoutMs === 'number' && params.timeoutMs > 0 ? params.timeoutMs : 20_000;
+    : typeof params.timeoutMs === 'number' && params.timeoutMs > 0 ? params.timeoutMs : TIMEOUT_FLOOR_MS;
   const connectTimeoutMs = typeof params.timeoutMs === 'number' && params.timeoutMs > 0
     ? params.timeoutMs
     : resolveSessionControlSocketConnectTimeoutMs();

@@ -444,3 +444,18 @@ describe('ConnectedServiceAuthGroupGenerationConsumer', () => {
     }
   });
 });
+
+describe('a per-session pool session is not a recipient of the shared generation (2026-12-08)', () => {
+  it('acknowledges the generation when every live session answers not_a_recipient, so the reconciliation goes on', async () => {
+    const result = await convergedConsumer({
+      applyCommittedGeneration: async () => ({ reconciliationDisposition: 'not_a_recipient', errorCode: null }),
+    }).consume({
+      executionAuthority: 'runtime_recovery', committedGeneration: generation,
+      switchReason: 'automatic_runtime_failure', sessions: [{ sessionId: 'own-member', activity: 'live' }],
+    });
+    expect(result).toMatchObject({
+      acknowledgeable: true, outcome: 'adopted_current',
+      resultsBySessionId: { 'own-member': { disposition: 'not_a_recipient', reconciliationDisposition: 'not_a_recipient' } },
+    });
+  });
+});

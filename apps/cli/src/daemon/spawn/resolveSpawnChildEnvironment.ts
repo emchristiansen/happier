@@ -17,6 +17,7 @@ import { SESSION_REQUESTED_DIRECTORY_ENV } from '@/agent/runtime/resolveRequeste
 import { SESSION_MACHINE_WORKSPACE_PATH_ENV } from '@/agent/runtime/sessionWorkspaceLocation';
 import {
   HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_ENV_KEY,
+  HAPPIER_SESSION_CONNECTED_SERVICES_UPDATED_AT_ENV_KEY,
   serializeSessionConnectedServicesBindingsForEnv,
 } from '@/agent/runtime/sessionConnectedServicesBindingsEnv';
 import {
@@ -38,6 +39,7 @@ function sanitizeCodexAcpFallbackDetail(detail: string): string {
 
 type ResolveSpawnChildEnvironmentSuccess = {
   ok: true;
+  createEnvironment: Record<string, string>;
   expandedEnvironmentVariables: Record<string, string>;
   extraEnvForChild: Record<string, string>;
   cleanupOnFailure: (() => void) | null;
@@ -60,6 +62,7 @@ export type ResolveSpawnChildEnvironmentResult =
 
 export async function resolveSpawnChildEnvironment(params: {
   options: SpawnSessionOptions;
+  savedCreateEnvironment?: Record<string, string>;
   profileEnvironmentVariables: Record<string, string>;
   daemonSpawnHooks: DaemonSpawnHooks | null;
   processEnv: NodeJS.ProcessEnv;
@@ -115,10 +118,10 @@ export async function resolveSpawnChildEnvironment(params: {
   const sanitizedAuthEnv = sanitizeEnvVarRecord(authEnv);
 
   let resolvedProfileEnvironment = params.profileEnvironmentVariables;
-  if (params.options.existingSessionId && params.options.profileId) {
+  if (params.options.profileId) {
     try {
       if (!params.accountSettings || !params.credentials || !params.options.backendTarget) {
-        throw new Error('Account settings and credentials are required to restore the session profile.');
+        throw new Error('Account settings and credentials are required to resolve the session profile.');
       }
       const profile = resolveProfileForBackendTarget({
         backendTarget: params.options.backendTarget,
@@ -138,7 +141,7 @@ export async function resolveSpawnChildEnvironment(params: {
       });
       resolvedProfileEnvironment = overlay.envOverlayExpanded;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Session profile restoration failed.';
+      const errorMessage = error instanceof Error ? error.message : 'Session profile resolution failed.';
       params.logWarn(`[DAEMON RUN] ${errorMessage}`);
       return {
         ok: false, errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED, errorMessage,
@@ -157,7 +160,13 @@ export async function resolveSpawnChildEnvironment(params: {
     params.logDebug('[DAEMON RUN] No profile environment variables provided by caller; skipping profile env injection');
   }
 
+  const savedEnv = stripDaemonOwnedChildEnvOverrides(params.savedCreateEnvironment ?? {});
+  const callerEnv = stripDaemonOwnedChildEnvOverrides(sanitizeEnvVarRecord(params.profileEnvironmentVariables));
+  const callerKeys = new Set(Object.keys(callerEnv));
+  const restoredEnv = Object.fromEntries(Object.entries(savedEnv).filter(([key, value]) =>
+    !isAllowedExactEnvKey(key, callerKeys) || callerEnv[key] === value));
   const authoredEnvKeys = new Set([
+    ...Object.keys(restoredEnv),
     ...Object.keys(profileEnv),
     ...Object.keys(sanitizedAuthEnv),
   ]);
@@ -169,14 +178,17 @@ export async function resolveSpawnChildEnvironment(params: {
 
   const expandedProfileEnv = expandEnvironmentVariables(
     { ...profileEnv, ...sessionProfileEnv },
-    { ...params.processEnv, ...profileEnv, ...sessionProfileEnv },
+    { ...params.processEnv, ...restoredEnv, ...profileEnv, ...sessionProfileEnv },
   );
   const expandedAuthEnv = expandEnvironmentVariables(
     sanitizedAuthEnv,
     { ...params.processEnv, ...sanitizedAuthEnv },
   );
 
-  let extraEnv = { ...expandedProfileEnv, ...expandedAuthEnv };
+  const createEnvironment = Object.fromEntries(Object.entries(expandedProfileEnv).filter(([key]) => callerKeys.has(key)));
+  // The stored strings are already expanded.
+  // Current connected-service credentials still take precedence.
+  let extraEnv = { ...expandedProfileEnv, ...restoredEnv, ...expandedAuthEnv };
   params.logDebug(
     `[DAEMON RUN] Final environment variable keys (${Object.keys(extraEnv).length}): ${Object.keys(extraEnv).join(', ')}`,
   );
@@ -283,6 +295,9 @@ export async function resolveSpawnChildEnvironment(params: {
   const connectedServicesBindingsJson = serializeSessionConnectedServicesBindingsForEnv(params.options.connectedServices);
   if (connectedServicesBindingsJson) {
     extraEnvForChild[HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_ENV_KEY] = connectedServicesBindingsJson;
+    if (typeof params.options.connectedServicesUpdatedAt === 'number' && Number.isSafeInteger(params.options.connectedServicesUpdatedAt)) {
+      extraEnvForChild[HAPPIER_SESSION_CONNECTED_SERVICES_UPDATED_AT_ENV_KEY] = String(params.options.connectedServicesUpdatedAt);
+    }
   }
   const connectedServiceMaterializationIdentityJson =
     serializeSessionConnectedServiceMaterializationIdentityForEnv(
@@ -345,6 +360,7 @@ export async function resolveSpawnChildEnvironment(params: {
 
   return {
     ok: true,
+    createEnvironment,
     expandedEnvironmentVariables: extraEnv,
     extraEnvForChild,
     cleanupOnFailure,

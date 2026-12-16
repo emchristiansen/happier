@@ -1,3 +1,4 @@
+import { readSessionContent, SESSION_CONTENT_SELECT } from "@/app/session/content/sessionContent";
 import { markSessionParticipantsChanged, type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { writeSessionRuntimeActivityObserverLossInTx } from "@/app/session/runtimeActivity/writeProjection";
 import {
@@ -146,11 +147,10 @@ export async function commitSessionAgentCurrentViewInTx(params: Readonly<{
         select: {
             active: true,
             archivedAt: true,
-            metadata: true,
             metadataVersion: true,
-            agentState: true,
             agentStateVersion: true,
             latestTurnStatusObservedAt: true,
+            ...SESSION_CONTENT_SELECT,
         },
     });
     if (!session) {
@@ -161,7 +161,11 @@ export async function commitSessionAgentCurrentViewInTx(params: Readonly<{
     // so a lost response can reconcile after the target has already been
     // activated. Replaying exactly the same sealed view is an idempotent
     // success, not a conflict.
-    const alreadyCommitted = isExactCommittedTargetCurrentView(session, currentView);
+    const alreadyCommitted = isExactCommittedTargetCurrentView({
+        ...readSessionContent(session.content, sessionId),
+        metadataVersion: session.metadataVersion,
+        agentStateVersion: session.agentStateVersion,
+    }, currentView);
     if (alreadyCommitted) {
         // The runtime-activity clear is NOT repeated: it committed in one
         // transaction with the current view this call is replaying, and the state
@@ -214,13 +218,13 @@ export async function commitSessionAgentCurrentViewInTx(params: Readonly<{
         },
         additionalData: {
             ...buildPrimaryTurnProjectionWriteData(primaryTurnProjection),
-            agentState: currentView.agentStateCiphertext,
             agentStateVersion: currentView.expectedAgentStateVersion + 1,
             thinking: false,
             pendingPermissionRequestCount: 0,
             pendingUserActionRequestCount: 0,
             pendingRequestObservedAt: null,
         },
+        additionalContent: { agentState: currentView.agentStateCiphertext },
     });
     if (!cas.ok) {
         if (cas.error === "session-not-found") {

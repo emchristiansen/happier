@@ -4,7 +4,7 @@ import { resolveOpenCodeSessionBackendMode } from '@happier-dev/agents';
 import type { PreflightSessionControlsProbeAdapter } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import { probeAcpCatalogs } from '@/capabilities/probes/probeAcpCatalogs';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
-import { remainingCatalogProbeMs, withCatalogProbeLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
+import { withDiscoveryLifecycle } from '@/capabilities/probes/catalogProbeLifecycle';
 
 import { createOpenCodeServerRuntimeClient } from '../server/client';
 import { startManagedOpenCodeServer } from '../server/openCodeManagedServer';
@@ -26,10 +26,11 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
         await server?.close();
       }
     };
-    return await withCatalogProbeLifecycle(params, async (lifecycle) => {
+    return await withDiscoveryLifecycle(params, async (lifecycle) => {
         // This short-lived native server uses the existing process owner and creates no Happier session.
         server = await startManagedOpenCodeServer({ env: processEnv, cwd: params.cwd,
-          timeoutMs: remainingCatalogProbeMs(lifecycle), signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
+          // Startup has no timer of its own: the discovery lifetime is its deadline.
+          timeoutMs: null, signal: lifecycle.signal, onCleanup: params.onNativeCleanup });
         if (lifecycle.signal.aborted) {
           await server.close();
           lifecycle.signal.throwIfAborted();
@@ -41,7 +42,6 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
           env: {
             ...processEnv,
             ...(server.authPassword ? resolveOpenCodeManagedServerCredentialChildEnv({ username: 'opencode', password: server.authPassword }) : {}),
-            HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS: String(remainingCatalogProbeMs(lifecycle)),
           },
         });
         params.onNativeCleanup?.(cleanup);
@@ -49,8 +49,8 @@ export const openCodePreflightSessionControlsProbeAdapter: PreflightSessionContr
           await client.dispose();
           lifecycle.signal.throwIfAborted();
         }
-        remainingCatalogProbeMs(lifecycle);
-        const [commands, skills] = await Promise.all([client.appCommands(), client.appSkills()]);
+        lifecycle.signal.throwIfAborted();
+        const [commands, skills] = await Promise.all([client.appCommands(lifecycle.signal), client.appSkills(lifecycle.signal)]);
         return { commands, skills: normalizeOpenCodeAppSkills(skills) };
     }, cleanup);
   },

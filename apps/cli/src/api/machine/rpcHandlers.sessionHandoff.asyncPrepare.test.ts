@@ -160,7 +160,7 @@ describe('rpcHandlers (session handoff async prepare)', () => {
       const { sessionId: _sessionId, ...restartRequest } = request;
       await store.write({
         jobId: 'prepare-existing-restart', handoffId: 'existing-restart', existingStateSessionId: request.sessionId,
-        createdAtMs: Date.now() - 10_000, updatedAtMs: Date.now() - 10_000,
+        createdAtMs: Date.now() - 120_000, updatedAtMs: Date.now() - 120_000,
         prepareTargetRequest: { ...restartRequest, handoffId: 'existing-restart' },
         status: { handoffId: 'existing-restart', status: 'pending', phase: 'staging_target', recoveryActions: [] },
       });
@@ -1198,8 +1198,8 @@ describe('rpcHandlers (session handoff async prepare)', () => {
       await prepareJobStore.write({
         jobId,
         handoffId,
-        createdAtMs: Date.now() - 10_000,
-        updatedAtMs: Date.now() - 5_000,
+        createdAtMs: Date.now() - 130_000,
+        updatedAtMs: Date.now() - 120_000,
         status: {
           handoffId,
           jobId,
@@ -1207,7 +1207,7 @@ describe('rpcHandlers (session handoff async prepare)', () => {
           phase: 'staging_target',
           transportStrategy: 'direct_peer',
           progress: {
-            updatedAtMs: Date.now() - 5_000,
+            updatedAtMs: Date.now() - 120_000,
             checkpoint: 'stage_target',
             planned: {},
             transferred: {},
@@ -1287,8 +1287,8 @@ describe('rpcHandlers (session handoff async prepare)', () => {
       await prepareJobStore.write({
         jobId,
         handoffId,
-        createdAtMs: nowMs - 15_000,
-        updatedAtMs: nowMs - 10_000,
+        createdAtMs: nowMs - 130_000,
+        updatedAtMs: nowMs - 120_000,
         status: {
           handoffId,
           jobId,
@@ -1296,7 +1296,7 @@ describe('rpcHandlers (session handoff async prepare)', () => {
           phase: 'staging_target',
           transportStrategy: 'direct_peer',
           progress: {
-            updatedAtMs: nowMs - 10_000,
+            updatedAtMs: nowMs - 120_000,
             checkpoint: 'stage_target',
             planned: {},
             transferred: {},

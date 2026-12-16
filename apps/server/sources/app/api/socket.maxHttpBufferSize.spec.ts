@@ -76,11 +76,22 @@ describe('resolveSocketPlannedRestartRetryAfterMsFromEnv', () => {
 });
 
 describe('emitSocketPlannedRestart', () => {
-    it('broadcasts the planned restart retry hint to connected socket clients', () => {
-        const io = { emit: vi.fn() };
+    it("tells each connected socket client its own retry hint, spread over the configured delay", () => {
+        const sockets = [{ emit: vi.fn() }, { emit: vi.fn() }, { emit: vi.fn() }];
+        const draws = [0, 0.5, 0.999];
 
-        emitSocketPlannedRestart(io, 7_000);
+        emitSocketPlannedRestart(sockets, 7_000, () => draws.shift() ?? 0);
 
-        expect(io.emit).toHaveBeenCalledWith('server:restarting', { retryAfterMs: 7_000 });
+        expect(sockets[0].emit).toHaveBeenCalledWith("server:restarting", { retryAfterMs: 7_000 });
+        expect(sockets[1].emit).toHaveBeenCalledWith("server:restarting", { retryAfterMs: 10_500 });
+        expect(sockets[2].emit).toHaveBeenCalledWith("server:restarting", { retryAfterMs: 13_993 });
+    });
+
+    it("falls back to the default delay for an invalid one", () => {
+        const socket = { emit: vi.fn() };
+
+        emitSocketPlannedRestart([socket], Number.NaN, () => 0);
+
+        expect(socket.emit).toHaveBeenCalledWith("server:restarting", { retryAfterMs: DEFAULT_SOCKET_PLANNED_RESTART_RETRY_AFTER_MS });
     });
 });

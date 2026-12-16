@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
@@ -166,7 +167,7 @@ function findPiBashOnWindowsPath(env: PiShellBridgeEnvironment): string | null {
   try {
     const result = spawnSync('where', ['bash.exe'], {
       encoding: 'utf8',
-      timeout: 5_000,
+      timeout: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
       windowsHide: true,
       env: { ...env },
     });

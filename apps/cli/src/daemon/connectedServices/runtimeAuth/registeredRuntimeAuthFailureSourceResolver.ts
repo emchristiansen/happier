@@ -32,6 +32,27 @@ export type RuntimeAuthFailureSourceBindingRestoration = Readonly<{
   source: RuntimeAuthFailureSourceBindingRestorationSource;
 }>;
 
+/** Why a lost registered binding was NOT re-established; each is logged, none is silent. */
+export type RuntimeAuthFailureSourceBindingRestorationFailureReason =
+  /** The report names no service this daemon knows. */
+  | 'unknown_service'
+  /** Neither spawn options nor a webhook directory exist to register the session from. */
+  | 'no_session_options'
+  /** Neither the session nor the account's spawn defaults bind the reported service to a pool. */
+  | 'no_pool'
+  /** The report lacks the profile or credential revision, names another pool, or (group mode) lacks a generation. */
+  | 'reported_selection_outside_pool'
+  /** The reported profile is not a verified member of the session's group. */
+  | 'reported_member_not_in_group'
+  /** The restored selection was registered but the registry still holds no binding for the service. */
+  | 'restored_selection_did_not_bind';
+
+export type RuntimeAuthFailureSourceBindingRestorationFailure = Readonly<{
+  sessionId: string;
+  serviceId: string | null;
+  reason: RuntimeAuthFailureSourceBindingRestorationFailureReason;
+}>;
+
 type ConnectedServiceBindingSelection = ConnectedServiceBindingsV1['bindingsByServiceId'][string];
 type ConnectedBindingSelection = Extract<ConnectedServiceBindingSelection, Readonly<{ source: 'connected' }>>;
 
@@ -70,10 +91,11 @@ function readReportedSelectionInPool(
   }
   if (reportedGroupId !== pool.groupId) return null;
   if (classification.perSessionMemberHome === true) {
-    // A per-session member home runs on its own profile selection; the session's group binding
-    // must record that member as its own, or the restored registration would not be exact.
-    const memberProfileId = pool.member?.profileId ?? pool.materializedAssignment?.profileId ?? null;
-    if (memberProfileId !== profileId) return null;
+    // A per-session member home runs on its own profile selection inside the session's group. The
+    // runner reports the member it was LAUNCHED on, a fact about the live process; the recorded
+    // member may have drifted since (a re-draw, a superseded recovery; incident 2026-12-06). Any
+    // member of the group is accepted here, and the caller verifies membership with the daemon's
+    // own group read before restoring.
     return { kind: 'profile', serviceId, profileId, credentialRevision };
   }
   const generation = classification.groupGeneration;
@@ -144,8 +166,13 @@ function resolveRegistered(
  *      session), with the member the runner reports it was launched on inside that pool;
  *   3. with no recorded binding for the service, the account's default pool for spawns of this
  *      agent kind, with the runner's reported member inside it.
+ * A per-session member home is restored on the member the runner reports it was launched on, when the
+ * daemon verifies that member belongs to the session's group (incident 2026-12-06: the recorded
+ * member had drifted from the live runner's, and the backstop refused it silently).
  * A successful restore updates existing spawn options for the next registration and respawn.
  * Without spawn options, the webhook directory is used only for runtime registration.
+ * Every lost binding that is not re-established is reported to `onBindingRestorationFailed` with its
+ * reason, so no refusal is silent.
  */
 export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<{
   getTargetBySessionId: (sessionId: string) => ConnectedServiceRuntimeTarget | null;
@@ -153,6 +180,7 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
   isGroupMember: (serviceId: ConnectedServiceId, groupId: string, profileId: string) => Promise<boolean>;
   resolveAccountDefaultBindings: (tracked: TrackedSession) => Promise<ConnectedServiceBindingsV1 | null>;
   onBindingRestored?: (restoration: RuntimeAuthFailureSourceBindingRestoration, tracked: TrackedSession) => void;
+  onBindingRestorationFailed: (failure: RuntimeAuthFailureSourceBindingRestorationFailure) => void;
 }>) {
   return async function resolve(input: Readonly<{
     sessionId: string;
@@ -163,7 +191,12 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
     const serviceId = parsedServiceId.success ? parsedServiceId.data : null;
     const target = deps.getTargetBySessionId(input.sessionId);
     const registered = resolveRegistered(target, serviceId);
-    if (registered.status === 'bound' || !serviceId) return registered;
+    if (registered.status === 'bound') return registered;
+    const fail = (reason: RuntimeAuthFailureSourceBindingRestorationFailureReason): RegisteredRuntimeAuthFailureSourceResolution => {
+      deps.onBindingRestorationFailed({ sessionId: input.sessionId, serviceId: serviceId ?? null, reason });
+      return registered;
+    };
+    if (!serviceId) return fail('unknown_service');
 
     const tracked = input.tracked;
     const originalOptions = tracked.spawnOptions;
@@ -172,7 +205,7 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
         const directory = readTrimmed(tracked.happySessionMetadataFromLocalWebhook?.path);
         return directory ? { directory } : null;
       })();
-    if (!spawnOptions) return registered;
+    if (!spawnOptions) return fail('no_session_options');
     const environment = spawnOptions.environmentVariables ?? (!originalOptions && target ? target.connectedServiceSelectionsEnv : {});
     const trackedBindings = parseBindings(resolveTrackedConnectedServiceBindingsRaw(tracked));
     const recordedBindings = !originalOptions && target
@@ -222,13 +255,15 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
     if (tracked.spawnOptions !== originalOptions || deps.getTargetBySessionId(input.sessionId) !== beforeLookup) {
       return resolve(input);
     }
-    if (!pool || !selection || !memberVerified) return registered;
+    if (!pool) return fail('no_pool');
+    if (!selection) return fail('reported_selection_outside_pool');
+    if (!memberVerified) return fail('reported_member_not_in_group');
     return restore(recordedPool ? 'session_pool_binding' : 'account_default_pool', {
       environmentVariables: withSelection(environment, selection),
       connectedServices: {
         v: 1,
         bindingsByServiceId: { ...recordedBindings?.bindingsByServiceId, [serviceId]: pool },
       },
-    }) ?? registered;
+    }) ?? fail('restored_selection_did_not_bind');
   };
 }

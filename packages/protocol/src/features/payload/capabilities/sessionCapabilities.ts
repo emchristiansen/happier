@@ -42,6 +42,7 @@ export const SessionCapabilitiesSchema = lazySchema(() => z
     runtimeActivity: SessionRuntimeActivityCapabilitiesSchema.optional(),
     pendingInput: SessionPendingInputCapabilitiesSchema.optional(),
     pendingInputExactLocalId: SessionProtocolCapabilitySchema.optional(),
+    pendingTerminalHandoff: z.boolean().optional(),
   })
   .optional()
   .default(DEFAULT_SESSION_CAPABILITIES));

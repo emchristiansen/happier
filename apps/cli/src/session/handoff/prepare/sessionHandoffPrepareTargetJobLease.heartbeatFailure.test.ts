@@ -29,12 +29,14 @@ describe('sessionHandoffPrepareTargetJobLease heartbeat failure', () => {
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-handoff-prepare-heartbeat-error-'));
     const jobId = 'prepare_test_heartbeat_error';
     const ownerId = 'status-probe:heartbeat-error';
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const nowMs = 1000;
     try {
       const acquired = await tryAcquireSessionHandoffPrepareTargetJobLease({
         activeServerDir,
         jobId,
         ownerId,
-        nowMs: Date.now(),
+        nowMs,
         ttlMs: 1_000,
       });
       expect(acquired.acquired).toBe(true);
@@ -45,18 +47,19 @@ describe('sessionHandoffPrepareTargetJobLease heartbeat failure', () => {
         ownerId,
         leaseId: acquired.lease!.leaseId!,
         ttlMs: 1_000,
-        nowMs: () => Date.now(),
+        nowMs: () => nowMs + 250,
       });
 
-      await vi.waitFor(() => {
-        expect(heartbeat.getState()).toMatchObject({
-          status: 'error',
-          error: expect.objectContaining({ code: 'EIO' }),
-        });
-      });
+      vi.advanceTimersByTime(250);
       await expect(heartbeat.proof.validate()).resolves.toBe(false);
+      expect(heartbeat.getState()).toMatchObject({
+        status: 'error',
+        error: expect.objectContaining({ code: 'EIO' }),
+      });
+
       await expect(heartbeat.stop()).resolves.toMatchObject({ status: 'error' });
     } finally {
+      vi.useRealTimers();
       await rm(activeServerDir, { recursive: true, force: true });
     }
   });

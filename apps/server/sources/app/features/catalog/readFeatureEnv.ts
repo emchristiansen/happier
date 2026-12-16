@@ -5,6 +5,8 @@ import {
   PET_PACKAGE_LIMITS_V1,
   PetsEncryptedCustomPetSyncPolicySchema,
   type PetsEncryptedCustomPetSyncPolicy,
+  TIMEOUT_FLOOR_MS,
+  TIMEOUT_FLOOR_SECONDS,
 } from '@happier-dev/protocol';
 import { FEATURE_ENV_KEYS } from './featureEnvSchema';
 import { resolveEffectiveWebappBaseUrl } from '../../serverUrls/effectiveServerUrls';
@@ -25,7 +27,6 @@ export type BugReportsFeatureEnv = Readonly<{
 
 export type VoiceFeatureEnv = Readonly<{
   enabled: boolean;
-  requireSubscription: boolean;
 }>;
 
 export type ConnectedServicesFeatureEnv = Readonly<{
@@ -231,7 +232,8 @@ export function readBugReportsFeatureEnv(env: NodeJS.ProcessEnv): BugReportsFeat
         : null,
     defaultIncludeDiagnostics: parseBooleanEnv(env[FEATURE_ENV_KEYS.bugReportsDefaultIncludeDiagnostics], true),
     maxArtifactBytes: parseIntEnv(env[FEATURE_ENV_KEYS.bugReportsMaxArtifactBytes], 10 * 1024 * 1024, { min: 1024 }),
-    uploadTimeoutMs: parseIntEnv(env[FEATURE_ENV_KEYS.bugReportsUploadTimeoutMs], 120000, { min: 5000 }),
+    // Eric, 2026-12-09: timeouts are at least 60 s. The override floor was 5 s.
+    uploadTimeoutMs: parseIntEnv(env[FEATURE_ENV_KEYS.bugReportsUploadTimeoutMs], 120000, { min: TIMEOUT_FLOOR_MS }),
     acceptedArtifactKindsRaw: env[FEATURE_ENV_KEYS.bugReportsAcceptedArtifactKinds],
     contextWindowMs: parseIntEnv(env[FEATURE_ENV_KEYS.bugReportsContextWindowMs], 30 * 60 * 1000, {
       min: 1000,
@@ -241,10 +243,8 @@ export function readBugReportsFeatureEnv(env: NodeJS.ProcessEnv): BugReportsFeat
 }
 
 export function readVoiceFeatureEnv(env: NodeJS.ProcessEnv): VoiceFeatureEnv {
-  const isProduction = env.NODE_ENV === 'production';
   return {
     enabled: parseBooleanEnv(env[FEATURE_ENV_KEYS.voiceEnabled], true),
-    requireSubscription: parseBooleanEnv(env[FEATURE_ENV_KEYS.voiceRequireSubscription], isProduction),
   };
 }
 
@@ -332,6 +332,27 @@ export function readSessionAgentSwitchingFeatureEnv(env: NodeJS.ProcessEnv): Ses
 export function readSessionFoldersFeatureEnv(env: NodeJS.ProcessEnv): SessionFoldersFeatureEnv {
   return {
     foldersEnabled: parseBooleanEnv(env[FEATURE_ENV_KEYS.sessionsFoldersEnabled], true),
+  };
+}
+
+export type PlansFeatureEnv = Readonly<{
+  plansEnabled: boolean;
+  supporterEnabled: boolean;
+  /** Raw `HAPPIER_PLANS__CONFIG`; parsed only by `app/plans/plansConfig.ts`. */
+  plansConfigRaw: string | null;
+  /** Base-tier pin limit; null = no plan limit (the structural 1,000 ceiling still applies). */
+  sessionPinsMax: number | null;
+}>;
+
+export function readPlansFeatureEnv(env: NodeJS.ProcessEnv): PlansFeatureEnv {
+  const rawConfig = env[FEATURE_ENV_KEYS.plansConfig]?.trim();
+  const rawPins = env[FEATURE_ENV_KEYS.sessionPinsMax]?.trim();
+  const pins = rawPins && /^\d+$/.test(rawPins) ? Number(rawPins) : null;
+  return {
+    plansEnabled: parseBooleanEnv(env[FEATURE_ENV_KEYS.plansEnabled], true),
+    supporterEnabled: parseBooleanEnv(env[FEATURE_ENV_KEYS.supporterEnabled], true),
+    plansConfigRaw: rawConfig ? rawConfig : null,
+    sessionPinsMax: pins !== null && Number.isSafeInteger(pins) ? pins : null,
   };
 }
 
@@ -461,7 +482,8 @@ export function readAuthMtlsFeatureEnv(env: NodeJS.ProcessEnv): AuthMtlsFeatureE
       .filter(Boolean),
   );
 
-  const claimTtlSeconds = parseIntEnv(env[FEATURE_ENV_KEYS.authMtlsClaimTtlSeconds], 60, { min: 10, max: 3600 });
+  // Eric, 2026-12-09: timeouts are at least 60 s. The override floor was 10 s.
+  const claimTtlSeconds = parseIntEnv(env[FEATURE_ENV_KEYS.authMtlsClaimTtlSeconds], 60, { min: TIMEOUT_FLOOR_SECONDS, max: 3600 });
 
   return {
     enabled,

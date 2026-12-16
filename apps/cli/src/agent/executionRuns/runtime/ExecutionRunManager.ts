@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { AgentBackend } from '@/agent/core/AgentBackend';
 import type { ACPProvider } from '@/api/session/sessionMessageTypes';
 import type { AcpSendFn } from '@/agent/acp/bridge/acpSessionForwarding';
@@ -61,12 +62,14 @@ import { logger } from '@/ui/logger';
 import { disposeExecutionRunBackendController } from './settleExecutionRunControllerOccurrence';
 import type { ResumedExecutionRunBackend } from './resumeBackendController';
 
+// Eric, 2026-12-09: timeouts are at least 60 s. The default was 20 s and an override could go to 1 ms; expiry returns
+// `execution_run_busy`, and the sender may re-send.
 function readBoundedExternalSendAckTimeoutMs(): number {
   const raw = process.env.HAPPIER_EXECUTION_RUN_BOUNDED_SEND_ACK_TIMEOUT_MS;
-  if (typeof raw !== 'string' || raw.trim().length === 0) return 20_000;
+  if (typeof raw !== 'string' || raw.trim().length === 0) return TIMEOUT_FLOOR_MS;
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return 20_000;
-  return Math.min(parsed, 120_000);
+  if (!Number.isFinite(parsed) || parsed < 1) return TIMEOUT_FLOOR_MS;
+  return Math.max(TIMEOUT_FLOOR_MS, Math.min(parsed, 120_000));
 }
 
 function requestedConfigurationForRun(run: ExecutionRunState) {

@@ -1,6 +1,7 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { resolveCodexSessionBackendMode } from '@happier-dev/agents';
 
-import { withCodexAppServerClient } from '../client/withCodexAppServerClient';
+import { withCodexAppServerClient, type CodexAppServerClientLifecycle } from '../client/withCodexAppServerClient';
 import type { CodexAppServerClient } from '../client/createCodexAppServerClient';
 import { resolveCodexAppServerProcessEnvFromMetadata } from '../resolveCodexAppServerProcessEnv';
 
@@ -12,7 +13,8 @@ export type CodexAppServerControlClientResult<T> =
         error: string;
     }>;
 
-const MIN_CONTROL_RPC_TIMEOUT_MS = 250;
+// Eric, 2026-12-09: timeouts are at least 60 s (the floor was 250 ms).
+const MIN_CONTROL_RPC_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const MAX_CONTROL_RPC_TIMEOUT_MS = 60_000;
 
 function resolveControlRpcTimeoutMs(timeoutMs: number | null | undefined): number | null {
@@ -45,9 +47,8 @@ export async function withCodexAppServerControlClient<T>(params: Readonly<{
     processEnv?: NodeJS.ProcessEnv;
     timeoutMs?: number | null;
     run: (client: CodexAppServerClient) => Promise<T>;
-    signal?: AbortSignal;
     onCleanup?: (cleanup: () => Promise<void>) => void;
-}>): Promise<CodexAppServerControlClientResult<T>> {
+}> & CodexAppServerClientLifecycle): Promise<CodexAppServerControlClientResult<T>> {
     const backendMode = resolveCodexSessionBackendMode({
         metadata: params.metadata ?? null,
         accountSettings: params.accountSettings ?? null,
@@ -63,7 +64,7 @@ export async function withCodexAppServerControlClient<T>(params: Readonly<{
     let clientStarted = false;
     try {
         const value = await withCodexAppServerClient({
-            signal: params.signal,
+            ...(params.lifetime ? { lifetime: params.lifetime } : { signal: params.signal }),
             onCleanup: params.onCleanup,
             cwd: params.cwd,
             processEnv: await buildControlProcessEnv({

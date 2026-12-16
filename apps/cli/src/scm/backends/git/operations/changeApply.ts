@@ -6,6 +6,7 @@ import { runScmCommand } from '../../../runtime';
 import { applyValidatedGitPatch } from './applyValidatedGitPatch';
 import { toLiteralPathspec } from '../literalPathspec';
 import { normalizePaths } from './normalizePaths';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export async function gitChangeInclude(input: {
     context: ScmBackendContext;
@@ -44,7 +45,7 @@ export async function gitChangeInclude(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['add', '--', ...normalized.normalizedPaths.map(toLiteralPathspec)],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return include.success
         ? { success: true, stdout: include.stdout, stderr: include.stderr }
@@ -94,7 +95,7 @@ export async function gitChangeExclude(input: {
         bin: 'git',
         cwd: context.cwd,
         args: ['reset', '--', ...normalized.normalizedPaths.map(toLiteralPathspec)],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
     });
     return exclude.success
         ? { success: true, stdout: exclude.stdout, stderr: exclude.stderr }

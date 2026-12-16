@@ -32,7 +32,14 @@ type RuntimeActivitySnapshotEventSocket = Readonly<{
 
 type RuntimeActivitySnapshotPresence = ReturnType<typeof createSessionPublisherPresence>;
 
-const releasedAliveOperationTails = new WeakMap<object, Promise<void>>();
+/**
+ * The tail of each session's released heartbeat and close operations, per presence owner. Keyed by
+ * session, so one session's slow database work never delays another session's heartbeat; within a
+ * session, alive and close stay in arrival order across its sockets. (Keyed by the presence
+ * singleton alone, every session's heartbeat queued behind every other's: in the 2026-12-03 relay
+ * stall that chain kept fences stale for minutes after the database recovered.)
+ */
+const releasedAliveOperationTails = new WeakMap<object, Map<string, Promise<void>>>();
 /**
  * Backoff after an attempt that did not persist. The first unproductive attempt retries on the very
  * next heartbeat so a one-off transient failure recovers immediately; consecutive ones back off
@@ -53,11 +60,23 @@ function resolveReleasedAliveRetryBackoffMs(consecutiveUnproductiveAttempts: num
 
 async function serializeReleasedAliveOperation<T>(
     presence: RuntimeActivitySnapshotPresence,
+    sessionId: string,
     operation: () => Promise<T>,
 ): Promise<T> {
-    const prior = releasedAliveOperationTails.get(presence) ?? Promise.resolve();
+    let tails = releasedAliveOperationTails.get(presence);
+    if (!tails) {
+        tails = new Map();
+        releasedAliveOperationTails.set(presence, tails);
+    }
+    const prior = tails.get(sessionId) ?? Promise.resolve();
     const result = prior.catch(() => {}).then(operation);
-    releasedAliveOperationTails.set(presence, result.then(() => {}, () => {}));
+    const tail = result.then(() => {}, () => {});
+    tails.set(sessionId, tail);
+    const sessionTails = tails;
+    void tail.then(() => {
+        // Drop a settled tail so the map holds only sessions with work queued.
+        if (sessionTails.get(sessionId) === tail) sessionTails.delete(sessionId);
+    });
     return await result;
 }
 
@@ -242,6 +261,7 @@ export function registerSessionRuntimeActivitySnapshotSocketEvent(params: Readon
         try {
             const result = await serializeReleasedAliveOperation(
                 params.presence,
+                params.binding.sessionId,
                 async () => await params.presence.closePublisher({ socket: params.socket }),
             );
             if (result.status === 'closed') {
@@ -286,7 +306,7 @@ export function registerSessionRuntimeActivitySnapshotSocketEvent(params: Readon
         let observedAtMs = pendingLegacyAliveAtMs;
         legacyAliveInFlight = true;
         try {
-            const persisted = await serializeReleasedAliveOperation(params.presence, async () => {
+            const persisted = await serializeReleasedAliveOperation(params.presence, params.binding.sessionId, async () => {
                 if (legacyAliveStopped) return { status: 'unchanged' as const };
                 // Coalesce until shared admission. A queued close may clear pending observations,
                 // but the accepted alive still precedes that close using its genuine receipt time.
@@ -352,6 +372,7 @@ export function registerSessionRuntimeActivitySnapshotSocketEvent(params: Readon
         try {
             const result = await serializeReleasedAliveOperation(
                 params.presence,
+                params.binding.sessionId,
                 async () => await params.presence.closePublisher({ socket: params.socket }),
             );
             if (result.status !== 'closed') return;

@@ -612,8 +612,6 @@ export const ConnectedServiceAuthGroupSoftmaxTemperatureSchema = lazySchema(() =
 export const ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema = lazySchema(() => z.number().finite().min(0.1).max(100));
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE = 1.5;
 export const CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_OFFSET_PERCENT = 10;
-/** Services that may use a per-session strategy (per_session_softmax, per_session_uniform) in version 1. */
-export const CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS = Object.freeze(['claude-subscription', 'openai-codex'] as const);
 
 export const ConnectedServiceAuthGroupPolicyV1Schema = lazySchema(() => z
     .object({
@@ -892,6 +890,12 @@ const ConnectedServiceAuthGroupMemberRuntimeStatePatchV1Schema = lazySchema(() =
     .object({
         profileId: ConnectedServiceProfileIdSchema,
         state: ConnectedServiceAuthGroupMemberStateV1Schema,
+        /**
+         * Commit this member's state only while its stored credential still has this revision. A
+         * writer whose change is proved by one credential (an answered quota read lifting an
+         * authentication failure) names it, so a credential stored since keeps its own state.
+         */
+        expectedCredentialRevision: ConnectedServiceCredentialRevisionV1Schema.optional(),
     })
     .strict());
 
@@ -937,6 +941,7 @@ export const ConnectedServiceAuthGroupErrorCodeV1Schema = lazySchema(() => z.enu
     'connect_group_generation_required',
     'connect_group_runtime_state_revision_conflict',
     'connect_group_runtime_state_revision_required',
+    'connect_group_member_credential_revision_conflict',
     'connect_group_fallback_disabled',
     'connect_group_runtime_fallback_unsupported',
     'connect_credential_referenced_by_group',
@@ -1020,7 +1025,7 @@ export const ConnectedServiceAssignmentReservationPutResponseV1Schema = lazySche
     .object({
         reservationRevision: z.number().int().min(0),
         reservation: ConnectedServiceAssignmentReservationV1Schema,
-        outcome: z.enum(['created', 'updated', 'unchanged']),
+        outcome: z.enum(['created', 'unchanged']),
     })
     .strict());
 
@@ -1037,6 +1042,45 @@ export const ConnectedServiceAssignmentReservationDeleteResponseV1Schema = lazyS
 
 export type ConnectedServiceAssignmentReservationDeleteResponseV1 = z.infer<
     typeof ConnectedServiceAssignmentReservationDeleteResponseV1Schema
+>;
+
+/**
+ * Lease renewal of one owner machine's reservations in one group, in a single transaction. Each named
+ * decision gets the request's `leaseUntilMs` and its given state. A renewal never creates a row and never
+ * changes a row's target, so it changes no reservation count and leaves `reservationRevision` unchanged.
+ */
+export const ConnectedServiceAssignmentReservationRenewRequestV1Schema = lazySchema(() => z
+    .object({
+        ownerMachineId: z.string().min(1),
+        leaseUntilMs: z.number().int().nonnegative(),
+        statesByDecisionId: z.record(ConnectedServiceAssignmentReservationDecisionIdSchema, ConnectedServiceAssignmentReservationStateV1Schema),
+    })
+    .strict());
+
+export type ConnectedServiceAssignmentReservationRenewRequestV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewRequestV1Schema
+>;
+
+/**
+ * Per-decision renewal outcome: `renewed` (its lease and state were written), `gone` (no live row: it
+ * lapsed or was released; nothing was written) or `not_owned` (the row belongs to another machine;
+ * nothing was written).
+ */
+export const ConnectedServiceAssignmentReservationRenewOutcomeV1Schema = lazySchema(() => z.enum(['renewed', 'gone', 'not_owned']));
+
+export type ConnectedServiceAssignmentReservationRenewOutcomeV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewOutcomeV1Schema
+>;
+
+export const ConnectedServiceAssignmentReservationRenewResponseV1Schema = lazySchema(() => z
+    .object({
+        reservationRevision: z.number().int().min(0),
+        outcomesByDecisionId: z.record(ConnectedServiceAssignmentReservationDecisionIdSchema, ConnectedServiceAssignmentReservationRenewOutcomeV1Schema),
+    })
+    .strict());
+
+export type ConnectedServiceAssignmentReservationRenewResponseV1 = z.infer<
+    typeof ConnectedServiceAssignmentReservationRenewResponseV1Schema
 >;
 
 /** HTTP 409 body for a definite reservation conflict: nothing was stored. */

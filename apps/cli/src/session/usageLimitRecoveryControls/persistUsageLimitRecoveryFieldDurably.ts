@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY,
   SessionUsageLimitRecoveryV1Schema,
+  type SessionUsageLimitRecoveryV1,
 } from '@happier-dev/protocol';
 
 import type { Credentials } from '@/persistence';
@@ -10,6 +11,7 @@ import { updateSessionMetadataWithRetry } from '@/session/metadata/updateSession
 import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 import {
   hasSameUsageLimitRecoveryIdentity,
+  isPendingUsageLimitRecoveryStatus,
   mergeUsageLimitRecoveryIntent,
   mergeUsageLimitRecoveryExplicitRearm,
   mergeUsageLimitRecoveryRearm,
@@ -58,6 +60,74 @@ export function cancelLatestUsageLimitRecoveryInMetadataAfterExplicitStop(
       nextCheckAtMs: null,
     },
   };
+}
+
+/**
+ * What a completed account switch settles. The session now runs on the account it was moved to,
+ * so a usage-limit recovery that was waiting for, or gave up on, the previous account no longer
+ * describes the session. Only the recovery read before the switch began is settled, matched by
+ * its full identity (fingerprint, arming time and runtime-auth attempt id): one armed since, even
+ * in the same millisecond, belongs to a limit seen on the new account and stays.
+ */
+export type UsageLimitRecoveryIdentity = Readonly<Pick<SessionUsageLimitRecoveryV1,
+  'issueFingerprint' | 'armedAtMs' | 'runtimeAuthRecoveryAttemptId'>>;
+
+/** The session's recovery as read before a switch began. */
+export type PreSwitchUsageLimitRecovery =
+  | Readonly<{ kind: 'none' }>
+  | Readonly<{ kind: 'present'; identity: UsageLimitRecoveryIdentity }>;
+
+export function readPreSwitchUsageLimitRecovery(metadata: Record<string, unknown>): PreSwitchUsageLimitRecovery {
+  const parsed = SessionUsageLimitRecoveryV1Schema.safeParse(metadata[SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]);
+  if (!parsed.success) return { kind: 'none' };
+  const { issueFingerprint, armedAtMs, runtimeAuthRecoveryAttemptId } = parsed.data;
+  return { kind: 'present', identity: { issueFingerprint, armedAtMs,
+    ...(runtimeAuthRecoveryAttemptId === undefined ? {} : { runtimeAuthRecoveryAttemptId }) } };
+}
+
+export type UsageLimitRecoveryAccountSwitchSettlement =
+  | Readonly<{ kind: 'nothing_to_settle' }>
+  | Readonly<{ kind: 'settled'; settled: SessionUsageLimitRecoveryV1 }>;
+
+export function settleUsageLimitRecoveryInMetadataAfterAccountSwitch(
+  metadata: Record<string, unknown>,
+  preSwitchRecovery: UsageLimitRecoveryIdentity,
+): Readonly<{ metadata: Record<string, unknown>; settlement: UsageLimitRecoveryAccountSwitchSettlement }> {
+  const parsed = SessionUsageLimitRecoveryV1Schema.safeParse(
+    metadata[SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY],
+  );
+  if (
+    !parsed.success
+    || !hasSameUsageLimitRecoveryIdentity(parsed.data, preSwitchRecovery)
+    || (!isPendingUsageLimitRecoveryStatus(parsed.data.status) && parsed.data.status !== 'exhausted')
+  ) return { metadata, settlement: { kind: 'nothing_to_settle' } };
+  const settled: SessionUsageLimitRecoveryV1 = { ...parsed.data, status: 'cancelled', nextCheckAtMs: null };
+  return {
+    metadata: { ...metadata, [SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]: settled },
+    settlement: { kind: 'settled', settled },
+  };
+}
+
+export async function persistUsageLimitRecoverySettlementAfterAccountSwitch(params: Readonly<{
+  token: string;
+  credentials: Credentials;
+  sessionId: string;
+  rawSession: RawSessionRecord;
+  preSwitchRecovery: UsageLimitRecoveryIdentity;
+}>): Promise<UsageLimitRecoveryAccountSwitchSettlement> {
+  let settlement: UsageLimitRecoveryAccountSwitchSettlement = { kind: 'nothing_to_settle' };
+  await updateSessionMetadataWithRetry({
+    token: params.token,
+    credentials: params.credentials,
+    sessionId: params.sessionId,
+    rawSession: params.rawSession,
+    updater: (latestMetadata) => {
+      const next = settleUsageLimitRecoveryInMetadataAfterAccountSwitch(latestMetadata, params.preSwitchRecovery);
+      settlement = next.settlement;
+      return next.metadata;
+    },
+  });
+  return settlement;
 }
 
 export function mergeUsageLimitRecoveryFieldIntoMetadata(input: Readonly<{

@@ -38,7 +38,7 @@ describe('ensureSessionInfoBeforeSwitch', () => {
       message: 'Waiting for Claude session to initialize before switching…',
     });
     expect(waitForSessionFound).toHaveBeenCalledWith({
-      timeoutMs: 2000,
+      timeoutMs: 60_000, // TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s; was 2 s)
       requireTranscriptPath: true,
     });
   });

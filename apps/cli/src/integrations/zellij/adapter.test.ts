@@ -159,7 +159,7 @@ describe('createZellijTerminalHostAdapter', () => {
     });
     });
 
-  it('gives startup a load-tolerant deadline without lengthening routine liveness probes', async () => {
+  it('gives startup and routine liveness probes the 60 s timeout floor', async () => {
     let listCount = 0;
     const attachTimeouts: number[] = [];
     const runTimeouts: number[] = [];
@@ -204,7 +204,7 @@ describe('createZellijTerminalHostAdapter', () => {
     expect(runTimeouts).toEqual([60_000]);
 
     await adapter.evaluateLiveness(handle);
-    expect(listTimeouts.at(-1)).toBe(15_000);
+    expect(listTimeouts.at(-1)).toBe(60_000);
   });
 
   it('adopts an existing live zellij host without running a new command', async () => {

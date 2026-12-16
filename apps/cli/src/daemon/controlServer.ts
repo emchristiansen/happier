@@ -1,3 +1,5 @@
+import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
+import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 /**
@@ -78,6 +80,7 @@ import { continueSessionWithReplay } from '@/session/replay/continueWithReplay';
 import { readAuthenticationStatus } from '@/api/client/httpStatusError';
 import {
   CONNECTED_SERVICE_INTERNAL_ASSIGNMENT_FIELD_FORBIDDEN_ERROR,
+  ConnectedServiceCredentialRevisionV1Schema,
   ConnectedServiceIdSchema,
   ConnectedServiceQuotaRecoveryCreditConsumeRequestV1Schema,
   ConnectedServiceQuotaSnapshotV1Schema,
@@ -121,6 +124,8 @@ import {
   type ConnectedServiceTurnLifecycleResult,
   NATIVE_PROVIDER_TURN_SOURCE_HEADER,
   TURN_COMPLETION_CONTRACT_HEADER,
+  RUNNER_BOUNDARY_SOURCE_HEADER,
+  type RunnerBoundarySource,
   readTurnCompletionContract,
   type TurnCompletionContract,
   readNativeProviderTurnSource,
@@ -144,6 +149,7 @@ import {
   SESSION_STARTED_READINESS_NOT_READY_ERROR_CODES,
   type SessionStartedRunnerReport,
 } from './sessionStartedReadiness';
+import { ConnectedServiceNativeSourceProvenanceError } from './connectedServices/materialize/providerMaterializerTypes';
 import { lazySchema } from '@happier-dev/protocol';
 import {
   rejectConnectedServiceInternalAssignmentInput,
@@ -365,6 +371,7 @@ function resolveDaemonControlBodyLimitBytes(): number {
 }
 
 export type RuntimeAuthFailureReportBody = Readonly<{
+  reportingPid?: number;
   reportId?: string;
   sessionId: string;
   switchesThisTurn?: number;
@@ -506,6 +513,7 @@ export function createRuntimeAuthFailureReportIntake({
     >>> | undefined;
     try {
       sourceAuthorization = await authorizeConnectedServiceRuntimeAuthFailure?.({
+        ...(body.reportingPid ? { reportingPid: body.reportingPid } : {}),
         sessionId,
         classification,
       });
@@ -528,6 +536,21 @@ export function createRuntimeAuthFailureReportIntake({
     const deferToScheduler = adoptedSuccessor && Boolean(runtimeAuthRecoveryScheduler?.beginClassifiedFailure);
     const isRuntimeAuthRecoveryOwnedFailure = deferToScheduler || !isTemporaryRetryOwnedConnectedServiceRuntimeFailure(classification);
     if (sourceAuthorization && sourceAuthorization.status !== 'authorized' && !deferToScheduler) {
+      // Such a report starts no recovery. Say so, with the verdict: a usage limit refused here leaves
+      // its session on the spent account, and a silent refusal cannot be told apart from no report
+      // (incident 2026-12-09, adulting's 05:27:24 report left no trace).
+      logger.info('[CONTROL SERVER] Connected-service runtime auth report not authorized for recovery', {
+        sessionId,
+        serviceId: classification.serviceId,
+        groupId: classification.groupId,
+        profileId: classification.profileId,
+        failureKind: classification.kind,
+        authorization: sourceAuthorization.status,
+        reportingPid: body.reportingPid ?? null,
+        generation: classification.groupGeneration ?? null,
+        credentialRevision: ConnectedServiceCredentialRevisionV1Schema.safeParse(classification.credentialRevision).data ?? null,
+        ...('reason' in sourceAuthorization ? { reason: sourceAuthorization.reason } : {}),
+      });
       const result = await handleConnectedServiceRuntimeAuthFailure({
         sessionId,
         switchesThisTurn,
@@ -753,6 +776,11 @@ export function createRuntimeAuthFailureReportIntake({
         }),
         kind: classification.kind,
         error: diagnostic,
+        // Which homes a native-source refusal looked at (paths are not secrets; the sanitized
+        // message above redacts them, which hid the refused home on 2026-12-08).
+        ...(error instanceof ConnectedServiceNativeSourceProvenanceError
+          ? { nativeSourceProvenance: { code: error.code, refusedHome: error.targetRoot, ...(error.provenance ?? {}) } }
+          : {}),
       });
       if (canSettleRecoveryAttempt && runtimeAuthRecoveryScheduler?.enqueueHandlerFailure) {
         try {
@@ -808,6 +836,7 @@ export function createDaemonControlApp({
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   resolveConnectedServiceRuntimeAuthResumePromptMode,
+  handleClaudeProviderTaskActivity,
   handleConnectedServiceTurnLifecycle,
   handleConnectedServiceUsageLimitWaitResumeCancel,
   handleSessionConnectedServiceAuthSwitch,
@@ -875,6 +904,7 @@ export function createDaemonControlApp({
     sourceAuthorization?: RuntimeAuthFailureSourceAuthorization;
   }>) => Promise<unknown>;
   authorizeConnectedServiceRuntimeAuthFailure?: (input: Readonly<{
+    reportingPid?: number;
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization>;
@@ -888,10 +918,12 @@ export function createDaemonControlApp({
   // stopping), runtime-auth recovery handlers MUST NOT run switch/restart/continuation:
   // post-shutdown work can never reach provider-outcome proof and races a dying endpoint.
   isShuttingDown?: () => boolean;
+  handleClaudeProviderTaskActivity?: (report: { sessionId: string; pid: number }) => void;
   handleConnectedServiceTurnLifecycle?: (
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -900,7 +932,7 @@ export function createDaemonControlApp({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;
@@ -1076,6 +1108,24 @@ export function createDaemonControlApp({
       return { ok: false as const, errorCode: 'quota_recovery_inspection_unavailable' as const };
     }
     return inspectSessionQuotaRecovery(request.body);
+  });
+
+  typed.post('/session/switch-account', {
+    schema: { body: SessionSwitchAccountRequestSchema },
+    preHandler: requireAuth,
+  }, async (request, reply) => {
+    if (!handleSessionConnectedServiceAuthSwitch) return reply.code(501).send({ ok: false, errorCode: 'handler_unavailable' });
+    const { sessionId, serviceId, target } = request.body;
+    const tracked = getChildren().find(child => child.happySessionId === sessionId);
+    if (!tracked) return { ok: false, errorCode: 'session_not_found' };
+    const backend = resolveTrackedSessionBackendTarget(tracked);
+    if (backend?.kind !== 'builtInAgent') return { ok: false, errorCode: 'provider_resume_unsupported' };
+    // Even the current group needs admission because its member may now be held or spent.
+    return handleSessionConnectedServiceAuthSwitch({
+      sessionId,
+      agentId: backend.agentId,
+      bindings: { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', ...target } } },
+    }, serviceId);
   });
 
   typed.post('/connected-service-auth/session/switch', {
@@ -1285,6 +1335,7 @@ export function createDaemonControlApp({
   typed.post('/connected-service-runtime-auth/failure', {
     schema: {
       body: z.object({
+        reportingPid: z.number().int().positive().optional(),
         reportId: z.string().min(1).max(256).optional(),
         originDaemonExecutionGenerationV1: z.string().min(1).max(256).optional(),
         sessionId: z.string().min(1),
@@ -1344,6 +1395,14 @@ export function createDaemonControlApp({
     return result;
   });
 
+  typed.post('/claude-provider-task-activity', {
+    schema: { body: z.object({ sessionId: z.string().min(1), pid: z.number().int().positive() }).strict() },
+    preHandler: requireAuth,
+  }, async (request) => {
+    handleClaudeProviderTaskActivity?.(request.body);
+    return { ok: true };
+  });
+
   typed.post('/connected-service-turn-lifecycle', {
     schema: {
       body: ConnectedServiceTurnLifecycleRequestBodySchema,
@@ -1369,10 +1428,13 @@ export function createDaemonControlApp({
       };
     }
     const nativeProviderSource = readNativeProviderTurnSource(request.headers[NATIVE_PROVIDER_TURN_SOURCE_HEADER]);
+    const runnerBoundarySource = request.headers[RUNNER_BOUNDARY_SOURCE_HEADER];
     const turnCompletionContract = readTurnCompletionContract(request.headers[TURN_COMPLETION_CONTRACT_HEADER]);
     const result = await handleConnectedServiceTurnLifecycle({
       sessionId: request.body.sessionId,
       event: request.body.event,
+      ...(runnerBoundarySource === 'runner' || runnerBoundarySource === 'acp' ? { runnerBoundarySource } : {}),
+      ...(request.body.acpPromptStopReason ? { acpPromptStopReason: request.body.acpPromptStopReason } : {}),
       ...(request.body.terminalStatus ? { terminalStatus: request.body.terminalStatus } : {}),
       ...(nativeProviderSource ? { nativeProviderSource } : {}),
       ...(turnCompletionContract ? { turnCompletionContract } : {}),
@@ -2433,6 +2495,7 @@ export function startDaemonControlServer({
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   resolveConnectedServiceRuntimeAuthResumePromptMode,
+  handleClaudeProviderTaskActivity,
   handleConnectedServiceTurnLifecycle,
   handleConnectedServiceUsageLimitWaitResumeCancel,
   handleSessionConnectedServiceAuthSwitch,
@@ -2493,6 +2556,7 @@ export function startDaemonControlServer({
     sourceAuthorization?: RuntimeAuthFailureSourceAuthorization;
   }>) => Promise<unknown>;
   authorizeConnectedServiceRuntimeAuthFailure?: (input: Readonly<{
+    reportingPid?: number;
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization>;
@@ -2503,10 +2567,12 @@ export function startDaemonControlServer({
   runtimeAuthRecoveryScheduler?: RuntimeAuthRecoverySchedulerForControlServer;
   runtimeAuthFailureReportIntake?: (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult>;
   isShuttingDown?: () => boolean;
+  handleClaudeProviderTaskActivity?: (report: { sessionId: string; pid: number }) => void;
   handleConnectedServiceTurnLifecycle?: (
     input: ConnectedServiceTurnLifecycleRequestBody & {
       nativeProviderSource?: NativeProviderTurnSource;
       turnCompletionContract?: TurnCompletionContract;
+      runnerBoundarySource?: RunnerBoundarySource;
     },
   ) => Promise<ConnectedServiceTurnLifecycleResult>;
   // QAE-1: user "Stop waiting" propagation — cancels the daemon-side durable
@@ -2515,7 +2581,7 @@ export function startDaemonControlServer({
     sessionId: string;
     attemptId: string;
   }>) => Promise<unknown>;
-  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>) => Promise<unknown>;
+  handleSessionConnectedServiceAuthSwitch?: (input: Readonly<SessionConnectedServiceAuthSwitchRpcParams>, drawForService?: ConnectedServiceId) => Promise<unknown>;
   inspectSessionQuotaRecovery?: (input: Readonly<{ sessionId: string; requestId?: string }>) => unknown;
   beginQuotaFailureSource?: (input: Readonly<{ sessionId: string;
     classification: Pick<ConnectedServiceRuntimeFailureClassification, 'kind' | 'serviceId' | 'profileId'>;
@@ -2575,6 +2641,7 @@ export function startDaemonControlServer({
       handleConnectedServiceRuntimeAuthFailure,
       authorizeConnectedServiceRuntimeAuthFailure,
       resolveConnectedServiceRuntimeAuthResumePromptMode,
+      handleClaudeProviderTaskActivity,
       handleConnectedServiceTurnLifecycle,
       handleConnectedServiceUsageLimitWaitResumeCancel,
       handleSessionConnectedServiceAuthSwitch,

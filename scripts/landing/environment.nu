@@ -11,6 +11,8 @@
 #   keeps the PATH it was given.
 
 def main [] {
+  # Stack readiness verifies ownership of real listeners through lsof.
+  if (which lsof | is-empty) { error make {msg: "Stack listener ownership tests require lsof in the landing pin"} }
   let engines = (which schema-engine | get 0.path | path dirname | path dirname)
   with-env {
     PRISMA_SCHEMA_ENGINE_BINARY: $"($engines)/bin/schema-engine"

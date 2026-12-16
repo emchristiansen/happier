@@ -5,7 +5,7 @@ import { resolveConnectedServiceQuotasDaemonOptions } from './resolveConnectedSe
 describe('resolveConnectedServiceQuotasDaemonOptions', () => {
   it('defaults fetch timeout when unset', () => {
     const opts = resolveConnectedServiceQuotasDaemonOptions({});
-    expect(opts.fetchTimeoutMs).toBe(15_000);
+    expect(opts.fetchTimeoutMs).toBe(60_000);
     expect(opts.discoveryEnabled).toBe(true);
     expect(opts.discoveryIntervalMs).toBe(15 * 60_000);
     expect(opts.failureBackoffMinMs).toBe(30_000);
@@ -17,9 +17,9 @@ describe('resolveConnectedServiceQuotasDaemonOptions', () => {
 
   it('uses provided fetch timeout when valid', () => {
     const opts = resolveConnectedServiceQuotasDaemonOptions({
-      HAPPIER_CONNECTED_SERVICES_QUOTAS_FETCH_TIMEOUT_MS: '12345',
+      HAPPIER_CONNECTED_SERVICES_QUOTAS_FETCH_TIMEOUT_MS: '90000',
     });
-    expect(opts.fetchTimeoutMs).toBe(12_345);
+    expect(opts.fetchTimeoutMs).toBe(90_000);
   });
 
   it('clamps fetch timeout to bounds', () => {
@@ -38,7 +38,7 @@ describe('resolveConnectedServiceQuotasDaemonOptions', () => {
     const opts = resolveConnectedServiceQuotasDaemonOptions({
       HAPPIER_CONNECTED_SERVICES_QUOTAS_FETCH_TIMEOUT_MS: 'nope',
     });
-    expect(opts.fetchTimeoutMs).toBe(15_000);
+    expect(opts.fetchTimeoutMs).toBe(60_000);
   });
 
   it('parses discovery options from env', () => {

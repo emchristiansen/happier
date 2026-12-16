@@ -10,6 +10,7 @@ import {
     ConnectedServiceAuthGroupReaderCapabilitiesQueryV1Schema,
     ConnectedServiceAuthGroupStateV1Schema,
     ConnectedServiceAuthGroupV1Schema,
+    ConnectedServiceCredentialRevisionV1Schema,
     ConnectedServiceIdSchema,
     ConnectedServiceProfileIdSchema,
 } from "@happier-dev/protocol";
@@ -87,6 +88,7 @@ const RuntimeStateMemberPatchBodySchema = z
     .object({
         profileId: ConnectedServiceProfileIdSchema,
         state: ConnectedServiceAuthGroupMemberStateV1Schema,
+        expectedCredentialRevision: ConnectedServiceCredentialRevisionV1Schema.optional(),
     })
     .strict();
 

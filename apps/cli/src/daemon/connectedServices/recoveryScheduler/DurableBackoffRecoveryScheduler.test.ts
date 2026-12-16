@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { logger } from '@/ui/logger';
 import { DurableBackoffRecoveryScheduler } from './DurableBackoffRecoveryScheduler';
 import { createRecoveryIntentFileStore } from './recoveryIntentFileStore';
 
@@ -696,8 +697,9 @@ describe('DurableBackoffRecoveryScheduler', () => {
     }
   });
 
-  it('prunes stale terminal recovery intents before durable writes', async () => {
+  it.each([false, true])('throttles terminal pruning and preserves writes after prune failure (%s)', async (fails) => {
     vi.useFakeTimers();
+    const warn = vi.spyOn(logger, 'warn');
     try {
       const written = new Map<string, TestIntent>([
         ['old-cancelled', { ...createIntent(), status: 'cancelled', nextRetryAtMs: null, terminalAtMs: 1_000 }],
@@ -705,6 +707,7 @@ describe('DurableBackoffRecoveryScheduler', () => {
         ['active-waiting', { ...createIntent(), nextRetryAtMs: 12_000 }],
       ]);
       const pruned: string[] = [];
+      let pruneCalls = 0;
       const scheduler = new DurableBackoffRecoveryScheduler<TestIntent>({
         nowMs: () => 10_000,
         baseBackoffMs: 100,
@@ -719,6 +722,8 @@ describe('DurableBackoffRecoveryScheduler', () => {
             written.set(key, intent);
           },
           prune: (predicate) => {
+            pruneCalls++;
+            if (fails) throw new Error('prune unavailable');
             const removed: string[] = [];
             for (const [recoveryKey, value] of written.entries()) {
               if (!predicate({ recoveryKey, value })) continue;
@@ -762,12 +767,16 @@ describe('DurableBackoffRecoveryScheduler', () => {
 
       await scheduler.upsert({ sessionId: 'new-session', intent: createIntent() });
 
-      expect(pruned).toEqual(['old-cancelled']);
-      expect(written.has('old-cancelled')).toBe(false);
+      await scheduler.upsert({ sessionId: 'second-session', intent: createIntent() });
+      expect(pruneCalls).toBe(1);
+      if (fails) expect(warn).toHaveBeenCalledWith(expect.stringContaining('prune'), expect.anything());
+      expect(pruned).toEqual(fails ? [] : ['old-cancelled']);
+      expect(written.has('old-cancelled')).toBe(fails);
       expect(written.has('fresh-exhausted')).toBe(true);
       expect(written.has('active-waiting')).toBe(true);
       expect(written.has('new-session')).toBe(true);
     } finally {
+      warn.mockRestore();
       vi.useRealTimers();
     }
   });

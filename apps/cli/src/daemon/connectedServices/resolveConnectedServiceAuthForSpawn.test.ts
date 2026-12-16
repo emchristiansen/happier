@@ -6,6 +6,12 @@ import { randomBytes } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createIsolatedConnectedServicesTestDir,
+  createIsolatedProviderHomeEnv,
+  removeIsolatedConnectedServicesTestDirs,
+} from '@/testkit/connectedServices/isolatedConnectedServicesTestDirs';
+
 
 import {
   buildProviderAccountUsageRecordId,
@@ -28,14 +34,32 @@ import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from './descriptors/connectedAccountD
 import {
   ConnectedServiceSpawnCredentialRefreshError,
   ConnectedServiceSpawnMaterializationError,
+  admitConnectedServiceAuthForSpawnOfExactBindings,
   persistMaterializationFailureCredentialHealthForSpawn,
-  resolveConnectedServiceAuthForSpawn,
+  resolveConnectedServiceAuthForSpawnOfExactBindings,
 } from './resolveConnectedServiceAuthForSpawn';
 import { NEW_CALLER_SPAWN_NATIVE_SOURCE } from '@/daemon/connectedServices/connectedServiceSpawnNativeSource';
 import type { ConnectedServicesMaterializationDiagnostic } from './materialize/providerMaterializerTypes';
 import type { ConnectedServiceCredentialRefreshResult } from './refresh/ConnectedServiceRefreshCoordinator';
 import { resolveClaudeCodeCredentialsFilePath } from '@/backends/claude/connectedServices/nativeAuth/claudeCodeCredentialFile';
 import { resolveConnectedServiceSelectionHomeDir } from './homes/resolveConnectedServiceHomeDir';
+
+// Every provider home these tests materialize lives in a temp HOME of its own: a fallback to the
+// process environment lands there, never in the real ~/.codex or ~/.claude. Each test's temp folders
+// are removed after it (links are removed, never followed), and a test fails if it left a link into
+// a real provider home or a folder behind (2026-12-08: 131 leftover folders, 1,157 live-home links).
+beforeEach(async () => {
+  const isolatedHome = await createIsolatedProviderHomeEnv();
+  vi.stubEnv('HOME', isolatedHome.HOME);
+  vi.stubEnv('CODEX_HOME', isolatedHome.CODEX_HOME);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', isolatedHome.CLAUDE_CONFIG_DIR);
+  vi.stubEnv('HAPPIER_CLAUDE_NATIVE_CONFIG_DIR', '');
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  const leftover = await removeIsolatedConnectedServicesTestDirs();
+  expect(leftover).toEqual({ liveHomeLinks: [], remaining: [] });
+});
 
 const { spawnSpy } = vi.hoisted(() => ({
   spawnSpy: vi.fn(),
@@ -105,7 +129,7 @@ function createSealedCredentialServer(input: Readonly<{
 type SealedCredentialServer = ReturnType<typeof createSealedCredentialServer>;
 
 async function createIsolatedClaudeSourceEnv(): Promise<NodeJS.ProcessEnv> {
-  const homeDir = await mkdtemp(join(tmpdir(), 'happier-claude-source-home-'));
+  const homeDir = await createIsolatedConnectedServicesTestDir('happier-claude-source-home-');
   const claudeConfigDir = join(homeDir, '.claude');
   await mkdir(join(claudeConfigDir, 'projects'), { recursive: true });
   return {
@@ -192,8 +216,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('uses a preflight-refreshed expired Claude OAuth credential for materialization', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -264,7 +288,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -354,8 +378,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       duringRefresh?: (call: number, server: SealedCredentialServer) => void;
     }>) {
       const clock = input.clock ?? { nowMs: now };
-      const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-      const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+      const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+      const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
       const processEnv = await createIsolatedClaudeSourceEnv();
       const credentials: Credentials = {
         token: 'happy-token',
@@ -407,7 +431,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
           },
         };
       });
-      const spawn = resolveConnectedServiceAuthForSpawn({
+      const spawn = resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -621,9 +645,47 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     });
   });
 
+  it('refuses an admitted OAuth credential that expires before materialization', async () => {
+    const now = 1_000_000;
+    let clock = now;
+    const expiresAt = now + 1;
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'claude-subscription', profileId: 'work', kind: 'oauth', expiresAt,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: null,
+        scope: CLAUDE_SUBSCRIPTION_OAUTH_SCOPE, tokenType: 'Bearer', providerAccountId: 'acct', providerEmail: null },
+    });
+    const encryption = { type: 'legacy', secret: new Uint8Array(32).fill(7) } as const;
+    const credentials = { token: 'happy-token', encryption } satisfies Credentials;
+    const ciphertext = sealAccountScopedBlobCiphertext({
+      kind: 'connected_service_credential', material: encryption, payload: record, randomBytes,
+    });
+    const api = {
+      readConnectedServiceCredentialHealth: exactProfileCredentialHealth(),
+      getConnectedServiceCredentialSealed: async () => ({
+        sealed: { format: 'account_scoped_v1', ciphertext },
+        metadata: { kind: 'oauth', providerEmail: null, providerAccountId: 'acct', expiresAt },
+      }),
+    } as unknown as ApiClient;
+    const input = {
+      agentId: 'claude' as const, credentials, api, nowMs: () => clock,
+      connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+        'claude-subscription': { source: 'connected', profileId: 'work' },
+      } },
+    };
+    const admittedAuth = await admitConnectedServiceAuthForSpawnOfExactBindings(input);
+    if (!admittedAuth) throw new Error('Expected a resolved credential');
+    clock = expiresAt;
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
+      ...input, admittedAuth, materializationKey: 'session-1', nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+      activeServerDir: await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-')),
+      baseDir: await mkdtemp(join(tmpdir(), 'happier-connected-services-test-')),
+      processEnv: await createIsolatedClaudeSourceEnv(),
+    })).rejects.toMatchObject({ kind: 'reconnect_required' });
+  });
+
   it('fails before spawning when materialized Claude native OAuth is expired and cannot be refreshed', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const expiredRecord = buildConnectedServiceCredentialRecord({
@@ -666,7 +728,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -696,8 +758,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('uses a preflight-refreshed near-expiry OAuth credential for materialization', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -768,7 +830,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -806,8 +868,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('forces spawn preflight refresh for future-dated Claude OAuth credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -877,7 +939,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: server.getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -916,8 +978,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('proceeds with a still-valid credential when spawn preflight refresh loses the lease', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -976,7 +1038,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1006,8 +1068,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('still fails spawn when preflight refresh loses the lease on an expired credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -1062,7 +1124,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1085,8 +1147,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('blocks known reconnect-required credentials before spawn preflight expiry shortcuts', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const futureRecord = buildConnectedServiceCredentialRecord({
@@ -1150,7 +1212,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1185,8 +1247,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('fails closed before preflight refresh when the server cannot read one profile\'s credential health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
     const record = buildConnectedServiceCredentialRecord({
       now,
@@ -1221,7 +1283,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       listConnectedServiceProfiles,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1245,8 +1307,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
 
   for (const refreshServiceCase of ['with', 'without'] as const) {
     it(`refuses ${refreshServiceCase} a refresh service when the profile's health is absent after its credential was read`, async () => {
-      const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-      const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+      const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+      const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
       const now = 1_000_000;
       const record = buildConnectedServiceCredentialRecord({
         now,
@@ -1276,7 +1338,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
         readConnectedServiceCredentialHealth: vi.fn(async () => ({ kind: 'not_found' as const })),
       } as unknown as ApiClient;
 
-      const rejection = await resolveConnectedServiceAuthForSpawn({
+      const rejection = await resolveConnectedServiceAuthForSpawnOfExactBindings({
         nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
         agentId: 'claude',
         connectedServicesBindingsRaw: {
@@ -1312,8 +1374,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   }
 
   it('refuses a still-valid credential when the refresh coordinator cannot read its health', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
     const record = buildConnectedServiceCredentialRecord({
       now,
@@ -1354,7 +1416,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       readConnectedServiceCredentialHealth: vi.fn(async () => ({ kind: 'found' as const, status: 'connected' as const, health: null })),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1380,8 +1442,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('fails closed before spawning Claude when OAuth materialization cannot write native credentials', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const missingScopeRecord = buildConnectedServiceCredentialRecord({
@@ -1423,7 +1485,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1452,8 +1514,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('fails closed when credential health marks the active group profile reconnect-required', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
@@ -1592,7 +1654,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -1634,8 +1696,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('returns a typed reconnect-required preflight error when central refresh cannot recover an expired credential', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const expiredExpiresAt = now - 1_000;
@@ -1693,7 +1755,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -1720,8 +1782,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('uses the canonical coordinator result after the active profile permanently fails spawn preflight refresh', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
@@ -1875,7 +1937,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       restartSession: async () => {},
     });
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -1919,8 +1981,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('surfaces reconnect-required when active credential refresh fails instead of consulting group fallback', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const activeRecord = buildConnectedServiceCredentialRecord({
@@ -2007,7 +2069,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2043,8 +2105,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('does not observe newer group active profile after spawn refresh failure without runtime-auth recovery', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const now = 1_000_000;
 
     const limitedRecord = buildConnectedServiceCredentialRecord({
@@ -2237,7 +2299,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed,
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -2286,8 +2348,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('routes spawn preflight refresh failure through the real group switch coordinator', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -2436,7 +2498,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     }));
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2470,8 +2532,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('continues the committed group fallback from spawn preflight refresh failure into materialization', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -2692,7 +2754,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       };
     });
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2730,8 +2792,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('does not continue materialization-failure group fallback through unusable Claude profiles', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -2880,7 +2942,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       }),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -2925,8 +2987,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('uses the next committed Claude member when the active member has a permanent preflight refresh failure', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
 
@@ -3094,7 +3156,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     }));
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'claude',
       connectedServicesBindingsRaw: {
@@ -3128,8 +3190,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('fetches, decrypts, and materializes auth for a spawn', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -3185,7 +3247,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       listConnectedServiceProfiles,
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3216,8 +3278,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('resolves group bindings through the server active profile and materializes the group home', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const record = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -3274,7 +3336,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3307,8 +3369,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('rejects group bindings when the current server group has no active profile instead of using the UI fallback', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const credentials = {
       token: 'happy-token',
@@ -3327,7 +3389,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
     } as unknown as ApiClient;
 
-    await expect(resolveConnectedServiceAuthForSpawn({
+    await expect(resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3352,8 +3414,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it.each([false, true])('switches exhausted group active profile before materializing spawn auth (superseded before write: %s)', async (supersededBeforeWrite) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -3507,7 +3569,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     const existingAuth = JSON.stringify({ access_token: 'existing-access' });
     await mkdir(targetHome, { recursive: true });
     await writeFile(join(targetHome, 'auth.json'), existingAuth);
-    const resolution = resolveConnectedServiceAuthForSpawn({
+    const resolution = resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3554,8 +3616,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('uses the authoritative server active profile for hard usage-limit fallback when automatic selection reports no eligible member from stale evidence', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -3688,7 +3750,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       restartSession: async () => {},
     });
     const switchBeforeTurn = vi.spyOn(coordinator, 'switchBeforeTurn');
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -3730,8 +3792,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('does not delegate stale group quota probing without source-backed account usage during spawn auth materialization', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -3853,14 +3915,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     const connectedServiceAuth = await resolveWithCoordinator({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
@@ -3895,8 +3957,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('does not attempt spawn-time soft-threshold switching without source-backed usage', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -4018,14 +4080,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     const connectedServiceAuth = await resolveWithCoordinator({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
@@ -4060,8 +4122,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('does not use runtime quota snapshots as spawn-time soft-threshold switching authority', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const now = 1_000_000;
     const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -4243,14 +4305,14 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       },
     } as unknown as ApiClient;
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     let connectedServiceAuth: Awaited<ReturnType<typeof resolveWithCoordinator>>;
     try {
@@ -4338,8 +4400,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
       expectedAccessToken: null,
     },
   ] as const)('$name', async ({ mode, expectedProfileId, expectedAccessToken }) => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
     const processEnv = await createIsolatedClaudeSourceEnv();
     const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
     const now = 1_000_000;
@@ -4537,15 +4599,15 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     });
     const authGroupSwitchCoordinator = { switchBeforeTurn: coordinatorSwitchBeforeTurn };
 
-    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawn as unknown as (
-      params: Parameters<typeof resolveConnectedServiceAuthForSpawn>[0] & {
+    const resolveWithCoordinator = resolveConnectedServiceAuthForSpawnOfExactBindings as unknown as (
+      params: Parameters<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>[0] & {
         authGroupSwitchCoordinator: Readonly<{
           switchBeforeTurn: typeof switchBeforeTurn;
         }>;
         accountUsageStore: typeof accountUsageStore;
         sessionId: string;
       },
-    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawn>;
+    ) => ReturnType<typeof resolveConnectedServiceAuthForSpawnOfExactBindings>;
 
     let connectedServiceAuth: Awaited<ReturnType<typeof resolveWithCoordinator>> = null;
     try {
@@ -4649,8 +4711,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
   });
 
   it('performs no pre-spawn group switch when no switch coordinator is injected (RD-SW-4: switches only go through the coordinator FSM)', async () => {
-    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
-    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const baseDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-test-');
+    const activeServerDir = await createIsolatedConnectedServicesTestDir('happier-connected-services-server-test-');
 
     const primaryRecord = buildConnectedServiceCredentialRecord({
       now: 10,
@@ -4754,7 +4816,7 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     }
 
     const api = new NoCoordinatorApi();
-    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+    const connectedServiceAuth = await resolveConnectedServiceAuthForSpawnOfExactBindings({
       nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
       agentId: 'codex',
       connectedServicesBindingsRaw: {
@@ -4795,6 +4857,166 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     });
     const auth = JSON.parse(await readFile(join(connectedServiceAuth!.env.CODEX_HOME, 'auth.json'), 'utf8'));
     expect(auth.access_token).toBe('primary-access');
+  });
+
+  // Logged incident (agy pool, 2026-11-28 13:15): after the user upgraded a member's plan and
+  // switched the pool to it, every resume made a pre-turn `usage_limit` decision from the member's
+  // remembered "Resets in" cooldown, got `quota_proof_unavailable`, and failed to resume.
+  it.each([
+    { name: 'launches on a member the user selected after its remembered cooldown', mode: 'manual_selection', launches: true },
+    { name: 'launches when a fresh snapshot newer than the cooldown shows headroom', mode: 'fresh_headroom', launches: true },
+    { name: 'launches a user-initiated resume when no quota proof is available', mode: 'user_request', launches: true },
+    { name: 'keeps failing an automatic launch closed when no quota proof is available', mode: 'automatic', launches: false },
+  ] as const)('$name', async ({ mode, launches }) => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-test-'));
+    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-'));
+    const processEnv = await createIsolatedClaudeSourceEnv();
+    const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    const now = 10_000_000;
+    const failureObservedAtMs = now - 120_000;
+    const rememberedRetryAtMs = now + 300_000;
+    const cooldownState = {
+      quotaExhaustedUntilMs: rememberedRetryAtMs,
+      providerResetsAtMs: rememberedRetryAtMs,
+      lastFailureKind: 'usage_limit',
+      lastObservedAtMs: failureObservedAtMs,
+    };
+
+    const credentials = {
+      token: 'happy-token',
+      encryption: { type: 'legacy', secret: new Uint8Array(32).fill(29) },
+    } satisfies Credentials;
+    if (credentials.encryption.type !== 'legacy') throw new Error('test fixture expected legacy encryption');
+    const sealFor = (profileId: string) => sealAccountScopedBlobCiphertext({
+      kind: 'connected_service_credential',
+      material: { type: 'legacy', secret: credentials.encryption.secret },
+      payload: buildConnectedServiceCredentialRecord({
+        now,
+        serviceId: 'claude-subscription',
+        profileId,
+        kind: 'oauth',
+        expiresAt: null,
+        oauth: {
+          accessToken: `${profileId}-access`,
+          refreshToken: `${profileId}-refresh`,
+          idToken: null,
+          scope: CLAUDE_SUBSCRIPTION_OAUTH_SCOPE,
+          tokenType: 'Bearer',
+          providerAccountId: `${profileId}-acct`,
+          providerEmail: null,
+        },
+      }),
+      randomBytes: (length) => randomBytes(length),
+    });
+    const ciphertextByProfileId: Record<string, string> = { primary: sealFor('primary'), backup: sealFor('backup') };
+
+    const group = {
+      v: 1,
+      serviceId: 'claude-subscription',
+      groupId: 'main',
+      displayName: null,
+      activeProfileId: 'primary',
+      generation: 7,
+      policy: {
+        v: 1,
+        strategy: 'least_limited',
+        autoSwitch: true,
+        probeIfSnapshotOlderThanMs: 60_000,
+        preTurnProbeMode: 'when_stale',
+        preTurnProbeOrder: 'current_first_then_candidates',
+      },
+      state: mode === 'manual_selection'
+        ? { v: 1, lastSwitchReason: 'manual', lastSwitchAt: now - 60_000 }
+        : { v: 1, lastSwitchReason: 'usage_limit', lastSwitchAt: now - 600_000 },
+      members: ['primary', 'backup'].map((profileId, index) => ({
+        v: 1,
+        serviceId: 'claude-subscription',
+        groupId: 'main',
+        profileId,
+        enabled: true,
+        priority: index + 1,
+        state: cooldownState,
+        createdAt: index + 1,
+        updatedAt: index + 1,
+      })),
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const accountUsageStore = {
+      resolveBySource: vi.fn((source: { serviceId: string; profileId: string; groupId?: string | null; groupGeneration?: number | null }) => {
+        if (source.groupId !== 'main' || source.groupGeneration !== 7) return null;
+        const snapshot = createProviderAccountUsageSnapshot(source.profileId, source.profileId === 'primary' ? 99 : 0);
+        // Only the fresh-headroom case has a snapshot newer than the remembered failure.
+        const fetchedAtMs = mode === 'fresh_headroom' && source.profileId === 'primary' ? now - 1_000 : failureObservedAtMs - 600_000;
+        return {
+          ...snapshot,
+          observedAtMs: fetchedAtMs,
+          fetchedAtMs,
+          meters: snapshot.meters.map((meter) => ({ ...meter, resetsAt: now + 3_600_000, resetAtMs: now + 3_600_000 })),
+        };
+      }),
+    };
+    const switchBeforeTurn = vi.fn(async (_input: { reason: string }) => ({
+      status: 'quota_proof_unavailable' as const,
+      activeProfileId: 'primary',
+      generation: 7,
+    }));
+    const api = {
+      getConnectedServiceAuthGroup: vi.fn(async () => group),
+      readConnectedServiceCredentialHealth: exactProfileCredentialHealth(),
+      getConnectedServiceCredentialSealed: vi.fn(async (params: { serviceId: string; profileId: string }) => {
+        const ciphertext = ciphertextByProfileId[params.profileId];
+        if (params.serviceId !== 'claude-subscription' || !ciphertext) return null;
+        return {
+          sealed: { format: 'account_scoped_v1', ciphertext },
+          metadata: { kind: 'oauth', providerEmail: null, providerAccountId: `${params.profileId}-acct`, expiresAt: null },
+        };
+      }),
+    } as unknown as ApiClient;
+
+    try {
+      if (originalPlatformDescriptor) {
+        Object.defineProperty(process, 'platform', { ...originalPlatformDescriptor, value: 'linux' });
+      }
+      const resolution = resolveConnectedServiceAuthForSpawnOfExactBindings({
+        agentId: 'claude',
+        nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+        connectedServicesBindingsRaw: {
+          v: 1,
+          bindingsByServiceId: {
+            'claude-subscription': { source: 'connected', selection: 'group', groupId: 'main', profileId: 'primary' },
+          },
+        },
+        materializationKey: 'session-1',
+        activeServerDir,
+        baseDir,
+        credentials,
+        api,
+        accountUsageStore,
+        runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+        quotaFreshnessMs: 60_000,
+        nowMs: () => now,
+        processEnv,
+        sessionId: 'session-1',
+        authGroupSwitchCoordinator: { switchBeforeTurn },
+        ...(mode === 'user_request' ? { userInitiated: true } : {}),
+      });
+      if (!launches) {
+        await expect(resolution).rejects.toMatchObject({
+          name: 'ConnectedServiceSpawnAuthGroupAuthorityError',
+          kind: 'quota_proof_unavailable',
+        });
+        expect(switchBeforeTurn).toHaveBeenCalledWith(expect.objectContaining({ reason: 'usage_limit' }));
+        return;
+      }
+      const connectedServiceAuth = await resolution;
+      const credential = await readClaudeCodeNativeCredential(connectedServiceAuth!.env.CLAUDE_CONFIG_DIR!);
+      expect(credential).toMatchObject({ claudeAiOauth: { accessToken: 'primary-access' } });
+    } finally {
+      if (originalPlatformDescriptor) {
+        Object.defineProperty(process, 'platform', originalPlatformDescriptor);
+      }
+    }
   });
 });
 

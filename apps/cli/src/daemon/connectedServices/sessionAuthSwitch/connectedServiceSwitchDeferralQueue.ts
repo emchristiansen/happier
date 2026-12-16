@@ -11,6 +11,16 @@ type ConnectedServiceSwitchDeferralCompletionReason =
   | 'session_terminated'
   | 'daemon_shutdown';
 
+/**
+ * How long a deferred switch that has STARTED may run before its waiting callers are released with
+ * `switch_execution_timeout` (CL-1, a hung runSwitch). It never bounds the wait for a turn boundary.
+ * Provenance: the 60 s value is the former HAPPIER_CONNECTED_SERVICES_TURN_DEFERRAL_TIMEOUT_MS default,
+ * which bounded both the boundary wait and the execution; the boundary bound was removed on 2026-12-08
+ * (Eric: nothing fails on a timer) and the execution bound kept unchanged. Before changing it, measure
+ * how long a restart signal plus respawn admission takes under a busy daemon.
+ */
+export const CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS = 60_000;
+
 export type ConnectedServiceSwitchTarget = Readonly<{
   serviceId: string;
   profileId: string;
@@ -24,10 +34,13 @@ export type ConnectedServiceTurnLifecycleEvent =
   | 'prompt_or_steer'
   | 'task_started'
   | 'assistant_message_end'
-  | 'turn_cancelled';
+  | 'turn_cancelled'
+  | 'acp_prompt_completed'
+  | 'acp_turn_settled';
 
 type ConnectedServiceSwitchRequest = Readonly<{
   sessionId: string;
+  requireTurnBoundary?: boolean;
   policy: ConnectedServiceSwitchDeferralPolicy;
   source: ConnectedServiceSwitchSource;
   target: ConnectedServiceSwitchTarget;
@@ -35,8 +48,15 @@ type ConnectedServiceSwitchRequest = Readonly<{
 }>;
 
 type ConnectedServiceSwitchDeferralQueueParams = Readonly<{
+  /**
+   * Bounds only the execution of a switch that has already started (CL-1, a hung runSwitch). The wait
+   * for the turn boundary has no bound: a deferred switch never forces itself into a live turn (Eric:
+   * nothing fails on a timer). It runs at the turn's end, or is cancelled when the session stops or a
+   * newer switch supersedes it.
+   */
   timeoutMs: number;
   disableDeferral: boolean;
+  hasTrackedActiveTurn?: (sessionId: string) => boolean;
   emitSessionEvent?: (sessionId: string, event: unknown) => void;
   nowMs?: () => number;
 }>;
@@ -53,7 +73,6 @@ type PendingSwitch = {
   target: ConnectedServiceSwitchTarget;
   runSwitch: () => Promise<unknown>;
   requestedAtMs: number;
-  timer: ReturnType<typeof setTimeout> | null;
   requests: DeferredRequest[];
   settled: boolean;
   // Claimed synchronously when execution begins (before the runSwitch await) so a second terminal
@@ -62,13 +81,11 @@ type PendingSwitch = {
 };
 
 type SessionTurnState = {
+  turnId?: string;
+  lastEndedTurnId?: string;
   inFlight: boolean;
   lastEvent: ConnectedServiceTurnLifecycleEvent | null;
   hasProviderActivityThisTurn: boolean;
-  // True when a deferred switch's forced-boundary timeout closed a LIVE turn (the switch genuinely
-  // interrupted in-flight work). Consumed by the continuation replay plan, which resolves AFTER the
-  // forced close (inFlight already false there). Cleared when the next turn starts.
-  forcedSwitchInterruptedLiveTurn: boolean;
 };
 
 export class ConnectedServiceSwitchDeferralConflictError extends Error {
@@ -149,13 +166,12 @@ function createDeferredPromise(): Readonly<{
 
 export type ConnectedServiceSwitchDeferralQueue = Readonly<{
   requestSwitch: (input: ConnectedServiceSwitchRequest) => Promise<unknown>;
-  recordTurnLifecycleEvent: (input: Readonly<{ sessionId: string; event: ConnectedServiceTurnLifecycleEvent }>) => void;
+  recordTurnLifecycleEvent: (input: Readonly<{ sessionId: string; event: ConnectedServiceTurnLifecycleEvent; turnId?: string }>) => void;
   isTurnInFlight: (sessionId: string) => boolean;
   getTurnLifecycleState: (sessionId: string) => Readonly<{
     inFlight: boolean;
     lastEvent: ConnectedServiceTurnLifecycleEvent | null;
     hasProviderActivityThisTurn: boolean;
-    forcedSwitchInterruptedLiveTurn: boolean;
   }>;
   cancelSession: (sessionId: string, reason: 'session_terminated' | 'session_restarting') => void;
   cancelAll: (reason: 'daemon_shutdown') => void;
@@ -181,22 +197,14 @@ export function createConnectedServiceSwitchDeferralQueue(
       inFlight: false,
       lastEvent: null,
       hasProviderActivityThisTurn: false,
-      forcedSwitchInterruptedLiveTurn: false,
     };
     turnStateBySessionId.set(sessionId, created);
     return created;
   };
 
-  const clearPendingTimer = (pending: PendingSwitch): void => {
-    if (!pending.timer) return;
-    clearTimeout(pending.timer);
-    pending.timer = null;
-  };
-
   const settlePending = (pending: PendingSwitch, action: 'resolve' | 'reject', result?: unknown): void => {
     if (pending.settled) return;
     pending.settled = true;
-    clearPendingTimer(pending);
     pendingBySessionId.delete(pending.sessionId);
     const requests = [...pending.requests];
     pending.requests.length = 0;
@@ -214,12 +222,10 @@ export function createConnectedServiceSwitchDeferralQueue(
     reason: ConnectedServiceSwitchDeferralCompletionReason,
   ): Promise<void> => {
     if (pending.settled || pending.executing) return;
-    // Claim execution synchronously, before the first await, so concurrent terminal events (or a
-    // timeout racing a terminal event) cannot both pass the guard and double-invoke runSwitch.
+    // Claim execution synchronously, before the first await, so concurrent terminal events cannot both
+    // pass the guard and double-invoke runSwitch.
     pending.executing = true;
-    clearPendingTimer(pending);
-    // CL-1: the deferral-window timer cleared above only bounds the WAIT for a boundary. Bound the
-    // runSwitch execution itself too, so a hung switch (stuck materialization, wedged restart signal)
+    // CL-1: bound the runSwitch execution itself, so a hung switch (stuck materialization, wedged restart signal)
     // rejects the deferred callers instead of stranding them until session teardown. A late runSwitch
     // outcome after the deadline is ignored via the settled guard; the switch machinery downstream is
     // generation-guarded against a stale completion racing a newer request. The completion event
@@ -284,35 +290,9 @@ export function createConnectedServiceSwitchDeferralQueue(
     settlePending(pending, 'reject', error);
   };
 
-  const schedulePendingTimeout = (pending: PendingSwitch): void => {
-    clearPendingTimer(pending);
-    pending.timer = setTimeout(() => {
-      // Lane F deferral-timeout escape hatch: the turn boundary never arrived within the timeout, so
-      // the deferred switch is forced. Close the turn cleanly at a forced boundary FIRST so the
-      // forced switch is a clean terminal transition rather than a silent mid-stream kill: downstream
-      // continuation/recovery and the managed-server release in-flight-turn guard then observe a
-      // quiesced turn instead of an indefinitely stuck in-flight flag (which would otherwise wedge
-      // the forced switch or leak the prior-fingerprint server).
-      const state = turnStateBySessionId.get(pending.sessionId);
-      if (state?.inFlight === true) {
-        state.inFlight = false;
-        state.lastEvent = 'turn_cancelled';
-        // The forced boundary interrupted a LIVE turn: record the fact for the continuation replay
-        // plan, which runs after this close and can no longer observe inFlight (idle-session manual
-        // switches must NOT send continuation prompts; genuinely interrupted ones must).
-        state.forcedSwitchInterruptedLiveTurn = true;
-      }
-      void executePendingSwitch(pending, 'aborted_after_timeout');
-    }, timeoutMs);
-  };
-
   const shouldRunImmediately = (input: ConnectedServiceSwitchRequest): boolean => {
-    if (params.disableDeferral) return true;
-    const state = readTurnState(input.sessionId);
-    if (input.policy === 'defer_until_idle') {
-      return state.inFlight !== true;
-    }
-    return state.inFlight !== true;
+    if (params.disableDeferral && !input.requireTurnBoundary) return true;
+    return !isTurnInFlight(input.sessionId);
   };
 
   const requestSwitch = async (input: ConnectedServiceSwitchRequest): Promise<unknown> => {
@@ -339,13 +319,11 @@ export function createConnectedServiceSwitchDeferralQueue(
         target,
         runSwitch: input.runSwitch,
         requestedAtMs: nowMs(),
-        timer: null,
         requests: [deferred.request],
         settled: false,
         executing: false,
       };
       pendingBySessionId.set(sessionId, created);
-      schedulePendingTimeout(created);
       emit(sessionId, {
         type: 'connected_service_account_switch_deferred',
         policy: input.policy,
@@ -386,28 +364,27 @@ export function createConnectedServiceSwitchDeferralQueue(
       target,
       runSwitch: input.runSwitch,
       requestedAtMs: nowMs(),
-      timer: null,
       requests: [deferred.request],
       settled: false,
       executing: false,
     };
     pendingBySessionId.set(sessionId, replacement);
-    schedulePendingTimeout(replacement);
     return await deferred.promise;
   };
 
   const recordTurnLifecycleEvent = (input: Readonly<{
     sessionId: string;
     event: ConnectedServiceTurnLifecycleEvent;
+    turnId?: string;
   }>): void => {
     const sessionId = String(input.sessionId ?? '').trim();
     if (!sessionId) return;
     const state = readTurnState(sessionId);
-    state.lastEvent = input.event;
+    const turnId = input.turnId?.trim();
     if (input.event === 'prompt_or_steer' || input.event === 'task_started') {
+      state.lastEvent = input.event;
+      if (turnId) state.turnId = turnId;
       state.inFlight = true;
-      // A new turn supersedes any recorded forced-boundary interruption of a previous turn.
-      state.forcedSwitchInterruptedLiveTurn = false;
       if (input.event === 'prompt_or_steer') {
         state.hasProviderActivityThisTurn = false;
       }
@@ -416,30 +393,31 @@ export function createConnectedServiceSwitchDeferralQueue(
       }
       return;
     }
+    // A runner can report an exact turn before the session appears in the tracked registry.
+    if (state.inFlight && turnId) {
+      if (state.turnId && state.turnId !== turnId) return;
+      if (!state.turnId && state.lastEndedTurnId === turnId) return;
+    }
+    state.lastEvent = input.event;
+    state.lastEndedTurnId = turnId ?? state.turnId;
+    delete state.turnId;
     state.inFlight = false;
     const pending = pendingBySessionId.get(sessionId);
-    if (!pending) return;
-    if (input.event === 'assistant_message_end') {
-      void executePendingSwitch(pending, 'completed_at_boundary');
-      return;
-    }
-    // A cancelled turn still gives the deferred switch its safe boundary. Treat the switch as
-    // completed at the boundary so the transcript does not claim it was cancelled right before the
-    // real restart/switch attempt is emitted.
+    if (!pending || isTurnInFlight(sessionId)) return;
     void executePendingSwitch(pending, 'completed_at_boundary');
   };
 
   const isTurnInFlight = (sessionId: string): boolean => {
     const normalizedSessionId = String(sessionId ?? '').trim();
     if (!normalizedSessionId) return false;
-    return turnStateBySessionId.get(normalizedSessionId)?.inFlight === true;
+    return turnStateBySessionId.get(normalizedSessionId)?.inFlight === true
+      || params.hasTrackedActiveTurn?.(normalizedSessionId) === true;
   };
 
   const getTurnLifecycleState = (sessionId: string): Readonly<{
     inFlight: boolean;
     lastEvent: ConnectedServiceTurnLifecycleEvent | null;
     hasProviderActivityThisTurn: boolean;
-    forcedSwitchInterruptedLiveTurn: boolean;
   }> => {
     const normalizedSessionId = String(sessionId ?? '').trim();
     if (!normalizedSessionId) {
@@ -447,7 +425,6 @@ export function createConnectedServiceSwitchDeferralQueue(
         inFlight: false,
         lastEvent: null,
         hasProviderActivityThisTurn: false,
-        forcedSwitchInterruptedLiveTurn: false,
       };
     }
     const state = readTurnState(normalizedSessionId);
@@ -455,7 +432,6 @@ export function createConnectedServiceSwitchDeferralQueue(
       inFlight: state.inFlight,
       lastEvent: state.lastEvent,
       hasProviderActivityThisTurn: state.hasProviderActivityThisTurn,
-      forcedSwitchInterruptedLiveTurn: state.forcedSwitchInterruptedLiveTurn,
     };
   };
 

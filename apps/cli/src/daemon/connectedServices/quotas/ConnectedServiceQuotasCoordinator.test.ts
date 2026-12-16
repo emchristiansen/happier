@@ -11,6 +11,9 @@ import {
   buildConnectedServiceCredentialRecord,
   ConnectedServiceQuotaSnapshotV1Schema,
   ConnectedServiceIdSchema,
+  ConnectedServiceAuthGroupMemberStateV1Schema,
+  ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema,
+  ConnectedServiceProfileIdSchema,
   ProviderAccountUsageSnapshotV1Schema,
   openAccountScopedBlobCiphertext,
   sealAccountScopedBlobCiphertext,
@@ -28,7 +31,9 @@ import { join } from 'node:path';
 import { sealLegacyConnectedServiceQuotaSnapshotFixtureCiphertext } from '@happier-dev/protocol/testing/accountScopedCipherFixtures';
 
 import type { Credentials } from '@/persistence';
-import type { ApiClient } from '@/api/api';
+import { ConnectedServiceAuthGroupMemberCredentialRevisionConflictError } from '@/api/connectedServices/connectedServiceCredentialApi';
+import { z } from 'zod';
+import { ApiClient } from '@/api/api';
 import { logger } from '@/ui/logger';
 import { dispatchConnectedServiceAutomaticQuotaResetNotificationAsync } from '../notifications/dispatchConnectedServiceQuotaLifecycleNotification';
 import { createOpenAiCodexQuotaFetcher } from '@/backends/codex/connectedServices/quotaFetcher';
@@ -9527,11 +9532,29 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
   it.each([
     { name: 'matching fresh probe after cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'fresh probe after a credential read advances the clock', limitId: undefined, credentialReadMs: 1, ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'matching fresh probe after a credential read advances the clock', limitId: 'weekly', credentialReadMs: 1, ageMs: 0, failureAgeMs: 10_000, clears: true },
     { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
     { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
     { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
-  ])('clears persisted member quota blockers only for $name', async ({ limitId, ageMs, failureAgeMs, clears }) => {
+    { name: 'disabled endpoint with a nonmatching selection', disabledEndpoint: true, failure: 'auth_expired', limitId: undefined, ageMs: 0, failureAgeMs: 10_000, clears: false },
+    { name: 'old strict member schema with a separate auth block', legacyServer: true, limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
+    // A re-signed member: a quota read answered after the recorded authentication failure.
+    { name: 'answered probe after an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'probe captured before an expired sign-in', failure: 'auth_expired', limitId: undefined, ageMs: 20_000, failureAgeMs: 10_000, clears: false },
+  ] as ReadonlyArray<Readonly<{
+    name: string;
+    failure?: 'auth_expired';
+    limitId: string | undefined;
+    disabledEndpoint?: boolean;
+    legacyServer?: boolean;
+    credentialReadMs?: number;
+    ageMs: number;
+    failureAgeMs: number;
+    clears: boolean;
+  }>>)('clears persisted member quota blockers only for $name', async ({ failure, limitId, ageMs, failureAgeMs, clears, credentialReadMs, disabledEndpoint, legacyServer }) => {
     const now = 1_000_000;
+    let clock = now;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
 
     const credentials = {
@@ -9554,7 +9577,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         providerEmail: 'backup@example.com',
       },
     });
-    const group = {
+    let group: ConnectedServiceAuthGroupV1 = {
       v: 1,
       serviceId: 'openai-codex',
       groupId: 'team',
@@ -9567,6 +9590,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         autoSwitch: true,
         strategy: 'priority',
         cooldownMs: 500,
+        ...(disabledEndpoint ? { quotaLimitSelection: { mode: 'selected', providerLimitIds: ['daily'] } } : {}),
       },
       state: { v: 1 },
       members: [
@@ -9577,20 +9601,28 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           profileId: 'backup',
           priority: 1,
           enabled: true,
-          state: {
-            quotaExhaustedUntilMs: now + 500_000,
-            lastFailureKind: 'usage_limit',
-            lastFailureProviderLimitId: limitId,
-            lastObservedAtMs: now - failureAgeMs,
-            providerResetsAtMs: now + 500_000,
-          },
+          state: failure === 'auth_expired'
+            ? {
+                credentialHealthStatus: 'needs_reauth',
+                authInvalidUntilMs: now + 500_000,
+                lastFailureKind: 'auth_expired',
+                lastObservedAtMs: now - failureAgeMs,
+              }
+            : {
+                ...(legacyServer ? { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000 } : {}),
+                quotaExhaustedUntilMs: now + 500_000,
+                lastFailureKind: 'usage_limit',
+                ...(limitId ? { lastFailureProviderLimitId: limitId } : {}),
+                lastObservedAtMs: now - failureAgeMs,
+                providerResetsAtMs: now + 500_000,
+              },
           createdAt: 1,
           updatedAt: 2,
         },
       ],
       createdAt: 1,
       updatedAt: 2,
-    } as const;
+    };
     type RuntimeStatePatchCall = Readonly<{
       serviceId: 'openai-codex';
       groupId: string;
@@ -9601,14 +9633,38 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       }>>;
     }>;
     const updateConnectedServiceAuthGroupRuntimeState = vi.fn(async (_patch: RuntimeStatePatchCall) => group);
+    const client = legacyServer ? await ApiClient.create(credentials) : null;
+    // Before the credential guard, each strict member patch accepted only the profile and state.
+    const legacySchema = ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema.extend({
+      memberStates: z.array(z.object({
+        profileId: ConnectedServiceProfileIdSchema,
+        state: ConnectedServiceAuthGroupMemberStateV1Schema,
+      }).strict()).default([]),
+    });
+    let acceptsCredentialGuard = false;
+    const legacyPatch = legacyServer ? vi.spyOn(axios, 'patch').mockImplementation(async (_url, body) => {
+      const schema = acceptsCredentialGuard ? ConnectedServiceAuthGroupRuntimeStatePatchRequestV1Schema : legacySchema;
+      const parsed = schema.safeParse(body);
+      if (!parsed.success) {
+        throw Object.assign(new AxiosError('invalid parameters'), {
+          response: { status: 400, data: { error: 'invalid-params' } },
+        });
+      }
+      const updatedMember = { ...group.members[0]!, state: parsed.data.memberStates[0]!.state };
+      group = { ...group, members: [updatedMember], runtimeStateRevision: group.runtimeStateRevision + 1 };
+      return { status: 200, data: { group } };
+    }) : null;
     const api = {
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => null),
-      getConnectedServiceCredentialPlain: vi.fn(async () => ({ content: { t: 'plain' as const, v: record } })),
+      getConnectedServiceCredentialPlain: vi.fn(async () => {
+        clock += credentialReadMs ?? 0;
+        return { revisionSemantics: 'revisioned' as const, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', content: { t: 'plain' as const, v: record } };
+      }),
       getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
       getConnectedServiceAuthGroup: vi.fn(async () => group),
-      updateConnectedServiceAuthGroupRuntimeState,
+      updateConnectedServiceAuthGroupRuntimeState: client?.updateConnectedServiceAuthGroupRuntimeState.bind(client) ?? updateConnectedServiceAuthGroupRuntimeState,
     } as unknown as QuotaApi;
     const fetcher: ConnectedServiceQuotaFetcher = {
       serviceId: 'openai-codex',
@@ -9616,7 +9672,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         v: 1,
         serviceId: inputRecord.serviceId,
         profileId: inputRecord.profileId,
-        fetchedAt: now - ageMs,
+        fetchedAt: clock - ageMs,
         staleAfterMs: 300_000,
         planLabel: 'Pro',
         accountLabel: null,
@@ -9641,8 +9697,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const coordinator = new ConnectedServiceQuotasCoordinator({
       api,
       credentials,
-      quotaFetchers: [fetcher],
-      now: () => now,
+      quotaFetchers: [disabledEndpoint ? createOpenAiCodexQuotaFetcher({ disablePrivateEndpoint: true }) : fetcher],
+      now: () => clock,
       randomBytes: (length: number) => randomBytes(length),
       discoveryEnabled: false,
       runtimeQuotaSnapshots,
@@ -9665,6 +9721,23 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       profileIds: ['backup'],
     });
 
+    if (legacyPatch) {
+      acceptsCredentialGuard = true;
+      clock += 1;
+      await probeGroupQuotaSnapshots.call(coordinator, { serviceId: 'openai-codex', groupId: 'team', profileIds: ['backup'] });
+      const bodies = legacyPatch.mock.calls.map(([, body]) => body);
+      legacyPatch.mockRestore();
+      const guards = { expectedGeneration: 4, expectedRuntimeStateRevision: 0 };
+      expect(bodies).toEqual([
+        { ...guards, memberStates: [{ profileId: 'backup', state: {}, expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }] },
+        { ...guards, memberStates: [{ profileId: 'backup', state: { credentialHealthStatus: 'needs_reauth', authInvalidUntilMs: now + 500_000, lastObservedAtMs: now - failureAgeMs } }] },
+        { ...guards, expectedRuntimeStateRevision: 1, memberStates: [{ profileId: 'backup', expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', state: expect.any(Object) }] },
+      ]);
+      expect(group.runtimeStateRevision).toBe(2);
+      expect(group.members[0]!.state.credentialHealthStatus).toBeUndefined();
+      expect(group.members[0]!.state.authInvalidUntilMs).toBeUndefined();
+      return;
+    }
     expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledTimes(clears ? 1 : 0);
     if (!clears) return;
     const patch = updateConnectedServiceAuthGroupRuntimeState.mock.calls[0]?.[0];
@@ -9681,6 +9754,163 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     expect(memberState?.providerResetsAtMs).toBeUndefined();
     expect(memberState?.lastObservedAtMs).toBeUndefined();
     expect(memberState?.lastFailureProviderLimitId).toBeUndefined();
+    expect(memberState?.credentialHealthStatus).toBeUndefined();
+    expect(memberState?.authInvalidUntilMs).toBeUndefined();
+    // A clear proved by the answer is bound to the credential that answered.
+    expect(patch?.memberStates?.[0]).toEqual(failure === 'auth_expired'
+      ? expect.objectContaining({ expectedCredentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' })
+      : expect.not.objectContaining({ expectedCredentialRevision: expect.anything() }));
+  });
+
+  it('keeps a reconnect-required member when another credential replaces the answering one during the fetch', async () => {
+    const now = 1_000_000;
+    const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const credentials = {
+      token: 'happy-token',
+      encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
+    } satisfies Credentials;
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'openai-codex', profileId: 'backup', kind: 'oauth', expiresAt: now + 60_000,
+      oauth: {
+        accessToken: 'backup-access', refreshToken: 'backup-refresh', idToken: null, scope: null,
+        tokenType: null, providerAccountId: 'backup-acct', providerEmail: 'backup@example.com',
+      },
+    });
+    const credentialA = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
+    const credentialB = 'csr_bbbbbbbbbbbbbbbbbbbbbb';
+    let storedCredentialRevision = credentialA;
+    const needsReauth = {
+      credentialHealthStatus: 'needs_reauth',
+      authInvalidUntilMs: now + 500_000,
+      lastFailureKind: 'auth_expired',
+      lastObservedAtMs: now - 10_000,
+    } as const;
+    const group = {
+      v: 1, serviceId: 'openai-codex', groupId: 'team', displayName: 'Team', activeProfileId: 'primary',
+      generation: 4, runtimeStateRevision: 0,
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, autoSwitch: true, strategy: 'priority', cooldownMs: 500 },
+      state: { v: 1 },
+      members: [{
+        v: 1, serviceId: 'openai-codex', groupId: 'team', profileId: 'backup', priority: 1, enabled: true,
+        state: needsReauth, createdAt: 1, updatedAt: 2,
+      }],
+      createdAt: 1, updatedAt: 2,
+    } as const;
+    type MemberPatch = Readonly<{ profileId: string; state: Record<string, unknown>; expectedCredentialRevision?: string }>;
+    const committed: MemberPatch[] = [];
+    // The server's rule: the group revision stays constant, and a member state naming a credential
+    // revision commits only while that credential is stored.
+    const updateConnectedServiceAuthGroupRuntimeState = vi.fn(async (patch: Readonly<{ memberStates: ReadonlyArray<MemberPatch> }>) => {
+      for (const member of patch.memberStates) {
+        if (member.expectedCredentialRevision !== undefined && member.expectedCredentialRevision !== storedCredentialRevision) {
+          throw new ConnectedServiceAuthGroupMemberCredentialRevisionConflictError();
+        }
+      }
+      committed.push(...patch.memberStates);
+      return group;
+    });
+    const api = {
+      getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
+      getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => null),
+      getConnectedServiceCredentialPlain: vi.fn(async () => ({ revisionSemantics: 'revisioned' as const,
+        credentialRevision: storedCredentialRevision, content: { t: 'plain' as const, v: record } })),
+      getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
+      getConnectedServiceCredentialSealed: vi.fn(async () => null),
+      getConnectedServiceAuthGroup: vi.fn(async () => group),
+      updateConnectedServiceAuthGroupRuntimeState,
+    } as unknown as QuotaApi;
+    const fetcher: ConnectedServiceQuotaFetcher = {
+      serviceId: 'openai-codex',
+      fetch: vi.fn(async () => {
+        // Credential A answers; broken credential B is stored before the clear is written.
+        storedCredentialRevision = credentialB;
+        return buildQuotaSnapshotFixture({ serviceId: 'openai-codex', profileId: 'backup', now, remainingPct: 80 });
+      }),
+    };
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, quotaFetchers: [fetcher], now: () => now,
+      randomBytes: (length: number) => randomBytes(length),
+      discoveryEnabled: false, runtimeQuotaSnapshots, quotaLifecycleFreshnessMs: 60_000,
+    });
+
+    await coordinator.probeGroupQuotaSnapshots({ serviceId: 'openai-codex', groupId: 'team', profileIds: ['backup'] });
+
+    expect(fetcher.fetch).toHaveBeenCalledOnce();
+    // The clear was offered once, bound to A, and refused; nothing that lifts the block committed.
+    expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledOnce();
+    expect(updateConnectedServiceAuthGroupRuntimeState.mock.calls[0]![0].memberStates[0]).toMatchObject({
+      expectedCredentialRevision: credentialA, state: {} });
+    expect(committed).toEqual([]);
+  });
+
+  it('keeps a reconnect-required member when a contended lease yields only a stored observation', async () => {
+    const now = 1_000_000;
+    const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const credentials = {
+      token: 'happy-token',
+      encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
+    } satisfies Credentials;
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'openai-codex', profileId: 'backup', kind: 'oauth', expiresAt: now + 60_000,
+      oauth: {
+        accessToken: 'backup-access', refreshToken: 'backup-refresh', idToken: null, scope: null,
+        tokenType: null, providerAccountId: 'backup-acct', providerEmail: 'backup@example.com',
+      },
+    });
+    const needsReauth = {
+      credentialHealthStatus: 'needs_reauth',
+      authInvalidUntilMs: now + 500_000,
+      lastFailureKind: 'auth_expired',
+      lastObservedAtMs: now - 10_000,
+    } as const;
+    const group = {
+      v: 1, serviceId: 'openai-codex', groupId: 'team', displayName: 'Team', activeProfileId: 'primary',
+      generation: 4, runtimeStateRevision: 0,
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, autoSwitch: true, strategy: 'priority', cooldownMs: 500 },
+      state: { v: 1 },
+      members: [{
+        v: 1, serviceId: 'openai-codex', groupId: 'team', profileId: 'backup', priority: 1, enabled: true,
+        state: needsReauth, createdAt: 1, updatedAt: 2,
+      }],
+      createdAt: 1, updatedAt: 2,
+    } as const;
+    // Another holder stored a fresh observation; the credential stored now is the failing one.
+    const stored = buildQuotaSnapshotFixture({ serviceId: 'openai-codex', profileId: 'backup', now, remainingPct: 80 });
+    const updateConnectedServiceAuthGroupRuntimeState = vi.fn(async () => group);
+    const api = {
+      getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
+      getConnectedServiceQuotaSnapshotPlain: vi.fn(async () => ({
+        content: { t: 'plain' as const, v: stored },
+        metadata: { fetchedAt: stored.fetchedAt, staleAfterMs: stored.staleAfterMs, status: 'ok' as const },
+      })),
+      getConnectedServiceCredentialPlain: vi.fn(async () => ({ content: { t: 'plain' as const, v: record } })),
+      registerProviderAccountUsageSnapshotPlain: vi.fn(async () => {}),
+      getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
+      getConnectedServiceCredentialSealed: vi.fn(async () => null),
+      registerProviderAccountUsageSnapshotSealed: vi.fn(async () => {}),
+      acquireConnectedServiceRefreshLease: vi.fn(async () => ({ acquired: false, leaseUntil: now })),
+      getConnectedServiceAuthGroup: vi.fn(async () => group),
+      updateConnectedServiceAuthGroupRuntimeState,
+    } as unknown as QuotaApi;
+    const fetcher: ConnectedServiceQuotaFetcher = {
+      serviceId: 'openai-codex',
+      fetch: vi.fn(async () => {
+        throw new ConnectedServiceQuotaFetchError('synthetic expired credential', { status: 401, quotaFetchErrorCode: 'auth_failure' });
+      }),
+    };
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, quotaFetchers: [fetcher], now: () => now,
+      randomBytes: (length: number) => randomBytes(length),
+      discoveryEnabled: false, runtimeQuotaSnapshots, quotaLifecycleFreshnessMs: 60_000,
+      machineIdProvider: () => 'machine-1', ownerIdProvider: () => 'machine-1:daemon-a',
+    });
+
+    await coordinator.probeGroupQuotaSnapshots({ serviceId: 'openai-codex', groupId: 'team', profileIds: ['backup'] });
+
+    expect(api.acquireConnectedServiceRefreshLease).toHaveBeenCalled();
+    expect(api.getConnectedServiceQuotaSnapshotPlain).toHaveBeenCalled();
+    expect(fetcher.fetch).not.toHaveBeenCalled();
+    expect(updateConnectedServiceAuthGroupRuntimeState).not.toHaveBeenCalled();
   });
 
   it('does not emit quota lifecycle transitions from probe state', async () => {

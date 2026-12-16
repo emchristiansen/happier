@@ -2,7 +2,7 @@ import { isOpenCodeServerReadyResponse, OPEN_CODE_AUTO_READINESS_PATHS, OPEN_COD
 
 export async function waitForOpenCodeServerHealth(params: {
   baseUrl: string;
-  timeoutMs: number;
+  timeoutMs: number | null;
   pollIntervalMs: number;
   signal?: AbortSignal;
   headers?: Record<string, string>;
@@ -11,7 +11,7 @@ export async function waitForOpenCodeServerHealth(params: {
   apiGeneration?: 'auto' | 'v2';
   onReady?: (apiGeneration: 'auto' | 'v2') => void;
 }): Promise<void> {
-  const deadline = Date.now() + params.timeoutMs;
+  const deadline = params.timeoutMs === null ? Infinity : Date.now() + params.timeoutMs;
   while (Date.now() < deadline) {
     if (params.signal?.aborted) throw new Error('Aborted while waiting for OpenCode server health');
     try {

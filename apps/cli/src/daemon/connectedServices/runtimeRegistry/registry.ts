@@ -529,12 +529,13 @@ export class ConnectedServiceRuntimeRegistry {
   }
 
   public listRefreshTargets(): ReadonlyArray<ConnectedServiceRuntimeRefreshTarget> {
-    return this.listTargets().flatMap((target) => {
+    return this.listTargetRegistrations().flatMap(({ key, target }) => {
       if (!target.agentId || !target.materializationKey || target.boundProfiles.length === 0) {
         return [];
       }
       const view: ConnectedServiceRuntimeRefreshTarget = {
         ...target,
+        runtimeTargetKind: key.kind,
         agentId: target.agentId,
         materializationKey: target.materializationKey,
         bindings: target.boundProfiles,
@@ -668,7 +669,9 @@ export class ConnectedServiceRuntimeRegistry {
     });
     if (options.activeBindings) {
       activeBindings = [...options.activeBindings];
-    } else if (options.preserveObservedBindings !== false && previous?.sessionId === sessionId
+    } else if (options.preserveObservedBindings !== false
+      // A replacement starts with its own materialized selection, even if both launch environments agree.
+      && previous?.pid === pid && previous.sessionId === sessionId
       && stableRuntimeRegistryFingerprint(previous.connectedServiceSelectionsEnv) === stableRuntimeRegistryFingerprint(connectedServiceSelectionsEnv)
       && stableRuntimeRegistryFingerprint(previous.connectedServicesBindingsRaw) === stableRuntimeRegistryFingerprint(connectedServicesBindingsRaw)) {
       activeBindings = activeBindings.map((binding) => previous.activeBindings.find((observed) => (

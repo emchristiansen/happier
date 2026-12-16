@@ -51,3 +51,11 @@ export function readCodexAppServerRequestTimeoutMs(method: string, env?: NodeJS.
     }
     return baseTimeoutMs;
 }
+
+// Keep native RPC deadlines independent of process startup, I/O, and shutdown clocks.
+export const codexAppServerRpcClock = {
+    schedule(expire: () => void, delayMs: number): () => void {
+        const timer = setTimeout(expire, delayMs);
+        return () => clearTimeout(timer);
+    },
+};

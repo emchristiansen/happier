@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { Metadata } from '@/api/types';
 import type { FailTurnInput, SessionTurnLifecycle } from '@/agent/runtime/session/turn/types';
 import type { SessionRuntimeIssueV1, SessionTurnsProjectionV1 } from '@happier-dev/protocol';
@@ -16,7 +17,8 @@ const CODEX_AGENT_ID = 'codex';
 const CODEX_APP_SERVER_ROLLBACK_RANGES_METADATA_KEY = 'sessionRollbackRangesV1';
 const MAX_RETAINED_CODEX_APP_SERVER_TURN_ENTRIES = 200;
 const MAX_RETAINED_CODEX_APP_SERVER_USER_MESSAGE_SEQS_PER_TURN = 50;
-const COMMITTED_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 10 s).
+const COMMITTED_USER_MESSAGE_SEQ_WAIT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 type CodexAppServerSessionTurnTranscriptAnchors = Readonly<{
     startUserMessageSeq?: number;

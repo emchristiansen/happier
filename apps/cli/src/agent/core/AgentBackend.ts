@@ -16,6 +16,7 @@ import type { AgentId as CatalogAgentId } from '@happier-dev/agents';
 import type { managedMcpDirectEndpoint, ManagedMcpDirectEndpoint } from '@/mcp/servers/managedMcpDirectEndpoint';
 import type { AgentMessageHandler, SessionId } from './AgentMessage';
 import type { AgentPromptPayload } from './AgentPromptPayload';
+import type { DiscoveryLifetime } from '@/capabilities/probes/catalogProbeLifecycle';
 
 export type { AgentMessage, AgentMessageHandler, SessionId, ToolCallId } from './AgentMessage';
 
@@ -73,10 +74,17 @@ export interface StartSessionResult {
   sessionId: SessionId;
 }
 
-export type AgentSessionOpenOptions = Readonly<{
-  /** Cancellation owned by the enclosing runner/session-open lifecycle. */
-  signal?: AbortSignal;
-}>;
+export type AgentSessionOpenOptions =
+  | Readonly<{
+    /** Cancellation owned by the enclosing runner/session-open lifecycle. */
+    signal?: AbortSignal;
+    lifetime?: undefined;
+  }>
+  | Readonly<{
+    /** A discovery's lifetime: every startup request waits on it alone and applies no timer of its own. */
+    lifetime: DiscoveryLifetime;
+    signal?: undefined;
+  }>;
 
 export type AgentTurnLivenessProbeResult = Readonly<{
   active: boolean;
@@ -85,9 +93,11 @@ export type AgentTurnLivenessProbeResult = Readonly<{
   diagnostics?: Readonly<Record<string, unknown>>;
 }>;
 
+export type AgentCancelOptions = Readonly<{ sessionEnding?: boolean }>;
+
 /**
  * Universal interface for agent backends.
- * 
+ *
  * All agent implementations (Claude, Codex, Gemini, etc.) should implement
  * this interface to be usable through the Happier CLI and app.
  */
@@ -165,10 +175,12 @@ export interface AgentBackend {
   
   /**
    * Cancel the current operation in a session.
-   * 
+   *
    * @param sessionId - The session to cancel
+   * @param options.sessionEnding - The runtime is terminating and `dispose()` follows: settle the
+   *   current work as cancelled, but do not re-arm native session state for later prompts.
    */
-  cancel(sessionId: SessionId): Promise<void>;
+  cancel(sessionId: SessionId, options?: AgentCancelOptions): Promise<void>;
   
   /**
    * Register a handler for agent messages.

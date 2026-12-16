@@ -2,23 +2,38 @@ import type { ConnectedServiceGroupMemberAssignmentReasonV1, ConnectedServiceId 
 
 import type { ConnectedServiceAssignmentReservationApi } from '@/api/connectedServices/connectedServiceAssignmentReservationApi';
 
-import { isSamePerSessionRunner, type PerSessionAssignmentLedger, type PerSessionAssignmentLedgerEntry, type PerSessionAssignmentRunner } from './PerSessionAssignmentLedger';
+import { PER_SESSION_RESERVATION_LEASE_MS, PER_SESSION_RESERVATION_RENEW_INTERVAL_MS } from './constants';
+import {
+  isSamePerSessionRunner,
+  type PerSessionAssignmentLedger,
+  type PerSessionAssignmentLedgerEntry,
+  type PerSessionAssignmentRunner,
+  type PerSessionLaunchKind,
+} from './PerSessionAssignmentLedger';
 import type { PerSessionSpawnAssignmentDeps } from './resolvePerSessionGroupMemberForSpawn';
 
-/** Lease a live decision holds on the shared resource; renewed well before it lapses. */
-export const PER_SESSION_RESERVATION_LEASE_MS = 5 * 60_000;
-export const PER_SESSION_RESERVATION_RENEW_INTERVAL_MS = 60_000;
+/** One decision whose lease a renewal extends, with the state its reservation must hold. */
+type PerSessionLeaseRenewal = Readonly<{
+  serviceId: ConnectedServiceId;
+  groupId: string;
+  decisionId: string;
+  profileId: string;
+  subjectId: string;
+  state: 'pending' | 'applied';
+}>;
 
 /**
  * Whether the renewal loop may refresh this decision's lease. Renewal only extends a reservation the
  * server already admitted: an applied decision, or a pending one whose custody is `reserved`.
  * Proposed, uncertain and locally degraded custody is resolved only by the decision owner's
- * identical-request replay (spec A.5 R1–R5), never by a second writer.
+ * identical-request replay (spec A.5 R1–R5), never by a second writer. A pending reservation the
+ * server no longer holds is not readmitted by renewal, so it is not renewed again until adoption.
  */
 function isRenewable(entry: PerSessionAssignmentLedgerEntry | null): boolean {
   if (!entry) return true;
   if (entry.reservationReleasedAtMs !== undefined) return false;
-  return entry.state === 'applied' || entry.proposal.custody === 'reserved';
+  if (entry.state === 'applied') return true;
+  return entry.proposal.custody === 'reserved' && entry.pendingReservationLapsedAtMs === undefined;
 }
 
 /** Every earlier decision `entry` replaces, transitively through the ledger. */
@@ -157,6 +172,8 @@ export type PerSessionLiveDecision = Readonly<{
   probability?: number | null;
   /** The live runner carrying the decision; a rebuilt entry keeps it for later retirement (HPI-33). */
   runner?: PerSessionAssignmentRunner;
+  /** The Happier session of the runner carrying the decision, where its stored binding is written. */
+  sessionId?: string;
   /**
    * Every live runner carrying the decision (null for a runner whose identity is unknown). Several
    * runners of one session may carry it at once, e.g. an old member-home runner and the runner
@@ -170,7 +187,9 @@ type Log = (event: string, detail: Record<string, unknown>) => void;
 /**
  * Daemon-side lifecycle of per-session assignment decisions (spec A.3, A.4):
  * - supplies spawn its ledger/reservation facilities;
- * - marks a decision applied (ledger and shared reservation) once adoption is proved;
+ * - adopts a decision (ledger, shared reservation, then the session's stored binding) when the daemon
+ *   launches a runner on its member: the one adoption rule, the same for every backend. A provider
+ *   identity report, where a backend has one, is a correction of the binding, not the adoption;
  * - renews leases of decisions a live runner carries, rebuilding ledger entries the daemon lost;
  * - releases a decision only on positive evidence that no live or pending child owns it: a definite
  *   pre-launch failure, the observed retirement of its session, proved absence of its recorded
@@ -186,6 +205,7 @@ export class PerSessionAssignmentRuntime {
   private tickInFlight: Promise<void> | null = null;
 
   constructor(private readonly input: Readonly<{
+    refreshStaleQuota?: PerSessionSpawnAssignmentDeps['refreshStaleQuota'];
     ledger: PerSessionAssignmentLedger;
     ownerMachineId: string;
     reservationApi: ConnectedServiceAssignmentReservationApi | null;
@@ -202,6 +222,13 @@ export class PerSessionAssignmentRuntime {
      * proved provider activity (spec A.3).
      */
     readMemberSnapshotCapturedAtOrAfterMs?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileId: string; nowMs: number }>) => number | null;
+    /**
+     * Records an adoption on the session's stored binding: the pending target `decisionId` becomes the
+     * applied `member`. Idempotent; a failure is retried by the next tick from the ledger.
+     */
+    commitAdoptedBinding?: (input: Readonly<{
+      sessionId: string; serviceId: ConnectedServiceId; groupId: string; decisionId: string; adoptedAtMs: number;
+    }>) => Promise<void>;
     log?: Log;
   }>) {}
 
@@ -209,6 +236,7 @@ export class PerSessionAssignmentRuntime {
 
   get spawnDeps(): PerSessionSpawnAssignmentDeps {
     return {
+      refreshStaleQuota: this.input.refreshStaleQuota,
       ledger: this.input.ledger,
       ownerMachineId: this.input.ownerMachineId,
       reservationApi: this.input.reservationApi,
@@ -222,40 +250,118 @@ export class PerSessionAssignmentRuntime {
     this.input.log?.(event, detail);
   }
 
-  private async putLease(entry: Readonly<{
-    serviceId: ConnectedServiceId; groupId: string; decisionId: string; profileId: string; subjectId: string;
-  }>, state: 'pending' | 'applied'): Promise<void> {
+  /**
+   * Renews the leases of `renewals`, one request per group, the groups concurrently. Renewal only
+   * extends a reservation the server holds; for a decision it no longer holds (`gone`) an applied
+   * decision recreates its row, and a pending one stops renewing (#211). Errors are logged per group;
+   * the next tick renews again.
+   *
+   * The tick collects `renewals` before its releases and probes, and `markAdopted` may run meanwhile, so
+   * each is re-read from the ledger here: a decision released since is not renewed, and one adopted since
+   * is renewed as applied.
+   */
+  private async renewLeases(collected: ReadonlyArray<PerSessionLeaseRenewal>): Promise<void> {
     const api = this.input.reservationApi;
     if (!api) return;
-    const body = {
-      profileId: entry.profileId,
-      sessionId: entry.subjectId,
-      ownerMachineId: this.input.ownerMachineId,
-      state,
-      leaseUntilMs: this.input.nowMs() + PER_SESSION_RESERVATION_LEASE_MS,
-      // Ignored for an existing decision; a lapsed one is recreated against the returned revision below.
-      expectedReservationRevision: 0,
-    };
-    let result = await api.putAssignmentReservation({
-      serviceId: entry.serviceId, groupId: entry.groupId, decisionId: entry.decisionId, body,
-    });
-    // Only an applied decision (its effect and adoption already proved) may recreate a lapsed entry;
-    // admission of a not-yet-applied decision belongs to the decision owner's CAS selection (A.5 R2).
-    if (result.kind === 'conflict' && state === 'applied') {
-      // The entry lapsed (pruned) and must be recreated; this restores an existing decision's
-      // count and never changes its target, so it retries against the returned revision.
-      result = await api.putAssignmentReservation({
-        serviceId: entry.serviceId, groupId: entry.groupId, decisionId: entry.decisionId,
-        body: { ...body, expectedReservationRevision: result.reservationRevision },
-      });
+    const renewals: PerSessionLeaseRenewal[] = [];
+    for (const renewal of collected) {
+      const entry = this.input.ledger.get(renewal.decisionId);
+      if (!entry || entry.reservationReleasedAtMs !== undefined) continue;
+      if (entry.state === 'applied') renewals.push({ ...renewal, state: 'applied' });
+      else if (renewal.state === 'applied' || isRenewable(entry)) renewals.push(renewal);
     }
-    if (result.kind !== 'reserved') {
-      this.log('per_session_reservation_lease_not_renewed', { decisionId: entry.decisionId, result: result.kind });
+    const byGroup = new Map<string, PerSessionLeaseRenewal[]>();
+    for (const renewal of renewals) {
+      const key = `${renewal.serviceId}\u0000${renewal.groupId}`;
+      byGroup.set(key, [...(byGroup.get(key) ?? []), renewal]);
+    }
+    await Promise.all([...byGroup.values()].map(async (group) => {
+      try {
+        await this.renewGroupLeases(api, group);
+      } catch (error) {
+        this.log('per_session_reservation_lease_error', {
+          decisionIds: group.map((renewal) => renewal.decisionId), error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }));
+  }
+
+  /** One renewal request for the decisions of one group (all of `group` share its service and group). */
+  private async renewGroupLeases(api: ConnectedServiceAssignmentReservationApi, group: ReadonlyArray<PerSessionLeaseRenewal>): Promise<void> {
+    const { serviceId, groupId } = group[0]!;
+    const result = await api.renewAssignmentReservations({
+      serviceId, groupId,
+      body: {
+        ownerMachineId: this.input.ownerMachineId,
+        leaseUntilMs: this.input.nowMs() + PER_SESSION_RESERVATION_LEASE_MS,
+        statesByDecisionId: Object.fromEntries(group.map((renewal) => [renewal.decisionId, renewal.state])),
+      },
+    });
+    if (result.kind !== 'ok') {
+      this.log('per_session_reservation_lease_not_renewed', {
+        serviceId, groupId, decisionIds: group.map((renewal) => renewal.decisionId), result: result.kind, detail: result.detail,
+      });
+      return;
+    }
+    // Recreations run one after another, each from the newest revision the group returned.
+    let reservationRevision = result.reservationRevision;
+    for (const renewal of group) {
+      const outcome = result.outcomesByDecisionId[renewal.decisionId];
+      if (outcome === 'renewed') continue;
+      if (outcome === 'gone') {
+        reservationRevision = await this.renewalFoundReservationGone(api, renewal, reservationRevision);
+        continue;
+      }
+      this.log('per_session_reservation_lease_not_renewed', { decisionId: renewal.decisionId, result: outcome ?? 'outcome_missing' });
     }
   }
 
   /**
-   * Adoption proved for `decisionId` (spec A.5 C5): record applied in the ledger, settle what it
+   * The server holds no live reservation for a decision being renewed: its lease lapsed and was pruned,
+   * or it was released while the renewal was in flight. Returns the newest revision seen.
+   */
+  private async renewalFoundReservationGone(
+    api: ConnectedServiceAssignmentReservationApi,
+    renewal: PerSessionLeaseRenewal,
+    reservationRevision: number,
+  ): Promise<number> {
+    if (renewal.state === 'applied') {
+      // A decision released while the renewal was in flight stays released.
+      const entry = this.input.ledger.get(renewal.decisionId);
+      if (!entry || entry.reservationReleasedAtMs !== undefined) return reservationRevision;
+      // Only an applied decision (its effect and adoption already proved) may recreate a lapsed entry;
+      // admission of a not-yet-applied decision belongs to the decision owner's CAS selection (A.5 R2).
+      // Recreating restores an existing decision's count and never changes its target, so it commits
+      // against the revision the renewal returned, and once more against the revision a conflict returns.
+      const put = (expectedReservationRevision: number) => api.putAssignmentReservation({
+        serviceId: renewal.serviceId, groupId: renewal.groupId, decisionId: renewal.decisionId,
+        body: {
+          profileId: renewal.profileId,
+          sessionId: renewal.subjectId,
+          ownerMachineId: this.input.ownerMachineId,
+          state: 'applied',
+          leaseUntilMs: this.input.nowMs() + PER_SESSION_RESERVATION_LEASE_MS,
+          expectedReservationRevision,
+        },
+      });
+      let result = await put(reservationRevision);
+      if (result.kind === 'conflict') result = await put(result.reservationRevision);
+      if (result.kind === 'reserved' || result.kind === 'conflict') reservationRevision = result.reservationRevision;
+      if (result.kind !== 'reserved') this.log('per_session_reservation_lease_not_renewed', { decisionId: renewal.decisionId, result: result.kind });
+      return reservationRevision;
+    }
+    // A pending reservation the server no longer holds is not readmitted by renewal, so it stops renewing
+    // it; the decision keeps custody, and adoption recreates the reservation as applied.
+    if (await this.input.ledger.markPendingReservationLapsed(renewal.decisionId, this.input.nowMs())) {
+      this.log('per_session_reservation_pending_lapsed', { decisionId: renewal.decisionId, reservationRevision });
+      return reservationRevision;
+    }
+    this.log('per_session_reservation_lease_not_renewed', { decisionId: renewal.decisionId, result: 'gone' });
+    return reservationRevision;
+  }
+
+  /**
+   * `decisionId` is adopted (its runner was launched on its member): record applied in the ledger, settle what it
    * replaced, then renew the shared reservation as applied. Each step is idempotent and the renewal
    * tick repeats the first two from the durable ledger and live bindings, so a failure partway
    * (after metadata commit, after mark-applied, during the reservation update or during
@@ -263,15 +369,72 @@ export class PerSessionAssignmentRuntime {
    */
   async markAdopted(params: Readonly<{ serviceId: ConnectedServiceId; groupId: string; decisionId: string; profileId: string }>): Promise<void> {
     const entry = this.input.ledger.get(params.decisionId);
-    await this.input.ledger.markApplied(params.decisionId, this.input.nowMs());
-    if (entry) await this.settleAdoption({ ...entry, state: 'applied' }, { includePreviouslyApplied: true });
-    await this.putLease({
+    if (entry) await this.recordAdoption(entry);
+    else await this.input.ledger.markApplied(params.decisionId, this.input.nowMs());
+    const api = this.input.reservationApi;
+    if (!api) return;
+    // Not caught here: a thrown error (a ledger write, an unexpected API throw) reaches the caller, and
+    // the renewal tick completes the step later. Transport failures come back as logged results.
+    await this.renewGroupLeases(api, [{
       serviceId: params.serviceId,
       groupId: params.groupId,
       decisionId: params.decisionId,
       profileId: params.profileId,
       subjectId: entry?.sessionId ?? params.decisionId,
-    }, 'applied');
+      state: 'applied',
+    }]);
+  }
+
+  /** The ledger half of an adoption: the decision is applied and what it replaced is settled. */
+  private async recordAdoption(entry: PerSessionAssignmentLedgerEntry): Promise<void> {
+    await this.input.ledger.markApplied(entry.decisionId, this.input.nowMs());
+    await this.settleAdoption({ ...entry, state: 'applied' }, { includePreviouslyApplied: true });
+  }
+
+  /**
+   * The adoption rule, one for every backend: a pending decision the daemon launched the session's
+   * runner for is adopted. The launch record (`currentRunnerOf`: the runner the daemon started
+   * carrying it, written only once that process exists) proves the runner runs on the decision's
+   * member home, because spawn materializes exactly that home for it. Not adopted:
+   * - a launch that is not a recorded session-runner launch (`launchKind`): an execution run
+   *   materialized a run home, not the session runner's, and a launch recorded before the kind was
+   *   (no `launchKind`) may have been one; such a decision retires with its runner, or is adopted by
+   *   its next session-runner launch;
+   * - a decision a later one replaces: it is no session's target;
+   * - a decision older than an applied decision of the same session and pool: the session already
+   *   serves on a later choice (a launch record surviving from before it).
+   * Adoption needs the launch, not the runner's survival: a session-runner launch that dies at once is
+   * still adopted (from spawn custody, or by the tick unless its runner is already proved gone), and the
+   * member it replaced is released then. That is the trade-off of one rule for every backend: no
+   * backend's later evidence is waited for. The session then has no live runner, and its adopted
+   * decision retires with it.
+   * The tick passes `fromTick`: a launch whose runner is proved gone is retired by the release pass
+   * instead, and the adopted leases are renewed as applied in the tick's one batched renewal rather
+   * than one request per adoption. A failure partway is completed by the next tick.
+   */
+  private async adoptLaunched(decisionIds: ReadonlyArray<string>, options: Readonly<{ fromTick: boolean }>): Promise<void> {
+    for (const decisionId of decisionIds) {
+      const entry = this.input.ledger.get(decisionId);
+      const launched = entry ? currentRunnerOf(entry) : undefined;
+      if (!entry || entry.state !== 'pending' || !launched || entry.launchKind !== 'session_runner'
+        || this.input.ledger.isReplaced(decisionId)) continue;
+      // A provider correction records where the runner already runs, not a later choice: it never
+      // blocks a target decided before it.
+      const servesLaterChoice = this.input.ledger.list().some((other) => (
+        other.decisionId !== decisionId && other.state === 'applied' && sameSubject(other, entry)
+        && other.proposal.reason !== 'provider_observed'
+        && other.proposal.decidedAtMs > entry.proposal.decidedAtMs
+      ));
+      if (servesLaterChoice) continue;
+      if (options.fromTick && await this.runnerProvedAbsent(launched)) continue;
+      this.log('per_session_decision_adopted_at_launch', { decisionId, sessionId: entry.sessionId, pid: launched.pid });
+      try {
+        if (options.fromTick) await this.recordAdoption(entry);
+        else await this.markAdopted({ serviceId: entry.serviceId, groupId: entry.groupId, decisionId, profileId: entry.proposal.profileId });
+      } catch (error) {
+        this.log('per_session_decision_adoption_unsettled', { decisionId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
   }
 
   /**
@@ -301,7 +464,7 @@ export class PerSessionAssignmentRuntime {
    * pre-launch failure). Once a launch was attempted, an unconfirmed outcome (no pid, hosted launch
    * unconfirmed, failed disposal) keeps custody until the runner's retirement is proved.
    */
-  createSpawnCustody(): PerSessionSpawnCustody {
+  createSpawnCustody(input: Readonly<{ launch: PerSessionLaunchKind }>): PerSessionSpawnCustody {
     let decisionIds: ReadonlyArray<string> = [];
     let launchedDecisionIds: ReadonlyArray<string> = [];
     let launchAttempted = false;
@@ -317,8 +480,11 @@ export class PerSessionAssignmentRuntime {
       recordRunner: async (runner) => {
         launchAttempted = true;
         await this.input.ledger.recordSpawnCustody({
-          spawnDecisionIds: decisionIds, launchedDecisionIds, runner, nowMs: this.input.nowMs(),
+          spawnDecisionIds: decisionIds, launchedDecisionIds, runner, launchKind: input.launch, nowMs: this.input.nowMs(),
         });
+        // A session runner now exists on these decisions' member homes: they are adopted now (an
+        // execution run's are not). A failure here is completed by the renewal tick from the launch record.
+        await this.adoptLaunched([...new Set([...decisionIds, ...launchedDecisionIds])], { fromTick: false });
       },
       releaseIfNeverLaunched: async () => {
         if (launchAttempted) return;
@@ -362,7 +528,7 @@ export class PerSessionAssignmentRuntime {
   /**
    * Whether `decisionId` was launched in `runner`: the ledger's launch custody of that decision (its
    * latest launch, else the runner its own spawn recorded, as `currentRunnerOf`) names this process.
-   * Provenance for provider adoption (spec A.5 C4): evidence from any other process (an earlier
+   * Provenance for a provider identity report (spec A.5 C4): evidence from any other process (an earlier
    * runner, a replaced one) never adopts the decision. The spawn record alone suffices because launch
    * custody is two commits and a surviving child must stay adoptable when the second one is lost
    * (T5/T19). A runner merely observed carrying the decision (`carrierRunner`, from mutable session
@@ -460,7 +626,8 @@ export class PerSessionAssignmentRuntime {
     for (const decision of params.decisions) {
       if (!decision.applied) continue;
       const entry = this.input.ledger.get(decision.decisionId);
-      if (!entry || entry.state !== 'applied' || entry.proposal.profileId !== decision.profileId) continue;
+      if (!entry || entry.state !== 'applied' || entry.proposal.profileId !== decision.profileId
+        || entry.firstProviderActivityAtMs !== undefined) continue;
       if (await this.input.ledger.recordFirstProviderActivity(decision.decisionId, params.observedAtMs)) {
         this.log('per_session_decision_first_provider_activity', { decisionId: decision.decisionId, observedAtMs: params.observedAtMs });
       }
@@ -533,8 +700,21 @@ export class PerSessionAssignmentRuntime {
     }
     const listedConversions = this.input.listProvedSharedConversions?.() ?? [];
     const conversions = [...this.settledConversions.values(), ...listedConversions];
-    const live = new Map(this.input.listLiveDecisions()
-      .filter((decision) => !isRetiredByProvedConversion(decision, conversions))
+    // The adoption rule, completed from the durable launch record: a session-runner launch whose
+    // adoption did not finish (a crash or failed write after the runner was recorded) is adopted while
+    // its runner is not proved gone. A launch recorded without a kind (before it existed) is not.
+    await this.adoptLaunched(this.input.ledger.list().map((entry) => entry.decisionId), { fromTick: true });
+    const adoptedStates = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry.state]));
+    const listed = this.input.listLiveDecisions().filter((decision) => !isRetiredByProvedConversion(decision, conversions));
+    // A binding not yet rewritten after an adoption still names, as its applied member, the decision
+    // that adoption replaced (and released). That member is superseded, not live: it is neither
+    // rebuilt nor renewed, and the release pass settles it.
+    const poolOf = (decision: PerSessionLiveDecision) => `${decision.subjectId}\u0000${decision.serviceId}\u0000${decision.groupId}`;
+    const adoptedTargetPools = new Set(listed
+      .filter((decision) => !decision.applied && adoptedStates.get(decision.decisionId) === 'applied')
+      .map(poolOf));
+    const live = new Map(listed
+      .filter((decision) => !(decision.applied && adoptedTargetPools.has(poolOf(decision))))
       .map((decision) => [decision.decisionId, decision]));
     let entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
 
@@ -561,14 +741,34 @@ export class PerSessionAssignmentRuntime {
       await this.settleProvedSharedConversion(conversion);
     }
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
+    // The stored binding follows the ledger: a live runner's binding that still names an adopted
+    // decision as its pending target records it as the applied `member`.
+    for (const decision of live.values()) {
+      if (decision.applied || !decision.sessionId || entries.get(decision.decisionId)?.state !== 'applied') continue;
+      try {
+        await this.input.commitAdoptedBinding?.({
+          sessionId: decision.sessionId, serviceId: decision.serviceId, groupId: decision.groupId,
+          decisionId: decision.decisionId, adoptedAtMs: nowMs,
+        });
+      } catch (error) {
+        this.log('per_session_adoption_binding_unsettled', { decisionId: decision.decisionId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     await this.releaseReservationsAfterActivitySnapshot(entries, live, nowMs);
     entries = new Map(this.input.ledger.list().map((entry) => [entry.decisionId, entry]));
 
+    // Every lease this tick renews; sent once at the end, one request per group.
+    const renewals: PerSessionLeaseRenewal[] = [];
     for (const decision of live.values()) {
       const entry = entries.get(decision.decisionId) ?? null;
       if (entry?.reservationReleasedAtMs !== undefined) continue;
       if (decision.applied || isRenewable(entry)) {
-        await this.renewSafely(decision, decision.applied ? 'applied' : 'pending');
+        renewals.push({
+          serviceId: decision.serviceId, groupId: decision.groupId, decisionId: decision.decisionId,
+          profileId: decision.profileId, subjectId: decision.subjectId,
+          // Adoption proved in the ledger is applied even while the binding still names a pending target.
+          state: decision.applied || entry?.state === 'applied' ? 'applied' : 'pending',
+        });
       }
     }
 
@@ -622,11 +822,12 @@ export class PerSessionAssignmentRuntime {
         });
       }
       if (!isRenewable(entry)) continue;
-      await this.renewSafely({
+      renewals.push({
         serviceId: entry.serviceId, groupId: entry.groupId, decisionId: entry.decisionId,
-        profileId: entry.proposal.profileId, subjectId: entry.sessionId,
-      }, entry.state);
+        profileId: entry.proposal.profileId, subjectId: entry.sessionId, state: entry.state,
+      });
     }
+    await this.renewLeases(renewals);
   }
 
   /**
@@ -671,14 +872,6 @@ export class PerSessionAssignmentRuntime {
       return (await this.input.probeRunnerPresence(runner)) === 'absent';
     } catch {
       return false;
-    }
-  }
-
-  private async renewSafely(entry: Parameters<PerSessionAssignmentRuntime['putLease']>[0], state: 'pending' | 'applied'): Promise<void> {
-    try {
-      await this.putLease(entry, state);
-    } catch (error) {
-      this.log('per_session_reservation_lease_error', { decisionId: entry.decisionId, error: error instanceof Error ? error.message : String(error) });
     }
   }
 

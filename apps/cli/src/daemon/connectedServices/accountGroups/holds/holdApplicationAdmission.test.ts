@@ -26,7 +26,7 @@ function hold(profileId: string, untilMs?: number): ConnectedServiceMemberHold {
  * Real daemon coordinator factory, FSM, selector and hold store over a synthetic server whose group
  * is already active on `active`. The application/preflight adapters are the process boundaries.
  */
-async function fixture(input: Readonly<{ active: string; onPreflight?: (profileId: string) => Promise<void> }>) {
+async function fixture(input: Readonly<{ active: string; model?: string; onPreflight?: (profileId: string) => Promise<void> }>) {
   const dir = await mkdtemp(join(tmpdir(), 'happier-hold-application-'));
   const filePath = join(dir, 'holds.json');
   const store = createConnectedServiceMemberHoldStore({ filePath });
@@ -61,6 +61,7 @@ async function fixture(input: Readonly<{ active: string; onPreflight?: (profileI
   };
   const coordinator = createDaemonConnectedServiceAuthGroupSwitchCoordinator({
     api: api as unknown as ApiClient,
+    resolveRequiredModelIdsForGroup: () => input.model ? [input.model] : [],
     readMemberHolds: () => store.readForService(SERVICE_ID),
     runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
     quotaFreshnessMs: 60_000,
@@ -104,6 +105,13 @@ describe('member holds at automatic generation application (HOLD-03)', () => {
     expect(result).toMatchObject({ status: 'observed_generation', activeProfileId: 'B' });
     expect(f.applied).toEqual(['B']);
     expect(f.commits).toEqual([]);
+  });
+
+  it.each(['fable', 'opus'])('checks late family holds for a %s recipient', async model => {
+    const f = await fixture({ active: 'B', model });
+    await f.store.set({ ...hold('B'), model: 'fable' });
+    await f.coordinator.applyCommittedGeneration(recipient('same_provider_account_exhausted'));
+    expect(f.applied).toEqual(model === 'fable' ? [] : ['B']);
   });
 
   it('an automatic recipient refuses a committed target that is already held, without applying or committing', async () => {

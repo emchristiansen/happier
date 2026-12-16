@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectedServiceId } from '@happier-dev/protocol';
 import type { CatalogAgentId } from '@/backends/types';
+import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends/catalog';
 import { agent as openCodeAgent } from '@/backends/opencode';
 import { agent as piAgent } from '@/backends/pi';
 import type { ConnectedServiceCredentialLifecycleDescriptor } from '@/daemon/connectedServices/credentials/lifecycleTypes';
@@ -114,6 +115,37 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
     };
   }
 
+  it('restarts once per reconnect revision across overlapping propagation and runner replacement', async () => {
+    const tracked = new Map([[1, createTrackedSession({ pid: 1, sessionId: 's1' })]]);
+    const signal = createDeferred<{ signaled: boolean }>();
+    const requestRestartSignal = vi.fn(async (_input: RestartSignalParams) => signal.promise);
+    const handler = createConnectedServicesAuthUpdatedRestartHandler({
+      pidToTrackedSession: tracked, requestRestartSignal,
+      resolveLifecycleDescriptor: resolveConnectedServiceCredentialLifecycleDescriptor,
+      resolveProcessGroupPid: (session) => session.pid, restartSignalDelayMs: 0,
+    });
+    const reconnect = (pid: number, credentialRevision: string) => handler({
+      binding: { serviceId: 'gemini', profileId: 'work' },
+      affectedTargets: [{ pid, agentId: 'gemini' }], credentialRevision,
+      trigger: 'reconnect_propagation', mutation: 'replaced',
+    });
+    requestRestartSignal.mockResolvedValueOnce({ signaled: false });
+    await reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    requestRestartSignal.mockClear();
+    await Promise.all([reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa'), reconnect(1, 'csr_aaaaaaaaaaaaaaaaaaaaaa')]);
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    signal.resolve({ signaled: true });
+    await signal.promise;
+    tracked.delete(1);
+    tracked.set(2, createTrackedSession({ pid: 2, sessionId: 's1' }));
+    await reconnect(2, 'csr_aaaaaaaaaaaaaaaaaaaaaa');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(1);
+    await reconnect(2, 'csr_bbbbbbbbbbbbbbbbbbbbbb');
+    expect(requestRestartSignal).toHaveBeenCalledTimes(2);
+    expect(requestRestartSignal.mock.lastCall?.[0].target.credentialRevision).toBe('csr_bbbbbbbbbbbbbbbbbbbbbb');
+  });
+
   function createPlannedRestartRequester(restartRequestedPids: Set<number>, pidToTrackedSession: Map<number, TrackedSession>) {
     const completionWaiters = createRestartCompletionWaiters({ timeoutMs: 60_000 });
     return vi.fn((input: RestartSignalParams) => requestPlannedRunnerRestart({
@@ -189,6 +221,7 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
       pid: 1,
       processGroupPid: 1,
       delayMs: 250,
+      requireClaudeProviderIdle: true,
       restartDiagnostic: expect.objectContaining({
         trigger: 'refresh_triggered_restart',
         sessionId: 's1',
@@ -1433,4 +1466,58 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
     } finally { queue.cancelAll('daemon_shutdown'); await pending; }
   });
 
+  it('checks an unproven required restart again after 60 s, doubling, bounded, instead of dropping it', async () => {
+    // build-master, 2026-12-10 09:15: the restart was refused as unproven once and never retried.
+    vi.useFakeTimers();
+    try {
+      const tracked = createTrackedSession({ pid: 1, sessionId: 's1' });
+      tracked.childProcess = { exitCode: null, signalCode: null } as NonNullable<TrackedSession['childProcess']>;
+      const reads: boolean[] = [];
+      let currentAfter = Number.POSITIVE_INFINITY;
+      const signals: number[] = [];
+      const handler = createConnectedServicesAuthUpdatedRestartHandler({
+        pidToTrackedSession: new Map([[1, tracked]]),
+        resolveLifecycleDescriptor: async () => createLifecycleDescriptor('claude', 'no_restart_required'),
+        resolveProcessGroupPid: () => 1, restartSignalDelayMs: 0,
+        requestRestartSignal: async (input) => {
+          if (!await input.shouldSignal?.()) return { signaled: false, notSignaledReason: 'activity_in_progress' };
+          signals.push(input.pid);
+          return { signaled: true };
+        },
+      });
+      const event = {
+        binding: { serviceId: 'claude-subscription' as const, profileId: 'work' },
+        affectedTargets: [{ pid: 1, agentId: 'claude' as const }],
+        requiredRestarts: new Map([[1, { tracked, sessionId: 's1', runtimeIdentityKey: 'runtime-1',
+          isCurrent: async () => { const current = reads.length >= currentAfter; reads.push(current); return current; },
+          requirement: { kind: 'restart_resume' as const, source: 'live_apply_refused' as const, serviceId: 'claude-subscription' as const,
+            profileId: 'work', groupId: null, generation: null, credentialRevision: 'csr_abcdefghijklmnopqrstuv' as const },
+        }]]),
+      };
+
+      currentAfter = 2;
+      await handler(event);
+      expect(signals).toEqual([]);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(reads).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual([false, false]);
+      expect(signals).toEqual([]);
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(reads).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(1);
+      // The third check proves the requirement; the restart is requested and its signal gate passes.
+      expect(signals).toEqual([1]);
+
+      // Never current: the retries stop after the bounded count.
+      reads.length = 0;
+      currentAfter = Number.POSITIVE_INFINITY;
+      await handler(event);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(reads).toHaveLength(5);
+      expect(signals).toEqual([1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -46,6 +46,20 @@ export class ConnectedServiceAuthGroupRuntimeStateRevisionConflictError extends 
   }
 }
 
+/** The server rejected the guarded request as invalid before applying it. */
+export class ConnectedServiceAuthGroupGuardedMemberPatchRejectedError extends Error {
+  constructor() {
+    super('connected_service_auth_group_guarded_member_patch_rejected');
+  }
+}
+
+/** A member state bound to a credential revision was refused: another credential is stored now. */
+export class ConnectedServiceAuthGroupMemberCredentialRevisionConflictError extends Error {
+  constructor() {
+    super('connected_service_auth_group_member_credential_revision_conflict');
+  }
+}
+
 export const connectedServiceAuthGroupUnavailableCode = 'connected_service_auth_group_unavailable';
 
 export function isConnectedServiceAuthGroupUnavailableError(error: unknown): boolean {
@@ -180,7 +194,7 @@ function readAxiosErrorCode(error: unknown): string | undefined {
   return typeof rec.error === 'string' ? rec.error : undefined;
 }
 
-function throwConnectedServiceGroupGenerationConflictIfPresent(error: unknown): void {
+export function throwConnectedServiceGroupGenerationConflictIfPresent(error: unknown): void {
   if (!axios.isAxiosError(error) || error.response?.status !== 409) return;
   const parsed = ConnectedServiceAuthGroupErrorResponseV1Schema.safeParse(error.response.data);
   if (parsed.success && parsed.data.error === 'connect_group_generation_conflict' && parsed.data.generation !== undefined) {

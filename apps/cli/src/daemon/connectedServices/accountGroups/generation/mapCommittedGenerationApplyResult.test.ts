@@ -218,6 +218,17 @@ describe('mapCommittedGenerationApplyResult', () => {
     });
   });
 
+  it('maps a switch held until the recipient turn ends to deferral, not failure', () => {
+    expect(mapCommittedGenerationApplyResult({
+      committedGeneration: committed,
+      result: { status: 'generation_apply_failed', errorCode: 'switch_held_until_turn_end' },
+    })).toEqual({
+      reconciliationDisposition: 'deferred_restart',
+      errorCode: 'switch_held_until_turn_end',
+      restartRequested: false,
+    });
+  });
+
   it('records next-spawn observation as deferred instead of inferring provider adoption', () => {
     expect(mapCommittedGenerationApplyResult({
       committedGeneration: committed,
@@ -311,5 +322,14 @@ describe('mapCommittedGenerationApplyResult', () => {
         },
       },
     });
+  });
+});
+
+describe('the per-session pool refusal', () => {
+  it('maps to not_a_recipient, not a failure', () => {
+    expect(mapCommittedGenerationApplyResult({
+      committedGeneration: committed,
+      result: { status: 'generation_apply_failed', errorCode: 'per_session_pool_has_no_shared_generation' },
+    })).toEqual({ reconciliationDisposition: 'not_a_recipient', errorCode: null });
   });
 });

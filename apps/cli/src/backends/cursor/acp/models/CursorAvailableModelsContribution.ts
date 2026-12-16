@@ -1,10 +1,12 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import {
   listCursorAvailableModels,
   type AcpExtensionRequester,
 } from './listAvailableModels';
 import type { CursorAvailableModel } from './schemas';
 
-const DEFAULT_TIMEOUT_MS = 5_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 5 s).
+const DEFAULT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export class CursorAvailableModelsContribution {
   private generation = 0;

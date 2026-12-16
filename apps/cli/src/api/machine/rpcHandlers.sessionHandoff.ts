@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { configuration } from '@/configuration';
 import {
+  TIMEOUT_FLOOR_MS,
   type AgentRuntimeDescriptorV1,
   type ActionOperationProgressV1,
   DirectSessionsSourceSchema,
@@ -135,7 +136,9 @@ const START_JOB_FAST_PATH_BUDGET_MS = 750;
 // Status polling can race against the background prepare runner acquiring its durable lease and
 // writing the runner heartbeat marker. Avoid incorrectly flipping a freshly (re)started job into
 // `awaiting_recovery` in that window.
-const PREPARE_TARGET_JOB_RECOVERY_GRACE_MAX_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. This grace was min(2_000, max(250, lease TTL / 4)); a short grace
+// could start recovery of a job whose runner was only slow to take its lease, so it is now the floor, unbounded by the TTL.
+const PREPARE_TARGET_JOB_RECOVERY_GRACE_MS = TIMEOUT_FLOOR_MS;
 
 type StoredHandoffState = Readonly<{
   status: SessionHandoffStatus;
@@ -1373,10 +1376,7 @@ export function registerMachineSessionHandoffRpcHandlers(params: Readonly<{
   let restartPrepareTargetJobFromPersistedRequest: ((raw: unknown) => Promise<void>) | null = null;
   const prepareTargetJobLeaseOwnerId = `cli-daemon:${process.pid}:${randomUUID()}`;
   const prepareTargetJobLeaseTtlMs = resolveSessionHandoffPrepareTargetJobLeaseTtlMs();
-  const prepareTargetJobRecoveryGraceMs = Math.min(
-    PREPARE_TARGET_JOB_RECOVERY_GRACE_MAX_MS,
-    Math.max(250, Math.floor(prepareTargetJobLeaseTtlMs / 4)),
-  );
+  const prepareTargetJobRecoveryGraceMs = PREPARE_TARGET_JOB_RECOVERY_GRACE_MS;
   const { rpcHandlerManager } = params;
   const existingStateAvailable = params.probeHandoffCapability !== undefined
     && params.spawnSessionForHandoff !== undefined

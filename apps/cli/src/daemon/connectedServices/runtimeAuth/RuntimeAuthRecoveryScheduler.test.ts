@@ -1,7 +1,7 @@
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../accountGroups/holds/connectedServiceMemberHolds';
 import { describe, expect, it, vi } from 'vitest';
 import { logger } from '@/ui/logger';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -54,6 +54,12 @@ function classificationFor(
     ...classification(),
     ...patch,
   } as ConnectedServiceRuntimeFailureClassification;
+}
+
+// A pool failure that keeps the attempt budget: a pool usage limit has none
+// (RuntimeAuthRecoveryScheduler.poolUsageLimit.test.ts), so the budget and dead-letter cases use this.
+function budgetedClassification(): ConnectedServiceRuntimeFailureClassification {
+  return classificationFor({ kind: 'auth_expired' });
 }
 
 function createDeferred<T>(): {
@@ -843,7 +849,10 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       await expect(scheduler.enqueueHandlerFailure({
         sessionId: 'untyped-lease-message', switchesThisTurn: 0, classification: classification(),
         error: new Error('connected_service_auth_group_switch_lease_expired'),
-      })).resolves.toMatchObject({ status: 'terminal_non_retry', retryable: false });
+        // Untyped text is no lease contention: it is an ordinary failed attempt, which a group-bound
+        // recovery answers by drawing again (never a terminal stop, Eric 2026-12-05).
+      })).resolves.toMatchObject({ status: 'scheduled', retryable: true });
+      expect(scheduler.read('untyped-lease-message')).toMatchObject({ lastError: 'account_attempt_failed' });
       await expect(scheduler.enqueueHandlerFailure({
         sessionId: 'lease-contention', switchesThisTurn: 0, classification: classification(),
         expectedAttemptId: begun.attemptId, error,
@@ -964,6 +973,99 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       await scheduler.markProviderOutcomeProofByKey({ recoveryKey, proofKind: 'provider_activity' });
       expect(scheduler.readByKey(recoveryKey)).toMatchObject({ status: 'recovered' });
     } finally { scheduler.dispose(); }
+  });
+
+  it('selects local waiting attempts by the failed account, organization and group generation', async () => {
+    const nowMs = 1000;
+    const continueAfterUsageLimitReset = vi.fn(async (_intent: RuntimeAuthRecoveryIntent) => ({
+      ok: true, status: 'continuation_enqueued',
+    }));
+    const recover = vi.fn(async (_input: { sessionId: string }) => ({
+      status: 'recovery_action_required', action: { kind: 'profile_action_required', reason: 'usage_limit' },
+    }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => nowMs,
+      recover,
+      continueAfterUsageLimitReset,
+    });
+    const otherMachine = new RuntimeAuthRecoveryScheduler({ nowMs: () => nowMs, recover: async () => ({ status: 'daemon_lifecycle_unavailable' }) });
+    const failure = classificationFor({ groupId: 'main', groupGeneration: 2, resetsAtMs: 60_000, sourceProviderAccountId: 'acct-1', sourceProviderOrganizationId: 'org-1' });
+    try {
+      for (const [sessionId, classification] of Object.entries<ConnectedServiceRuntimeFailureClassification>({
+        'local-a': failure,
+        'local-a-sibling': failure,
+        'unprobed-profile': { ...failure, groupId: null, groupGeneration: null },
+        'local-b': { ...failure, sourceProviderAccountId: 'acct-2' },
+        'other-org': { ...failure, sourceProviderOrganizationId: 'org-2' },
+        'unknown-account': { ...failure, sourceProviderAccountId: null },
+        'unproven-org': { ...failure, quotaScope: 'organization', sourceProviderOrganizationId: null },
+        'account-scope': { ...failure, quotaScope: 'account', sourceProviderOrganizationId: null },
+        'superseded-generation': { ...failure, groupId: 'main', groupGeneration: 1 },
+        cancelled: failure,
+        off: failure,
+      })) {
+        const result = await scheduler.beginClassifiedFailure({ sessionId, switchesThisTurn: 0, classification,
+          ...(sessionId === 'off' ? { resumePromptMode: 'off' as const } : {}) });
+        expect(result.attemptId).toBeTruthy();
+      }
+      await otherMachine.beginClassifiedFailure({ sessionId: 'other-machine', switchesThisTurn: 0, classification: failure });
+      await scheduler.cancel({ sessionId: 'cancelled' });
+      const observation = {
+        providerAccountId: 'acct-1', providerOrganizationId: 'org-1', fetchedAtMs: nowMs + 1,
+        matchesSource: ({ groupGeneration }: ReturnType<typeof classificationFor>) => groupGeneration === 2 || groupGeneration == null,
+        matchesAllowance: () => true,
+      };
+      await scheduler.wakeMatchingQuotaRecoveries({ ...observation, fetchedAtMs: nowMs });
+      expect(recover).not.toHaveBeenCalled();
+
+      await scheduler.wakeMatchingQuotaRecoveries({ ...observation, providerOrganizationId: null });
+      expect(recover.mock.calls.map(([input]) => input.sessionId)).toEqual(['account-scope']);
+      expect(scheduler.read('unproven-org')?.status).toBe('waiting');
+
+      recover.mockClear();
+      await scheduler.wakeMatchingQuotaRecoveries(observation);
+      expect(continueAfterUsageLimitReset).not.toHaveBeenCalled();
+      expect(recover.mock.calls.map(([input]) => input.sessionId).sort()).toEqual(['local-a', 'local-a-sibling']);
+      expect(scheduler.read('unprobed-profile')?.status).toBe('waiting');
+      expect(otherMachine.read('other-machine')?.status).toBe('waiting');
+    } finally {
+      scheduler.dispose();
+      otherMachine.dispose();
+    }
+  });
+
+  it('checks the connected profile before reset and continues only after its provider reports readiness', async () => {
+    const nowMs = 1_000;
+    const probes: string[] = [];
+    const continued: string[] = [];
+    const failure = classificationFor({ groupId: null, resetsAtMs: 60_000 });
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => nowMs,
+      recover: async () => ({ status: 'recovery_action_required', action: { kind: 'profile_action_required', reason: 'usage_limit' } }),
+      continueAfterUsageLimitReset: async (intent, _nowMs, options) => {
+        expect(options?.probeBeforeReset).toBe(true);
+        probes.push(intent.sessionId);
+        if (intent.sessionId === 'exhausted') return { status: 'not_ready' };
+        continued.push(intent.sessionId);
+        return { ok: true, status: 'continuation_enqueued' };
+      },
+    });
+    try {
+      for (const sessionId of ['ready', 'exhausted', 'off']) {
+        await scheduler.beginClassifiedFailure({ sessionId, switchesThisTurn: 0, classification: failure,
+          ...(sessionId === 'off' ? { resumePromptMode: 'off' as const } : {}) });
+      }
+      await scheduler.wakeMatchingQuotaRecoveries({
+        providerAccountId: null, providerOrganizationId: null, fetchedAtMs: nowMs + 1,
+        matchesSource: () => true, matchesProfile: () => true, matchesAllowance: () => true,
+      });
+      expect(probes.sort()).toEqual(['exhausted', 'ready']);
+      expect(continued).toEqual(['ready']);
+      expect(scheduler.read('exhausted')).toMatchObject({ status: 'waiting', attemptCount: 0, nextRetryAtMs: 60_000 });
+      expect(scheduler.readForSession('ready')[0]?.status).toBe('resumed_awaiting_proof');
+    } finally {
+      scheduler.dispose();
+    }
   });
 
   it('bounds timer proof waits without letting manual checks exhaust an admitted continuation', async () => {
@@ -2457,6 +2559,63 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     expect(events).not.toContain('runtime_auth_recovery_dead_letter');
   });
 
+  it('never ends a group-bound recovery on one account attempt failure; it draws again until a member is usable', async () => {
+    // 2026-12-05: two usage-limit recoveries ended "terminal ... will not retry automatically" after
+    // one failed attempt each, and the sessions stayed stopped until moved by hand.
+    const diagnostics: RuntimeAuthRecoveryDiagnostic[] = [];
+    const results: unknown[] = [
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+    ];
+    let thrown = false;
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000, maxAttempts: 2, baseBackoffMs: 100, maxBackoffMs: 1_000, jitterMs: () => 0,
+      recover: async () => {
+        const next = results.shift();
+        if (next) return next;
+        if (!thrown) { thrown = true; throw new Error('assignment reservation conflicts did not settle'); }
+        return { status: 'switch_attempted', result: { status: 'no_eligible_member', groupExhausted: true, excluded: [] } };
+      },
+      recordDiagnostic: (event) => { diagnostics.push(event); },
+    });
+    try {
+      const intake = await scheduler.enqueueApplyFailure({
+        sessionId: 'grouped', switchesThisTurn: 0, classification: classification(),
+        result: { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      });
+      expect(intake).toMatchObject({ status: 'scheduled', retryable: true });
+      expect(scheduler.read('grouped')).toMatchObject({
+        status: 'waiting', lastError: 'account_attempt_failed', failureReason: 'account_apply_rejected',
+      });
+      // More failed attempts than maxAttempts, and a thrown handler failure: still waiting, never exhausted.
+      for (let index = 0; index < 4; index += 1) {
+        await scheduler.wake({ sessionId: 'grouped', reason: 'manual', attemptId: intake.attemptId });
+        expect(scheduler.read('grouped')).toMatchObject({ status: 'waiting', lastError: 'account_attempt_failed' });
+      }
+      // No member usable: the typed group-exhausted wait, which resumes by itself.
+      await scheduler.wake({ sessionId: 'grouped', reason: 'manual', attemptId: intake.attemptId });
+      expect(scheduler.read('grouped')).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member' });
+      expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_terminal');
+      expect(diagnostics.map((event) => event.event)).not.toContain('runtime_auth_recovery_dead_letter');
+      // The streak is reported on its own diagnostic, with its length (#130 read, follow-up 6).
+      const streak = diagnostics.filter((event) => event.event === 'runtime_auth_recovery_account_attempt_failed');
+      expect(streak.length).toBeGreaterThanOrEqual(4);
+      expect(streak[0]).toMatchObject({ reason: 'account_apply_rejected', attemptCount: 0, groupId: 'team' });
+      expect(streak.at(-1)!.attemptCount).toBeGreaterThan(streak[0]!.attemptCount!);
+    } finally { scheduler.dispose(); }
+  });
+
+  it('still ends a recovery bound to a single profile (no group) on a non-retryable apply failure', async () => {
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => 1_000, jitterMs: () => 0, recover: async () => ({ status: 'noop' }) });
+    try {
+      await expect(scheduler.enqueueApplyFailure({
+        sessionId: 'single', switchesThisTurn: 0, classification: classificationFor({ groupId: null }),
+        result: { status: 'generation_apply_failed', errorCode: 'account_apply_rejected' },
+      })).resolves.toMatchObject({ status: 'terminal_non_retry', retryable: false });
+    } finally { scheduler.dispose(); }
+  });
+
   it('terminalizes missing resume-state continuity only when durable reconstruction is exhausted', async () => {
     const diagnostics: RuntimeAuthRecoveryDiagnostic[] = [];
     const scheduler = new RuntimeAuthRecoveryScheduler({
@@ -3058,7 +3217,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 0,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await scheduler.wake({ sessionId: 'session-1', reason: 'manual' });
@@ -3342,7 +3501,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -3357,7 +3516,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await expect(scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 2,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     })).resolves.toMatchObject({
       status: 'exhausted',
@@ -3403,7 +3562,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -3445,7 +3604,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await expect(scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     })).resolves.toMatchObject({ status: 'scheduled', retryable: true });
   });
@@ -3471,7 +3630,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-1', reason: 'manual' }))
@@ -3804,6 +3963,145 @@ describe('RuntimeAuthRecoveryScheduler', () => {
         .resolves.toEqual({ status: 'waiting' });
       expect(recover).toHaveBeenCalledTimes(1);
       expect(scheduler.read('session-proof-gate')).toMatchObject({ status: 'resumed_awaiting_proof', attemptCount: 1 });
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks an unchanged durable proof wait without replacing its file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'proof-recheck-'));
+    const path = join(dir, 'intents.json');
+    let now = 1_000;
+    const recover = vi.fn(async () => ({ status: 'credential_refreshed', restartRequested: true }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ durableStore: createRecoveryIntentFileStore(path),
+      nowMs: () => now, providerOutcomePendingWaitMs: 60_000, recover });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      await scheduler.wake({ sessionId: 's', reason: 'manual' });
+      expect(scheduler.read('s')?.status).toBe('resumed_awaiting_proof');
+      await utimes(path, new Date(0), new Date(0));
+      now += 60_000;
+      expect(await scheduler.wake({ sessionId: 's', reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect((await stat(path)).mtimeMs).toBe(0);
+      expect(recover).toHaveBeenCalledTimes(1);
+      const scheduledDeadlines: Array<number | null | undefined> = [];
+      await scheduler.drainPendingVisibleEvents(async ({ transition, transcriptEvent }) => {
+        if (transition === 'scheduled') scheduledDeadlines.push(transcriptEvent.nextRetryAtMs);
+      });
+      expect(scheduledDeadlines).toEqual([null]);
+      const projected = await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      expect(projected).toMatchObject({ status: 'scheduled', nextRetryAtMs: null });
+    } finally {
+      scheduler.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks group recovery on a due timer before the original profile resets', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'group-reset-recheck-'));
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(join(directory, 'intents.json'));
+    const now = 60_000;
+    const recover = vi.fn(async () => null);
+    const retryAfterLimitReset = vi.fn(async () => ({ status: 'admission_unconfirmed' as const }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover, retryAfterLimitReset });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0,
+        classification: { ...classification(), groupId: 'team', resetsAtMs: 3 * now } });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      await store.write(key, { ...original, lastError: 'awaiting_limit_reset', nextRetryAtMs: now });
+      await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' });
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(retryAfterLimitReset).not.toHaveBeenCalled();
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks a durable profile wait without writing until its provider reset is due', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'reset-wait-recheck-'));
+    const path = join(directory, 'intents.json');
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(path);
+    let now = 60_000;
+    const resetAtMs = 3 * now;
+    const recover = vi.fn(async () => null);
+    const retryAfterLimitReset = vi.fn(async () => ({ status: 'admission_unconfirmed' as const }));
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover, retryAfterLimitReset });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 's', switchesThisTurn: 0,
+        classification: { ...classification(), kind: 'usage_limit', groupId: null, resetsAtMs: resetAtMs },
+      });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      await store.write(key, { ...original, lastError: 'awaiting_limit_reset', nextRetryAtMs: now });
+      await utimes(path, new Date(0), new Date(0));
+      expect(await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect((await stat(path)).mtimeMs).toBe(0);
+      expect(recover).not.toHaveBeenCalled();
+      expect(retryAfterLimitReset).not.toHaveBeenCalled();
+      now = resetAtMs;
+      await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' });
+      expect(retryAfterLimitReset).toHaveBeenCalledTimes(1);
+      expect((await stat(path)).mtimeMs).toBeGreaterThan(0);
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('honors a sibling’s extended group wait when an old timer enters the transaction', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'group-wait-recheck-'));
+    const path = join(directory, 'intents.json');
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(path);
+    const now = 60_000;
+    const recover = vi.fn(async () => null);
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => now,
+      durableStore: store,
+      recover,
+    });
+    try {
+      await scheduler.beginClassifiedFailure({ sessionId: 's', switchesThisTurn: 0, classification: classification() });
+      const original = scheduler.read('s')!;
+      const key = buildRuntimeAuthRecoveryKey(original);
+      const due = { ...original, lastError: 'no_eligible_member', nextRetryAtMs: now };
+      await store.write(key, { ...due, nextRetryAtMs: now + 60_000 });
+      // The pre-lock read sees the expired deadline and the transaction sees the extension.
+      vi.spyOn(store, 'read').mockReturnValueOnce(due);
+      await utimes(path, new Date(0), new Date(0));
+      expect(await scheduler.wakeByKey({ recoveryKey: key, reason: 'timer' })).toEqual({ status: 'waiting' });
+      expect(recover).not.toHaveBeenCalled();
+      expect((await stat(path)).mtimeMs).toBe(0);
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('prunes expired terminal intents on transactional intake while retaining fresh and active intents', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'recovery-retention-'));
+    const store = createRecoveryIntentFileStore<RuntimeAuthRecoveryIntent>(join(directory, 'intents.json'));
+    const now = 10 * 24 * 60 * 60_000;
+    const scheduler = new RuntimeAuthRecoveryScheduler({ nowMs: () => now, durableStore: store, recover: async () => null });
+    try {
+      const fixture = new RuntimeAuthRecoveryScheduler({ nowMs: () => 1, recover: async () => null });
+      await fixture.beginClassifiedFailure({ sessionId: 'fixture', classification: classification(), switchesThisTurn: 0 });
+      const active = fixture.read('fixture')!;
+      fixture.dispose();
+      for (const status of ['recovered', 'cancelled', 'exhausted'] as const) {
+        await store.write(status, { ...active, status, terminalAtMs: 1 });
+      }
+      await store.write('recent', { ...active, status: 'cancelled', terminalAtMs: now });
+      await store.write('active', active);
+      await scheduler.beginClassifiedFailure({ sessionId: 'trigger', classification: classification(), switchesThisTurn: 0 });
+      expect(store.read('recovered')).toBeNull();
+      expect(store.read('cancelled')).toBeNull();
+      expect(store.read('exhausted')).toBeNull();
+      expect(store.read('recent')).toBeTruthy();
+      expect(store.read('active')).toBeTruthy();
     } finally {
       scheduler.dispose();
       await rm(directory, { recursive: true, force: true });
@@ -4409,7 +4707,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueApplyFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       result: {
         status: 'generation_apply_failed',
         errorCode: 'hot_apply_failed',
@@ -4804,7 +5102,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.beginClassifiedFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
     });
 
     // The first wake records the committed target. Later wakes for the original
@@ -5293,7 +5591,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-degraded-terminal',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
     await expect(scheduler.wake({ sessionId: 'session-degraded-terminal', reason: 'manual' }))
@@ -5341,7 +5639,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     await scheduler.enqueueHandlerFailure({
       sessionId: 'session-1',
       switchesThisTurn: 1,
-      classification: classification(),
+      classification: budgetedClassification(),
       error: new Error('timeout of 5000ms exceeded'),
     });
 

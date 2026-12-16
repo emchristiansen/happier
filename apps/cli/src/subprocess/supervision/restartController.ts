@@ -16,6 +16,14 @@ export type RestartDecision =
   | Readonly<{ type: 'restart_after_delay'; attempt: number; delayMs: number }>;
 
 /**
+ * Decision after the account group refused a relaunch because no member can take the session now.
+ * `await_group_recovery` is the waiting state: no process was launched, so no restart budget is spent.
+ */
+export type GroupRecoveryWaitDecision =
+  | Readonly<{ type: 'no_restart'; reason: string }>
+  | Readonly<{ type: 'await_group_recovery'; wait: number; delayMs: number }>;
+
+/**
  * Fallback cap for intended (connected-service-initiated) restarts when the policy leaves
  * `maxIntendedRestarts` unset. Bounded so an intended-restart storm can never run away, while being
  * generous enough that legitimate auth-group switches over a long session never hit it.
@@ -34,6 +42,7 @@ export class RestartController {
   private stopRequest: StopRequest | null = null;
   private restartAttempt = 0;
   private intendedRestartTimesMs: number[] = [];
+  private groupRecoveryWaitCount = 0;
 
   constructor(
     private readonly policy: ManagedProcessRestartPolicy,
@@ -64,6 +73,7 @@ export class RestartController {
 
   reset(): void {
     this.restartAttempt = 0;
+    this.groupRecoveryWaitCount = 0;
     this.intendedRestartTimesMs = [];
     this.stopRequest = null;
   }
@@ -75,6 +85,7 @@ export class RestartController {
    */
   resetCrashBudget(): void {
     this.restartAttempt = 0;
+    this.groupRecoveryWaitCount = 0;
   }
 
   /** Whether any intended restarts remain inside the rolling window (drives state retention). */
@@ -123,6 +134,35 @@ export class RestartController {
       random: this.deps.random,
     });
     return { type: 'restart_after_delay', attempt: nextAttempt, delayMs };
+  }
+
+  /**
+   * Decision after the account group refused a relaunch because no member can take the session now
+   * (every member spent, held, or its launch unsettled). No process was launched, so this is not a
+   * restart: it spends neither the crash budget nor the intended budget, whose caps exist to bound
+   * relaunch storms. The session waits for group recovery and asks the group again on the ordinary
+   * restart backoff (capped at `maxDelayMs`), so it resumes on the first attempt after a member becomes
+   * eligible: a hold expiring, a quota window resetting, a re-sign-in or a fresh quota reading. Only a
+   * stop request (or a `never` policy) ends the wait.
+   */
+  nextDecisionForGroupRecoveryWait(): GroupRecoveryWaitDecision {
+    if (this.policy.mode === 'never') {
+      return { type: 'no_restart', reason: 'restart_policy_never' };
+    }
+
+    if (this.stopRequest) {
+      return { type: 'no_restart', reason: `stop_requested:${this.stopRequest.reason}` };
+    }
+
+    this.groupRecoveryWaitCount += 1;
+    const delayMs = computeRestartDelayMs({
+      attempt: this.groupRecoveryWaitCount,
+      baseDelayMs: this.policy.baseDelayMs,
+      maxDelayMs: this.policy.maxDelayMs,
+      jitterMs: this.policy.jitterMs,
+      random: this.deps.random,
+    });
+    return { type: 'await_group_recovery', wait: this.groupRecoveryWaitCount, delayMs };
   }
 
   nextDecisionForTermination(event: TerminationEvent): RestartDecision {

@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '../timeoutFloor.js';
 import { getJson } from './http.js';
 import { normalizeBugReportProviderUrl } from './sanitize.js';
 import { normalizeBugReportIssueTarget } from './issueTarget.js';
@@ -39,7 +40,8 @@ export async function searchBugReportSimilarIssues(input: {
   const limitRaw = Number(input.limit);
   const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(Math.floor(limitRaw), 25)) : 10;
   const state = input.state === 'open' || input.state === 'closed' || input.state === 'all' ? input.state : 'all';
-  const timeoutMs = Number.isFinite(input.timeoutMs) ? Math.max(1_000, Math.floor(input.timeoutMs!)) : 20_000;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 20 s and a shorter value was raised to 1 s.
+  const timeoutMs = Number.isFinite(input.timeoutMs) ? Math.max(TIMEOUT_FLOOR_MS, Math.floor(input.timeoutMs!)) : TIMEOUT_FLOOR_MS;
 
   const params = new URLSearchParams({
     q: query,

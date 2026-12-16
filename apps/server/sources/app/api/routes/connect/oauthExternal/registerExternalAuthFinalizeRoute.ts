@@ -15,6 +15,7 @@ import { Context } from "@/context";
 import { decryptString } from "@/modules/encrypt";
 import { findOAuthProviderById } from "@/app/oauth/providers/registry";
 import { db } from "@/storage/db";
+import { inWriteTurn } from "@/storage/sqliteWriteTurns";
 import { validateUsername } from "@/app/social/usernamePolicy";
 import { deleteOAuthPendingBestEffort, loadValidOAuthPending } from "../connectRoutes.oauthPending";
 import { isProviderResetEnabled } from "./oauthExternalConfig";
@@ -381,7 +382,7 @@ export function registerExternalAuthFinalizeRoute(app: Fastify) {
             }
 
             try {
-                await db.$transaction(async (tx) => {
+                await inWriteTurn(() => db.$transaction(async (tx) => {
                     await tx.account.update({
                         where: { id: oldAccountId },
                         data: {
@@ -408,7 +409,7 @@ export function registerExternalAuthFinalizeRoute(app: Fastify) {
                         where: { userId: oldAccountId },
                         data: { userId: newAccount.id },
                     });
-                });
+                }));
 
                 await db.accountIdentity.updateMany({
                     where: { accountId: newAccount.id, provider: providerId },

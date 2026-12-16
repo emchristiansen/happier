@@ -13,7 +13,6 @@ const sqliteWalCheckpointMocks = vi.hoisted(() => {
     const stop = vi.fn(async () => {});
     const stopVacuum = vi.fn(async () => {});
     return {
-        resolveBusyTimeout: vi.fn(() => 5000),
         resolveInterval: vi.fn(() => 1000),
         resolveVacuumInterval: vi.fn(() => 6 * 60 * 60 * 1000),
         resolveVacuumPages: vi.fn(() => 1000),
@@ -42,7 +41,7 @@ installStartServerCommonWiringMocks();
 vi.mock("@/storage/sqliteWalCheckpoint", () => ({
     resolveSqliteIncrementalVacuumIntervalMsFromEnv: sqliteWalCheckpointMocks.resolveVacuumInterval,
     resolveSqliteIncrementalVacuumPagesFromEnv: sqliteWalCheckpointMocks.resolveVacuumPages,
-    resolveSqliteWalCheckpointBusyTimeoutMsFromEnv: sqliteWalCheckpointMocks.resolveBusyTimeout,
+    SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS: 0,
     resolveSqliteWalCheckpointIntervalMsFromEnv: sqliteWalCheckpointMocks.resolveInterval,
     startSqliteIncrementalVacuumWorker: sqliteWalCheckpointMocks.startVacuumWorker,
     startSqliteWalCheckpointWorker: sqliteWalCheckpointMocks.startWorker,
@@ -65,7 +64,6 @@ describe("startServer sqlite WAL checkpoint shutdown ordering", () => {
         startServerDbMocks.sqliteMaintenanceClientDisconnect.mockImplementation(async () => {
             callOrder.push("sqliteMaintenanceClient.$disconnect");
         });
-        sqliteWalCheckpointMocks.resolveBusyTimeout.mockReset().mockReturnValue(5000);
         sqliteWalCheckpointMocks.resolveInterval.mockReset().mockReturnValue(1000);
         sqliteWalCheckpointMocks.resolveVacuumInterval.mockReset().mockReturnValue(6 * 60 * 60 * 1000);
         sqliteWalCheckpointMocks.resolveVacuumPages.mockReset().mockReturnValue(1000);
@@ -123,8 +121,8 @@ describe("startServer sqlite WAL checkpoint shutdown ordering", () => {
         expect(startServerDbMocks.applySqliteRuntimePragmas).toHaveBeenCalledWith(
             startServerDbMocks.sqliteMaintenanceClient,
             expect.objectContaining({
-                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: "5000",
-                HAPPY_SQLITE_BUSY_TIMEOUT_MS: "5000",
+                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: "0",
+                HAPPY_SQLITE_BUSY_TIMEOUT_MS: "0",
             }),
         );
         expect(callOrder).toEqual([
@@ -155,7 +153,6 @@ describe("startServer sqlite WAL checkpoint shutdown ordering", () => {
         await initiateShutdown("test");
 
         expect(startServerDbMocks.createDbSqliteMaintenanceClient).not.toHaveBeenCalled();
-        expect(sqliteWalCheckpointMocks.resolveBusyTimeout).not.toHaveBeenCalled();
         expect(sqliteWalCheckpointMocks.resolveVacuumPages).not.toHaveBeenCalled();
         expect(sqliteWalCheckpointMocks.startWorker).not.toHaveBeenCalled();
         expect(sqliteWalCheckpointMocks.startVacuumWorker).not.toHaveBeenCalled();

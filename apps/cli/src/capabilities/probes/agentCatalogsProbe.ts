@@ -4,16 +4,16 @@ import { normalizeAvailableCommands } from '@/agent/acp/commands/publishSlashCom
 import { requireCatalogEntry } from '@/backends/catalog';
 import type { CatalogAgentId } from '@/backends/types';
 
-import type { PreflightSessionControlsProbeParams } from './preflightSessionControlsProbeAdapterTypes';
+import type { CatalogDiscoveryParams } from './preflightSessionControlsProbeAdapterTypes';
 import { probeAcpCatalogs } from './probeAcpCatalogs';
-import { remainingCatalogProbeMs } from './catalogProbeLifecycle';
+import { assertDiscoveryLive } from './catalogProbeLifecycle';
 
 export async function probeAgentCatalogs(
-  params: PreflightSessionControlsProbeParams & Readonly<{ agentId: CatalogAgentId }>,
+  params: CatalogDiscoveryParams & Readonly<{ agentId: CatalogAgentId }>,
 ): Promise<PreflightSessionCatalogsV1> {
   const entry = requireCatalogEntry(params.agentId);
   const adapter = await entry.getPreflightSessionControlsProbeAdapter?.();
-  remainingCatalogProbeMs(params);
+  assertDiscoveryLive(params);
   const raw = adapter?.probeCatalogsRaw
     ? await adapter.probeCatalogsRaw(params)
     : await probeAcpCatalogs(params);

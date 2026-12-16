@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { getPriority } from 'node:os';
 
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 import { DBUS_SESSION_BUS_ADDRESS_ENV_KEY } from '@/utils/env/linuxUserSessionEnv';
 
 import { sessionLaunchScopeUnitName, type SessionLaunchId } from './sessionLaunchId';
@@ -13,7 +15,9 @@ export const HAPPIER_CRITICAL_SLICE_MEMORY_LOW_BYTES = 4 * 1024 * 1024 * 1024;
 
 const HAPPIER_JOBS_SLICE_CPU_WEIGHT = '50';
 const HAPPIER_JOBS_SLICE_IO_WEIGHT = '50';
-const SYSTEMD_USER_RESOURCE_GOVERNOR_PROBE_TIMEOUT_MS = 1_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 1 s; expiry reported the governor unavailable and the daemon ran
+// without it.
+const SYSTEMD_USER_RESOURCE_GOVERNOR_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const HAPPIER_JOBS_SLICE_EXPECTED_PROPERTIES: readonly (readonly [string, string])[] = [
   ['CPUWeight', HAPPIER_JOBS_SLICE_CPU_WEIGHT],
   ['IOWeight', HAPPIER_JOBS_SLICE_IO_WEIGHT],
@@ -218,9 +222,12 @@ export function buildSystemdUserScopedLaunchSpec(params: Readonly<{
 }>): SystemdUserScopedLaunchSpec {
   // Raising an inherited nice value requires privileges that agent runners may not have.
   const niceValue = Math.max(10, getPriority());
+  // A scope's default OOMPolicy=stop tears down the runner and its agent when the kernel OOM-kills any
+  // one process inside it, such as a tool command; with continue only the killed process fails.
   return buildSystemdUserScopedLaunchSpecForSlice(params, HAPPIER_JOBS_SLICE_NAME, [
     `--unit=${sessionLaunchScopeUnitName(params.launchId)}`,
     `--nice=${niceValue}`,
+    '--property=OOMPolicy=continue',
   ]);
 }
 

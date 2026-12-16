@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 
+import type { CatalogDiscoveryParams } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import type { PreflightSessionCatalogsRaw, PreflightSessionControlsProbeAdapter, PreflightSessionControlsProbeParams } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 import { requireProviderCliLaunchSpec } from '@/runtime/managedTools/requireProviderCliLaunchSpec';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
@@ -17,7 +18,7 @@ type PiModelsProbeResult = PiModelCatalogEntry[] | {
   refreshError: true;
 } | null;
 
-async function probePiCatalogs(params: PreflightSessionControlsProbeParams): Promise<PreflightSessionCatalogsRaw> {
+async function probePiCatalogs(params: CatalogDiscoveryParams): Promise<PreflightSessionCatalogsRaw> {
   const processEnv = params.processEnv ?? process.env;
   const launch = requireProviderCliLaunchSpec('pi', { processEnv });
   const backend = new PiRpcBackend({
@@ -29,7 +30,7 @@ async function probePiCatalogs(params: PreflightSessionControlsProbeParams): Pro
   });
   params.onNativeCleanup?.(() => backend.dispose());
   try {
-    const commands = await backend.discoverCommands({ timeoutMs: params.timeoutMs, deadlineAt: params.deadlineAt, signal: params.signal });
+    const commands = await backend.discoverCommands(params);
     // Native slash skills belong to get_commands. Pi exposes no distinct typed skill-mention channel.
     if (commands === null) {
       throw new Error('Pi did not return a valid native command catalog');

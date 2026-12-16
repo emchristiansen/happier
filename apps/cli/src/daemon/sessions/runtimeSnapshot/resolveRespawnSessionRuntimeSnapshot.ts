@@ -60,6 +60,8 @@ export async function resolveRespawnSessionRuntimeSnapshot(
     incomingOptions: params.defaultOptions,
     persistedMetadata: attachContext.metadata,
     trackedSpawnOptions: params.spawnOptions,
+    // A respawn launches a new process; the one these options described has ended.
+    trackedRunnerProcess: 'ended',
     persistedVendorResumeId: attachContext.vendorResumeId,
     trackedVendorResumeId: params.vendorResumeId,
   }).spawnOptions;

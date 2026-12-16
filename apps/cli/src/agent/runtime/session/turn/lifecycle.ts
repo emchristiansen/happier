@@ -54,6 +54,7 @@ type CreateSessionTurnLifecycleParams = Readonly<{
     turnStallWarnMs?: number;
     onTurnStallNotice?: (notice: TurnStallNotice) => void;
     onTurnFailure?: (issue: SessionRuntimeIssueV1) => void;
+    onTurnCompleted?: (observedAt: number) => void;
     onTurnLifecycleEvent?: (
         event: 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled',
         // REV-1: failTurn / turn_failed markers emit `assistant_message_end` too; the
@@ -269,8 +270,9 @@ export function createSessionTurnLifecycle(
         return normalizeOptionalString(input.providerTurnId);
     }
 
-    function enqueue(mutation: SessionTurnMutationV1): Promise<void> {
-        return params.enqueueSessionTurn(mutation);
+    async function enqueue(mutation: SessionTurnMutationV1): Promise<void> {
+        await params.enqueueSessionTurn(mutation);
+        if (mutation.action === 'complete') params.onTurnCompleted?.(mutation.observedAt);
     }
 
     function buildMutation(input: Readonly<{

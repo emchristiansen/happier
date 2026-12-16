@@ -50,8 +50,12 @@ describe("transcript transaction admission through the socket ACK", () => {
     }
 
     it("preserves a proven before-callback failure and reconciles the same ID on replay", async () => {
+        // A deadline-free SQLite caller never stops waiting for the write connection, so an acquisition
+        // failure reaches the caller only where a retry count applies: here, Postgres with no retries.
+        vi.stubEnv("HAPPIER_DB_PROVIDER", "postgres");
         transaction.mockRejectedValueOnce(acquisitionError());
         expect(await send()).toEqual({ ok: false, error: "transaction-unavailable" });
+        vi.stubEnv("HAPPIER_DB_PROVIDER", "sqlite");
         expect(tx.db.session.findUnique).not.toHaveBeenCalled();
 
         expect(await send()).toEqual({
@@ -59,6 +63,21 @@ describe("transcript transaction admission through the socket ACK", () => {
         });
         expect(tx.db.sessionMessage.create).not.toHaveBeenCalled();
         expect(tx.db.sessionMessage.update).not.toHaveBeenCalled();
+    });
+
+    it("waits through a before-callback acquisition timeout while the write connection is moving", async () => {
+        const { writeConnectionActivity } = await import("@/storage/writeConnectionActivity");
+        // Another writer just took and released the connection: the database is slow, not stuck.
+        const other = writeConnectionActivity.beginWait(new Error("another writer"));
+        writeConnectionActivity.acquired(other);
+        writeConnectionActivity.settled(other);
+        transaction.mockRejectedValueOnce(acquisitionError());
+
+        expect(await send()).toEqual({
+            ok: true, id: "already-committed", seq: 7, localId: "original-id", didWrite: false,
+        });
+        expect(transaction).toHaveBeenCalledTimes(2);
+        expect(tx.db.sessionMessage.create).not.toHaveBeenCalled();
     });
 
     it("does not classify acquisition-shaped P2028 after callback entry as no-effect", async () => {

@@ -8,8 +8,10 @@
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import type { TrackedSession } from '@/daemon/types';
 import {
+  CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES,
   SPAWN_SESSION_ERROR_CODES,
   isConnectedServiceResumeUnreachableSpawnErrorDetail,
+  isConnectedServiceUxDiagnosticSpawnErrorDetail,
 } from '@happier-dev/protocol';
 
 import { RestartController } from '@/subprocess/supervision/restartController';
@@ -17,13 +19,20 @@ import type { StopRequest, TerminationEvent } from '@/subprocess/supervision/typ
 
 export type DaemonChildExit = Readonly<{ reason: string; code: number | null; signal: string | null }>;
 
+/**
+ * Why the daemon itself ended a runner it wants relaunched at once: a connected-service account or
+ * credential change, or a planned move of an idle runner onto the current CLI runtime. Both run on the
+ * intended-restart budget; the cause only names the relaunch truthfully in the log.
+ */
+export type SessionRunnerForcedRestartCause = 'connected_service' | 'version_runtime_refresh';
+
 export type SessionRunnerRespawnManager = Readonly<{
   markStopRequested: (sessionId: string, request: StopRequest) => void;
   clearStopRequested: (sessionId: string) => void;
   handleUnexpectedExit: (
     trackedSession: TrackedSession,
     exit: DaemonChildExit,
-    options?: Readonly<{ forceRestart?: boolean; quotaRecoveryAttemptId?: string }>,
+    options?: Readonly<{ forcedRestart?: SessionRunnerForcedRestartCause; quotaRecoveryAttemptId?: string }>,
   ) => void;
 }>;
 
@@ -78,6 +87,21 @@ function isResumeUnreachableSpawnResult(result: unknown): boolean {
   return isConnectedServiceResumeUnreachableSpawnErrorDetail(value.errorDetail);
 }
 
+/**
+ * The account group refused the relaunch with a refusal a later attempt can clear on its own (no member
+ * can take the session now: all spent, held, or a launch unsettled). Read from the typed spawn error
+ * detail that `buildPerSessionSpawnErrorResult` writes, never from the message text.
+ */
+function isGroupRecoveryRefusalSpawnResult(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false;
+  const value = result as Readonly<{ type?: unknown; errorCode?: unknown; errorDetail?: unknown }>;
+  return value.type === 'error'
+    && value.errorCode === SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED
+    && isConnectedServiceUxDiagnosticSpawnErrorDetail(value.errorDetail)
+    && value.errorDetail.uxDiagnostic.code === CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.noEligibleGroupMember
+    && value.errorDetail.uxDiagnostic.retryable === true;
+}
+
 function toTerminationEvent(exit: DaemonChildExit): TerminationEvent {
   if (typeof exit.signal === 'string' && exit.signal.trim().length > 0) {
     return { type: 'signaled', signal: exit.signal as NodeJS.Signals };
@@ -98,12 +122,23 @@ const connectedServiceRestartRequestedTerminationEvent: TerminationEvent = {
   errorMessage: 'connected_service_auth_group_restart_requested',
 };
 
-function resolveRespawnKind(event: TerminationEvent): 'connected_service_intended_restart' | 'respawn_retry' {
-  return event.type === 'spawn_error'
-    && event.errorName === 'ConnectedServiceRestartRequested'
-    && event.errorMessage === 'connected_service_auth_group_restart_requested'
-    ? 'connected_service_intended_restart'
-    : 'respawn_retry';
+const versionRuntimeRefreshRequestedTerminationEvent: TerminationEvent = {
+  type: 'spawn_error',
+  errorName: 'VersionRuntimeRefreshRequested',
+  errorMessage: 'version_runtime_refresh_restart_requested',
+};
+
+const FORCED_RESTART_TERMINATION_EVENTS: Readonly<Record<SessionRunnerForcedRestartCause, TerminationEvent>> = {
+  connected_service: connectedServiceRestartRequestedTerminationEvent,
+  version_runtime_refresh: versionRuntimeRefreshRequestedTerminationEvent,
+};
+
+type SessionRunnerRespawnKind = 'connected_service_intended_restart' | 'version_runtime_refresh_restart' | 'respawn_retry';
+
+function resolveRespawnKind(event: TerminationEvent): SessionRunnerRespawnKind {
+  if (event === connectedServiceRestartRequestedTerminationEvent) return 'connected_service_intended_restart';
+  if (event === versionRuntimeRefreshRequestedTerminationEvent) return 'version_runtime_refresh_restart';
+  return 'respawn_retry';
 }
 
 export type SessionRunnerReplacementOperand =
@@ -290,6 +325,34 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
     scheduleSpawn(sessionId, spawnOptions, vendorResumeId, decision.delayMs, decision.attempt, event, previousPid);
   };
 
+  /**
+   * The waiting state for group recovery: the group refused the relaunch because no member can take
+   * the session now. No process was launched, so no restart budget is spent and the cycle never ends
+   * here; it asks the group again on the controller's backoff until a member is eligible or Stop
+   * arrives. The cycle keeps its kind (`event`), so the eventual launch is the same restart it was.
+   */
+  const scheduleGroupRecoveryWait = (
+    sessionId: string,
+    spawnOptions: SpawnSessionOptions,
+    vendorResumeId: string,
+    event: TerminationEvent,
+    previousPid: number,
+  ) => {
+    const state = stateBySessionId.get(sessionId);
+    if (!state) return;
+    const decision = state.controller.nextDecisionForGroupRecoveryWait();
+    if (decision.type === 'no_restart') {
+      endRespawnCycle(sessionId);
+      params.onRespawnTerminal?.({ sessionId, previousPid, reason: 'no_restart', detail: decision.reason });
+      return;
+    }
+    params.logWarn(
+      `[DAEMON RUN] Session ${sessionId} is waiting for group recovery (no eligible account); `
+      + `asking again in ${decision.delayMs}ms (wait ${decision.wait})`,
+    );
+    scheduleSpawn(sessionId, spawnOptions, vendorResumeId, decision.delayMs, decision.wait, event, previousPid);
+  };
+
   const scheduleSpawn = (
     sessionId: string,
     spawnOptions: SpawnSessionOptions,
@@ -387,6 +450,10 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
             }
 
             params.logDebug(`[DAEMON RUN] Respawn attempt returned non-success for session ${sessionId}`, result);
+            if (isGroupRecoveryRefusalSpawnResult(result) && !stateBySessionId.get(sessionId)?.quotaRecoveryAttemptId) {
+              scheduleGroupRecoveryWait(sessionId, spawnOptions, vendorResumeId, event, previousPid);
+              return;
+            }
             const retryEvent: TerminationEvent = {
               type: 'spawn_error',
               errorName: 'Error',
@@ -443,12 +510,13 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
       }
     },
     handleUnexpectedExit: (trackedSession: TrackedSession, exit: DaemonChildExit, options) => {
-      if (!params.enabled && options?.forceRestart !== true) return;
+      const forcedRestart = options?.forcedRestart;
+      if (!params.enabled && forcedRestart === undefined) return;
       const operand = resolveSessionRunnerReplacementOperand(trackedSession);
       if (!operand.replaceable && operand.reason === 'not_daemon_started') return;
       const sessionId = normalizeSessionId(trackedSession.happySessionId);
       if (!sessionId) return;
-      const forceRestart = options?.forceRestart === true;
+      const forceRestart = forcedRestart !== undefined;
       if (options?.quotaRecoveryAttemptId !== undefined && stopRequestedBySessionId.has(sessionId)) {
         params.onRespawnTerminal?.({ sessionId, previousPid: trackedSession.pid, reason: 'stop_requested' });
         return;
@@ -500,7 +568,7 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
         const state = stateBySessionId.get(sessionId);
         if (state) state.intended = true;
       }
-      const event = forceRestart ? connectedServiceRestartRequestedTerminationEvent : toTerminationEvent(exit);
+      const event = forcedRestart !== undefined ? FORCED_RESTART_TERMINATION_EVENTS[forcedRestart] : toTerminationEvent(exit);
       const decision = decideRestartForCycle(sessionId, controller, event);
       if (decision.type === 'no_restart') {
         if (decision.reason.startsWith('max_restarts_exceeded') || decision.reason.startsWith('max_intended_restarts_exceeded')) {

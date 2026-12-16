@@ -16,9 +16,18 @@ type Timer = ReturnType<typeof setTimeout>;
 
 const DEFAULT_DRAIN_DELAY_MS = 2_000;
 const DEFAULT_RETRY_DELAY_MS = 10_000;
+/**
+ * The cap on the backoff between automatic drain passes while reports stay queued. There is no cap
+ * on the NUMBER of passes: a queued report is a limit or auth failure the daemon has not taken
+ * custody of, and a session with work must never idle on a limit (Eric's rule, 2026-12-05). Until
+ * 2026-12-06 the chain stopped after 8 passes (about 4 minutes); on 2026-12-06 the explainer's and
+ * the queue-owner's reports were refused with a retryable 503 for 9 minutes and then sat in the
+ * outbox until a person restarted the sessions. 60 s keeps the steady load at one local daemon
+ * request a minute per runner, and bounds how long a report waits after the daemon can take it.
+ * Reconsider if runner counts make one request a minute per runner measurable on the daemon.
+ */
 const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 const DEFAULT_DRAIN_LIMIT = 8;
-const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 8;
 
 let scheduledTimer: Timer | null = null;
 let drainInFlight = false;
@@ -53,7 +62,6 @@ type DrainScheduleInput = Readonly<{
   logPrefix?: string;
   delayMs?: number;
   retryDelayMs?: number;
-  maxAutomaticAttempts?: number;
   limit?: number;
   nowMs?: () => number;
   setTimeoutFn?: typeof setTimeout;
@@ -61,12 +69,6 @@ type DrainScheduleInput = Readonly<{
   drain?: typeof drainRuntimeAuthFailureReportOutboxToDaemon;
   peekQueuedItems?: typeof peekRuntimeAuthFailureReportOutboxItems;
 }>;
-
-function readMaxAutomaticAttempts(value: number | undefined): number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0
-    ? value
-    : DEFAULT_MAX_AUTOMATIC_ATTEMPTS;
-}
 
 function scheduleDrain(input: DrainScheduleInput, automaticAttempt: number): void {
   if (scheduledTimer || drainInFlight) return;
@@ -87,92 +89,90 @@ export function scheduleRuntimeAuthFailureReportOutboxDrainToDaemon(
   scheduleDrain(input, 1);
 }
 
-async function drainOnce(input: DrainScheduleInput, automaticAttempt: number): Promise<void> {
+async function drainOnce(input: DrainScheduleInput, automaticPass: number): Promise<void> {
   if (drainInFlight) return;
 
   const logger = input.logger ?? defaultLogger;
   const logPrefix = input.logPrefix ?? '[connected-services]';
   const drain = input.drain ?? drainRuntimeAuthFailureReportOutboxToDaemon;
-  let shouldRetry = false;
 
   drainInFlight = true;
   try {
-    const result = await drain({
+    await drain({
       ...(input.outboxDir ? { outboxDir: input.outboxDir } : {}),
       limit: input.limit ?? DEFAULT_DRAIN_LIMIT,
       ...(input.nowMs ? { nowMs: input.nowMs } : {}),
     });
-    shouldRetry = result.retried > 0;
   } catch (error) {
-    shouldRetry = true;
     logger.debug(`${logPrefix} Failed to drain connected-service runtime auth failure report outbox (non-fatal)`, error);
   } finally {
     drainInFlight = false;
   }
 
-  const maxAutomaticAttempts = readMaxAutomaticAttempts(input.maxAutomaticAttempts);
-  if (shouldRetry && automaticAttempt < maxAutomaticAttempts) {
-    const retryDelayMs = readDelayMs(input.retryDelayMs, DEFAULT_RETRY_DELAY_MS);
-    scheduleDrain({
-      ...input,
-      delayMs: Math.min(
-        retryDelayMs * (2 ** Math.max(0, automaticAttempt - 1)),
-        DEFAULT_MAX_RETRY_DELAY_MS,
-      ),
-    }, automaticAttempt + 1);
-    return;
-  }
+  // The chain ends only when the outbox is empty: every report is delivered or dropped by its owner.
+  const queued = await readQueuedItems({ input, logger, logPrefix });
+  if (queued.kind === 'empty') return;
 
-  await warnIfAutomaticDrainChainStoppedWithQueuedItems({
-    input,
-    logger,
-    logPrefix,
-    automaticPasses: automaticAttempt,
-    maxAutomaticPasses: maxAutomaticAttempts,
-    stopReason: shouldRetry ? 'automatic_pass_limit_reached' : 'last_pass_left_nothing_retryable',
-  });
+  const retryDelayMs = readDelayMs(input.retryDelayMs, DEFAULT_RETRY_DELAY_MS);
+  const delayAfterPass = (pass: number): number => Math.min(retryDelayMs * (2 ** (pass - 1)), DEFAULT_MAX_RETRY_DELAY_MS);
+  const delayMs = delayAfterPass(automaticPass);
+  if (delayMs === DEFAULT_MAX_RETRY_DELAY_MS && (automaticPass === 1 || delayAfterPass(automaticPass - 1) < DEFAULT_MAX_RETRY_DELAY_MS)) {
+    // Logged once per chain, when it settles at the capped delay: the reports are still queued and
+    // the chain keeps retrying.
+    warnQueuedReportsStillRetrying({ input, logger, logPrefix, automaticPasses: automaticPass, retryDelayMs: delayMs, queued });
+  }
+  scheduleDrain({ ...input, delayMs }, automaticPass + 1);
 }
 
-// Diagnostic only: observes the outbox after the automatic chain has already stopped. It neither
-// re-arms the chain nor changes any queued item; a later report or daemon start drains them as before.
-async function warnIfAutomaticDrainChainStoppedWithQueuedItems(params: Readonly<{
+type QueuedItems =
+  | Readonly<{ kind: 'empty' }>
+  | Readonly<{ kind: 'queued'; items: Awaited<ReturnType<typeof peekRuntimeAuthFailureReportOutboxItems>> }>
+  /** The outbox could not be read; it is treated as still holding reports, so the chain retries. */
+  | Readonly<{ kind: 'unreadable' }>;
+
+async function readQueuedItems(params: Readonly<{
+  input: DrainScheduleInput;
+  logger: RuntimeAuthFailureReportOutboxDrainLogger;
+  logPrefix: string;
+}>): Promise<QueuedItems> {
+  const peekQueuedItems = params.input.peekQueuedItems ?? peekRuntimeAuthFailureReportOutboxItems;
+  try {
+    const items = await peekQueuedItems({
+      ...(params.input.outboxDir ? { outboxDir: params.input.outboxDir } : {}),
+    });
+    return items.length > 0 ? { kind: 'queued', items } : { kind: 'empty' };
+  } catch (error) {
+    params.logger.debug(
+      `${params.logPrefix} Failed to read connected-service runtime auth failure report outbox after a drain pass; retrying (non-fatal)`,
+      error,
+    );
+    return { kind: 'unreadable' };
+  }
+}
+
+function warnQueuedReportsStillRetrying(params: Readonly<{
   input: DrainScheduleInput;
   logger: RuntimeAuthFailureReportOutboxDrainLogger;
   logPrefix: string;
   automaticPasses: number;
-  maxAutomaticPasses: number;
-  stopReason: 'automatic_pass_limit_reached' | 'last_pass_left_nothing_retryable';
-}>): Promise<void> {
-  const peekQueuedItems = params.input.peekQueuedItems ?? peekRuntimeAuthFailureReportOutboxItems;
-  let queuedItems: Awaited<ReturnType<typeof peekRuntimeAuthFailureReportOutboxItems>>;
-  try {
-    queuedItems = await peekQueuedItems({
-      ...(params.input.outboxDir ? { outboxDir: params.input.outboxDir } : {}),
-    });
-  } catch (error) {
-    params.logger.debug(
-      `${params.logPrefix} Failed to read connected-service runtime auth failure report outbox after the automatic drain chain stopped (non-fatal)`,
-      error,
-    );
-    return;
-  }
-  const oldest = queuedItems[0];
-  if (!oldest) return;
+  retryDelayMs: number;
+  queued: Exclude<QueuedItems, Readonly<{ kind: 'empty' }>>;
+}>): void {
   const nowMs = params.input.nowMs?.() ?? Date.now();
-  const message = `${params.logPrefix} Connected-service runtime auth failure report outbox automatic drain chain stopped with reports still queued`;
+  const oldest = params.queued.kind === 'queued' ? params.queued.items[0] ?? null : null;
+  const message = `${params.logPrefix} Connected-service runtime auth failure reports are still queued; the drain chain keeps retrying at its capped delay`;
   const fields = {
     automaticPasses: params.automaticPasses,
-    maxAutomaticPasses: params.maxAutomaticPasses,
-    stopReason: params.stopReason,
-    queuedItemCount: queuedItems.length,
-    oldestQueuedItem: {
+    retryDelayMs: params.retryDelayMs,
+    queuedItemCount: params.queued.kind === 'queued' ? params.queued.items.length : null,
+    oldestQueuedItem: oldest ? {
       reportId: oldest.reportId,
       sessionId: oldest.sessionId,
       createdAtMs: oldest.createdAtMs,
       updatedAtMs: oldest.updatedAtMs,
       ageSinceCreatedMs: nowMs - oldest.createdAtMs,
       attemptCount: oldest.attemptCount,
-    },
+    } : null,
   };
   try {
     if (params.logger.warnFile) {

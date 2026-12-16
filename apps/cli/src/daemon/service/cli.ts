@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import { basename, isAbsolute, join, win32 } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { configuration, reloadConfiguration } from '@/configuration';
 import { happierHomeDirsMatch } from '@/daemon/ownership/happierHomeDirComparableKey';
@@ -756,7 +757,8 @@ async function assertExpectedDaemonServiceOwnership(params: Readonly<{
   windowsLaunchDiagnostics?: WindowsLaunchDiagnostics | null;
 }>): Promise<void> {
   const waitTimeoutOverrideRaw = String(process.env.HAPPIER_DAEMON_SERVICE_OWNERSHIP_WAIT_TIMEOUT_MS ?? '').trim();
-  const defaultTimeoutMs = params.platform === 'win32' ? 120_000 : 15_000;
+  // Eric, 2026-12-09: timeouts are at least 60 s. The non-Windows default was 15 s; the wait returns once ownership is claimed.
+  const defaultTimeoutMs = params.platform === 'win32' ? 120_000 : TIMEOUT_FLOOR_MS;
   const timeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_OWNERSHIP_WAIT_TIMEOUT_MS', defaultTimeoutMs);
   // Task Scheduler can return before the wrapper actually relaunches the managed runtime on Windows.
   // Give Windows an extra default grace window, while still letting explicit env overrides take precedence.
@@ -1174,7 +1176,8 @@ function mapDaemonServiceListEntriesToInventory(
   const activeServiceLabel = String(options.activeServiceLabel ?? '').trim();
   const activeOwnerCliVersion = String(options.activeOwnerCliVersion ?? '').trim() || null;
   const configuredCliVersionByBinaryPathCache = new Map<string, string | null>();
-  const runningStateTimeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_LIST_IS_ACTIVE_TIMEOUT_MS', 2000);
+  // Eric, 2026-12-09: timeouts are at least 60 s. The default was 2 s.
+  const runningStateTimeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_LIST_IS_ACTIVE_TIMEOUT_MS', TIMEOUT_FLOOR_MS);
 
   const resolveInventoryLabelForEntry = (entry: DaemonServiceListEntry): string => {
     const explicitLabel = String(entry.label ?? '').trim();
@@ -1248,7 +1251,8 @@ function mapDaemonServiceListEntriesToInventory(
     if (configuredCliVersionByBinaryPathCache.has(binaryPath)) {
       return configuredCliVersionByBinaryPathCache.get(binaryPath) ?? null;
     }
-    const versionTimeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_VERSION_TIMEOUT_MS', 2000);
+    // Eric, 2026-12-09: timeouts are at least 60 s. The default was 2 s.
+    const versionTimeoutMs = readPositiveIntEnv('HAPPIER_DAEMON_SERVICE_VERSION_TIMEOUT_MS', TIMEOUT_FLOOR_MS);
     const version = resolveCliVersionFromBinary({
       binaryPath,
       platform: entry.platform,

@@ -1,4 +1,6 @@
+import { writeListenerMarkerLsof } from '../../testkit/listener_marker_lsof.mjs';
 import test, { after, before } from 'node:test';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,20 +22,7 @@ let previousPath = null;
 
 before(async () => {
   listenerFixtureRoot = await mkdtemp(join(tmpdir(), 'hstack-expo-crash-listener-boundary-'));
-  const { binDir } = writeFakeBin({
-    root: listenerFixtureRoot,
-    name: 'lsof',
-    content: `#!/bin/sh
-port=''
-for arg in "$@"; do case "$arg" in -iTCP:*) port="\${arg#-iTCP:}" ;; esac; done
-owner_file="\${TEST_EXPO_LISTENER_DIR:-}/listener-$port"
-if [ -f "$owner_file" ]; then
-  /bin/cat "$owner_file"
-  exit 0
-fi
-exit 1
-`,
-  });
+  const { binDir } = writeListenerMarkerLsof(listenerFixtureRoot);
   writeFakeBin({
     root: listenerFixtureRoot,
     name: 'ps',
@@ -100,6 +89,12 @@ async function readRunCount(runCountPath) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+async function abortChild(child) {
+  const exited = once(child, 'exit');
+  child.kill('SIGABRT');
+  await exited;
+}
+
 test('ensureDevExpoServer resets the consecutive crash budget after a healthy Expo generation', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'hstack-expo-oom-supervision-'));
   const children = [];
@@ -128,7 +123,7 @@ test('ensureDevExpoServer resets the consecutive crash budget after a healthy Ex
         "});",
         "const port = Number(process.env.RCT_METRO_PORT);",
         "server.listen(port, '127.0.0.1', () => {",
-        "  fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid));",
+        "  fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n');",
         "  if (current === 1) console.error('FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory');",
         "});",
       ].join('\n') + '\n',
@@ -138,7 +133,9 @@ test('ensureDevExpoServer resets the consecutive crash budget after a healthy Ex
 
     const runtimeStatePath = join(tmp, 'stack.runtime.json');
     const envPath = join(tmp, 'stack.env');
+    let restartTimeMs = 0;
     const result = await ensureDevExpoServer({
+      restartNowMs: () => restartTimeMs,
       startUi: true,
       startMobile: false,
       uiDir,
@@ -176,7 +173,7 @@ test('ensureDevExpoServer resets the consecutive crash budget after a healthy Ex
 
     // The fake lsof boundary must stop advertising the listener when its owner exits.
     await rm(join(tmp, `listener-${result.port}`), { force: true });
-    process.kill(children[0].pid, 'SIGABRT');
+    await abortChild(children[0]);
     await waitForCondition(async () => (await readRunCount(runCountPath)) >= 2);
     const spawnedArgs = (await readFile(argsPath, 'utf-8'))
       .trim()
@@ -211,9 +208,9 @@ test('ensureDevExpoServer resets the consecutive crash budget after a healthy Ex
 
     // A certified generation that stays up for the policy's healthy interval starts a
     // new crash episode instead of consuming the original OOM's retry forever.
-    await new Promise((resolve) => setTimeout(resolve, 2100));
+    restartTimeMs += 2100;
     await rm(join(tmp, `listener-${result.port}`), { force: true });
-    process.kill(children[1].pid, 'SIGABRT');
+    await abortChild(children[1]);
     await waitForCondition(async () => (await readRunCount(runCountPath)) >= 3, { timeoutMs: 3000 });
     await waitForCondition(() => result.pid === children[2]?.pid);
     await waitForCondition(async () => {
@@ -230,7 +227,7 @@ test('ensureDevExpoServer resets the consecutive crash budget after a healthy Ex
     // The replacement has only just become ready, so another immediate crash remains
     // part of the same episode and must exhaust the single-retry budget.
     await rm(join(tmp, `listener-${result.port}`), { force: true });
-    process.kill(children[2].pid, 'SIGABRT');
+    await abortChild(children[2]);
     await waitForCondition(() => result.proc.exitCode !== null || result.proc.signalCode !== null);
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(await readRunCount(runCountPath), 3);
@@ -265,8 +262,7 @@ test('ensureDevExpoServer cancels a pending post-readiness restart when shutdown
         "const server = http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : 'ok'));",
         "const port = Number(process.env.RCT_METRO_PORT);",
         "server.listen(port, '127.0.0.1', () => {",
-        "  fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid));",
-        "  if (current === 1) setTimeout(() => process.kill(process.pid, 'SIGABRT'), 1000);",
+        "  fs.writeFileSync(process.env.TEST_EXPO_LISTENER_DIR + '/listener-' + port, String(process.pid) + '\\n');",
         "});",
       ].join('\n') + '\n',
       'utf-8',
@@ -295,7 +291,8 @@ test('ensureDevExpoServer cancels a pending post-readiness restart when shutdown
       quiet: true,
     });
 
-    await waitForCondition(() => children[0]?.signalCode === 'SIGABRT', { timeoutMs: 5000 });
+    await abortChild(children[0]);
+    assert.equal(children[0].signalCode, 'SIGABRT');
     result.proc.kill('SIGINT');
     await waitForCondition(() => result.proc.signalCode === 'SIGINT');
     await new Promise((resolve) => setTimeout(resolve, 1200));

@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import type { ConnectedServiceRuntimeAuthSelectionMaterializer } from '@/daemon/connectedServices/sessionAuthSwitch/runtimeAuthSelectionMaterializerTypes';
 import type { ConnectedServiceResolvedSelection } from '@/daemon/connectedServices/materialize/materializeConnectedServicesForSpawn';
 import { resolveConnectedServicePreviousStateRoot } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
-import { createConnectedServiceGroupMutationCurrentnessValidator } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { readPerSessionCommittedTargetProfileId } from '@/daemon/connectedServices/accountGroups/perSession/readPerSessionCommittedTargetProfileId';
+import { createConnectedServiceGroupMutationCurrentnessValidator, readPerSessionSwitchTargetCurrentness } from '@/daemon/connectedServices/credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { resolvePerSessionBindingTargetProfileId } from '@/daemon/connectedServices/parseConnectedServicesBindings';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { resolveTrackedConnectedServiceSwitchContinuityContext } from '@/daemon/connectedServices/sessionAuthSwitch/resolveTrackedConnectedServiceSwitchContinuityContext';
 import { configuration } from '@/configuration';
@@ -34,7 +36,14 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
     if (params.input.next.selection === 'group' && !group) {
       throw new Error('connected_service_group_target_missing');
     }
-    const selection: ConnectedServiceResolvedSelection = params.input.next.selection === 'group' && group
+    // A per-session pool's target is the session's own member: it is materialized in that member's
+    // own home, exactly as at spawn (resolveConnectedServiceAuthForSpawn), never in the shared group
+    // home, which other sessions of the pool run on other members.
+    const perSessionTargetProfileId = resolvePerSessionBindingTargetProfileId(params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId]);
+    const selection: ConnectedServiceResolvedSelection = perSessionTargetProfileId
+      ? { kind: 'profile', serviceId: 'openai-codex', record: record.data,
+          profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision }
+      : params.input.next.selection === 'group' && group
       ? { kind: 'group', serviceId: 'openai-codex', record: record.data, policy: null,
           groupId: group.groupId, activeProfileId: group.activeProfileId,
           fallbackProfileId: group.fallbackProfileId, generation: group.generation,
@@ -50,6 +59,17 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
       return { ...params.baseSelection, targetMaterializedRoot: targetRoot,
         targetMaterializedEnv: { CODEX_HOME: join(targetRoot, 'codex-home') } };
     }
+    const activeServerDir = params.activeServerDir;
+    const perSessionBinding = params.input.normalizedBindings.bindingsByServiceId[params.input.serviceId];
+    // Checked inside the member home's write lock, against the session's committed decision.
+    const validateMemberCurrentBeforeMutation = perSessionTargetProfileId && group
+      ? async () => await readPerSessionSwitchTargetCurrentness({
+          validate: createConnectedServiceGroupMutationCurrentnessValidator({ api: params.api, credentials: params.credentials }),
+          serviceId: 'openai-codex', groupId: group.groupId, generation: group.generation,
+          profileId: perSessionTargetProfileId, credentialRevision: params.baseSelection.credentialRevision,
+          readAssignedProfileId: () => readPerSessionCommittedTargetProfileId({ activeServerDir, binding: perSessionBinding }),
+        })
+      : undefined;
     const previousContext = resolveTrackedConnectedServiceSwitchContinuityContext({
       agentId: 'codex', baseDir: join(configuration.happyHomeDir, 'daemon', 'connected-services', 'materialized'),
       tracked: params.input.tracked, persistedSessionMetadata: metadata,
@@ -74,6 +94,7 @@ export const materializeCodexConnectedServiceRuntimeAuthSelection: ConnectedServ
       // options and the daemon's current environment are not source authority; without a record the
       // switch is refused.
       nativeSourceAuthority: 'recorded',
+      ...(validateMemberCurrentBeforeMutation ? { validateMemberCurrentBeforeMutation } : {}),
       validateGroupMutationCurrentness: createConnectedServiceGroupMutationCurrentnessValidator({
         api: params.api, credentials: params.credentials,
       }),

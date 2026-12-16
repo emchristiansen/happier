@@ -89,5 +89,9 @@ describe('daemon quota native completion source', () => {
     await notifyDaemonConnectedServiceTurnLifecycle(body);
     expect(JSON.parse(String(requests[1].body))).toEqual(body);
     expect(new Headers(requests[1].headers).get('x-happier-native-provider-source')).toBeNull();
+    const completion = { sessionId: 'acp-session', event: 'acp_prompt_completed', turnId: 't1', acpPromptStopReason: 'end_turn' } as const;
+    await notifyDaemonConnectedServiceTurnLifecycle(completion, { runnerBoundarySource: 'acp' });
+    expect(JSON.parse(String(requests[2].body))).toEqual(completion);
+    expect(new Headers(requests[2].headers).get('x-happier-runner-boundary-source')).toBe('acp');
   });
 });

@@ -40,7 +40,7 @@ describe("explicit machine stop RPC on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: false,
                 runtimeActivityState: "unknown",
                 runtimeActivityActiveCount: 0,

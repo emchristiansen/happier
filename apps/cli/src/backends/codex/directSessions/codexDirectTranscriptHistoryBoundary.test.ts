@@ -291,7 +291,7 @@ describe('dedicated private native domain injected stream boundary', () => {
     const filePath = join(privateDomain, 'rollout.jsonl');
     await writeFile(filePath, sessionMetaLine('private-injected') + assistantLine('private bytes'));
     const params = {
-      codexHome: fixture.codexHome, remoteSessionId: 'private-injected', maxBytes: 1024, maxItems: 10,
+      collectFiles: async () => [], remoteSessionId: 'private-injected', maxBytes: 1024, maxItems: 10,
       initialRolloutFiles: [{ filePath, fileRelPath: 'injected.jsonl', sortMs: 1, mtimeMs: 1 }],
     };
     await expect(pageCodexRolloutStreams({ ...params, direction: 'older' })).rejects.toThrow('private native domain');

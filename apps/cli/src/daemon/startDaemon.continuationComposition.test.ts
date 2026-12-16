@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { createConnectedServiceSwitchDeferralQueue } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
 import { ConnectedServiceAuthGroupGenerationConsumer } from './connectedServices/accountGroups/generation/ConnectedServiceAuthGroupGenerationConsumer';
 import {
   doesRestartCompletionProvePreviousRunnerRetired,
@@ -23,38 +22,32 @@ describe('startDaemon connected-service continuation composition', () => {
   });
 
   it('classifies only a replacement of the interrupted origin as continuation-eligible', () => {
-    const turnDeferralQueue = createConnectedServiceSwitchDeferralQueue({ timeoutMs: 60_000, disableDeferral: false });
     expect(resolveConnectedServiceContinuationInterruptionForSwitch({
       sessionId: 'session-1',
       action: 'hot_applied',
       failureDriven: true,
-      turnDeferralQueue,
     })).toBe('none');
     expect(resolveConnectedServiceContinuationInterruptionForSwitch({
       sessionId: 'session-1',
       interruptedSessionId: 'session-1',
       action: 'hot_applied',
       failureDriven: true,
-      turnDeferralQueue,
     })).toBe('provider_failed_turn');
     expect(resolveConnectedServiceContinuationInterruptionForSwitch({
       sessionId: 'session-1',
       interruptedSessionId: 'session-1',
       action: 'restart_requested',
       failureDriven: true,
-      turnDeferralQueue,
     })).toBe('provider_failed_turn');
     expect(resolveConnectedServiceContinuationInterruptionForSwitch({
       sessionId: 'session-sibling',
       interruptedSessionId: 'session-1',
       action: 'restart_requested',
       failureDriven: true,
-      turnDeferralQueue,
     })).toBe('none');
     expect(resolveConnectedServiceContinuationInterruptionForSwitch({
       sessionId: 'session-1',
       action: 'restart_requested',
-      turnDeferralQueue,
     })).toBe('clean_boundary');
   });
 

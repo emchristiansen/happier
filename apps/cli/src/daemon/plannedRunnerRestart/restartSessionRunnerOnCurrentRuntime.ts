@@ -307,13 +307,15 @@ export async function restartAllSessionRunnersOnCurrentRuntime(input: Readonly<{
   readServerRuntimeActivity?: ReadServerRuntimeActivity;
   /** Checked before each runner; returning false ends the pass with the results so far. */
   shouldContinue?: () => boolean;
+  /** Each runner's result as soon as it is known, before the pass ends. */
+  onResult?: (result: RestartSessionRunnerResult) => void;
 }>): Promise<RestartAllSessionRunnersResult> {
   const results: RestartSessionRunnerResult[] = [];
   for (const tracked of input.trackedSessions) {
     if (input.shouldContinue && !input.shouldContinue()) break;
     const sessionId = normalizeString(tracked.happySessionId);
     if (!sessionId) continue;
-    results.push(await restartSessionRunnerOnCurrentRuntime({
+    const result = await restartSessionRunnerOnCurrentRuntime({
       request: {
         sessionId,
         mode: input.mode,
@@ -328,7 +330,9 @@ export async function restartAllSessionRunnersOnCurrentRuntime(input: Readonly<{
         ? { refreshTrackedSessionRuntimeSnapshot: input.refreshTrackedSessionRuntimeSnapshot }
         : {}),
       ...(input.readServerRuntimeActivity ? { readServerRuntimeActivity: input.readServerRuntimeActivity } : {}),
-    }));
+    });
+    results.push(result);
+    input.onResult?.(result);
   }
 
   const restartableStatuses = new Set<RestartSessionRunnerStatus>(['restarted', 'dry_run_restartable']);

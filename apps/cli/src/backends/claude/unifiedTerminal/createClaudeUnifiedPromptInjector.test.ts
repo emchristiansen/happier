@@ -64,7 +64,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
       },
       scheduling: {
         deferredUntilQuietMs: 800,
-        timeoutMs: 15_000,
+        timeoutMs: 60_000, // TERMINAL_INPUT_MAX_WAIT_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
       },
     });
   });
@@ -100,7 +100,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
       },
       scheduling: {
         deferredUntilQuietMs: 800,
-        timeoutMs: 15_000,
+        timeoutMs: 60_000, // TERMINAL_INPUT_MAX_WAIT_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
       },
     });
   });
@@ -132,7 +132,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
       }),
     }));
     const input = injectUserPrompt.mock.calls[0]?.[0];
-    expect(input?.scheduling.timeoutMs).toBeGreaterThan(15_000);
+    expect(input?.scheduling.timeoutMs).toBeGreaterThan(60_000);
   });
 
   it('rejects terminal control bytes before prompt text reaches the terminal injector', async () => {
@@ -219,7 +219,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
         nonce: 'nonce-1',
       },
       scheduling: {
-        timeoutMs: 15_000,
+        timeoutMs: 60_000, // TERMINAL_INPUT_MAX_WAIT_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
       },
     });
     expect(telemetry.emit).toHaveBeenCalledWith({
@@ -269,7 +269,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
         originKind: 'ui_pending',
         inputByteLength: 25,
         inputNewlineCount: 1,
-        writeTimeoutMs: 15_000,
+        writeTimeoutMs: 60_000,
       },
     });
     expect(JSON.stringify(telemetry.emit.mock.calls)).not.toContain('secret prompt');
@@ -493,7 +493,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
         });
       }
 
-      nowMs = 15_000;
+      nowMs = 60_000; // DEFAULT_DRAFT_GUARD_STARVATION_THRESHOLD_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
 
       await expect(
         injector.injectPrompt({ message: 'next prompt', origin: { kind: 'ui_pending', clientId: 'c1' } }),
@@ -527,7 +527,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
       }
       expect(onDraftGuardStarvation).not.toHaveBeenCalled();
 
-      nowMs = 15_000;
+      nowMs = 60_000; // DEFAULT_DRAFT_GUARD_STARVATION_THRESHOLD_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
       await injector.injectPrompt(batch);
       await injector.injectPrompt(batch);
 
@@ -568,7 +568,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         await injector.injectPrompt(batch);
       }
-      nowMs = 15_000;
+      nowMs = 60_000; // DEFAULT_DRAFT_GUARD_STARVATION_THRESHOLD_MS = TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 15 s)
       await injector.injectPrompt(batch);
 
       expect(onDraftGuardStarvation).toHaveBeenCalledWith({
@@ -593,7 +593,7 @@ describe('createClaudeUnifiedPromptInjector', () => {
         }),
         createNonce: () => 'nonce-1',
         nowMs: () => nowMs,
-        draftGuardStarvationThresholdMs: 1_000,
+        draftGuardStarvationThresholdMs: 60_000, // the floor (Eric, 2026-12-09: timeouts are at least 60 s)
         onDraftGuardStarvation,
         telemetry,
         isCanonicalTurnActive: () => false,
@@ -607,9 +607,9 @@ describe('createClaudeUnifiedPromptInjector', () => {
       await injector.injectPrompt(batch);
       expect(onDraftGuardStarvation).not.toHaveBeenCalled();
 
-      nowMs = 1_001;
+      nowMs = 60_001;
       await injector.injectPrompt(batch);
-      nowMs = 2_001;
+      nowMs = 120_001;
       await injector.injectPrompt(batch);
 
       expect(onDraftGuardStarvation).toHaveBeenCalledTimes(1);

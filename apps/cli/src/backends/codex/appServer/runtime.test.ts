@@ -34,6 +34,7 @@ import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
 import { isSessionTurnCompletionProof } from '@/session/shared/sessionTurnLifecycle';
+import { createDeferred } from '@/testkit/async/deferred';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
@@ -116,6 +117,12 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     rateLimitReadError?: Readonly<{ code: number; message: string }>;
     rateLimitReadDelayMs?: number;
     accountReadResult?: unknown;
+    /** Successive account/read results, the last repeating; overrides accountReadResult. */
+    accountReadResultSequence?: ReadonlyArray<unknown>;
+    /** The 1-based rate-limit read from which every read fails. */
+    rejectRateLimitReadFrom?: number;
+    /** ChatGPT token refresh requests the server sends while the first rate-limit read is in flight. */
+    refreshChatGptTokensDuringRateLimitRead?: number;
     rejectRateLimitRead?: boolean;
     rejectAccountRead?: boolean;
     rejectAccountReadCount?: number;
@@ -155,7 +162,8 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     rejectStructuredSteerInput?: boolean;
     rejectSteerExpectedTurnId?: boolean;
     threadStartServiceTier?: string | null;
-    steerUserMessageEchoDelayMs?: number;
+    steerEchoReleasePath?: string;
+    turnCompletionReleasePath?: string;
     omitSteerUserMessageEcho?: boolean;
     emitResumeContinuationUserInputRequest?: boolean;
     emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -193,10 +201,16 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '    process.stderr.write(startupFailureMessage + "\\n");',
         '    process.exit(1);',
         '}',
+        'async function waitForRelease(path) {',
+        '    while (!(await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; }))) {',
+        '        await new Promise((resolve) => setTimeout(resolve, 5));',
+        '    }',
+        '}',
         'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
         'let staleTerminalTurnId = null;',
         'let loginStartCount = 0;',
         'let accountReadCount = 0;',
+        'let rateLimitReadCount = 0;',
         'let interruptCount = 0;',
         'let reviewStartCount = 0;',
         `let nativeGoal = ${JSON.stringify(params.nativeGoal ?? null)};`,
@@ -354,6 +368,14 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         `            setTimeout(() => process.stdout.write(JSON.stringify({ id: msg.id, error: ${JSON.stringify(params.rateLimitReadError ?? null)} }) + "\\n"), ${JSON.stringify(params.rateLimitReadDelayMs ?? 0)});`,
         '            continue;',
         '        }',
+        '        rateLimitReadCount += 1;',
+        `        if (${JSON.stringify(params.rejectRateLimitReadFrom ?? null)} !== null && rateLimitReadCount >= ${JSON.stringify(params.rejectRateLimitReadFrom ?? null)}) {`,
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
+        '            continue;',
+        '        }',
+        `        for (let refresh = 0; rateLimitReadCount === 1 && refresh < ${JSON.stringify(params.refreshChatGptTokensDuringRateLimitRead ?? 0)}; refresh += 1) {`,
+        '            process.stdout.write(JSON.stringify({ id: `refresh-during-read-${rateLimitReadCount}-${refresh}`, method: "account/chatgptAuthTokens/refresh", params: { chatgptPlanType: "pro" } }) + "\\n");',
+        '        }',
         `        if (${JSON.stringify(params.rejectRateLimitRead === true)}) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "connection reset while reading rate limits" } }) + "\\n");',
         '            continue;',
@@ -371,7 +393,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32000, message: "account/read diagnostics unavailable" } }) + "\\n");',
         '            continue;',
         '        }',
-        `        process.stdout.write(JSON.stringify({ id: msg.id, result: ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })} }) + "\\n");`,
+        `        const accountReadSequence = ${JSON.stringify(params.accountReadResultSequence ?? null)};`,
+        `        const accountReadResult = accountReadSequence ? accountReadSequence[Math.min(accountReadSequence.length - 1, accountReadCount - 1)] : ${JSON.stringify(params.accountReadResult ?? { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } })};`,
+        '        process.stdout.write(JSON.stringify({ id: msg.id, result: accountReadResult }) + "\\n");',
         '        continue;',
         '    }',
         '    if (msg.method === "account/login/start") {',
@@ -722,12 +746,10 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: "thread-child-terminal", turn: { id: "turn-child-terminal" } } }) + "\\n");',
         '            }, 5);',
-        '            setTimeout(() => {',
+        '            void waitForRelease(requestLogPath + ".primary-release").then(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/started", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 300);',
-        '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
-        '            }, 320);',
+        '            });',
         '        } else if (text === "no-id-response-unknown-before-owned-start" || text === "no-id-response-owned-terminal-before-owned-start") {',
         '            const unknownFirst = text === "no-id-response-unknown-before-owned-start";',
         '            setTimeout(() => {',
@@ -1298,6 +1320,21 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            }, 8);',
         '            continue;',
         '        }',
+        '        if (text === "usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 8);',
+        '            continue;',
+        '        }',
+        '        if (text === "spent-notification-then-usage-limit-no-reset") {',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1999999999 }, secondary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1999990000 } } } }) + "\\n");',
+        '            }, 4);',
+        '            setTimeout(() => {',
+        '                process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "failed", error: { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null } } } }) + "\\n");',
+        '            }, 12);',
+        '            continue;',
+        '        }',
         '        if (text === "rate-limit-update") {',
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", limitName: null, primary: { usedPercent: 88, windowDurationMins: 300, resetsAt: 1779098400 }, secondary: null, credits: null, planType: "pro", rateLimitReachedType: null } } }) + "\\n");',
@@ -1620,7 +1657,9 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
             '            continue;',
         '        }',
         `        if (text === ${JSON.stringify(params.omitTurnCompletedForPrompt ?? null)}) continue;`,
-        '        setTimeout(() => {',
+        `        const completionRelease = ${JSON.stringify(params.turnCompletionReleasePath ?? null)};`,
+        '        setTimeout(async () => {',
+        '            if (completionRelease) await waitForRelease(completionRelease);',
         '            process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: msg.params?.threadId ?? null, turn: { id: turnId } } }) + "\\n");',
         '        }, respondDelayMs + completionDelayMs);',
         '        continue;',
@@ -1691,9 +1730,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, result: { turnId: selected } }) + "\\n");',
         '        }, steerResponseDelayMs);',
         `        if (!${JSON.stringify(params.omitSteerUserMessageEcho === true)} && typeof msg.params?.clientUserMessageId === "string" && msg.params.clientUserMessageId.length > 0) {`,
-        '            setTimeout(() => {',
+        `            const echoRelease = ${JSON.stringify(params.steerEchoReleasePath ?? null)};`,
+        '            setTimeout(async () => {',
+        '                if (echoRelease) await waitForRelease(echoRelease);',
         '                process.stdout.write(JSON.stringify({ method: "item/started", params: { threadId: msg.params?.threadId ?? null, turnId: selected, item: { id: "steer-user-" + msg.params.clientUserMessageId, type: "userMessage", clientId: msg.params.clientUserMessageId, content: msg.params?.input ?? [] } } }) + "\\n");',
-        `            }, ${JSON.stringify(params.steerUserMessageEchoDelayMs ?? 0)});`,
+        '            }, 0);',
         '        }',
         '        continue;',
         '    }',
@@ -1738,6 +1779,8 @@ describe('createCodexAppServerRuntime', () => {
     function createCodexAppServerRuntime(
         ...args: Parameters<typeof createCodexAppServerRuntimeProduction>
     ): ReturnType<typeof createCodexAppServerRuntimeProduction> {
+        // A successful turn sends its completion row before sendPrompt settles.
+        args[0].session.sendCodexMessage ??= vi.fn<ApiSessionClient['sendCodexMessage']>();
         const runtime = createCodexAppServerRuntimeProduction(...args);
         activeRuntimes.add(runtime);
         return runtime;
@@ -1798,7 +1841,8 @@ describe('createCodexAppServerRuntime', () => {
             rejectStructuredSteerInput?: boolean;
             rejectSteerExpectedTurnId?: boolean;
             threadStartServiceTier?: string | null;
-            steerUserMessageEchoDelayMs?: number;
+            steerEchoReleasePath?: string;
+            turnCompletionReleasePath?: string;
             omitSteerUserMessageEcho?: boolean;
             emitResumeContinuationUserInputRequest?: boolean;
             emitHistoricalResumeUserInputRequestBeforeResponse?: boolean;
@@ -1814,6 +1858,9 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadError?: Readonly<{ code: number; message: string }>;
             rateLimitReadDelayMs?: number;
             accountReadResult?: unknown;
+            accountReadResultSequence?: ReadonlyArray<unknown>;
+            rejectRateLimitReadFrom?: number;
+            refreshChatGptTokensDuringRateLimitRead?: number;
             rejectRateLimitRead?: boolean;
             rejectAccountRead?: boolean;
             rejectAccountReadCount?: number;
@@ -1871,7 +1918,8 @@ describe('createCodexAppServerRuntime', () => {
             rejectStructuredSteerInput: options.rejectStructuredSteerInput,
             rejectSteerExpectedTurnId: options.rejectSteerExpectedTurnId,
             threadStartServiceTier: options.threadStartServiceTier,
-            steerUserMessageEchoDelayMs: options.steerUserMessageEchoDelayMs,
+            steerEchoReleasePath: options.steerEchoReleasePath,
+            turnCompletionReleasePath: options.turnCompletionReleasePath,
             omitSteerUserMessageEcho: options.omitSteerUserMessageEcho,
             emitResumeContinuationUserInputRequest: options.emitResumeContinuationUserInputRequest,
             emitHistoricalResumeUserInputRequestBeforeResponse: options.emitHistoricalResumeUserInputRequestBeforeResponse,
@@ -1888,6 +1936,9 @@ describe('createCodexAppServerRuntime', () => {
             rateLimitReadDelayMs: options.rateLimitReadDelayMs,
             accountReadResult: options.accountReadResult,
             rejectRateLimitRead: options.rejectRateLimitRead,
+            accountReadResultSequence: options.accountReadResultSequence,
+            rejectRateLimitReadFrom: options.rejectRateLimitReadFrom,
+            refreshChatGptTokensDuringRateLimitRead: options.refreshChatGptTokensDuringRateLimitRead,
             rejectAccountRead: options.rejectAccountRead,
             rejectAccountReadCount: options.rejectAccountReadCount,
             loginStartError: options.loginStartError,
@@ -2924,13 +2975,17 @@ describe('createCodexAppServerRuntime', () => {
         const recovery = createSessionUsageLimitRecoveryRuntime({
             sessionId: 'session-usage-limit-cancel', getMetadata: () => metadata,
             updateMetadata, getCredentials: async () => null, getAccountSettings: () => null,
+            notifyUsageLimitWaitResumeCancelled: vi.fn(async () => {}),
         });
         let supersession: Promise<void> | undefined;
         const lifecycle = createSessionTurnLifecycle({
             sessionId: 'session-usage-limit-cancel', enqueueSessionTurn: async () => {},
-            onTurnLifecycleEvent: (event, terminalStatus) => {
-                if (event !== 'assistant_message_end' || terminalStatus !== 'failed') {
-                    supersession = recovery.observeSupersession();
+            onTurnCompleted: (observedAt) => {
+                supersession = recovery.observeSupersession({ kind: 'turn_completed', observedAtMs: observedAt });
+            },
+            onTurnLifecycleEvent: (event) => {
+                if (event !== 'assistant_message_end') {
+                    supersession = recovery.observeSupersession({ kind: 'turn_activity' });
                 }
             },
         });
@@ -4271,7 +4326,8 @@ describe('createCodexAppServerRuntime', () => {
         });
 
         const cancel = runtime.cancel();
-        await new Promise((resolve) => setTimeout(resolve, 75));
+        // The first startup-gap pause is 50 ms plus up to half again as jitter (codexAppServerRetryBackoff.ts).
+        await new Promise((resolve) => setTimeout(resolve, 200));
 
         const requestsBeforeTerminal = (await readFile(requestLogPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
         expect(requestsBeforeTerminal.filter((entry: { method: string }) => entry.method === 'turn/interrupt')).toEqual([
@@ -4438,9 +4494,15 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('places a correlated steer at the provider user-message boundary before accepting Pending custody', async () => {
+        const controls = await createTempDir('happier-steer-echo-');
+        tempRoots.add(controls);
+        const steerEchoReleasePath = join(controls, 'release-echo');
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const started = createDeferred();
+        const echoed = createDeferred();
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-steer-user-boundary-',
-            { steerUserMessageEchoDelayMs: 80 },
+            { steerEchoReleasePath, turnCompletionReleasePath },
         );
         const sendUserTextMessageCommitted = vi.fn(async () => {});
         const acceptedPrompts: Array<Readonly<{
@@ -4459,15 +4521,14 @@ describe('createCodexAppServerRuntime', () => {
         });
         runtime.setOnPromptAcceptedByProvider((prompt) => {
             acceptedPrompts.push(prompt);
+            if (prompt.localIds?.includes('start')) started.resolve();
+            if (prompt.localIds?.includes('pending-steer-287')) echoed.resolve();
         });
 
         await runtime.startOrLoad({});
-        const activeTurn = runtime.sendPrompt('overlap-start');
-        await waitForCondition(() => runtime.canSteerPrompt(), {
-            timeoutMs: 1_000,
-            intervalMs: 10,
-            label: 'active Codex turn to become steerable',
-        });
+        const activeTurn = runtime.sendPrompt('overlap-start', { localId: 'start' });
+        await started.promise;
+        expect(runtime.canSteerPrompt()).toBe(true);
 
         await runtime.steerPrompt('correlated steer', {
             localId: 'pending-steer-287',
@@ -4487,15 +4548,11 @@ describe('createCodexAppServerRuntime', () => {
             localIds: ['pending-steer-287'],
         }));
 
-        await waitForCondition(
-            () => acceptedPrompts.some((prompt) => prompt.localIds?.includes('pending-steer-287') === true),
-            {
-                timeoutMs: 1_000,
-                intervalMs: 10,
-                label: 'provider user-message echo to settle Pending custody',
-            },
-        );
+        await writeFile(steerEchoReleasePath, 'release');
+        await echoed.promise;
+        expect(acceptedPrompts).toContainEqual(expect.objectContaining({ localIds: ['pending-steer-287'] }));
         expect(sendUserTextMessageCommitted).not.toHaveBeenCalled();
+        await writeFile(turnCompletionReleasePath, 'release');
         await activeTurn;
     });
 
@@ -4735,7 +4792,12 @@ describe('createCodexAppServerRuntime', () => {
     });
 
     it('does not let a delayed turn/start response confirm an overlapping steer prompt', async () => {
-        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-');
+        const controls = await createTempDir('happier-steer-overlap-');
+        tempRoots.add(controls);
+        const turnCompletionReleasePath = join(controls, 'release-completion');
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-steer-overlap-', {
+            turnCompletionReleasePath,
+        });
         const acceptedPrompts: Array<{ userMessageSeq: number | null; providerTurnId: string }> = [];
 
         const runtime = createCodexAppServerRuntime({
@@ -4781,6 +4843,7 @@ describe('createCodexAppServerRuntime', () => {
             { userMessageSeq: 10, providerTurnId: 'turn-overlap-start' },
             { userMessageSeq: 11, providerTurnId: 'turn-overlap-start' },
         ]);
+        await writeFile(turnCompletionReleasePath, 'release');
         await sendPromptPromise;
     });
 
@@ -7186,6 +7249,204 @@ describe('createCodexAppServerRuntime', () => {
         ]));
     });
 
+    describe('when the provider process exits', () => {
+        const createExitingStubClient = (options: Readonly<{ holdTurnStart?: boolean }> = {}) => {
+            const exitHandlers: Array<(error: Error) => void | Promise<void>> = [];
+            const notifications = new Map<string, Parameters<DisposableCodexAppServerClient['registerNotificationHandler']>[1]>();
+            const turnStart = createDeferred<unknown>();
+            turnStart.promise.catch(() => undefined);
+            const requests: string[] = [];
+            const client: DisposableCodexAppServerClient = {
+                request: async (method) => {
+                    requests.push(method);
+                    if (method === 'thread/start') return { thread: { id: 'thread-exit' } };
+                    if (method === 'turn/start') {
+                        if (options.holdTurnStart) return await turnStart.promise;
+                        return { turn: { id: 'turn-exit' } };
+                    }
+                    if (method === 'model/list') return { data: [] };
+                    return {};
+                },
+                notify: async () => {},
+                registerRequestHandler: () => () => {},
+                registerNotificationHandler: (method, handler) => {
+                    notifications.set(method, handler);
+                    return () => { notifications.delete(method); };
+                },
+                onExit: (handler) => {
+                    exitHandlers.push(handler);
+                    return () => {};
+                },
+                dispose: async () => {},
+            };
+            // The real client fails its pending requests, then runs its exit handlers synchronously.
+            const exit = (failure: Error, exitOptions: Readonly<{ failPendingRequests?: boolean }> = {}): void => {
+                if (exitOptions.failPendingRequests !== false) turnStart.reject(failure);
+                for (const handler of exitHandlers) void handler(failure);
+            };
+            return { client, exit, notifications, requests, failPendingRequests: (failure: Error) => turnStart.reject(failure) };
+        };
+
+        it('clears the turn\'s steerability and reports the exit at once, before queued settlement runs', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-synchronous-');
+            const { client, exit } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const onProviderExit = vi.fn();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+                onProviderExit,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn whose provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                const failure = new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)');
+                exit(failure);
+
+                // Nothing was awaited: the bridge queue, which settles the turn, has not run yet.
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                expect(runtime.canSteerPrompt()).toBe(false);
+                expect(runtime.isTurnInFlight()).toBe(false);
+                expect(onProviderExit).toHaveBeenCalledExactlyOnceWith(failure);
+                // A steer is refused before any effect, without starting another provider.
+                await expect(runtime.steerPrompt('steer after exit')).rejects.toBeInstanceOf(CodexAppServerSteerUnavailableError);
+                expect(createClient).toHaveBeenCalledOnce();
+
+                await expect(prompt).resolves.toBe(failure);
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('lets a terminal event the provider sent before exiting settle its turn', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-terminal-first-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient: async () => client,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn that completes, then its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                // Received before the exit, so its bridge work is queued ahead of the exit's settlement.
+                void notifications.get('turn/completed')!({ threadId: 'thread-exit', turn: { id: 'turn-exit', status: 'completed' } });
+                exit(new Error('Codex app-server exited before completing the request (code=0 signal=null)'));
+
+                await expect(prompt).resolves.toBeUndefined();
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('cancels a turn whose provider exited without starting another provider', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-cancel-');
+            const { client, exit, requests } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn cancelled after its provider exits').catch((error: unknown) => error);
+            try {
+                await waitForCondition(() => runtime.canSteerPrompt(), { timeoutMs: 60_000, intervalMs: 2, label: 'steerable native turn' });
+
+                exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGTERM)'));
+                // Runner shutdown aborts the turn while its settlement is still queued.
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                await expect(runtime.cancel()).resolves.toBeUndefined();
+
+                expect(createClient).toHaveBeenCalledOnce();
+                expect(requests).not.toContain('turn/interrupt');
+                expect(runtime.hasActiveProviderTurn()).toBe(false);
+            } finally {
+                await runtime.reset();
+                await prompt;
+            }
+        });
+
+        it('settles a native turn the provider started just before exiting while idle', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-idle-native-start-');
+            const { client, exit, notifications } = createExitingStubClient();
+            const createClient = vi.fn(async () => client);
+            const onThinkingChange = vi.fn();
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange,
+                createClient,
+            });
+            await runtime.startOrLoad({});
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
+
+            // A provider-originated turn start is queued, then the provider exits with no terminal event.
+            void notifications.get('turn/started')!({ threadId: 'thread-exit', turn: { id: 'native-turn-before-exit' } });
+            exit(new Error('Codex app-server exited before completing the request (code=null signal=SIGKILL)'));
+
+            // The queued start adopts the turn (thinking), and the exit then settles it (not thinking).
+            await waitForCondition(() => (
+                onThinkingChange.mock.calls.some(([thinking]) => thinking === true)
+                && onThinkingChange.mock.lastCall?.[0] === false
+            ), { timeoutMs: 60_000, intervalMs: 2, label: 'adopted native turn settled after exit' });
+            expect(runtime.hasActiveProviderTurn()).toBe(false);
+            expect(runtime.isTurnInFlight()).toBe(false);
+            expect(runtime.canSteerPrompt()).toBe(false);
+            await expect(runtime.cancel()).resolves.toBeUndefined();
+            expect(createClient).toHaveBeenCalledOnce();
+        });
+
+        it('ends a steer waiting for the turn to become steerable as soon as the provider exits', async () => {
+            const { root } = await createRuntimeFixture('happier-codex-provider-exit-steer-wait-');
+            const { client, exit, requests, failPendingRequests } = createExitingStubClient({ holdTurnStart: true });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                session: createApiSessionClientFixture(),
+                onThinkingChange: vi.fn(),
+                createClient: async () => client,
+            });
+            await runtime.startOrLoad({});
+            const prompt = runtime.sendPrompt('turn start never acknowledged').catch((error: unknown) => error);
+            const failure = new Error('Codex app-server exited before completing the request (code=1 signal=null)');
+            try {
+                await waitForCondition(() => requests.includes('turn/start'), { timeoutMs: 60_000, intervalMs: 2, label: 'turn/start issued' });
+                expect(runtime.hasActiveProviderTurn()).toBe(true);
+                expect(runtime.canSteerPrompt()).toBe(false);
+                // Explicit prompt starts wait for provider acknowledgement before steering; with no
+                // provider, that acknowledgement can never come.
+                let steerSettled = false;
+                const steer = runtime.steerPrompt('steer waiting for acknowledgement')
+                    .catch((error: unknown) => error)
+                    .finally(() => { steerSettled = true; });
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(steerSettled).toBe(false);
+
+                // The turn start stays pending, so nothing but the exit itself can end the wait.
+                exit(failure, { failPendingRequests: false });
+
+                await expect(steer).resolves.toBeInstanceOf(CodexAppServerSteerUnavailableError);
+                expect(requests).not.toContain('turn/steer');
+            } finally {
+                failPendingRequests(failure);
+                await runtime.reset();
+                await prompt;
+            }
+        });
+    });
+
     it('reattaches the retained thread before the next explicit turn after the provider process exits', async () => {
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-nonterminal-error-exit-',
@@ -7255,6 +7516,52 @@ describe('createCodexAppServerRuntime', () => {
         expect(resumedThreadIndex).toBeGreaterThan(processExitIndex);
         expect(nextTurnIndex).toBeGreaterThan(resumedThreadIndex);
         expect(requestLog.filter((entry) => entry.method === 'thread/resume')).toHaveLength(1);
+    });
+
+    it('disposes the acquired process when reset cancels retained reattach', async () => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-reattach-abort-');
+        const enteredResume = createDeferred();
+        const releasedResume = createDeferred();
+        let clientCount = 0;
+        let replacementDispose: ReturnType<typeof vi.fn> | undefined;
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: createMutableApiSessionClientFixture({ metadata: createRuntimeMetadata(root) }),
+            createClient: async () => {
+                const client = await createCodexAppServerClient({ cwd: root });
+                if (++clientCount === 1) return client;
+                replacementDispose = vi.fn(client.dispose);
+                return {
+                    ...client,
+                    dispose: replacementDispose,
+                    readRuntimeSqliteHome: async options => {
+                        enteredResume.resolve();
+                        await Promise.race([releasedResume.promise, new Promise<void>(resolve => {
+                            options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+                        })]);
+                        return null;
+                    },
+                };
+            },
+        });
+        try {
+            await runtime.startOrLoad({});
+            await runtime.sendPrompt('nonterminal-error-then-process-exit').catch(() => undefined);
+            await waitForCondition(async () => (await readRequestLog(requestLogPath))
+                .some(entry => entry.method === 'test/process-exit'), {
+                timeoutMs: 1_000, intervalMs: 2, label: 'provider process exit',
+            });
+            const nextPrompt = runtime.sendPrompt('after-exit').catch(() => undefined);
+            await enteredResume.promise;
+            await expect(runtime.reset()).resolves.toBeUndefined();
+            expect(replacementDispose).toHaveBeenCalledOnce();
+            await nextPrompt;
+        } finally {
+            releasedResume.resolve();
+            await runtime.reset().catch(() => undefined);
+            if (replacementDispose && !replacementDispose.mock.calls.length) await replacementDispose();
+        }
     });
 
     it('does not let an unknown terminal id claim a pending turn before its provider id is observed', async () => {
@@ -7384,11 +7691,16 @@ describe('createCodexAppServerRuntime', () => {
         'child-terminal-before-primary-identity-no-activity',
         'child-terminal-after-primary-idless-activity',
     ])('finalizes a child terminal without binding or buffering it against an unidentified primary (%s)', async (prompt) => {
-        const { root } = await createRuntimeFixture(
+        const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-child-terminal-primary-correlation-',
         );
         const sessionTurnLifecycle = createSessionTurnLifecycleTestDouble();
-        const sendAgentMessage = vi.fn();
+        const childFinalized = createDeferred();
+        const sendAgentMessage = vi.fn<ApiSessionClient['sendAgentMessage']>((_provider, message) => {
+            if (message.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])) {
+                childFinalized.resolve();
+            }
+        });
         const runtime = createCodexAppServerRuntime({
             directory: root,
             onThinkingChange: vi.fn(),
@@ -7405,13 +7717,7 @@ describe('createCodexAppServerRuntime', () => {
         const completion = runtime.sendPrompt(prompt).then(() => {
             resolved = true;
         });
-        await waitForCondition(() => sendAgentMessage.mock.calls.some(([, message]) => (
-            message?.type === 'tool-result' && message.callId === JSON.stringify(['thread-child-terminal', 'turn-child-terminal'])
-        )), {
-            timeoutMs: 200,
-            intervalMs: 2,
-            label: 'child terminal finalization before primary identity',
-        });
+        await childFinalized.promise;
 
         expect(resolved).toBe(false);
         expect(runtime.isTurnInFlight()).toBe(true);
@@ -7427,6 +7733,7 @@ describe('createCodexAppServerRuntime', () => {
             })],
         ]));
 
+        await writeFile(requestLogPath + '.primary-release', 'release');
         await Promise.race([
             completion,
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out waiting for the primary terminal')), 1_000)),
@@ -10268,6 +10575,149 @@ describe('createCodexAppServerRuntime', () => {
         } finally {
             await runtime.reset();
         }
+    });
+
+    describe('usage-limit reset from the account that produced the rate limits', () => {
+        // Codex's usage-limit turn error names no reset. At the failure the runtime reads the rate
+        // limits once and keeps the reset only if the live account names the failed turn's nonempty
+        // account id before the request and after the answer. Nothing earlier is retained.
+        const WEEKLY_RESET_ISO = '2033-05-18T03:33:20.000Z';
+        const spentRead = { plan_type: 'pro', primary: { used_percent: 100, resets_at: WEEKLY_RESET_ISO } };
+        const liveA = { account: { id: 'acct_live_codex', email: 'codex-user@example.test' } };
+        const liveB = { account: { id: 'acct_other', email: 'other@example.test' } };
+        const memberHomeIdentity = {
+            serviceId: 'openai-codex' as const, activeAccountId: 'acct_live_codex', accountLabel: null,
+            profileId: 'b', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', credentialFingerprint: 'sha256:account-b',
+            source: 'spawn_selection' as const,
+        };
+
+        async function failuresFor(prefix: string, prompts: ReadonlyArray<string>, fixture: Parameters<typeof createRuntimeFixture>[1]) {
+            const { root, fakeAppServer } = await createRuntimeFixture(prefix, fixture);
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-evidence',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            const classifications: Array<{ kind: string; resetsAtMs: number | null } | null> = [];
+            try {
+                await runtime.startOrLoad({});
+                for (const prompt of prompts) {
+                    const error = await runtime.sendPrompt(prompt).then(() => null, (failure: unknown) => failure);
+                    classifications.push((error as { runtimeAuthClassification?: { kind: string; resetsAtMs: number | null } } | null)?.runtimeAuthClassification ?? null);
+                }
+                return classifications;
+            } finally {
+                await runtime.reset();
+            }
+        }
+
+        const reportedWithoutReset = { kind: 'usage_limit', resetsAtMs: null };
+
+        it('carries the spent window reset read with live proof of the failed turn account', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-verified-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+            });
+            expect(classification).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+        });
+
+        it('applied A, live B: reports the failure with no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-mismatch-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: liveB,
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a live account that changes between the request and the answer gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-switch-mid-read-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResultSequence: [liveA, liveB],
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a spent read whose live response has no account id gives no reset', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-no-live-id-', ['usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                accountReadResult: { account: { email: 'codex-user@example.test' } },
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('a failed failure-time refresh never consumes an earlier proven reset', async () => {
+            // The first failure's read is proven and spent; the second failure's read fails.
+            const [first, second] = await failuresFor('happier-codex-reset-failed-refresh-', ['usage-limit-no-reset', 'usage-limit-no-reset'], {
+                rateLimitReadResult: spentRead,
+                rejectRateLimitReadFrom: 2,
+            });
+            expect(first).toMatchObject({ kind: 'usage_limit', resetsAtMs: Date.parse(WEEKLY_RESET_ISO) });
+            expect(second).toMatchObject(reportedWithoutReset);
+        });
+
+        it('an A-to-B-to-A switch while the read is in flight gives no reset, though both ends name A', async () => {
+            // While the failure-time rate-limit read (the first one) is in flight the server refreshes the tokens twice: first onto
+            // account B, then back onto A with the same revision. The live account and the applied
+            // account are A at both ends; only the identity generation shows the round trip.
+            const accounts = ['acct_other', 'acct_live_codex'];
+            let refreshes = 0;
+            const { root, fakeAppServer } = await createRuntimeFixture('happier-codex-reset-round-trip-', {
+                rateLimitReadResult: spentRead,
+                rateLimitReadDelayMs: 150,
+                refreshChatGptTokensDuringRateLimitRead: 2,
+            });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                processEnv: createCodexAppServerProcessEnv(fakeAppServer),
+                initialConnectedServiceRuntimeIdentity: memberHomeIdentity,
+                onThinkingChange: vi.fn(),
+                onRateLimitSnapshot: vi.fn(),
+                onChatGptAuthTokensRefresh: vi.fn(async () => {
+                    const chatgptAccountId = accounts[Math.min(refreshes, accounts.length - 1)]!;
+                    refreshes += 1;
+                    return { accessToken: `access-${refreshes}`, chatgptAccountId, chatgptPlanType: 'pro', credentialRevision: memberHomeIdentity.credentialRevision };
+                }),
+                onUsageLimitGroupRecovery: async () => ({ handled: false, report: null, statusCode: null, statusMessage: null }),
+                session: {
+                    sessionId: 'session-reset-round-trip',
+                    updateMetadata: vi.fn(async () => {}),
+                    sessionTurnLifecycle: createSessionTurnLifecycleTestDouble(),
+                    sendCodexMessage: vi.fn(),
+                    sendSessionEvent: vi.fn(),
+                } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
+            });
+            try {
+                await runtime.startOrLoad({});
+                const error = await runtime.sendPrompt('usage-limit-no-reset').then(() => null, (failure: unknown) => failure);
+                expect(refreshes).toBeGreaterThanOrEqual(2);
+                expect((error as { runtimeAuthClassification?: unknown } | null)?.runtimeAuthClassification).toMatchObject(reportedWithoutReset);
+            } finally {
+                await runtime.reset();
+            }
+        });
+
+        it('never attributes a pushed spent notification to the account; only its own proven read counts', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-unattributed-', ['spent-notification-then-usage-limit-no-reset'], {
+                rateLimitReadResult: { plan_type: 'pro', primary: { used_percent: 30, resets_at: WEEKLY_RESET_ISO } },
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
+
+        it('takes no reset when the rate-limit read fails', async () => {
+            const [classification] = await failuresFor('happier-codex-reset-read-failed-', ['usage-limit-no-reset'], {
+                rejectRateLimitRead: true,
+            });
+            expect(classification).toMatchObject(reportedWithoutReset);
+        });
     });
 
     it('fails closed instead of joining a mismatched live account to the seeded profile and generation', async () => {

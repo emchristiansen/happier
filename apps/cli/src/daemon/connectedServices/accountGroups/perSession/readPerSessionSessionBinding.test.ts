@@ -49,3 +49,21 @@ describe('readPerSessionSessionBinding serving identity (T19)', () => {
     expect(readPerSessionSessionBinding(committed, 'claude-subscription', 'pool')?.runnerLaunchedDecisionIds).toBeUndefined();
   });
 });
+
+describe('readPerSessionSessionBinding for a session bound directly to one account', () => {
+  it('reads a direct binding in the metadata as a session of the provider pool serving on that account', () => {
+    const direct = {
+      happySessionId: 'sess-1',
+      pid: 7,
+      happySessionMetadataFromLocalWebhook: {
+        connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'work' } } },
+      },
+    };
+    expect(readPerSessionSessionBinding(direct, 'claude-subscription', 'pool')).toEqual({
+      subjectId: 'sess-1',
+      currentProfileId: 'work',
+      runner: { pid: 7 },
+      runnerLaunchedDecisionIds: [],
+    });
+  });
+});

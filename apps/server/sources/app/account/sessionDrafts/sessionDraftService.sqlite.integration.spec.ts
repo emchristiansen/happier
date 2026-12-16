@@ -121,7 +121,7 @@ describe('sessionDraftService (SQLite integration)', () => {
         const owner = await db.account.create({ data: { publicKey: `pk-${randomUUID()}`, encryptionMode: 'plain' } });
         const other = await db.account.create({ data: { publicKey: `pk-${randomUUID()}`, encryptionMode: 'plain' } });
         const session = await db.session.create({
-            data: { accountId: owner.id, tag: `s-${randomUUID()}`, metadata: '{}', encryptionMode: 'e2ee' },
+            data: { accountId: owner.id, tag: `s-${randomUUID()}`, content: { create: { metadata: '{}' } }, encryptionMode: 'e2ee' },
         });
         const address = { kind: 'session' as const, sessionId: session.id };
 
@@ -157,7 +157,7 @@ describe('sessionDraftService (SQLite integration)', () => {
     it('CAS-tombstones an existing-session draft inside its canonical delete/revocation transaction', async () => {
         const owner = await db.account.create({ data: { publicKey: `pk-${randomUUID()}`, encryptionMode: 'plain' } });
         const session = await db.session.create({
-            data: { accountId: owner.id, tag: `s-${randomUUID()}`, metadata: '{}', encryptionMode: 'plain' },
+            data: { accountId: owner.id, tag: `s-${randomUUID()}`, content: { create: { metadata: '{}' } }, encryptionMode: 'plain' },
         });
         const address = { kind: 'session' as const, sessionId: session.id };
         await mutateSessionDraft({ accountId: owner.id, address, expectedRevision: 'absent', content: plainContent(address) });
@@ -271,7 +271,7 @@ describe('sessionDraftService (SQLite integration)', () => {
         const address = { kind: 'newSession' as const, draftId: randomUUID() };
         await mutateSessionDraft({ accountId: account.id, address, expectedRevision: 'absent', content: plainContent(address) });
         const existingSession = await db.session.create({
-            data: { accountId: account.id, tag: `s-${randomUUID()}`, metadata: '{}', encryptionMode: 'e2ee' },
+            data: { accountId: account.id, tag: `s-${randomUUID()}`, content: { create: { metadata: '{}' } }, encryptionMode: 'e2ee' },
         });
         const existingSessionAddress = { kind: 'session' as const, sessionId: existingSession.id };
         await mutateSessionDraft({

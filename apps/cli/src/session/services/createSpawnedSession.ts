@@ -5,6 +5,7 @@ import type {
   SessionMcpSelectionV1,
   SessionSpawnSourceContextV1,
 } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createPendingFirstInput } from '@/daemon/spawn/pendingFirstInput';
@@ -144,7 +145,9 @@ export type CreateSpawnedSessionParams = Readonly<{
   signal?: AbortSignal;
 }>;
 
-const DEFAULT_SPAWNED_SESSION_FETCH_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; on expiry the caller retried spawn or resume of a session
+// that already existed. The wait returns as soon as the session is visible. An env override below the floor is raised to it.
+const DEFAULT_SPAWNED_SESSION_FETCH_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 const DEFAULT_SPAWNED_SESSION_FETCH_POLL_INTERVAL_MS = 200;
 const SPAWN_TRANSIENT_ERROR_MARKERS = [
   'Request failed: /spawn-session, The socket connection was closed unexpectedly',
@@ -661,7 +664,10 @@ export async function createSpawnedSession(
   }
   const sessionId = settledSpawn.sessionId;
 
-  const fetchTimeoutMs = resolvePositiveIntFromEnv('HAPPIER_SESSION_SPAWN_FETCH_TIMEOUT_MS', DEFAULT_SPAWNED_SESSION_FETCH_TIMEOUT_MS);
+  const fetchTimeoutMs = Math.max(
+    TIMEOUT_FLOOR_MS,
+    resolvePositiveIntFromEnv('HAPPIER_SESSION_SPAWN_FETCH_TIMEOUT_MS', DEFAULT_SPAWNED_SESSION_FETCH_TIMEOUT_MS),
+  );
   const pollIntervalMs = resolvePositiveIntFromEnv('HAPPIER_SESSION_SPAWN_FETCH_POLL_INTERVAL_MS', DEFAULT_SPAWNED_SESSION_FETCH_POLL_INTERVAL_MS);
   let rawSession = await waitForSpawnedSessionVisibility({
     token: params.credentials.token,

@@ -1,6 +1,6 @@
 import type { BackendTargetRefV1, ConnectedServiceBindingsV1 } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
-import type { RegisterNativeCatalogCleanup } from './catalogProbeLifecycle';
+import type { CatalogDiscoveryLifecycle, CatalogProbeLifecycle, RegisterNativeCatalogCleanup } from './catalogProbeLifecycle';
 
 export type PreflightSessionControlsProbeFailureCacheStrategy = 'cooldown' | 'retry';
 export type PreflightModelsProbeCachePolicy = 'generic' | 'provider-owned';
@@ -24,12 +24,16 @@ export type PreflightSessionControlsProbeParams = Readonly<{
   /** Private host lifecycle hook: register only cleanup of resources actually acquired. */
   onNativeCleanup?: RegisterNativeCatalogCleanup;
   bypassCache?: boolean;
+  includeConfiguredModel?: boolean;
   profileId?: string | null;
   accountSettings?: Readonly<Record<string, unknown>> | null;
   credentials?: Credentials | null;
   connectedServices?: ConnectedServiceBindingsV1 | null;
   processEnv?: NodeJS.ProcessEnv;
 }>;
+
+export type CatalogDiscoveryParams = Omit<PreflightSessionControlsProbeParams, keyof CatalogProbeLifecycle>
+  & CatalogDiscoveryLifecycle;
 
 /**
  * Provider-owned adapter for probing dynamic controls and native command/skill catalogs
@@ -51,5 +55,5 @@ export type PreflightSessionControlsProbeAdapter = Readonly<{
   probeModesRaw?: (params: PreflightSessionControlsProbeParams) => Promise<unknown | null>;
   probeConfigOptionsRaw?: (params: PreflightSessionControlsProbeParams) => Promise<unknown | null>;
   /** Catalog hooks own discovery. Unsupported channels are null; unavailable discovery throws. */
-  probeCatalogsRaw?: (params: PreflightSessionControlsProbeParams) => Promise<PreflightSessionCatalogsRaw>;
+  probeCatalogsRaw?: (params: CatalogDiscoveryParams) => Promise<PreflightSessionCatalogsRaw>;
 }>;

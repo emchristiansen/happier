@@ -3,7 +3,7 @@ import { startMetricsServer } from '@/app/monitoring/metrics';
 import { startDatabaseMetricsUpdater } from '@/app/monitoring/metrics2';
 import { auth } from '@/app/auth/auth';
 import { activityCache } from '@/app/presence/sessionCache';
-import { startTimeout } from '@/app/presence/timeout';
+import { NO_LIVE_SESSION_PUBLISHERS, startTimeout, type LiveSessionPublishers } from '@/app/presence/timeout';
 import { initEncrypt } from '@/modules/encrypt';
 import { initGithub } from '@/app/auth/providers/github/webhooks';
 import { loadFiles, initFilesLocalFromEnv, initFilesS3FromEnv } from '@/storage/blob/files';
@@ -22,7 +22,7 @@ import {
 import {
     resolveSqliteIncrementalVacuumIntervalMsFromEnv,
     resolveSqliteIncrementalVacuumPagesFromEnv,
-    resolveSqliteWalCheckpointBusyTimeoutMsFromEnv,
+    SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
     resolveSqliteWalCheckpointIntervalMsFromEnv,
     startSqliteIncrementalVacuumWorker,
     startSqliteWalCheckpointWorker,
@@ -55,6 +55,7 @@ import { startPresenceRedisWorker } from '@/app/presence/presenceRedisQueue';
 import { initializeServerSentry } from '@/app/monitoring/sentry';
 import { inferAndApplyTailscaleServePublicServerUrl } from '@/app/integrations/tailscale/tailscaleServePublicUrlInference';
 import { startRetentionWorker } from '@/app/retention/runtime/startRetentionWorker';
+import { startInstanceHeartbeat } from '@/app/monitoring/instanceHeartbeat';
 import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
 import { initializeServerIdentityCache } from '@/app/serverIdentity/serverIdentity';
 import { isServerFeatureEnabledForRequest } from '@/app/features/catalog/serverFeatureGate';
@@ -199,9 +200,6 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
         sqliteIncrementalVacuumIntervalMs !== null && sqliteIncrementalVacuumIntervalMs > 0;
     const shouldStartSqliteMaintenanceClient =
         shouldStartSqliteWalCheckpointWorker || shouldStartSqliteIncrementalVacuumWorker;
-    const sqliteWalCheckpointBusyTimeoutMs = shouldStartSqliteMaintenanceClient
-        ? resolveSqliteWalCheckpointBusyTimeoutMsFromEnv(process.env)
-        : null;
     const sqliteIncrementalVacuumPages = shouldStartSqliteIncrementalVacuumWorker
         ? resolveSqliteIncrementalVacuumPagesFromEnv(process.env)
         : null;
@@ -215,8 +213,8 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
             await sqliteWalCheckpointClient.$connect();
             await applySqliteRuntimePragmas(sqliteWalCheckpointClient, {
                 ...process.env,
-                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
-                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(sqliteWalCheckpointBusyTimeoutMs),
+                HAPPIER_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
+                HAPPY_SQLITE_BUSY_TIMEOUT_MS: String(SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS),
             });
         }
     } catch (error) {
@@ -329,9 +327,11 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
     // Expose health + metrics in all roles (metrics server can be disabled via METRICS_ENABLED=false).
     const metricsServerStarted = await startMetricsServer();
 
+    // A process that serves the API holds the publisher sockets; a worker-only process holds none.
+    let livePublishers: LiveSessionPublishers = NO_LIVE_SESSION_PUBLISHERS;
     if (role === 'all' || role === 'api') {
         void inferAndApplyTailscaleServePublicServerUrl(process.env);
-        await startApi();
+        livePublishers = await startApi();
     }
 
     if (role === 'all' || role === 'worker') {
@@ -346,7 +346,13 @@ export async function startServer(flavor: ServerFlavor): Promise<void> {
         if (metricsServerStarted && dbProvider !== 'sqlite') {
             startDatabaseMetricsUpdater();
         }
-        startTimeout();
+        startTimeout(livePublishers);
+        const instanceHeartbeat = startInstanceHeartbeat({ flavor, dbProvider });
+        if (instanceHeartbeat) {
+            onShutdown('instance-heartbeat', async () => {
+                instanceHeartbeat.stop();
+            });
+        }
     }
 
     //

@@ -104,7 +104,7 @@ describe('queued auth switch cancellation', () => {
     try {
       releaseB();
       await heldB;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       await expect(outcome).resolves.toEqual({ status: 'completed', value: 'completed' });
       expect(reenteredA).toBe(true);
     } finally {
@@ -166,7 +166,7 @@ describe('queued auth switch cancellation', () => {
     const queued = locks.runExclusive('s1', async () => { executed.push('expired'); })
       .catch((error: unknown) => { queuedOutcome = error; });
     try {
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(queuedOutcome).toMatchObject({ reason: 'timed_out', sessionId: 's1' });
       let successorStarted = false;
       const successor = locks.runExclusive('s1', async () => { successorStarted = true; });
@@ -242,9 +242,9 @@ describe('deferred background acquisition', () => {
     let later: Promise<void> | undefined;
     try {
       await vi.advanceTimersByTimeAsync(10_000);
-      // Queued behind the background acquisition; its own 30 s bound runs until t = 40 s.
+      // Queued behind the background acquisition; its own 60 s bound runs until t = 70 s.
       later = locks.runExclusive('s1', async () => { events.push('later'); });
-      await vi.advanceTimersByTimeAsync(25_000);
+      await vi.advanceTimersByTimeAsync(55_000);
       expect(ordinaryOutcome).toMatchObject({ reason: 'timed_out', sessionId: 's1' });
       expect(events).toEqual([]);
       release();

@@ -1,4 +1,5 @@
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type GitlabCliCommandResult = Readonly<{
     success: boolean;
@@ -24,11 +25,12 @@ export type GitlabCliAuthDetectionResult =
         host: string;
     }>;
 
-const DEFAULT_GITLAB_CLI_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; the env override is also held at the floor.
+const DEFAULT_GITLAB_CLI_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveGitlabCliTimeoutMs(): number {
     const parsed = Number(String(process.env.HAPPIER_GITLAB_CLI_TIMEOUT_MS ?? '').replaceAll('_', '').trim());
-    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : DEFAULT_GITLAB_CLI_TIMEOUT_MS;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.max(TIMEOUT_FLOOR_MS, Math.trunc(parsed)) : DEFAULT_GITLAB_CLI_TIMEOUT_MS;
 }
 
 export function resolveGitlabCliHost(providerBaseUrl: string): string {

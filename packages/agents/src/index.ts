@@ -61,10 +61,22 @@ export {
 } from './runtimeInput.js';
 export {
   isConnectedServiceAccountGroupConfigurationSupported,
+  isConnectedServicePerSessionPoolSupported,
   isConnectedServiceRuntimeFallbackSupported,
+  listConnectedServicePerSessionPoolServiceIds,
   resolveConnectedServiceRuntimeFallbackCapability,
   supportsAgentConnectedServiceSessionAuthSwitchTransition,
 } from './connectedServices/runtimeFallbackCapability.js';
+export {
+  isConnectedServiceAccountUsageReadsEnabled,
+  isConnectedServiceProviderAccountAccessAllowed,
+  resolveAgentAccountUsageReadServices,
+  resolveConnectedServiceAccountUsageReads,
+  resolveConnectedServicePoolConsentPolicy,
+  type ConnectedServiceAccountUsageReadSettings,
+  type ConnectedServiceAccountUsageReadsDeclaration,
+  type ConnectedServicePoolConsentPolicy,
+} from './connectedServices/poolConsent.js';
 export {
   buildConnectedServiceAccountGroupOptionsByServiceId,
   buildConnectedServiceProfileOptionsByServiceId,
@@ -153,9 +165,12 @@ export {
   BUILT_IN_ACP_CONFIG,
   getBuiltInAcpConfig,
   resolveAcpPermissionModeId,
+  resolveAcpAgentModeId,
+  resolveAcpSessionMode,
   hasBuiltInAcpConfig,
   isBuiltInAcpSessionListingDeclared,
   isAcpSessionListingDeclared,
+  type AcpSessionModeResolution,
   type BuiltInAcpConfig,
   type BuiltInAcpTransportProfile,
   type BuiltInAcpYesNoAuto,
@@ -427,6 +442,7 @@ export {
   type HappierReplayStrategy,
 } from './sessions/replay/happierReplayPrompt.js';
 export {
+  listAgentOwnedMetadataKeys,
   listVendorResumeIdMetadataKeys,
   projectCurrentAgentSessionView,
   type CurrentAgentSessionViewStatePolicyV1,
@@ -469,3 +485,5 @@ export * from './providers/providerCliInstallGuidance.js';
 export * from './providerSettings/index.js';
 
 export * from './voice/index.js';
+
+export { deriveLinkFromHostedMetadata, hasHostedTranscriptReader, type DerivedHostedSessionLink } from './sessionControls/deriveLinkFromHostedMetadata.js';

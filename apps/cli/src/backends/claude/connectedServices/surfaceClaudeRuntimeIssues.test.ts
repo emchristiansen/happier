@@ -41,6 +41,9 @@ import { createSessionScanner } from '../utils/sessionScanner';
 import { createClaudeSessionTranscriptProjector } from '../localControl/createClaudeSessionTranscriptProjector';
 import { mapClaudeProviderFailureToUsageDetails, mapClaudeRateLimitEventToQuotaEvidence, readClaudeEventProviderCapturedAtMs } from './mapClaudeRateLimitEventToUsageDetails';
 import { isClaudeTaskNotificationUserPromptHook } from '../utils/sessionHookTaskNotification';
+import { CLAUDE_MODEL_EFFORT_OVERRIDES_ENV } from '../utils/claudeModelEffortOverrides';
+import { reloadConfiguration } from '@/configuration';
+import { createEnvKeyScope } from '@/testkit/env/envScope';
 
 import {
   recordClaudeRateLimitQuotaEvidence,
@@ -522,8 +525,7 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
   });
 
   it.each(['assistant', 'result'] as const)('preserves both windows through SDK queued-prompt read-ahead then %s failure', async (failureType) => {
-    const previous = process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
-    delete process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
+    const envScope = createEnvKeyScope([HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY, CLAUDE_MODEL_EFFORT_OVERRIDES_ENV]);
     const failTurn = createClaudeFailTurnSpy();
     const session = { client: { sessionId: 'review-sdk-path', sessionTurnLifecycle: { failTurn } } };
     let inputCount = 0;
@@ -563,6 +565,12 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
       supportedCommands: async () => [], supportedModels: async () => [],
     };
     try {
+      // This SDK fixture exercises prompt and quota events without model-effort pinning.
+      envScope.patch({
+        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: undefined,
+        [CLAUDE_MODEL_EFFORT_OVERRIDES_ENV]: undefined,
+      });
+      reloadConfiguration();
       const run = claudeRemoteAgentSdk({ sessionId: null, transcriptPath: null, path: '/tmp',
         claudeExecutablePath: '/tmp/claude', canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
         isAborted: () => false, nextMessage: async () => {
@@ -605,7 +613,10 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
           mockNotifyDaemonConnectedServiceQuotaSnapshot.mock.lastCall?.[0].snapshot,
         ).meters).toEqual([expect.objectContaining({ meterId: 'five_hour', remainingPct: null })]);
       }
-    } finally { restoreClaudeSelectionEnv(previous); }
+    } finally {
+      envScope.restore();
+      reloadConfiguration();
+    }
   });
 
   it('retains the rejection reset only in the matching measured window and clears windows on the next request', async () => {
@@ -2107,7 +2118,8 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
   it.each([
     ['pending materialized member', { materializedAssignment: { profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, 'pool'],
     ['applied member', { member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
-    ['a different materialized member', { materializedAssignment: { profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, null],
+    // The launch selection decides, not which member the binding names (incident 2026-12-06).
+    ['a different materialized member', { materializedAssignment: { profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', materializedAtMs: 1 } }, 'pool'],
     ['the applied member while another target is pending (R19-PENDING-SOURCE-01)', {
       member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 },
       materializedAssignment: { profileId: 'beta', decisionId: 'd2', reason: 'failover', fromProfileId: 'alpha', materializedAtMs: 2 },
@@ -2143,7 +2155,9 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
 
   it.each([
     ['an applied member', { member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
-    ['another member', { member: { assignment: 'per_session', profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, null],
+    // Incident 2026-12-06 (brain-designer): a binding that still names the previous member does not
+    // silence the launched member's failure; the daemon checks the report against its registration.
+    ['another member', { member: { assignment: 'per_session', profileId: 'beta', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
     ['the applied member while another target is pending (R19-PENDING-SOURCE-01)', {
       member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 },
       materializedAssignment: { profileId: 'beta', decisionId: 'd2', reason: 'failover', fromProfileId: 'alpha', materializedAtMs: 2 },
@@ -2164,6 +2178,11 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     expect(reported).toMatchObject({ profileId: 'alpha', credentialRevision: 'csr_7123456789ABCDEFGHJKMNPQRS' });
     expect(reported?.groupId ?? null).toBe(expectedGroupId);
     expect(reported?.groupGeneration ?? null).toBeNull();
+    expect(session.client.sessionTurnLifecycle.failTurn).toHaveBeenCalledWith(expect.objectContaining({
+      issue: expect.objectContaining({ usageLimit: expect.objectContaining({
+        connectedService: { serviceId: 'claude-subscription', profileId: 'alpha', groupId: expectedGroupId },
+      }) }),
+    }));
     // The member-home form carries the runner's explicit marker; any other report never does.
     expect((reported as { perSessionMemberHome?: true } | undefined)?.perSessionMemberHome ?? null)
       .toBe(expectedGroupId === null ? null : true);

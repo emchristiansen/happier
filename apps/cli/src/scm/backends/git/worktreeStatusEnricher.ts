@@ -31,14 +31,16 @@ import { join } from 'node:path';
 import type { ScmWorktree, ScmWorktreeEnrichmentEntry } from '@happier-dev/protocol';
 
 import { runScmCommand } from '../../runtime';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export const DEFAULT_WORKTREE_STATUS_CONCURRENCY = 8;
-export const DEFAULT_WORKTREE_STATUS_PER_CALL_TIMEOUT_MS = 1500;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 1.5 s, which made a slow repo show no status.
+export const DEFAULT_WORKTREE_STATUS_PER_CALL_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 /**
  * FR4-6 — bound the dirty-file mtime scan. After the single `git status --porcelain -z`
  * read, the enricher walks the tracked-dirty entries to compute `lastActivityAt` from
  * their working-tree mtime. Without limits, a worktree with hundreds of dirty files
- * makes the response latency proportional to the dirty count (despite a 1500ms cap on
+ * makes the response latency proportional to the dirty count (despite a time limit on
  * the git call itself). The bounded loop applies three independent guardrails:
  *  - `MAX_ENTRIES` — stop after this many tracked-dirty entries even if more exist.
  *  - `CONCURRENCY` — run a small worker pool to overlap stat() latency.
@@ -54,7 +56,7 @@ export type EnrichGitWorktreesWithStatusInput = Readonly<{
     includeWorktreeStatus: boolean | undefined;
     /** Override the concurrency cap (default 8). Mostly for tests. */
     concurrency?: number;
-    /** Override the per-git-call timeout (default 1500ms). Mostly for tests. */
+    /** Override the per-git-call timeout (default TIMEOUT_FLOOR_MS). Mostly for tests. */
     perCallTimeoutMs?: number;
     /** Override the per-worktree dirty-file stat cap (default 16). Mostly for tests. */
     dirtyFileStatMaxEntries?: number;

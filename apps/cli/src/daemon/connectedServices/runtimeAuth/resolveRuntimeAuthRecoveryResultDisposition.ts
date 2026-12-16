@@ -21,6 +21,18 @@ function readNonNegativeNumber(value: unknown): number | null {
 
 const GROUP_EXHAUSTED_WAIT_FLOOR_MS = 30_000;
 const SWITCH_LIMIT_WAIT_FLOOR_MS = 5 * 60_000;
+/**
+ * Longest a group-exhausted `no_eligible_member` wait sleeps before it draws again, even when every
+ * excluded member names a later "back by" time. Chosen by the inference engineer on 2026-12-07
+ * (Orchestrator n1218) after eight Codex sessions waited from 13:41 for the next guaranteed member
+ * reset, two days out, while two members of their group regained room at 14:05. A member can regain
+ * room in ways no event reports (a timed hold or quota mark lapsing, a hold released by the CLI in
+ * another process, positive quota evidence applied lazily at draw time), so this bounds how long such
+ * a missed wake leaves a session idle. The wake when a member gains room
+ * (`RuntimeAuthRecoveryScheduler.wakeGroupWaiters`) is the rule; this cap only catches a gain no
+ * event reports. Re-measure how often waits end on this cap rather than on a wake before changing it.
+ */
+export const NO_ELIGIBLE_MEMBER_RECHECK_MS = 300_000;
 
 const WAITABLE_ACTION_REQUIRED_KINDS: ReadonlySet<string> = new Set([
   'profile_action_required',
@@ -140,7 +152,10 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
     return {
       kind: 'durable_wait',
       reason: 'no_eligible_member',
-      nextRetryAtMs: switchEvidenceCandidate ?? fallbackCandidate ?? unknownQuotaRetryAtMs,
+      nextRetryAtMs: Math.min(
+        switchEvidenceCandidate ?? fallbackCandidate ?? unknownQuotaRetryAtMs,
+        input.nowMs + NO_ELIGIBLE_MEMBER_RECHECK_MS,
+      ),
     };
   }
 

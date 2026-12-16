@@ -1,3 +1,4 @@
+import type { PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceId,
@@ -9,6 +10,7 @@ import { compareConnectedServiceQuotaObservationRecency, isProviderAccountUsageO
 import { resolveFreshQuotaSnapshotCapturedAtOrAfterMs } from '../../quotas/resolveFreshQuotaSnapshotCapturedAtOrAfterMs';
 import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/selectConnectedServiceAuthGroupCandidate';
 import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from './projection';
+import { retainSpentClaudeMeters } from './modelScopedQuota';
 
 type SnapshotKeyInput = Readonly<{
   serviceId: ConnectedServiceId;
@@ -102,6 +104,16 @@ function isSameObservationContext(
   return (left.verifiedCredentialFingerprint ?? null) === (right.verifiedCredentialFingerprint ?? null);
 }
 
+function retainSpentModels(
+  previous: ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry | null | undefined,
+  incoming: ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry,
+): ConnectedServiceQuotaSnapshotV1 {
+  const { snapshot } = incoming;
+  if (snapshot.serviceId !== 'claude-subscription' || !previous || !isSameObservationContext(previous, incoming)) return snapshot;
+  const meters = retainSpentClaudeMeters(previous.snapshot.meters, snapshot.meters, snapshot.fetchedAt);
+  return meters === snapshot.meters ? snapshot : { ...snapshot, meters };
+}
+
 function shouldRecordSnapshot(
   existing: ConnectedServiceQuotaSnapshotV1 | null | undefined,
   incoming: ConnectedServiceQuotaSnapshotV1,
@@ -165,7 +177,33 @@ function isSameBurnContext(left: BurnObservation, right: BurnObservation): boole
     && left.resetAtMs === right.resetAtMs;
 }
 
+/**
+ * Evidence that a member may have room again, for recoveries waiting on its group. A quota snapshot
+ * names only the account (a profile can be a member of several groups); a cleared runtime mark names
+ * the group whose member state was cleared.
+ */
+export type ConnectedServiceAuthGroupMemberRoomGain =
+  | Readonly<{ evidence: 'quota_snapshot_shows_room'; serviceId: ConnectedServiceId; profileId: string }>
+  | Readonly<{ evidence: 'member_blockers_cleared'; serviceId: ConnectedServiceId; groupId: string; profileId: string }>;
+
+/**
+ * Whether a recorded snapshot shows room on the account. A snapshot that selects no meters says
+ * nothing about room, so it is not a gain.
+ */
+function snapshotShowsRoom(snapshot: ConnectedServiceQuotaSnapshotV1): boolean {
+  const quotaSnapshot = buildMemberState(snapshot).quotaSnapshot;
+  return quotaSnapshot?.exhausted === false && quotaSnapshot.planUnavailable === false;
+}
+
 export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
+  private readonly memberRoomGainListeners = new Set<(gain: ConnectedServiceAuthGroupMemberRoomGain) => void>();
+  /**
+   * Whether the latest recorded snapshot of each account showed room. A gain is announced only on
+   * the change from no room (or no snapshot) to room: snapshots arrive on every turn of every live
+   * session, and a redraw on each would turn a member that has room but is excluded for another
+   * reason into a redraw loop. A gain this misses is caught by the recovery's bounded recheck.
+   */
+  private readonly roomShownByProfileKey = new Map<string, boolean>();
   private readonly snapshotsByKey = new Map<string, ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry>();
   private readonly snapshotsByProfileKey = new Map<string, ConnectedServiceAuthGroupRuntimeQuotaSnapshotEntry>();
   private readonly burnHistoryByKey = new Map<string, BurnHistory>();
@@ -196,7 +234,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
         this.burnHistoryByKey.delete(key);
       }
       this.snapshotsByKey.set(key, {
-        snapshot: input.snapshot,
+        snapshot: retainSpentModels(this.getSnapshotEntry(input), input),
         verifiedCredentialFingerprint: input.verifiedCredentialFingerprint,
       });
       this.recordBurnObservation(key, input.snapshot, input.groupGeneration, nowMs);
@@ -328,10 +366,33 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
     this.recordCaptureEvidence(input, Date.now());
     if (shouldRecordSnapshot(this.snapshotsByProfileKey.get(key)?.snapshot, input.snapshot, Date.now())) {
       this.snapshotsByProfileKey.set(key, {
-        snapshot: input.snapshot,
+        snapshot: retainSpentModels(this.snapshotsByProfileKey.get(key), input),
         verifiedCredentialFingerprint: input.verifiedCredentialFingerprint,
       });
+      const showsRoom = snapshotShowsRoom(input.snapshot);
+      const showedRoom = this.roomShownByProfileKey.get(key) === true;
+      this.roomShownByProfileKey.set(key, showsRoom);
+      if (showsRoom && !showedRoom) {
+        this.announceMemberRoomGain({ evidence: 'quota_snapshot_shows_room', serviceId: input.serviceId, profileId: input.profileId });
+      }
     }
+  }
+
+  /** A member's persisted runtime blockers were cleared by positive evidence. */
+  recordMemberBlockersCleared(input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; profileId: string }>): void {
+    this.announceMemberRoomGain({
+      evidence: 'member_blockers_cleared', serviceId: input.serviceId, groupId: input.groupId, profileId: input.profileId,
+    });
+  }
+
+  /** Subscribes to member room gains; returns the unsubscribe. */
+  onMemberRoomGain(listener: (gain: ConnectedServiceAuthGroupMemberRoomGain) => void): () => void {
+    this.memberRoomGainListeners.add(listener);
+    return () => { this.memberRoomGainListeners.delete(listener); };
+  }
+
+  private announceMemberRoomGain(gain: ConnectedServiceAuthGroupMemberRoomGain): void {
+    for (const listener of this.memberRoomGainListeners) listener(gain);
   }
 
   retainProfileSnapshots(input: ProfileSnapshotKeyInput & SnapshotCurrentContext): void {
@@ -444,7 +505,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
       const profileSnapshot = this.snapshotsByProfileKey.get(profileSnapshotKey({ serviceId: input.serviceId, profileId }));
       states.set(profileId, buildMemberState(
         (selectFreshestSnapshotEntry(entry, profileSnapshot, input.capturedAtMs) ?? entry).snapshot,
-        input.quotaLimitSelection,
+        input.quotaLimitSelection, input,
       ));
     }
     const profilePrefix = `${input.serviceId}\0`;
@@ -452,7 +513,7 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
       if (!key.startsWith(profilePrefix)) continue;
       const profileId = key.slice(profilePrefix.length);
       if (states.has(profileId)) continue;
-      states.set(profileId, buildMemberState(snapshot, input.quotaLimitSelection));
+      states.set(profileId, buildMemberState(snapshot, input.quotaLimitSelection, input));
     }
     return states;
   }
@@ -461,11 +522,12 @@ export class ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore {
 function buildMemberState(
   snapshot: ConnectedServiceQuotaSnapshotV1,
   quotaLimitSelection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1,
+  group?: PlacementGroup,
 ): ConnectedServiceAuthGroupMemberRuntimeState {
   return buildConnectedServiceAuthGroupRuntimeStateFromMeters({
     capturedAtMs: snapshot.fetchedAt,
     meters: snapshot.meters,
     subscription: snapshot.subscription,
-    selection: quotaLimitSelection,
+    selection: quotaLimitSelection, group,
   });
 }

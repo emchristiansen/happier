@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
 import { removeTempDir } from '@/testkit/fs/tempDir';
@@ -10,6 +10,7 @@ import { readConnectedServiceStateSharingManifest } from '@/daemon/connectedServ
 
 import { createCodexConnectedServicesMaterializer } from './createCodexConnectedServicesMaterializer';
 import { materializeCodexConnectedServiceAuth } from './materializeCodexConnectedServiceAuth';
+import { syncCodexConnectedServiceHome } from './syncCodexConnectedServiceHome';
 
 const sharedSettings = {
   connectedServicesProviderStateSharingSettingsV1: { v: 1, defaults: { configMode: 'linked', stateMode: 'shared' }, byAgentId: {} },
@@ -373,5 +374,76 @@ describe('Codex connected-service home native source provenance boundary', () =>
       .toEqual({ CODEX_HOME: f.source, CODEX_SQLITE_HOME: sqlite });
     expect(await readlink(join(f.home, 'sessions'))).toBe(join(f.source, 'sessions'));
     expect(await exists(join(f.dir, 'excluded-daemon'))).toBe(false);
+  });
+});
+
+/**
+ * A pool member's own home (homes/openai-codex/<profile>/codex/codex-home) on a recorded switch or
+ * respawn (2026-12-08: an 11-09 home of a held account, with no source record, blocked every switch
+ * and respawn onto that account; a session whose previous home recorded no source could not move).
+ */
+describe('Codex pool member homes without a source record', () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    for (const root of roots.splice(0)) await removeTempDir(root);
+  });
+
+  async function pool() {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-member-home-'));
+    roots.push(dir);
+    const activeServerDir = join(dir, 'server');
+    const source = join(dir, 'source');
+    await mkdir(source);
+    await writeFile(join(source, 'AGENTS.md'), 'synthetic config');
+    const memberHome = (profileId: string) =>
+      join(activeServerDir, 'daemon', 'connected-services', 'homes', 'openai-codex', profileId, 'codex', 'codex-home');
+    // Members the daemon produced from the admitted source record it.
+    const produce = async (profileId: string, codexHome: string) => await syncCodexConnectedServiceHome({
+      destinationCodexHome: memberHome(profileId), activeServerDir, accountSettings: sharedSettings,
+      processEnv: { CODEX_HOME: codexHome }, nativeSourceAuthority: 'caller_env',
+    });
+    const rematerialize = async (profileId: string, previousCodexHome: string | null) => await settle(syncCodexConnectedServiceHome({
+      destinationCodexHome: memberHome(profileId), previousCodexHome, activeServerDir, accountSettings: sharedSettings,
+      processEnv: { CODEX_HOME: join(dir, 'excluded-daemon') }, nativeSourceAuthority: 'recorded',
+    }));
+    return { dir, activeServerDir, source, memberHome, produce, rematerialize };
+  }
+
+  it('sets aside an occupied member home that records no source, keeps it, and produces it afresh from the session source', async () => {
+    const p = await pool();
+    await p.produce('session-member', p.source);
+    const legacy = p.memberHome('never-recorded');
+    await mkdir(join(legacy, 'sessions'), { recursive: true });
+    await writeFile(join(legacy, 'sessions', 'old.jsonl'), 'old-history\n');
+    const result = await p.rematerialize('never-recorded', p.memberHome('session-member'));
+    expect(result.kind).toBe('success');
+    expect((await readConnectedServiceStateSharingManifest(legacy)).nativeSourceEnv?.CODEX_HOME).toBe(p.source);
+    const aside = (await readdir(dirname(legacy))).filter((name) => name.startsWith('codex-home.unrecorded-aside-'));
+    expect(aside).toHaveLength(1);
+    expect(await readFile(join(dirname(legacy), aside[0]!, 'sessions', 'old.jsonl'), 'utf8')).toBe('old-history\n');
+    await expect(readFile(join(p.source, 'sessions', 'old.jsonl'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await exists(join(p.dir, 'excluded-daemon'))).toBe(false);
+  });
+
+  it('takes the one source the pool member homes share when the session previous home records none', async () => {
+    const p = await pool();
+    await p.produce('holdmod', p.source);
+    await p.produce('mcortex', p.source);
+    const result = await p.rematerialize('fresh-member', null);
+    expect(result.kind).toBe('success');
+    expect((await readConnectedServiceStateSharingManifest(p.memberHome('fresh-member'))).nativeSourceEnv?.CODEX_HOME).toBe(p.source);
+  });
+
+  it('refuses, naming both homes, when the pool member homes record different sources', async () => {
+    const p = await pool();
+    const other = join(p.dir, 'other-source');
+    await mkdir(other);
+    await p.produce('holdmod', p.source);
+    await p.produce('mcortex', other);
+    const result = await p.rematerialize('fresh-member', null);
+    expect(result).toMatchObject({
+      kind: 'error', code: 'connected_service_native_source_unrecorded',
+      error: { provenance: { destinationProvenance: 'absent', previousHome: null, previousProvenance: 'none' } },
+    });
   });
 });

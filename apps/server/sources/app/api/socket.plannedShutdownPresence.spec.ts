@@ -18,6 +18,7 @@ type FakeSocket = {
     handlers: Map<string, SocketHandler>;
     disconnect: ReturnType<typeof vi.fn>;
     join: ReturnType<typeof vi.fn>;
+    emit: ReturnType<typeof vi.fn>;
     on: (event: string, handler: SocketHandler) => FakeSocket;
     timeout: () => { emitWithAck: ReturnType<typeof vi.fn> };
 };
@@ -118,8 +119,10 @@ function createIoHarness() {
     const middlewares: SocketMiddleware[] = [];
     let connectionHandler: SocketHandler | null = null;
     const sockets = new Set<FakeSocket>();
+    const socketsById = new Map<string, FakeSocket>();
     const io = {
         emit: vi.fn(),
+        sockets: { sockets: socketsById },
         use: vi.fn((middleware: SocketMiddleware) => {
             middlewares.push(middleware);
             return io;
@@ -152,6 +155,7 @@ function createIoHarness() {
         }
         await connectionHandler(socket);
         sockets.add(socket);
+        socketsById.set(socket.id, socket);
     }
 
     return { io, connect };
@@ -176,6 +180,7 @@ function createMachineSocket(): FakeSocket {
         handlers,
         disconnect: vi.fn(),
         join: vi.fn(),
+        emit: vi.fn(),
         on(event: string, handler: SocketHandler) {
             handlers.set(event, handler);
             return socket;
@@ -231,7 +236,7 @@ describe("startSocket planned shutdown machine presence", () => {
         }
         await shutdown();
 
-        expect(harness.io.emit).toHaveBeenCalledWith("server:restarting", expect.objectContaining({
+        expect(socket.emit).toHaveBeenCalledWith("server:restarting", expect.objectContaining({
             retryAfterMs: expect.any(Number),
         }));
         expect(socketTestMocks.removeConnection).toHaveBeenCalled();

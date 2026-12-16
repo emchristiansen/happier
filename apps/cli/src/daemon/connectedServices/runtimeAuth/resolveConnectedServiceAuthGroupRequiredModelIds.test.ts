@@ -17,6 +17,20 @@ function tracked(sessionId: string, pid: number, metadata: Partial<Metadata>): T
 }
 
 describe('resolveConnectedServiceAuthGroupRequiredModelIds', () => {
+  it('uses the Claude catalog default for a cleared override', () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    registry.registerTarget({
+      sessionId: 'one', pid: 1, agentId: 'claude',
+      connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+        'claude-subscription': { source: 'connected', selection: 'group', groupId: 'main', profileId: 'primary' },
+      } },
+    });
+    const sessions = [tracked('one', 1, { modelOverrideV1: { v: 1, modelId: 'default', updatedAt: 3 } })];
+    expect(resolveConnectedServiceAuthGroupRequiredModelIds({
+      serviceId: 'claude-subscription', groupId: 'main', targets: registry.listTargets(), sessions,
+    })).toEqual(['claude-opus-5-5']);
+  });
+
   it('uses live group membership and current requested/applied models without retaining retired sessions', () => {
     const registry = new ConnectedServiceRuntimeRegistry();
     const register = (sessionId: string, pid: number, groupId = 'main') => registry.registerTarget({

@@ -417,6 +417,7 @@ describe('commitRuntimeAuthRecoveryDiagnosticForDaemon', () => {
           encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3, 4]) },
         },
         delivery: {
+          nowMs: Date.now(),
           sessionId: 'sess-runtime-auth-composition',
           attemptId: 'runtime-auth-attempt:composition-1',
           transition: 'working',

@@ -40,17 +40,11 @@ describe('workspaceReplicationJobLeaseHeartbeat', () => {
       nowMs = 2000;
       vi.advanceTimersByTime(1700);
 
-      // Allow the async renewal write to complete.
-      let renewed: { acquiredAtMs: number; renewedAtMs: number } | null = null;
-      for (let attempt = 0; attempt < 50; attempt += 1) {
-        renewed = JSON.parse(await readFile(leaseFilePath, 'utf8')) as { acquiredAtMs: number; renewedAtMs: number };
-        if (renewed.renewedAtMs > renewed.acquiredAtMs) break;
-        await Promise.resolve();
-      }
-
+      // The interval has started its renewal; stop drains that in-flight write.
+      await heartbeat.stop();
+      const renewed = JSON.parse(await readFile(leaseFilePath, 'utf8')) as { acquiredAtMs: number; renewedAtMs: number };
       expect(renewed?.renewedAtMs).toBeGreaterThan(renewed?.acquiredAtMs ?? Number.POSITIVE_INFINITY);
 
-      await heartbeat.stop();
     } finally {
       vi.useRealTimers();
       await rm(activeServerDir, { recursive: true, force: true });

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  SESSION_TIMEOUT_FLOOR_MS,
+  resolveSessionArchiveMetadataTimeoutMs,
+  resolveSessionCriticalMetadataDrainTimeoutMs,
   resolveSessionControlSocketAckTimeoutMs,
   resolveSessionControlSocketConnectTimeoutMs,
   resolveSessionControlWaitIdleConfirmMs,
@@ -14,6 +17,8 @@ describe('sessionControlTimeouts', () => {
   const prevWaitIdleConfirm = process.env.HAPPIER_SESSION_WAIT_IDLE_CONFIRM_MS;
   const prevStopTimeout = process.env.HAPPIER_SESSION_STOP_TIMEOUT_MS;
   const prevStopPollInterval = process.env.HAPPIER_SESSION_STOP_POLL_INTERVAL_MS;
+  const prevArchive = process.env.HAPPIER_SESSION_ARCHIVE_METADATA_TIMEOUT_MS;
+  const prevDrain = process.env.HAPPIER_SESSION_CRITICAL_METADATA_DRAIN_TIMEOUT_MS;
 
   afterEach(() => {
     if (prevConnect === undefined) delete process.env.HAPPIER_SESSION_SOCKET_CONNECT_TIMEOUT_MS;
@@ -30,21 +35,46 @@ describe('sessionControlTimeouts', () => {
 
     if (prevStopPollInterval === undefined) delete process.env.HAPPIER_SESSION_STOP_POLL_INTERVAL_MS;
     else process.env.HAPPIER_SESSION_STOP_POLL_INTERVAL_MS = prevStopPollInterval;
+
+    if (prevArchive === undefined) delete process.env.HAPPIER_SESSION_ARCHIVE_METADATA_TIMEOUT_MS;
+    else process.env.HAPPIER_SESSION_ARCHIVE_METADATA_TIMEOUT_MS = prevArchive;
+
+    if (prevDrain === undefined) delete process.env.HAPPIER_SESSION_CRITICAL_METADATA_DRAIN_TIMEOUT_MS;
+    else process.env.HAPPIER_SESSION_CRITICAL_METADATA_DRAIN_TIMEOUT_MS = prevDrain;
   });
 
-  it('defaults socket connect timeout to 10s', () => {
+  it('sets the timeout floor at 60 s (Eric, 2026-12-09)', () => {
+    expect(SESSION_TIMEOUT_FLOOR_MS).toBe(60_000);
+  });
+
+  it('defaults socket connect timeout to the 60 s floor', () => {
     delete process.env.HAPPIER_SESSION_SOCKET_CONNECT_TIMEOUT_MS;
-    expect(resolveSessionControlSocketConnectTimeoutMs()).toBe(10_000);
+    expect(resolveSessionControlSocketConnectTimeoutMs()).toBe(60_000);
   });
 
-  it('defaults socket ack timeout to 10s', () => {
+  it('defaults socket ack timeout to 90 s, above the floor', () => {
     delete process.env.HAPPIER_SESSION_SOCKET_ACK_TIMEOUT_MS;
-    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(10_000);
+    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(90_000);
+    expect(resolveSessionControlSocketAckTimeoutMs()).toBeGreaterThan(SESSION_TIMEOUT_FLOOR_MS);
   });
 
-  it('defaults session stop timeout to 10s', () => {
+  it('defaults session stop timeout to the 60 s floor', () => {
     delete process.env.HAPPIER_SESSION_STOP_TIMEOUT_MS;
-    expect(resolveSessionControlStopTimeoutMs()).toBe(10_000);
+    expect(resolveSessionControlStopTimeoutMs()).toBe(60_000);
+  });
+
+  it('defaults archive metadata and critical metadata drain timeouts to the 60 s floor', () => {
+    delete process.env.HAPPIER_SESSION_ARCHIVE_METADATA_TIMEOUT_MS;
+    delete process.env.HAPPIER_SESSION_CRITICAL_METADATA_DRAIN_TIMEOUT_MS;
+    expect(resolveSessionArchiveMetadataTimeoutMs()).toBe(60_000);
+    expect(resolveSessionCriticalMetadataDrainTimeoutMs()).toBe(60_000);
+  });
+
+  it('lets the environment raise the ack timeout past 60 s, up to 600 s', () => {
+    process.env.HAPPIER_SESSION_SOCKET_ACK_TIMEOUT_MS = '120000';
+    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(120_000);
+    process.env.HAPPIER_SESSION_SOCKET_ACK_TIMEOUT_MS = '9000000';
+    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(600_000);
   });
 
   it('defaults session wait idle confirmation window to 250ms', () => {
@@ -88,10 +118,10 @@ describe('sessionControlTimeouts', () => {
     process.env.HAPPIER_SESSION_WAIT_IDLE_CONFIRM_MS = '0';
     process.env.HAPPIER_SESSION_STOP_TIMEOUT_MS = '0';
     process.env.HAPPIER_SESSION_STOP_POLL_INTERVAL_MS = 'nan';
-    expect(resolveSessionControlSocketConnectTimeoutMs()).toBe(10_000);
-    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(10_000);
+    expect(resolveSessionControlSocketConnectTimeoutMs()).toBe(60_000);
+    expect(resolveSessionControlSocketAckTimeoutMs()).toBe(90_000);
     expect(resolveSessionControlWaitIdleConfirmMs()).toBe(250);
-    expect(resolveSessionControlStopTimeoutMs()).toBe(10_000);
+    expect(resolveSessionControlStopTimeoutMs()).toBe(60_000);
     expect(resolveSessionControlStopPollIntervalMs()).toBe(200);
   });
 });

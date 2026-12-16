@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { access } from 'node:fs/promises';
 
 import { isConnectedServiceBrokerStateFileUsable } from '@/daemon/connectedServices/broker/connectedServiceBrokerStateFile';
@@ -106,7 +107,8 @@ async function defaultVerifyLoadHandshake(
       pluginVersion,
       'pi_rpc_process',
       {
-        timeoutMs: Math.min(10_000, remainingMs),
+        // Eric, 2026-12-09: timeouts are at least 60 s (the per-request cap was 10 s); the lifecycle deadline still bounds it.
+        timeoutMs: Math.min(TIMEOUT_FLOOR_MS, remainingMs),
         signal: lifecycle.signal,
       },
     ).catch(() => false)) return true;

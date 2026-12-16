@@ -7,6 +7,7 @@ import {
   AGENT_IDS,
   LEGACY_ACP_SESSION_MODE_OVERRIDE_KEY,
   inferAgentIdFromSessionMetadata,
+  resolveAgentIdFromSessionMetadata,
   resolveProviderSessionIdForBackendTarget,
   resolveMetadataStringOverrideStateV1FromAliases,
   resolveMetadataStringOverrideV1,
@@ -49,13 +50,23 @@ export type SessionRuntimeSnapshot = Readonly<{
   vendorResumeId: Readonly<{ value: string; updatedAt: number | null }> | null;
 }>;
 
+export type TrackedRunnerProcess =
+  /** The runner process launched with the tracked options still runs: its connected-service selections are facts about it. */
+  | 'live'
+  /** The tracked options describe a process that is gone: the stored session record governs the next spawn. */
+  | 'ended';
+
+/** Tracked spawn options always say whether the runner they launched is still alive. */
+type TrackedRunnerParams =
+  | Readonly<{ trackedSpawnOptions?: null; trackedRunnerProcess?: undefined }>
+  | Readonly<{ trackedSpawnOptions: SpawnSessionOptions; trackedRunnerProcess: TrackedRunnerProcess }>;
+
 export type ResolveSessionRuntimeSnapshotParams = Readonly<{
   incomingOptions: SpawnSessionOptions;
   persistedMetadata?: Record<string, unknown> | null;
-  trackedSpawnOptions?: SpawnSessionOptions | null;
   persistedVendorResumeId?: string | null;
   trackedVendorResumeId?: string | null;
-}>;
+}> & TrackedRunnerParams;
 
 export type ResolveSessionRuntimeSnapshotResult = Readonly<{
   snapshot: SessionRuntimeSnapshot;
@@ -243,6 +254,7 @@ function readAgentModeFromMetadata(
 
 function readModelFromMetadata(
   metadata: Record<string, unknown> | null | undefined,
+  agentId: AgentId | null,
 ): TimestampedCandidate<string> | null {
   const directValue = normalizeNonEmptyString(metadata?.modelId);
   const directUpdatedAt = normalizeFiniteTimestamp(metadata?.modelUpdatedAt);
@@ -255,6 +267,19 @@ function readModelFromMetadata(
     ? { source: 'persisted' as const, value: resolved.value, updatedAt: resolved.updatedAt }
     : null;
 
+  // Claude can report its current model without a user override.
+  // Recover it before a resume draw defaults to the flagship and skips another family's holds.
+  if (agentId === 'claude' && !direct && !resolved) {
+    const reported = (key: string, field: string) => {
+      const report = metadata?.[key];
+      return report && typeof report === 'object' && 'provider' in report && report.provider === 'claude'
+        ? resolveMetadataStringOverrideV1(metadata, key, field) : null;
+    };
+    const applied = reported('sessionAppliedModelV1', 'modelId');
+    const native = reported('sessionModelsV1', 'currentModelId');
+    const latest = chooseTimestamped([applied, native].map(model => model && { ...model, source: 'persisted' as const }));
+    if (latest && latest.value !== 'default') return { ...latest, source: 'persisted' };
+  }
   const chosen = chooseTimestamped([direct, fromOverride]);
   return chosen ? { source: 'persisted', ...chosen } : null;
 }
@@ -358,22 +383,29 @@ function applySnapshotToSpawnOptions(
  * spawn options lost `HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON`, the next registration had no
  * binding, and the session's limit switch was refused (503 registered_binding_absent /
  * service_unbound; incident 2026-12-01, twelve role sessions left unbound, each dying silently at its
- * account's limit). A resume must never unbind a session from its pool: the request's own values
- * win when present; otherwise the tracked selections are kept for every service the snapshot still
- * binds to the same pool member or group.
+ * account's limit).
+ *
+ * One rule (incident 2026-12-06, explainer and queue-owner unbound by a resume while their stored
+ * record named another member): the request's own selections win when present; otherwise a LIVE
+ * runner keeps the selections it was launched with, unconditionally, because they are facts about
+ * the running process; for an ENDED runner the stored record governs the next spawn, so tracked
+ * selections are kept only for services the snapshot still binds to the same pool member or group.
  */
 function readRetainedConnectedServiceEnvironment(
-  trackedEnvironment: Record<string, string> | undefined,
+  tracked: Readonly<{ environment: Record<string, string> | undefined; process: TrackedRunnerProcess }> | null,
   incomingEnvironment: Record<string, string> | undefined,
   snapshot: SessionRuntimeSnapshot,
 ): Record<string, string> | null {
-  if (!trackedEnvironment) return null;
+  const trackedEnvironment = tracked?.environment;
+  if (!tracked || !trackedEnvironment) return null;
   const retained: Record<string, string> = {};
   if (incomingEnvironment?.[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY] === undefined) {
     const bindings = snapshot.connectedServices?.bindingsByServiceId ?? {};
     const kept = new Map<ConnectedServiceId, ConnectedServiceChildSelection>();
     for (const selection of readConnectedServiceChildSelectionsFromEnv(trackedEnvironment)) {
-      if (selectionMatchesBinding(selection, bindings[selection.serviceId])) kept.set(selection.serviceId, selection);
+      if (tracked.process === 'live' || selectionMatchesBinding(selection, bindings[selection.serviceId])) {
+        kept.set(selection.serviceId, selection);
+      }
     }
     const serialized = serializeConnectedServiceChildSelections(kept);
     if (serialized) retained[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY] = serialized;
@@ -403,9 +435,52 @@ function selectionMatchesBinding(
   return selection.kind === 'profile' && selection.profileId === binding.profileId;
 }
 
-export function resolveSessionRuntimeSnapshot(
+/**
+ * The backend a live runner runs: its launch options' backend, or else the one the session's own
+ * record names. Undefined when the runner has ended or neither is known.
+ */
+function readLiveRunnerBackendTarget(
   params: ResolveSessionRuntimeSnapshotParams,
+): SpawnSessionOptions['backendTarget'] | undefined {
+  if (params.trackedRunnerProcess !== 'live') return undefined;
+  if (params.trackedSpawnOptions.backendTarget) return params.trackedSpawnOptions.backendTarget;
+  const recordedAgentId = resolveAgentIdFromSessionMetadata(params.persistedMetadata ?? null);
+  return recordedAgentId ? { kind: 'builtInAgent', agentId: recordedAgentId } : undefined;
+}
+
+/**
+ * A live runner's backend is a fact about the process: a refresh never re-labels it from the
+ * incoming request, whose backend may come from metadata a stale runner wrote (12-10). When the
+ * request names another backend, its backend-specific selections (vendor resume id, model, agent
+ * mode) describe that other backend and are dropped with it.
+ */
+function pinLiveRunnerBackend(params: ResolveSessionRuntimeSnapshotParams): ResolveSessionRuntimeSnapshotParams {
+  const liveBackendTarget = readLiveRunnerBackendTarget(params);
+  if (!liveBackendTarget) return params;
+  const incomingBackendTarget = params.incomingOptions.backendTarget;
+  if (incomingBackendTarget && buildBackendTargetKey(incomingBackendTarget) === buildBackendTargetKey(liveBackendTarget)) {
+    return params;
+  }
+  const {
+    resume: _resume,
+    modelId: _modelId,
+    modelUpdatedAt: _modelUpdatedAt,
+    agentModeId: _agentModeId,
+    agentModeUpdatedAt: _agentModeUpdatedAt,
+    ...backendNeutralIncoming
+  } = params.incomingOptions;
+  return {
+    ...params,
+    incomingOptions: incomingBackendTarget
+      ? { ...backendNeutralIncoming, backendTarget: liveBackendTarget }
+      : { ...params.incomingOptions, backendTarget: liveBackendTarget },
+  };
+}
+
+export function resolveSessionRuntimeSnapshot(
+  rawParams: ResolveSessionRuntimeSnapshotParams,
 ): ResolveSessionRuntimeSnapshotResult {
+  const params = pinLiveRunnerBackend(rawParams);
   const connectedServices = chooseConnectedServicesCandidate([
     readConnectedServicesCandidate(
       params.persistedMetadata?.connectedServices,
@@ -451,7 +526,7 @@ export function resolveSessionRuntimeSnapshot(
       readStringControlFromOptions(params.incomingOptions, 'agentModeId', 'agentModeUpdatedAt', 'incoming'),
     ]),
     modelId: chooseTimestamped([
-      readModelFromMetadata(params.persistedMetadata),
+      readModelFromMetadata(params.persistedMetadata, readAgentIdFromOptions(params.incomingOptions) ?? readAgentIdFromOptions(params.trackedSpawnOptions)),
       readStringControlFromOptions(params.trackedSpawnOptions, 'modelId', 'modelUpdatedAt', 'tracked'),
       readStringControlFromOptions(params.incomingOptions, 'modelId', 'modelUpdatedAt', 'incoming'),
     ]),
@@ -464,7 +539,9 @@ export function resolveSessionRuntimeSnapshot(
   const persistedNativeEnvironment = readSessionNativeEnvironment(params.persistedMetadata?.nativeAgentEnvironmentV1);
   const trackedNativeEnvironment = readSessionNativeEnvironment(params.trackedSpawnOptions?.environmentVariables);
   const retainedConnectedServiceEnvironment = readRetainedConnectedServiceEnvironment(
-    params.trackedSpawnOptions?.environmentVariables,
+    params.trackedSpawnOptions
+      ? { environment: params.trackedSpawnOptions.environmentVariables, process: params.trackedRunnerProcess }
+      : null,
     params.incomingOptions.environmentVariables,
     snapshot,
   );

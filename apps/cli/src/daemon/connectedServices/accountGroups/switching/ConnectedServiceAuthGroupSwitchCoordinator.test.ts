@@ -2268,6 +2268,33 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
     });
   });
 
+  it('never applies a per-session pool\'s shared generation to a session (2026-12-08, codex-all)', async () => {
+    const applyGeneration = vi.fn(async () => ({ mode: 'hot_apply' as const }));
+    const perSessionPool = {
+      ...state('held-shared', 4),
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, strategy: 'per_session_uniform' as const, autoSwitch: true },
+    };
+    const coordinator = new ConnectedServiceAuthGroupSwitchCoordinator({
+      leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
+      nowMs: () => 1_000,
+      quotaFreshnessMs: 60_000,
+      loadState: async () => perSessionPool,
+      commitSwitch: vi.fn(),
+      applyGeneration,
+    });
+
+    await expect(coordinator.applyCommittedGeneration({
+      sessionId: 'session-on-its-own-member',
+      serviceId: 'openai-codex',
+      groupId: 'main',
+      activeProfileId: 'held-shared',
+      generation: 4,
+      reason: 'same_provider_account_exhausted',
+      fromProfileId: 'own-member',
+    })).resolves.toMatchObject({ status: 'generation_apply_failed', errorCode: 'per_session_pool_has_no_shared_generation' });
+    expect(applyGeneration).not.toHaveBeenCalled();
+  });
+
   it('hands a materialization-time credential revision supersession to the authoritative generation consumer', async () => {
     const attemptedRevision = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
     const authoritativeRevision = 'csr_bbbbbbbbbbbbbbbbbbbbbb';

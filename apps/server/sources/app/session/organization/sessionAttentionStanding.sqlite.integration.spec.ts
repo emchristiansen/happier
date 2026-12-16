@@ -43,9 +43,8 @@ async function createAccountWithSession(): Promise<OrganizationAccount> {
         data: {
             accountId: account.id,
             tag: `session-${randomUUID()}`,
-            metadata: "{}",
+            content: { create: { metadata: "{}", agentState: null } },
             metadataVersion: 0,
-            agentState: null,
             agentStateVersion: 0,
         },
         select: { id: true },
@@ -240,9 +239,8 @@ describe("session attention standings on SQLite", () => {
                 data: {
                     accountId,
                     tag,
-                    metadata: "{}",
+                    content: { create: { metadata: "{}", agentState: null } },
                     metadataVersion: 0,
-                    agentState: null,
                     agentStateVersion: 0,
                 },
                 select: { id: true },
@@ -258,9 +256,8 @@ describe("session attention standings on SQLite", () => {
             data: {
                 accountId,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

@@ -457,6 +457,8 @@ async function applyImmutableGenerationToSessions(
           } else {
             deferredSessionCount += 1;
           }
+        } else if (result.reconciliationDisposition === 'not_a_recipient') {
+          // Nothing owed: a per-session pool's session takes no shared generation.
         } else {
           failures.push({ sessionId: target.sessionId, errorCode: result.errorCode });
         }

@@ -22,6 +22,7 @@ import {
   buildStreamedTranscriptSegmentSnapshotMeta,
 } from './buildStreamedTranscriptSegmentSnapshot';
 import { normalizeSidechainId } from './normalizeSidechainId';
+import { resolveStreamedTranscriptCheckpointFailureRetry } from './durableCommitFailureBackoff';
 import { waitForSegmentDrain, type StreamedTranscriptSegmentRuntime, type StreamedTranscriptSegmentState } from './segmentRuntime';
 import {
   acceptLivePublication,
@@ -50,8 +51,6 @@ type SegmentState = StreamedTranscriptSegmentState;
 type SegmentKey = StreamedTranscriptSegmentKey;
 
 type SegmentRuntime = StreamedTranscriptSegmentRuntime;
-
-const DURABLE_COMMIT_FAILURE_RETRY_DELAY_MS = 2_000;
 
 function didSegmentDurablyFlush(segment: SegmentRuntime, expectedState: SegmentState): boolean {
   if (segment.accumulatedText.length === 0) return false;
@@ -102,7 +101,10 @@ export function createStreamedTranscriptWriter(params: {
   liveSnapshotMinChars?: number | null;
   liveCheckpointIntervalMs?: number | null;
   durableCommitsRequireExplicitEnable?: boolean;
+  /** Source of jitter for checkpoint failure back-off; tests pass a fixed value. */
+  random?: () => number;
 }): StreamedTranscriptWriter {
+  const random = params.random ?? Math.random;
   const provider = params.provider;
   const session = params.session;
   const makeLocalId = typeof params.makeLocalId === 'function' ? params.makeLocalId : () => randomUUID();
@@ -153,7 +155,8 @@ export function createStreamedTranscriptWriter(params: {
       segment,
       state: opts.state,
       interruptedReason: opts.interruptedReason,
-      failureRetryDelayMs: DURABLE_COMMIT_FAILURE_RETRY_DELAY_MS,
+      resolveStreamingFailureRetry: (consecutiveFailures) =>
+        resolveStreamedTranscriptCheckpointFailureRetry(consecutiveFailures, random),
       onStreamingCommitFailure: () => scheduleDurableCheckpoint(segment),
     });
   };
@@ -253,6 +256,11 @@ export function createStreamedTranscriptWriter(params: {
     const targetDelayMs = segment.didWriteDurable ? checkpointIntervalMs : initialCheckpointDelayMs;
     const cadenceDelayMs = targetDelayMs <= 0 ? 0 : Math.max(0, targetDelayMs - elapsedMs);
     const failureDelayMs = Math.max(0, segment.durableRetryNotBeforeMs - Date.now());
+    if (!Number.isFinite(failureDelayMs)) {
+      // Streaming checkpoints gave up after bounded failures; only the terminal snapshot commits now.
+      clearDurableCheckpointTimer(segment);
+      return;
+    }
     const delayMs = Math.max(cadenceDelayMs, failureDelayMs);
 
     if (delayMs <= 0) {

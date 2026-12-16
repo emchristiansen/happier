@@ -5,7 +5,7 @@ import { promisify } from 'util';
 import { configuration } from '@/configuration';
 import { projectPath } from '@/projectPath';
 import type { MachineMetadata } from '@/api/types';
-import type { CliUpdateFacts } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, type CliUpdateFacts } from '@happier-dev/protocol';
 import packageJson from '../../../package.json';
 
 const execFileAsync = promisify(execFile);
@@ -16,9 +16,10 @@ export async function getPreferredHostName(): Promise<string> {
     return fallback;
   }
 
+  // Eric, 2026-12-09: timeouts are at least 60 s. Each `scutil --get` was bounded at 400 ms, then fell back.
   const tryScutil = async (key: 'HostName' | 'LocalHostName' | 'ComputerName'): Promise<string | null> => {
     try {
-      const { stdout } = await execFileAsync('scutil', ['--get', key], { timeout: 400 });
+      const { stdout } = await execFileAsync('scutil', ['--get', key], { timeout: TIMEOUT_FLOOR_MS });
       const value = typeof stdout === 'string' ? stdout.trim() : '';
       return value.length > 0 ? value : null;
     } catch {

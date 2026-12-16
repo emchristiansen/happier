@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -26,7 +27,7 @@ function parseEndpoint(raw: string, sessionId: string): CodexSharedControlEndpoi
 async function withEndpointLock<TResult>(path: string, effect: () => Promise<TResult>): Promise<TResult> {
   return await withJsonOwnerFileLock({
     lockPath: `${path}.lock`,
-    timeoutMs: 5_000,
+    timeoutMs: TIMEOUT_FLOOR_MS, // Eric, 2026-12-09: timeouts are at least 60 s (was 5 s; expiry throws).
     staleAfterMs: 30_000,
     errorCode: 'codex_shared_control_endpoint_lock_unavailable',
   }, effect);

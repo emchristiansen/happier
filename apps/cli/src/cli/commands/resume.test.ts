@@ -532,7 +532,7 @@ describe('happier resume', () => {
     }
   });
 
-  it('materializes connected-service auth from persisted Codex metadata before direct terminal resume dispatch', async () => {
+  it.each(['profile', 'group'] as const)('materializes the persisted Codex %s binding before direct terminal resume dispatch', async (selection) => {
     const home = await mkdtemp(join(tmpdir(), 'happier-resume-connected-home-'));
     const directory = await mkdtemp(join(tmpdir(), 'happier-resume-connected-dir-'));
     const prevHome = process.env.HAPPIER_HOME_DIR;
@@ -612,6 +612,23 @@ describe('happier resume', () => {
           }));
           return;
         }
+        if (url.pathname === '/v3/connect/openai-codex/groups/codex-all') {
+          const groupId = 'codex-all';
+          const serviceId = 'openai-codex';
+          res.end(JSON.stringify({ group: {
+            v: 1, groupId, serviceId, displayName: null,
+            policy: { v: 1, strategy: 'per_session_softmax', autoSwitch: true },
+            activeProfileId: null, generation: 1, runtimeStateRevision: 0, state: { v: 1 },
+            members: [{ v: 1, serviceId, groupId, profileId: 'work', priority: 1, enabled: true,
+              state: { v: 1 }, createdAt: 1, updatedAt: 1 }],
+            createdAt: 1, updatedAt: 1,
+          } }));
+          return;
+        }
+        if (url.pathname === '/v2/connect/openai-codex/profiles') {
+          res.end(JSON.stringify({ serviceId: 'openai-codex', profiles: [{ profileId: 'work', status: 'connected' }] }));
+          return;
+        }
         res.statusCode = 404;
         res.end(JSON.stringify({ error: 'not_found' }));
       });
@@ -635,8 +652,11 @@ describe('happier resume', () => {
         bindingsByServiceId: {
           'openai-codex': {
             source: 'connected' as const,
-            selection: 'profile' as const,
-            profileId: 'work',
+            ...(selection === 'profile'
+              ? { selection, profileId: 'work' }
+              : { selection, groupId: 'codex-all', materializedAssignment: {
+                profileId: 'work', decisionId: 'persisted-decision', reason: 'initial_sampled', materializedAtMs: now,
+              } }),
           },
         },
       };
@@ -722,7 +742,8 @@ describe('happier resume', () => {
       expect(agentHandler).toHaveBeenCalledTimes(1);
       // Direct resume checks the selected profile's health by its exact key, never the service-wide list.
       expect(requestedPaths).toContain('/v3/connect/openai-codex/profiles/work/credential/health');
-      expect(requestedPaths).not.toContain('/v2/connect/openai-codex/profiles');
+      if (selection === 'profile') expect(requestedPaths).not.toContain('/v2/connect/openai-codex/profiles');
+      else expect(requestedPaths).toContain('/v3/connect/openai-codex/groups/codex-all');
       expect(process.env.CODEX_HOME).toBe(prevCodexHome);
       expect(process.env.CODEX_SQLITE_HOME).toBe(prevCodexSqliteHome);
       expect(process.env.HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_JSON).toBe(prevBindingsEnv);
