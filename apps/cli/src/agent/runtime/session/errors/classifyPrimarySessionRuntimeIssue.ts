@@ -485,23 +485,24 @@ export function classifyPrimarySessionRuntimeIssue(
   const agyAcpFailure = provider === 'agy' && (input.cause === 'status_error' || input.cause === 'session_error')
     && !missingCli && !unsupportedCli && !(input.error instanceof ProviderProcessExitError)
     ? readAcpFailureDetails(input.error) : undefined;
-  const acpFailure = runtimeAuthSource && agyAcpFailure?.kind !== 'provider_response' ? undefined : agyAcpFailure;
-  const acpFailureSource = acpFailure?.kind === 'provider_response'
-    ? refineProviderFailureSource(input, 'provider_status_error')
-    : acpFailure ? 'unknown' : null;
+  const acpFallback = agyAcpFailure?.kind === 'provider_response'
+    ? 'provider_status_error'
+    : agyAcpFailure ? 'unknown' : null;
   const source = missingCli || unsupportedCli || piBrokerReadinessFailure
     ? 'dependency_failure'
     : runtimeAuthSource
     ? runtimeAuthSource
-    : acpFailureSource
-    ? acpFailureSource
     : input.cause === 'process_exit' && providerProcessExitAfterSwitch
     ? 'provider_process_exit_after_switch'
     : input.error instanceof ProviderProcessExitError
     ? 'provider_process_exit'
     : input.cause === 'status_error' || input.cause === 'session_error'
-    ? refineProviderFailureSource(input, causeSourceMap[input.cause])
+    ? refineProviderFailureSource(input, acpFallback ?? causeSourceMap[input.cause])
     : causeSourceMap[input.cause ?? 'unknown'] ?? 'unknown';
+  // A bridge error is inferred only when the provider supplied no specific diagnosis.
+  const acpFailure = (runtimeAuthSource && agyAcpFailure?.kind !== 'provider_response')
+    || (agyAcpFailure?.kind === 'bridge_error' && source !== 'unknown')
+    ? undefined : agyAcpFailure;
   const occurredAt = normalizeNonNegativeInteger(input.occurredAt) ?? Date.now();
   const usageLimit = runtimeAuthUsageLimit ?? (source === 'usage_limit'
     ? buildUsageLimitDetailsFromProviderFailure(input.error, occurredAt)

@@ -1,19 +1,59 @@
 import { describe, expect, it } from 'vitest';
 
 import { classifyPrimarySessionRuntimeIssue } from './classifyPrimarySessionRuntimeIssue';
-import { ProviderCliVersionUnsupportedError, requireProviderCliCommand } from '@/runtime/managedTools/requireProviderCliCommand';
+import { DefaultTransport } from '@/agent/transport/DefaultTransport';
+import { ProviderCliNotFoundError, ProviderCliVersionUnsupportedError, requireProviderCliCommand } from '@/runtime/managedTools/requireProviderCliCommand';
 import { ProviderProcessExitError } from './ProviderProcessExitError';
 import { requireProviderCliLaunchSpec } from '@/runtime/managedTools/requireProviderCliLaunchSpec';
 
 describe('classifyPrimarySessionRuntimeIssue', () => {
   it.each([
-    [new ProviderProcessExitError({ exitCode: 1, signal: null }), 'provider_process_exit'],
+    [new ProviderProcessExitError({ exitCode: 1, signal: null }), 'provider_process_exit', 'provider_process_exit'],
+    [new ProviderCliNotFoundError('agy'), 'dependency_failure', 'provider_cli_not_found'],
     [new ProviderCliVersionUnsupportedError({
       agentId: 'agy', requiredFor: 'Connected Antigravity accounts', foundVersion: '1.0.0', minimumVersion: '2.0.0',
-    }), 'provider_cli_version_unsupported'],
-  ] as const)('keeps local Antigravity failures distinct from ACP failures (%s)', (error, code) => {
+    }), 'dependency_failure', 'provider_cli_version_unsupported'],
+  ] as const)('keeps local Antigravity failures distinct from ACP failures (%s)', (error, source, code) => {
     const issue = classifyPrimarySessionRuntimeIssue({ provider: 'agy', cause: 'session_error', error });
-    expect(issue.code).toBe(code);
+    expect(issue).toMatchObject({ source, code });
+    expect(issue.acpFailure).toBeUndefined();
+  });
+
+  it.each([
+    ['Authentication failed', 'auth_error', 'auth_error'],
+    ['Error: Permission denied', 'permission_blocked', 'permission_blocked'],
+    ['Error: dependency missing', 'dependency_failure', 'dependency_failure'],
+    ['Error: account credits exhausted', 'usage_limit', 'usage_limit'],
+    ['Error: provider overloaded', 'provider_status_error', 'provider_status_error'],
+    ['Error: temporarily limiting requests, not your usage limit', 'provider_status_error', 'provider_temporary_throttle'],
+  ] as const)('preserves the provider classification of Antigravity stderr: %s', (text, source, code) => {
+    const { message } = new DefaultTransport('agy').handleStderr(text, {
+      activeToolCalls: new Set(), hasActiveInvestigation: false,
+    });
+    if (message?.type !== 'status' || message.status !== 'error') throw new Error('Expected a provider status error');
+    const issue = classifyPrimarySessionRuntimeIssue({
+      provider: 'agy', cause: 'status_error', error: message.error ?? message.detail,
+    });
+    expect(issue).toMatchObject({ source, code });
+    expect(issue.acpFailure).toBeUndefined();
+  });
+
+  it('preserves the provider classification and RPC evidence for an Antigravity session error', () => {
+    const issue = classifyPrimarySessionRuntimeIssue({
+      provider: 'agy', cause: 'session_error', error: { code: -32603, message: 'Permission denied' },
+    });
+    expect(issue).toMatchObject({
+      source: 'permission_blocked', code: 'permission_blocked',
+      acpFailure: { kind: 'acp_request_error', requestErrorCode: -32603 },
+    });
+  });
+
+  it('prefers a structured Antigravity auth failure over a conflicting text classification', () => {
+    const issue = classifyPrimarySessionRuntimeIssue({
+      provider: 'agy', cause: 'session_error',
+      error: { message: 'Permission denied', runtimeAuthClassification: { kind: 'auth_expired' } },
+    });
+    expect(issue).toMatchObject({ source: 'auth_error', code: 'auth_error' });
     expect(issue.acpFailure).toBeUndefined();
   });
 
@@ -355,9 +395,9 @@ describe('classifyPrimarySessionRuntimeIssue', () => {
     }).usageLimit).toBeUndefined();
   });
 
-  it('surfaces provider process exits after switch with structured connected-service context', () => {
+  it.each(['pi', 'agy'])('surfaces %s process exits after switch with structured connected-service context', (provider) => {
     const issue = classifyPrimarySessionRuntimeIssue({
-      provider: 'pi',
+      provider,
       cause: 'process_exit',
       occurredAt: 2_000,
       error: {
