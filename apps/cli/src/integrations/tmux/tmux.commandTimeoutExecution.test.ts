@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 
-vi.mock('child_process', () => ({ spawn: spawnMock }));
+vi.mock('child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  spawn: spawnMock,
+}));
 
 describe('TmuxUtilities command execution timeout', () => {
   it.each([undefined, '/tmp/happier-timeout-test.sock'])('reports the operation and settles without close (socket: %s)', async (socketPath) => {

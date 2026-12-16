@@ -38,6 +38,24 @@ function quotaSnapshot(input: Readonly<{
 }
 
 describe('ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore', () => {
+  it('keeps a spent Fable week across omitted and unreported readings until reset or positive evidence', () => {
+    const store = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+    const key = { serviceId: 'claude-subscription', groupId: 'claude-all', profileId: 'work' } as const;
+    const now = Date.now() - 1000;
+    const record = (offset: number, usage?: number | null) => {
+      const base = quotaSnapshot({ profileId: 'work', fetchedAt: now + offset, utilizationPct: 46 });
+      const scoped = { ...base.meters[0]!, meterId: 'seven_day_fable', utilizationPct: usage ?? null, resetsAt: now + 10 };
+      const meters = usage === undefined ? base.meters : [...base.meters, scoped];
+      store.recordSnapshot({ ...key, snapshot: { ...base, serviceId: key.serviceId, meters } });
+      return store.getSnapshot(key)?.meters.map(m => m.utilizationPct);
+    };
+    record(0, 100);
+    expect(record(1)).toEqual([46, 100]);
+    expect(record(2, null)).toEqual([46, 100]);
+    expect(record(3, 26)).toEqual([46, 26]);
+    record(4, 100);
+    expect(record(10)).toEqual([46]);
+  });
   describe('release capture evidence apart from quota-state recency (HPI-35, spec A.3)', () => {
     const binding = { serviceId: 'openai-codex', groupId: 'main', profileId: 'primary' } as const;
     // An in-band row: `fetchedAt` is receipt when live, capture when replayed; capture is `observedAtMs`.

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, writeFileSync, chmodSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -7,6 +7,18 @@ import { resolveProviderCliManagedCommandPath } from '@/runtime/managedTools/pro
 import { applyEnvValues, restoreEnvValues, snapshotEnvValues } from '@/testkit/env/envSnapshot';
 import { resolveSystemJavaScriptRuntimeBinary, writeExecutableShimSync } from '@/testkit/fs/executableShim';
 import { createTempDirSync, removeTempDirSync } from '@/testkit/fs/tempDir';
+
+// Lets one test lower the 60 s timeout floor (TIMEOUT_FLOOR_MS; Eric, 2026-12-09) so its timeout path runs in test time.
+const timeoutFloor = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+vi.mock('@happier-dev/protocol', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@happier-dev/protocol')>();
+    return {
+        ...actual,
+        get TIMEOUT_FLOOR_MS() {
+            return timeoutFloor.ms ?? actual.TIMEOUT_FLOOR_MS;
+        },
+    };
+});
 
 const SCOPED_ENV_KEYS = [
   'HOME',
@@ -665,6 +677,7 @@ describe('detectCliSnapshotOnDaemonPath', () => {
       setEnv('PATH', binDir);
       process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = '25';
       process.env.HAPPIER_CLI_SNAPSHOT_LOGIN_STATUS_PROBE_TIMEOUT_MS = '25';
+      timeoutFloor.ms = 25;
 
       try {
         const snapshot = await detectCliSnapshotOnDaemonPath({ includeLoginStatus: true, bypassCache: true });
@@ -679,6 +692,7 @@ describe('detectCliSnapshotOnDaemonPath', () => {
           accountLabel: 'tester@example.com',
         });
       } finally {
+        timeoutFloor.ms = undefined;
         if (typeof previousProbeTimeout === 'string') {
           process.env.HAPPIER_CLI_SNAPSHOT_PROBE_TIMEOUT_MS = previousProbeTimeout;
         } else {

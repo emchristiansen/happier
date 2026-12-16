@@ -49,7 +49,6 @@ const inTx = vi.fn(async (run: (txArg: typeof tx) => Promise<unknown>) => await 
 vi.mock("@/storage/inTx", () => ({
     inTx,
     isTransactionAcquisitionUnavailableError: () => false,
-    isTransactionDeadlineExceededError: () => false,
 }));
 
 let materializeNextPendingMessage: typeof import("./materializeNextPendingMessage").materializeNextPendingMessage;

@@ -3,11 +3,11 @@ import type { PermissionIntent } from '@happier-dev/agents';
 
 import { enqueuePendingQueueV2MessageViaHttp } from '@/api/session/pendingQueueV2Transport';
 import type { Credentials } from '@/persistence';
-import {
-  encryptSessionPayload,
-  type SessionEncryptionContext,
-  type SessionStoredContentEncryptionMode,
+import type {
+  SessionEncryptionContext,
+  SessionStoredContentEncryptionMode,
 } from '@/session/transport/encryption/sessionEncryptionContext';
+import { buildPendingSessionUserMessageBody } from './buildPendingSessionUserMessageBody';
 import { resolveSessionUserMessageRequestedAction } from './resolveSessionUserMessageRequestedAction';
 
 /**
@@ -117,27 +117,18 @@ export async function admitSessionUserMessageToPendingQueue(params: Readonly<{
     ...(params.meta ? { meta: params.meta } : {}),
   });
 
-  const content =
-    params.mode === 'plain'
-      ? ({ t: 'plain', v: record } as const)
-      : ({
-          t: 'encrypted',
-          c: encryptSessionPayload({
-            ctx: params.ctx,
-            payload: record,
-            idempotencyKey: params.localId,
-          }),
-        } as const);
-
-  const requestedAction = resolveSessionUserMessageRequestedAction({
-    ...(params.requestedAction ? { requestedAction: params.requestedAction } : {}),
+  const candidate: SessionUserMessageAdmissionBody = buildPendingSessionUserMessageBody({
+    mode: params.mode,
+    ctx: params.ctx,
+    localId: params.localId,
+    record,
+    idempotent: true,
+    requestedAction: resolveSessionUserMessageRequestedAction({
+      ...(params.requestedAction ? { requestedAction: params.requestedAction } : {}),
+    }),
+    ...(params.pendingAdmissionMode ? { deliveryMode: params.pendingAdmissionMode } : {}),
   });
 
-  const candidate: SessionUserMessageAdmissionBody = content.t === 'encrypted'
-    ? { localId: params.localId, ciphertext: content.c, messageRole: 'user', requestedAction,
-        ...(params.pendingAdmissionMode ? { deliveryMode: params.pendingAdmissionMode } : {}) }
-    : { localId: params.localId, content, messageRole: 'user', requestedAction,
-        ...(params.pendingAdmissionMode ? { deliveryMode: params.pendingAdmissionMode } : {}) };
   // Persist the exact first envelope before its first possible issuance. A
   // lost ACK must reconcile those bytes, independent of newer session settings.
   const body = params.preserveAdmission ? await params.preserveAdmission(candidate) : candidate;

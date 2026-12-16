@@ -2245,7 +2245,8 @@ describe('ExecutionRunManager (bounded external send)', () => {
 
   it('applies the ACK timeout only while a bounded external send remains queued', async () => {
     const previousAckTimeout = process.env.HAPPIER_EXECUTION_RUN_BOUNDED_SEND_ACK_TIMEOUT_MS;
-    process.env.HAPPIER_EXECUTION_RUN_BOUNDED_SEND_ACK_TIMEOUT_MS = '20';
+    // The override is floored at TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+    process.env.HAPPIER_EXECUTION_RUN_BOUNDED_SEND_ACK_TIMEOUT_MS = '60000';
     vi.useFakeTimers();
     try {
       let resolveTurnComplete!: () => void;
@@ -2321,7 +2322,7 @@ describe('ExecutionRunManager (bounded external send)', () => {
       void stillQueuedSend.then((outcome) => {
         stillQueuedSendOutcome = outcome;
       });
-      vi.advanceTimersByTime(20);
+      vi.advanceTimersByTime(60_000);
       await flushAsyncEffects();
 
       expect(adoptedSendOutcome).toBeUndefined();

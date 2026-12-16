@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createCodexSharedAppServer } from './createCodexSharedAppServer';
+import { CodexSharedAppServerExitedError, createCodexSharedAppServer } from './createCodexSharedAppServer';
 import { buildCodexAppServerConfigOverrides } from './buildCodexAppServerConfigOverrides';
 import { createCodexAppServerProcessEnv, writeStalledVersionCodexWrapper } from './testkit/fakeCodexAppServer';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
@@ -34,8 +34,8 @@ vi.mock('ps-list', async (importOriginal) => {
 describe('createCodexSharedAppServer', () => {
   it.skipIf(process.platform === 'win32').each([
     ['serializes native startup through the first real initialize handshake for a shared home', false, false, false, false, false],
-    ['pins a known SQLite root and records the actual shared-server binary version', false, false, false, true, false],
-    ['pins projected SQLite through shared-server auth/config global fallback', false, false, false, true, true],
+    ['leaves an ordinary SQLite environment override in place and records the shared-server version', false, false, false, true, false],
+    ['preserves ordinary user configuration while using global startup exclusion', false, false, false, true, true],
     ['initializes the default socket server despite an overlong caller TMPDIR', true, false, false, false, false],
     ['keeps failed native startup exclusive through process shutdown', false, true, false, false, false],
     ['preserves live native initialization failure alongside failed process cleanup', false, true, true, false, false],
@@ -139,7 +139,13 @@ describe('createCodexSharedAppServer', () => {
       if (knownRoot) {
         if (authConfigFallback) expect(await readdir(sqliteHome)).not.toContain('.happier-codex-native-startup.version');
         else expect(readFileSync(join(sqliteHome, '.happier-codex-native-startup.version'), 'utf8')).toBe('0.162.1\n');
-        for (const call of spawnProcess.mock.calls) expect(call[1]?.slice(-2)).toEqual(['-c', `sqlite_home=${JSON.stringify(sqliteHome)}`]);
+        for (const call of spawnProcess.mock.calls) expect(call[1]?.some(arg => arg.startsWith('sqlite_home='))).toBe(false);
+        if (!authConfigFallback) {
+          await writeFile(join(directory, 'shared-home', 'config.toml'), 'sqlite_home = "different-after-launch"\n');
+          const lateClient = await servers[0]!.createClient();
+          clients.push(lateClient);
+          expect(await lateClient.readRuntimeSqliteHome?.()).toBe(sqliteHome);
+        }
       }
     } finally {
       if (longCallerTemp) vi.unstubAllEnvs();
@@ -195,7 +201,7 @@ describe('createCodexSharedAppServer', () => {
       client = await server.createClient();
       await expect(client.request('test/ping')).resolves.toEqual({ pong: true });
       expect(launchOwners).toEqual([process.pid]);
-      expect(spawnProcess.mock.calls[0]?.[1]?.slice(-2)).toEqual(['-c', `sqlite_home=${JSON.stringify(sqliteHome)}`]);
+      expect(spawnProcess.mock.calls[0]?.[1]?.some(arg => arg.startsWith('sqlite_home='))).toBe(false);
       await expect(readdir(sqliteHome).catch(() => [])).resolves.not.toContain('.happier-codex-native-startup.version');
       // Checked once, after startup: the probe must already be stopped, not merely stop later.
       expect(await wrapper.readVersionProbePids()).toHaveLength(2);
@@ -279,5 +285,59 @@ describe('createCodexSharedAppServer', () => {
     await server.dispose();
     expect(terminateProcess).toHaveBeenCalledWith(child);
     expect(removeRuntimeDirectory).toHaveBeenCalledWith('/tmp/happier-codex-private');
+  });
+
+  describe('after startup', () => {
+    const startWithFakeChild = async () => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 43, stderr: new EventEmitter(), exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+      });
+      const initialClient = { dispose: vi.fn(async () => undefined) };
+      const createClient = vi.fn(async () => initialClient);
+      const terminateProcess = vi.fn(async () => undefined);
+      const server = await createCodexSharedAppServer({
+        directory: '/workspace',
+        processEnv: { HOME: '/home/test' },
+        dependencies: {
+          createRuntimeDirectory: async () => '/tmp/happier-codex-private',
+          resolveInvocation: async ({ args }) => ({ command: '/usr/bin/codex', args }),
+          spawnProcess: vi.fn(() => child as never),
+          waitForSocket: vi.fn(async () => undefined),
+          createClient: createClient as never,
+          terminateProcess,
+          removeRuntimeDirectory: vi.fn(async () => undefined),
+        },
+      });
+      return { child, createClient, server };
+    };
+
+    it('reports the app-server process exit to its owner and refuses new clients', async () => {
+      const { child, createClient, server } = await startWithFakeChild();
+      const onExit = vi.fn();
+      server.onExit(onExit);
+      await server.createClient();
+      expect(createClient).toHaveBeenCalledOnce();
+
+      // The process dies with no client request in flight: nothing but this watch can see it.
+      child.emit('exit', null, 'SIGKILL');
+
+      expect(onExit).toHaveBeenCalledExactlyOnceWith({ code: null, signal: 'SIGKILL' });
+      const lateOnExit = vi.fn();
+      server.onExit(lateOnExit);
+      expect(lateOnExit).toHaveBeenCalledExactlyOnceWith({ code: null, signal: 'SIGKILL' });
+      // A reconnect to the dead socket fails at once instead of trying the socket.
+      await expect(server.createClient()).rejects.toBeInstanceOf(CodexSharedAppServerExitedError);
+      expect(createClient).toHaveBeenCalledOnce();
+      await server.dispose();
+    });
+
+    it('does not report the exit its own disposal causes', async () => {
+      const { child, server } = await startWithFakeChild();
+      const onExit = vi.fn();
+      server.onExit(onExit);
+      await server.dispose();
+      child.emit('exit', 0, null);
+      expect(onExit).not.toHaveBeenCalled();
+    });
   });
 });

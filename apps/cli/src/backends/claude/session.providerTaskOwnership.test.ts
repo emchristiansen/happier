@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -5,6 +8,7 @@ import type { SessionClientPort } from '@/api/session/sessionClientPort';
 import type { SessionRuntimeActivityContributionHandle } from '@/session/runtimeActivity/types';
 
 import type { EnhancedMode } from './loop';
+import { armClaudeProviderIdleGrant, consumeClaudeProviderIdleGrant } from './providerActivity/claudeProviderIdleGrant';
 import { Session } from './session';
 
 /**
@@ -55,9 +59,9 @@ function createProviderTaskContributionHandle(): SessionRuntimeActivityContribut
 }
 
 /** A `Session` built the way every Claude launcher builds it, with provider-task activity enabled. */
-function createSessionWithProviderTaskActivity(): Session {
+function createSessionWithProviderTaskActivity(client = createSessionClientStub()): Session {
   return new Session({
-    client: createSessionClientStub(),
+    client,
     path: '/tmp',
     logPath: '/tmp/log',
     sessionId: null,
@@ -69,6 +73,26 @@ function createSessionWithProviderTaskActivity(): Session {
 }
 
 describe('Claude provider-task session ownership', () => {
+  it('revokes idle permission locally before the daemon learns about a foreground turn', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claude-turn-'));
+    const registerSessionRuntimeControls = vi.fn((_controls: Parameters<NonNullable<SessionClientPort['registerSessionRuntimeControls']>>[0]) => () => {});
+    const session = createSessionWithProviderTaskActivity({ ...createSessionClientStub(), registerSessionRuntimeControls });
+    try {
+      const read = registerSessionRuntimeControls.mock.calls[0]?.[0]?.readClaudeProviderTaskActivity;
+      await session.getProviderTaskRuntimeActivityAdapter()!.activateObservation('installed');
+      expect(await read?.(false)).toEqual({ state: 'idle', taskKinds: [] });
+      const grant = armClaudeProviderIdleGrant(directory);
+      session.onThinkingChange(true);
+      expect(consumeClaudeProviderIdleGrant(directory, process.pid, grant)).toBe(false);
+      expect(await read?.(false)).toEqual({ state: 'active', taskKinds: ['foreground'] });
+      session.onThinkingChange(false);
+      expect(await read?.(false)).toEqual({ state: 'idle', taskKinds: [] });
+    } finally {
+      session.cleanup();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('arms the identity gate from the session-found chokepoint, so every launcher inherits it', () => {
     const session = createSessionWithProviderTaskActivity();
 

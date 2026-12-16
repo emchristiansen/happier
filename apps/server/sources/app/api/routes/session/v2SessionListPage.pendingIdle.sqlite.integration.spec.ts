@@ -32,7 +32,7 @@ describe("session detail pending idleness evidence (SQLite integration)", () => 
     it("separates proven no-effect blocks from uncertain delivery without widening lists", async () => {
         const account = await db.account.create({ data: { publicKey: randomUUID() }, select: { id: true } });
         const session = await db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), metadata: "{}", pendingCount: 8, pendingBlockedCount: 7, pendingVersion: 4 },
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, pendingCount: 8, pendingBlockedCount: 7, pendingVersion: 4 },
             select: { id: true },
         });
         const blockedReasons = [

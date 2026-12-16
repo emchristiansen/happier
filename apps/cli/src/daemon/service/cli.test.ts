@@ -327,6 +327,8 @@ describe('runDaemonServiceCliCommand', () => {
       const happierHomeDir = `${homeDir}/.happier`;
       envScope.patch({
         HAPPIER_HOME_DIR: happierHomeDir,
+        // The production ownership wait is the 60 s floor; the service never claims it here.
+        HAPPIER_DAEMON_SERVICE_OWNERSHIP_WAIT_TIMEOUT_MS: '300',
         HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux',
         HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir,
         HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir,
@@ -374,6 +376,8 @@ describe('runDaemonServiceCliCommand', () => {
       const happierHomeDir = `${homeDir}/.happier`;
       envScope.patch({
         HAPPIER_HOME_DIR: happierHomeDir,
+        // The production ownership wait is the 60 s floor; the service never claims it here.
+        HAPPIER_DAEMON_SERVICE_OWNERSHIP_WAIT_TIMEOUT_MS: '300',
         HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux',
         HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir,
         HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir,

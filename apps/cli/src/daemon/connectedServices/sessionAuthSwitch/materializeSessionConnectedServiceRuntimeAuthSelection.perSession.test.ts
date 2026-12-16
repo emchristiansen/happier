@@ -189,10 +189,11 @@ describe('a per-session pool switch through the real selection builder', () => {
     expect(credentialFiles).toContain(file);
   });
 
-  it('Antigravity: the switch materializes no home (no runtime-auth materializer); the target is written at the restart\'s spawn', async () => {
+  // Upstream 3a7338c3 prepares the selected Antigravity member home before the switch checks the conversation.
+  it('Antigravity: the switch prepares the target member home before the restart\'s spawn', async () => {
     const { result, credentialFiles } = await run({ agentId: 'agy', serviceId: 'antigravity', targetEnabled: false, committedProfileId: 'target' });
     expect(result).toMatchObject({ serviceId: 'antigravity', profileId: 'target' });
-    expect(result).not.toHaveProperty('targetMaterializedRoot');
+    expect((result as { targetMaterializedRoot?: string }).targetMaterializedRoot).toMatch(/homes\/antigravity\/target\/agy$/);
     expect(credentialFiles).toEqual([]);
   });
 });

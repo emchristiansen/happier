@@ -51,6 +51,8 @@ export const ConnectedServiceGroupMemberAssignmentReasonV1Schema = lazySchema(()
     'failover',
     'member_revoked',
     'policy_conversion',
+    // The provider reported another account than the session's member: the member follows it.
+    'provider_observed',
 ]));
 
 export type ConnectedServiceGroupMemberAssignmentReasonV1 = z.infer<typeof ConnectedServiceGroupMemberAssignmentReasonV1Schema>;
@@ -74,7 +76,7 @@ export type ConnectedServiceGroupMemberAssignmentV1 = z.infer<typeof ConnectedSe
 
 /**
  * Internal PENDING per-session target: the member a session was materialized onto (spawn or
- * restart) before provider-observed adoption proves it. Promoted to `member` on adoption.
+ * restart) before the daemon launches a runner on it. Promoted to `member` on adoption (that launch).
  */
 export const ConnectedServiceGroupMaterializedAssignmentV1Schema = lazySchema(() => z
     .object({

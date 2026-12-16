@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createSessionScopedSocket } from '@/api/session/sockets';
 import { randomUUID } from 'node:crypto';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
@@ -24,7 +25,7 @@ export async function callSessionRpc(params: Readonly<{
     ? null
     : typeof params.timeoutMs === 'number' && params.timeoutMs > 0
       ? params.timeoutMs
-      : 20_000;
+      : TIMEOUT_FLOOR_MS;
   const connectTimeoutMs = typeof params.timeoutMs === 'number' && params.timeoutMs > 0
     ? params.timeoutMs
     : resolveSessionControlSocketConnectTimeoutMs();

@@ -91,7 +91,7 @@ describe('createCodexAppServerSessionTurnTracker', () => {
         await expect(beginPromise).resolves.toBeUndefined();
 
         expect(waitForCommittedUserMessageSeq).toHaveBeenCalledWith('prompt-local-slow', {
-            timeoutMs: 10_000,
+            timeoutMs: 60_000, // TIMEOUT_FLOOR_MS (Eric, 2026-12-09; was 10 s)
         });
         expect(lifecycle.beginTurn).toHaveBeenCalledWith({
             provider: 'codex', startingInputLocalIds: ['prompt-local-slow'],

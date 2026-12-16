@@ -1,4 +1,6 @@
 import { AGENT_IDS, getAgentStaticModels } from '@happier-dev/agents';
+import { normalizeQuotaMeter } from '../../quotas/normalization/normalizeQuotaMeter';
+import { claudeFableWeek } from '@/backends/claude/connectedServices/claudeWeeklyMeters';
 import type { ConnectedServiceQuotaMeterV1 } from '@happier-dev/protocol';
 
 import type {
@@ -42,6 +44,27 @@ export function resolveKnownModelFamily(text: string): string | null {
   return scopeTokens(text).find((token) => KNOWN_MODEL_FAMILIES.has(token)) ?? null;
 }
 
+// A partial Claude observation is evidence only for the meters it actually measured.
+// Carry exhaustion to the provider's original reset without extending that window.
+export function retainSpentClaudeMeters(
+  previous: readonly ConnectedServiceQuotaMeterV1[],
+  incoming: ConnectedServiceQuotaMeterV1[],
+  fetchedAt: number,
+): ConnectedServiceQuotaMeterV1[] {
+  const modelScope = resolveConnectedServiceQuotaMeterModelScope;
+  const remaining = (meter: ConnectedServiceQuotaMeterV1) => normalizeQuotaMeter({
+    ...meter, resetAtMs: meter.resetAtMs ?? meter.resetsAt,
+  }).remainingPct;
+  const measured = new Set(incoming.filter(m => remaining(m) !== null).map(modelScope));
+  const spent = previous.filter(m => {
+    const scope = modelScope(m);
+    return scope && !measured.has(scope) && remaining(m) === 0 && (m.resetAtMs ?? m.resetsAt ?? 0) > fetchedAt;
+  });
+  if (!spent.length) return incoming;
+  const retained = new Set(spent.map(modelScope));
+  return [...incoming.filter(m => !retained.has(modelScope(m))), ...spent];
+}
+
 /** Model ids that stand for no model in particular. */
 function isConcreteModelId(modelId: string): boolean {
   const trimmed = modelId.trim();
@@ -54,7 +77,9 @@ export function resolveConnectedServiceQuotaMeterModelScope(meter: ConnectedServ
     ? meter.details as Record<string, unknown>
     : {};
   const displayName = typeof details.modelDisplayName === 'string' ? details.modelDisplayName : null;
-  const source = meter.modelId ?? displayName;
+  // Top-level weekly meters can carry only the family in the meter id.
+  const weekly = meter.meterId.startsWith('seven_day_') ? resolveKnownModelFamily(meter.meterId) : null;
+  const source = weekly ?? displayName ?? meter.modelId ?? (meter.meterId === claudeFableWeek.providerLimitId ? claudeFableWeek.family : null);
   if (!source) return null;
   const tokens = scopeTokens(source);
   return tokens.length > 0 ? tokens.join('-') : null;

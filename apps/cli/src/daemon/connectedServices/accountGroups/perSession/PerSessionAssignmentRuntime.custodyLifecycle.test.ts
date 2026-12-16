@@ -26,7 +26,7 @@ import { ConnectedServicePerSessionSpawnError, resolvePerSessionGroupMemberForSp
 const serviceId = 'claude-subscription' as const;
 const NOW = 1_000_000;
 
-type Event = Readonly<{ put: string } | { delete: string }>;
+type Event = Readonly<{ renew: string } | { delete: string }>;
 type TrackedFixture = Readonly<{
   happySessionId: string;
   pid?: number;
@@ -50,13 +50,13 @@ async function freshLedger() {
 async function record(
   ledger: PerSessionAssignmentLedger,
   decisionId: string,
-  options: Readonly<{ profileId?: string; origin?: 'spawn' | 'recovery'; replaces?: string[]; sessionId?: string; decidedAtMs?: number }> = {},
+  options: Readonly<{ profileId?: string; origin?: 'spawn' | 'recovery'; replaces?: string[]; sessionId?: string; decidedAtMs?: number; groupId?: string }> = {},
 ) {
   await ledger.recordProposal({
     decisionId,
     sessionId: options.sessionId ?? 'subject',
     serviceId,
-    groupId: 'g',
+    groupId: options.groupId ?? 'g',
     origin: options.origin ?? 'recovery',
     proposal: proposal(decisionId, options.profileId ?? 'b', options.decidedAtMs),
     nowMs: 1,
@@ -72,14 +72,15 @@ function launchedWith(binding: Record<string, unknown>, committed?: Record<strin
   return [{
     happySessionId: 'subject',
     spawnOptions: { connectedServices: groupBindings(binding) },
-    ...(committed ? { happySessionMetadataFromLocalWebhook: { connectedServices: groupBindings(committed) } } : {}),
+    // A committed write is stamped after the launch, as every daemon metadata write is.
+    ...(committed ? { happySessionMetadataFromLocalWebhook: { connectedServices: groupBindings(committed), connectedServicesUpdatedAt: 2 } } : {}),
   }];
 }
 
 function runtimeFor(ledger: PerSessionAssignmentLedger, sessions: () => ReadonlyArray<TrackedFixture>, options: Readonly<{
   events?: Event[];
   presence?: PerSessionRunnerPresence;
-  failPut?: boolean;
+  failRenew?: boolean;
   nowMs?: () => number;
   snapshotCapturedAt?: (profileId: string, nowMs: number) => number | null;
 }> = {}) {
@@ -97,10 +98,11 @@ function runtimeFor(ledger: PerSessionAssignmentLedger, sessions: () => Readonly
     probeRunnerPresence: async () => options.presence ?? 'unknown',
     reservationApi: {
       listAssignmentReservations: async () => ({ kind: 'unavailable', detail: 'fixture' }),
-      putAssignmentReservation: async (put: any) => {
-        events.push({ put: put.decisionId });
-        if (options.failPut) throw new Error('injected reservation transport failure');
-        return { kind: 'reserved', reservationRevision: 1, reservation: { decisionId: put.decisionId, ...put.body } };
+      renewAssignmentReservations: async (renew: any) => {
+        const decisionIds = Object.keys(renew.body.statesByDecisionId);
+        for (const decisionId of decisionIds) events.push({ renew: decisionId });
+        if (options.failRenew) throw new Error('injected reservation transport failure');
+        return { kind: 'ok', reservationRevision: 1, outcomesByDecisionId: Object.fromEntries(decisionIds.map((id) => [id, 'renewed'])) };
       },
       deleteAssignmentReservation: async (del: any) => {
         events.push({ delete: del.decisionId });
@@ -178,7 +180,7 @@ describe('replacement chain (HPI-01, amended T20)', () => {
     const events: Event[] = [];
     // Inject the failure after the ledger write but before settlement completes.
     await ledger.markApplied('new-c', NOW);
-    await expect(runtimeFor(ledger, sessions, { events, failPut: true }).markAdopted({ serviceId, groupId: 'g', decisionId: 'new-c', profileId: 'c' }))
+    await expect(runtimeFor(ledger, sessions, { events, failRenew: true }).markAdopted({ serviceId, groupId: 'g', decisionId: 'new-c', profileId: 'c' }))
       .rejects.toThrow('injected');
 
     const restartedLedger = new PerSessionAssignmentLedger(path);
@@ -203,7 +205,7 @@ describe('launch-attempt custody across a daemon restart (HPI-02)', () => {
   it('refuses to redraw beside an uncertain no-pid launch when its target turns ineligible on replay', async () => {
     const { path, ledger } = await freshLedger();
     await record(ledger, 'uncertain-b', { origin: 'spawn' });
-    const custody = runtimeFor(ledger, () => []).createSpawnCustody();
+    const custody = runtimeFor(ledger, () => []).createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['uncertain-b']);
     await custody.markLaunchAttempted();
     await custody.releaseIfNeverLaunched();
@@ -292,12 +294,12 @@ describe('reservation release at the first fresh snapshot after first provider a
 
     await runtime.recordProviderActivity({ decisions: collectPerSessionLiveDecisions(sessions()), observedAtMs: NOW + 100 });
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }]); // snapshot predates the activity
+    expect(events).toEqual([{ renew: 'applied-a' }]); // snapshot predates the activity
 
     capturedAt = NOW + 200;
     await runtime.tick();
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }, { delete: 'applied-a' }]);
+    expect(events).toEqual([{ renew: 'applied-a' }, { delete: 'applied-a' }]);
     expect(ledger.get('applied-a')).toMatchObject({ state: 'applied', firstProviderActivityAtMs: NOW + 100, reservationReleasedAtMs: NOW });
     expect(ledger.localCounts(serviceId, 'g').get('a')).toBeUndefined();
 
@@ -328,7 +330,7 @@ describe('reservation release at the first fresh snapshot after first provider a
       });
     }
     await runtime.tick();
-    expect(events).toEqual([{ put: 'applied-a' }]);
+    expect(events).toEqual([{ renew: 'applied-a' }]);
     expect(ledger.get('applied-a')?.reservationReleasedAtMs).toBeUndefined();
   });
 });
@@ -486,7 +488,7 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
     const shared = () => ({
       ...groupState(),
       policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'least_limited', autoSwitch: true }),
-      memberHolds: { status: 'readable', holdsByProfileId: new Map([['b', {
+      memberHolds: { status: 'readable', modelHolds: [], holdsByProfileId: new Map([['b', {
         serviceId, profileId: 'b', reason: 'test', source: 'test', heldAtMs: 1, lifetime: { kind: 'until_released' as const },
       }]]) },
     }) as unknown as ReturnType<typeof groupState>;
@@ -552,18 +554,21 @@ describe('recovery replay and redraw (HPI-21, HPI-26)', () => {
     if (rebuilt) expect(ledger.get('pending-b')).toBeDefined();
   });
 
-  it('records the started runner on every decision the launch carries, owned or reused', async () => {
+  it('records the started runner on every decision the launch carries, owned or reused, and adopts each', async () => {
     const { ledger } = await freshLedger();
-    await record(ledger, 'reused-c', { profileId: 'c' });
+    // A launch carries at most one per-session decision per pool (perSessionLaunchDecisionIds has one
+    // per group selection), so the reused one here belongs to a second pool.
+    await record(ledger, 'reused-c', { profileId: 'c', groupId: 'g2' });
     await record(ledger, 'owned-d', { profileId: 'a', origin: 'spawn' });
-    const custody = runtimeFor(ledger, () => []).createSpawnCustody();
+    const custody = runtimeFor(ledger, () => []).createSpawnCustody({ launch: 'session_runner' });
     custody.claim(['owned-d']);
     custody.claimLaunched(['reused-c', 'owned-d']);
     await custody.markLaunchAttempted();
     await custody.recordRunner({ pid: 55 });
     expect(ledger.get('reused-c')).toMatchObject({ launchedRunner: { pid: 55 } });
     expect(ledger.get('reused-c')?.runner).toBeUndefined();
-    expect(ledger.get('owned-d')).toMatchObject({ launchedRunner: { pid: 55 }, runner: { pid: 55 } });
+    expect(ledger.get('owned-d')).toMatchObject({ launchedRunner: { pid: 55 }, runner: { pid: 55 }, state: 'applied' });
+    expect(ledger.get('reused-c')).toMatchObject({ state: 'applied' });
   });
 
   it('redraws from the fresh state that refused the target, reaching a member added meanwhile', async () => {

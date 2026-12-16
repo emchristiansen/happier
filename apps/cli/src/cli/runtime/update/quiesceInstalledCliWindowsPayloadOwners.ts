@@ -6,6 +6,7 @@ import type { PublicReleaseRingId } from '@happier-dev/release-runtime/releaseRi
 import { resolveInstalledFirstPartyComponentPaths } from '@happier-dev/cli-common/firstPartyRuntime';
 
 import { findAllHappyProcesses, findWindowsHappyProcessAncestors, type HappyProcessInfo } from '@/daemon/doctor';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const TERMINATABLE_PROCESS_TYPES = new Set<string>([
   'daemon',
@@ -33,7 +34,8 @@ export async function assertWindowsCliUpdateIsOutsideManagedProcessTree(): Promi
   }
 }
 
-const DEFAULT_PAYLOAD_OWNER_STOP_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; an override is held at the floor too.
+const DEFAULT_PAYLOAD_OWNER_STOP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function normalizeProcessCommand(value: string): string {
   return String(value ?? '').trim().replaceAll('\\', '/').toLowerCase();
@@ -64,7 +66,7 @@ function readPositiveIntFromEnv(params: Readonly<{
  * transaction's `--version` smoke of the staged executable.
  */
 export function resolvePayloadOwnerStopTimeoutMs(processEnv: NodeJS.ProcessEnv): number {
-  return readPositiveIntFromEnv({
+  return Math.max(TIMEOUT_FLOOR_MS, readPositiveIntFromEnv({
     processEnv,
     name: 'HAPPIER_CLI_PAYLOAD_OWNER_STOP_TIMEOUT_MS',
   })
@@ -72,7 +74,7 @@ export function resolvePayloadOwnerStopTimeoutMs(processEnv: NodeJS.ProcessEnv):
       processEnv,
       name: 'HAPPIER_INSTALLER_PRE_INSTALL_COMMAND_TIMEOUT_MS',
     })
-    ?? DEFAULT_PAYLOAD_OWNER_STOP_TIMEOUT_MS;
+    ?? DEFAULT_PAYLOAD_OWNER_STOP_TIMEOUT_MS);
 }
 
 function shouldSkipInstalledCliStopCommands(processEnv: NodeJS.ProcessEnv): boolean {

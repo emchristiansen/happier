@@ -88,9 +88,8 @@ describe("SQLite connection_limit=1 head-of-line attribution", () => {
             data: {
                 tag: `tag-sqlite-head-of-line-${randomUUID()}`,
                 accountId: account.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },

@@ -233,7 +233,7 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
       docsUrl: 'https://cursor.com/docs/cli',
       alternativeBinaryIdentityProbe: {
         args: ['about', '--format', 'json'],
-        timeoutMs: 2000,
+        timeoutMs: 60_000,
         stdoutJsonStringField: 'cliVersion',
       },
       knownCommandCandidates: [

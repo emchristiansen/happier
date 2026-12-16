@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
-import { classifyAgyRuntimeQuotaFailure } from '@/backends/agy/connectedServices/classifyAgyRuntimeQuotaFailure';
+import { classifyAgyRuntimeFailure } from '@/backends/agy/connectedServices/classifyAgyRuntimeFailure';
 import {
   resolveConnectedServiceContinuationInterruptionForSwitch,
   resolveContinuationResumePromptMode,
@@ -111,16 +111,16 @@ const CLAUDE: Provider = {
   }),
 };
 
-/** Antigravity: the runner's own classifier, on the exact diagnostic Antigravity ACP renders at its quota. */
+/** Antigravity: the runner's own classifier, on the exact diagnostic the agy CLI prints at its quota. */
 const AGY: Provider = {
   label: 'Antigravity',
   serviceId: 'antigravity',
   groupId: 'all',
   agentId: 'agy',
   observe: (profileId) => {
-    const classification = classifyAgyRuntimeQuotaFailure({
+    const classification = classifyAgyRuntimeFailure({
       target: { agentId: 'agy' },
-      error: 'Usage Limit Reached\n\nYou have reached your current quota for this period.',
+      error: 'Individual quota reached.',
       selection: { kind: 'profile', serviceId: 'antigravity', profileId, credentialRevision: CREDENTIAL_REVISION },
     });
     if (!classification) throw new Error('expected an Antigravity usage-limit classification');

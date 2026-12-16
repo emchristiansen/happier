@@ -20,7 +20,7 @@ describe('resolveRpcForwardTimeoutMs', () => {
             expect(resolveRpcForwardTimeoutMs(`sess_1:${method}`, 1)).toBe(2_147_483_647);
         }
         expect(resolveRpcForwardTimeoutMs('sess_1:execution.run.wait', 180_000)).toBe(2_147_483_647);
-        expect(resolveRpcForwardTimeoutMs('sess_1:execution.run.get')).toBe(30_000);
-        expect(resolveRpcForwardTimeoutMs('sess_1:execution.run.stream.read')).toBe(30_000);
+        expect(resolveRpcForwardTimeoutMs('sess_1:execution.run.get')).toBe(60_000);
+        expect(resolveRpcForwardTimeoutMs('sess_1:execution.run.stream.read')).toBe(60_000);
     });
 });

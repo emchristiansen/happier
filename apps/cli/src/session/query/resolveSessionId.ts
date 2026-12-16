@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
 import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessionEncryptionContext';
 import {
@@ -10,7 +11,8 @@ export type ResolveSessionIdResult =
   | { ok: true; sessionId: string; rawSession: RawSessionRecord }
   | { ok: false; code: 'session_not_found' | 'session_id_ambiguous' | 'session_lookup_timeout' | 'unsupported'; candidates?: string[] };
 
-const FULL_SESSION_ID_LOOKUP_TIMEOUT_MS = 25_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 25_000; raised to the floor.
+const FULL_SESSION_ID_LOOKUP_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function normalizeIdOrPrefix(value: string): string {
   return value.trim();

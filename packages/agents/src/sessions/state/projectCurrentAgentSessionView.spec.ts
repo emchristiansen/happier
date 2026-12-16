@@ -112,6 +112,22 @@ describe('projectCurrentAgentSessionView', () => {
     expect(next.claudeLastAssistantUuid).toBeUndefined();
   });
 
+  it('drops the OpenCode managed-server launch fingerprint on a transition away from OpenCode', () => {
+    const next = projectCurrentAgentSessionView({
+      metadata: {
+        flavor: 'opencode',
+        opencodeSessionId: 'opencode-session',
+        opencodeBackendMode: 'server',
+        opencodeManagedServerLaunchFingerprint: 'f'.repeat(64),
+      },
+      target: { agentId: 'claude', updatedAtMs: UPDATED_AT },
+    });
+
+    expect(next.opencodeManagedServerLaunchFingerprint).toBeUndefined();
+    expect(next.opencodeSessionId).toBeUndefined();
+    expect(next.opencodeBackendMode).toBeUndefined();
+  });
+
   it('clears current runtime projections and keeps Session history and identity facts', () => {
     const next = projectCurrentAgentSessionView({
       metadata: sourceMetadata(),

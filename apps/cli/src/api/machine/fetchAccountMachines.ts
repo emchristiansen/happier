@@ -2,7 +2,7 @@ import axios from 'axios';
 import { z } from 'zod';
 
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
-import { lazySchema } from '@happier-dev/protocol';
+import { TIMEOUT_FLOOR_MS, lazySchema } from '@happier-dev/protocol';
 
 // Identity-only readers also consume these rows. Older relays omit replacement
 // and revocation fields; absence retains their released meaning.
@@ -30,7 +30,7 @@ export async function fetchAccountMachines(params: Readonly<{
   try {
     const response = await axios.get<unknown>(`${resolveServerHttpBaseUrl()}/v1/machines`, {
       headers: { Authorization: `Bearer ${params.credentials.token}` },
-      timeout: params.timeoutMs && params.timeoutMs > 0 ? params.timeoutMs : 15_000,
+      timeout: params.timeoutMs && params.timeoutMs > 0 ? params.timeoutMs : TIMEOUT_FLOOR_MS,
     });
     const parsed = accountMachineInventorySchema.safeParse(response.data);
     return parsed.success ? parsed.data : null;

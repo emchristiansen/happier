@@ -1,11 +1,16 @@
+import { resolvePendingTransactionRetryAfterMs } from "@/app/session/pending/pendingTransactionRetryAfter";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
-import { reofferPendingRowAsNewInTx, reofferRecoverablePendingRowsInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
+import {
+    reofferPendingRowAsNewInTx,
+    reofferRecoverablePendingRowsInTx,
+    retireConsumedPendingRowIfCommittedInTx,
+} from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
 import {
+    afterTx,
     inTx,
     isTransactionAcquisitionUnavailableError,
-    isTransactionDeadlineExceededError,
     type Tx,
 } from "@/storage/inTx";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
@@ -32,6 +37,22 @@ import {
     type TrustedPendingPublisherFence,
 } from "@/app/session/pending/pendingPublisherAuthority";
 import { reconcilePendingActivationAuthorizationForRemovedRequestInTx } from "@/app/session/pending/pendingActivationAuthorization";
+
+/**
+ * How long a provider claim made inside an open steer pipeline may go without the runner holding it before it is
+ * offered again.
+ *
+ * Inside a steerable turn, claims are not rejoined (the provider queues steers natively), so a steer claim whose answer
+ * never reached the runner was held as "delivering" forever: codex-hard-28 lost a message this way on 2026-12-10, its
+ * claim answered at 08:21 after the runner's 90 s ACK timeout gave up, and every claim for three hours answered
+ * no_pending. A claim the runner does not list in `heldLocalIds` and older than this window is rejoined, so delivery
+ * stays at least once (Eric, 2026-11-30; duplicates are harmless, Eric, 2026-12-10).
+ * 120 s: the runner's materialize ACK timeout (DEFAULT_SOCKET_ACK_TIMEOUT_MS, 90 s, apps/cli
+ * session/transport/shared/sessionTimeouts.ts) plus 30 s for the answer to leave the server, so a claim whose answer
+ * may still arrive is not doubled. It is at least TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s).
+ * Chosen by the runtime engineer on 2026-12-10; if the runner's ACK timeout changes, keep this above it.
+ */
+export const PENDING_CLAIM_ACCEPTANCE_WINDOW_MS = 120_000;
 
 type ParticipantCursor = SessionParticipantCursor;
 class PublisherAuthorityLostError extends Error {}
@@ -73,7 +94,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -82,7 +103,7 @@ export type MaterializeNextPendingMessageResult =
         deliveryState?: PendingMaterializationDeliveryState;
       }
     | { ok: false; error: "transaction-unavailable"; retryAfterMs: number }
-    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "transcript-conflict" | "internal" };
+    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "internal" };
 
 function toSessionMessageContentFromPending(content: PrismaJson.SessionPendingMessageContent): PrismaJson.SessionMessageContent {
     return content;
@@ -95,6 +116,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
     trustedPublisherFence: TrustedPendingPublisherFence;
     requestedLocalId?: string;
     heldLocalIds?: readonly string[];
+    /** Rejoin only a claim made before this time. */
+    claimedBefore?: Date;
     recordChange: (state: Awaited<ReturnType<typeof applyPendingSessionStateChange>>) => void;
 }>): Promise<MaterializeNextPendingMessageResult | null> {
         const tx = params.tx;
@@ -109,6 +132,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                             ...(params.heldLocalIds?.length ? { notIn: [...params.heldLocalIds] } : {}),
                         },
                     } : {}),
+                    ...(params.claimedBefore !== undefined ? {
+                        OR: [
+                            { claimedAt: { lt: params.claimedBefore } },
+                            { claimedAt: null, updatedAt: { lt: params.claimedBefore } },
+                        ],
+                    } : {}),
                 },
                 orderBy: [{ position: "asc" }, { createdAt: "asc" }, { localId: "asc" }],
                 select: {
@@ -118,12 +147,26 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    sentAt: true,
+                    claimedAt: true,
                     updatedAt: true,
                 },
             });
             if (!claimed) return null;
             if (readPendingLocalId(claimed.localId) === null) {
                 return { ok: false, error: "invalid-params" };
+            }
+            const retired = await retireConsumedPendingRowIfCommittedInTx(tx, params.sessionId, {
+                localId: claimed.localId,
+                content: claimed.content,
+                messageRole: claimed.messageRole,
+                deliveryState: "delivering",
+                sentAt: claimed.sentAt,
+                createdAt: claimed.createdAt,
+            });
+            if (retired) {
+                params.recordChange(retired);
+                return await tryRejoinProviderClaimInTx(params);
             }
             if (claimed.providerAction === null) {
                 params.recordChange(await reofferPendingRowAsNewInTx(tx, params.sessionId, claimed.localId, new Date()));
@@ -139,6 +182,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 where: { id: params.sessionId },
                 select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },
             });
+            // A claim re-offered for being past its acceptance window starts a new window, so a claim the runner
+            // still does not hold is offered once per window, not again on every materialize call: each re-offer
+            // runs the committed-copy check inside the write turn.
+            const claimedAt = params.claimedBefore !== undefined
+                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId)
+                : claimed.claimedAt ?? claimed.updatedAt;
             const content = toSessionMessageContentFromPending(
                 claimed.content as PrismaJson.SessionPendingMessageContent,
             );
@@ -163,8 +212,9 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     content,
                     requestedAction: requestedAction.data,
                     providerAction,
-                    createdAt: claimed.createdAt,
+                    createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    claimedAt,
                 },
                 participantCursorsPending: [],
                 pendingCount: session.pendingCount,
@@ -173,6 +223,24 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 deliveryState: { mode: "provider", unresolved: true },
                 badgeAttentionChanged: false,
             };
+}
+
+async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string): Promise<Date> {
+    const claimedAt = new Date();
+    await tx.sessionPendingMessage.update({
+        where: { sessionId_localId: { sessionId, localId } },
+        data: { claimedAt },
+    });
+    return claimedAt;
+}
+
+async function areAllUnresolvedClaimsSteers(tx: Tx, sessionId: string): Promise<boolean> {
+    const unresolvedActions = await tx.sessionPendingMessage.findMany({
+        where: { sessionId, status: "queued", deliveryState: "delivering" },
+        select: { providerAction: true },
+    });
+    return unresolvedActions.length > 0
+        && unresolvedActions.every((claim) => claim.providerAction === "steer");
 }
 
 export async function materializeNextPendingMessageForCurrentPublisher(params: Readonly<{
@@ -185,13 +253,9 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
     expectedRuntimeActivityRevision?: number;
-    deadlineAtMs?: number;
 }>): Promise<MaterializeNextPendingMessageResult> {
     try {
-        return await inTx(
-            async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }),
-            params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs },
-        );
+        return await inTx(async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }));
     } catch (error) {
         return mapPendingMaterializationError(error);
     }
@@ -239,8 +303,8 @@ export async function materializeNextPendingMessage(
 
 export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageResult {
     if (error instanceof PublisherAuthorityLostError) return { ok: false, error: "forbidden" };
-    if (isTransactionDeadlineExceededError(error) || isTransactionAcquisitionUnavailableError(error)) {
-        return { ok: false, error: "transaction-unavailable", retryAfterMs: 1_000 };
+    if (isTransactionAcquisitionUnavailableError(error)) {
+        return { ok: false, error: "transaction-unavailable", retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random) };
     }
     return { ok: false, error: "internal" };
 }
@@ -294,14 +358,32 @@ async function materializeNextPendingMessageInTx(
             badgeAttentionChanged: Boolean(result.badgeAttentionChanged) || changes.some((change) => change.badgeAttentionChanged),
         };
     };
-    const rejoined = await tryRejoinProviderClaimInTx({
-        tx, actorUserId, sessionId,
+    const rejoinUnresolvedClaim = (claimedBefore?: Date) => tryRejoinProviderClaimInTx({
+        tx,
+        actorUserId,
+        sessionId,
         trustedPublisherFence: params.trustedPublisherFence,
         ...(requestedLocalId !== undefined ? { requestedLocalId } : {}),
         heldLocalIds: params.heldLocalIds,
+        ...(claimedBefore !== undefined ? { claimedBefore } : {}),
         recordChange: (state) => { changes.push(state); },
     });
-    if (rejoined !== null) return await finish(rejoined);
+    // An unresolved claim is normally rejoined before any new claim, so delivery stays one
+    // provider invocation at a time. Steers are the exception: the provider queues them natively
+    // and injects every queued steer together at its next input boundary, each with its own
+    // acceptance evidence. While every unresolved claim is a steer and the turn is still
+    // steerable, a further steer may be claimed; any other selection rejoins first (below).
+    // Inside the pipeline, a claim the runner does not list in `heldLocalIds` once PENDING_CLAIM_ACCEPTANCE_WINDOW_MS
+    // has passed never reached it, so it is rejoined: nothing else would ever offer it again. A caller that sends no
+    // `heldLocalIds` says nothing about what it holds, so its claims are not rejoined inside the pipeline.
+    const steerPipelineOpen = foregroundState === "active_steerable"
+        && await areAllUnresolvedClaimsSteers(tx, sessionId);
+    if (!steerPipelineOpen || params.heldLocalIds !== undefined) {
+        const rejoined = await rejoinUnresolvedClaim(
+            steerPipelineOpen ? new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS) : undefined,
+        );
+        if (rejoined !== null) return await finish(rejoined);
+    }
     if (
         foregroundState !== "ready"
         && foregroundState !== "active_steerable"
@@ -438,6 +520,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    sentAt: true,
                     updatedAt: true,
                 },
             });
@@ -593,6 +676,10 @@ async function materializeNextPendingMessageInTx(
                 : requestedAction.kind === "send_now" && foregroundState !== "ready"
                     ? "interrupt_and_send"
                     : "send";
+            if (steerPipelineOpen && providerAction !== "steer") {
+                const rejoined = await rejoinUnresolvedClaim();
+                if (rejoined !== null) return rejoined;
+            }
             const consumesRuntimeActivity = deliveryTiming === "after_runtime_idle" && (
                 requestedAction.kind === "enqueue"
                 || (requestedAction.kind === "steer_if_active" && foregroundState !== "active_steerable")
@@ -658,13 +745,40 @@ async function materializeNextPendingMessageInTx(
                         existing: existingTranscriptMessage,
                         pending: { content, messageRole },
                     });
-                    if (!compatibility.ok) {
-                        changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    if (compatibility.ok) {
+                        const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
+                            localId,
+                            content,
+                            messageRole,
+                            deliveryState: null,
+                            sentAt: nextPending.sentAt,
+                            createdAt: nextPending.createdAt,
+                        });
+                        if (retired) changes.push(retired);
+                        return await selectAndClaim();
+                    }
+                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    return await selectAndClaim();
+                }
+                if (localId.startsWith("send-as-new-")) {
+                    const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
+                        localId,
+                        content,
+                        messageRole,
+                        deliveryState: null,
+                        sentAt: nextPending.sentAt,
+                        createdAt: nextPending.createdAt,
+                    });
+                    if (retired) {
+                        changes.push(retired);
                         return await selectAndClaim();
                     }
                 }
 
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
+                // The claim time is recorded and reported, so a reader is told how late a message is from
+                // its send time to this claim, both on the server's clock, however the row changes later.
+                const claimedAt = new Date();
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -676,6 +790,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        claimedAt,
                     },
                 });
                 if (claimed.count === 0) {
@@ -756,8 +871,9 @@ async function materializeNextPendingMessageInTx(
                         content,
                         requestedAction,
                         providerAction,
-                        createdAt: nextPending.createdAt,
+                        createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
+                        claimedAt,
                     },
                     participantCursorsPending,
                     pendingCount: session.pendingCount,

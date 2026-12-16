@@ -30,6 +30,7 @@ function sharedApplication(options: Readonly<{
     isPerSessionPool: async () => options.perSessionPool === true,
     readMemberHolds: async () => ({
       status: 'readable',
+      modelHolds: [],
       holdsByProfileId: new Map(options.held
         ? [['holdmod-like', { serviceId: 'claude-subscription', profileId: 'holdmod-like', reason: 'r', source: 's', heldAtMs: 0, lifetime: { kind: 'until_released' } }]]
         : []),

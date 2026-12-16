@@ -8,6 +8,7 @@ import {
 } from '@/session/transport/http/serverHttpBaseUrl';
 import { emitSocketWithAck } from '@/session/transport/shared/socketAck';
 import {
+    TIMEOUT_FLOOR_MS,
     ExactSessionTurnEndMutationV1Schema,
     SessionTurnMutationReceiptV1Schema,
     isExactSessionTurnMutationPositiveReceiptV1,
@@ -282,7 +283,7 @@ async function tryHttpSessionTurnMutation(params: Readonly<{
                     Authorization: `Bearer ${params.token}`,
                     'Content-Type': 'application/json',
                 },
-                timeout: 10_000,
+                timeout: TIMEOUT_FLOOR_MS,
             },
         );
         const data = response?.data as Record<string, unknown> | undefined;

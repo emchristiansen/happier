@@ -178,7 +178,7 @@ describe('quiesceInstalledCliWindowsPayloadOwners', () => {
         processEnv: {
           ...process.env,
           HAPPIER_HOME_DIR: 'C:\\Users\\tester\\.happier',
-          HAPPIER_INSTALLER_PRE_INSTALL_COMMAND_TIMEOUT_MS: '7000',
+          HAPPIER_INSTALLER_PRE_INSTALL_COMMAND_TIMEOUT_MS: '75000',
         },
       });
     });
@@ -188,7 +188,7 @@ describe('quiesceInstalledCliWindowsPayloadOwners', () => {
       'C:\\Users\\tester\\.happier\\bin\\hdev.exe',
       ['service', 'stop', '--json'],
       expect.objectContaining({
-        timeout: 7000,
+        timeout: 75000,
         stdio: 'ignore',
         windowsHide: true,
       }),
@@ -198,7 +198,7 @@ describe('quiesceInstalledCliWindowsPayloadOwners', () => {
       'C:\\Users\\tester\\.happier\\bin\\hdev.exe',
       ['daemon', 'stop', '--all', '--kill-sessions', '--json'],
       expect.objectContaining({
-        timeout: 7000,
+        timeout: 75000,
         stdio: 'ignore',
         windowsHide: true,
       }),

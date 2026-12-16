@@ -107,7 +107,7 @@ describe("startSocket machine-reported runner exit", () => {
                 tag: `t-${machineId}-${Date.now()}`,
                 accountId: account.id,
                 encryptionMode: "e2ee",
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
             },
             select: { id: true },
         });

@@ -452,6 +452,7 @@ describe('claudeRemoteAgentSdk stream events', () => {
         });
         const runtimeActivityAdapter = {
             readCurrentState: () => 'idle' as const,
+            readObservedState: () => 'idle' as const,
             publishBeforeRuntimeStart: vi.fn(async () => {}),
             activateObservation: vi.fn(async () => {
                 readinessOrder.push('runtime-offered');

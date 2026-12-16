@@ -13,7 +13,8 @@ export const DEFAULT_BUG_REPORT_FEATURE: BugReportsFeature = {
 };
 
 export async function fetchBugReportsFeatureFromServer(serverUrl: string): Promise<BugReportsFeature> {
-  const snapshot = await fetchServerFeaturesSnapshot({ serverUrl, timeoutMs: 6000 });
+  // No wait budget of its own (was 6 s): the features request settles by its own 60 s attempt timeout (Eric, 2026-12-09).
+  const snapshot = await fetchServerFeaturesSnapshot({ serverUrl });
   const decision = resolveCliFeatureDecision({
     featureId: 'bugReports',
     env: process.env,

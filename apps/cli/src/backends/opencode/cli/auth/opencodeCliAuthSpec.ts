@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createCatalogCliAuthSpec } from '@/capabilities/cliAuth/createCatalogCliAuthSpec';
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
 import type { CliAuthSpec } from '@/backends/types';
@@ -6,13 +7,14 @@ import {
   readOpenCodeOauthRefreshToken,
 } from '@/backends/opencode/shared/openCodeAuthState';
 
-const DEFAULT_OPENCODE_CLI_AUTH_PROBE_TIMEOUT_MS = 6_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. It was 6 s; an expired probe misreports the auth state. Overrides are floored too.
+const DEFAULT_OPENCODE_CLI_AUTH_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveOpenCodeCliAuthProbeTimeoutMs(): number {
   const raw = process.env.HAPPIER_OPENCODE_CLI_AUTH_PROBE_TIMEOUT_MS;
   const parsed = typeof raw === 'string' ? Number(raw) : Number.NaN;
   if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed;
+    return Math.max(TIMEOUT_FLOOR_MS, parsed);
   }
   return DEFAULT_OPENCODE_CLI_AUTH_PROBE_TIMEOUT_MS;
 }

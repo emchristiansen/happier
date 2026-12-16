@@ -49,7 +49,6 @@ import { lazySchema } from '@happier-dev/protocol';
 // significantly longer than 30s on large repos/slow disks/VMs (host <-> Lima). Keep the default
 // TTL long enough that long-running transfers don't fail mid-flight. Still configurable via env.
 const DEFAULT_DIRECT_PEER_TTL_MS = 10 * 60_000;
-const DEFAULT_DIRECT_PEER_REQUEST_TIMEOUT_MS = 5_000;
 const DEFAULT_DIRECT_PEER_CHUNK_BYTES = 256 * 1024;
 // Direct-peer chunk payloads are encoded inside JSON responses as base64 strings. Keep the hard
 // max lower than the generic transfer chunk ceiling to avoid multi-megabyte string allocations

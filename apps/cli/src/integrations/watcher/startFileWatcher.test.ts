@@ -30,7 +30,7 @@ function watcherDebugMessages(debugSpy: ReturnType<typeof vi.spyOn>): string[] {
 }
 
 async function advanceMissingParentRetriesUntilExpired(debugSpy: ReturnType<typeof vi.spyOn>): Promise<void> {
-  for (let i = 0; i < 60; i += 1) {
+  for (let i = 0; i < 90; i += 1) {
     if (watcherDebugMessages(debugSpy).some((message) => message.includes('stopping watcher'))) {
       return;
     }

@@ -40,7 +40,7 @@ describe('sessionSidechainMessageRetentionRule', () => {
                 id,
                 tag: id,
                 accountId: 'owner',
-                metadata: '{}',
+                content: { create: { metadata: '{}' } },
                 active: true,
                 lastActiveAt: recent,
                 updatedAt: recent,

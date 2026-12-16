@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
@@ -32,13 +33,14 @@ export type TranscriptLookupOutcome =
     | { type: 'unhealthy'; reason: 'timeout' | 'network' | 'server_5xx'; error: unknown }
     | { type: 'protocol_error'; error: unknown };
 
-function createAxiosGetConfig(params: { token: string; timeoutMs?: number }) {
+function createAxiosGetConfig(params: { token: string; timeoutMs?: number; signal?: AbortSignal }) {
     return {
         headers: {
             Authorization: `Bearer ${params.token}`,
             'Content-Type': 'application/json',
         },
         timeout: params.timeoutMs ?? configuration.transcriptLookupRequestTimeoutMs,
+        ...(params.signal ? { signal: params.signal } : {}),
         ...(configuration.transcriptLookupKeepAliveEnabled
             ? { httpAgent: KEEP_ALIVE_HTTP_AGENT, httpsAgent: KEEP_ALIVE_HTTPS_AGENT }
             : null),
@@ -155,6 +157,7 @@ export async function findTranscriptEncryptedMessageByLocalIdV2(params: {
     sessionId: string;
     localId: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
 }): Promise<TranscriptLookupOutcome> {
     if (readPendingLocalId(params.localId) === null) {
         return { type: 'protocol_error', error: new Error('Pending localId must not be blank') };
@@ -162,7 +165,7 @@ export async function findTranscriptEncryptedMessageByLocalIdV2(params: {
     try {
         const response = await axios.get(
             `${params.serverUrl}/v2/sessions/${params.sessionId}/messages/by-local-id/${encodeURIComponent(params.localId)}`,
-            createAxiosGetConfig({ token: params.token, timeoutMs: params.timeoutMs })
+            createAxiosGetConfig({ token: params.token, timeoutMs: params.timeoutMs, signal: params.signal })
         );
         const status = typeof response?.status === 'number' ? response.status : null;
         if (typeof status === 'number' && status >= 500) {
@@ -239,9 +242,11 @@ export async function waitForTranscriptEncryptedMessageByLocalId(params: {
     errorBackoffBaseMs?: number;
     errorBackoffMaxMs?: number;
     requestTimeoutMs?: number;
+    signal?: AbortSignal;
     onUnsupported?: (error: unknown) => void;
 }): Promise<TranscriptMessageLookupResult | null> {
-    const maxWaitMs = params.maxWaitMs ?? 5_000;
+    // Eric, 2026-12-09: timeouts are at least 60 s. Was 5_000; a miss throws "commit not confirmed" and the commit is re-sent.
+    const maxWaitMs = params.maxWaitMs ?? TIMEOUT_FLOOR_MS;
     const pollIntervalMs = params.pollIntervalMs ?? configuration.transcriptLookupPollIntervalMs;
     const errorBackoffBaseMs = params.errorBackoffBaseMs ?? configuration.transcriptLookupErrorBackoffBaseMs;
     const errorBackoffMaxMs = params.errorBackoffMaxMs ?? configuration.transcriptLookupErrorBackoffMaxMs;
@@ -261,7 +266,7 @@ export async function waitForTranscriptEncryptedMessageByLocalId(params: {
 
     const startedAt = Date.now();
     let currentErrorBackoffMs = errorBackoffBaseMs;
-    while (Date.now() - startedAt < maxWaitMs) {
+    while (!params.signal?.aborted && Date.now() - startedAt < maxWaitMs) {
         const elapsedMs = Date.now() - startedAt;
         const remainingMs = maxWaitMs - elapsedMs;
         if (remainingMs <= 0) break;
@@ -272,7 +277,9 @@ export async function waitForTranscriptEncryptedMessageByLocalId(params: {
             sessionId: params.sessionId,
             localId: params.localId,
             timeoutMs: Math.max(1, Math.min(requestTimeoutMs, remainingMs)),
+            signal: params.signal,
         });
+        if (params.signal?.aborted) return null;
         let hadError = false;
         switch (outcome.type) {
             case 'found':
@@ -318,6 +325,7 @@ async function waitForTranscriptEncryptedMessageByLocalIdWithSupervisor(params: 
     errorBackoffBaseMs: number;
     requestTimeoutMs: number;
     onError?: (error: unknown) => void;
+    signal?: AbortSignal;
     onUnsupported?: (error: unknown) => void;
 }): Promise<TranscriptMessageLookupResult | null> {
     const coordinator = TranscriptRecoveryCoordinator.forServer(params.serverUrl);
@@ -341,10 +349,12 @@ async function waitForTranscriptEncryptedMessageByLocalIdWithSupervisor(params: 
                     sessionId: params.sessionId,
                     localId: params.localId,
                     timeoutMs: Math.max(1, Math.min(params.requestTimeoutMs, remainingMs)),
+                    signal: params.signal,
                 }),
             }),
         });
 
+        if (params.signal?.aborted) return null;
         if (result.type === 'success') return result.value;
         if (result.type === 'error' && result.reason === 'auth_failed') throw result.error;
         if (result.type === 'error' && result.reason === 'protocol_error' && isLegacyV2RouteMissingError(result.error)) {

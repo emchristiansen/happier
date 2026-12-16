@@ -35,6 +35,7 @@ import {
 } from './openCodeManagedServerCredential';
 import { resolveOpenCodeServerAuthHeaders, type OpenCodeServerAuthCredential } from './openCodeServerAuth';
 import { waitForOpenCodeServerHealth } from './waitForOpenCodeServerHealth';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { isOpenCodeManagedServerLaunchFingerprint, resolveOpenCodeManagedServerLaunchFingerprint } from './openCodeManagedServerEnv';
 import {
   terminateManagedOpenCodeServerPidBestEffort,
@@ -1851,7 +1852,8 @@ async function probeOpenCodeHealthBestEffort(
   try {
     await waitForOpenCodeServerHealth({
       baseUrl: baseUrl.replace(/\/+$/, ''),
-      timeoutMs: 800,
+      // Eric, 2026-12-09: timeouts are at least 60 s (was 800 ms); a live server slow for a second was killed and replaced.
+      timeoutMs: TIMEOUT_FLOOR_MS,
       pollIntervalMs: 250,
       headers: resolveOpenCodeServerAuthHeaders(auth ?? null),
       ...(apiGeneration ? { apiGeneration } : {}),

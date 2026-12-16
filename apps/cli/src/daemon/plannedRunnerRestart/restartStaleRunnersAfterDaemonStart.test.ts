@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { RestartAllSessionRunnersResultV1Schema } from '@happier-dev/protocol';
 
@@ -8,7 +8,11 @@ import { createConnectedServiceSwitchDeferralQueue } from '@/daemon/connectedSer
 
 import type { SessionRunnerEntrypointIdentity } from '../sessionRunnerRuntime/types';
 import { resolveSessionRunnerActivityDisabledReason } from '../sessionRunnerRuntime/resolveActivityDisabledReason';
-import { restartStaleSessionRunnersAfterDaemonStart } from './restartStaleRunnersAfterDaemonStart';
+import {
+  STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS,
+  createStaleRunnerTurnEndRevisit,
+  restartStaleSessionRunnersAfterDaemonStart,
+} from './restartStaleRunnersAfterDaemonStart';
 
 const CURRENT_VERSION = '0.2.11';
 
@@ -240,5 +244,133 @@ describe('restartStaleSessionRunnersAfterDaemonStart', () => {
 
     expect(outcome.status).toBe('completed');
     expect(signal.signalledSessionIds).toEqual(['sess-1']);
+  });
+});
+
+describe('createStaleRunnerTurnEndRevisit', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  function setup(options: Readonly<{ restartSessionRunnersOnUpdate?: boolean; serverActive?: () => boolean }> = {}) {
+    const signal = createSignalBoundary();
+    const logs = createLogSink();
+    const turnInProgress = new Set<string>(['sess-1']);
+    let tracked: TrackedSession | null = trackedSession();
+    const deps = {
+      readSettings: async () => ({ restartSessionRunnersOnUpdate: options.restartSessionRunnersOnUpdate ?? true }),
+      isShuttingDown: () => false,
+      resolveCurrentIdentity: () => currentIdentity(),
+      requestRestart: signal.requestRestart,
+      resolveActivityDisabledReason: (sessionId: string) => resolveSessionRunnerActivityDisabledReason(sessionId, {
+        isTurnInProgress: (id) => turnInProgress.has(id),
+      }),
+      ...(options.serverActive ? {
+        readServerRuntimeActivity: async () => options.serverActive!()
+          ? { runtimeActivityState: 'active' as const, runtimeActivityActiveCount: 1 }
+          : { runtimeActivityState: 'idle' as const, runtimeActivityActiveCount: 0 },
+      } : {}),
+      logDebug: logs.logDebug,
+      logWarn: logs.logWarn,
+    };
+    const revisit = createStaleRunnerTurnEndRevisit({ ...deps, findTrackedSession: () => tracked });
+    return {
+      signal, deps, revisit, turnInProgress,
+      setTracked: (next: TrackedSession | null) => { tracked = next; },
+    };
+  }
+
+  it('restarts a runner the pass skipped mid-turn once its turn ends', async () => {
+    const { signal, deps, revisit, turnInProgress } = setup();
+
+    const outcome = await restartStaleSessionRunnersAfterDaemonStart({
+      ...deps,
+      trackedSessions: () => [trackedSession()],
+      onBusy: revisit.awaitTurnEnd,
+    });
+    expect(outcome.status === 'completed' && outcome.result.results).toEqual([
+      expect.objectContaining({ status: 'busy', reasonCode: 'turn_in_progress' }),
+    ]);
+    expect(signal.signalledSessionIds).toEqual([]);
+
+    turnInProgress.delete('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual(['sess-1']);
+
+    // Revisited once: a later boundary does not restart it again.
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual(['sess-1']);
+  });
+
+  it('waits for the following boundary when the runner is busy again, and never interrupts it', async () => {
+    const { signal, revisit, turnInProgress } = setup();
+    revisit.awaitTurnEnd('sess-1');
+
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+
+    turnInProgress.delete('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual(['sess-1']);
+  });
+
+  it('leaves alone a session it was not asked to revisit, and a runner already current', async () => {
+    const { signal, revisit, turnInProgress, setTracked } = setup();
+    turnInProgress.clear();
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+
+    setTracked(trackedSession({ processCommand: runnerCommand(CURRENT_VERSION) }));
+    revisit.awaitTurnEnd('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+  });
+
+  it('does nothing once the setting is off', async () => {
+    const { signal, revisit, turnInProgress } = setup({ restartSessionRunnersOnUpdate: false });
+    turnInProgress.clear();
+    revisit.awaitTurnEnd('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+  });
+
+  it('asks again after the recheck delay when the server projection still shows the ended turn', async () => {
+    vi.useFakeTimers();
+    let serverActive = true;
+    const { signal, revisit, turnInProgress } = setup({ serverActive: () => serverActive });
+    revisit.awaitTurnEnd('sess-1');
+
+    turnInProgress.delete('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+
+    serverActive = false;
+    await vi.advanceTimersByTimeAsync(STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS);
+    // The revisit reads the terminal attachment from disk, which fake timers do not drive.
+    await vi.waitFor(() => expect(signal.signalledSessionIds).toEqual(['sess-1']));
+  });
+
+  it('moves a runner whose turn ended before the pass handed it over', async () => {
+    vi.useFakeTimers();
+    const { signal, revisit, turnInProgress } = setup();
+    // The boundary came while the pass was still deciding; nothing awaited it yet.
+    turnInProgress.delete('sess-1');
+    await revisit.onTurnBoundary('sess-1');
+    revisit.awaitTurnEnd('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS);
+    // The revisit reads the terminal attachment from disk, which fake timers do not drive.
+    await vi.waitFor(() => expect(signal.signalledSessionIds).toEqual(['sess-1']));
+  });
+
+  it('forgets a session whose runner is gone', async () => {
+    vi.useFakeTimers();
+    const { signal, revisit, turnInProgress } = setup();
+    turnInProgress.delete('sess-1');
+    revisit.awaitTurnEnd('sess-1');
+    revisit.forget('sess-1');
+
+    await vi.advanceTimersByTimeAsync(STALE_RUNNER_SERVER_ACTIVITY_RECHECK_MS);
+    await revisit.onTurnBoundary('sess-1');
+    expect(signal.signalledSessionIds).toEqual([]);
   });
 });

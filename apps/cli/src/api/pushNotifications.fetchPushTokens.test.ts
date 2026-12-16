@@ -30,13 +30,13 @@ describe('PushNotificationClient.fetchPushTokens', () => {
     expect((axios as any).get).toHaveBeenCalledWith(
       'https://api.example.test/v1/push-tokens',
       expect.objectContaining({
-        timeout: 15_000,
+        timeout: 60_000,
       }),
     );
   });
 
   it('supports overriding the timeout via env', async () => {
-    process.env.HAPPIER_PUSH_FETCH_TOKENS_TIMEOUT_MS = '1234';
+    process.env.HAPPIER_PUSH_FETCH_TOKENS_TIMEOUT_MS = '90000';
 
     (axios as any).get.mockResolvedValue({ data: { tokens: [] } });
     const client = new PushNotificationClient('t', 'https://api.example.test');
@@ -46,7 +46,7 @@ describe('PushNotificationClient.fetchPushTokens', () => {
     expect((axios as any).get).toHaveBeenCalledWith(
       'https://api.example.test/v1/push-tokens',
       expect.objectContaining({
-        timeout: 1234,
+        timeout: 90_000,
       }),
     );
   });

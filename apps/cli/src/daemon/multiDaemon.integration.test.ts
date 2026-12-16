@@ -134,7 +134,8 @@ describe('multi-daemon helpers', () => {
   });
 
   it.each([false, true])('attempts siblings after an incomplete stop (accepted=%s)', async (accepted) => {
-    await withConfiguredDaemonTestHome({ prefix: 'multi-stop-sibling-rings-' }, async ({ homeDir }) => {
+    // The stop-all exit wait is the 60 s floor; the first daemon never exits here, so the test waits the old 2.5 s.
+    await withConfiguredDaemonTestHome({ prefix: 'multi-stop-sibling-rings-', env: { HAPPIER_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS: '2500' } }, async ({ homeDir }) => {
       const first = spawnSleepyDetachedProcess();
       const second = spawnSleepyDetachedProcess();
       await writeDaemonStateFixture(homeDir, 'removed', { pid: first.pid, httpPort: 47891 });

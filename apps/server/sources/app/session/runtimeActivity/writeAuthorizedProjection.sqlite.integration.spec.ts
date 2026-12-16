@@ -34,7 +34,7 @@ describe("authorized Runtime Activity projection on SQLite", () => {
             data: {
                 accountId: owner.id,
                 tag: `session-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 active: true,
                 lastActiveAt: fence,
                 runtimeActivityState: "unknown",

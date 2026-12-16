@@ -69,6 +69,7 @@ async function fixture(options: Readonly<{
   modelBlocked?: Readonly<Record<string, string>>;
   activeProfileId?: string;
   sharedSwitchResult?: Awaited<ReturnType<PerSessionFailoverCoordinator['switchAfterClassifiedFailure']>>;
+  heldModel?: string;
   heldProfileIds?: ReadonlyArray<string>;
   clock?: { now: number };
   uniformSample?: () => number;
@@ -96,6 +97,10 @@ async function fixture(options: Readonly<{
       ...(options.heldProfileIds ? {
         memberHolds: {
           status: 'readable' as const,
+          modelHolds: options.heldModel ? [{
+            serviceId: 'claude-subscription', profileId: 'b', model: options.heldModel, reason: 'spent', source: 'test',
+            heldAtMs: NOW - 1, lifetime: { kind: 'until_released' as const },
+          }] : [],
           holdsByProfileId: new Map(options.heldProfileIds.map((profileId) => [profileId, {
             serviceId: 'claude-subscription', profileId, reason: 'operator hold', source: 'test', heldAtMs: NOW - 1,
             lifetime: { kind: 'until_released' as const },
@@ -319,6 +324,12 @@ describe('PerSessionFailoverCoordinator', () => {
     expect(applied.binding.member).toMatchObject({ profileId: 'a' });
   });
 
+  it.each(['fable', 'opus'])('checks a family hold during %s failover', async model => {
+    const f = await fixture({ heldProfileIds: ['c'], heldModel: 'fable', modelsBySessionId: { 's-1': [model] } });
+    await f.coordinator.switchAfterClassifiedFailure(failure);
+    expect(f.applyAssignment.mock.calls.map(([input]) => input.profileId)).toEqual(model === 'fable' ? [] : ['b']);
+  });
+
   it('never moves a session onto a held member (composition with t_1b770ae5 holds)', async () => {
     const f = await fixture({ scores: { a: 0, b: 80, c: 40 }, heldProfileIds: ['b'] });
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -414,11 +425,16 @@ describe('PerSessionFailoverCoordinator', () => {
 describe('PerSessionFailoverCoordinator under per_session_uniform', () => {
   const uniformPolicy = { strategy: 'per_session_uniform', autoSwitch: true, recoveryMode: 'switch_then_resume' };
 
+  it('stays put when every member reports zero remaining without a reset', async () => {
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 0, c: 0 } });
+    expect(await f.coordinator.switchAfterClassifiedFailure(failure)).toMatchObject({ status: 'no_eligible_member' });
+    expect(f.applyAssignment).not.toHaveBeenCalled();
+  });
+
   it('hops many times in one turn, ignoring the 1-per-turn and 3-per-hour limits, and starts over once every member has failed', async () => {
     const clock = { now: NOW };
     let sample = 0;
-    // Every account reads as spent: eligibility is only a hint, so each hop still redraws.
-    const f = await fixture({ policy: uniformPolicy, scores: { a: 0, b: 0, c: 0 }, clock, uniformSample: () => (sample = (sample + 0.37) % 1) });
+    const f = await fixture({ policy: uniformPolicy, scores: { a: 80, b: 80, c: 80 }, clock, uniformSample: () => (sample = (sample + 0.37) % 1) });
     let failed = 'a';
     const visited: string[] = [];
     for (let hop = 0; hop < 20; hop += 1) {
@@ -542,7 +558,9 @@ function reservationService() {
     putAssignmentReservation: async ({ decisionId, body }) => {
       await settlePut();
       const existing = rows.get(decisionId);
-      if (!existing && body.expectedReservationRevision !== revision) {
+      // PUT only creates; a decision that exists is answered unchanged.
+      if (existing) return { kind: 'reserved', outcome: 'unchanged', reservationRevision: revision, reservation: existing };
+      if (body.expectedReservationRevision !== revision) {
         refusedPuts.push(decisionId);
         return { kind: 'conflict', reservationRevision: revision, reservations: [...rows.values()] };
       }
@@ -552,7 +570,17 @@ function reservationService() {
         state: body.state, createdAtMs: NOW, leaseUntilMs: body.leaseUntilMs,
       };
       rows.set(decisionId, reservation);
-      return { kind: 'reserved', outcome: existing ? 'updated' : 'created', reservationRevision: revision, reservation };
+      return { kind: 'reserved', outcome: 'created', reservationRevision: revision, reservation };
+    },
+    renewAssignmentReservations: async ({ body }) => {
+      // A renewal extends live rows only and leaves the revision unchanged.
+      const outcomesByDecisionId: Record<string, 'renewed' | 'gone'> = {};
+      for (const [decisionId, state] of Object.entries(body.statesByDecisionId)) {
+        const row = rows.get(decisionId);
+        if (row) rows.set(decisionId, { ...row, state, leaseUntilMs: body.leaseUntilMs });
+        outcomesByDecisionId[decisionId] = row ? 'renewed' : 'gone';
+      }
+      return { kind: 'ok', reservationRevision: revision, outcomesByDecisionId };
     },
     deleteAssignmentReservation: async ({ decisionId }) => {
       rows.delete(decisionId);

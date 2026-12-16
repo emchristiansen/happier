@@ -1,6 +1,6 @@
-import { FeaturesResponseSchema } from '@happier-dev/protocol';
+import { FeaturesResponseSchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { createServer } from 'node:http';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   fetchServerFeaturesSnapshot,
@@ -19,10 +19,12 @@ afterEach(() => {
 describe('fetchServerFeaturesSnapshot', () => {
   it('times out a stalled response body and permits a subsequent healthy observation', async () => {
     let shouldStall = true;
+    let markStalled!: () => void;
+    const stalled = new Promise<void>((resolve) => { markStalled = resolve; });
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });
       if (shouldStall) {
-        response.write('{"features":');
+        response.write('{"features":', () => markStalled());
       } else {
         response.end(JSON.stringify(payload));
       }
@@ -32,19 +34,13 @@ describe('fetchServerFeaturesSnapshot', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected a TCP listener');
       const serverUrl = `http://127.0.0.1:${address.port}`;
-      const observation = observeServerFeaturesSnapshot({ serverUrl, timeoutMs: 1_000 });
-      let guard: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const result = await Promise.race([
-          observation,
-          new Promise<'still_waiting'>((resolve) => {
-            guard = setTimeout(() => resolve('still_waiting'), 2_000);
-          }),
-        ]);
-        expect(result).toEqual({ status: 'error', reason: 'timeout' });
-      } finally {
-        clearTimeout(guard);
-      }
+      // The attempt timeout is held at the 60 s floor (Eric, 2026-12-09), so the abort timer is faked and advanced.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const observation = observeServerFeaturesSnapshot({ serverUrl, timeoutMs: TIMEOUT_FLOOR_MS });
+      await stalled;
+      await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
+      await expect(observation).resolves.toEqual({ status: 'error', reason: 'timeout' });
+      vi.useRealTimers();
       shouldStall = false;
       await expect(observeServerFeaturesSnapshot({ serverUrl })).resolves.toMatchObject({ status: 'ready' });
     } finally {
@@ -139,6 +135,31 @@ describe('fetchServerFeaturesSnapshot', () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
     await expect(fetchServerFeaturesSnapshot({ serverUrl: 'https://example.test' })).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('doubles the error lifetime after each consecutive failure, up to 60 s', async () => {
+    // The upper end of the jitter, so the lifetimes are exact.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1);
+    onTestFinished(() => random.mockRestore());
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('offline');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const read = async () => await fetchServerFeaturesSnapshot({ serverUrl: 'https://example.test' });
+
+    let at = 0;
+    await expect(read()).resolves.toMatchObject({ status: 'error' });
+    for (const [index, lifetimeMs] of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000].entries()) {
+      vi.setSystemTime(at + lifetimeMs - 1);
+      await read();
+      expect(fetchMock).toHaveBeenCalledTimes(index + 1);
+      at += lifetimeMs;
+      vi.setSystemTime(at);
+      await read();
+      expect(fetchMock).toHaveBeenCalledTimes(index + 2);
+    }
   });
 
   it('does not preserve a ready snapshot across a non-retryable response status', async () => {

@@ -19,6 +19,7 @@ import type {
     CapabilitiesInvokeResponse,
 } from '@/capabilities/types';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { probeAgentModelsBestEffort } from '@/capabilities/probes/agentModelsProbe';
 import { probeAgentModesBestEffort } from '@/capabilities/probes/agentModesProbe';
 import { probeAgentConfigOptionsBestEffort } from '@/capabilities/probes/agentConfigOptionsProbe';
@@ -45,7 +46,7 @@ import {
 } from '@happier-dev/protocol';
 import { invokeProviderCliInstall as invokeSharedProviderCliInstall } from '@/runtime/managedTools/invokeProviderCliInstall';
 import { existsSync, statSync } from 'node:fs';
-import { dirname, resolve as resolvePath } from 'node:path';
+import { dirname, isAbsolute, resolve as resolvePath } from 'node:path';
 import os from 'node:os';
 import { join } from 'node:path';
 import { configuration } from '@/configuration';
@@ -58,7 +59,8 @@ import { readProfilesFromAccountSettings } from '@/settings/profiles/readProfile
 import { resolveProfileForAgent } from '@/settings/profiles/resolveProfileForAgent';
 import type { PreflightSessionControlsProbeMethod as CliProbeMethod } from '@/capabilities/probes/preflightSessionControlsProbeAdapterTypes';
 
-const DEFAULT_PROBE_MODELS_TIMEOUT_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; on expiry the UI re-probed the model catalog.
+const DEFAULT_PROBE_MODELS_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 function titleCase(value: string): string {
     if (!value) return value;
     return `${value[0].toUpperCase()}${value.slice(1)}`;
@@ -475,7 +477,14 @@ async function prepareAndInvokeCliProbeMethod(
             }
             const timedParams = { ...commonParams, ...lifecycle, timeoutMs: remainingCatalogProbeMs(lifecycle) };
             if (method === 'probeModels') {
-                const result = await probeAgentModelsBestEffort({ ...timedParams, bypassCache: params?.bypassCache === true });
+                const requestedCwd = typeof params?.cwd === 'string' ? params.cwd.trim() : '';
+                const result = await probeAgentModelsBestEffort({
+                    ...timedParams,
+                    bypassCache: params?.bypassCache === true,
+                    // The catalog may use an ancestor of a missing path. Its config may not.
+                    includeConfiguredModel: params?.includeConfiguredModel === true
+                        && isAbsolute(requestedCwd) && resolvePath(requestedCwd) === cwd,
+                });
                 return { ok: true, result };
             }
             if (method === 'probeModes') {

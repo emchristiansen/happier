@@ -596,7 +596,6 @@ describe('SessionProviderInputConsumer drainPending', () => {
         materializeNextPendingMessageSafely,
         waitForPendingEligibilityUpdate: async () => false,
       },
-      pendingDrainMaxPopPerWake: 25,
     });
 
     await expect(consumer.drainPending({ reason: 'two-row-claim-safety-first' })).resolves.toEqual({
@@ -674,7 +673,6 @@ describe('SessionProviderInputConsumer drainPending', () => {
         materializeNextPendingMessageSafely,
         waitForPendingEligibilityUpdate: async () => false,
       },
-      pendingDrainMaxPopPerWake: 25,
     });
 
     const firstDrain = consumer.drainPending({ reason: 'concurrent-drain-first' });
@@ -727,7 +725,6 @@ describe('SessionProviderInputConsumer drainPending', () => {
         materializeNextPendingMessageSafely,
         waitForPendingEligibilityUpdate: async () => false,
       },
-      pendingDrainMaxPopPerWake: 25,
     });
 
     await expect(consumer.drainPending({ reason: 'direct-steer-completed' })).resolves.toEqual({
@@ -878,7 +875,7 @@ describe('SessionProviderInputConsumer drainPending', () => {
     });
 
     expect(consumer.drainPending).toEqual(expect.any(Function));
-    await expect(consumer.drainPending?.({ maxPopPerWake: 5, reason: 'test-safe' })).resolves.toEqual({
+    await expect(consumer.drainPending?.({ reason: 'test-safe' })).resolves.toEqual({
       materialized: 1,
       stoppedReason: 'max_pop_per_wake',
     });
@@ -1005,7 +1002,7 @@ describe('SessionProviderInputConsumer drainPending', () => {
     });
 
     expect(consumer.drainPending).toEqual(expect.any(Function));
-    await expect(consumer.drainPending?.({ maxPopPerWake: 5, reason: 'test-auth' })).resolves.toEqual({
+    await expect(consumer.drainPending?.({ reason: 'test-auth' })).resolves.toEqual({
       materialized: 0,
       stoppedReason: 'auth_failure',
     });
@@ -1070,6 +1067,33 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
       abortController.abort();
       generalMetadataWake.resolve(false);
       pendingEligibilityWake.resolve(false);
+      await waiting;
+    }
+  });
+
+  // The spin of 2026-12-10: input held by provider custody answered no_pending while eligibility
+  // wakes kept arriving, about 30 server requests a second.
+  it('paces a storm of eligibility wakes that find no input', async () => {
+    const abortController = new AbortController();
+    const materializeNextPendingMessageSafely = vi.fn(async () => ({ type: 'no_pending' as const }));
+    const consumer = createSessionProviderInputConsumer({
+      messageQueue: new MessageQueue2<TestMode>(() => 'hash'),
+      session: {
+        waitForProviderInputAdmission: async (signal) => !signal.aborted,
+        materializeNextPendingMessageSafely,
+        // Every wait is answered at once, as the custody wakes were.
+        waitForPendingEligibilityUpdate: async () => true,
+      },
+      reconcileWhenEmpty: 'skip',
+    });
+    const waiting = consumer.waitForNextInput({ abortSignal: abortController.signal });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // Unpaced, this loop makes thousands of passes a second; the backoff allows about a dozen.
+      expect(materializeNextPendingMessageSafely.mock.calls.length).toBeGreaterThan(8);
+      expect(materializeNextPendingMessageSafely.mock.calls.length).toBeLessThan(30);
+    } finally {
+      abortController.abort();
       await waiting;
     }
   });
@@ -1555,7 +1579,7 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
         waitForPendingEligibilityUpdate: vi.fn(async () => false),
       });
 
-      const drain = consumer.drainPending?.({ maxPopPerWake: 1, reason: 'slow-phase-diagnostic-test' });
+      const drain = consumer.drainPending?.({ reason: 'slow-phase-diagnostic-test' });
       if (!drain) throw new Error('Missing drainPending test seam');
       await vi.advanceTimersByTimeAsync(0);
       expect(materializeNextPendingMessageSafely).toHaveBeenCalledTimes(1);

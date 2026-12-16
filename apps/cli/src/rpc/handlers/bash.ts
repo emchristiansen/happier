@@ -3,6 +3,7 @@ import { exec, ExecOptions, spawn, SpawnOptions } from 'child_process';
 import { promisify } from 'util';
 import type { RpcHandlerRegistrar } from '@/api/rpc/types';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { FilesystemAccessPolicy } from './fileSystem/accessPolicy/filesystemAccessPolicy';
 import { authorizeFilesystemPath } from './fileSystem/accessPolicy/filesystemPathAuthorization';
 
@@ -22,6 +23,10 @@ interface BashResponse {
     exitCode?: number;
     error?: string;
 }
+
+// Eric, 2026-12-09: timeouts are at least 60 s. The default for a remotely requested shell command was 30 s; expiry killed
+// the child and the caller could resend a non-idempotent command. A caller-supplied timeout still takes precedence.
+const DEFAULT_REMOTE_SHELL_COMMAND_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 async function executeArgvRequest(
     argv: readonly string[],
@@ -141,7 +146,7 @@ export function registerBashHandler(
             // If cwd is "/", use undefined to let shell use its default (respects user's PATH)
             const options: ExecOptions = {
                 cwd,
-                timeout: data.timeout || 30000, // Default 30 seconds timeout
+                timeout: data.timeout || DEFAULT_REMOTE_SHELL_COMMAND_TIMEOUT_MS,
                 windowsHide: true,
             };
 
@@ -149,7 +154,7 @@ export function registerBashHandler(
                 logger.debug('Shell argv request executing...', { cwd: options.cwd, timeout: options.timeout, argc: data.argv.length });
                 return await executeArgvRequest(data.argv, {
                     cwd: typeof options.cwd === 'string' ? options.cwd : undefined,
-                    timeout: options.timeout ?? 30000,
+                    timeout: options.timeout ?? DEFAULT_REMOTE_SHELL_COMMAND_TIMEOUT_MS,
                 });
             }
 

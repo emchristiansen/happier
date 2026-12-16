@@ -1,3 +1,5 @@
+import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
+
 import { db } from "@/storage/db";
 import { parseIntEnv } from "@/config/env";
 import { delay } from "@/utils/runtime/delay";
@@ -32,7 +34,8 @@ export function resolvePresenceTimeoutConfig(env: NodeJS.ProcessEnv = process.en
     }
     return {
         sessionTimeoutMs,
-        machineTimeoutMs: parseIntEnv(env.HAPPIER_PRESENCE_MACHINE_TIMEOUT_MS, DEFAULT_PRESENCE_MACHINE_TIMEOUT_MS, { min: 1 }),
+        // Eric, 2026-12-09: timeouts are at least 60 s. An override under the floor (it was 1 ms) keeps the default.
+        machineTimeoutMs: parseIntEnv(env.HAPPIER_PRESENCE_MACHINE_TIMEOUT_MS, DEFAULT_PRESENCE_MACHINE_TIMEOUT_MS, { min: TIMEOUT_FLOOR_MS }),
         tickMs: parseIntEnv(env.HAPPIER_PRESENCE_TIMEOUT_TICK_MS, DEFAULT_PRESENCE_TIMEOUT_TICK_MS, { min: 1 }),
     };
 }

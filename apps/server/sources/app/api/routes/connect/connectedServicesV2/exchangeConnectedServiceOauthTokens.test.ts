@@ -447,7 +447,8 @@ describe("exchangeConnectedServiceOauthTokens", () => {
     });
 
     it("aborts token exchange when the timeout elapses", async () => {
-        resetOauthExchangeEnv({ HAPPIER_CONNECTED_SERVICES_OAUTH_EXCHANGE_TIMEOUT_MS: "1000" });
+        // The exchange timeout is the 60 s floor (Eric, 2026-12-09); fake timers reach it without waiting.
+        resetOauthExchangeEnv();
         vi.useFakeTimers();
         try {
             const fetchMock = vi.fn(async (_url: any, init: any) => {
@@ -471,7 +472,7 @@ describe("exchangeConnectedServiceOauthTokens", () => {
             });
 
             const expectation = expect(promise).rejects.toBeInstanceOf(ConnectedServiceOauthTimeoutError);
-            await vi.advanceTimersByTimeAsync(1500);
+            await vi.advanceTimersByTimeAsync(60_500);
             await expectation;
         } finally {
             vi.useRealTimers();

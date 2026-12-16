@@ -1,11 +1,15 @@
-import { normalizeClaudeAgentSdkProviderTaskId } from '@happier-dev/protocol';
+import { revokeClaudeProviderIdleGrant } from './claudeProviderIdleGrant';
+import { normalizeClaudeAgentSdkProviderTaskId, type BackgroundTaskKindV1 } from '@happier-dev/protocol';
 import { readClaudeTaskLifecycleEnvelope } from '../taskNotifications/claudeTaskLifecycleEnvelope';
 
 import {
     readClaudeBackgroundTaskFact,
     type ClaudeBackgroundTaskFact,
 } from './claudeBackgroundTaskEvent';
-import { resolveClaudeProviderTaskAdmission } from './claudeProviderTaskClassification';
+import {
+    isRecordedClaudeProviderTaskKind,
+    resolveClaudeProviderTaskAdmission,
+} from './claudeProviderTaskClassification';
 
 export {
     isTerminalClaudeAgentSdkProviderTaskStatus,
@@ -16,6 +20,7 @@ export {
 
 export const CLAUDE_RUNTIME_ACTIVITY_PROVIDER_ID = 'claude';
 
+export type ClaudeProviderActivityKind = BackgroundTaskKindV1 | 'agent' | 'foreground';
 export type ClaudeProviderTaskIdentity = Readonly<{ sessionId: string; taskId: string }>;
 export type ClaudeProviderTaskActivity =
     | (ClaudeProviderTaskIdentity & Readonly<{
@@ -25,6 +30,11 @@ export type ClaudeProviderTaskActivity =
         confirmsActivity?: false;
         /** The task (an Agent) that owns this one, from the typed SDK row. */
         parentTaskId?: string;
+        /**
+         * Typed start of headless work (a shell or watch loop). Its result does not report back
+         * into Claude's answer the way an Agent's does, so it never holds an answer open.
+         */
+        headlessKind?: BackgroundTaskKindV1;
     }>)
     | (ClaudeProviderTaskIdentity & Readonly<{
         type: 'progress';
@@ -147,6 +157,8 @@ export function normalizeClaudeProviderTaskEvent(value: unknown, contextualSessi
             row.is_backgrounded === true,
         );
         const parentTaskId = normalizeClaudeAgentSdkProviderTaskId(row.parent_task_id);
+        // Reuse the kind the durable-record projection stamped on this same row.
+        const headless = backgroundTask?.type === 'started' && isRecordedClaudeProviderTaskKind(backgroundTask.kind);
         return {
             activity: {
                 type: 'started',
@@ -156,6 +168,7 @@ export function normalizeClaudeProviderTaskEvent(value: unknown, contextualSessi
                     ? { admission: 'known-only' as const }
                     : {}),
                 ...(parentTaskId ? { parentTaskId } : {}),
+                ...(headless ? { headlessKind: backgroundTask.kind } : {}),
             },
             interruptTarget,
             backgroundTask,
@@ -299,6 +312,7 @@ export function createClaudeProviderActivityLedger() {
             sources: Set<ClaudeProviderTaskActivitySource>;
             observed: boolean;
             parentTaskId?: string;
+            headlessKind?: BackgroundTaskKindV1;
         }>
         | Readonly<{
             phase: 'terminal-before-confirmation';
@@ -349,6 +363,7 @@ export function createClaudeProviderActivityLedger() {
         source: ClaudeProviderTaskActivitySource,
         confirmsActivity = true,
         parentTaskId?: string,
+        headlessKind?: BackgroundTaskKindV1,
     ): boolean => {
         const key = keyOf(identity);
         const current = tasks.get(key);
@@ -369,13 +384,18 @@ export function createClaudeProviderActivityLedger() {
         }
         if (current?.phase === 'active') {
             current.sources.add(source);
-            // Hook and typed launches race; only the typed row carries the owning Agent.
-            const parent = withParent(current.parentTaskId ?? parentTaskId);
+            // Hook and typed launches race; only the typed row carries the owning Agent and the
+            // headless classification.
+            const typed = {
+                ...withParent(current.parentTaskId ?? parentTaskId),
+                headlessKind: current.headlessKind ?? headlessKind,
+            };
+            const typedChanged = typed.parentTaskId !== current.parentTaskId || typed.headlessKind !== current.headlessKind;
             if (current.observed || !confirmsActivity) {
-                if (parent.parentTaskId !== current.parentTaskId) tasks.set(key, { ...current, ...parent });
+                if (typedChanged) tasks.set(key, { ...current, ...typed });
                 return false;
             }
-            tasks.set(key, { ...current, ...parent, observed: true });
+            tasks.set(key, { ...current, ...typed, observed: true });
             return true;
         }
         tasks.set(key, {
@@ -384,6 +404,7 @@ export function createClaudeProviderActivityLedger() {
             sources: new Set([source]),
             observed: confirmsActivity,
             ...withParent(parentTaskId),
+            ...(headlessKind ? { headlessKind } : {}),
         });
         return true;
     };
@@ -405,6 +426,7 @@ export function createClaudeProviderActivityLedger() {
          */
         isOwnedSessionId: (sessionId: string): boolean => !isForeignSession(sessionId),
         apply(activity: ClaudeProviderTaskActivity): boolean {
+            revokeClaudeProviderIdleGrant();
             // Identity gate: another session's typed lifecycle row must not raise THIS session's
             // active count, because that count holds this session's turn open.
             if (isForeignSession(activity.sessionId)) return false;
@@ -469,6 +491,7 @@ export function createClaudeProviderActivityLedger() {
                 activity.source ?? 'system-task-started',
                 activity.confirmsActivity !== false,
                 activity.parentTaskId,
+                activity.headlessKind,
             );
         },
         /**
@@ -505,17 +528,43 @@ export function createClaudeProviderActivityLedger() {
             return count;
         },
         noteObservationLost(): void {
+            revokeClaudeProviderIdleGrant();
             // Retain unresolved identities for exact task operations; their old membership cannot
             // establish present liveness after the provider observer is lost.
             for (const [key, entry] of tasks) {
                 if (entry.phase === 'active') tasks.set(key, { ...entry, observed: false });
             }
         },
+        activeTaskKinds(): ClaudeProviderActivityKind[] {
+            const kinds = new Set<ClaudeProviderActivityKind>();
+            for (const entry of tasks.values()) {
+                if (entry.phase !== 'active') continue;
+                const agent = entry.sources.has('hook-agent-launch') || entry.sources.has('hook-agent-resume');
+                kinds.add(entry.headlessKind ?? (agent ? 'agent' : 'unknown'));
+            }
+            return [...kinds];
+        },
         hasActiveProviderTasks: (): boolean => {
             for (const entry of tasks.values()) {
                 if (entry.phase === 'active') return true;
             }
             return false;
+        },
+        /**
+         * Active work whose outcome reports back into Claude's answer: background Agents (and any
+         * task not typed as headless). Claude wakes when they settle and answers then, so a
+         * caller waiting for "the answer" waits for these, but not for a shell left running.
+         */
+        hasActiveProviderAgentTasks: (): boolean => {
+            for (const entry of tasks.values()) {
+                if (entry.phase === 'active' && !entry.headlessKind) return true;
+            }
+            return false;
+        },
+        /** One active task of the kind {@link hasActiveProviderAgentTasks} counts. */
+        isActiveProviderAgentTask: (identity: ClaudeProviderTaskIdentity): boolean => {
+            const entry = tasks.get(keyOf(identity));
+            return entry?.phase === 'active' && !entry.headlessKind;
         },
         hasActiveProviderTask: (identity: ClaudeProviderTaskIdentity): boolean => (
             tasks.get(keyOf(identity))?.phase === 'active'

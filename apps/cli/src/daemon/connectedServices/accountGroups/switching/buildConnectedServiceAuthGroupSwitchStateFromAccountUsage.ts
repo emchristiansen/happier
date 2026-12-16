@@ -10,6 +10,7 @@ import type { ConnectedServiceAuthGroupMemberRuntimeState } from '../selection/s
 import type { ConnectedServiceAuthGroupSwitchState } from './ConnectedServiceAuthGroupSwitchCoordinator';
 import type { ConnectedServiceMemberHoldView } from '../holds/connectedServiceMemberHolds';
 import {
+  applyConnectedServiceAuthGroupUserSelectedActiveMember,
   buildConnectedServiceAuthGroupSwitchStateFromPersistedMemberState,
   mergePersistedMemberRuntimeState,
   normalizeConnectedServiceAuthGroupPolicy,
@@ -121,7 +122,7 @@ export function buildConnectedServiceAuthGroupSwitchStateFromAccountUsage(input:
 
   return {
     kind: 'source_backed',
-    state: {
+    state: applyConnectedServiceAuthGroupUserSelectedActiveMember({
       serviceId: input.group.serviceId,
       groupId: input.group.groupId,
       activeProfileId: input.group.activeProfileId,
@@ -138,7 +139,7 @@ export function buildConnectedServiceAuthGroupSwitchStateFromAccountUsage(input:
       })),
       memberStatesByProfileId,
       memberHolds: input.memberHolds,
-    },
+    }),
     sourceRefsByProfileId,
   };
 }

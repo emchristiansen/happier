@@ -1,3 +1,4 @@
+import type { ConnectedServiceProfileHealth } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import {
   ConnectedServiceMemberHeldAtSwitchAdmissionError,
   readConfiguredConnectedServiceMemberHolds,
@@ -34,7 +35,7 @@ import {
   buildConnectedServiceAuthGroupSwitchStateFromAccountUsage,
   type AccountUsageStoreForAuthGroupSwitchState,
 } from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchStateFromAccountUsage';
-import { buildObservedFailureMemberRuntimeState } from '../accountGroups/memberRuntimeState';
+import { buildObservedFailureMemberRuntimeState, hasAuthenticationFailure } from '../accountGroups/memberRuntimeState';
 import type { AcceptedConnectedServiceAccountVerificationByServiceId } from '../accountTransitions/acceptedConnectedServiceAccountVerification';
 import { createConnectedServiceAuthGenerationApplyFailureError } from './connectedServiceAuthGenerationApplyFailure';
 import type { ConnectedServiceSessionAuthSwitchReason } from './connectedServiceSessionAuthSwitchCore';
@@ -191,7 +192,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
   accountUsageStore?: AccountUsageStoreForAuthGroupSwitchState | null;
   leases?: InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry;
   quotaFreshnessMs: number;
-  resolveRequiredModelIdsForGroup?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) => ReadonlyArray<string>;
+  resolveRequiredModelIdsForGroup?: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string; sessionId?: string }>) => ReadonlyArray<string>;
   consumeAvailableRecoveryCreditForProfile?: (input: Readonly<{
     serviceId: ConnectedServiceId;
     profileId: string;
@@ -244,6 +245,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
     reason: string;
     deadlineAtMs?: number;
   }>) => Promise<ConnectedServiceGroupQuotaProbeResult | void>;
+  resolveProjectedCredentialHealth?: (serviceId: ConnectedServiceId, profileId: string) => ConnectedServiceProfileHealth;
   resolveCredentialRevision?: (
     serviceId: ConnectedServiceId,
     profileId: string | null,
@@ -269,6 +271,9 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
 }>): ConnectedServiceAuthGroupSwitchCoordinator {
   const readMemberHolds = params.readMemberHolds ?? readConfiguredConnectedServiceMemberHolds;
   return new ConnectedServiceAuthGroupSwitchCoordinator({
+    resolveRecipientModels: ({ serviceId, groupId, sessionId }) => params.resolveRequiredModelIdsForGroup?.({
+      serviceId: ConnectedServiceIdSchema.parse(serviceId), groupId, sessionId,
+    }) ?? [],
     readMemberHolds: async (serviceId) => await readMemberHolds(ConnectedServiceIdSchema.parse(serviceId)),
     leases: params.leases ?? new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
     nowMs: params.nowMs,
@@ -321,13 +326,44 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
           unresolvedState.activeProfileId,
         ) ?? null,
       };
-      if (typeof params.api.listConnectedServiceProfiles !== 'function') return state;
+      // The pushed projection is current and costs no read: it supplies each member's health status
+      // and drops a member whose profile is confirmed gone (upstream #1003).
+      const projected = params.resolveProjectedCredentialHealth;
+      let members = state.members;
+      let memberStatesByProfileId = state.memberStatesByProfileId;
+      // A member whose projected health is unresolved (`unknown`, as every member is before the first
+      // snapshot) has no health from the projection; only the profile list can supply it.
+      let projectionLeftHealthUnresolved = false;
+      if (projected) {
+        const next = new Map(memberStatesByProfileId);
+        members = members.filter(({ profileId }) => {
+          const health = projected(serviceId, profileId);
+          if (health.kind === 'present_but_unusable' || health.kind === 'usable') {
+            next.set(profileId, { ...next.get(profileId), credentialHealthStatus: health.status });
+          } else if (health.kind !== 'confirmed_missing') {
+            projectionLeftHealthUnresolved = true;
+          }
+          return health.kind !== 'confirmed_missing';
+        });
+        memberStatesByProfileId = next;
+      }
+      // The projection carries no refresh history, so only the profile list can prove a recorded
+      // authentication failure over (applyProfileCredentialHealthToMemberStates). Read it when there
+      // is no projection, when it left a member's health unresolved, or when a member still carries
+      // such a failure.
+      const needsProfileList = !projected || projectionLeftHealthUnresolved || members.some(({ profileId }) => (
+        hasAuthenticationFailure(memberStatesByProfileId.get(profileId) ?? {})
+      ));
+      if (!needsProfileList || typeof params.api.listConnectedServiceProfiles !== 'function') {
+        return { ...state, members, memberStatesByProfileId };
+      }
       const listConnectedServiceProfiles = params.api.listConnectedServiceProfiles.bind(params.api);
       return {
         ...state,
+        members,
         memberStatesByProfileId: applyProfileCredentialHealthToMemberStates({
-          profileIds: state.members.map((member) => member.profileId),
-          memberStatesByProfileId: state.memberStatesByProfileId,
+          profileIds: members.map((member) => member.profileId),
+          memberStatesByProfileId,
           credentialHealth: await readConnectedServiceProfileCredentialHealth({
             serviceId,
             listConnectedServiceProfiles,
@@ -345,7 +381,10 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       // Admission: holds may have been written while the candidate was being prepared or the
       // apply preflighted. Re-read the canonical store immediately before the active-profile write.
       const admissionHold = resolveConnectedServiceMemberHoldExclusion(
-        await readMemberHolds(serviceId), input.toProfileId, params.nowMs());
+        await readMemberHolds(serviceId), input.toProfileId, params.nowMs(), [
+          ...(params.resolveRequiredModelIdsForGroup?.({ serviceId, groupId: input.groupId }) ?? []),
+          ...(input.requiredModelIds ?? []),
+        ]);
       if (admissionHold) {
         throw new ConnectedServiceMemberHeldAtSwitchAdmissionError({
           serviceId, groupId: input.groupId, profileId: input.toProfileId, exclusion: admissionHold,

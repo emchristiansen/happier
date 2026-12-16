@@ -345,9 +345,14 @@ vi.mock('./localControl/resolveCodexSharedControlSupport', () => ({
 }));
 
 const sharedAppServerDisposeSpy = vi.fn(async () => {});
+let sharedAppServerExitHandler: ((exit: Readonly<{ code: number | null; signal: NodeJS.Signals | null }>) => void) | null = null;
+const sharedAppServerOnExitSpy = vi.fn((handler: (exit: Readonly<{ code: number | null; signal: NodeJS.Signals | null }>) => void) => {
+  sharedAppServerExitHandler = handler;
+});
 const createCodexSharedAppServerSpy = vi.fn<(...args: any[]) => Promise<any>>(async () => ({
   endpoint: 'unix:///tmp/happier-codex-test/private/app-server.sock',
   createClient: vi.fn(),
+  onExit: sharedAppServerOnExitSpy,
   dispose: sharedAppServerDisposeSpy,
 }));
 vi.mock('./appServer/createCodexSharedAppServer', () => ({
@@ -678,6 +683,8 @@ describe('runCodex CodexACP resume behavior', () => {
     createCodexAppServerDaemonProxyClientSpy.mockClear();
     daemonProxyClient.onExit.mockClear();
     daemonProxyExitHandler = null;
+    sharedAppServerOnExitSpy.mockClear();
+    sharedAppServerExitHandler = null;
     createCodexSharedLocalControlSpy.mockClear();
     sharedAppServerDisposeSpy.mockClear();
     sharedLocalControlDisposeSpy.mockClear();
@@ -1624,7 +1631,7 @@ describe('runCodex CodexACP resume behavior', () => {
     };
     createCodexSharedAppServerSpy.mockImplementationOnce(async () => ({
       endpoint: 'unix:///tmp/happier-codex-test/private/app-server.sock',
-      createClient: async () => nativeClient, dispose: sharedAppServerDisposeSpy,
+      createClient: async () => nativeClient, onExit: sharedAppServerOnExitSpy, dispose: sharedAppServerDisposeSpy,
     }));
     const actualRuntime = await vi.importActual<typeof import('./appServer/runtime')>('./appServer/runtime');
     createCodexAppServerRuntimeSpy.mockImplementationOnce((params) =>
@@ -1794,14 +1801,61 @@ describe('runCodex CodexACP resume behavior', () => {
 
     const runtimeArgs = createCodexAppServerRuntimeSpy.mock.calls[0]?.[0] as {
       createClient?: () => Promise<unknown>;
+      onProviderExit?: (failure: Error) => void;
     } | undefined;
     await expect(runtimeArgs?.createClient?.()).resolves.toBe(daemonProxyClient);
-    expect(daemonProxyClient.onExit).toHaveBeenCalledOnce();
-    expect(daemonProxyExitHandler).toBeTypeOf('function');
+    // The runtime reports the proxy client's exit, as it does for every transport.
+    expect(daemonProxyClient.onExit).not.toHaveBeenCalled();
+    expect(runtimeArgs?.onProviderExit).toBeTypeOf('function');
 
     const processExitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     try {
-      await daemonProxyExitHandler!(new Error('native Codex app-server stopped'));
+      runtimeArgs!.onProviderExit!(new Error('native Codex app-server stopped'));
+      await vi.waitFor(() => {
+        expect(processExitSpy).toHaveBeenCalledWith(0);
+      });
+    } finally {
+      processExitSpy.mockRestore();
+      delete process.env.HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS;
+    }
+  });
+
+  it.each(['shared', 'stdio'] as const)('ends the runner when the %s app-server process exits', async (transport) => {
+    process.env.HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS = '60000';
+    resolveCodexSharedControlSupportSpy.mockResolvedValueOnce(transport === 'shared'
+      ? { ok: true as const, version: '0.153.4' }
+      : { ok: false as const, reason: 'unsupported-runtime' as const });
+    resolveRunnerMcpServersSpy.mockResolvedValueOnce({
+      happierMcpServer: { url: 'http://127.0.0.1:0', stop: vi.fn() },
+      mcpServers: {},
+    });
+    sessionInputConsumerWaitForNextInputImpl = async () => {
+      throw new Error(`stop-after-${transport}-server-start`);
+    };
+
+    const { runCodex } = await import('./runCodex');
+    await runCodex({
+      credentials: { token: 'test' } as Credentials,
+      startedBy: 'daemon',
+      startingMode: 'remote',
+      codexBackendMode: 'appServer',
+    } as any).catch(() => undefined);
+
+    const runtimeArgs = createCodexAppServerRuntimeSpy.mock.calls[0]?.[0] as {
+      onProviderExit?: (failure: Error) => void;
+    } | undefined;
+    expect(runtimeArgs?.onProviderExit).toBeTypeOf('function');
+    if (transport === 'shared') {
+      // The server process is watched for the runner's life, apart from any client's connection.
+      expect(sharedAppServerOnExitSpy).toHaveBeenCalledOnce();
+    } else {
+      expect(createCodexSharedAppServerSpy).not.toHaveBeenCalled();
+    }
+
+    const processExitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    try {
+      if (transport === 'shared') sharedAppServerExitHandler!({ code: null, signal: 'SIGKILL' });
+      else runtimeArgs!.onProviderExit!(new Error('Codex app-server exited before completing the request'));
       await vi.waitFor(() => {
         expect(processExitSpy).toHaveBeenCalledWith(0);
       });

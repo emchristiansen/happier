@@ -12,16 +12,17 @@ export type ConnectHoldCommand =
   | Readonly<{ kind: 'help' }>
   | Readonly<{ kind: 'list'; json: boolean }>
   | Readonly<{ kind: 'set'; hold: ConnectedServiceMemberHold; json: boolean }>
-  | Readonly<{ kind: 'release'; serviceId: string; profileId: string; json: boolean }>;
+  | Readonly<{ kind: 'release'; serviceId: string; profileId: string; model?: string; json: boolean }>;
 
 export const CONNECT_HOLD_USAGE = `Usage:
-  happier connect hold set --service <serviceId> --profile <profileId> --reason <text> --source <text> (--until <ISO time|epoch ms> | --until-released) [--json]
-  happier connect hold release --service <serviceId> --profile <profileId> [--json]
+  happier connect hold set --service <serviceId> --profile <profileId> [--model <family>] --reason <text> --source <text> (--until <ISO time|epoch ms> | --until-released) [--json]
+  happier connect hold release --service <serviceId> --profile <profileId> [--model <family>] [--json]
   happier connect hold list [--json]
 
-A hold keeps ordinary account-group selection, failover and spawn off one connected-service profile
-in every group that contains it, without changing the member's enabled flag or the account. An
---until hold stops applying at that time; an --until-released hold applies until released.`;
+A hold excludes a profile from ordinary selection, failover and spawn in every group containing it.
+Use --model fable to set or release only the Fable hold while keeping other holds intact.
+An --until hold expires at the specified time.
+An --until-released hold applies until released.`;
 
 function readFlag(args: ReadonlyArray<string>, name: string): string | null {
   const index = args.indexOf(name);
@@ -48,6 +49,8 @@ function parseUntilMs(raw: string): number {
 
 export function parseConnectHoldArgs(args: ReadonlyArray<string>, nowMs: number): ConnectHoldCommand {
   const [action, ...rest] = args;
+  const model = readFlag(rest, '--model')?.toLowerCase();
+  const scope = model ? { model } : {};
   const json = rest.includes('--json');
   switch (action) {
     case undefined:
@@ -61,7 +64,7 @@ export function parseConnectHoldArgs(args: ReadonlyArray<string>, nowMs: number)
       return {
         kind: 'release',
         serviceId: ConnectedServiceIdSchema.parse(requireFlag(rest, '--service')),
-        profileId: requireFlag(rest, '--profile'),
+        profileId: requireFlag(rest, '--profile'), ...scope,
         json,
       };
     case 'set': {
@@ -78,7 +81,7 @@ export function parseConnectHoldArgs(args: ReadonlyArray<string>, nowMs: number)
         kind: 'set',
         hold: ConnectedServiceMemberHoldSchema.parse({
           serviceId: ConnectedServiceIdSchema.parse(requireFlag(rest, '--service')),
-          profileId: requireFlag(rest, '--profile'),
+          profileId: requireFlag(rest, '--profile'), ...scope,
           reason: requireFlag(rest, '--reason'),
           source: requireFlag(rest, '--source'),
           heldAtMs: nowMs,
@@ -97,7 +100,7 @@ function describeHold(hold: ConnectedServiceMemberHold, nowMs: number): string {
     ? 'until released'
     : `until ${new Date(hold.lifetime.untilMs).toISOString()}`;
   const status = isConnectedServiceMemberHoldActive(hold, nowMs) ? 'active' : 'expired';
-  return `${hold.serviceId}/${hold.profileId}: ${status}, ${lifetime}; reason: ${hold.reason}; source: ${hold.source}; held at ${new Date(hold.heldAtMs).toISOString()}`;
+  return `${hold.serviceId}/${hold.profileId}${hold.model ? ` (${hold.model})` : ''}: ${status}, ${lifetime}; reason: ${hold.reason}; source: ${hold.source}; held at ${new Date(hold.heldAtMs).toISOString()}`;
 }
 
 export async function runConnectHoldCommand(input: Readonly<{
@@ -132,14 +135,17 @@ export async function runConnectHoldCommand(input: Readonly<{
       return;
     }
     case 'release': {
-      const { released } = await store.release({ serviceId: command.serviceId, profileId: command.profileId });
+      const { released, remainingModels } = await store.release({ serviceId: command.serviceId, profileId: command.profileId, model: command.model });
       if (command.json) {
-        input.write(JSON.stringify({ released }, null, 2));
+        input.write(JSON.stringify({ released, remainingModels }, null, 2));
         return;
       }
       input.write(released
         ? `Released hold ${describeHold(released, input.nowMs)}`
         : `No hold for ${command.serviceId}/${command.profileId}.`);
+      if (remainingModels?.length) {
+        input.write('Family holds remain for ' + remainingModels.join(', ') + '.');
+      }
       return;
     }
   }

@@ -1,8 +1,12 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+
 import { db, isPrismaErrorCode } from '@/storage/db';
 import { randomKeyNaked } from '@/utils/keys/randomKeyNaked';
 
 const RETENTION_SWEEP_LOCK_KEY = 'server.retention.sweep';
-const MIN_LOCK_TTL_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s; a lease that ends early lets a second sweeper in.
+// The real caller asks for 30 minutes, so only the floor moves.
+const MIN_LOCK_TTL_MS = TIMEOUT_FLOOR_MS;
 
 export async function acquireRetentionSweepLock(params: {
     ttlMs: number;

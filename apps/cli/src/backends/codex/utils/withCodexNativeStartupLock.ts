@@ -1,7 +1,8 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { userInfo } from 'node:os';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 import { logger } from '@/ui/logger';
@@ -9,21 +10,24 @@ import { withJsonOwnerFileLock } from '@/utils/fs/jsonOwnerFileLock';
 import { writeGeneratedTextAtomicallyIfChanged } from '@/utils/fs/writeGeneratedTextAtomicallyIfChanged';
 import { resolveConfiguredCodexHome } from './resolveConfiguredCodexHome';
 import { parseCodexVersionInfo } from '../mcp/version';
+import { resolveCodexSqliteLaunch, type CodexSqliteLaunch } from '../connectedServices/codexStateFileNames';
 
 type StartupConfiguration = Readonly<{
   processEnv: NodeJS.ProcessEnv;
   cwd?: string;
   configOverrides?: readonly string[];
+  runtimeStore?: CodexSqliteLaunch | null;
   versionOutput: string;
 }>;
 
 /**
  * The version only selects warm-start admission; unknown keeps the global startup lock. An
  * app-server override need not terminate a separate `--version` invocation, so discovery must
- * not become an unbounded launch prerequisite. Like the 5s local shared-control endpoint lock,
- * this is far above a healthy local reply yet small beside the 60s startup RPC budget.
+ * not become an unbounded launch prerequisite.
+ * Eric, 2026-12-09: timeouts are at least 60 s. It was 5 s, which on a loaded host left the version unknown
+ * and kept the global startup lock; the probe runs before the startup RPC budget starts.
  */
-const CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS = 5_000;
+const CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * How long a stopped probe may take to release its output pipe. SIGKILL cannot be ignored, so a
@@ -39,6 +43,8 @@ export async function readCodexNativeStartupVersion(
   processEnv: NodeJS.ProcessEnv,
   cwd?: string,
   signal?: AbortSignal,
+  /** Tests only pass a shorter deadline; production uses CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS. */
+  timeoutMs: number = CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS,
 ): Promise<string> {
   if (!processEnv.CODEX_SQLITE_HOME || process.platform !== 'linux' || signal?.aborted) return '';
   const appServerIndex = invocation.args.indexOf('app-server');
@@ -119,7 +125,7 @@ export async function readCodexNativeStartupVersion(
       } catch {
         // A failing diagnostic sink must not surface from the timer.
       }
-    }, CODEX_NATIVE_STARTUP_VERSION_TIMEOUT_MS);
+    }, timeoutMs);
     signal?.addEventListener('abort', stop, { once: true });
   });
 }
@@ -164,7 +170,7 @@ async function isWarm(root: string, markerPath: string, version: string): Promis
 /** Exclude first native initialization/migration while leaving warm starts independent. */
 export async function withCodexNativeStartupLock<TResult>(
   timeoutMs: number,
-  initialize: (configOverrides: readonly string[]) => Promise<TResult>,
+  initialize: (configOverrides: readonly string[], store: CodexSqliteLaunch | null) => Promise<TResult>,
   signal?: AbortSignal,
   configuration?: StartupConfiguration,
 ): Promise<TResult> {
@@ -172,14 +178,15 @@ export async function withCodexNativeStartupLock<TResult>(
   const parsed = configuration ? parseCodexVersionInfo(configuration.versionOutput) : null;
   const version = parsed?.parsed && !parsed.prereleaseTag && /^codex(?:-cli)?\s+v?\d+\.\d+\.\d+\s*$/iu.test(configuration?.versionOutput.trim() ?? '')
     ? `${parsed.major}.${parsed.minor}.${parsed.patch}` : null;
-  const sqliteHome = configuration?.processEnv.CODEX_SQLITE_HOME;
-  const callerSelectedSqliteHome = configuration?.configOverrides?.some(value => /^\s*sqlite_home\s*=/u.test(value));
-  const requestedRoot = sqliteHome && isAbsolute(sqliteHome) && !callerSelectedSqliteHome ? sqliteHome : null;
-  const root = configuration && version && requestedRoot ? await resolveStartupRoot(configuration, requestedRoot) : null;
+  const cwd = configuration?.cwd ?? process.cwd();
+  const store = configuration
+    ? configuration.runtimeStore ?? await resolveCodexSqliteLaunch({ env: configuration.processEnv, cwd, configOverrides: configuration.configOverrides })
+    : null;
+  const root = configuration && version && store?.sqliteHome ? await resolveStartupRoot(configuration, store.sqliteHome) : null;
   // Auth/config uncertainty retains global exclusion, but the materializer's
   // projection must still beat copied relative sqlite_home configuration.
   // Managed native requirements can override this pin, so it is not root proof.
-  const launchRoot = root ?? requestedRoot;
+  const launchRoot = store?.launchPin;
   const overrides = [...(configuration?.configOverrides ?? []), ...(launchRoot ? [`sqlite_home=${JSON.stringify(launchRoot)}`] : [])];
   // Unresolved native config can select any SQLite root; cold/migrating starts
   // therefore share the OS-user lock. Resolved warm starts still skip admission.
@@ -187,7 +194,7 @@ export async function withCodexNativeStartupLock<TResult>(
   const markerPath = join(root ?? userInfo().homedir, '.happier-codex-native-startup.version');
   if (root && version && await isWarm(root, markerPath, version)) {
     signal?.throwIfAborted();
-    return await initialize(overrides);
+    return await initialize(overrides, store);
   }
   return await withJsonOwnerFileLock({
     lockPath,
@@ -199,7 +206,7 @@ export async function withCodexNativeStartupLock<TResult>(
     signal,
     onWait: (info) => logger.infoFile('[CodexNativeStartupLock] Waiting for native startup lock', info),
   }, async () => {
-    const result = await initialize(overrides);
+    const result = await initialize(overrides, store);
     if (root && version) {
       await writeGeneratedTextAtomicallyIfChanged({ path: markerPath, contents: `${version}\n`, mode: 0o600 })
         .catch(() => { logger.infoFile('[CodexNativeStartupLock] Could not record successful native startup version'); });

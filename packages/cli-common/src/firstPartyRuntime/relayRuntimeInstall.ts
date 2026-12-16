@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -40,7 +41,8 @@ const RELAY_RUNTIME_PERSISTENT_ROOT_ENTRIES = new Set([
 ]);
 const DEFAULT_RELAY_RUNTIME_INSTALL_HEALTHCHECK_TIMEOUT_MS = 120_000;
 const MAX_RELAY_RUNTIME_INSTALL_HEALTHCHECK_TIMEOUT_MS = 600_000;
-const RELAY_RUNTIME_STARTUP_RECEIPT_WAIT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10 s; an attestation that arrives later failed the install.
+const RELAY_RUNTIME_STARTUP_RECEIPT_WAIT_MS = TIMEOUT_FLOOR_MS;
 const RELAY_RUNTIME_STARTUP_RECEIPT_POLL_MS = 100;
 const SERVER_STARTUP_RECEIPT_PATH_ENV = 'HAPPIER_SERVER_STARTUP_RECEIPT_PATH';
 const SERVER_STARTUP_RECEIPT_NONCE_ENV = 'HAPPIER_SERVER_STARTUP_RECEIPT_NONCE';

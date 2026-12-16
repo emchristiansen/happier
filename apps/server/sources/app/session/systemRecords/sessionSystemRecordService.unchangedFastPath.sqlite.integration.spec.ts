@@ -1,10 +1,20 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The test sets short HAPPIER_DB_TX_* values; read them without the production 60 s floor.
+vi.mock("@/storage/sqliteTransactionConfig", async (importOriginal) =>
+    (await import("@/testkit/sqliteTransactionConfigTestFloor")).withTestTimeoutFloor(importOriginal));
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
 import { db } from "@/storage/db";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
-import { upsertSessionSystemRecord, type UpsertSessionSystemRecordParams } from "./sessionSystemRecordService";
+import {
+    getLatestSessionSystemRecord,
+    getSessionSystemRecord,
+    listSessionSystemRecords,
+    upsertSessionSystemRecord,
+    type UpsertSessionSystemRecordParams,
+} from "./sessionSystemRecordService";
 
 type InteractiveTransactionBoundary = <T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
@@ -106,9 +116,8 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
             data: {
                 tag: `tag-ssr-${randomUUID()}`,
                 accountId: account.id,
-                metadata: "meta",
+                content: { create: { metadata: "meta", agentState: null } },
                 metadataVersion: 0,
-                agentState: null,
                 agentStateVersion: 0,
             },
             select: { id: true },
@@ -137,6 +146,37 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
         expect(unchanged).toEqual({ ok: true, didCreate: false, didUpdate: false, record: created.record });
     });
 
+    it("lists, gets and reads the latest record without opening a transaction", async () => {
+        const params = await createRecordParams();
+        const created = await upsertSessionSystemRecord(params);
+        if (!created.ok) throw new Error("expected the record to be created");
+
+        const reads = await withTransactionBoundary("unavailable", async (boundary) => {
+            const listed = await listSessionSystemRecords({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+            });
+            const got = await getSessionSystemRecord({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+                localId: params.localId,
+            });
+            const latest = await getLatestSessionSystemRecord({
+                actorUserId: params.actorUserId,
+                sessionId: params.sessionId,
+                namespace: params.namespace,
+                kind: params.kind,
+            });
+            expect(boundary.attempts()).toBe(0);
+            return { listed, got, latest };
+        });
+        expect(reads.listed).toMatchObject({ ok: true, records: [created.record], nextCursor: null });
+        expect(reads.got).toEqual({ ok: true, record: created.record });
+        expect(reads.latest).toEqual({ ok: true, record: created.record });
+    });
+
     it("answers an unchanged record while transactions are unavailable", async () => {
         const params = await createRecordParams();
         const created = await upsertSessionSystemRecord(params);
@@ -158,9 +198,19 @@ describe("upsertSessionSystemRecord: unchanged records skip the transaction", ()
         });
         expect(updated).toMatchObject({ ok: true, didCreate: false, didUpdate: true, record: { content: { t: "encrypted", c: "cipher-2" } } });
 
-        await expect(withTransactionBoundary("unavailable", async () =>
-            await upsertSessionSystemRecord({ ...params, content: { t: "encrypted", c: "cipher-3" } })))
-            .resolves.toEqual({ ok: false, error: "internal" });
+        // An unavailable write connection is waited for, not failed: the write keeps asking, and commits
+        // once transactions start again.
+        let settled = false;
+        // `withTransactionBoundary` restores the real boundary when its callback returns; the pending write
+        // is returned inside an object so that the callback does not wait for it.
+        const { write } = await withTransactionBoundary("unavailable", async (boundary) => {
+            const pending = upsertSessionSystemRecord({ ...params, content: { t: "encrypted", c: "cipher-3" } });
+            void pending.then(() => { settled = true; }, () => { settled = true; });
+            await vi.waitFor(() => expect(boundary.attempts()).toBeGreaterThan(2), { timeout: 10_000, interval: 20 });
+            expect(settled).toBe(false);
+            return { write: pending };
+        });
+        await expect(write).resolves.toMatchObject({ ok: true, didUpdate: true, record: { content: { t: "encrypted", c: "cipher-3" } } });
     });
 
     it("still writes changed content through the transaction when the optional read fails once", async () => {

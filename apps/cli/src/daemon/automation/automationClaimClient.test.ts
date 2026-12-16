@@ -30,7 +30,7 @@ describe('createAutomationClaimClient', () => {
       expect.stringMatching(/\/v2\/automations\/daemon\/assignments$/),
       expect.objectContaining({
         params: { machineId: 'machine-1' },
-        timeout: 15_000,
+        timeout: 60_000,
         headers: expect.objectContaining({
           Authorization: 'Bearer token-123',
           'Content-Type': 'application/json',
@@ -52,7 +52,7 @@ describe('createAutomationClaimClient', () => {
         leaseDurationMs: 45_000,
       },
       expect.objectContaining({
-        timeout: 15_000,
+        timeout: 60_000,
         headers: expect.objectContaining({
           Authorization: 'Bearer token-abc',
           'Content-Type': 'application/json',

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const LIMITER_DIRECTORY_NAME = '.happier-action-slots';
 const OWNER_FILE_NAME = 'owner.json';
-const OWNERLESS_SLOT_STALE_MS = 30_000;
+// Age after which an ownerless action slot is reclaimed by another process. Eric, 2026-12-09: timeouts are at least
+// 60 s. Was 30 s, which let a slow owner that had not yet written its owner file lose its slot.
+const OWNERLESS_SLOT_STALE_MS = TIMEOUT_FLOOR_MS;
 const MIN_CONTENTION_BACKOFF_MS = 5;
 const MAX_CONTENTION_BACKOFF_MS = 50;
 

@@ -1,7 +1,9 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+// TIMEOUT_FLOOR_MS (Eric, 2026-12-09: timeouts are at least 60 s); this package does not depend on @happier-dev/protocol.
+// Was 30 s of socket idleness, after which an asset download fails with ETIMEDOUT and is retried.
+const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
 
 type HeaderMap = Readonly<Record<string, string>>;

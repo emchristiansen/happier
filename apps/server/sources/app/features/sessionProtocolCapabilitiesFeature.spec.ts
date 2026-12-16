@@ -48,13 +48,14 @@ const predecessorFeaturesResponseSchema = z.preprocess((raw: unknown): unknown =
 }));
 
 describe('session protocol capability payload', () => {
-    it('advertises Runtime Activity and Pending-input independently', () => {
+    it('advertises Runtime Activity, Pending-input and terminal handoff independently', () => {
         expect(resolveSessionProtocolCapabilitiesFeature()).toEqual({
             capabilities: {
                 session: {
                     runtimeActivity: { protocolVersion: 2 },
                     pendingInput: { protocolVersion: 2 },
                     pendingInputExactLocalId: { protocolVersion: 1 },
+                    pendingTerminalHandoff: true,
                 },
             },
         });

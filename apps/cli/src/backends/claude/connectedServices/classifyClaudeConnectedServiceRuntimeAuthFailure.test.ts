@@ -16,6 +16,12 @@ const selection = {
 };
 
 describe('classifyClaudeConnectedServiceRuntimeAuthFailure', () => {
+  it('recognizes explicit OAuth revocation without a status code', () => {
+    expect(classifyClaudeConnectedServiceRuntimeAuthFailure({
+      error: { message: 'OAuth token has been revoked' }, selection,
+    })).toMatchObject({ kind: 'auth_expired' });
+  });
+
   it('classifies Claude 401 authentication errors as credential auth failures', () => {
     const classification = classifyClaudeConnectedServiceRuntimeAuthFailure({
       error: {

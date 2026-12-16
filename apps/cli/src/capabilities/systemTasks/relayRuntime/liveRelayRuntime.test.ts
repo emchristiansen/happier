@@ -4,6 +4,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// Lets one test lower the 60 s timeout floor (TIMEOUT_FLOOR_MS; Eric, 2026-12-09) so its timeout path runs in test time.
+const timeoutFloor = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+vi.mock('@happier-dev/protocol', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@happier-dev/protocol')>();
+  return {
+    ...actual,
+    get TIMEOUT_FLOOR_MS() {
+      return timeoutFloor.ms ?? actual.TIMEOUT_FLOOR_MS;
+    },
+  };
+});
+
 const trackedEnvKeys = [
   'HOME',
   'USERPROFILE',
@@ -158,6 +170,7 @@ describe('readLiveRelayRuntimeStatus', () => {
   });
 
   it('resolves ~/ self-host install and config overrides before reading runtime state', async () => {
+    timeoutFloor.ms = 1_000;
     const scopedHomeDir = await mkdtemp(path.join(tmpdir(), 'happier-relay-runtime-home-'));
     const installRoot = path.join(scopedHomeDir, 'self-host', 'install');
     const configDir = path.join(scopedHomeDir, 'self-host', 'config');
@@ -194,6 +207,7 @@ describe('readLiveRelayRuntimeStatus', () => {
       expect(status.version).toBe('1.2.3');
       expect(status.health.url).toContain(':4321/');
     } finally {
+      timeoutFloor.ms = undefined;
       await rm(scopedHomeDir, { recursive: true, force: true });
     }
   });

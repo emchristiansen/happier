@@ -87,7 +87,7 @@ describe("v2 session list initial page: merged active rows (SQLite integration)"
                 id: params.id,
                 accountId: params.accountId,
                 tag: `tag-${params.id}`,
-                metadata: params.metadata ?? "{}",
+                content: { create: { metadata: params.metadata ?? "{}" } },
                 meaningfulActivityAt: new Date(params.activityAt),
                 createdAt: new Date(params.activityAt),
                 active: params.active ?? false,

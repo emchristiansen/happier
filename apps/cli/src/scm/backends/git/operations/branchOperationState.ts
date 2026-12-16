@@ -6,13 +6,14 @@ import type { ScmOperationState } from '@happier-dev/protocol';
 import { runScmCommand } from '../../../runtime';
 import type { ScmBackendContext } from '../../../types';
 import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 async function resolveGitStatePath(context: ScmBackendContext, statePath: string): Promise<string | null> {
     const result = await runScmCommand({
         bin: 'git',
         cwd: context.cwd,
         args: ['rev-parse', '--git-path', statePath],
-        timeoutMs: 10_000,
+        timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     if (!result.success) return null;

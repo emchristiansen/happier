@@ -1,4 +1,4 @@
-import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
+import { requiredSubscriptionWindow, resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceQuotaMeterV1,
@@ -100,7 +100,11 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   selection?: ConnectedServiceAuthGroupQuotaLimitSelectionV1;
   group?: PlacementGroup;
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
-  const selectedMeters = selectConnectedServiceAuthGroupQuotaMeters(input.meters, input.selection);
+  const selected = selectConnectedServiceAuthGroupQuotaMeters(input.meters, input.selection);
+  const requiredWindow = requiredSubscriptionWindow(input.group);
+  // A telemetry selection cannot waive a subscription window.
+  const selectedMeters = requiredWindow ? input.meters.filter(meter =>
+    selected.includes(meter) || requiredWindow(meter.meterId, resolveConnectedServiceQuotaMeterModelScope(meter))) : selected;
   // Credits are not an allowance: they never set the effective meter or its reset, and only
   // decide whether a spent account still serves work.
   const creditMeters = selectedMeters.filter(isConnectedServiceQuotaCreditMeter);

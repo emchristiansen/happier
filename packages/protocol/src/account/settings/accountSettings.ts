@@ -10,6 +10,10 @@ import {
   ConnectedServicesDefaultAuthByAgentIdV1Schema,
   ConnectedServicesAdditionalDefaultAuthByAgentIdV1Schema,
   ConnectedServicesProviderStateSharingSettingsV1Schema,
+  ConnectedServicesAccountStatusByAgentIdV1Schema,
+  DEFAULT_CONNECTED_SERVICES_ACCOUNT_STATUS_BY_AGENT_ID_V1,
+  ConnectedServicesAccountUsageReadsByServiceIdV1Schema,
+  DEFAULT_CONNECTED_SERVICES_ACCOUNT_USAGE_READS_BY_SERVICE_ID_V1,
   DEFAULT_CONNECTED_SERVICES_DEFAULT_AUTH_BY_AGENT_ID_V1,
   DEFAULT_CONNECTED_SERVICES_PROVIDER_STATE_SHARING_SETTINGS_V1,
   type ConnectedServicesDefaultAuthByAgentIdV1,
@@ -152,6 +156,10 @@ export const DEFAULT_ACTIONS_SETTINGS_V1: ActionsSettingsV1 = ActionsSettingsV1S
     'session.terminalComposer.clear': { disabledSurfaces: ['session_agent'] },
     'session.pendingInput.interruptAndRun': { disabledSurfaces: ['session_agent'] },
     'session.pendingInput.markHandled': { disabledSurfaces: ['session_agent'] },
+    // Plans & Supporter: agents ask first only for money, public exposure and third-party writes.
+    'billing.checkout.open': { approvalRequiredSurfaces: ['session_agent', 'mcp'] },
+    'supporter.profile.update': { approvalRequiredSurfaces: ['session_agent', 'mcp'] },
+    'supporter.ring.set': { approvalRequiredSurfaces: ['session_agent', 'mcp'] },
   },
 });
 
@@ -306,12 +314,6 @@ export type UsageLimitRecoverySettingsV1 = z.infer<typeof UsageLimitRecoverySett
 export const DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1: UsageLimitRecoverySettingsV1 =
   UsageLimitRecoverySettingsV1Schema.parse({});
 
-export const SESSION_PENDING_QUEUE_DRAIN_MODES = ['one_at_a_time', 'drain_all'] as const;
-export const DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE = 'one_at_a_time' as const;
-export const SessionPendingQueueDrainModeSchema = lazySchema(() => z
-  .enum(SESSION_PENDING_QUEUE_DRAIN_MODES)
-  .catch(DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE));
-export type SessionPendingQueueDrainMode = z.infer<typeof SessionPendingQueueDrainModeSchema>;
 
 export const SESSION_PENDING_QUEUE_DELIVERY_TIMINGS = ['after_foreground_ready', 'after_runtime_idle'] as const;
 export const DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING = 'after_foreground_ready' as const;
@@ -382,7 +384,6 @@ export const AccountSettingsSchema = lazySchema(() => z.preprocess(
       notificationsSettingsV1: NotificationsSettingsV1Schema.default(DEFAULT_NOTIFICATIONS_SETTINGS_V1),
       usageLimitRecoverySettingsV1: UsageLimitRecoverySettingsV1Schema.default(DEFAULT_USAGE_LIMIT_RECOVERY_SETTINGS_V1),
       executionRunsNotifyParentOnCompletionDefault: z.boolean().default(false),
-      sessionPendingQueueDrainMode: SessionPendingQueueDrainModeSchema.default(DEFAULT_SESSION_PENDING_QUEUE_DRAIN_MODE),
       sessionPendingQueueDeliveryTiming: SessionPendingQueueDeliveryTimingSchema.default(
         DEFAULT_SESSION_PENDING_QUEUE_DELIVERY_TIMING,
       ),
@@ -397,6 +398,12 @@ export const AccountSettingsSchema = lazySchema(() => z.preprocess(
         ConnectedServicesProviderStateSharingSettingsV1Schema.default(
           DEFAULT_CONNECTED_SERVICES_PROVIDER_STATE_SHARING_SETTINGS_V1,
         ),
+      connectedServicesAccountStatusByAgentIdV1: ConnectedServicesAccountStatusByAgentIdV1Schema.default(
+        DEFAULT_CONNECTED_SERVICES_ACCOUNT_STATUS_BY_AGENT_ID_V1,
+      ),
+      connectedServicesAccountUsageReadsByServiceIdV1: ConnectedServicesAccountUsageReadsByServiceIdV1Schema.default(
+        DEFAULT_CONNECTED_SERVICES_ACCOUNT_USAGE_READS_BY_SERVICE_ID_V1,
+      ),
       notificationChannelsV1: NotificationChannelsV1Schema.default([
         deriveExpoPushNotificationChannelFromLegacySettings(DEFAULT_NOTIFICATIONS_SETTINGS_V1),
       ]),

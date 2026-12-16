@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { TerminalControlPort } from '@/integrations/terminalHost/controlTypes';
 
 import { captureScreenState, doesClaudeOwnedTextMatchCapture, hasUnsupportedClaudeNativeTextControls, sendResultToFailure } from './controlRuntime';
@@ -164,7 +165,7 @@ export async function answerClaudeUnifiedRegisteredDialog(params: Readonly<{
   params.onSubmitted?.();
   if (params.verifyAfterSubmit === false && dialog.kind !== 'native') return { status: 'answered' };
   const pollIntervalMs = Math.max(1, params.verifyPollIntervalMs ?? 25);
-  const timeoutMs = Math.max(pollIntervalMs, params.verifyPollTimeoutMs ?? 2_000);
+  const timeoutMs = Math.max(pollIntervalMs, params.verifyPollTimeoutMs ?? TIMEOUT_FLOOR_MS); // Eric, 2026-12-09: timeouts are at least 60 s (was 2 s).
   const polls = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
   for (let poll = 0; poll < polls; poll += 1) {
     await params.wait(poll === 0 ? params.settleMs : pollIntervalMs);

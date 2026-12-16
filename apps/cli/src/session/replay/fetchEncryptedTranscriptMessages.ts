@@ -1,9 +1,12 @@
 import axios from 'axios';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { createAuthenticationHttpStatusError, isAuthenticationStatus } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 
-export const DEFAULT_TRANSCRIPT_FETCH_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; a page that timed out was fetched again by the replay walk.
+// The replay walk's own deadline, configuration.replaySeedTranscriptDeadlineMs, must stay above this.
+export const DEFAULT_TRANSCRIPT_FETCH_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 // Released server-v0.2.1 caps each messages page at 500 rows.
 export const MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE = 500;
 const MAX_NATIVE_TIMER_DELAY_MS = 2_147_483_647;

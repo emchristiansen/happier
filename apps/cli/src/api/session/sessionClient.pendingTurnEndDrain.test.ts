@@ -2316,6 +2316,38 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect((client as any).agentQueueEchoSuppressedLocalIds.has(localId)).toBe(true);
   });
 
+  it('lets an unresolved steer claim leave the next steer to the server claim rule', async () => {
+    const client = await createClient({
+      latestTurnStatus: 'in_progress',
+      pendingCount: 3,
+      pendingVersion: 1,
+    });
+    const claimWithProviderAction = async (localId: string, providerAction: 'steer' | 'send') => {
+      const materialized = createProviderDeliveryMaterializeResult(localId);
+      materializeNextMock.mockResolvedValueOnce({
+        ...materialized,
+        pendingQueueState: { known: true, pendingCount: 3, pendingBlockedCount: 0, pendingVersion: 2 },
+        message: {
+          ...materialized.message,
+          requestedAction: { v: 1 as const, kind: providerAction === 'steer' ? 'steer_if_active' as const : 'enqueue' as const },
+          providerAction,
+        },
+      });
+      await expect(client.materializeNextPendingMessageSafely({
+        reconcileWhenEmpty: 'force',
+        activeTurnSteerability: 'steerable',
+      })).resolves.toMatchObject({ type: 'materialized', localId });
+    };
+
+    // The provider queues steers natively, so an unaccepted steer does not hold back the next one.
+    await claimWithProviderAction('held-steer', 'steer');
+    expect(client.shouldAttemptPendingMaterialization({ activeTurnSteerability: 'steerable' })).toBe(true);
+
+    // Any other unresolved claim keeps one provider invocation at a time.
+    await claimWithProviderAction('held-send', 'send');
+    expect(client.shouldAttemptPendingMaterialization({ activeTurnSteerability: 'steerable' })).toBe(false);
+  });
+
   it('preserves unresolved-head backpressure instead of reporting no pending work', async () => {
     const client = await createClient({
       latestTurnStatus: 'completed',
@@ -3417,6 +3449,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(infoSpy).toHaveBeenCalledWith('[pendingQueue] provider acceptance handoff', expect.objectContaining({
       sessionId: 's1', localId, stage: 'settlement_admitted', canonicalCustody: true,
+      sent_at: new Date(1000).toISOString(),
       producerGeneration: expect.any(Number), sessionConnectionEpoch: expect.any(Number),
     }));
     expect(warningSpy).toHaveBeenCalledWith('[pendingQueue] accepted provider settlement remains unresolved', expect.objectContaining({
@@ -4832,6 +4865,78 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(client.hasCanonicalPendingProviderInputDelivery('watchdog-original')).toBe(false);
   });
 
+  // The re-offer loop of 2026-12-10: Claude was in a long turn, the 120 s timer reported every
+  // queued input uncertain, and the server re-offered each copy to the same busy provider.
+  it('does not report custody uncertain while the bound provider is in a turn, and does once the turn ends', async () => {
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult('queued-in-turn', 2));
+    blockPendingDeliveryMock.mockResolvedValueOnce({
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 1, pendingVersion: 3 },
+    });
+    await client.materializeNextPendingMessageSafely();
+    await client.sessionTurnLifecycle.beginTurn({ provider: 'claude' });
+    // Three timeouts pass while the provider holds the input in its turn.
+    await vi.advanceTimersByTimeAsync(3 * 120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    expect(client.hasCanonicalPendingProviderInputDelivery('queued-in-turn')).toBe(true);
+    await client.sessionTurnLifecycle.cancelTurn({ provider: 'claude' });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith({
+      token: 'tok', sessionId: 's1', localId: 'queued-in-turn', reason: 'delivery_outcome_uncertain',
+    });
+  });
+
+  it('does not report a re-offered copy uncertain while the provider it went to is still bound', async () => {
+    const copy = 'send-as-new-6e9d715b67cdd1c5dbaf0ffa88cc69cb8b258f1826257e2279ecd91a39ce68b6';
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult(copy, 2));
+    await client.materializeNextPendingMessageSafely();
+    // No turn is active: an original row would be reported uncertain here (the test above).
+    await vi.advanceTimersByTimeAsync(5 * 120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    expect(client.hasCanonicalPendingProviderInputDelivery(copy)).toBe(true);
+    confirmProviderInputAccepted(client, copy);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.hasPendingProviderInputAcceptance(copy)).toBe(true);
+  });
+
+  it('lets later rows pass a held re-offered copy, and reports the copy uncertain once its provider is replaced', async () => {
+    const copy = 'send-as-new-21325f58593af10c3bc0814fb816356811239ca4e5ad18b5d8f78c32e305d241';
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 2, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    materializeNextMock
+      .mockResolvedValueOnce(createProviderDeliveryMaterializeResult(copy, 2))
+      .mockResolvedValueOnce(createProviderDeliveryMaterializeResult('later-row', 3));
+    blockPendingDeliveryMock.mockResolvedValueOnce({
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 1, pendingVersion: 4 },
+    });
+    await client.materializeNextPendingMessageSafely();
+    expect(client.shouldAttemptPendingMaterialization()).toBe(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    // The held copy no longer holds back the session's delivery.
+    expect(client.shouldAttemptPendingMaterialization()).toBe(true);
+    await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({
+      type: 'materialized', localId: 'later-row',
+    });
+    confirmProviderInputAccepted(client, 'later-row');
+    await vi.advanceTimersByTimeAsync(0);
+    // A relaunched provider is not the provider the copy went to.
+    client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith({
+      token: 'tok', sessionId: 's1', localId: copy, reason: 'delivery_outcome_uncertain',
+    });
+  });
+
   it('allows exact B past held A without redispatching retained B or trusting an empty count', async () => {
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
     await waitForCurrentPendingInputContract(client);
@@ -5962,6 +6067,46 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       localId: 'too-large-provider-m2',
     });
     expect(materializeNextMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('wakes the pending consumer once when a retained claim is first seen blocked, not on every reconciliation', async () => {
+    const blockedLocalId = 'retained-server-blocked-claim';
+    const client = await createClient({
+      latestTurnStatus: 'completed',
+      pendingCount: 1,
+      pendingBlockedCount: 0,
+      pendingVersion: 1,
+      metadata: { deliveredUserMessageSeqV1: 0 },
+    });
+    await waitForCurrentPendingInputContract(client);
+    materializeNextMock.mockResolvedValueOnce({
+      ...createProviderDeliveryMaterializeResult(blockedLocalId, 2),
+      pendingQueueState: { known: true, pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 2 },
+    });
+    await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' })).resolves.toMatchObject({
+      type: 'materialized',
+      localId: blockedLocalId,
+    });
+    expect((client as any).canonicalPendingDeliveryByLocalId.has(blockedLocalId)).toBe(true);
+
+    // The server already owns this row's outcome; the claim stays for late acceptance.
+    listDeliveryStatusesMock.mockResolvedValue([{ localId: blockedLocalId, status: 'blocked' }]);
+    const statusReadsBefore = listDeliveryStatusesMock.mock.calls.length;
+    let wakes = 0;
+    const onWake = () => { wakes += 1; };
+    client.on('pending-eligibility-updated', onWake);
+    try {
+      for (let pass = 0; pass < 3; pass += 1) {
+        await expect((client as any).reconcileCanonicalPendingDeliveriesBeforeMaterialization()).resolves.toBe(true);
+      }
+    } finally {
+      client.off('pending-eligibility-updated', onWake);
+    }
+
+    // A wake on every pass made each wake start the next pass at once: a busy loop.
+    expect(listDeliveryStatusesMock.mock.calls.length - statusReadsBefore).toBe(3);
+    expect(wakes).toBe(1);
+    expect((client as any).serverBlockedCanonicalPendingDeliveryLocalIds.has(blockedLocalId)).toBe(true);
   });
 
   it('allows a later exact action after an uncertain claim is durably blocked while retaining late acceptance identity', async () => {

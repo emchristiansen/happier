@@ -1,4 +1,5 @@
 import type { Server } from "socket.io";
+import { TIMEOUT_FLOOR_SECONDS } from "@happier-dev/protocol";
 
 import { getRedisClient } from "@/storage/redis/redis";
 
@@ -124,7 +125,9 @@ function resolveMachineSocketOwnerTtlSeconds(config: MachineSocketOwnershipRegis
     if (!raw) return DEFAULT_MACHINE_SOCKET_OWNER_TTL_SECONDS;
     const parsed = Number.parseInt(raw, 10);
     if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_MACHINE_SOCKET_OWNER_TTL_SECONDS;
-    return parsed;
+    // Eric, 2026-12-09: timeouts are at least 60 s. An override under the floor is raised to it; a lease that
+    // ends early revokes the machine socket's ownership.
+    return Math.max(TIMEOUT_FLOOR_SECONDS, parsed);
 }
 
 export function createMachineSocketOwnershipRegistry(params: Readonly<{

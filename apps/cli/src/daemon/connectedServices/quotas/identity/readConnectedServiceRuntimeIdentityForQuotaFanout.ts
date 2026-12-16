@@ -1,6 +1,7 @@
 import {
   ConnectedServiceCredentialRevisionV1Schema,
   SessionConnectedServiceAuthReadRuntimeIdentityResponseV1Schema,
+  TIMEOUT_FLOOR_MS,
   type ConnectedServiceId,
 } from '@happier-dev/protocol';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -17,7 +18,9 @@ import type {
   RuntimeAccountIdentityStrategy,
 } from './runtimeAccountIdentityTypes';
 
-const DEFAULT_RUNTIME_IDENTITY_RPC_TIMEOUT_MS = 2_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. Was 2 s: expiry fell back to the persisted-identity read and then
+// suppressed the candidate.
+const DEFAULT_RUNTIME_IDENTITY_RPC_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 type CallSessionRpc = typeof defaultCallSessionRpc;
 type ResolveSessionTransportContext = (params: Readonly<{

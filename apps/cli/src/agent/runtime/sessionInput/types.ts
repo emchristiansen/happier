@@ -12,6 +12,8 @@ export type MessageBatch<Mode, Message> = {
   maxUserMessageSeq?: number | null;
   /** Opaque identities for consumed rows; provider outcomes require exactly one nonblank value. */
   userMessageLocalIds?: readonly string[];
+  /** Claimed rows carried in this batch's text besides its carrier; their outcomes follow the carrier's. */
+  riderLocalIds?: readonly string[];
   /** Exact current-vs-old custody marker; not a selectable materialization policy. */
   providerAcceptancePending?: boolean;
   providerPromptMeta?: unknown;
@@ -39,7 +41,6 @@ export type DrainPendingStoppedReason =
 
 export type DrainPendingOptions = {
   requestedLocalId?: string | undefined;
-  maxPopPerWake?: number | undefined;
   reason?: string | undefined;
   abortSignal?: AbortSignal | undefined;
   shouldContinue?: (() => boolean) | undefined;
@@ -73,3 +74,20 @@ export interface SessionProviderInputConsumer<Mode, Message> {
   drainPending(opts?: DrainPendingOptions): Promise<DrainPendingResult>;
   pumpPendingWhileActive(opts: ActiveTurnPendingPumpOptions): Promise<void>;
 }
+
+/**
+ * Claimed steers into an active turn, held so that one claim pass delivers everything waiting as
+ * one steer. While a pass is open, every claimed steer is held; the pass keeps claiming while the
+ * held steers still form one batch with room; held steers are sent, in as few batches as the batch
+ * rule allows, whenever no pass is open.
+ */
+export type PendingSteerClaimPass = Readonly<{
+  /** Open a claim pass: claimed steers delivered during it are held, not sent. */
+  begin: () => void;
+  /** Close the pass; once no pass is open, the held steers are sent. */
+  end: () => void;
+  /** Whether one more claimed steer could still join the batch the held steers would form. */
+  hasRoom: (limits: import('./pendingQueueBatchConstants').PendingQueueBatchLimits) => boolean;
+  /** Stop holding a claimed steer whose disposition the caller owns; true when it was held. */
+  release: (localId: string) => boolean;
+}>;

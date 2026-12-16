@@ -7,6 +7,7 @@ import {
     BOX_BUNDLE_PUBLIC_KEY_BYTES,
     type ConnectedServiceId,
     CONNECTED_SERVICE_ERROR_CODES,
+    TIMEOUT_FLOOR_MS,
 } from "@happier-dev/protocol";
 import {
     AGY_OAUTH_CALLBACK_URL,
@@ -99,8 +100,10 @@ function parseRecipientPublicKey(publicKeyB64Url: string): Uint8Array {
     return bytes;
 }
 
+// Eric, 2026-12-09: timeouts are at least 60 s. The default was 10 s and the override floor 1 s; a timed-out exchange
+// fails with `ConnectedServiceOauthTimeoutError` and the user retries. The existing 60 s ceiling now pins it at the floor.
 function resolveOauthExchangeTimeoutMs(env: NodeJS.ProcessEnv): number {
-    return parseIntEnv(env.HAPPIER_CONNECTED_SERVICES_OAUTH_EXCHANGE_TIMEOUT_MS, 10_000, { min: 1_000, max: 60_000 });
+    return parseIntEnv(env.HAPPIER_CONNECTED_SERVICES_OAUTH_EXCHANGE_TIMEOUT_MS, TIMEOUT_FLOOR_MS, { min: TIMEOUT_FLOOR_MS, max: 60_000 });
 }
 
 function createFetchWithTimeout(fetcher: typeof fetch, timeoutMs: number): typeof fetch {

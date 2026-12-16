@@ -70,6 +70,11 @@ export type PendingMaterializationDiagnosticPhase =
 
 export type MaterializeNextPendingOptions = {
   requestedLocalId?: string;
+  /**
+   * Claimed rows waiting in the runner's local queue, not yet handed to the provider, that the
+   * next claim would join in one batch. They do not hold this claim back.
+   */
+  batchHeldLocalIds?: readonly string[];
   expectedPendingVersion?: number;
   expectedRuntimeActivityRevision?: number;
   reconcileWhenEmpty?: PendingQueueReconcileWhenEmpty;
@@ -125,7 +130,7 @@ export interface SessionClientPort {
       meta?: Record<string, unknown>;
     }>,
   ): Promise<Readonly<{ persisted: boolean; delivered: boolean }>>;
-  recordClaudeJsonlMessageConsumed?(message: RawJSONLines, meta?: Record<string, unknown>): void;
+  recordClaudeJsonlMessageConsumed?(identity: import('@/backends/claude/utils/claudeJsonlMessageKey').ClaudeJsonlMessageIdentity, meta?: Record<string, unknown>): void;
   setSessionRuntimeControls?(controls: SessionRuntimeControls | null): void;
   registerSessionRuntimeControls?(controls: Partial<SessionRuntimeControls> | null): () => void;
   wakePendingMaterialization?(): void;
@@ -152,7 +157,7 @@ export interface SessionClientPort {
   updateAgentState(updater: (state: AgentState) => AgentState, options?: AgentStateWriteOptions): void | Promise<void>;
   /** Phase-5 transport seam; absent until a client owns a real journal-backed snapshot handle. */
   getRuntimeActivitySnapshotPublisher?(): SessionRuntimeActivitySnapshotPublisher | null;
-  readRuntimeActivitySnapshotTail?(): RuntimeActivitySnapshotTail;
+  readRuntimeActivitySnapshotTail?(): RuntimeActivitySnapshotTail | undefined;
   waitForRuntimeActivitySnapshotTailChange?(sequence: number, signal?: AbortSignal): Promise<boolean>;
   upsertSessionSystemRecord?(request: SessionSystemRecordUpsertRequest): Promise<void>;
   fetchSessionSystemRecord?(params: Readonly<{
@@ -187,6 +192,11 @@ export interface SessionClientPort {
   markResultBoundTurnCompletion?(contract: TurnCompletionContract): void;
   hasPendingProviderInputAcceptance?(localId: string): boolean;
   hasCanonicalPendingProviderInputDelivery?(localId: string): boolean;
+  /** Bind claimed rows that ride inside the provider input carried by `carrierLocalId`. */
+  bindPendingBatchRiders?(params: Readonly<{
+    carrierLocalId: string;
+    riderLocalIds: readonly string[];
+  }>): void;
   blockPendingMessageDelivery?(params: Readonly<{
     localIds: readonly string[] | null | undefined;
     reason: PendingQueueDeliveryBlockedReason;

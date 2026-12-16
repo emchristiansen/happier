@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { ManagedConnectionTransport, TransportDisconnectEvent } from '@happier-dev/connection-supervisor';
 
 /**
@@ -20,7 +21,9 @@ export type SocketTransportAdapterOptions = Readonly<{
     connectTimeoutMs?: number;
 }>;
 
-const DEFAULT_SOCKET_TRANSPORT_CONNECT_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s. The default was 10_000; a connect timeout goes to the connection
+// supervisor, which reconnects, so a short one turned a slow server into a reconnect cascade.
+const DEFAULT_SOCKET_TRANSPORT_CONNECT_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function resolveConnectTimeoutMs(value: number | undefined): number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0

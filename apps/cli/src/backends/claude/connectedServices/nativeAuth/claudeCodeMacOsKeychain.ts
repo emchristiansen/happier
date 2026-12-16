@@ -9,11 +9,13 @@ import {
   readClaudeCodeNativeCredentialPayload,
   type ClaudeCodeNativeCredentialPayload,
 } from './claudeCodeNativeCredentialPayload';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const DEFAULT_CLAUDE_CODE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const HAPPIER_MANAGED_CLAUDE_CODE_KEYCHAIN_SERVICE_PATTERN = /^Claude Code-credentials-[a-f0-9]{8}$/;
 const KEYCHAIN_TIMESTAMP_PATTERN = /"mdat"<timedate>=[^\n"]*"(\d{14})Z\\000"/;
-const CLAUDE_CODE_KEYCHAIN_SECURITY_TIMEOUT_MS = 10_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 10 s); a keychain prompt can take the user longer than 10 s.
+const CLAUDE_CODE_KEYCHAIN_SECURITY_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 export type ClaudeCodeMacOsKeychainCredentialReadResult = Readonly<{
   payload: ClaudeCodeNativeCredentialPayload;
@@ -280,6 +282,18 @@ export async function readClaudeCodeMacOsKeychainCredentialWithMetadata(params: 
   username?: string | null | undefined;
   signal?: AbortSignal;
 }>): Promise<ClaudeCodeMacOsKeychainCredentialReadResult | null> {
+  const read = await readClaudeCodeMacOsKeychainDocument(params);
+  const payload = read ? readClaudeCodeNativeCredentialPayload(read.document) : null;
+  return read && payload ? { payload, updatedAtMs: read.updatedAtMs } : null;
+}
+
+/** The parsed JSON document Claude Code keeps in its global keychain item, before any projection. */
+export async function readClaudeCodeMacOsKeychainDocument(params: Readonly<{
+  claudeConfigDir: string;
+  homeDir?: string | null | undefined;
+  username?: string | null | undefined;
+  signal?: AbortSignal;
+}>): Promise<Readonly<{ document: unknown; updatedAtMs: number | null }> | null> {
   params.signal?.throwIfAborted();
   const serviceName = resolveClaudeCodeMacOsKeychainServiceName({
     claudeConfigDir: params.claudeConfigDir,
@@ -301,14 +315,10 @@ export async function readClaudeCodeMacOsKeychainCredentialWithMetadata(params: 
     ]);
     params.signal?.throwIfAborted();
     if (raw.status !== 0 || metadata.status !== 0) return null;
-    const parsed = JSON.parse(raw.stdout.trim()) as unknown;
-    const payload = readClaudeCodeNativeCredentialPayload(parsed);
-    return payload
-      ? {
-          payload,
-          updatedAtMs: parseKeychainTimestamp(metadata.stdout),
-        }
-      : null;
+    return {
+      document: JSON.parse(raw.stdout.trim()) as unknown,
+      updatedAtMs: parseKeychainTimestamp(metadata.stdout),
+    };
   } catch {
     params.signal?.throwIfAborted();
     return null;

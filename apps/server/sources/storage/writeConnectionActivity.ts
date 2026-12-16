@@ -1,3 +1,5 @@
+import type { SqliteWriteTurnHolder } from "@/storage/sqliteWriteTurns";
+
 /**
  * What the SQLite server's single write connection is doing, as `inTx` sees it: which transactions
  * hold it, which wait for it, and when it last changed hands.
@@ -9,9 +11,9 @@
  * hand-over for longer than `timeout + maxWait` reports it (`WriteConnectionStall`) as a diagnostic.
  * It keeps waiting: elapsed time alone never fails a wait.
  *
- * Writes made outside `inTx` (single statements on the write client) are not observed here; they
- * are short and they queue for the same connection, so a stall they cause still shows as no
- * hand-over between `inTx` transactions.
+ * Writers other than `inTx` (single statements `db` sends to the write client, and `inWriteTurn`)
+ * are not recorded here. They take the same write turns (sqliteWriteTurns.ts), and the turn's
+ * holder, whatever kind of writer it is, is named beside these holders in the diagnostics.
  */
 
 /**
@@ -45,6 +47,8 @@ export type WriteConnectionStall = Readonly<{
     /** `timeout + maxWait`: the longest an `inTx` holder can keep the connection, plus one acquisition window. */
     holdBoundMs: number;
     holders: readonly WriteConnectionHolder[];
+    /** Who has the write turn: the writer whose use of the connection the others wait behind. */
+    turnHolder: SqliteWriteTurnHolder;
 }>;
 
 /** Whether writes are contended, as the WAL maintenance reads it before a blocking checkpoint. */

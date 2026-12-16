@@ -5,6 +5,7 @@ import {
   runTailscaleStatusJson,
   type TailscaleStatusSnapshot,
 } from '@happier-dev/cli-common/tailscale';
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { tailscaleServeHttpsUrlForInternalServerUrl } from '@/integrations/tailscale/tailscaleServe';
 
@@ -58,8 +59,10 @@ export type CurrentMachineReachableServerUrlCandidateDeps = Readonly<{
   canConnectToTcpEndpoint?: (params: TcpProbeParams) => Promise<boolean>;
 }>;
 
-const DEFAULT_PROBE_TIMEOUT_MS = 250;
-const DEFAULT_TAILSCALE_TIMEOUT_MS = 750;
+// Eric, 2026-12-09: timeouts are at least 60 s. The TCP probe of each candidate was 250 ms and the tailscale status query
+// 750 ms; candidates are probed in parallel and each returns as soon as it connects or is refused.
+const DEFAULT_PROBE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
+const DEFAULT_TAILSCALE_TIMEOUT_MS = TIMEOUT_FLOOR_MS;
 
 function normalizeUrl(raw: string): string {
   return new URL(raw).toString().replace(/\/+$/, '');

@@ -6,9 +6,11 @@ import {
   type SessionWorkflowActivityHeadlineV1,
   type SessionWorkflowRunHeadlineV1,
   type SessionWorkflowRunStatusV1,
+  TIMEOUT_FLOOR_MS,
 } from '@happier-dev/protocol';
 
-export const WORKFLOW_ACTIVITY_STARTUP_RECONCILE_GRACE_MS = 30_000;
+// Eric, 2026-12-09: timeouts are at least 60 s (was 30 s); expiry marks activity a dead process left as stale.
+export const WORKFLOW_ACTIVITY_STARTUP_RECONCILE_GRACE_MS = TIMEOUT_FLOOR_MS;
 
 /**
  * One agent a dead process left non-terminal, as the published roster still describes it.
