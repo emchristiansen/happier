@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SessionRuntimeIssueV1Schema } from '@happier-dev/protocol';
 
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import { logger } from '@/ui/logger';
@@ -19,6 +20,7 @@ import { AcpPromptSubmissionPhaseError } from '@/agent/acp/AcpBackend';
 import { ProviderPromptSubmissionRejectedBeforeEffectError } from '@/agent/runtime/providerPromptSubmission';
 import { PiRpcBackend } from '@/backends/pi/rpc/PiRpcBackend';
 import { createPiBackend } from '@/backends/pi/acp/backend';
+import { DefaultTransport } from '@/agent/transport/DefaultTransport';
 
 function createDeferred(): Readonly<{ promise: Promise<void>; resolve: () => void }> {
   let resolve!: () => void;
@@ -29,6 +31,68 @@ function createDeferred(): Readonly<{ promise: Promise<void>; resolve: () => voi
 }
 
 describe('createAcpRuntime (status error surfacing)', () => {
+  it.each([
+    {
+      error: { code: -32000, message: 'Upstream request failed', data: {
+        error: { code: 503, status: 'UNAVAILABLE', message: '  Capacity unavailable.\nTry again.  ' },
+      } },
+      expected: {
+        source: 'provider_status_error', code: 'provider_status_error',
+        acpFailure: {
+          kind: 'provider_response', statusCode: 503, providerErrorCode: 'UNAVAILABLE',
+          requestErrorCode: -32000, message: { kind: 'foreign_text', text: '  Capacity unavailable.\nTry again.  ' },
+        },
+      },
+    },
+    {
+      error: new Error('ACP transport closed before a response'),
+      expected: {
+        source: 'unknown', code: 'acp_bridge_error',
+        acpFailure: { kind: 'bridge_error', message: { kind: 'foreign_text', text: 'ACP transport closed before a response' } },
+      },
+    },
+    {
+      error: { code: -32603, message: 'Internal ACP error' },
+      expected: {
+        source: 'unknown', code: 'acp_request_error',
+        acpFailure: { kind: 'acp_request_error', requestErrorCode: -32603, message: { kind: 'foreign_text', text: 'Internal ACP error' } },
+      },
+    },
+    {
+      error: '  HTTP status 503: ' + 'provider capacity unavailable; '.repeat(30) + '\n',
+      expected: {
+        source: 'provider_status_error', code: 'provider_status_error',
+        acpFailure: {
+          kind: 'provider_response', statusCode: 503, providerErrorCode: null, requestErrorCode: null,
+          message: { kind: 'foreign_text', text: '  HTTP status 503: ' + 'provider capacity unavailable; '.repeat(30) + '\n' },
+        },
+      },
+    },
+  ])('retains typed Antigravity failure evidence in the turn_failed row', async ({ error, expected }) => {
+    const backend = createFakeAcpRuntimeBackend({ sessionId: 'agy-session' });
+    const sent: ACPMessageData[] = [];
+    const runtime = createAcpRuntime({
+      provider: 'agy', directory: '/tmp', messageBuffer: new MessageBuffer(), mcpServers: {},
+      session: createBasicSessionClientWithOverrides({ sendAgentMessage: (_provider, body) => sent.push(body) }),
+      permissionHandler: createApprovedPermissionHandler(), onThinkingChange: () => {}, ensureBackend: async () => backend,
+    });
+    try {
+      await runtime.startOrLoad({});
+      runtime.beginTurn();
+      const message = typeof error === 'string'
+        ? new DefaultTransport('agy').handleStderr(error, { activeToolCalls: new Set(), hasActiveInvestigation: false }).message
+        : { type: 'status', status: 'error', error } satisfies AgentMessage;
+      if (!message) throw new Error('Missing ACP error message');
+      backend.emit(message);
+      await expect.poll(() => sent.find((body) => body.type === 'turn_failed')).toMatchObject({ issue: expected });
+      const row = sent.find((body) => body.type === 'turn_failed');
+      if (row?.type !== 'turn_failed') throw new Error('Missing turn_failed row');
+      expect(SessionRuntimeIssueV1Schema.parse(row.issue)).toMatchObject(expected);
+    } finally {
+      await runtime.reset();
+    }
+  });
+
   it('records failed recovery-hook delivery through the default file diagnostic without leaking its error', async () => {
     const fileSink = vi.spyOn(logger, 'infoFile').mockImplementation(() => {});
     const backend = createFakeAcpRuntimeBackend({ sessionId: 'hook-diagnostic-session' });

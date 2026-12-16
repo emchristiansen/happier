@@ -88,6 +88,7 @@ export class DefaultTransport implements TransportHandler {
         type: 'status',
         status: 'error',
         detail: 'Authentication error. Configure your provider CLI credentials, then retry.',
+        ...(this.agentName === 'agy' ? { error: text } : {}),
       };
       return { message };
     }
@@ -98,6 +99,7 @@ export class DefaultTransport implements TransportHandler {
         type: 'status',
         status: 'error',
         detail: 'Model not found. Check available models in your provider CLI, then retry.',
+        ...(this.agentName === 'agy' ? { error: text } : {}),
       };
       return { message };
     }
@@ -143,6 +145,7 @@ export class DefaultTransport implements TransportHandler {
         type: 'status',
         status: 'error',
         detail,
+        ...(this.agentName === 'agy' ? { error: text } : {}),
       };
       return { message, suppress: false };
     }

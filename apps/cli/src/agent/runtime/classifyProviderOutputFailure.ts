@@ -27,6 +27,15 @@ const EXPLICIT_PROVIDER_STATUS_PATTERNS = [
   /\b(?:api\s+error|error\s+code)\s*(?:=|:|-)\s*([45]\d{2})\b/gu,
 ] as const;
 
+export function readExplicitProviderStatusCode(text: string): number | null {
+  const statuses = new Set<number>();
+  for (const pattern of EXPLICIT_PROVIDER_STATUS_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of text.toLowerCase().matchAll(pattern)) statuses.add(Number(match[1]));
+  }
+  return statuses.size === 1 ? [...statuses][0]! : null;
+}
+
 /**
  * Classifies unstructured provider output conservatively, one logical record at a time.
  * Numeric values are not evidence by themselves: a status code must be attached to
