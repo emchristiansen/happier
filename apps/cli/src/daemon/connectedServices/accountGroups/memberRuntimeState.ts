@@ -424,6 +424,10 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
     nowMs: params.nowMs,
   }) !== 'incoming_newer') return state;
   if (quotaSnapshot.planUnavailable || resolveConnectedServiceAuthGroupSnapshotEligibilityBlocker(quotaSnapshot, params.nowMs)) return state;
+  // An aggregate balance cannot establish that the runner's individual limit has reset.
+  if (quotaSnapshot.aggregateOnly && params.policy.honorProviderResetsAt
+    && state.lastFailureKind === 'usage_limit' && (state.quotaExhaustedUntilMs ?? 0) > params.nowMs
+    && (state.providerResetsAtMs ?? 0) > params.nowMs) return state;
   // A probe must itself follow the existing limiter cooldown. Waiting until later cannot
   // turn a potentially lagging observation captured just after a failure into new proof.
   if (state.lastFailureKind === 'usage_limit' && lastObservedAtMs !== null
@@ -607,9 +611,16 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
   switch (input.reason) {
     case 'usage_limit': {
       const quotaExhaustedUntilMs = resolveLimiterRetryAtMs(input.retryAtMs, numberOrNull(existing.quotaExhaustedUntilMs));
-      const providerResetsAtMs = resolveProviderResetAtMs({ resetAtMs: input.providerResetsAtMs, existingResetAtMs: numberOrNull(existing.providerResetsAtMs) });
+      // The aggregate window may end much later than the individual limit.
+      // Only a previous failure can extend the runner's countdown in that case.
+      const { providerResetsAtMs: previousReset, ...usageState } = state;
+      const providerResetsAtMs = resolveProviderResetAtMs({
+        resetAtMs: input.providerResetsAtMs,
+        existingResetAtMs: existing.quotaSnapshot?.aggregateOnly && existing.lastFailureKind !== 'usage_limit'
+          ? null : numberOrNull(previousReset),
+      });
       return {
-        ...state,
+        ...usageState,
         ...(quotaExhaustedUntilMs === null ? {} : { quotaExhaustedUntilMs }),
         ...(providerResetsAtMs === null ? {} : { providerResetsAtMs }),
       };

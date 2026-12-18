@@ -121,7 +121,7 @@ describe('createGeminiBackendMessageHandler (provider runtime error events)', ()
     await expect.poll(() => session.sendSessionEvent.mock.calls).toEqual([[
       {
         type: 'message',
-        message: 'Connected-service account already updated; the old turn was interrupted.',
+        message: 'Connected-service recovery failed because the report did not match the active session.',
       },
     ]]);
     expect(session.sendAgentMessage).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ describe('createGeminiBackendMessageHandler (provider runtime error events)', ()
     await expect.poll(() => session.sendSessionEvent.mock.calls).toEqual([[
       {
         type: 'message',
-        message: 'Connected-service account already updated; the old turn was interrupted.',
+        message: 'Connected-service recovery failed because the report did not match the active session.',
       },
     ]]);
     expect(acceptedIssues).toHaveLength(1);

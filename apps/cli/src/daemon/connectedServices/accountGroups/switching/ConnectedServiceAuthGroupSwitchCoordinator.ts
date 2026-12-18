@@ -1034,14 +1034,24 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     return null;
   }
 
-  /** Observes a replacement; null leaves a failed current member to the normal switch pipeline. */
+  /** Observes a replacement or leaves the failed member to the normal switch pipeline. */
   async observeCurrentGenerationForRecovery(input: Readonly<{
     serviceId: string;
     groupId: string;
     observedProfileId: string | null;
+    perSession?: boolean;
     failure?: Pick<ConnectedServiceAuthGroupSwitchPipelineRequest,
       'reason' | 'limitCategory' | 'quotaScope' | 'providerLimitId' | 'retryAfterMs' | 'resetsAtMs' | 'planType'>;
   }>): Promise<ConnectedServiceAuthGroupSwitchResult | null> {
+    // Per-session draws select their own replacement and never enter the shared switch pipeline.
+    if (input.perSession) {
+      if (input.failure && input.observedProfileId && this.deps.recordObservedFailureState) {
+        const { serviceId, groupId, observedProfileId } = input;
+        const loaded = await this.deps.loadState({ serviceId, groupId });
+        await this.deps.recordObservedFailureState({ ...input.failure, serviceId, groupId, observedProfileId, loaded });
+      }
+      return null;
+    }
     const startedAtMs = this.deps.nowMs();
     let initial = await this.deps.loadState(input);
     if (input.failure && input.observedProfileId && input.observedProfileId === initial.activeProfileId) {
