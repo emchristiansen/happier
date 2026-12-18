@@ -259,9 +259,11 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       recordObservedFailureState,
       commitSwitch: vi.fn(), applyGeneration: vi.fn(),
     });
-    const failure = { serviceId: 'antigravity', groupId: 'main', observedProfileId: 'primary', reason: 'usage_limit', resetsAtMs: 100_000 };
-    await coordinator.recordPerSessionFailure(failure);
-    expect(recordObservedFailureState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure));
+    const source = { serviceId: 'antigravity', groupId: 'main', observedProfileId: 'primary' };
+    const failure = { reason: 'usage_limit', resetsAtMs: 100_000 };
+    const observed = await coordinator.observeCurrentGenerationForRecovery({ ...source, failure, perSession: true });
+    expect(recordObservedFailureState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...source, ...failure }));
+    expect(observed).toBeNull();
   });
 
   it.each([true, false])('defers a failed current member to normal selection while observing a fresh replacement (failedIsCurrent=%s)', async (failedIsCurrent) => {

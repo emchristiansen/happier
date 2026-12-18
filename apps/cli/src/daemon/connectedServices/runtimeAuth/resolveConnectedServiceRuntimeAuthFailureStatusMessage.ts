@@ -139,7 +139,9 @@ export function resolveConnectedServiceRuntimeAuthFailureStatusMessage(
   ) {
     return toStatusNote(
       'recovery_superseded_source_tuple_mismatch',
-      'Connected-service account already updated; the old turn was interrupted.',
+      outerResult.replacementAdopted === true
+        ? 'Connected-service account already updated; the old turn was interrupted.'
+        : 'Connected-service recovery failed because the report did not match the active session.',
     );
   }
   if (outerResult?.status === 'temporary_retry_armed') {

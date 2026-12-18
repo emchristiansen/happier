@@ -363,12 +363,16 @@ describe('resolveConnectedServiceRuntimeAuthFailureStatusMessage', () => {
     expect(recoveryTerminal?.code).toBe('recovery_terminal');
   });
 
-  it('reports an interrupted old turn when an account update superseded its exact source tuple', () => {
+  it.each([
+    { evidence: {}, message: 'Connected-service recovery failed because the report did not match the active session.' },
+    { evidence: { replacementAdopted: true }, message: 'Connected-service account already updated; the old turn was interrupted.' },
+  ])('only reports an account update with adoption evidence ($evidence)', ({ evidence, message }) => {
     const status = resolveConnectedServiceRuntimeAuthFailureStatusMessage({
       ok: true,
       result: {
         status: 'recovery_superseded',
         reason: 'source_tuple_mismatch',
+        ...evidence,
         serviceId: 'openai-codex',
         groupId: 'main',
         profileId: 'previous-account',
@@ -377,7 +381,7 @@ describe('resolveConnectedServiceRuntimeAuthFailureStatusMessage', () => {
 
     expect(status).toEqual({
       code: 'recovery_superseded_source_tuple_mismatch',
-      message: 'Connected-service account already updated; the old turn was interrupted.',
+      message,
     });
   });
 

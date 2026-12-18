@@ -7798,7 +7798,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             }),
             switchSharedGroup: async (sharedInput) => await switchCoordinator.switchAfterClassifiedFailure(sharedInput),
             recordFailure: async (failure) => {
-              await switchCoordinator.recordPerSessionFailure(failure).catch((error) => {
+              await switchCoordinator.observeCurrentGenerationForRecovery({
+                serviceId: failure.serviceId,
+                groupId: failure.groupId,
+                observedProfileId: failure.observedProfileId,
+                perSession: true,
+                failure,
+              }).catch((error) => {
                 logger.debug('[ConnectedServices] Per-session failure-state recording failed (non-fatal)', serializeAxiosErrorForLog(error));
               });
             },

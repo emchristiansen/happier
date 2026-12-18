@@ -613,13 +613,14 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
       const quotaExhaustedUntilMs = resolveLimiterRetryAtMs(input.retryAtMs, numberOrNull(existing.quotaExhaustedUntilMs));
       // The aggregate window may end much later than the individual limit.
       // Only a previous failure can extend the runner's countdown in that case.
+      const { providerResetsAtMs: previousReset, ...usageState } = state;
       const providerResetsAtMs = resolveProviderResetAtMs({
         resetAtMs: input.providerResetsAtMs,
         existingResetAtMs: existing.quotaSnapshot?.aggregateOnly && existing.lastFailureKind !== 'usage_limit'
-          ? null : numberOrNull(existing.providerResetsAtMs),
+          ? null : numberOrNull(previousReset),
       });
       return {
-        ...state,
+        ...usageState,
         ...(quotaExhaustedUntilMs === null ? {} : { quotaExhaustedUntilMs }),
         ...(providerResetsAtMs === null ? {} : { providerResetsAtMs }),
       };

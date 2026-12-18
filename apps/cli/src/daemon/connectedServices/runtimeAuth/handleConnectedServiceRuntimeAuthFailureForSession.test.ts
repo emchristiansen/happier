@@ -569,7 +569,11 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
     expect(resolveCurrentRuntimeAuthFailureSource).not.toHaveBeenCalled();
   });
 
-  it('returns superseded without continuing an unowned late report after a newer group target is adopted', async () => {
+  it.each([
+    { reported: 'exhausted', current: 'replacement', adopted: true },
+    { reported: 'exhausted', current: 'exhausted', adopted: false },
+    { reported: ' exhausted ', current: 'exhausted', adopted: false },
+  ])('only confirms a replacement for a late report if the adopted profile changed ($reported to $current)', async ({ reported, current, adopted }) => {
     const tracked = {
       startedBy: 'daemon' as const,
       happySessionId: 'sess_adopted_newer_target',
@@ -586,7 +590,7 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       classification: {
         kind: 'usage_limit',
         serviceId: 'openai-codex',
-        profileId: 'exhausted',
+        profileId: reported,
         groupId: 'main',
         groupGeneration: 7,
         credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
@@ -600,7 +604,7 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
         status: 'bound', binding: {
         serviceId: 'openai-codex',
         groupId: 'main',
-        profileId: 'replacement',
+        profileId: current,
         generation: 8,
         credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb',
         },
@@ -613,7 +617,8 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       reason: 'source_tuple_mismatch',
       serviceId: 'openai-codex',
       groupId: 'main',
-      profileId: 'exhausted',
+      profileId: reported,
+      ...(adopted ? { replacementAdopted: true } : {}),
     });
 
     expect(switchAfterClassifiedFailure).not.toHaveBeenCalled();
