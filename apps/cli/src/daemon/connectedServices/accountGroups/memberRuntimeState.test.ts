@@ -16,6 +16,22 @@ import {
 } from './memberRuntimeState';
 
 describe('buildObservedFailureMemberRuntimeState', () => {
+  it('does not carry an aggregate reset through a usage limit without a countdown into a later individual limit', () => {
+    const failure = {
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, honorProviderResetsAt: true },
+      reason: 'usage_limit', retryAtMs: null, planType: null,
+    };
+    const untimed = buildObservedFailureMemberRuntimeState({
+      ...failure, observedAtMs: 1_000,
+      existing: { quotaSnapshot: { capturedAtMs: 500, aggregateOnly: true }, providerResetsAtMs: 700_000 },
+    });
+    const timed = buildObservedFailureMemberRuntimeState({
+      ...failure, observedAtMs: 2_000, existing: untimed, providerResetsAtMs: 100_000,
+    });
+    expect(timed.providerResetsAtMs).toBe(100_000);
+    expect(untimed.providerResetsAtMs).toBeUndefined();
+  });
+
   it('keeps the failing usage window with its blocker', () => {
     expect(buildObservedFailureMemberRuntimeState({
       existing: null,

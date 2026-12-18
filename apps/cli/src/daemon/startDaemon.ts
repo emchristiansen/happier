@@ -7802,11 +7802,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 serviceId: failure.serviceId,
                 groupId: failure.groupId,
                 observedProfileId: failure.observedProfileId,
-                failure: {
-                  reason: failure.reason,
-                  retryAfterMs: failure.retryAfterMs ?? null,
-                  resetsAtMs: failure.resetsAtMs ?? null,
-                },
+                perSession: true,
+                failure,
               }).catch((error) => {
                 logger.debug('[ConnectedServices] Per-session failure-state recording failed (non-fatal)', serializeAxiosErrorForLog(error));
               });

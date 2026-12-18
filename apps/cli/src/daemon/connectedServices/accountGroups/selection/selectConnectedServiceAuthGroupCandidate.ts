@@ -76,6 +76,7 @@ export type ConnectedServiceAuthGroupQuotaMeterSnapshot = Readonly<{
 }>;
 
 export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
+  aggregateOnly?: boolean;
   capturedAtMs: number;
   effectiveMeterId?: string | null;
   effectiveRemainingPercent?: number | null;

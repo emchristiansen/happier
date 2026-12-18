@@ -1,4 +1,4 @@
-import { requiredSubscriptionWindow, resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
+import { hasOnlyAggregateQuota, requiredSubscriptionWindow, resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type {
   ConnectedServiceAuthGroupQuotaLimitSelectionV1,
   ConnectedServiceQuotaMeterV1,
@@ -119,6 +119,7 @@ export function buildConnectedServiceAuthGroupRuntimeStateFromMeters(input: Read
   });
   const effectiveMeter = selectEffectiveQuotaMeter(normalizedMeters);
   const quotaSnapshot = {
+    ...(hasOnlyAggregateQuota(input.group) ? { aggregateOnly: true } : {}),
     capturedAtMs: input.capturedAtMs,
     effectiveMeterId: effectiveMeter?.meterId ?? null,
     effectiveRemainingPercent: effectiveMeter?.remainingPct ?? null,

@@ -551,7 +551,7 @@ describe('runGemini input consumer migration', () => {
 
     expect(session.sendSessionEvent).toHaveBeenCalledWith({
       type: 'message',
-      message: 'Connected-service account already updated; the old turn was interrupted.',
+      message: 'Connected-service recovery failed because the report did not match the active session.',
     });
     expect(surfacePrimarySessionRuntimeIssueMock).toHaveBeenCalledWith(expect.objectContaining({
       provider: 'gemini', cause: 'status_error', error: expect.objectContaining({ runtimeAuthClassification: expect.objectContaining({ kind: 'usage_limit' }) }),

@@ -267,6 +267,7 @@ export type RuntimeAuthRecoverySuperseded = Readonly<{
 }> | Readonly<{
   status: 'recovery_superseded';
   reason: 'source_tuple_unavailable' | 'source_tuple_mismatch';
+  replacementAdopted?: true;
   serviceId: string;
   groupId: string | null;
   profileId: string | null;
@@ -1657,7 +1658,11 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       // A late report has not established custody of an interrupted recovery.
       // Only the durable scheduler path above may continue that stopped work.
       const { adoptedTarget: _adoptedTarget, ...supersededResult } = sourceAuthorization;
-      return supersededResult;
+      const reported = normalizeNullableProfileId(supersededResult.profileId);
+      const adopted = normalizeNullableProfileId(sourceBinding.profileId);
+      return reported && adopted && reported !== adopted
+        ? { ...supersededResult, replacementAdopted: true }
+        : supersededResult;
     }
   }
   if (sourceAuthorization.status === 'current_credential_revision') {

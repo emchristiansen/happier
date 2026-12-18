@@ -188,6 +188,7 @@ describe('surfaceGeminiConnectedServiceRuntimeAuthFailure', () => {
         result: {
           status: 'recovery_superseded',
           reason: 'source_tuple_mismatch',
+          replacementAdopted: true,
           serviceId: 'gemini',
           groupId: 'gemini-main',
           profileId: 'leeroy',
