@@ -10,6 +10,7 @@ import {
 import type { ConnectedServiceRuntimeFailureClassification, ConnectedServiceRuntimeFailureInput } from '@/daemon/connectedServices/runtimeAuth/types';
 import type { AcpRuntimeSessionClient } from '@/agent/acp/sessionClient';
 import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
+import { withPerSessionMemberHomeReport } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { reportConnectedServiceRuntimeAuthFailureToDaemon } from '@/daemon/connectedServices/runtimeAuth/reportConnectedServiceRuntimeAuthFailureToDaemon';
 import { projectConnectedServiceRuntimeAuthRecoveryReport } from '@/daemon/connectedServices/runtimeAuth/projection/connectedServiceRuntimeAuthRecoverySessionEvent';
 import { logger } from '@/ui/logger';
@@ -112,7 +113,11 @@ export async function reportAgyTurnFailure(params: Readonly<{ error: unknown; is
   if (!selection || !params.sessionId) return;
   const classified = classifyAgyRuntimeFailure({ target: { agentId: 'agy' }, error: params.error, selection });
   if (!classified) return;
-  const classification = params.issue ? { ...classified, runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(params.issue) } : classified;
+  const classification = withPerSessionMemberHomeReport({
+    session: params.session,
+    launchSelection: selection,
+    classification: params.issue ? { ...classified, runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(params.issue) } : classified,
+  });
   const report = await reportConnectedServiceRuntimeAuthFailureToDaemon({ sessionId: params.sessionId, classification, switchesThisTurn: 0, logPrefix: '[agy]' });
   if (report.report === null) logger.warn('[agy] Connected-account recovery could not reach the daemon');
   const send = (message: string, action?: SessionOpenUrlActionV1) => {

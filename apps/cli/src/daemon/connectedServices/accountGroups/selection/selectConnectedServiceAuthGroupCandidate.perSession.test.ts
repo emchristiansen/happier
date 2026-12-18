@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemberHolds';
 
-import { ConnectedServiceAuthGroupPolicyV1Schema } from '@happier-dev/protocol';
+import { buildObservedFailureMemberRuntimeState } from '../memberRuntimeState';
+import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../quotas/projection';
+import { ConnectedServiceAuthGroupPolicyV1Schema, ConnectedServiceQuotaMeterV1Schema } from '@happier-dev/protocol';
 
 import {
   selectConnectedServiceAuthGroupCandidate,
@@ -55,6 +57,32 @@ function select(input: Readonly<{
 }
 
 describe('per_session_softmax selection', () => {
+  it.each([
+    { reset: NOW + 1, honorProviderResetsAt: true, expected: 'other' },
+    { reset: NOW, honorProviderResetsAt: true, expected: 'spent' },
+    { reset: NOW + 1, honorProviderResetsAt: false, expected: 'spent' },
+  ])('respects an individual Antigravity reset at $reset with honorProviderResetsAt=$honorProviderResetsAt', ({ reset, honorProviderResetsAt, expected }) => {
+    const aggregate = buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+      group: { serviceId: 'antigravity', groupId: 'antigravity-all' },
+      capturedAtMs: NOW,
+      meters: [ConnectedServiceQuotaMeterV1Schema.parse({
+        meterId: 'gemini-weekly', label: 'Weekly', remainingPct: 98, used: null, limit: null,
+        unit: 'unknown', utilizationPct: 2, resetsAt: NOW + 600_000, status: 'ok',
+      })],
+    });
+    const failure = buildObservedFailureMemberRuntimeState({
+      existing: aggregate, policy: { ...policy, honorProviderResetsAt }, reason: 'usage_limit',
+      observedAtMs: NOW - 60_000, providerResetsAtMs: reset, retryAtMs: reset, planType: null,
+    });
+    const selection = select({
+      scores: { spent: 98, other: 40 }, switchReason: 'usage_limit',
+      policyOverride: { honorProviderResetsAt, cooldownMs: 30_000 },
+      states: { spent: { ...failure, quotaSnapshot: aggregate.quotaSnapshot } },
+    });
+    expect(selection.selected?.profileId).toBe(expected);
+    if (expected === 'other') expect(selection.excluded).toContainEqual(expect.objectContaining({ profileId: 'spent', retryAtMs: reset }));
+  });
+
   it('draws with the offset-odds probabilities and records them', () => {
     const selection = select({ scores: { fresh: 100, half: 50 }, uniformSample: 0.5 });
     const expectedFresh = (100 / 10) ** (1 / 1.5) / ((100 / 10) ** (1 / 1.5) + (50 / 60) ** (1 / 1.5));

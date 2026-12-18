@@ -250,6 +250,20 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       reason: 'usage_limit', observedProfileId: 'primary' })).toMatchObject({ status: 'switched', activeProfileId: 'backup', generation: 2 });
   });
 
+  it.each(['primary', 'backup'])('records a per-session limit even when the shared active profile is %s', async (active) => {
+    const recordObservedFailureState = vi.fn(async () => {});
+    const coordinator = new ConnectedServiceAuthGroupSwitchCoordinator({
+      leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
+      nowMs: () => 1_000, quotaFreshnessMs: 60_000,
+      loadState: async () => ({ ...state(active, 7), serviceId: 'antigravity' }),
+      recordObservedFailureState,
+      commitSwitch: vi.fn(), applyGeneration: vi.fn(),
+    });
+    const failure = { serviceId: 'antigravity', groupId: 'main', observedProfileId: 'primary', reason: 'usage_limit', resetsAtMs: 100_000 };
+    await coordinator.recordPerSessionFailure(failure);
+    expect(recordObservedFailureState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure));
+  });
+
   it.each([true, false])('defers a failed current member to normal selection while observing a fresh replacement (failedIsCurrent=%s)', async (failedIsCurrent) => {
     let current: ConnectedServiceAuthGroupSwitchState = {
       ...state(failedIsCurrent ? 'primary' : 'backup', 873),

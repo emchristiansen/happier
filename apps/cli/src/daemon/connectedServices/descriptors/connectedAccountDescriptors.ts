@@ -111,6 +111,8 @@ export type ConnectedAccountOauthCredentialPayload = Readonly<{
 export type PlacementGroup = Readonly<{ serviceId: string; groupId: string }>;
 
 export type ConnectedAccountDescriptor = Readonly<{
+  /** Aggregate meters cannot disprove an individual limit reported by the runner. */
+  aggregateQuotaOnly?: boolean;
   groupPlacement?: Readonly<{
     groupId: string;
     requiredWindow: (meterId: string, modelScope: string | null) => boolean;
@@ -241,6 +243,7 @@ export function readConnectedServiceCredentialOrganizationId(record: ConnectedSe
 export const CONNECTED_ACCOUNT_DESCRIPTORS = [
   {
     id: 'antigravity',
+    aggregateQuotaOnly: true,
     displayName: 'Google Antigravity',
     providerDisplayName: 'Antigravity',
     credentialKind: 'oauth',
@@ -408,6 +411,10 @@ export const CONNECTED_ACCOUNT_DESCRIPTORS = [
 
 const DESCRIPTORS_BY_ID: ReadonlyMap<string, ConnectedAccountDescriptor> =
   new Map(CONNECTED_ACCOUNT_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor]));
+
+export function hasOnlyAggregateQuota(group: PlacementGroup | undefined): boolean {
+  return group !== undefined && DESCRIPTORS_BY_ID.get(group.serviceId)?.aggregateQuotaOnly === true;
+}
 
 export function requiredSubscriptionWindow(group: PlacementGroup | undefined) {
   return group ? DESCRIPTORS_BY_ID.get(group.serviceId)?.groupPlacement?.requiredWindow : undefined;

@@ -1034,6 +1034,20 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     return null;
   }
 
+  async recordPerSessionFailure(input: Readonly<{
+    serviceId: string;
+    groupId: string;
+    observedProfileId: string;
+    reason: string;
+    retryAfterMs?: number | null;
+    resetsAtMs?: number | null;
+  }>): Promise<void> {
+    // Per-session draws never enter the shared switch pipeline that records its active member.
+    if (!this.deps.recordObservedFailureState) return;
+    const loaded = await this.deps.loadState({ serviceId: input.serviceId, groupId: input.groupId });
+    await this.deps.recordObservedFailureState({ ...input, loaded });
+  }
+
   /** Observes a replacement; null leaves a failed current member to the normal switch pipeline. */
   async observeCurrentGenerationForRecovery(input: Readonly<{
     serviceId: string;

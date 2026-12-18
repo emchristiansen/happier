@@ -12,6 +12,8 @@ import { createApprovedPermissionHandler } from '@/testkit/backends/permissionHa
 import { createBasicSessionClientWithOverrides } from '@/testkit/backends/sessionFixtures';
 import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import { resetConnectedServiceRuntimeAuthFailureReportDedupeForTests } from '@/daemon/connectedServices/runtimeAuth/reportConnectedServiceRuntimeAuthFailureToDaemon';
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
+import { handleConnectedServiceRuntimeAuthFailureForSession } from '@/daemon/connectedServices/runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession';
 import { agent } from '../index';
 import { createAgyConnectedServiceRuntimeAuthAdapter } from './createAgyConnectedServiceRuntimeAuthAdapter';
 import { classifyAgyAssistantTurnFailure, reportAgyTurnFailure } from './classifyAgyRuntimeFailure';
@@ -83,6 +85,56 @@ describe('Antigravity native turn-failure classification', () => {
     const classification = classify('Your account is blocked due to a Terms of Service violation. https://support.google.com/appeal');
     const issue = classifyPrimarySessionRuntimeIssue({ provider: 'agy', cause: 'session_error', error: { runtimeAuthClassification: classification }, occurredAt: 1 });
     expect(issue).toMatchObject({ source: 'provider_status_error', usageLimit: { action: { kind: 'open_url', url: 'https://support.google.com/appeal' } } });
+  });
+
+  it('authorizes a quota report from a group member launched with its own profile', async () => {
+    const sessionId = 'agy-member-home';
+    const credentialRevision = 'csr_abcdefghijklmnopqrstuv';
+    const binding = { serviceId: 'antigravity', groupId: 'antigravity-all', profileId: 'selected-profile', generation: null, credentialRevision } as const;
+    const connectedServices = { v: 1, bindingsByServiceId: { antigravity: {
+      source: 'connected', selection: 'group', groupId: binding.groupId,
+      member: { assignment: 'per_session', profileId: binding.profileId, decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 },
+    } } } as const;
+    const processEnv = { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([
+      { kind: 'profile', serviceId: binding.serviceId, profileId: binding.profileId, credentialRevision },
+    ]) };
+    const session = createBasicSessionClientWithOverrides({
+      getMetadataSnapshot: () => createTestMetadata({ flavor: 'agy', connectedServices }),
+    });
+    const outboxRoot = await mkdtemp(join(tmpdir(), 'agy-member-home-'));
+    daemonBoundary.outboxRoot = outboxRoot;
+    daemonBoundary.notify.mockResolvedValue({ ok: true, result: { status: 'switch_attempted_switched' } });
+    try {
+      await reportAgyTurnFailure({ sessionId, session, processEnv, error: new Error('Individual quota reached. Resets in 20h.') });
+      expect(daemonBoundary.notify).toHaveBeenCalledTimes(1);
+      const { classification } = daemonBoundary.notify.mock.calls[0]![0];
+      const switchAfterClassifiedFailure = vi.fn(async () => ({
+        status: 'switched', activeProfileId: 'other', generation: 3, mode: 'restart_resume',
+      } as const));
+      const result = await handleConnectedServiceRuntimeAuthFailureForSession({
+        sessionId, classification, switchesThisTurn: 0,
+        switchCoordinator: { switchAfterClassifiedFailure },
+        runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
+        restartSession: vi.fn(),
+        continueAfterRuntimeAuthSwitch: vi.fn(),
+        getChildren: () => [{
+          startedBy: 'daemon', happySessionId: sessionId, pid: 4242,
+          spawnOptions: { directory: '/tmp/project', connectedServices, environmentVariables: processEnv },
+        }],
+        resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true }),
+      });
+      expect(result).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'other' } });
+      expect(switchAfterClassifiedFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        sessionId, serviceId: binding.serviceId, groupId: binding.groupId, observedProfileId: binding.profileId,
+        reason: 'usage_limit', resetsAtMs: expect.any(Number),
+      }));
+      expect(classification).toMatchObject({
+        kind: 'usage_limit', groupId: binding.groupId, groupGeneration: null, perSessionMemberHome: true,
+        profileId: binding.profileId, credentialRevision,
+      });
+    } finally {
+      await rm(outboxRoot, { recursive: true, force: true });
+    }
   });
 
   it('fails the turn on a native failure chunk and reports the selected account to daemon recovery', async () => {
