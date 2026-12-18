@@ -66,7 +66,10 @@ export function mergePersistedMemberRuntimeState(
     : undefined;
   const persistedLastFailureKind = readString(record.lastFailureKind);
   const persistedProviderResetsAtMs = readNonNegativeNumber(record.providerResetsAtMs);
-  const runtimeProviderResetsAtMs = readNonNegativeNumber(runtimeState?.providerResetsAtMs);
+  // An aggregate window cannot supply a missing countdown for an individual usage limit.
+  const runtimeProviderResetsAtMs = persistedLastFailureKind === 'usage_limit' && runtimeState?.quotaSnapshot?.aggregateOnly
+    ? null
+    : readNonNegativeNumber(runtimeState?.providerResetsAtMs);
   const persistedResetDescribesLimiterFailure = persistedProviderResetsAtMs !== null && (
     persistedLastFailureKind === 'usage_limit'
     || persistedLastFailureKind === 'rate_limit'

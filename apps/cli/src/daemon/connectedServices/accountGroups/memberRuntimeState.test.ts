@@ -6,7 +6,12 @@ import type {
 import { describe, expect, it, vi } from 'vitest';
 
 import { ConnectedServiceAuthGroupRuntimeStateRevisionConflictError } from '@/api/connectedServices/connectedServiceCredentialApi';
-import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from './selection/selectConnectedServiceAuthGroupCandidate';
+import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from './holds/connectedServiceMemberHolds';
+import {
+  DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+  selectConnectedServiceAuthGroupCandidate,
+} from './selection/selectConnectedServiceAuthGroupCandidate';
+import { mergePersistedMemberRuntimeState } from './switching/buildConnectedServiceAuthGroupSwitchState';
 import {
   buildObservedFailureMemberRuntimeState,
   persistMemberRuntimeStateWithPositiveEvidence,
@@ -25,9 +30,25 @@ describe('buildObservedFailureMemberRuntimeState', () => {
       ...failure, observedAtMs: 1_000,
       existing: { quotaSnapshot: { capturedAtMs: 500, aggregateOnly: true }, providerResetsAtMs: 700_000 },
     });
+    const freshQuota = {
+      quotaSnapshot: { capturedAtMs: 1_500, aggregateOnly: true, effectiveRemainingPercent: 50 },
+      providerResetsAtMs: 700_000,
+    };
     const timed = buildObservedFailureMemberRuntimeState({
-      ...failure, observedAtMs: 2_000, existing: untimed, providerResetsAtMs: 100_000,
+      ...failure, observedAtMs: 2_000, existing: mergePersistedMemberRuntimeState(freshQuota, untimed),
+      providerResetsAtMs: 100_000,
     });
+    const selectAt = (nowMs: number) => selectConnectedServiceAuthGroupCandidate({
+      nowMs,
+      quotaFreshnessMs: 120_000,
+      activeProfileId: null,
+      policy: { ...failure.policy, strategy: 'priority' },
+      members: [{ profileId: 'backup', priority: 1, createdAtMs: 0, enabled: true }],
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map([['backup', mergePersistedMemberRuntimeState(freshQuota, timed)]]),
+    }).selected;
+    expect(selectAt(99_999)).toBeNull();
+    expect(selectAt(100_000)?.profileId).toBe('backup');
     expect(timed.providerResetsAtMs).toBe(100_000);
     expect(untimed.providerResetsAtMs).toBeUndefined();
   });
