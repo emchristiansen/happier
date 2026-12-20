@@ -195,14 +195,15 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
   });
 
   it.each([
-    ['resume', 'b'], ['named start', 'b'],
+    ['resume', 'b'], ['named start', 'b'], ['direct resume', 'b'],
     ['resume', 'a'], ['named start', 'a'],
   ] as const)('ranks the full pool on %s when only %s has measured room', async (mode, measured) => {
     const groupId = 'claude-all';
     const serviceId = 'claude-subscription';
     const f = await fixture('per_session_uniform', groupId);
+    const direct = mode === 'direct resume';
     recordServiceScores(f.runtimeQuotaSnapshots, { [measured]: 60 }, serviceId, groupId, NOW - 1, 'seven_day_opus');
-    const target = mode === 'resume'
+    const target = mode !== 'named start'
       ? { member: { assignment: 'per_session', profileId: 'a', decisionId: 'prior', reason: 'initial_sampled', appliedAtMs: 1 } }
       : { initialProfileId: 'a' };
     const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
@@ -212,11 +213,37 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
         [serviceId]: { source: 'connected', selection: 'group', groupId, ...target },
       } },
       activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api, processEnv: f.processEnv,
-      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, nowMs: () => NOW, perSessionAssignment: f.deps(() => 0),
+      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, nowMs: () => NOW,
+      ...(direct ? { resumingPersistedAssignment: true } : { perSessionAssignment: f.deps(() => 0) }),
     });
     expect(result!.connectedServicesBindings.bindingsByServiceId[serviceId]).toMatchObject({
-      materializedAssignment: { profileId: measured, reason: 'initial_sampled' },
+      materializedAssignment: { profileId: measured, reason: 'initial_sampled', probability: 1 },
     });
+  });
+
+  it('keeps custody when a bound pending launch becomes ineligible before replay', async () => {
+    const groupId = 'claude-all';
+    const serviceId = 'claude-subscription';
+    const f = await fixture('per_session_uniform', groupId);
+    recordServiceScores(f.runtimeQuotaSnapshots, { a: 60 }, serviceId, groupId, NOW - 1, 'seven_day');
+    const spawn = (connectedServicesBindingsRaw: unknown, now: number) => resolveConnectedServiceAuthForSpawnOfExactBindings({
+      nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+      agentId: 'claude', sessionId: 'pending-session', materializationKey: 'pending-session',
+      connectedServicesBindingsRaw,
+      activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api, processEnv: f.processEnv,
+      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, nowMs: () => now, perSessionAssignment: f.deps(() => 0),
+    });
+    const first = await spawn({ v: 1, bindingsByServiceId: {
+      [serviceId]: { source: 'connected', selection: 'group', groupId },
+    } }, NOW);
+    const [entry] = f.ledger.list();
+    expect(entry.proposal.profileId).toBe('a');
+    await f.ledger.markLaunchAttempted([entry.decisionId], NOW);
+    recordServiceScores(f.runtimeQuotaSnapshots, { a: 0, b: 60 }, serviceId, groupId, NOW, 'seven_day');
+    await expect(spawn(first!.connectedServicesBindings, NOW + 1)).rejects.toMatchObject({
+      code: 'per_session_launch_unsettled',
+    });
+    expect(f.ledger.list().map(item => item.decisionId)).toEqual([entry.decisionId]);
   });
 
   it('starts an explicitly named member (T8) and replays the same decision on a retried spawn', async () => {
