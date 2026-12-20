@@ -68,18 +68,18 @@ function select(requiredModelIds: ReadonlyArray<string>) {
 }
 
 describe('model-scoped quota: a meter limits exactly the sessions in its scope', () => {
-  function draw(readings: (number | null)[], sample: number, model = 'fable', switchReason?: string) {
+  function draw(readings: (number | null)[], sample: number, model = 'fable', switchReason?: string, meterId = `seven_day_${model}`) {
     const group = { serviceId: 'claude-subscription', groupId: 'claude-all' };
     return selectConnectedServiceAuthGroupCandidate({
       group, nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: null, switchReason,
       policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform', softSwitchRemainingPercent: 15 }),
       members: readings.map((_, i) => ({ profileId: String(i), priority: i, createdAtMs: i, enabled: true })),
-      requiredModelIds: [`claude-${model}-5-2`], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      requiredModelIds: [`claude-${model}-${model === 'opus' ? '5-5' : '5-2'}`], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
       memberStatesByProfileId: new Map(readings.map((remaining, i) => [String(i), buildConnectedServiceAuthGroupRuntimeStateFromMeters({
         group, capturedAtMs: NOW - 1, meters: [
           meter({ meterId: 'seven_day', utilizationPct: i * 20 }),
           meter({ meterId: 'seven_day_overage_included', utilizationPct: 0 }),
-          ...(remaining === null ? [] : [meter({ meterId: `seven_day_${model}`, utilizationPct: 100 - remaining })]),
+          ...(remaining === null ? [] : [meter({ meterId, utilizationPct: 100 - remaining })]),
         ],
       })])),
       perSession: { reservationCountsByProfileId: new Map([['1', 2]]), recentFailedAttemptCountsByProfileId: new Map(),
@@ -90,6 +90,11 @@ describe('model-scoped quota: a meter limits exactly the sessions in its scope',
   it.each(['fable', 'opus'])('draws uniformly among the most remaining %s weeks despite load and general quota', model => {
     expect(draw([94, 98, 98], 0, model)).toBe('1');
     expect(draw([94, 98, 98], 0.9, model, 'usage_limit')).toBe('2');
+  });
+
+  it('ranks versioned Opus weeks but ignores overage meters', () => {
+    expect(draw([null, 60], 0, 'opus', undefined, 'seven_day_opus_5_5')).toBe('1');
+    expect(draw([null, 60], 0, 'opus', undefined, 'seven_day_opus_overage')).toBe('0');
   });
 
   it('prefers even low measured room to overage alone and falls back when only unmeasured accounts remain', () => {

@@ -11,10 +11,15 @@ function modelHeadroom(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models:
   if (!families.size) return null;
   let remaining = Infinity;
   for (const family of families) {
-    const meter = snapshot.meters?.find(row => row.meterId === `seven_day_${family}` && row.limitCategory === 'usage_limit');
-    if (!meter || meter.reliable === false || meter.remainingPct === null || !Number.isFinite(meter.remainingPct)
-      || (meter.resetAtMs !== null && meter.resetAtMs <= nowMs)) return null;
-    remaining = Math.min(remaining, meter.remainingPct);
+    const weeks = snapshot.meters?.filter(row => row.limitCategory === 'usage_limit'
+      && row.meterId.startsWith('seven_day_') && !row.meterId.includes('overage')
+      && resolveKnownModelFamily(row.meterId) === family);
+    if (!weeks?.length) return null;
+    for (const meter of weeks) {
+      if (meter.reliable === false || meter.remainingPct === null || !Number.isFinite(meter.remainingPct)
+        || (meter.resetAtMs !== null && meter.resetAtMs <= nowMs)) return null;
+      remaining = Math.min(remaining, meter.remainingPct);
+    }
   }
   return remaining;
 }

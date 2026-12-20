@@ -18,7 +18,7 @@ import {
 import type { PerSessionStaleQuotaRefresher } from './refreshStaleMemberQuotaBeforeDraw';
 import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
-import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
+import { usesPoolHeadroom, type PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
 import type { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 
@@ -199,13 +199,17 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   }
   const nowMs = input.nowMs();
 
-  // Resume: the same session's own assignment, revalidated.
+  // Revalidate the target before reusing an assignment or replaying a pending decision.
   const eligible = (profileId: string) => isPerSessionMemberEligible(state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
   // A decision a later one replaced is no session's target (PerSessionAssignmentLedger.isReplaced):
   // reusing it made every switch's currentness check refuse it as superseded, without end.
   const replaced = (decisionId: string | undefined) => Boolean(decisionId && input.deps?.ledger.isReplaced(decisionId));
   const ownDecisionId = input.selection.materializedAssignment?.decisionId ?? input.selection.member?.decisionId;
-  const ownTarget = replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
+  // A stopped session draws from the entire pool, including its former member. An in-flight
+  // decision still owns its launch, and direct resumes without a daemon cannot make reservations.
+  const pending = ownDecisionId && input.deps?.ledger.get(ownDecisionId)?.state === 'pending';
+  const redraw = input.deps && !pending && usesPoolHeadroom(input, state.policy);
+  const ownTarget = redraw || replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
   if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
       return {
