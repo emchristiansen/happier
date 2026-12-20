@@ -1,5 +1,5 @@
 import { applyGroupPlacement } from './groupPlacement';
-import { requiredSubscriptionWindow, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
+import { requiredSubscriptionWindow, resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ProviderLimitCategory } from '../../quotas/normalization';
 import {
   ConnectedServiceAuthGroupPolicyV1Schema,
@@ -1218,8 +1218,8 @@ const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown
 
 /**
  * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
- * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), those carrying the
- * least load are equally likely.
+ * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), draw uniformly from
+ * the most model headroom when measured, otherwise from members carrying the least load.
  * Load counts live sessions plus this session's recent failures on the member.
  * Missing quota is eligible, but a spent window stays spent until reset or a newer reading.
  * Load spreads sessions even when quota readings lag (2026-12-05, ten sessions on one account).
@@ -1257,11 +1257,23 @@ function selectPerSessionUniformCandidate(input: Readonly<{
       && !usageLimitStands(profileId)).map(({ profileId }) => profileId));
     candidates = params.members.filter((member) => transient.has(member.profileId)).map((member) => ({ ...member, leastLimitedScore: null }));
   }
-  if (candidates.length > 0) {
+  const placement = resolveGroupPlacement(params.group);
+  const measured = placement ? candidates.flatMap(candidate => {
+    const snapshot = params.memberStatesByProfileId.get(candidate.profileId)?.quotaSnapshot;
+    if (!isFreshQuotaSnapshot(snapshot, params.nowMs, params.quotaFreshnessMs)) return [];
+    const remaining = placement.modelHeadroom(snapshot, params.requiredModelIds ?? [], params.nowMs);
+    return remaining === null ? [] : [{ candidate, remaining }];
+  }) : [];
+  if (measured.length) {
+    const best = Math.max(...measured.map(row => row.remaining));
+    candidates = measured.filter(row => row.remaining === best).map(row => row.candidate);
+  } else if (candidates.length) {
     const loadOf = (profileId: string) => (perSession.reservationCountsByProfileId.get(profileId) ?? 0)
       + (perSession.recentFailedAttemptCountsByProfileId.get(profileId) ?? 0);
     const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
     candidates = candidates.filter((candidate) => loadOf(candidate.profileId) === leastLoad);
+  }
+  if (candidates.length > 0) {
     if (!(perSession.uniformSample >= 0 && perSession.uniformSample < 1)) {
       throw new RangeError(`uniform sample must be in [0, 1); received ${String(perSession.uniformSample)}`);
     }
@@ -1284,7 +1296,8 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   }
   return {
     selected,
-    drawMembers: candidates,
+    // A second placement pass would break equal-headroom ties by reset time.
+    ...(measured.length ? {} : { drawMembers: candidates }),
     reason,
     excluded: input.excluded,
     decisionTrace: {
