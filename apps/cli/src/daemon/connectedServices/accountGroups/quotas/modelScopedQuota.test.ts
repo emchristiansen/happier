@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ConnectedServiceAuthGroupPolicyV1Schema, type ConnectedServiceQuotaMeterV1 } from '@happier-dev/protocol';
 
+import { mapClaudeProviderFailureToUsageDetails } from '@/backends/claude/connectedServices/mapClaudeRateLimitEventToUsageDetails';
 import { NO_CONNECTED_SERVICE_MEMBER_HOLDS } from '../holds/connectedServiceMemberHolds';
 import { buildObservedFailureMemberRuntimeState } from '../memberRuntimeState';
 import { selectConnectedServiceAuthGroupCandidate } from '../selection/selectConnectedServiceAuthGroupCandidate';
@@ -67,6 +68,60 @@ function select(requiredModelIds: ReadonlyArray<string>) {
 }
 
 describe('model-scoped quota: a meter limits exactly the sessions in its scope', () => {
+  function draw(readings: (number | null)[], sample: number, model = 'fable', switchReason?: string, meterId = `seven_day_${model}`) {
+    const group = { serviceId: 'claude-subscription', groupId: 'claude-all' };
+    return selectConnectedServiceAuthGroupCandidate({
+      group, nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: null, switchReason,
+      policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform', softSwitchRemainingPercent: 15 }),
+      members: readings.map((_, i) => ({ profileId: String(i), priority: i, createdAtMs: i, enabled: true })),
+      requiredModelIds: [`claude-${model}-${model === 'opus' ? '5-5' : '5-2'}`], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
+      memberStatesByProfileId: new Map(readings.map((remaining, i) => [String(i), buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+        group, capturedAtMs: NOW - 1, meters: [
+          meter({ meterId: 'seven_day', utilizationPct: i * 20 }),
+          meter({ meterId: 'seven_day_overage_included', utilizationPct: 0 }),
+          ...(remaining === null ? [] : [meter({ meterId, utilizationPct: 100 - remaining })]),
+        ],
+      })])),
+      perSession: { reservationCountsByProfileId: new Map([['1', 2]]), recentFailedAttemptCountsByProfileId: new Map(),
+        uniformSample: sample, degraded: false },
+    }).selected?.profileId;
+  }
+
+  it.each(['fable', 'opus'])('draws uniformly among the most remaining %s weeks despite load and general quota', model => {
+    expect(draw([94, 98, 98], 0, model)).toBe('1');
+    expect(draw([94, 98, 98], 0.9, model, 'usage_limit')).toBe('2');
+  });
+
+  it('ranks versioned Opus weeks but ignores overage meters', () => {
+    expect(draw([null, 60], 0, 'opus', undefined, 'seven_day_opus_5_5')).toBe('1');
+    expect(draw([null, 60], 0, 'opus', undefined, 'seven_day_opus_overage')).toBe('0');
+  });
+
+  it('prefers even low measured room to overage alone and falls back when only unmeasured accounts remain', () => {
+    expect(draw([null, 2], 0, 'fable', 'usage_limit')).toBe('1');
+    expect(draw([null, 0], 0)).toBe('0');
+  });
+
+  it('holds an unmetered profile for Fable until the local reset in the limit notice', () => {
+    const now = new Date(2026, 11, 19, 10).getTime();
+    const reset = new Date(2026, 11, 19, 14).getTime();
+    const message = { type: 'result', subtype: 'error_during_execution', is_error: true, result: "You've hit your Fable limit · resets 2pm" };
+    vi.useFakeTimers({ now });
+    let details;
+    try {
+      details = mapClaudeProviderFailureToUsageDetails(message)!;
+    } finally {
+      vi.useRealTimers();
+    }
+    const state = buildObservedFailureMemberRuntimeState({
+      existing: {}, policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({}), reason: 'usage_limit',
+      limitCategory: details.limitCategory, quotaScope: details.quotaScope, providerLimitId: details.providerLimitId,
+      retryAtMs: null, providerResetsAtMs: details.resetAtMs, planType: null, observedAtMs: now,
+    });
+    expect(state.modelUnavailableUntilMsByModelId).toEqual({ fable: reset });
+    expect(state.quotaExhaustedUntilMs ?? null).toBeNull();
+  });
+
   it('treats a session of unknown model as every model, so it is never drawn onto a spent model week', () => {
     // #130 read, follow-up 2: an empty or `default` model dropped every model meter.
     for (const models of [[], ['default']]) {

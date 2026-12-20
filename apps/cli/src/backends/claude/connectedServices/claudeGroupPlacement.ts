@@ -1,9 +1,28 @@
 import { claudeFableWeek } from './claudeWeeklyMeters';
-import { connectedServiceQuotaModelScopeAppliesToModels } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
+import { connectedServiceQuotaModelScopeAppliesToModels, resolveKnownModelFamily } from '@/daemon/connectedServices/accountGroups/quotas/modelScopedQuota';
 import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 
 // The December 6 placement measurements estimated five percentage points for one busy session-hour.
 const MINIMUM_ROOM_PERCENT = 5;
+
+// A reset or overage window can block a draw, but only the model's own usage meter measures room.
+function modelHeadroom(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly string[], nowMs: number) {
+  const families = new Set(models.map(resolveKnownModelFamily).filter(family => family !== null));
+  if (!families.size) return null;
+  let remaining = Infinity;
+  for (const family of families) {
+    const weeks = snapshot.meters?.filter(row => row.limitCategory === 'usage_limit'
+      && row.meterId.startsWith('seven_day_') && !row.meterId.includes('overage')
+      && resolveKnownModelFamily(row.meterId) === family);
+    if (!weeks?.length) return null;
+    for (const meter of weeks) {
+      if (meter.reliable === false || meter.remainingPct === null || !Number.isFinite(meter.remainingPct)
+        || (meter.resetAtMs !== null && meter.resetAtMs <= nowMs)) return null;
+      remaining = Math.min(remaining, meter.remainingPct);
+    }
+  }
+  return remaining;
+}
 
 function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly string[], nowMs: number) {
   const meters = snapshot.placementMeters ?? [...(snapshot.meters ?? []), ...(snapshot.modelScopedMeters ?? []).map(({ meter }) => meter)];
@@ -32,5 +51,6 @@ function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly
 export const claudeGroupPlacement = {
   groupId: 'claude-all',
   requiredWindow: (id: string, scope: string | null) => id === 'five_hour' || id === 'seven_day' || scope !== null,
+  modelHeadroom,
   rank,
 } as const;

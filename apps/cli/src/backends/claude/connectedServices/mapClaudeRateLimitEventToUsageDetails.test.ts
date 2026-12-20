@@ -440,6 +440,17 @@ describe('mapClaudeRateLimitEventToUsageDetails', () => {
     });
   });
 
+  it('keeps the model and reset together on a StopFailure limit notice', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-19T19:40:00Z') });
+    expect(mapClaudeStopFailureHookToUsageDetails({
+      hook_event_name: 'StopFailure',
+      error: 'rate_limit',
+      last_assistant_message: "You've hit your Fable limit · resets 2pm (America/Los_Angeles)",
+    })).toMatchObject({
+      quotaScope: 'model', providerLimitId: 'seven_day_fable', resetAtMs: Date.parse('2026-12-19T22:00:00Z'),
+    });
+  });
+
   it('marks StopFailure usage details sourced from a sidechain agent hook (agent_id attribution)', () => {
     // A subagent usage-limit StopFailure must not fail the PARENT turn: the surfaced details
     // carry the shared sidechain attribution so surfaceClaudeRateLimitRuntimeIssue keeps the

@@ -130,12 +130,12 @@ function parseClock(hourText: string, minuteText: string | undefined, meridiemTe
   return { hour, minute };
 }
 
-function timingFromClaudeTuiResetText(text: string, nowMs: number): ProviderResetTiming | null {
-  const match = /\b(?:resets?)\s+(?:(?:([A-Z][a-z]+)\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm))\s*\(([^)]+)\)/iu.exec(text);
+function timingFromClaudeTuiResetText(text: string, nowMs: number, allowLocal: boolean): ProviderResetTiming | null {
+  const match = /\b(?:resets?)\s+(?:(?:([A-Z][a-z]+)\s+(\d{1,2})(?:\s+at\s+|,\s*))?(\d{1,2})(?::(\d{2}))?\s*(am|pm))\s*(?:\(([^)]+)\)|$)/iu.exec(text);
   if (!match) return null;
   const clock = parseClock(match[3] ?? '', match[4], match[5] ?? '');
   if (!clock) return null;
-  const timeZone = match[6]?.trim();
+  const timeZone = match[6]?.trim() ?? (allowLocal ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined);
   if (!timeZone) return null;
 
   const nowParts = readZonedParts(nowMs, timeZone);
@@ -199,6 +199,7 @@ export function parseProviderResetAt(input: Readonly<{
   nowMs: number;
   headers?: unknown;
   body?: unknown;
+  allowLocalClaudeReset?: boolean;
 }>): ProviderResetTiming {
   const headers = isRecord(input.headers) ? input.headers : null;
   const body = isRecord(input.body) ? input.body : null;
@@ -246,7 +247,7 @@ export function parseProviderResetAt(input: Readonly<{
   const textCandidates: string[] = [];
   collectStringCandidates(input.body, textCandidates);
   for (const candidate of textCandidates) {
-    const tuiResetTiming = timingFromClaudeTuiResetText(candidate, input.nowMs);
+    const tuiResetTiming = timingFromClaudeTuiResetText(candidate, input.nowMs, input.allowLocalClaudeReset === true);
     if (tuiResetTiming) return tuiResetTiming;
     const timing = timingFromDuration(extractResetDelayText(candidate), input.nowMs);
     if (timing) return timing;

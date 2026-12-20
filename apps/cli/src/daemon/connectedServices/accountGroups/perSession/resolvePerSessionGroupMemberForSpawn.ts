@@ -18,11 +18,11 @@ import {
 import type { PerSessionStaleQuotaRefresher } from './refreshStaleMemberQuotaBeforeDraw';
 import { scopeConnectedServiceAuthGroupQuotaSnapshotToModels } from '../quotas/modelScopedQuota';
 import { createCryptoUniformSample } from '../selection/perSessionOffsetOddsSelection';
-import type { PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
+import { usesPoolHeadroom, type PerSessionAssignmentProposal } from './decidePerSessionGroupMember';
 import { decidePerSessionGroupMemberUntilSettled } from './decidePerSessionGroupMemberUntilSettled';
 import type { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 
-/** Daemon facilities a per_session_softmax spawn needs; absent means this host cannot serve one. */
+/** Daemon facilities for reserving and tracking spawn decisions. */
 export type PerSessionSpawnAssignmentDeps = Readonly<{
   refreshStaleQuota?: PerSessionStaleQuotaRefresher;
   ledger: PerSessionAssignmentLedger;
@@ -64,7 +64,7 @@ export type PerSessionSpawnAssignment = Readonly<{
   decisionId: string;
   /**
    * True when this spawn attempt owns the decision (new draw, resumed proposal or replayed attempt);
-   * false when it reuses the session's own persisted member/target, which the session keeps owning.
+   * false for a reused session target or a direct resume with no daemon reservation.
    */
   ownedByAttempt: boolean;
   /** What the canonical binding records: the reused applied member, or a new pending target. */
@@ -199,13 +199,17 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   }
   const nowMs = input.nowMs();
 
-  // Resume: the same session's own assignment, revalidated.
+  // Revalidate the target before reusing an assignment or replaying a pending decision.
   const eligible = (profileId: string) => isPerSessionMemberEligible(state, profileId, nowMs, input.quotaFreshnessMs, input.requiredModelIds);
   // A decision a later one replaced is no session's target (PerSessionAssignmentLedger.isReplaced):
   // reusing it made every switch's currentness check refuse it as superseded, without end.
   const replaced = (decisionId: string | undefined) => Boolean(decisionId && input.deps?.ledger.isReplaced(decisionId));
   const ownDecisionId = input.selection.materializedAssignment?.decisionId ?? input.selection.member?.decisionId;
-  const ownTarget = replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
+  // A stopped session draws from the entire pool, including its former member. An in-flight
+  // decision still owns its launch until the runtime proves it can be released.
+  const pending = ownDecisionId && input.deps?.ledger.get(ownDecisionId)?.state === 'pending';
+  const redraw = !pending && usesPoolHeadroom(input, state.policy);
+  const ownTarget = redraw || replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
   if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
       return {
@@ -223,17 +227,18 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
     };
   }
 
-  if (!input.deps) {
+  // Direct pool resumes use the same local draw with the available quota and no ledger counts.
+  const deps = input.deps;
+  if (!deps && !(input.resumingPersistedAssignment && redraw)) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
       `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
   }
-  const deps = input.deps;
 
   // Replay of an unadopted spawn decision for this session and group.
-  const replay = deps.ledger.list().find((entry) => entry.origin === 'spawn' && entry.sessionId === sessionId
+  const replay = deps?.ledger.list().find((entry) => entry.origin === 'spawn' && entry.sessionId === sessionId
     && entry.serviceId === input.serviceId && entry.groupId === input.groupId && entry.state === 'pending'
     && !deps.ledger.isReplaced(entry.decisionId));
-  const replayEligible = !ownTarget && replay && eligible(replay.proposal.profileId);
+  const replayEligible = replay && eligible(replay.proposal.profileId);
   if (replayEligible && replay.proposal.custody !== 'proposed') {
     return {
       profileId: replay.proposal.profileId,
@@ -245,7 +250,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 
   // A durable C1 proposal resumes at C2 under its own ID; otherwise this is a new decision.
   let resumeProposal = replayEligible && replay.proposal.custody === 'proposed' ? replay.proposal : null;
-  if (replay && !replayEligible && !ownTarget) {
+  if (deps && replay && !replayEligible) {
     // Actual target ineligibility supersedes the unadopted decision, but only once no child of that
     // earlier attempt can still own the session (spec A.4, T17); otherwise nothing new is drawn.
     if (!await deps.releaseReplayedSpawnDecision(replay.decisionId)) {
@@ -260,7 +265,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       serviceId: input.serviceId,
       groupId: input.groupId,
       sessionId,
-      ownerMachineId: deps.ownerMachineId,
+      ownerMachineId: deps?.ownerMachineId ?? 'direct',
       decisionId,
       policy: state.policy,
       members: state.members,
@@ -271,14 +276,14 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       currentProfileId: ownTarget,
       initialProfileId: ownTarget ? null : (input.selection.initialProfileId ?? null),
       ...(input.requiredModelIds.length > 0 ? { requiredModelIds: input.requiredModelIds } : {}),
-      reservationApi: deps.reservationApi,
+      reservationApi: deps?.reservationApi ?? null,
       // A spawn has made no attempt on any member yet.
       recentFailedAttemptCountsByProfileId: new Map(),
       resumeProposal,
-      localReservationCountsByProfileId: () => deps.ledger.localCounts(input.serviceId, input.groupId, decisionId),
-      uniformSample: deps.uniformSample ?? createCryptoUniformSample,
+      localReservationCountsByProfileId: () => deps?.ledger.localCounts(input.serviceId, input.groupId, decisionId) ?? new Map(),
+      uniformSample: deps?.uniformSample ?? createCryptoUniformSample,
       persistProposal: async (proposal) => {
-        await deps.ledger.recordProposal({
+        await deps?.ledger.recordProposal({
           decisionId, sessionId, serviceId: input.serviceId, groupId: input.groupId, origin: 'spawn', proposal, nowMs: input.nowMs(),
         });
       },
@@ -291,7 +296,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
             : null;
         },
       } : {}),
-      ...(deps.log ? { log: deps.log } : {}),
+      ...(deps?.log ? { log: deps.log } : {}),
     });
     if (decision.kind === 'initial_profile_invalid') {
       throw new ConnectedServicePerSessionSpawnError(decision.code,
@@ -305,7 +310,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
       const excludedMembers = decision.selection.excluded.map((entry) => ({
         profileId: entry.profileId, reason: entry.reason, retryAtMs: entry.retryAtMs ?? null,
       }));
-      deps.log?.('per_session_spawn_no_eligible_member', {
+      deps?.log?.('per_session_spawn_no_eligible_member', {
         serviceId: input.serviceId, groupId: input.groupId, decisionId, excludedMembers,
       });
       const reasons = excludedMembers.length === 0
@@ -319,7 +324,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
     const assignment: PerSessionSpawnAssignment = {
       profileId: decision.proposal.profileId,
       decisionId,
-      ownedByAttempt: true,
+      ownedByAttempt: deps !== null,
       binding: { kind: 'materialized', materializedAssignment: toMaterialized(decision.proposal, input.nowMs()) },
     };
     if (!input.reloadState) return assignment;
@@ -331,13 +336,13 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
     // or is refused by the same classification as at proposal time.
     const fresh = await input.reloadState();
     if (!fresh) {
-      await deps.releaseAfterDefinitePreLaunchFailure(decisionId);
+      await deps?.releaseAfterDefinitePreLaunchFailure(decisionId);
       throw new ConnectedServicePerSessionSpawnError('per_session_target_revalidation_unavailable',
         `group state for ${input.serviceId}/${input.groupId} could not be re-read to admit ${assignment.profileId}`);
     }
     if (isPerSessionMemberEligible(fresh, assignment.profileId, input.nowMs(), input.quotaFreshnessMs, input.requiredModelIds)) return assignment;
-    deps.log?.('per_session_spawn_target_ineligible_at_admission', { decisionId, profileId: assignment.profileId, attempt });
-    if (!await deps.releaseAfterDefinitePreLaunchFailure(decisionId)) {
+    deps?.log?.('per_session_spawn_target_ineligible_at_admission', { decisionId, profileId: assignment.profileId, attempt });
+    if (deps && !await deps.releaseAfterDefinitePreLaunchFailure(decisionId)) {
       // A resumed decision an earlier attempt already launched keeps custody; never draw beside it.
       throw new ConnectedServicePerSessionSpawnError('per_session_launch_unsettled',
         `decision ${decisionId} on ${assignment.profileId} became ineligible but an earlier launch of it is unsettled (${input.serviceId}/${input.groupId})`);

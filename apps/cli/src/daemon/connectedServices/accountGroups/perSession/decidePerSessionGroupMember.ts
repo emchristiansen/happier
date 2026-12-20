@@ -17,6 +17,7 @@ import {
   type ConnectedServiceAuthGroupMemberRuntimeState,
   type ConnectedServiceAuthGroupPolicyV1,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
+import { resolveGroupPlacement, type PlacementGroup } from '../../descriptors/connectedAccountDescriptors';
 import type { ConnectedServiceMemberHoldView } from '../holds/connectedServiceMemberHolds';
 
 /**
@@ -257,8 +258,13 @@ type Choice = Readonly<{
   offsetPercent: number;
 }>;
 
+export function usesPoolHeadroom(group: PlacementGroup, policy: ConnectedServiceAuthGroupPolicyV1): boolean {
+  return policy.strategy === 'per_session_uniform' && Boolean(resolveGroupPlacement(group));
+}
+
 export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMemberInput): Promise<PerSessionAssignmentDecision> {
-  const initialProfileId = input.initialProfileId ?? null;
+  // A pool hint must neither pin the draw nor exclude the named member from it.
+  const initialProfileId = usesPoolHeadroom(input, input.policy) ? null : input.initialProfileId ?? null;
   const named = initialProfileId ? classifyNamedMember(input, initialProfileId) : null;
   if (initialProfileId && named?.kind === 'configuration_invalid') {
     return {

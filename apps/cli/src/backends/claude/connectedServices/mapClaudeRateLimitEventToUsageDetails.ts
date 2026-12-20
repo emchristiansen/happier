@@ -271,7 +271,10 @@ export function resolveClaudeUsageLimitResetTiming(
   const direct = parseProviderResetAt({ body: value, nowMs });
   if (direct.resetAtMs !== null || direct.retryAfterMs !== null) return direct;
   for (const candidate of candidates) {
-    const parsed = parseProviderResetAt({ body: { message: candidate }, nowMs });
+    const parsed = parseProviderResetAt({
+      body: { message: candidate }, nowMs,
+      allowLocalClaudeReset: parseClaudeLimitNotice(candidate)?.kind === 'model_window',
+    });
     if (parsed.resetAtMs !== null || parsed.retryAfterMs !== null) return parsed;
   }
   return { resetAtMs: null, retryAfterMs: null };
@@ -402,8 +405,9 @@ function mapSyntheticClaudeApiErrorToUsageDetails(record: Record<string, unknown
   const limitNotice = readClaudeLimitNotice(record);
   // A model window's notice ("Fable limit") names Claude's model-scoped weekly window, the meter the
   // usage read reports as `seven_day_<model>` (quotaFetcher.ts); it limits only that model's sessions.
-  const providerLimitId = readSyntheticProviderLimitId(records)
-    ?? (limitNotice?.kind === 'model_window' ? `seven_day_${limitNotice.model}` : undefined);
+  const providerLimitId = limitNotice?.kind === 'model_window'
+    ? `seven_day_${limitNotice.model}`
+    : readSyntheticProviderLimitId(records);
 
   return {
     v: 1,
@@ -509,6 +513,8 @@ function mapStopFailureHookRecordToUsageDetails(record: Record<string, unknown>)
       ?? record.error_status
       ?? record.status,
   });
+  // The generic hook error carries no scope. Keep the model named by the assistant.
+  if (fromAssistant?.quotaScope === 'model') return fromAssistant;
   if (direct && (assistantTiming.resetAtMs !== null || assistantTiming.retryAfterMs !== null)) {
     return {
       ...direct,
