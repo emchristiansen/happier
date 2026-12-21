@@ -281,6 +281,8 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
       await touchOld(staleOrphanHome, nowMs, 60_000);
       await expect(scheduler.reconcileMaterializedHomes()).resolves.toEqual([
         expect.objectContaining({ cleaned: true, path: staleOrphanHome }),
+        // Revocation retains attempt history, so the next scan sees the same stale attempt.
+        expect.objectContaining({ cleaned: true, kind: 'attempt', path: staleAttempt }),
       ]);
       expect(listings).toBe(1);
       await expect(stat(staleRetainedHome)).resolves.toBeTruthy();

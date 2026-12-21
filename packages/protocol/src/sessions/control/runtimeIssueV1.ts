@@ -127,10 +127,10 @@ export type SessionRuntimeTemporaryThrottleDetailsV1 =
   z.infer<typeof SessionRuntimeTemporaryThrottleDetailsV1Schema>;
 
 // These messages are foreign diagnostic text, not instructions or a generated preview.
-const ForeignDiagnosticTextSchema = z.object({
+const ForeignDiagnosticTextSchema = lazySchema(() => z.object({
   kind: z.literal('foreign_text'),
   text: z.string(),
-}).strict();
+}).strict());
 
 const SessionRuntimeAcpFailureDetailsV1Schema = lazySchema(() => z.discriminatedUnion('kind', [
   z.object({

@@ -7,7 +7,9 @@ const {contractNotices, transport}=vi.hoisted(()=>({contractNotices:[] as unknow
 vi.mock('@/daemon/controlClient',async(original)=>({...await original<any>(),notifyDaemonConnectedServiceTurnLifecycle:async(...args:unknown[])=>{contractNotices.push(args);return await transport.handle?.(args[0],args[1]) ?? {}}}));
 import { ApiSessionClient } from '@/api/session/sessionClient';
 vi.mock("@/daemon/connectedServices/quotas/deliverConnectedServiceQuotaSnapshotToDaemon", () => ({deliverConnectedServiceQuotaSnapshotToDaemon: vi.fn(async () => ({ok: true}))}));
-import { writeFileSync } from "node:fs";
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
@@ -87,9 +89,9 @@ function createComposedHarness() {
         off: vi.fn(),
     } as unknown as SessionClientPort;
     const session = new Session({
-        client, path: process.env.TMPDIR!, logPath: process.env.TMPDIR!+'/log', sessionId: null,
+        client, path: tmpdir(), logPath: join(tmpdir(), 'log'), sessionId: null,
         messageQueue: new MessageQueue2<EnhancedMode>(() => 'mode'),
-        onModeChange: () => {}, hookSettingsPath: process.env.TMPDIR!+'/hooks.json',
+        onModeChange: () => {}, hookSettingsPath: join(tmpdir(), 'hooks.json'),
     });
     const onResultBoundCompletion = vi.fn(()=>ApiSessionClient.prototype.markResultBoundTurnCompletion.call(client as any,'claude_sdk_result_bound_v1'));
     return {
@@ -118,7 +120,7 @@ function save(label:string,h:ReturnType<typeof createComposedHarness>,extra:unkn
 function launch(h:ReturnType<typeof createComposedHarness>,createQuery:CreateQuery,prompts:string[],finish:ReturnType<typeof gate>,extra:Record<string,unknown>={}){
  let index=0;const gates=prompts.map((_,i)=>i===0?{promise:Promise.resolve(),resolve:()=>{}}:gate());
  let interrupt:(()=>Promise<void>)|null=null;
- const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:process.env.TMPDIR!,claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{const i=index++;if(i>=prompts.length){await finish.promise;return null}await Promise.race([gates[i].promise,finish.promise]);return{message:prompts[i],mode:makeMode({claudeRemoteAgentSdkEnabled:true})}},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},createQuery,...h.runnerCallbacks,setTurnInterrupt:(f:(()=>Promise<void>)|null)=>{interrupt=f},...extra} as any);
+ const runner=claudeRemoteAgentSdk({sessionId:null,transcriptPath:null,path:tmpdir(),claudeArgs:[],claudeExecutablePath:'/no-provider',canCallTool:async()=>({behavior:'allow',updatedInput:{}}),isAborted:()=>false,nextMessage:async()=>{const i=index++;if(i>=prompts.length){await finish.promise;return null}await Promise.race([gates[i].promise,finish.promise]);return{message:prompts[i],mode:makeMode({claudeRemoteAgentSdkEnabled:true})}},onReady:()=>{},onSessionFound:()=>{},onMessage:()=>{},createQuery,...h.runnerCallbacks,setTurnInterrupt:(f:(()=>Promise<void>)|null)=>{interrupt=f},...extra} as any);
  void runner.catch(()=>{});
  return{runner,send:(i:number)=>gates[i]?.resolve(),interrupt:()=>{if(!interrupt)throw Error('missing interrupt');return interrupt()},cleanup:async()=>{gates.forEach(g=>g.resolve());finish.resolve();await runner.catch(()=>{});await h.settleDaemon();h.session.cleanup();h.lifecycle.dispose()}};
 }
