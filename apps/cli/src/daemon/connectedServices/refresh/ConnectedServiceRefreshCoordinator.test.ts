@@ -7463,6 +7463,7 @@ afterEach(() => {
     const credentialRevision = 'csr_abcdefghijklmnopqrstuv';
     // The API persistence/lease transport and the provider HTTP endpoint are the genuine boundaries.
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: async () => 'plain' as const,
       getConnectedServiceCredentialPlain: async () => ({
         revisionSemantics: 'revisioned' as const, credentialRevision,
@@ -7722,6 +7723,7 @@ afterEach(() => {
     });
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async ({ profileId }: { profileId: string }) => {
         const v = profileId === 'backup-healthy'
@@ -7843,6 +7845,7 @@ afterEach(() => {
     };
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8016,6 +8019,7 @@ afterEach(() => {
     });
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8098,6 +8102,7 @@ afterEach(() => {
       .mockResolvedValue({ success: true });
     const onCredentialHealth = vi.fn();
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8260,6 +8265,7 @@ afterEach(() => {
     const getConnectedServiceAuthGroup = vi.fn(async () => null);
     const updateConnectedServiceCredentialHealth = vi.fn(async () => {});
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8348,7 +8354,7 @@ afterEach(() => {
     expect(outcome.record?.kind === 'oauth' ? outcome.record.oauth.accessToken : null).toBe('new-access-committed');
   });
 
-  it('exposes the committed storage credential to concurrent quota callers when runtime auth distribution rejects', async () => {
+  it.each(['runtime', 'quota'] as const)('exposes the committed credential to quota callers when distribution rejects (%s initiates)', async (initiator) => {
     const baseDir = await mkdtemp(join(tmpdir(), 'happier-dist-reject-quota-base-'));
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-dist-reject-quota-server-'));
     const credentials: Credentials = {
@@ -8374,6 +8380,7 @@ afterEach(() => {
       },
     });
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8414,6 +8421,7 @@ afterEach(() => {
       now: () => now,
       onAuthUpdated,
     });
+    await seedAdmittedCodexHomeSource(activeServerDir);
     coordinator.registerSpawnTarget({
       pid: 998,
       agentId: 'codex',
@@ -8425,27 +8433,26 @@ afterEach(() => {
       materializationKey: 'sess-dist-reject',
     });
 
+    const runtimeRefresh = () => coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      serviceId: 'openai-codex',
+      profileId: 'work',
+      sessionId: 'sess-dist-reject',
+    });
+    const quotaRefresh = () => coordinator.refreshConnectedServiceCredentialForQuota({
+      serviceId: 'openai-codex',
+      profileId: 'work',
+      force: false,
+      reason: 'near_expiry',
+    });
+    const first = initiator === 'runtime' ? runtimeRefresh() : null;
     const [quotaOutcome1, quotaOutcome2, runtimeOutcome] = await Promise.allSettled([
-      coordinator.refreshConnectedServiceCredentialForQuota({
-        serviceId: 'openai-codex',
-        profileId: 'work',
-        force: false,
-        reason: 'near_expiry',
-      }),
-      coordinator.refreshConnectedServiceCredentialForQuota({
-        serviceId: 'openai-codex',
-        profileId: 'work',
-        force: false,
-        reason: 'near_expiry',
-      }),
-      coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
-        serviceId: 'openai-codex',
-        profileId: 'work',
-        sessionId: 'sess-dist-reject',
-      }),
+      quotaRefresh(), quotaRefresh(), first ?? runtimeRefresh(),
     ]);
 
-    expect(onAuthUpdated).toHaveBeenCalledTimes(1);
+    // A joining runtime holds its session lock and applies the persisted rotation itself.
+    // Only the initiating refresh owns distribution to the full target list.
+    expect(api.registerConnectedServiceCredentialPlain).toHaveBeenCalledTimes(1);
+    expect(onAuthUpdated).toHaveBeenCalledTimes(initiator === 'runtime' ? 1 : 2);
 
     expect(quotaOutcome1.status).toBe('fulfilled');
     expect(quotaOutcome2.status).toBe('fulfilled');
@@ -8507,6 +8514,7 @@ afterEach(() => {
       .mockResolvedValue({ success: true });
     const onCredentialHealth = vi.fn();
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8591,6 +8599,7 @@ afterEach(() => {
       credentialRevision: currentRevision,
     }));
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,

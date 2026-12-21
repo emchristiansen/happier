@@ -1,3 +1,4 @@
+import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -50,6 +51,7 @@ it('admits an interrupt-and-send past ordinary input and leaves ordinary input q
   const consumer = createSessionProviderInputConsumer({
     messageQueue: queue,
     session: {
+      waitForProviderInputAdmission: async (signal) => !signal.aborted,
       materializeNextPendingMessageSafely: async () => ({ type: 'no_pending' }),
       waitForPendingEligibilityUpdate: async (signal) => await new Promise<boolean>((resolve) => {
         signal?.addEventListener('abort', () => resolve(false), { once: true });
@@ -99,6 +101,7 @@ it('releases an obsolete selection during post-dequeue reconciliation and retain
   const consumer = createSessionProviderInputConsumer({
     messageQueue: queue,
     session: {
+      waitForProviderInputAdmission: async (signal) => !signal.aborted,
       materializeNextPendingMessageSafely: async () => ({ type: 'no_pending' }),
       waitForPendingEligibilityUpdate: async () => false,
     },
@@ -138,6 +141,7 @@ it('keeps an incompatible retained batch in custody while a filtered wait consum
   const consumer = createSessionProviderInputConsumer({
     messageQueue: queue,
     session: {
+      waitForProviderInputAdmission: async (signal) => !signal.aborted,
       materializeNextPendingMessageSafely: async () => ({ type: 'no_pending' }),
       waitForPendingEligibilityUpdate: async () => false,
     },
@@ -331,7 +335,7 @@ describe('SessionProviderInputConsumer drainPending', () => {
       expect(materializeNextPendingMessageSafely).toHaveBeenCalledWith(expect.objectContaining({
         requestedLocalId: ' x ',
       }));
-      expect(waitForProviderInputTerminalOutcome).toHaveBeenCalledWith(' x ', 10_000, expect.any(AbortSignal));
+      expect(waitForProviderInputTerminalOutcome).toHaveBeenCalledWith(' x ', TIMEOUT_FLOOR_MS, expect.any(AbortSignal));
       expect(turnBindings.has(' x ')).toBe(true);
       expect(turnBindings.has('x')).toBe(false);
     } finally {

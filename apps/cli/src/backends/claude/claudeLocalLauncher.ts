@@ -542,7 +542,9 @@ export async function claudeLocalLauncher(
                 const { mcpConfigJson: baseMcpConfigJson } = await session.getOrCreateHappierMcpBridge();
                 try {
                     if (!await session.client.waitForProviderInputAdmission(processAbortController.signal)) {
-                        return { type: 'exit', code: 1 };
+                        restoreUnconfirmedFork();
+                        exitReason ??= { type: 'exit', code: 1 };
+                        break;
                     }
                     // Every local attempt owns a fresh process. Reconcile its prelaunch inventory
                     // through the same owner as Remote before reactivating the installed scanner.

@@ -808,7 +808,8 @@ describe('ApiSessionClient durable mutation outbox', () => {
         sessionId, 'y'.repeat(configuration.rpcResponseMaxBytes),
       );
       try {
-        await expect.poll(() => readPersistedOutboxMutations(sessionId)).toEqual([]);
+        // Avoid rendering the entire oversized encrypted entry on every poll.
+        await expect.poll(() => readPersistedOutboxMutationCount(sessionId), { timeout: 10_000 }).toBe(0);
         expect(actions).toEqual(['session-turn-mutation']);
         const context = await createRuntimePersistenceContext(sessionId);
         const deadLetters = JSON.parse(await readFile(context.paths.deadLetterPath, 'utf8'));

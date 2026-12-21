@@ -749,6 +749,7 @@ vi.mock('./controlServer', async (importOriginal) => ({
 
 vi.mock('./sessions/reattachFromMarkers', () => ({
   reattachTrackedSessionsFromMarkers: vi.fn(async () => ({
+    connectedServiceRestartIntents: [],
     orphanedDeadDaemonSessions: [],
   })),
 }));
@@ -801,10 +802,6 @@ vi.mock('@/integrations/tmux', () => ({
   selectPreferredTmuxSessionName: vi.fn(),
   TmuxUtilities: {},
   isTmuxAvailable: vi.fn(() => false),
-}));
-
-vi.mock('@/terminal/runtime/envVarSanitization', () => ({
-  validateEnvVarRecordStrict: vi.fn(() => ({ ok: true, env: {} })),
 }));
 
 vi.mock('./machine/metadata', () => ({
@@ -1221,6 +1218,10 @@ async function withIncumbentDaemon(check: (pid: number) => Promise<void>): Promi
   const daemonStateFile = join(publicationDir, CANONICAL_DAEMON_STATE_BASENAME);
   const daemonLockFile = `${daemonStateFile}.lock`;
   const originalPaths = { daemonStateFile: configuration.daemonStateFile, daemonLockFile: configuration.daemonLockFile };
+  // Use the real process only for the incumbent HTTP listener. Runner launches stay mocked.
+  const { spawn } = await import('node:child_process');
+  const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+  vi.mocked(spawn).mockImplementationOnce(actual.spawn);
   const incumbent = spawnStoppableHttpDaemon(httpPort, 200, { controlToken });
   try {
     expect(await waitForHttpReady(httpPort)).toBe(true);

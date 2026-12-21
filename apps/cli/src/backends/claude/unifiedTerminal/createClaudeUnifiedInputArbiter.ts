@@ -873,9 +873,12 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         return;
       }
       const next = queue[0];
+      const isSteerDelivery = next.pendingProviderAction === 'steer'
+        || next.pendingRequestedAction?.kind === 'steer_now';
+      // Let a new idle turn reach Enter even when a previous steer hook is late.
       // Claude can consume queued steers as plain user rows with only provider-generated IDs.
       // Keep that evidence attributable when multiple Pending rows normalize to the same text.
-      if (terminalCustody.length > 0 || submittedSteerAcceptances.length > 0) {
+      if ((isSteerDelivery || turnState === 'running') && (terminalCustody.length > 0 || submittedSteerAcceptances.length > 0)) {
         const promptText = normalizePromptText(next.message);
         const matches = ({ batch }: PendingProviderAcceptance<Mode>) => normalizePromptText(batch.message) === promptText;
         if (promptText && (terminalCustody.some(matches) || submittedSteerAcceptances.some(matches))) {
@@ -886,8 +889,6 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         }
       }
       const interruptAfterCustody = next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running';
-      const isSteerDelivery = next.pendingProviderAction === 'steer'
-        || next.pendingRequestedAction?.kind === 'steer_now';
       const isConditionalSteer = isConditionalPendingSteerClaim({
         requestedAction: next.pendingRequestedAction,
         providerAction: next.pendingProviderAction,

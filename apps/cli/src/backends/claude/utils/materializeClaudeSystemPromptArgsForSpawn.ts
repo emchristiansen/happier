@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { claudeCliFlagCanConsumeNextArg } from '../cli/flagArity';
+import { claudeCliFlagCanConsumeNextArg, isClaudePrintFlag } from '../cli/flagArity';
 import {
     materializeProtectedTempTextArtifact,
     type ProtectedTempTextArtifact,
@@ -50,7 +50,7 @@ export async function materializeClaudeSystemPromptArgsForSpawn(
                 index++;
             } else if (arg.startsWith('--append-system-prompt=')) {
                 args[index] = `--append-system-prompt-file=${await materialize(arg.slice('--append-system-prompt='.length))}`;
-            } else if (claudeCliFlagCanConsumeNextArg(arg, args[index + 1])) {
+            } else if (isClaudePrintFlag(arg) || claudeCliFlagCanConsumeNextArg(arg, args[index + 1])) {
                 index++;
             }
         }

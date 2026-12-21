@@ -421,7 +421,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
   });
 
   it.each([true, false])('closes the canonical turn opened for /clear (Agent SDK: %s)', async (agentSdkEnabled) => {
-    const { session, switchHandlerReady } = createHarness(undefined, { providerSessionId: null });
+    const { session } = createHarness(undefined, { providerSessionId: null });
     const mutations: SessionTurnMutationV1[] = [];
     const lifecycle = createSessionTurnLifecycle({
       sessionId: session.client.sessionId,
@@ -436,8 +436,8 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       claudeUnifiedTerminalEnabled: false,
     }, { userMessageLocalId: 'remote-clear' });
 
-    const launcher = claudeRemoteLauncher(session);
-    const switchHandler = await switchHandlerReady;
+    const termination = new AbortController();
+    const launcher = claudeRemoteLauncher(session, { signal: termination.signal });
     try {
       await vi.waitFor(() => {
         expect(mutations.map(({ action }) => action)).toEqual(['begin', 'complete']);
@@ -445,7 +445,9 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       });
       expect(mutations[1]?.turnId).toBe(mutations[0]?.turnId);
     } finally {
-      await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
+      // A cleared session has no provider identity to resume locally.
+      termination.abort('test-finished');
+      await Promise.all([session.cleanup(), launcher]);
     }
   });
 

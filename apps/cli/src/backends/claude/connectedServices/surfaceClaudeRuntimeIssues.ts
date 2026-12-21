@@ -906,6 +906,7 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
                     sourceProviderOrganizationId: enrichedDetails.sourceProviderOrganizationId,
                 }, ...windows.slice(1)],
                 receivedAtMs: occurredAt,
+                providerCapturedAtMs: details.providerObservedAtMs,
                 serviceId: connectedServiceId,
                 profileId,
             }),

@@ -44,6 +44,7 @@ describe('resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds', () => {
       nowMs,
       quotaFreshnessMs: 60_000,
       allowCurrentProfileRetry: true,
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
     });
     expect(resolve(4_000)).toEqual([]);
     expect(resolve(5_000)).toEqual(['active']);

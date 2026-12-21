@@ -5332,12 +5332,15 @@ export class ConnectedServiceQuotasCoordinator {
             continue;
           }
 
-          const credential = await this.renewExpiredCredentialForQuota({ serviceId, profileId }, resolvedCredential ?? await this.readCredentialForQuota({
+          const currentCredential = resolvedCredential ?? await this.readCredentialForQuota({
             accountMode,
             serviceId,
             profileId,
             bypassNearExpiryRefreshBackoff: forcedRefresh,
-          }));
+          });
+          // Reuse the verified failure for this revision without renewing the same revoked token.
+          const credential = failureToSettle ? currentCredential
+            : await this.renewExpiredCredentialForQuota({ serviceId, profileId }, currentCredential);
           rememberPendingSettlement(credential);
           expectedCredentialRevision = credential.credentialRevision;
           const record = credential.record;

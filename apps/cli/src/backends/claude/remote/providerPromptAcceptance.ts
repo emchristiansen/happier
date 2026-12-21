@@ -1,3 +1,4 @@
+import type { SessionProviderInputRejectedBeforeEffectReason } from '@/api/session/sessionClient';
 import type { EnhancedMode } from '../loop';
 import { hasClaudeQueuedUserTurns, readClaudeResultUserMessageUuids } from './resultTurnBoundary';
 import { isReplaySdkMessage } from './runtimeActivityEvidence';
@@ -44,9 +45,10 @@ export type ClaudeRemoteProviderPromptAcceptedHandler =
     (accepted: ClaudeRemoteProviderPromptAcceptance) => void | Promise<void>;
 
 export type ClaudeRemoteProviderPromptTransportFailure =
-    ClaudeRemoteProviderPromptAcceptance & Readonly<{
-        kind: 'rejected_before_effect' | 'effect_may_have_occurred';
-    }>;
+    ClaudeRemoteProviderPromptAcceptance & (
+        | Readonly<{ kind: 'rejected_before_effect'; reason?: SessionProviderInputRejectedBeforeEffectReason }>
+        | Readonly<{ kind: 'effect_may_have_occurred' }>
+    );
 
 export type ClaudeRemoteProviderPromptTransportFailureHandler =
     (failure: ClaudeRemoteProviderPromptTransportFailure) => void | Promise<void>;
@@ -82,12 +84,14 @@ export function reportClaudeRemoteProviderPromptTransportFailure(
     handler: ClaudeRemoteProviderPromptTransportFailureHandler | null | undefined,
     prompt: ClaudeRemoteProviderAcceptedPrompt,
     kind: ClaudeRemoteProviderPromptTransportFailure['kind'],
+    reason?: SessionProviderInputRejectedBeforeEffectReason,
 ): void {
     if (!handler) return;
-    void Promise.resolve(handler({
-        kind,
-        ...readClaudeRemoteProviderPromptAcceptance(prompt),
-    })).catch(() => {});
+    const acceptance = readClaudeRemoteProviderPromptAcceptance(prompt);
+    const failure: ClaudeRemoteProviderPromptTransportFailure = kind === 'rejected_before_effect'
+        ? { ...acceptance, kind, ...(reason ? { reason } : {}) }
+        : { ...acceptance, kind };
+    void Promise.resolve(handler(failure)).catch(() => {});
 }
 
 /** Earlier submissions remembered to recognize a late result for them (native attribution keeps 64). */
@@ -156,18 +160,26 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
     };
 
     const remove = (prompt: ClaudeRemoteProviderAcceptedPrompt): boolean => unresolved.delete(prompt);
-    const rejectBeforeEffect = (prompt: ClaudeRemoteProviderAcceptedPrompt): void => {
+    const rejectBeforeEffect = (
+        prompt: ClaudeRemoteProviderAcceptedPrompt,
+        reason?: SessionProviderInputRejectedBeforeEffectReason,
+    ): void => {
         if (!remove(prompt)) return;
         reportClaudeRemoteProviderPromptTransportFailure(
             options.onTransportFailure,
             prompt,
             'rejected_before_effect',
+            reason,
         );
     };
 
     return {
         track(prompt: ClaudeRemoteProviderAcceptedPrompt): void {
             unresolved.set(prompt, null);
+        },
+        replaceUnsubmitted(prompt: ClaudeRemoteProviderAcceptedPrompt, next: ClaudeRemoteProviderAcceptedPrompt | null): void {
+            if (next === prompt) return;
+            if (remove(prompt) && next) unresolved.set(next, null);
         },
         submit(prompt: ClaudeRemoteProviderAcceptedPrompt): string {
             if (!unresolved.has(prompt)) throw new Error('Cannot submit an untracked Claude prompt');

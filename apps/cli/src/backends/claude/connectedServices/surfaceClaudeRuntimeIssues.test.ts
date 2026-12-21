@@ -1811,7 +1811,8 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
 
   it.each(['failure', 'availability'] as const)('preserves when Claude observed delayed %s quota evidence', async (kind) => {
     await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });
-    const observedAtMs = Date.now() - 60_000;
+    const beforeReceipt = Date.now();
+    const observedAtMs = beforeReceipt - 60_000;
     const timestamp = new Date(observedAtMs).toISOString();
     const session = { client: { sessionId: `delayed-quota-${kind}` } };
 
@@ -1830,10 +1831,10 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
       await recordClaudeRateLimitQuotaEvidence(session, windows, '[test]');
     }
 
-    expect(deliveredQuotaCall().snapshot).toMatchObject({
-      fetchedAt: observedAtMs,
-      evidence: { observedAtMs },
-    });
+    const snapshot = deliveredQuotaCall().snapshot;
+    expect(snapshot.evidence).toMatchObject({ observedAtMs });
+    expect(snapshot.fetchedAt).toBeGreaterThanOrEqual(beforeReceipt);
+    expect(snapshot.fetchedAt).toBeLessThanOrEqual(Date.now());
   });
 
   it('routes a live wrap-up without a 429 to usage recovery attributed to the issued request', async () => {

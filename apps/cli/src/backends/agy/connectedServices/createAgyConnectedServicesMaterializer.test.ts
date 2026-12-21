@@ -62,6 +62,7 @@ describe('Antigravity connected-service materialization through the catalog', ()
         await writeFile(join(native, file), `global ${file}`);
       }
       const result = await materializeConnectedServicesForSpawn({
+        nativeSourceAuthority: 'caller_env',
         agentId: 'agy', materializationKey: 'global', activeServerDir: cwd, baseDir: join(cwd, 'materialized'), sessionDirectory: cwd,
         processEnv: { HOME: cwd, GEMINI_HOME: native }, recordsByServiceId: new Map([['antigravity', record]]),
       });
@@ -73,6 +74,7 @@ describe('Antigravity connected-service materialization through the catalog', ()
       await mkdir(join(native, 'config', 'projects'), { recursive: true });
       await writeFile(join(native, 'config', 'projects', 'default-cli-project.json'), '{}');
       await materializeConnectedServicesForSpawn({
+        nativeSourceAuthority: 'caller_env',
         agentId: 'agy', materializationKey: 'global-2', activeServerDir: cwd, baseDir: join(cwd, 'materialized'), sessionDirectory: cwd,
         processEnv: { HOME: cwd, GEMINI_HOME: native }, recordsByServiceId: new Map([['antigravity', record]]),
       });

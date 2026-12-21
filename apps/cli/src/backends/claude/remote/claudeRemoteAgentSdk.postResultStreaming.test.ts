@@ -868,11 +868,8 @@ describe('claudeRemoteAgentSdk post-result streaming', () => {
                     }
 
                     if (!this.sentSecondPrompt) {
-                        await secondTurnPromptReady;
                         // Claude answers the second prompt only after it receives it.
-                        const prompts = (_params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-                        await prompts.next();
-                        await prompts.next();
+                        await providerInput.next();
                         this.sentSecondPrompt = true;
                         return {
                             done: false,
@@ -983,11 +980,8 @@ describe('claudeRemoteAgentSdk post-result streaming', () => {
                     }
 
                     if (!this.sentSecondPrompt) {
-                        await secondTurnPromptReady;
                         // Claude answers the second prompt only after it receives it.
-                        const prompts = (_params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-                        await prompts.next();
-                        await prompts.next();
+                        await providerInput.next();
                         this.sentSecondPrompt = true;
                         return { done: false, value: { type: 'result', result: 'second-result-only-turn' } as any };
                     }
@@ -1086,11 +1080,8 @@ describe('claudeRemoteAgentSdk post-result streaming', () => {
                     }
 
                     if (!this.sentSecondPrompt) {
-                        await secondTurnPromptReady;
                         // Claude answers the second prompt only after it receives it.
-                        const prompts = (_params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-                        await prompts.next();
-                        await prompts.next();
+                        await providerInput.next();
                         this.sentSecondPrompt = true;
                         return {
                             done: false,

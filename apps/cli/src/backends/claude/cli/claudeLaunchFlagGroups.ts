@@ -1,4 +1,4 @@
-import { claudeCliFlagCanConsumeNextArg } from './flagArity';
+import { countClaudeTerminalOptionValues } from './flagArity';
 
 /** A Claude CLI flag with its value, when it takes one (`['--model', 'x']`, `['--model=x']`, `['--verbose']`). */
 export type ClaudeFlagGroup = readonly string[];
@@ -13,7 +13,7 @@ export type ClaudeLaunchArgs = Readonly<{
  * Split a raw Claude argv into flag groups and positional arguments using the CLI's flag arity,
  * so an option value (an opaque system prompt or session name, say) is never read as a flag.
  */
-export function splitClaudeLaunchArgs(args: readonly string[]): ClaudeLaunchArgs {
+export function splitClaudeLaunchArgs(args: readonly string[], optionValueCount = countClaudeTerminalOptionValues): ClaudeLaunchArgs {
     const flagGroups: ClaudeFlagGroup[] = [];
     const positionalArgs: string[] = [];
     for (let i = 0; i < args.length; i++) {
@@ -26,13 +26,9 @@ export function splitClaudeLaunchArgs(args: readonly string[]): ClaudeLaunchArgs
             positionalArgs.push(arg);
             continue;
         }
-        const next = args[i + 1];
-        if (claudeCliFlagCanConsumeNextArg(arg, next)) {
-            flagGroups.push([arg, next!]);
-            i++;
-        } else {
-            flagGroups.push([arg]);
-        }
+        const count = optionValueCount(args, i);
+        flagGroups.push(args.slice(i, i + 1 + count));
+        i += count;
     }
     return { flagGroups, positionalArgs, hasExplicitPositionalDelimiter: false };
 }

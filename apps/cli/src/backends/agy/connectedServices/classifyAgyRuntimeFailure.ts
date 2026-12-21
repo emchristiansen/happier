@@ -158,6 +158,9 @@ const TRANSIENT_NOT_FOUND_CONTINUATION: TurnFailureContinuation = { notice: 'Con
 
 /** A failed agy turn; its classification, when one applies, travels to the turn-failure report. */
 class AgyTurnFailure extends Error {
+  // A terminal provider record can lack both an HTTP status and a provider code.
+  readonly isProviderResponse = true;
+
   constructor(
     message: string,
     readonly runtimeAuthClassification?: ConnectedServiceRuntimeFailureClassification,

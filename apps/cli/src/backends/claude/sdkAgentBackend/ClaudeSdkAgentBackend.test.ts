@@ -443,7 +443,7 @@ describe('ClaudeSdkAgentBackend', () => {
     (await import('@/configuration')).reloadConfiguration();
     try {
       await withFakeClaudeBackend(
-        { dirPrefix: 'happier-claude-sdk-pinned-', permissionPolicy: 'no_tools', modelId: 'claude-opus-5-5' },
+        { dirPrefix: 'happier-claude-sdk-pinned-', env: { FAKE_CLAUDE_OVERLAY: 'applied' }, permissionPolicy: 'no_tools', modelId: 'claude-opus-5-5' },
         async ({ backend, logPath }) => {
           const { sessionId } = await backend.startSession();
           await backend.sendPrompt(sessionId, 'hi');

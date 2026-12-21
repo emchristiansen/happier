@@ -101,6 +101,7 @@ describe('DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1', () => {
 describe('selectConnectedServiceAuthGroupCandidate', () => {
   it('reports the active failed member’s reset without selecting it on initial recovery', () => {
     const result = selectConnectedServiceAuthGroupCandidate({
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
       activeProfileId: 'active',
       nowMs: 1_000,
       switchReason: 'usage_limit', quotaFreshnessMs: 60_000,

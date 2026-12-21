@@ -1,3 +1,4 @@
+import { partitionClaudeSessionArgs } from './cli/partitionClaudeSessionArgs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { basename, dirname, join } from 'node:path';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

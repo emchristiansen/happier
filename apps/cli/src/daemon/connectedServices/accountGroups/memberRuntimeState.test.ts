@@ -11,7 +11,6 @@ import {
   DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
   selectConnectedServiceAuthGroupCandidate,
 } from './selection/selectConnectedServiceAuthGroupCandidate';
-import { mergePersistedMemberRuntimeState } from './switching/buildConnectedServiceAuthGroupSwitchState';
 import {
   buildObservedFailureMemberRuntimeState,
   persistMemberRuntimeStateWithPositiveEvidence,

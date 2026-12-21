@@ -77,12 +77,15 @@ export type MessageQueueText<Message> = Readonly<{
   replace: (message: Message, text: string) => Message;
 }>;
 
+type MessageEligibility = (action: PendingProviderAction | undefined) => boolean;
+
 export type CollectMessageQueueBatchOptions = Readonly<{
+  accepts?: MessageEligibility | undefined;
   /**
    * When supplied, consecutive claimed Pending rows that may share one provider input are
    * delivered together, up to these limits. When absent, every claimed row is delivered alone.
    */
-  claimedRowBatchLimits?: PendingQueueBatchLimits;
+  claimedRowBatchLimits?: PendingQueueBatchLimits | undefined;
 }>;
 
 const BATCHABLE_PENDING_PROVIDER_ACTIONS: ReadonlySet<PendingProviderAction> = new Set(['send', 'steer']);
@@ -157,7 +160,7 @@ function defaultStringBatcher(messages: unknown[]): string {
  */
 export class MessageQueue2<Mode, Message = string> {
   public queue: Array<QueueItem<Mode, Message>> = []; // public for tests
-  private waiter: ((hasMessages: boolean) => void) | null = null;
+  private waiter: { resolve: (hasMessages: boolean) => void; accepts: MessageEligibility | undefined } | null = null;
   private closed = false;
   private onMessageHandler: ((message: Message, mode: Mode) => void) | null = null;
   readonly modeHasher: (mode: Mode) => string;
@@ -215,11 +218,7 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
   }
 
   pushImmediate(message: Message, mode: Mode): void {
@@ -260,11 +259,7 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
   }
 
   /** Put a message at the very front, as a returned (already dequeued) batch must go. */
@@ -323,32 +318,20 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
   }
 
   reset(): void {
     this.queue = [];
     this.closed = false;
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(false);
-    }
+    this.settleWaiter(false);
   }
 
   close(): void {
     this.closed = true;
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(false);
-    }
+    this.settleWaiter(false);
   }
 
   isClosed(): boolean {
@@ -369,7 +352,9 @@ export class MessageQueue2<Mode, Message = string> {
     abortSignal?: AbortSignal,
     collectOpts?: CollectMessageQueueBatchOptions,
   ): Promise<MessageQueueBatch<Mode, Message> | null> {
-    if (this.queue.length > 0) {
+    const accepts = collectOpts?.accepts;
+    if (accepts && abortSignal?.aborted) return null;
+    if (this.hasEligibleMessages(accepts)) {
       return this.collectBatch(collectOpts);
     }
 
@@ -377,22 +362,38 @@ export class MessageQueue2<Mode, Message = string> {
       return null;
     }
 
-    const hasMessages = await this.waitForMessages(abortSignal);
-    if (!hasMessages) {
+    const hasMessages = await this.waitForMessages(abortSignal, accepts);
+    if (!hasMessages || (accepts && abortSignal?.aborted)) {
       return null;
     }
 
     return this.collectBatch(collectOpts);
   }
 
-  async waitForMessagesSignal(abortSignal?: AbortSignal): Promise<boolean> {
-    if (this.queue.length > 0) {
+  private settleWaiter(ready: boolean): void {
+    const waiter = this.waiter;
+    this.waiter = null;
+    waiter?.resolve(ready);
+  }
+
+  private firstEligibleIndex(accepts?: MessageEligibility): number {
+    return accepts
+      ? this.queue.findIndex((item) => accepts(item.pendingProviderAction))
+      : this.size() > 0 ? 0 : -1;
+  }
+
+  hasEligibleMessages(accepts?: MessageEligibility): boolean {
+    return this.firstEligibleIndex(accepts) >= 0;
+  }
+
+  async waitForMessagesSignal(abortSignal?: AbortSignal, accepts?: MessageEligibility): Promise<boolean> {
+    if (this.hasEligibleMessages(accepts)) {
       return true;
     }
     if (this.closed || abortSignal?.aborted) {
       return false;
     }
-    return await this.waitForMessages(abortSignal);
+    return await this.waitForMessages(abortSignal, accepts);
   }
 
   /**
@@ -457,12 +458,12 @@ export class MessageQueue2<Mode, Message = string> {
    * oldest first, while the count stays within `maxMessages` and the rendered batch text within
    * `maxTextBytes`. The first row is always taken, so a row over the byte cap goes alone.
    */
-  private collectClaimedRowBatch(limits: PendingQueueBatchLimits): MessageQueueBatch<Mode, Message> {
-    const carrier = this.queue[0];
+  private collectClaimedRowBatch(start: number, limits: PendingQueueBatchLimits): MessageQueueBatch<Mode, Message> {
+    const carrier = this.queue[start];
     const members: Array<QueueItem<Mode, Message>> = [carrier];
     const entries: PendingQueueBatchEnvelopeEntry[] = [this.toEnvelopeEntry(carrier)];
     let renderedText = renderPendingQueueBatchEnvelope(entries);
-    for (let index = 1; index < this.queue.length && members.length < limits.maxMessages; index += 1) {
+    for (let index = start + 1; index < this.queue.length && members.length < limits.maxMessages; index += 1) {
       const next = this.queue[index];
       if (
         next.modeHash !== carrier.modeHash
@@ -476,7 +477,7 @@ export class MessageQueue2<Mode, Message = string> {
       entries.push(candidateEntries[candidateEntries.length - 1]);
       renderedText = candidateText;
     }
-    this.queue.splice(0, members.length);
+    this.queue.splice(start, members.length);
 
     let maxUserMessageSeq: number | null = null;
     for (const member of members) {
@@ -502,13 +503,11 @@ export class MessageQueue2<Mode, Message = string> {
   }
 
   private collectBatch(collectOpts?: CollectMessageQueueBatchOptions): MessageQueueBatch<Mode, Message> | null {
-    if (this.queue.length === 0) {
-      return null;
-    }
-
-    const firstItem = this.queue[0];
+    const start = this.firstEligibleIndex(collectOpts?.accepts);
+    if (start < 0) return null;
+    const firstItem = this.queue[start];
     if (collectOpts?.claimedRowBatchLimits && this.isBatchableClaimedRow(firstItem)) {
-      return this.collectClaimedRowBatch(collectOpts.claimedRowBatchLimits);
+      return this.collectClaimedRowBatch(start, collectOpts.claimedRowBatchLimits);
     }
     const sameModeMessages: Message[] = [];
     const mode = firstItem.mode;
@@ -533,17 +532,17 @@ export class MessageQueue2<Mode, Message = string> {
     };
 
     if (firstItem.isolate || firstItem.pendingProviderAction || firstItem.providerAcceptancePending || firstItem.providerPromptMeta != null) {
-      consume(this.queue.shift()!);
+      consume(this.queue.splice(start, 1)[0]!);
     } else {
       while (
-        this.queue.length > 0
-        && this.queue[0].modeHash === targetModeHash
-        && !this.queue[0].isolate
-        && !this.queue[0].providerAcceptancePending
-        && this.queue[0].providerPromptMeta == null
-        && this.queue[0].pendingProviderAction === pendingProviderAction
+        this.queue.length > start
+        && this.queue[start].modeHash === targetModeHash
+        && !this.queue[start].isolate
+        && !this.queue[start].providerAcceptancePending
+        && this.queue[start].providerPromptMeta == null
+        && this.queue[start].pendingProviderAction === pendingProviderAction
       ) {
-        consume(this.queue.shift()!);
+        consume(this.queue.splice(start, 1)[0]!);
       }
     }
 
@@ -563,7 +562,7 @@ export class MessageQueue2<Mode, Message = string> {
     };
   }
 
-  private waitForMessages(abortSignal?: AbortSignal): Promise<boolean> {
+  private waitForMessages(abortSignal?: AbortSignal, accepts?: MessageEligibility): Promise<boolean> {
     return new Promise((resolve, reject) => {
       let abortHandler: (() => void) | null = null;
 
@@ -584,7 +583,7 @@ export class MessageQueue2<Mode, Message = string> {
               logger.debug('[MessageQueue2] Wait aborted');
             }
           }
-          if (this.waiter === waiterFunc) {
+          if (this.waiter?.resolve === waiterFunc) {
             this.waiter = null;
           }
           resolve(false);
@@ -592,7 +591,7 @@ export class MessageQueue2<Mode, Message = string> {
         abortSignal.addEventListener('abort', abortHandler);
       }
 
-      if (this.queue.length > 0) {
+      if (this.hasEligibleMessages(accepts)) {
         if (abortHandler && abortSignal) {
           abortSignal.removeEventListener('abort', abortHandler);
         }
@@ -616,7 +615,7 @@ export class MessageQueue2<Mode, Message = string> {
         return;
       }
 
-      this.waiter = waiterFunc;
+      this.waiter = { resolve: waiterFunc, accepts };
       {
         const now = Date.now();
         if (now - this.lastWaitLogAt > 2000) {
