@@ -27,6 +27,8 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
   let stopped = false;
   let inFlight = false;
   let paused = false;
+  // A trigger during a tick asks for state the running tick may already have read.
+  let triggeredDuringRun = false;
   let failureCount = 0;
   let nextAutomaticRunAtMs = 0;
   let startedAtMs: number | null = null;
@@ -56,7 +58,7 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
   const runOnce = (options: Readonly<{ force?: boolean }> = {}) => {
     if (stopped) { observe('skipped', { reason: 'stopped' }); return; }
     if (paused) { observe('skipped', { reason: 'paused' }); return; }
-    if (inFlight) { observe('skipped', { reason: 'in_flight' }); return; }
+    if (inFlight) { if (options.force) triggeredDuringRun = true; observe('skipped', { reason: 'in_flight' }); return; }
     if (!options.force && failureBackoffMs > 0 && Date.now() < nextAutomaticRunAtMs) {
       observe('skipped', { reason: 'failure_backoff' }); return;
     }
@@ -85,6 +87,9 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
         inFlight = false;
         observe('completed', { outcome });
         startedAtMs = null;
+        if (!triggeredDuringRun) return;
+        triggeredDuringRun = false;
+        runOnce({ force: true });
       });
   };
 

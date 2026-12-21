@@ -52,6 +52,7 @@ export function mergePersistedMemberRuntimeState(
   const record = readRecord(persistedState);
   if (!record) return runtimeState ?? {};
   // Parse each persisted field on its own so one malformed sibling cannot discard another.
+  const parsed = ConnectedServiceAuthGroupMemberStateV1Schema.safeParse({lastObservedPlanType: record.lastObservedPlanType});
   const modelState = ConnectedServiceAuthGroupMemberStateV1Schema.safeParse({
     modelUnavailableUntilMsByModelId: record.modelUnavailableUntilMsByModelId,
   });
@@ -104,6 +105,8 @@ export function mergePersistedMemberRuntimeState(
     providerResetsAtMs,
     lastFailureKind: persistedLastFailureKind,
     lastObservedAtMs: readNonNegativeNumber(record.lastObservedAtMs),
+    ...(parsed.success && parsed.data.lastObservedPlanType !== undefined
+      ? { lastObservedPlanType: parsed.data.lastObservedPlanType } : {}),
   };
 }
 

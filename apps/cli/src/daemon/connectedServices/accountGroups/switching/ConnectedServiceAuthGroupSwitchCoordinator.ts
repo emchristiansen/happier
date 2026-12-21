@@ -206,6 +206,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
       retryAtMs?: number | null;
       retryAfterMs?: number | null;
       resetsAtMs?: number | null;
+      replayedFailureObservedAtMs?: number;
       planType?: string | null;
     }>): Promise<void>;
     probeQuotaSnapshotsForGroup?(input: Readonly<{
@@ -710,6 +711,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     retryAtMs?: number | null;
     retryAfterMs?: number | null;
     resetsAtMs?: number | null;
+    replayedFailureObservedAtMs?: number;
     planType?: string | null;
     lease: Extract<LeaseAcquireResult, { kind: 'owner' }>;
   }>): Promise<RecordObservedFailureStateOutcome> {
@@ -732,6 +734,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           retryAtMs: input.retryAtMs,
           retryAfterMs: input.retryAfterMs,
           resetsAtMs: input.resetsAtMs,
+          replayedFailureObservedAtMs: input.replayedFailureObservedAtMs,
           planType: input.planType,
         });
         return {
@@ -1041,7 +1044,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     observedProfileId: string | null;
     perSession?: boolean;
     failure?: Pick<ConnectedServiceAuthGroupSwitchPipelineRequest,
-      'reason' | 'limitCategory' | 'quotaScope' | 'providerLimitId' | 'retryAfterMs' | 'resetsAtMs' | 'planType'>;
+      'reason' | 'limitCategory' | 'quotaScope' | 'providerLimitId' | 'retryAfterMs' | 'resetsAtMs' | 'planType' | 'replayedFailureObservedAtMs'>;
   }>): Promise<ConnectedServiceAuthGroupSwitchResult | null> {
     // Per-session draws select their own replacement and never enter the shared switch pipeline.
     if (input.perSession) {
@@ -1138,6 +1141,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     retryAtMs?: number | null;
     retryAfterMs?: number | null;
     resetsAtMs?: number | null;
+    replayedFailureObservedAtMs?: number;
     limitCategory?: string | null;
     quotaScope?: string | null;
     providerLimitId?: string | null;
@@ -1353,6 +1357,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
           retryAtMs: input.retryAtMs,
           retryAfterMs: input.retryAfterMs,
           resetsAtMs: input.resetsAtMs,
+          replayedFailureObservedAtMs: input.replayedFailureObservedAtMs,
           planType: input.planType,
           lease,
         });

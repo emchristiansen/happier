@@ -1,6 +1,7 @@
 import { materializeClaudeSystemPromptArgsForSpawn, type MaterializedClaudeSystemPromptArgs } from '../utils/materializeClaudeSystemPromptArgsForSpawn';
 import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { argvOptionIndices } from '@/cli/commands/shared/argvFlags';
 import { createUnreadTerminalArtifactsCleanup, writeTerminalLaunchSpec, type TerminalSpawn } from '@/terminal/runtime/terminalLaunchSpec';
 
 import type { CommandInvocation } from '@happier-dev/cli-common/process';
@@ -42,7 +43,7 @@ import {
 } from '../cli/claudeLaunchFlagGroups';
 import { qualifyClaudeTerminalLaunchModelEffortPin } from '../utils/claudeModelEffortPinBridge';
 import { createClaudeAppliedSettingsReader } from '../utils/readClaudeAppliedSettings';
-import { claudeCliFlagCanConsumeNextArg } from '../cli/flagArity';
+import { countClaudeCliOptionValues } from '../cli/flagArity';
 import {
   buildClaudePermissionModeLaunchSettings,
   resolveClaudeLaunchSettingsOverlayArg,
@@ -187,17 +188,16 @@ function appendClaudeArgsWithoutManagedPromptAndSpawnMode(
       continue;
     }
     if (!arg.startsWith('-')) continue;
-    target.push(arg);
-    const value = index + 1 < input.length ? input[index + 1] : undefined;
-    if (claudeCliFlagCanConsumeNextArg(arg, value)) {
-      target.push(value!);
-      index += 1;
-    }
+    const valueCount = countClaudeCliOptionValues(input, index);
+    target.push(...input.slice(index, index + 1 + valueCount));
+    index += valueCount;
   }
 }
 
 function assertNoUserSettingsArg(claudeArgs: readonly string[] | undefined): void {
-  for (const arg of claudeArgs ?? []) {
+  const args = claudeArgs ?? [];
+  for (const index of argvOptionIndices(args, countClaudeCliOptionValues)) {
+    const arg = args[index];
     if (arg === '--settings' || arg.startsWith('--settings=')) {
       throw new ClaudeUnifiedTerminalManagedSettingsOptionError([
         { code: 'managed_settings_option', option: '--settings' },

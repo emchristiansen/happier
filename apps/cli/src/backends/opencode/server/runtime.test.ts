@@ -317,6 +317,47 @@ function useCompletedProviderErrorInventory(
   ]);
 }
 
+type ExactParentAssistantInventoryEntry = Readonly<{
+  id: string;
+  createdAtMs: number;
+  completedAtMs: number;
+  finish?: string;
+  error?: unknown;
+  text?: string;
+}>;
+
+function buildExactParentAssistantInventory(input: Readonly<{
+  promptMessageId: string;
+  assistants: ReadonlyArray<ExactParentAssistantInventoryEntry>;
+}>): unknown[] {
+  return [
+    {
+      info: { id: input.promptMessageId, role: 'user', sessionID: 'ses_1', time: { created: 10 } },
+      parts: [{ id: `part_${input.promptMessageId}`, type: 'text', text: 'hello' }],
+    },
+    ...input.assistants.map((assistant) => ({
+      info: {
+        id: assistant.id,
+        role: 'assistant',
+        sessionID: 'ses_1',
+        parentID: input.promptMessageId,
+        time: { created: assistant.createdAtMs, completed: assistant.completedAtMs },
+        ...(assistant.finish ? { finish: assistant.finish } : {}),
+        ...(assistant.error === undefined ? {} : { error: assistant.error }),
+      },
+      parts: assistant.text
+        ? [{
+            id: `part_${assistant.id}`,
+            type: 'text',
+            sessionID: 'ses_1',
+            messageID: assistant.id,
+            text: assistant.text,
+          }]
+        : [],
+    })),
+  ];
+}
+
 function createFakeSession(sessionId = 'happy_sess_opencode') {
   const meta: Record<string, unknown> = {};
   let lastSeq = 0;
@@ -6867,6 +6908,415 @@ describe('createOpenCodeServerRuntime', () => {
     }
   });
 
+  it('resolves a recovered provider error when a later exact-parent assistant completion is terminal', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            assistants: [
+              {
+                id: 'msg_recovered_transport_error',
+                createdAtMs: 1_010,
+                completedAtMs: 1_020,
+                error: { type: 'provider.transport', message: 'Connection lost while reading the response' },
+              },
+              {
+                id: 'msg_recovered_terminal',
+                createdAtMs: 1_030,
+                completedAtMs: 1_040,
+                finish: 'stop',
+                text: 'RECOVERED_FINAL',
+              },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-recovered-provider-error',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(60);
+
+      expect(outcome.status).toBe('resolved');
+      await expect(promptPromise).resolves.toBeUndefined();
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(1);
+      expect(sentAgentMessagesOfType(started.session, 'turn_failed')).toHaveLength(0);
+      expect(started.session.sessionTurnLifecycle.failTurn).not.toHaveBeenCalled();
+      expect(JSON.stringify(getCommittedTranscriptRows(started.session, { type: 'message', sidechainId: null })))
+        .toContain('RECOVERED_FINAL');
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
+  it('resolves multiple recovered provider errors when the last exact-parent assistant completion is terminal', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            assistants: [
+              {
+                id: 'msg_recovered_transport_error_first',
+                createdAtMs: 1_010,
+                completedAtMs: 1_020,
+                error: { type: 'provider.transport', message: 'Connection lost while reading the response' },
+              },
+              {
+                id: 'msg_recovered_transport_error_second',
+                createdAtMs: 1_030,
+                completedAtMs: 1_040,
+                error: { type: 'provider.transport', message: 'Connection lost while reading the response' },
+              },
+              {
+                id: 'msg_recovered_terminal_after_two_errors',
+                createdAtMs: 1_050,
+                completedAtMs: 1_060,
+                finish: 'stop',
+                text: 'RECOVERED_AFTER_TWO_ERRORS',
+              },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-multiple-recovered-provider-errors',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(60);
+
+      expect(outcome.status).toBe('resolved');
+      await expect(promptPromise).resolves.toBeUndefined();
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(1);
+      expect(started.session.sessionTurnLifecycle.failTurn).not.toHaveBeenCalled();
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails closed when an exact-parent provider error is newer than the only terminal completion', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            // Inventory order is intentionally the reverse of provider chronology: the unfixed
+            // error is listed first but is newer, so only the creation-time ordering rejects here.
+            assistants: [
+              {
+                id: 'msg_late_unfixed_provider_error',
+                createdAtMs: 1_030,
+                completedAtMs: 1_040,
+                error: { type: 'provider.transport', message: 'Late transport failure was not recovered' },
+              },
+              {
+                id: 'msg_terminal_before_late_error',
+                createdAtMs: 1_010,
+                completedAtMs: 1_020,
+                finish: 'stop',
+                text: 'SHOULD_NOT_BE_A_SUCCESS',
+              },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-late-unfixed-provider-error',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(25);
+
+      expect(outcome.status).toBe('rejected');
+      await expect(promptPromise).rejects.toThrow('Late transport failure was not recovered');
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(0);
+      expect(JSON.stringify(getCommittedTranscriptRows(started.session, { type: 'message', sidechainId: null })))
+        .not.toContain('SHOULD_NOT_BE_A_SUCCESS');
+      expect(started.session.sessionTurnLifecycle.failTurn).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
+  it('resolves by provider creation order when a recovered exact-parent error is listed after the terminal', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            // Inventory order is intentionally the reverse of provider chronology here: the terminal
+            // completion is listed first but is newer, so selection must follow creation order.
+            assistants: [
+              {
+                id: 'msg_terminal_listed_before_recovered_error',
+                createdAtMs: 1_030,
+                completedAtMs: 1_040,
+                finish: 'stop',
+                text: 'CHRONOLOGICAL_FINAL',
+              },
+              {
+                id: 'msg_recovered_error_listed_after_terminal',
+                createdAtMs: 1_010,
+                completedAtMs: 1_020,
+                error: { type: 'provider.transport', message: 'Connection lost while reading the response' },
+              },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-recovered-error-listed-after-terminal',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(60);
+
+      expect(outcome.status).toBe('resolved');
+      await expect(promptPromise).resolves.toBeUndefined();
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(1);
+      expect(started.session.sessionTurnLifecycle.failTurn).not.toHaveBeenCalled();
+      expect(JSON.stringify(getCommittedTranscriptRows(started.session, { type: 'message', sidechainId: null })))
+        .toContain('CHRONOLOGICAL_FINAL');
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails closed when multiple exact-parent provider errors have no terminal completion', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            assistants: [
+              {
+                id: 'msg_unrecovered_error_first',
+                createdAtMs: 1_010,
+                completedAtMs: 1_020,
+                error: { type: 'provider.transport', message: 'First unrecovered failure' },
+              },
+              {
+                id: 'msg_unrecovered_error_second',
+                createdAtMs: 1_030,
+                completedAtMs: 1_040,
+                error: { type: 'provider.transport', message: 'Second unrecovered failure' },
+              },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-multiple-unrecovered-provider-errors',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(50);
+
+      expect(outcome.status).toBe('rejected');
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(0);
+      expect(sentAgentMessagesOfType(started.session, 'turn_failed')).toEqual([
+        expect.objectContaining({ code: 'opencode_idle_without_terminal_assistant' }),
+      ]);
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails closed when two exact-parent terminal completions are ambiguous', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    let runtime: ReturnType<typeof createOpenCodeServerRuntime> | null = null;
+    let promptPromise: Promise<void> | null = null;
+    try {
+      const client = createFakeClient();
+      let promptUserMessageId = '';
+      let promptSubmitted = false;
+      client.sessionPromptAsync = vi.fn(async (input) => {
+        promptUserMessageId = input.messageId ?? '';
+        promptSubmitted = true;
+      });
+      client.sessionMessagesList = vi.fn(async () => (promptSubmitted
+        ? buildExactParentAssistantInventory({
+            promptMessageId: promptUserMessageId,
+            assistants: [
+              { id: 'msg_ambiguous_terminal_first', createdAtMs: 1_010, completedAtMs: 1_020, finish: 'stop', text: 'FIRST' },
+              { id: 'msg_ambiguous_terminal_second', createdAtMs: 1_030, completedAtMs: 1_040, finish: 'stop', text: 'SECOND' },
+            ],
+          })
+        : []));
+
+      const started = await beginOpenCodePromptForTest({
+        client,
+        session: mirrorLifecycleMarkersForTest(createFakeSession()),
+        localId: 'local-ambiguous-terminal-candidates',
+        env: {
+          ...process.env,
+          HAPPIER_OPENCODE_SERVER_STATUS_POLL_ENABLED: '0',
+          HAPPIER_OPENCODE_SERVER_IDLE_WITHOUT_TERMINAL_ASSISTANT_TIMEOUT_MS: '50',
+          HAPPIER_OPENCODE_SERVER_TURN_INACTIVITY_TIMEOUT_MS: '10000',
+        },
+      });
+      runtime = started.runtime;
+      promptPromise = started.promptPromise;
+      const outcome = observePromiseSettlement(promptPromise);
+
+      await started.client.__emit({
+        directory: '/tmp',
+        payload: { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+      });
+      await advanceTimersAndFlush(50);
+
+      expect(outcome.status).toBe('rejected');
+      expect(sentAgentMessagesOfType(started.session, 'task_complete')).toHaveLength(0);
+      expect(sentAgentMessagesOfType(started.session, 'turn_failed')).toEqual([
+        expect.objectContaining({ code: 'opencode_idle_without_terminal_assistant' }),
+      ]);
+    } finally {
+      await runtime?.cancel().catch(() => {});
+      await promptPromise?.catch(() => undefined);
+      await runtime?.reset().catch(() => {});
+      vi.useRealTimers();
+    }
+  });
+
   it('projects accepted live V2 frames while excluding known pre-prompt transcript history', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(1_000));
@@ -10647,6 +11097,47 @@ describe('createOpenCodeServerRuntime', () => {
     expect(client.sessionMessagesList).toHaveBeenCalledWith({ sessionId: 'ses_remote' });
     expect(session.sendAgentMessageCommitted).not.toHaveBeenCalled();
     expect(session.sendUserTextMessageCommitted).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a normal resume before importing native history when metadata has no saved OpenCode identity', async () => {
+    const client = createFakeClient();
+    client.sessionMessagesList.mockResolvedValue([
+      { info: { role: 'user', id: 'msg_prior_user', time: { created: 1 }, sessionID: 'ses_remote' },
+        parts: [{ type: 'text', text: 'provider instructions plus the original prompt' }] },
+      { info: { role: 'assistant', id: 'msg_prior_answer', time: { created: 2, completed: 3 }, finish: 'stop', sessionID: 'ses_remote' },
+        parts: [{ type: 'text', text: 'prior answer' }] },
+    ]);
+    const session = createFakeSession();
+    session.fetchCommittedTranscriptIdentitySnapshot.mockResolvedValue({ complete: true, rows: [
+      { localId: 'original-ui-prompt', role: 'user', meta: { source: 'ui' } },
+      { localId: 'original-answer', role: 'agent', provider: 'opencode',
+        meta: { opencodeMessageId: 'msg_prior_answer', opencodeRemoteSessionId: 'ses_remote' } },
+    ] });
+    const runtime = createOpenCodeServerRuntime({
+      directory: '/tmp', session, messageBuffer: new MessageBuffer(), mcpServers: {},
+      permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler, onThinkingChange: vi.fn(),
+    }, { createClient: async () => client });
+    try {
+      // The prompt loop explicitly disables replay import on an ordinary resume.
+      // A returning Agent can lack the old correlation metadata; its transcript
+      // still owns these messages, including the prompt before provider wrapping.
+      await runtime.startOrLoad({ resumeId: 'ses_remote', importHistory: false });
+      await vi.waitFor(() => expect(client.sessionMessagesList).toHaveBeenCalled());
+      expect(session.sendUserTextMessageCommitted).not.toHaveBeenCalled();
+      expect(session.sendAgentMessageCommitted).not.toHaveBeenCalled();
+      expect(session.fetchCommittedTranscriptIdentitySnapshot).toHaveBeenCalled();
+
+      client.sessionMessagesList.mockResolvedValue([
+        { info: { role: 'user', id: 'msg_new_native', time: { created: 4 }, sessionID: 'ses_remote' },
+          parts: [{ type: 'text', text: 'new prompt from the native terminal' }] },
+      ]);
+      await client.__emit({ directory: '/tmp', payload: { type: 'session.idle', properties: { sessionID: 'ses_remote' } } });
+      await vi.waitFor(() => expect(session.sendUserTextMessageCommitted).toHaveBeenCalledWith(
+        'new prompt from the native terminal', expect.objectContaining({ meta: expect.objectContaining({ importedFrom: 'acp-history' }) }),
+      ));
+    } finally {
+      await runtime.reset();
+    }
   });
 
   it('drains accepted pending queue rows through the input consumer after resuming a server session', async () => {

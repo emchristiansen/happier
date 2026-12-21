@@ -6,6 +6,7 @@ export {
   type SessionRepositoryV1,
 } from './sessionMetadata/sessionRepositoryV1.js';
 export { lazySchema } from './lazySchema.js';
+export { isAbsoluteWindowsFileSystemPath, normalizeLiteralFileSystemPath } from './normalizeLiteralFileSystemPath.js';
 export {
   SessionPermissionResponseSchema,
   SessionPermissionResponseToOccurrenceV1Schema,
@@ -589,6 +590,8 @@ export {
   isProviderAccountUsageRefreshRequestSettled,
   ProviderAccountUsageQuotaScopeV1Schema,
   ProviderAccountUsageRecordIdSchema,
+  ProviderAccountUsageSourceLinkOutcomeSchema,
+  type ProviderAccountUsageSourceLinkOutcome,
   ProviderAccountUsageRecordKeyV1Schema,
   ProviderAccountUsageSnapshotV1Schema,
   ProviderAccountUsageSourceV1Schema,
@@ -809,6 +812,7 @@ export {
 export {
   hasConnectedServiceQuotaCreditHeadroom,
   isConnectedServiceQuotaCreditMeter,
+  isConnectedServiceQuotaMeterApplicableToModel,
   resolveConnectedServiceQuotaMeterLimitIdentity,
   selectConnectedServiceQuotaMetersForLimitSelection,
   summarizeConnectedServiceQuotaCredits,
@@ -1187,8 +1191,12 @@ export { coerceSessionUserPromptV1 } from './sessionMessages/coerceSessionUserPr
 export {
   SESSION_EVENT_ACTION_SIDECAR_KEY,
   SESSION_OPEN_URL_ACTION_LABEL_KEYS,
+  SessionContinueWithHistoryActionV1Schema,
+  SessionEventActionV1Schema,
   SessionOpenUrlActionV1Schema,
-  readSessionEventOpenUrlActionV1,
+  readSessionEventActionV1,
+  type SessionContinueWithHistoryActionV1,
+  type SessionEventActionV1,
   type SessionOpenUrlActionV1,
 } from './sessionMessages/sessionEventActionV1.js';
 export {
@@ -1410,6 +1418,7 @@ export {
   type McpValueRefV1,
 } from './mcpServers/settingsV1.js';
 
+export { resolveApplicableServerBindingV1 } from './mcpServers/resolveServerBindingV1.js';
 export {
   resolveEffectiveServersV1,
   type ResolveEffectiveServersV1Result,
@@ -1468,6 +1477,8 @@ export {
   DaemonMcpServersTestRequestSchema,
   DaemonMcpServersTestResponseSchema,
   DetectedMcpServerV1Schema,
+  resolveDetectedMcpServerEnabledInDirectoryV1,
+  resolveLegacyDetectedMcpWorkspaceRootV1,
   type DaemonMcpServersDetectRequest,
   type DaemonMcpServersDetectResponse,
   type DaemonMcpServersDetectWarningV1,
@@ -1496,9 +1507,12 @@ export {
   SPAWN_SESSION_ERROR_DETAIL_KINDS,
   TerminalHostUnavailableSpawnErrorDetailSchema,
   SpawnSessionExecutionAuthorizationSchema,
+  CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS,
+  isConnectedServiceResumeConversationGoneReason,
   isConnectedServiceUxDiagnosticSpawnErrorDetail,
   isConnectedServiceResumeUnreachableSpawnErrorDetail,
   isSpawnSessionErrorDetail,
+  isWorkspacePathPlatformMismatchSpawnErrorDetail,
   normalizeSpawnSessionErrorDetail,
   type ConnectedServiceResumeUnreachableContinuityCode,
   type PendingFirstInputV1,
@@ -2108,7 +2122,7 @@ export {
   createProviderSessionInfoV1Schema,
 } from './sessionMetadata/providerSessionInfoV1.js';
 
-export { hasSessionTitleInMetadata } from './sessionMetadata/sessionTitle.js';
+export { createFirstMessageTitleMetadataUpdater, hasSessionTitleInMetadata, readFirstMessageTitle } from './sessionMetadata/sessionTitle.js';
 
 export {
   WINDOWS_REMOTE_SESSION_LAUNCH_MODES,

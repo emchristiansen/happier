@@ -8,10 +8,11 @@ import { z } from 'zod';
 import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 import { logger } from '@/ui/logger';
-import { readDaemonState, reclaimDeadDaemonPublication } from '@/persistence';
+import { parseDaemonLockPid, readDaemonState, reclaimDeadDaemonPublication } from '@/persistence';
 import { Metadata } from '@/api/types';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { configuration } from '@/configuration';
+import { daemonProcessMatchesCurrentScope } from './ownership/daemonProcessScopeIdentity';
 import { inspectDaemonPublicationPresence, probeDaemonAuthenticatedControl, type DaemonPublicationPresenceInspection } from './controlLiveness';
 import type { SpawnDaemonSessionRequest } from '@/rpc/handlers/spawnSessionOptionsContract';
 import { DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS } from '@/daemon/spawn/waitForSessionWebhook';
@@ -78,6 +79,7 @@ import {
   StopSessionResultSchema,
   type StopSessionResult,
 } from './sessions/stopSessionContract';
+import { readJsonOwnerFileLockSnapshot } from '@/utils/fs/jsonOwnerFileLock';
 import { isPidAliveBySignal, readProcessRunState } from './processRunState';
 import { classifyDaemonLifecycleProcessByPid } from './doctor';
 import { getRunnerPublisherIncarnationId } from '@/api/session/publisherIncarnation';
@@ -152,7 +154,6 @@ const STOP_CONFIRMATION_PROBE_TIMEOUT_MS = 3_000;
 // shuts down, a grace after a deliberate stop.
 // Eric, 2026-12-10 07:54 PST (TO0, TO1): "Let's go with the recommendations for each. So you don't need to blindly raise everything to 60 seconds. As you point out, some things should be other than that."
 const DEFAULT_DAEMON_SHUTDOWN_SPAWN_DRAIN_GRACE_MS = 10_000;
-const DAEMON_STATE_FRESHNESS_GRACE_MS = 60_000;
 const DAEMON_LOCK_UNCLASSIFIED_STARTUP_GRACE_MS = 60_000;
 const admittedDaemonStartupLocks = new Map<number, number>();
 const DAEMON_HTTP_TIMEOUT_ENV_KEY = 'HAPPIER_DAEMON_HTTP_TIMEOUT';
@@ -168,32 +169,6 @@ export type RestartAllDaemonSessionRunnersRequest = RestartAllSessionRunnersRequ
 export type RestartAllDaemonSessionRunnersResult = RestartAllSessionRunnersResultV1;
 export type GetDaemonSessionRunnerStatusRequest = SessionRunnerStatusGetRequestV1;
 export type GetDaemonSessionRunnerStatusResult = SessionRunnerRuntimeStateV1;
-
-function resolveDaemonStateAgeMs(state: unknown): number | null {
-  if (state && typeof state === 'object') {
-    const lastHeartbeatAt = (state as any).lastHeartbeatAt;
-    if (typeof lastHeartbeatAt === 'number' && Number.isFinite(lastHeartbeatAt)) {
-      return Math.max(0, Date.now() - lastHeartbeatAt);
-    }
-
-    const startedAt = (state as any).startedAt;
-    if (typeof startedAt === 'number' && Number.isFinite(startedAt)) {
-      return Math.max(0, Date.now() - startedAt);
-    }
-  }
-
-  // Fall back to file mtime if timestamps are missing; freshly written state should back off.
-  try {
-    const stat = statSync(configuration.daemonStateFile);
-    if (Number.isFinite(stat.mtimeMs)) {
-      return Math.max(0, Date.now() - stat.mtimeMs);
-    }
-  } catch {
-    // ignore
-  }
-
-  return null;
-}
 
 function resolveDaemonLockMtimeMs(lockFile = configuration.daemonLockFile): number | null {
   try {
@@ -307,21 +282,31 @@ export type DaemonRunningInspection =
   | { status: 'starting'; pid: number }
   | { status: 'running'; state: DaemonPersistedState };
 
-export async function inspectDaemonLockStartupProgress(lockFile = configuration.daemonLockFile, options: Readonly<{ unobservablePidIsUnverified?: boolean }> = {}): Promise<Readonly<{ status: 'starting' | 'unverified'; pid: number }> | null> {
+export async function inspectDaemonLockStartupProgress(
+  lockFile = configuration.daemonLockFile,
+  options: Readonly<{ unobservablePidIsUnverified?: boolean; requireConfirmedOwner?: boolean }> = {},
+): Promise<Readonly<{ status: 'starting' | 'unverified'; pid: number }> | null> {
   const lockPid = readDaemonLockPid(lockFile);
   if (!lockPid) return null;
 
-  if (!isPidAliveBySignal(lockPid)) {
+  let pidUnverified = false;
+  if (!isPidAliveBySignal(lockPid, () => { pidUnverified = true; })) {
     admittedDaemonStartupLocks.delete(lockPid);
     return options.unobservablePidIsUnverified ? { status: 'unverified', pid: lockPid } : null;
   }
+  if (pidUnverified) return { status: 'unverified', pid: lockPid };
 
   const ownerProcess = await classifyDaemonLifecycleProcessByPid(lockPid)
     .catch(() => ({ kind: 'unknown' as const }));
+  if (options.requireConfirmedOwner) {
+    return ownerProcess.kind === 'daemon' && daemonProcessMatchesCurrentScope(ownerProcess.process, { requireScopeIdentity: true })
+      ? { status: 'starting', pid: lockPid }
+      : { status: 'unverified', pid: lockPid };
+  }
   if (ownerProcess.kind !== 'daemon') {
     if (ownerProcess.kind === 'not_daemon') {
       admittedDaemonStartupLocks.delete(lockPid);
-      return null;
+      return { status: 'unverified', pid: lockPid };
     }
 
     const lockMtimeMs = resolveDaemonLockMtimeMs(lockFile);
@@ -359,95 +344,10 @@ export async function inspectDaemonRunningStateAndCleanupStaleState(): Promise<D
     return { status: 'not-running' };
   }
 
-  if (state.controlToken && (!state.httpPort || typeof state.httpPort !== 'number')) {
-    logger.debug('[DAEMON RUN] Daemon state missing httpPort, preserving daemon-owned state for startup replacement');
-    return { status: 'not-running' };
-  }
-
-  try {
-    process.kill(state.pid, 0);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ESRCH') {
-      if (state.controlToken) {
-        const hiddenPidLiveness = await probeDaemonAuthenticatedControl({
-          pid: state.pid,
-          httpPort: state.httpPort,
-          controlToken: state.controlToken,
-          timeoutMs: resolveDaemonPingTimeoutMs(),
-        });
-        if (hiddenPidLiveness === 'unreachable') return { status: 'starting', state };
-        if (hiddenPidLiveness === 'running') {
-          logger.debug('[DAEMON RUN] Daemon PID is hidden from this pid namespace but authenticated control answered, treating daemon as running');
-          return { status: 'running', state };
-        }
-      }
-      logger.debug('[DAEMON RUN] Daemon PID is definitively not running, leaving daemon-owned state for startup replacement');
-      return { status: 'not-running' };
-    }
-
-    const ageMs = resolveDaemonStateAgeMs(state);
-    if (ageMs !== null && ageMs < DAEMON_STATE_FRESHNESS_GRACE_MS) {
-      logger.debug('[DAEMON RUN] Daemon PID liveness is inconclusive and state heartbeat is fresh, keeping state as startup in progress');
-      return { status: 'starting', state };
-    }
-
-    logger.debug('[DAEMON RUN] Daemon PID liveness is inconclusive and state is stale, keeping state fail-closed');
-    return { status: 'starting', state };
-  }
-
-  const ownerProcess = await classifyDaemonLifecycleProcessByPid(state.pid)
-    .catch(() => ({ kind: 'unknown' as const }));
-
-  try {
-    if (state.controlToken) {
-      const liveness = await probeDaemonAuthenticatedControl({
-        pid: state.pid,
-        httpPort: state.httpPort,
-        controlToken: state.controlToken,
-        timeoutMs: resolveDaemonPingTimeoutMs(),
-      });
-      if (liveness === 'unauthorized') {
-        logger.debug('[DAEMON RUN] Daemon /ping rejected control token, preserving daemon-owned state for startup replacement');
-        return { status: 'not-running' };
-      }
-      if (liveness === 'control_not_running') {
-        return ownerProcess.kind === 'not_daemon'
-          ? { status: 'not-running' }
-          : { status: 'starting', state };
-      }
-      if (liveness === 'running') {
-        return { status: 'running', state };
-      }
-      if (liveness === 'unreachable') {
-        if (ownerProcess.kind === 'not_daemon') {
-          logger.debug('[DAEMON RUN] Daemon control is unreachable and its state PID belongs to an unrelated process, leaving state for startup replacement');
-          return { status: 'not-running' };
-        }
-        logger.debug('[DAEMON RUN] Daemon /ping unreachable while PID is alive, treating daemon as starting or busy and keeping state');
-        return { status: 'starting', state };
-      }
-    }
-
-    if (ownerProcess.kind === 'not_daemon') {
-      logger.debug('[DAEMON RUN] Daemon state PID belongs to an unrelated process, leaving state for startup replacement');
-      return { status: 'not-running' };
-    }
-
-    return { status: 'running', state };
-  } catch {
-    if (ownerProcess.kind === 'not_daemon') {
-      logger.debug('[DAEMON RUN] Daemon control probe failed and its state PID belongs to an unrelated process, leaving state for startup replacement');
-      return { status: 'not-running' };
-    }
-    const ageMs = resolveDaemonStateAgeMs(state);
-    if (ageMs !== null && ageMs < DAEMON_STATE_FRESHNESS_GRACE_MS) {
-      logger.debug('[DAEMON RUN] Daemon PID is missing but state heartbeat is fresh, keeping state as startup in progress');
-      return { status: 'starting', state };
-    }
-
-    logger.debug('[DAEMON RUN] Daemon PID not running and state is stale, leaving daemon-owned state for startup replacement');
-    return { status: 'not-running' };
-  }
+  const presence = await inspectPublishedDaemonPresence(state);
+  if (presence.status === 'not_running') return { status: 'not-running' };
+  if (presence.status === 'running') return { status: 'running', state };
+  return { status: 'starting', state };
 }
 
 /** Settles as `promise` does, unless `signal` aborts first; then rejects with the abort reason. */
@@ -1206,7 +1106,13 @@ export async function isDaemonRunningCurrentlyInstalledHappyVersion(params: Read
   expectedMachineId?: string | null;
 }> = {}): Promise<boolean> {
   logger.debug('[DAEMON CONTROL] Checking if daemon is running same version');
-  const runningDaemon = await inspectDaemonRunningStateAndCleanupStaleState();
+  return daemonInspectionMatchesInstalledHappyVersion(await inspectDaemonRunningStateAndCleanupStaleState(), params);
+}
+
+export function daemonInspectionMatchesInstalledHappyVersion(
+  runningDaemon: DaemonRunningInspection,
+  params: Readonly<{ expectedMachineId?: string | null }> = {},
+): boolean {
   if (runningDaemon.status === 'not-running') {
     logger.debug('[DAEMON CONTROL] No daemon running, returning false');
     return false;
@@ -1252,13 +1158,7 @@ function readDaemonLockPid(lockFile = configuration.daemonLockFile, throwOnReadF
       return null;
     }
 
-    const raw = readFileSync(lockFile, 'utf-8').trim();
-    const pid = Number.parseInt(raw, 10);
-    if (!Number.isFinite(pid) || pid <= 0) {
-      return null;
-    }
-
-    return pid;
+    return parseDaemonLockPid(readFileSync(lockFile, 'utf8'));
   } catch (error) {
     if (throwOnReadFailure && (error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error;
     return null;
@@ -1384,8 +1284,9 @@ export async function stopDaemon(params: { stopSessions?: boolean } = {}): Promi
 
 export async function inspectPublishedDaemonPresence(
   state: Readonly<{ pid: number; httpPort: number; controlToken?: string }>,
+  options: Readonly<{ verifyVisiblePid?: boolean }> = {},
 ): Promise<DaemonPublicationPresenceInspection> {
-  return await inspectDaemonPublicationPresence({ ...state, timeoutMs: resolveDaemonPingTimeoutMs() });
+  return await inspectDaemonPublicationPresence({ ...state, ...options, timeoutMs: resolveDaemonPingTimeoutMs() });
 }
 
 export type PublishedDaemonOwnerObservation = Readonly<{
@@ -1401,32 +1302,22 @@ export function observePublishedDaemonOwner(
   lockFile = configuration.daemonLockFile,
   options: Readonly<{ unobservablePidIsUnverified?: boolean }> = {},
 ): PublishedDaemonOwnerObservation {
-  let observedLock = false;
-  let observedLockRaw: string | null | undefined;
+  const observedLock = readJsonOwnerFileLockSnapshot(lockFile);
   let hiddenPid = false;
   let unobservablePid = false;
-  try {
-    try { observedLockRaw = readFileSync(lockFile, 'utf8'); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      observedLockRaw = null;
-    }
-    observedLock = observedLockRaw !== null && Number(observedLockRaw.trim()) === state.pid;
-  } catch {
-    // No readable matching lifecycle lock means hidden-process exit cannot be confirmed.
-  }
   return {
     hasHiddenPid: () => hiddenPid,
     acknowledgeStop: () => { if (unobservablePid) hiddenPid = true; },
     async reclaimIfDead() {
-      if (hiddenPid || observedLockRaw === undefined || options.unobservablePidIsUnverified) return;
+      if (hiddenPid || options.unobservablePidIsUnverified) return;
       await reclaimDeadDaemonPublication({
         stateFile: lockFile.slice(0, -'.lock'.length),
         expectedState: state,
-        expectedLockRaw: observedLockRaw,
+        expectedLock: await observedLock,
       });
     },
     async isPresent() {
+      const lock = await observedLock;
       const inspection = await inspectDaemonPublicationPresence({
         ...state,
         timeoutMs: Math.min(resolveDaemonPingTimeoutMs(), STOP_CONFIRMATION_PROBE_TIMEOUT_MS),
@@ -1442,7 +1333,7 @@ export function observePublishedDaemonOwner(
       // Ordinary dead publications remain absent. Stricter cleanup proof applies
       // only after authenticated control established the hidden owner in this operation.
       if (!hiddenPid) return options.unobservablePidIsUnverified === true;
-      if (!observedLock) return true;
+      if (!lock || parseDaemonLockPid(lock.raw) !== state.pid) return true;
       // Control closes before final cleanup. Only release of the observed owner lock
       // proves that the existing shutdown sequence reached its final exit phase.
       try {

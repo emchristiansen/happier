@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   bootstrapAccountSettingsContext: vi.fn(async (): Promise<unknown> => ({ settings: {}, settingsVersion: 1, loadedAtMs: 1 })),
   callSessionRpc: vi.fn(async () => ({ ok: true })),
   callMachineRpc: vi.fn(async (_params: unknown): Promise<unknown> => ({ type: 'success', sessionId: 'sess_1' })),
+  callExactMachineRpc: vi.fn(async (_params: unknown): Promise<unknown> => ({ ok: true, builtIn: [], managed: [], detected: [] })),
   createSpawnedSession: vi.fn(async () => ({
     sessionId: 'spawned_1',
     created: true,
@@ -79,7 +80,10 @@ vi.mock('@/persistence', async (importOriginal) => ({
   readSettings: mocks.readSettings,
 }));
 vi.mock('@/session/transport/rpc/sessionRpc', () => ({ callSessionRpc: mocks.callSessionRpc }));
-vi.mock('@/session/transport/rpc/machineRpc', () => ({ callMachineRpc: mocks.callMachineRpc }));
+vi.mock('@/session/transport/rpc/machineRpc', () => ({
+  callMachineRpc: mocks.callMachineRpc,
+  callExactMachineRpc: mocks.callExactMachineRpc,
+}));
 vi.mock('@/session/services/createSpawnedSession', () => ({ createSpawnedSession: mocks.createSpawnedSession }));
 vi.mock('@/session/services/getSessionEvents', () => ({ getSessionEvents: mocks.getSessionEvents }));
 vi.mock('@/session/services/getSessionTranscript', () => ({ getSessionTranscript: mocks.getSessionTranscript }));
@@ -130,6 +134,8 @@ describe('createCliActionDeps session controls', () => {
     mocks.callSessionRpc.mockResolvedValue({ ok: true });
     mocks.callMachineRpc.mockReset();
     mocks.callMachineRpc.mockResolvedValue({ type: 'success', sessionId: 'sess_1' });
+    mocks.callExactMachineRpc.mockReset();
+    mocks.callExactMachineRpc.mockResolvedValue({ ok: true, builtIn: [], managed: [], detected: [] });
     mocks.createSpawnedSession.mockReset();
     mocks.createSpawnedSession.mockResolvedValue({
       sessionId: 'spawned_1',
@@ -321,7 +327,7 @@ describe('createCliActionDeps session controls', () => {
       sessions: [
         { id: 'sess-a', path: '/repo/a', host: 'host-a', activeAt: 30 },
         { id: 'sess-a-older', path: '/repo/a', host: 'host-a', activeAt: 20 },
-        { id: 'sess-b', path: '/repo/b', host: 'host-b', activeAt: 10 },
+        { id: 'sess-a-literal', path: '/repo/a ', host: 'host-a', activeAt: 10 },
         { id: 'sess-missing-path', host: 'host-c', activeAt: 5 },
       ],
       nextCursor: null,
@@ -389,11 +395,11 @@ describe('createCliActionDeps session controls', () => {
         activeAt: 30,
       },
       {
-        value: '/repo/b',
-        label: '/repo/b',
-        path: '/repo/b',
-        host: 'host-b',
-        sessionId: 'sess-b',
+        value: '/repo/a ',
+        label: '/repo/a ',
+        path: '/repo/a ',
+        host: 'host-a',
+        sessionId: 'sess-a-literal',
         activeAt: 10,
       },
     ]);
@@ -816,7 +822,7 @@ describe('createCliActionDeps session controls', () => {
       agentId: 'claude',
       backendTargetKey: 'agent:claude',
       machineId: 'machine-local',
-      path: '/repo',
+      path: '/repo ',
       limit: 200,
     }) as { ok?: boolean; managed?: readonly Record<string, unknown>[]; detected?: readonly Record<string, unknown>[] } | undefined;
 
@@ -839,13 +845,56 @@ describe('createCliActionDeps session controls', () => {
       scopeKind: 'providerProject',
     });
     expect(mocks.detectProviderMcpServers).toHaveBeenCalledWith({
-      directory: '/repo',
+      directory: '/repo ',
       providers: undefined,
       env: process.env,
     });
     expect(JSON.stringify(result)).not.toContain('saved_secret_linear');
     expect(JSON.stringify(result)).not.toContain('LINEAR_API_KEY');
     expect(JSON.stringify(result)).not.toContain('PLAYWRIGHT_TOKEN');
+  });
+
+  it.each([
+    { preview: { machineId: 'machine-remote', directory: '~/repo ' }, session: { machineId: 'machine-local', path: '/local' } },
+    { preview: {}, session: { machineId: 'machine-remote', path: '~/repo ' } },
+  ])('previews MCP servers on the exact selected machine with its native path ($preview)', async ({ preview, session }) => {
+    mocks.callExactMachineRpc.mockResolvedValueOnce({
+      ok: true, builtIn: [], managed: [], detected: [], warnings: ['remote preview'],
+    });
+    const deps = createCliActionDeps({
+      token: 'token',
+      credentials: createCredentials(),
+      sessionId: 'sess_1',
+      ctx: { encryptionKey: new Uint8Array(32).fill(1), encryptionVariant: 'legacy' },
+      mode: 'plain',
+      rawSession: { ...session, metadata: session },
+    });
+
+    await expect(deps.sessionsSpawnMcpServersPreview?.({ agentId: 'claude', ...preview })).resolves.toMatchObject({
+      ok: true, warnings: ['remote preview'], items: [],
+    });
+    expect(mocks.callExactMachineRpc).toHaveBeenCalledWith({
+      credentials: createCredentials(),
+      machineId: 'machine-remote',
+      method: RPC_METHODS.DAEMON_MCP_SERVERS_PREVIEW,
+      request: { agentId: 'claude', machineId: 'machine-remote', directory: '~/repo ' },
+    });
+    expect(mocks.detectProviderMcpServers).not.toHaveBeenCalled();
+  });
+
+  it('reports an unavailable target when its daemon cannot preview MCP servers', async () => {
+    mocks.callExactMachineRpc.mockRejectedValueOnce(new Error('Machine RPC call failed'));
+    const deps = createCliActionDeps({
+      token: 'token',
+      credentials: createCredentials(),
+      sessionId: 'sess_1',
+      ctx: { encryptionKey: new Uint8Array(32).fill(1), encryptionVariant: 'legacy' },
+    });
+
+    await expect(deps.sessionsSpawnMcpServersPreview?.({ machineId: 'machine-remote', path: '/repo' })).resolves.toEqual({
+      ok: false, errorCode: 'internal_error', error: 'machine_mcp_preview_unavailable',
+    });
+    expect(mocks.detectProviderMcpServers).not.toHaveBeenCalled();
   });
 
   it('rejects invalid message permission overrides before sending to the service', async () => {

@@ -2510,6 +2510,7 @@ export function createOpenCodeServerRuntime(params: {
       providerError: unknown | null;
       providerErrorFingerprint: string | null;
       text: string;
+      createdAtMs: number;
     }>>();
     for (const rawMessage of rawMessages) {
       const message = asRecord(rawMessage);
@@ -2561,11 +2562,35 @@ export function createOpenCodeServerRuntime(params: {
         providerError,
         providerErrorFingerprint,
         text,
+        createdAtMs: projection.createdAtMs,
       });
     }
-    if (candidatesByMessageId.size !== 1) return false;
+    if (candidatesByMessageId.size === 0) return false;
 
-    const [messageId, candidate] = candidatesByMessageId.entries().next().value ?? [];
+    // A recovered provider attempt records a completed assistant message carrying `error` before the
+    // retry produces the terminal completion. Order the candidates by provider creation time (the sort
+    // is stable, so equal timestamps keep authoritative inventory order) and decide from the last
+    // completed attempt: a terminal completion after recovered errors is a success, while an error
+    // after the only terminal completion means the turn did not actually finish.
+    const orderedCandidates = [...candidatesByMessageId.entries()]
+      .sort((left, right) => left[1].createdAtMs - right[1].createdAtMs);
+    const terminalCandidates = orderedCandidates.filter(([, candidate]) => candidate.providerError === null);
+    if (terminalCandidates.length > 1) return false;
+    let chosenCandidate: (typeof orderedCandidates)[number] | null = null;
+    if (terminalCandidates.length === 0) {
+      // Ambiguous provider-error history is not a completion; keep failing closed through the
+      // stuck-idle fallback instead of picking one error.
+      const onlyCandidate = orderedCandidates.length === 1 ? orderedCandidates[0] : undefined;
+      if (onlyCandidate) chosenCandidate = onlyCandidate;
+    } else {
+      // The last qualifying attempt decides between success and fail-closed: with exactly one
+      // terminal completion, a newer provider error means the turn did not actually finish.
+      const latest = orderedCandidates[orderedCandidates.length - 1];
+      if (latest) chosenCandidate = latest;
+    }
+    if (!chosenCandidate) return false;
+
+    const [messageId, candidate] = chosenCandidate;
     if (!messageId || !candidate) return false;
     if (candidate.providerError !== null) {
       const failureText = extractOpenCodeErrorText(candidate.providerError);
@@ -4358,7 +4383,7 @@ export function createOpenCodeServerRuntime(params: {
       };
     },
 
-    async startOrLoad(opts: { resumeId?: string | null } = {}): Promise<string> {
+    async startOrLoad(opts: { resumeId?: string | null; importHistory?: boolean } = {}): Promise<string> {
       invalidateMcpServersForCurrentDirectory();
       const c = await ensureClient();
       const assertCurrentClient = (): void => {
@@ -4398,6 +4423,9 @@ export function createOpenCodeServerRuntime(params: {
         const existingVendorSessionId = readOpenCodeSessionRuntimeHandleFromMetadata(snapshot).vendorSessionId ?? '';
         const marker = snapshot && typeof snapshot === 'object' ? (snapshot as any).opencodeResumeHistoryImportV1 : null;
         const shouldSkipHistoryImport =
+          // Normal resume already has a canonical Happier transcript. Honor the
+          // prompt loop's policy even when old runtime identity hints are absent.
+          opts.importHistory === false ||
           (existingVendorSessionId && existingVendorSessionId === resumeId) ||
           Boolean(marker && typeof marker === 'object' && (marker as any).v === 1 && String((marker as any).remoteSessionId ?? '') === resumeId);
         if (shouldSkipHistoryImport) {

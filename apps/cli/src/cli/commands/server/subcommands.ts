@@ -219,7 +219,7 @@ async function cmdCurrent(args: string[]): Promise<void> {
 
 async function cmdAdd(args: string[]): Promise<void> {
   const json = wantsJson(args);
-  const interactive = isInteractiveTerminal() && !json;
+  const interactiveOutput = isInteractiveTerminal() && !json;
   let name = argvValue(args, '--name');
   let serverUrlRaw = argvValue(args, '--server-url');
   let localServerUrlRaw = argvValue(args, '--local-server-url');
@@ -231,6 +231,7 @@ async function cmdAdd(args: string[]): Promise<void> {
   let startDaemon = args.includes('--start-daemon');
   let installService = args.includes('--install-service');
   const assumeYes = args.includes('--yes');
+  const canPrompt = interactiveOutput && !(assumeYes && name && serverUrlRaw);
 
   if (json && (startDaemon || installService)) {
     const err: any = new Error('Unsupported in --json mode: --start-daemon/--install-service');
@@ -242,7 +243,7 @@ async function cmdAdd(args: string[]): Promise<void> {
     throw new Error('Cannot combine --use and --no-use');
   }
 
-  if (!interactive) {
+  if (!canPrompt) {
     if (!name || !serverUrlRaw) {
       throw new Error(
         [
@@ -325,7 +326,7 @@ async function cmdAdd(args: string[]): Promise<void> {
     const advertisedWebappUrl = advertised?.webappUrl ?? null;
 
     if (advertisedCanonical && advertisedCanonical !== serverUrl) {
-      const shouldAdopt = interactive
+      const shouldAdopt = canPrompt
         ? parseYesNoWithDefault(await promptInput(`Server reports canonical URL ${advertisedCanonical}. Use it? [Y/n]: `), true)
         : (!localServerUrl && (isLocalishServerUrl(serverUrl) || isInsecureRemoteHttpServerUrl(serverUrl)));
 
@@ -348,7 +349,9 @@ async function cmdAdd(args: string[]): Promise<void> {
     : defaultWebappUrlFromServerUrl(serverUrl);
 
   if (!assumeYes) {
-    await assertRelayUrlAnswersBeforePersisting({ probeUrl: localServerUrl || serverUrl, interactive });
+    await assertRelayUrlAnswersBeforePersisting({ probeUrl: localServerUrl || serverUrl, interactive: canPrompt });
+  } else if (interactiveOutput) {
+    console.log(chalk.gray('Saving relay profile without checking whether it answers (--yes).'));
   }
 
   const created = await addServerProfile({ name, serverUrl, ...(localServerUrl ? { localServerUrl } : {}), webappUrl, use: shouldUse });
@@ -373,7 +376,7 @@ async function cmdAdd(args: string[]): Promise<void> {
     }
   }
 
-  if (!interactive || shouldUse) {
+  if (!canPrompt || shouldUse) {
     console.log('');
     console.log(sectionTitle('Next steps (optional)'));
     console.log(definitionList([
@@ -390,7 +393,7 @@ async function cmdAdd(args: string[]): Promise<void> {
   }
   if (shouldUse && !installService && !startDaemon) {
     await runServerSelectionBackgroundServiceFollowUp({
-      interactive: isInteractiveTerminal(),
+      interactive: canPrompt,
       targetServerUrl: created.serverUrl,
     });
   }

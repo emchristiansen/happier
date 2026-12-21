@@ -651,8 +651,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         nativePrompt: true,
     });
     const { hooks } = buildClaudeAgentSdkHooks({
-        cwd: opts.path,
-        claudeConfigDir,
         onSessionFound: (sessionId, data) => recordSessionFound(sessionId, data as SessionHookData),
         onSessionHook: (data) => {
             if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();

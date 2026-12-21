@@ -1,6 +1,8 @@
 import { removeConnectedServiceCredentialFiles } from '@/daemon/connectedServices/credentials/removeConnectedServiceCredentialFiles';
 import type { AgentCatalogEntry } from '@/backends/types';
 import { createCatalogDefinedAcpEntry } from '@/agent/acp/catalog/createCatalogDefinedAcpEntry';
+import { createCatalogDefinedCliDetect } from '@/agent/acp/catalog/createCatalogDefinedCliDetect';
+import { AGY_BACKGROUND_PROBE_ENV } from './acp/agyAcpLaunch';
 import { createAgyAcpBackend, type AgyAcpBackendOptions } from './acp/backend';
 import { agyDaemonSpawnHooks } from './daemon/spawnHooks';
 import { createAgyConnectedServicesMaterializer } from './connectedServices/createAgyConnectedServicesMaterializer';
@@ -35,6 +37,7 @@ const agyCredentialLifecycle = {
 
 export const agent = {
   ...createCatalogDefinedAcpEntry('agy'),
+  getCliDetect: async () => ({ ...createCatalogDefinedCliDetect('agy'), probeEnv: AGY_BACKGROUND_PROBE_ENV }),
   getCliCommandHandler: async () => (await import('./cli/command')).handleAgyCliCommand,
   getCapabilities: async () => (await import('./cli/extraCapabilities')).capabilities,
   getAcpBackendFactory: async () => {

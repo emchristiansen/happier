@@ -1,5 +1,5 @@
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
-import { resolveGithubCliCommandPath } from '@/capabilities/deps/gh';
+import { readGithubCliHostname, resolveGithubCliCommandPath } from '@/capabilities/deps/gh';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 export type GithubCliCommandResult = Readonly<{
@@ -35,11 +35,7 @@ export function resolveGithubCliTimeoutMs(): number {
 }
 
 export function resolveGithubCliHost(providerBaseUrl: string): string {
-    try {
-        return new URL(providerBaseUrl).hostname;
-    } catch {
-        return 'github.com';
-    }
+    return readGithubCliHostname(providerBaseUrl) ?? 'github.com';
 }
 
 export const runGithubCliCommand: GithubCliCommandRunner = async (request) => {

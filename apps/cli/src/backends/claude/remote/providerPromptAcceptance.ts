@@ -268,3 +268,6 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         },
     };
 }
+export type ClaudeRemoteProviderInput = ClaudeRemoteProviderAcceptedPrompt & Readonly<{
+    prepareForProvider?: (signal: AbortSignal) => Promise<() => Promise<ClaudeRemoteProviderAcceptedPrompt | null>>;
+}>;

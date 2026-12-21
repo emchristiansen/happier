@@ -208,6 +208,7 @@ vi.mock('./mutations/createSessionMutationOutbox', () => ({
       params.onSessionTurnDelivered?.(mutation);
     },
     enqueueTranscriptMessage: (mutation: unknown) => enqueueTranscriptMessageMock(mutation),
+    enqueueRecoveredTranscriptMessages: async () => true,
     enqueueRuntimeActivitySnapshot: async () => ({ persisted: true, delivered: true }),
     setSessionSyncPendingInputServerContract: (result: unknown) => setServerContractMock(result),
     readRuntimeActivitySnapshotTail: () => ({
