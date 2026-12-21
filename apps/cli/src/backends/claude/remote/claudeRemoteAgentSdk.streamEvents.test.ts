@@ -1,4 +1,4 @@
-import type { Query, SDKMessage, SDKAssistantMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Query, SDKMessage, SDKAssistantMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
@@ -2392,9 +2392,13 @@ describe('claudeRemoteAgentSdk stream events', () => {
             releaseStream = resolve;
         });
 
-        const createQuery = vi.fn((_params: any) => {
+        const receivedPrompts: unknown[] = [];
+        const createQuery = vi.fn(({ prompt }: { prompt: string | AsyncIterable<SDKUserMessage> }) => {
             return {
                 async *[Symbol.asyncIterator]() {
+                    if (typeof prompt === 'string') throw new Error('Expected prompt stream');
+                    const input = prompt[Symbol.asyncIterator]();
+                    receivedPrompts.push((await input.next()).value?.message.content);
                     // Standalone /compact can finish without a normal result, then the next queued
                     // prompt may emit stream_event output before an assembled assistant message.
                     yield {
@@ -2403,6 +2407,8 @@ describe('claudeRemoteAgentSdk stream events', () => {
                         session_id: 'sess_compacted_2',
                     } as any;
 
+                    const followup = (await input.next()).value;
+                    receivedPrompts.push(followup?.message.content);
                     // Next turn starts emitting assistant output as stream events only (no assembled
                     // assistant message), then ends with a result message.
                     yield {
@@ -2415,7 +2421,8 @@ describe('claudeRemoteAgentSdk stream events', () => {
                             delta: { type: 'text_delta', text: 'ok' },
                         },
                     } as any;
-                    yield { type: 'result' } as any;
+                    yield { type: 'result', subtype: 'success', user_message_uuid: followup.uuid };
+                    receivedPrompts.push((await input.next()).value?.message.content);
 
                     await streamClosed;
                 },
@@ -2462,6 +2469,11 @@ describe('claudeRemoteAgentSdk stream events', () => {
         try {
             await vi.waitFor(() => {
                 expect(nextMessage).toHaveBeenCalledTimes(4);
+                expect(receivedPrompts).toEqual([
+                    [{ type: 'text', text: '/compact' }],
+                    [{ type: 'text', text: 'follow-up after compaction' }],
+                    [{ type: 'text', text: 'third queued prompt' }],
+                ]);
             });
             expect(onReady).toHaveBeenCalled();
         } finally {

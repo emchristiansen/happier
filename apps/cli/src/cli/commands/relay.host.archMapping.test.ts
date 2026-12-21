@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { commandRegistry } from '@/cli/commandRegistry';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { captureConsoleLogAndMuteStdout } from '@/testkit/logger/captureOutput';
@@ -184,7 +185,6 @@ describe('happier relay host arch resolution', () => {
         const prevExitCode = process.exitCode;
         process.exitCode = undefined;
         try {
-            const { commandRegistry } = await import('@/cli/commandRegistry');
             expect(commandRegistry.relay).toBeDefined();
 
             await withPatchedPath(fakeSsh.binDir, async () => {
@@ -223,7 +223,6 @@ describe('happier relay host arch resolution', () => {
         const prevExitCode = process.exitCode;
         process.exitCode = undefined;
         try {
-            const { commandRegistry } = await import('@/cli/commandRegistry');
             expect(commandRegistry.relay).toBeDefined();
 
             await withPatchedPath(fakeSsh.binDir, async () => {

@@ -16,6 +16,10 @@ import { ProviderEnforcedPermissionHandler } from '@/agent/permissions/ProviderE
 import type { AgentMessage } from '@/agent/core';
 import type { PermissionMode } from '@/api/types';
 
+// The fixture agent never forks. Keep real PID signalling and exit checks, but
+// keep host-wide process enumeration out of the session startup deadline.
+vi.mock('ps-list', () => ({ default: async () => [] }));
+
 type LiveUpdateClaim = NonNullable<AcpProviderTurnSource['claimLiveUpdate']>;
 
 function messageText(update: SessionUpdate): unknown {

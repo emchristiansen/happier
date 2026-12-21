@@ -323,12 +323,23 @@ describe('member holds in the quota-probe prerequisite population (HOLD-02)', ()
     };
     const probes: string[][] = [];
     const commits: string[] = [];
-    const result = await coordinatorFor(state, probes, commits).switchAfterClassifiedFailure({
-      serviceId: SERVICE_ID, groupId: 'g', observedProfileId: 'A', reason: 'usage_limit',
+    const coordinator = coordinatorFor(state, probes, commits);
+    // Pre-turn selection requires proof. A classified hard limit permits last-known evidence.
+    const result = await coordinator.switchBeforeTurn({
+      serviceId: SERVICE_ID, groupId: 'g', observedProfileId: 'A', reason: 'soft_threshold',
     });
     expect(probes.flat()).toContain('C');
     expect(probes.flat()).not.toContain('B');
     expect(result).toMatchObject({ status: 'quota_proof_unavailable' });
     expect(commits).toEqual([]);
+
+    probes.length = 0;
+    const recovery = await coordinator.switchAfterClassifiedFailure({
+      serviceId: SERVICE_ID, groupId: 'g', observedProfileId: 'A', reason: 'usage_limit',
+    });
+    expect(probes.flat()).toContain('C');
+    expect(probes.flat()).not.toContain('B');
+    expect(recovery).toMatchObject({ status: 'switched', activeProfileId: 'C' });
+    expect(commits).toEqual(['C']);
   });
 });

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import psList from 'ps-list';
+
 import { claudePreflightModelsProbeAdapter } from '@/backends/claude/preflight/claudePreflightModelsProbeAdapter';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 import { logger } from '@/ui/logger';
@@ -18,6 +20,11 @@ import {
   resolveClaudeInstalledRuntimeSessionOptions,
   resolveInstalledClaudeCliIdentity,
 } from './probeClaudeInstalledRuntimeCapabilities';
+
+vi.mock('ps-list', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('ps-list')>();
+  return { ...actual, default: vi.fn(actual.default) };
+});
 
 /** Pin the binary identity so these assertions do not depend on the CLI installed on this machine. */
 const INSTALLED_CLI = { resolveInstalledCliIdentity: () => 'claude@fingerprint-1' } as const;
@@ -343,6 +350,9 @@ describe('installed runtime real-process lifecycle', () => {
     const realKill = process.kill.bind(process);
     logger.flushSync();
     const before = existsSync(logger.getLogPath()) ? readFileSync(logger.getLogPath(), 'utf8').length : 0;
+    // hang-help has no descendants. Exercise real signal denial without waiting
+    // for a host-wide process listing on each termination attempt.
+    const listing = vi.mocked(psList).mockResolvedValue([]);
     // Deny only nonzero signals to PIDs recorded by this real runtime fixture.
     const signals = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
       if (signal !== 0 && runtime.pids().includes(pid)) {
@@ -372,6 +382,7 @@ describe('installed runtime real-process lifecycle', () => {
       if (!callerOwned) expect(diagnostic).toContain('[claude-runtime]');
       expect(diagnostic).not.toContain(runtime.directory);
     } finally {
+      listing.mockReset();
       signals.mockRestore();
       controller.abort();
       for (const pid of runtime.pids()) if (isAlive(pid)) await killProcessTree({ pid });
