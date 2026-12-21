@@ -94,6 +94,7 @@ function ensureCandidateCommit(candidateSha, remote, authorizationHeader) {
  *   targetRef: string;
  *   remote?: string;
  *   authorizationHeader?: string;
+ *   expectedCurrentSha?: string | null;
  *   dryRun?: boolean;
  * }} input
  */
@@ -112,6 +113,12 @@ export function promoteDeployRef(input) {
 
   ensureCandidateCommit(candidateSha, remote, authorizationHeader);
   const observedCurrentSha = readRemoteRef(remote, targetRef, authorizationHeader);
+  if (input.expectedCurrentSha !== undefined && observedCurrentSha !== input.expectedCurrentSha) {
+    throw new Error(
+      `Deploy ref changed concurrently or did not match expected current SHA: expected ${input.expectedCurrentSha ?? 'missing'}, observed ${observedCurrentSha ?? 'missing'}.`,
+    );
+  }
+
   const changed = observedCurrentSha !== candidateSha;
   let mutationError = '';
   if (changed) {

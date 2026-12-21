@@ -44,8 +44,11 @@ import { requireGooglePlayCredential } from './expo/google-play-publish.mjs';
 import {
   formatPublicReleaseChannel,
   formatPublicReleaseChannelChoices,
+  resolvePublicReleaseSourceRef,
+  resolveRollingReleaseTagSuffix,
   normalizePublicReleaseChannel,
 } from './release/lib/public-release-rings.mjs';
+import { resolveRemoteReleasePlanningRefs } from './release/lib/release-planning-remote-refs.mjs';
 import { shouldPublishUiWeb } from './release/lib/ui-release-selection.mjs';
 import { resolveUiWebCandidate } from './release/resolve-ui-web-candidate.mjs';
 import {
@@ -126,6 +129,31 @@ function isReleaseDeployEnvironment(v) {
   return v === 'dev' || v === 'production' || v === 'preview' || v === 'preview-and-production';
 }
 
+
+/**
+ * @param {'dev' | 'preview' | 'production'} environment
+ */
+function resolveReleaseEnvironmentChannel(environment) {
+  const channel = normalizePublicReleaseChannel(environment);
+  if (!channel) {
+    throw new Error(`Unsupported release environment: ${environment}`);
+  }
+  const publicChannelArg = formatPublicReleaseChannel(channel);
+  const npmChannelArg = formatPublicReleaseChannel(channel, { stableAlias: 'production' });
+  const sourceRef = resolvePublicReleaseSourceRef(channel);
+  const dockerChannelArg = channel === 'publicdev' ? 'dev' : publicChannelArg;
+  const allowStable = channel === 'stable' ? 'true' : 'false';
+  const rollingVersionPrefix = channel === 'stable' ? '' : resolveRollingReleaseTagSuffix(channel);
+  return {
+    channel,
+    publicChannelArg,
+    npmChannelArg,
+    sourceRef,
+    dockerChannelArg,
+    allowStable,
+    rollingVersionPrefix,
+  };
+}
 
 function normalizeTauriReleaseEnvironment(raw) {
   const channel = normalizePublicReleaseChannel(raw);
@@ -395,6 +423,22 @@ function repoRootFromHere() {
 function resolvePipelineRepoRoot() {
   const requestedRoot = String(process.env.HAPPIER_PIPELINE_REPO_ROOT ?? '').trim();
   return requestedRoot ? path.resolve(requestedRoot) : repoRootFromHere();
+}
+
+/**
+ * @param {{ repoRoot: string; env: Record<string, string>; args: string[]; dryRun: boolean }} opts
+ */
+function runDeployWebhooks({ repoRoot, env, args, dryRun }) {
+  const scriptPath = path.join(repoRoot, 'scripts', 'pipeline', 'deploy', 'trigger-webhooks.mjs');
+  const fullArgs = [scriptPath, ...args];
+  if (dryRun) {
+    console.log(`[pipeline] exec: node ${fullArgs.map((a) => JSON.stringify(a)).join(' ')}`);
+  }
+  execFileSync(process.execPath, fullArgs, {
+    cwd: repoRoot,
+    env,
+    stdio: 'inherit',
+  });
 }
 
 /**
@@ -998,44 +1042,40 @@ async function runReleaseWrappedScript({
   }
 }
 
-  async function main() {
+/**
+ * @param {{ repoRoot: string; env: Record<string, string>; scriptRel: string; args: string[] }} opts
+ */
+function runJsonScript({ repoRoot, env, scriptRel, args }) {
+  const out = execFileSync(process.execPath, [path.join(repoRoot, scriptRel), ...args], {
+    cwd: repoRoot,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 120_000,
+  }).trim();
+
+  try {
+    return out ? JSON.parse(out) : {};
+  } catch (err) {
+    throw new Error(
+      [
+        `Expected JSON output from: node ${scriptRel} ${args.map((a) => JSON.stringify(a)).join(' ')}`,
+        '',
+        String(err),
+        '',
+        'Raw:',
+        out,
+      ].join('\n'),
+    );
+  }
+}
+
+async function main() {
   const repoRoot = resolvePipelineRepoRoot();
 
   const { argv, style } = parseGlobalCliFlags(process.argv.slice(2));
   const [subcommandRaw, ...rest] = argv;
   const subcommand = String(subcommandRaw ?? '').trim();
-
-  if (subcommand === 'release-node') {
-    const { admitHostedNodes, hostedNodeRequestFromEnvironment, runHostedNodes } = await import('./release/run-release-operation.mjs');
-    const { values } = parseArgs({ args: rest, options: {
-      'admit-request-env': { type: 'boolean' }, request: { type: 'string' }, out: { type: 'string' },
-    } });
-    if (values['admit-request-env']) {
-      await admitHostedNodes(hostedNodeRequestFromEnvironment(process.env), { repoRoot, output: values.out });
-    } else {
-      await runHostedNodes({
-        repoRoot, requestFile: values.request, operationDir: values.out,
-      });
-    }
-    return;
-  }
-
-  if (subcommand === 'release' && (rest.includes('--run=hosted') || (rest.includes('--run') && rest[rest.indexOf('--run') + 1] === 'hosted'))) {
-    const { values } = parseArgs({ args: rest, options: {
-      run: { type: 'string' }, request: { type: 'string' }, out: { type: 'string' },
-      resume: { type: 'string' }, nodes: { type: 'string', multiple: true }, 'project-status': { type: 'boolean' },
-    } });
-    const { hostedReleaseRequestFromEnvironment, runReleaseOperation, writeHostedReleaseStatus } = await import('./release/run-release-operation.mjs');
-    if (values['project-status']) {
-      await writeHostedReleaseStatus({ operationDir: values.out, env: process.env });
-      return;
-    }
-    const request = values.request ? JSON.parse(fs.readFileSync(values.request, 'utf8')) : hostedReleaseRequestFromEnvironment(process.env);
-    await runReleaseOperation(request, {
-      repoRoot, mode: 'hosted', operationDir: values.out, resumeOperation: values.resume, nodes: values.nodes,
-    });
-    return;
-  }
 
   const wantsGlobalHelp = subcommand === '--help' || subcommand === '-h' || subcommand === 'help';
   if (wantsGlobalHelp) {
@@ -1064,6 +1104,7 @@ async function runReleaseWrappedScript({
   }
 
         if (
+            subcommand !== 'deploy' &&
           subcommand !== 'npm-publish' &&
             subcommand !== 'npm-release' &&
           subcommand !== 'npm-set-preview-versions' &&
@@ -1083,11 +1124,11 @@ async function runReleaseWrappedScript({
           subcommand !== 'release-build-cli-binaries' &&
         subcommand !== 'release-build-hstack-binaries' &&
         subcommand !== 'release-build-server-binaries' &&
-        subcommand !== 'release-sign-darwin' &&
         subcommand !== 'release-prepare-binary-assets' &&
         subcommand !== 'release-publish-manifests' &&
         subcommand !== 'release-verify-artifacts' &&
         subcommand !== 'release-analyze' &&
+        subcommand !== 'release-local-candidates' &&
         subcommand !== 'release-compute-changed-components' &&
         subcommand !== 'release-compute-versioned-component-changes' &&
         subcommand !== 'release-resolve-bump-plan' &&
@@ -1227,6 +1268,90 @@ async function runReleaseWrappedScript({
       });
       return;
     }
+
+    if (subcommand === 'deploy') {
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          'deploy-environment': { type: 'string', default: 'production' },
+        component: { type: 'string' },
+        repository: { type: 'string', default: '' },
+        'ref-name': { type: 'string', default: '' },
+        sha: { type: 'string', default: '' },
+        'dry-run': { type: 'boolean', default: false },
+        'secrets-source': { type: 'string', default: 'auto' },
+        'keychain-service': { type: 'string', default: 'happier/pipeline' },
+        'keychain-account': { type: 'string', default: '' },
+      },
+      allowPositionals: false,
+    });
+
+    const deployEnvironment = String(values['deploy-environment'] ?? '').trim();
+    if (!isDeployEnvironment(deployEnvironment)) {
+      fail(`--deploy-environment must be 'production' or 'preview' (got: ${deployEnvironment})`);
+    }
+    const component = String(values.component ?? '').trim();
+    if (!isDeployComponent(component)) {
+      fail(`--component must be 'ui', 'server', 'website', or 'docs' (got: ${component || '<empty>'})`);
+    }
+
+    const { env, sources } = loadPipelineEnv({ repoRoot, deployEnvironment });
+    const secretsSourceRaw = String(values['secrets-source'] ?? '').trim();
+    const secretsSource =
+      secretsSourceRaw === 'auto' || secretsSourceRaw === 'env' || secretsSourceRaw === 'keychain'
+        ? secretsSourceRaw
+        : 'auto';
+    if (secretsSourceRaw && secretsSource !== secretsSourceRaw) {
+      fail(`--secrets-source must be 'auto', 'env', or 'keychain' (got: ${secretsSourceRaw})`);
+    }
+
+      const keychainService = String(values['keychain-service'] ?? '').trim() || 'happier/pipeline';
+      const keychainAccount = String(values['keychain-account'] ?? '').trim() || undefined;
+      const { env: mergedEnv, usedKeychain } = loadSecrets({
+        baseEnv: env,
+        secretsSource,
+        keychainService,
+        keychainAccount,
+      });
+    if (sources.length > 0) {
+      console.log(`[pipeline] using env sources: ${sources.join(', ')}`);
+      console.log('[pipeline] warning: env-file mode is for fast local iteration; prefer Keychain bundle for long-term use.');
+    }
+    if (usedKeychain) {
+      console.log(`[pipeline] loaded secrets from Keychain service '${keychainService}'`);
+    }
+
+    const repository = String(values.repository ?? '').trim() || String(mergedEnv.GITHUB_REPOSITORY ?? '').trim();
+    if (!repository) {
+      fail('--repository is required (or set GITHUB_REPOSITORY in env).');
+    }
+
+    const refName = String(values['ref-name'] ?? '').trim() || `deploy/${deployEnvironment}/${component}`;
+    const sha = String(values.sha ?? '').trim();
+    const dryRun = values['dry-run'] === true;
+
+    console.log(`[pipeline] deploy webhooks: env=${deployEnvironment} component=${component} ref=${refName}`);
+
+    runDeployWebhooks({
+      repoRoot,
+      env: mergedEnv,
+      dryRun,
+      args: [
+        '--environment',
+        deployEnvironment,
+        '--component',
+        component,
+        '--repository',
+        repository,
+        '--ref-name',
+        refName,
+        ...(sha ? ['--sha', sha] : []),
+        ...(dryRun ? ['--dry-run'] : []),
+      ],
+    });
+
+    return;
+  }
 
   if (subcommand === 'npm-set-preview-versions') {
     const { values } = parseArgs({
@@ -1958,11 +2083,11 @@ async function runReleaseWrappedScript({
         subcommand === 'release-build-cli-binaries' ||
         subcommand === 'release-build-hstack-binaries' ||
         subcommand === 'release-build-server-binaries' ||
-        subcommand === 'release-sign-darwin' ||
         subcommand === 'release-prepare-binary-assets' ||
         subcommand === 'release-publish-manifests' ||
         subcommand === 'release-verify-artifacts' ||
         subcommand === 'release-analyze' ||
+        subcommand === 'release-local-candidates' ||
         subcommand === 'release-compute-changed-components' ||
         subcommand === 'release-compute-versioned-component-changes' ||
         subcommand === 'release-resolve-bump-plan' ||
@@ -1990,25 +2115,25 @@ async function runReleaseWrappedScript({
                 ? 'build-hstack-binaries.mjs'
                 : subcommand === 'release-build-server-binaries'
                   ? 'build-server-binaries.mjs'
-                  : subcommand === 'release-sign-darwin'
-                    ? 'sign-darwin-release.mjs'
-                    : subcommand === 'release-prepare-binary-assets'
-                      ? 'prepare-binary-assets.mjs'
-                      : subcommand === 'release-publish-manifests'
-                        ? 'publish-manifests.mjs'
-                      : subcommand === 'release-verify-artifacts'
-                        ? 'verify-artifacts.mjs'
-                        : subcommand === 'release-analyze'
-                          ? 'analyze-release-change.mjs'
-                          : subcommand === 'release-compute-changed-components'
-                            ? 'compute-changed-components.mjs'
-                            : subcommand === 'release-compute-versioned-component-changes'
-                              ? 'compute-versioned-component-changes.mjs'
-                              : subcommand === 'release-resolve-bump-plan'
-                                ? 'resolve-bump-plan.mjs'
-                                : subcommand === 'release-compute-deploy-plan'
-                                  ? 'compute-deploy-plan.mjs'
-                                  : 'build-ui-web-bundle.mjs';
+                  : subcommand === 'release-prepare-binary-assets'
+                    ? 'prepare-binary-assets.mjs'
+                    : subcommand === 'release-publish-manifests'
+                      ? 'publish-manifests.mjs'
+                    : subcommand === 'release-verify-artifacts'
+                      ? 'verify-artifacts.mjs'
+                      : subcommand === 'release-analyze'
+                        ? 'analyze-release-change.mjs'
+                      : subcommand === 'release-local-candidates'
+                        ? 'execute-local-candidates.mjs'
+                        : subcommand === 'release-compute-changed-components'
+                          ? 'compute-changed-components.mjs'
+                          : subcommand === 'release-compute-versioned-component-changes'
+                            ? 'compute-versioned-component-changes.mjs'
+                            : subcommand === 'release-resolve-bump-plan'
+                              ? 'resolve-bump-plan.mjs'
+                              : subcommand === 'release-compute-deploy-plan'
+                                ? 'compute-deploy-plan.mjs'
+                                : 'build-ui-web-bundle.mjs';
 
         const scriptArgs =
           subcommand === 'release-compute-deploy-plan' ? ['--deploy-environment', deployEnvironment, ...passthrough] : passthrough;
@@ -2023,13 +2148,14 @@ async function runReleaseWrappedScript({
         ]).has(subcommand);
         if (
           subcommand === 'release-analyze' ||
-          (isHermeticWrappedReleaseCommand && !dryRun)
+          (isHermeticWrappedReleaseCommand && !dryRun) ||
+          (subcommand === 'release-local-candidates' && dryRun)
         ) {
           await runReleaseWrappedScript({
             repoRoot,
             env: process.env,
             scriptFile,
-            args: scriptArgs,
+            args: subcommand === 'release-local-candidates' ? [...scriptArgs, '--dry-run'] : scriptArgs,
             dryRun: false,
           });
           return;
@@ -4344,10 +4470,6 @@ async function runReleaseWrappedScript({
             tokens: true,
             options: {
               confirm: { type: 'string' },
-              run: { type: 'string' },
-              channel: { type: 'string' },
-              resume: { type: 'string' },
-              nodes: { type: 'string', multiple: true },
               repository: { type: 'string' },
               'deploy-environment': { type: 'string', default: 'production' },
               'deploy-targets': { type: 'string', default: 'ui,server,website,docs' },
@@ -4376,30 +4498,8 @@ async function runReleaseWrappedScript({
             allowPositionals: false,
           });
 
-          const local = values.run === 'local' || (values.resume !== undefined && values.run === undefined);
-          if (values.run !== undefined && !local) fail('--run must be local or hosted.');
-          if (local && process.platform !== 'darwin') fail('Local release execution requires macOS.');
-          if (values.channel && (values.channel !== 'dev' || !local)) fail('--channel dev is available for local dev operations.');
-          const resumeDev = local && values.resume !== undefined && !values['approved-intent'] && !values.confirm;
-          if (values.channel === 'dev' || resumeDev) {
-            const { runReleaseOperation } = await import('./release/run-release-operation.mjs');
-            await runReleaseOperation({
-              repository: values.repository ?? 'happier-dev/happier', environment: 'dev', profile: 'integrated',
-              sourceSha: values['source-sha'], ciRunId: values['ci-run-id'], controlSha: values['workflow-control-sha'],
-              operationId: values['operation-id'],
-              deployTargets: tokens.some((token) => token.kind === 'option' && token.name === 'deploy-targets')
-                ? parseCsvList(values['deploy-targets']) : ['cli', 'stack', 'server_runner', 'ui'],
-              uiExpoAction: values['ui-expo-action'] === 'none' && !tokens.some((token) => token.kind === 'option' && token.name === 'ui-expo-action')
-                ? undefined : values['ui-expo-action'],
-              desktopMode: values['desktop-mode'] === 'none' && !tokens.some((token) => token.kind === 'option' && token.name === 'desktop-mode')
-                ? undefined : values['desktop-mode'],
-              sourceBranch: 'dev',
-            }, { repoRoot, mode: 'local', dryRun: values['dry-run'], resumeOperation: values.resume, nodes: values.nodes });
-            return;
-          }
-
           const approvedIntentPath = values['approved-intent'];
-          if (approvedIntentPath !== undefined && (!path.isAbsolute(approvedIntentPath) || (!local && (values['dry-run'] !== true || values.json !== true || !values['ci-run-id'])))) {
+          if (approvedIntentPath !== undefined && (!path.isAbsolute(approvedIntentPath) || values['dry-run'] !== true || values.json !== true || !values['ci-run-id'])) {
             fail('--approved-intent requires an absolute JSON path, --dry-run --json, and --ci-run-id.');
           }
           const approvedIntent = approvedIntentPath === undefined
@@ -4442,6 +4542,7 @@ async function runReleaseWrappedScript({
           const dryRun = values['dry-run'] === true;
           const jsonOutput = values.json === true;
           const forceDeploy = parseBoolString(releaseValue('force-deploy', approvedInputs.force_deploy), '--force-deploy');
+          const bumpPreset = 'none';
           const waiveCi = parseBoolString(releaseValue('waive-ci', approvedInputs.waive_ci), '--waive-ci');
           const { includeSuiteIds: includeValidationSuites, waiveSuiteIds: waiveValidationSuites } = validateReleaseValidationRefinements({
             includeSuiteIds: parseCsvList(String(releaseValue('include-validation-suites', approvedInputs.include_validation_suites) ?? '')),
@@ -4537,7 +4638,7 @@ async function runReleaseWrappedScript({
           if (releaseProfile.id === 'hotfix' && deployEnvironment !== 'production') fail('A hotfix uses the stable production channel.');
           if (releaseProfile.id !== 'hotfix' && hotfixBaseRef) fail('--hotfix-base-ref requires --release-profile hotfix.');
           const allowDirty = parseBoolString(values['allow-dirty'], '--allow-dirty');
-          if (!dryRun && !local) assertCleanWorktree({ cwd: repoRoot, allowDirty });
+          if (!dryRun) assertCleanWorktree({ cwd: repoRoot, allowDirty });
 
           const resolvePromotionSource = () =>
             resolveAuthorizedReleaseSource({
@@ -4550,8 +4651,8 @@ async function runReleaseWrappedScript({
               allowSourceAncestor: true,
             });
 
-          let publishUiWeb = true;
-          const plannedSource = releaseProfile.id === 'hotfix' && !local ? await resolvePromotionSource() : undefined;
+          let publishUiWeb = approvedInputs.hotfix_publish_ui_web === 'true';
+          const plannedSource = releaseProfile.id === 'hotfix' ? await resolvePromotionSource() : undefined;
           if (plannedSource && approvedIntent === undefined) {
             const analysis = await analyzeHotfixRelease({ repositoryRoot: repoRoot, baseRef: hotfixBaseRef, head: plannedSource.sha, repository });
             const scope = resolveHotfixReleasePlan(analysis, explicitOptions.has('deploy-targets') ? deployTargets : [], {
@@ -4572,7 +4673,7 @@ async function runReleaseWrappedScript({
               ref: 'dev',
               inputs: {
                 validation_profile: releaseProfile.id,
-                ...(hotfixBaseRef ? { hotfix_base_ref: hotfixBaseRef, hotfix_publish_ui_web: approvedIntent === undefined ? String(publishUiWeb) : approvedInputs.hotfix_publish_ui_web } : {}),
+                ...(hotfixBaseRef ? { hotfix_base_ref: hotfixBaseRef, hotfix_publish_ui_web: String(publishUiWeb) } : {}),
                 dry_run: 'false',
                 deploy_targets: deployTargets.join(','),
                 force_deploy: String(forceDeploy),
@@ -4595,7 +4696,7 @@ async function runReleaseWrappedScript({
             };
           };
 
-          if ((!dryRun || jsonOutput) && !resumeRunId && approvedIntent === undefined && shouldPublishUiWeb({
+          if (!resumeRunId && approvedIntent === undefined && shouldPublishUiWeb({
             deployTargets, uiExpoAction, desktopMode,
             publishUiWeb: releaseProfile.id === 'hotfix' ? publishUiWeb : true,
           }) && ['production', 'preview-and-production'].includes(deployEnvironment)) {
@@ -4603,8 +4704,8 @@ async function runReleaseWrappedScript({
             resolveUiWebCandidate({ repoRoot, sourceSha: source.sha, environment: deployEnvironment, selected: true });
           }
 
-          if (jsonOutput || local) {
-            const authorizedPromotionSource = local ? { sha: authorizedPromotionSourceSha } : plannedSource ?? await resolvePromotionSource();
+          if (jsonOutput) {
+            const authorizedPromotionSource = plannedSource ?? await resolvePromotionSource();
             const dispatchPlan = {
                 kind: 'happier.release-dispatch-plan.v3',
                 ...(deployEnvironment === 'dev' ? {} : { hostedDispatch: createHostedDispatch(authorizedPromotionSource.sha) }),
@@ -4628,17 +4729,6 @@ async function runReleaseWrappedScript({
                   reason: overrideReason,
                 },
             };
-            if (local) {
-              if (deployEnvironment !== 'production') {
-                fail('Local execution supports dev or an approved production release.');
-              }
-              const { runReleaseOperation } = await import('./release/run-release-operation.mjs');
-              await runReleaseOperation({
-                repository, environment: deployEnvironment, profile: releaseProfile.id, sourceSha: authorizedPromotionSource.sha,
-                controlSha: workflowControlSha, ciRunId, operationId, deployTargets, approvedIntent, dispatchPlan, releaseNotesId,
-              }, { repoRoot, mode: 'local', dryRun, resumeOperation: values.resume, nodes: values.nodes });
-              return;
-            }
             if (approvedIntent !== undefined) {
               // Existing resume admission owns origin/status/provenance. Only its
               // explicit resume bindings may change the approved grant here.
@@ -4654,7 +4744,7 @@ async function runReleaseWrappedScript({
 
           if (!dryRun) {
             if (deployEnvironment === 'dev') {
-              fail('Use release.yml for hosted dev publication or pass --run local from the release Mac.');
+              fail('Privileged dev publication is hosted by nightly-dev.yml; the local release command does not publish dev directly.');
             }
             if (!authorizedPromotionSourceSha) {
               fail('--source-sha is required for a hosted release dispatch.');
@@ -4672,25 +4762,224 @@ async function runReleaseWrappedScript({
               stdio: ['ignore', 'pipe', 'pipe'],
               timeout: 30_000,
             });
-            console.log(`[pipeline] dispatched hosted release workflow for ${deployEnvironment} (release profile=${releaseProfile.id}).`);
+            console.log(`[pipeline] dispatched hosted release workflow for ${deployEnvironment} (release profile=${releaseProfile.id}); privileged release writes run only in GitHub Actions.`);
             return;
           }
 
-          const authorizedSource = plannedSource ?? await resolvePromotionSource();
-          const { workflow, inputs } = createHostedDispatch(authorizedSource.sha);
+          if (deployEnvironment === 'preview-and-production') {
+            const authorizedPromotionSource = plannedSource ?? await resolvePromotionSource();
+            console.log(`[pipeline] combined release dry-run: preview + production <= ${authorizedPromotionSource.sha}`);
+            console.log(`[pipeline] release profile=${releaseProfile.id}`);
+            console.log('[pipeline] hosted execution reuses this exact source and CI evidence while each channel builds its own embedded-policy artifacts.');
+            return;
+          }
+
           console.log(`[pipeline] release: environment=${deployEnvironment} confirm=${action}`);
           console.log(`[pipeline] release profile=${releaseProfile.id}`);
-          console.log(`[pipeline] release source: ${promotionSourceBranch}@${authorizedSource.sha}`);
-          if (deployEnvironment === 'dev') {
-            console.log('[pipeline] dry-run: hosted dispatch is owned by release.yml');
-          } else {
-            console.log('[pipeline] dry-run: hosted dispatch inputs');
-            console.log(`- workflow: ${workflow}`);
+
+          const releaseRing = resolveReleaseEnvironmentChannel(deployEnvironment);
+
+          if (releaseRing.rollingVersionPrefix) {
+            // Ensure all rolling release steps have the same local sequence seed.
+            // Locally we synthesize the missing run vars; in GitHub Actions we rely on the provided ones.
+            const runNumberRaw = String(process.env.GITHUB_RUN_NUMBER ?? '').trim();
+            const runNumber = runNumberRaw || String(Math.floor(Date.now() / 1000));
+
+            console.log(`[pipeline] rolling version suffix: ${releaseRing.rollingVersionPrefix}.${runNumber}`);
           }
-          for (const [key, value] of Object.entries(inputs)) {
-            if (value) console.log(`- ${key}: ${value}`);
+
+            // Plan against remote identities while leaving user-owned local refs untouched.
+            console.log('[pipeline] release: resolving remote main/dev/preview and immutable version tags for plan');
+            const remotePlanningRefs = resolveRemoteReleasePlanningRefs({
+              repoRoot,
+              branchNames: ['main', 'dev', 'preview'],
+              tagPrefixes: ['cli-v', 'stack-v', 'server-v', 'ui-web-v'],
+            });
+
+          const authorizedPromotionSource = plannedSource ?? await resolvePromotionSource();
+          const mainSha = remotePlanningRefs.branches.main;
+          const planHeadSha = authorizedPromotionSource.sha;
+
+          const changedRaw = runJsonScript({
+            repoRoot,
+            env: { ...process.env },
+            scriptRel: 'scripts/pipeline/release/compute-changed-components.mjs',
+            args: ['--base', mainSha, '--head', planHeadSha],
+          });
+
+          const changed = {
+            changed_ui: String(changedRaw?.changed_ui ?? '').trim() === 'true',
+            changed_cli: String(changedRaw?.changed_cli ?? '').trim() === 'true',
+            changed_server: String(changedRaw?.changed_server ?? '').trim() === 'true',
+            changed_website: String(changedRaw?.changed_website ?? '').trim() === 'true',
+            changed_docs: String(changedRaw?.changed_docs ?? '').trim() === 'true',
+            changed_shared: String(changedRaw?.changed_shared ?? '').trim() === 'true',
+            changed_stack: String(changedRaw?.changed_stack ?? '').trim() === 'true',
+          };
+
+          const versionedChangedRaw = runJsonScript({
+            repoRoot,
+            env: { ...process.env },
+            scriptRel: 'scripts/pipeline/release/compute-versioned-component-changes.mjs',
+            args: [
+              '--environment',
+              deployEnvironment,
+              '--head',
+              planHeadSha,
+              '--tag-refs-json',
+              JSON.stringify(remotePlanningRefs.tags),
+            ],
+          });
+
+          const versionedChanged = {
+            changed_app: String(versionedChangedRaw?.changed_app ?? '').trim() === 'true',
+            changed_cli: String(versionedChangedRaw?.changed_cli ?? '').trim() === 'true',
+            changed_stack: String(versionedChangedRaw?.changed_stack ?? '').trim() === 'true',
+            changed_server: String(versionedChangedRaw?.changed_server ?? '').trim() === 'true',
+            app_baseline_tag: String(versionedChangedRaw?.app_baseline_tag ?? '').trim(),
+            cli_baseline_tag: String(versionedChangedRaw?.cli_baseline_tag ?? '').trim(),
+            stack_baseline_tag: String(versionedChangedRaw?.stack_baseline_tag ?? '').trim(),
+            server_baseline_tag: String(versionedChangedRaw?.server_baseline_tag ?? '').trim(),
+          };
+
+          const bumpPlanRaw = runJsonScript({
+            repoRoot,
+            env: { ...process.env },
+            scriptRel: 'scripts/pipeline/release/resolve-bump-plan.mjs',
+            args: [
+              '--environment',
+              deployEnvironment,
+              '--bump-preset',
+              bumpPreset,
+              '--bump-app-override',
+              'preset',
+              '--bump-cli-override',
+              'preset',
+              '--bump-stack-override',
+              'preset',
+              '--deploy-targets',
+              deployTargets.join(','),
+              '--ui-expo-action',
+              uiExpoAction,
+              '--desktop-mode',
+              desktopMode,
+              '--publish-ui-web',
+              String(releaseProfile.id === 'hotfix' ? publishUiWeb : true),
+              '--force-deploy',
+              forceDeploy ? 'true' : 'false',
+              '--changed-ui',
+              changed.changed_ui ? 'true' : 'false',
+              '--changed-cli',
+              changed.changed_cli ? 'true' : 'false',
+              '--changed-stack',
+              changed.changed_stack ? 'true' : 'false',
+              '--changed-server',
+              changed.changed_server ? 'true' : 'false',
+              '--changed-website',
+              changed.changed_website ? 'true' : 'false',
+              '--changed-shared',
+              changed.changed_shared ? 'true' : 'false',
+              '--versioned-app-changed',
+              versionedChanged.changed_app ? 'true' : 'false',
+              '--versioned-cli-changed',
+              versionedChanged.changed_cli ? 'true' : 'false',
+              '--versioned-stack-changed',
+              versionedChanged.changed_stack ? 'true' : 'false',
+              '--versioned-server-changed',
+              versionedChanged.changed_server ? 'true' : 'false',
+            ],
+          });
+
+          const bumpPlan = {
+            bump_app: String(bumpPlanRaw?.bump_app ?? 'none'),
+            bump_cli: String(bumpPlanRaw?.bump_cli ?? 'none'),
+            bump_stack: String(bumpPlanRaw?.bump_stack ?? 'none'),
+            bump_server: String(bumpPlanRaw?.bump_server ?? 'none'),
+            bump_website: String(bumpPlanRaw?.bump_website ?? 'none'),
+            should_bump: String(bumpPlanRaw?.should_bump ?? '').trim() === 'true',
+            publish_cli: String(bumpPlanRaw?.publish_cli ?? '').trim() === 'true',
+            publish_stack: String(bumpPlanRaw?.publish_stack ?? '').trim() === 'true',
+            publish_server: String(bumpPlanRaw?.publish_server ?? '').trim() === 'true',
+          };
+
+          console.log(`[pipeline] release plan: source=${promotionSourceBranch}@${planHeadSha}`);
+          console.log('[pipeline] release plan: changed components (main..authorized source)');
+          for (const [k, v] of Object.entries(changed)) {
+            console.log(`- ${k.replace(/^changed_/, '')}: ${v}`);
           }
-          return;
+          console.log('[pipeline] release plan: versioned components since latest release tags');
+          console.log(`- app: ${versionedChanged.changed_app} (baseline=${versionedChanged.app_baseline_tag || 'none'})`);
+          console.log(`- cli: ${versionedChanged.changed_cli} (baseline=${versionedChanged.cli_baseline_tag || 'none'})`);
+          console.log(`- stack: ${versionedChanged.changed_stack} (baseline=${versionedChanged.stack_baseline_tag || 'none'})`);
+          console.log(`- server: ${versionedChanged.changed_server} (baseline=${versionedChanged.server_baseline_tag || 'none'})`);
+          console.log('[pipeline] release plan: bump/publish');
+          console.log(
+            `- bump_app=${bumpPlan.bump_app} bump_server=${bumpPlan.bump_server} bump_website=${bumpPlan.bump_website} bump_cli=${bumpPlan.bump_cli} bump_stack=${bumpPlan.bump_stack}`,
+          );
+          console.log(
+            `- publish_cli=${bumpPlan.publish_cli} publish_stack=${bumpPlan.publish_stack} publish_server=${bumpPlan.publish_server}`,
+          );
+
+          /**
+           * @param {string} sourceRef
+           */
+          const computeDeployPlan = (sourceRef) =>
+            runJsonScript({
+              repoRoot,
+              env: { ...process.env },
+              scriptRel: 'scripts/pipeline/release/compute-deploy-plan.mjs',
+              args: [
+                '--deploy-environment',
+                deployEnvironment,
+                '--source-ref',
+                sourceRef,
+                '--force-deploy',
+                forceDeploy ? 'true' : 'false',
+                '--deploy-ui',
+                deployEnvironment === 'production' && deployTargets.includes('ui') ? 'true' : 'false',
+                '--deploy-server',
+                deployTargets.includes('server') ? 'true' : 'false',
+                '--deploy-website',
+                deployTargets.includes('website') ? 'true' : 'false',
+                '--deploy-docs',
+                deployTargets.includes('docs') ? 'true' : 'false',
+              ],
+            });
+
+          if (dryRun) {
+            const deployPlan =
+              deployEnvironment === 'dev'
+                ? {
+                    deploy_ui: { needed: false },
+                    deploy_server: { needed: false },
+                    deploy_website: { needed: false },
+                    deploy_docs: { needed: false },
+                  }
+                : computeDeployPlan(resolveReleaseEnvironmentChannel(deployEnvironment).sourceRef);
+            console.log('[pipeline] release plan: deploy facts');
+            for (const [component, plan] of Object.entries(deployPlan)) {
+              console.log(`- ${component.replace(/^deploy_/, '')}: needed=${String(plan?.needed === true)}`);
+            }
+            if (deployEnvironment === 'dev') {
+              console.log('[pipeline] dry-run: hosted dispatch is owned by nightly-dev.yml');
+            } else {
+              console.log('[pipeline] dry-run: hosted dispatch inputs');
+              console.log('- workflow: release.yml');
+            }
+            console.log(`- environment: ${deployEnvironment}`);
+            console.log(`- deploy_targets: ${deployTargets.join(',')}`);
+            console.log(`- force_deploy: ${forceDeploy}`);
+            console.log(`- ui_expo_action: ${uiExpoAction}`);
+            console.log(`- desktop_mode: ${desktopMode}`);
+            console.log(`- confirm: ${action}`);
+            console.log(`- release_profile: ${releaseProfile.id}`);
+            console.log(`- waive_ci: ${waiveCi}`);
+            console.log(`- include_validation_suites: ${includeValidationSuites.join(',') || 'none'}`);
+            console.log(`- waive_validation_suites: ${waiveValidationSuites.join(',') || 'none'}`);
+            if (overrideReason) console.log(`- override_reason: ${overrideReason}`);
+            return;
+          }
+
         }
 }
 
