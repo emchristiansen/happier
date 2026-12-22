@@ -95,7 +95,7 @@ test('hstack init shim prefers the current PATH node for repo CLI launches when 
     );
     await writeFile(
       fakeNodePath,
-      `#!/bin/bash\nexport FAKE_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
+      `#!/bin/sh\nexport FAKE_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
       { mode: 0o755 }
     );
     await chmod(fakeNodePath, 0o755);
@@ -172,13 +172,13 @@ test('hstack init shim prefers the current PATH node for service-mode repo CLI l
     );
     await writeFile(
       pathNodePath,
-      `#!/bin/bash\nexport FAKE_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
+      `#!/bin/sh\nexport FAKE_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
       { mode: 0o755 }
     );
     await chmod(pathNodePath, 0o755);
     await writeFile(
       pinnedNodePath,
-      `#!/bin/bash\nexport PINNED_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
+      `#!/bin/sh\nexport PINNED_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
       { mode: 0o755 }
     );
     await chmod(pinnedNodePath, 0o755);
@@ -252,7 +252,7 @@ test('hstack init shim falls back to HAPPIER_STACK_NODE when PATH has no node', 
     );
     await writeFile(
       pinnedNodePath,
-      `#!/bin/bash\nexport PINNED_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
+      `#!/bin/sh\nexport PINNED_NODE_USED=1\nexec "${process.execPath}" "$@"\n`,
       { mode: 0o755 }
     );
     await chmod(pinnedNodePath, 0o755);

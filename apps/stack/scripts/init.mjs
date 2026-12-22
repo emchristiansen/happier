@@ -329,8 +329,11 @@ async function main() {
   const hstackShimPath = join(homeDir, 'bin', 'hstack');
   const happierShimPath = join(homeDir, 'bin', 'happier');
   const legacyHappyShimPath = join(homeDir, 'bin', 'happy');
+  // Launchers must work even with an empty PATH. NixOS provides Bash in
+  // the system profile, whose stable path survives system upgrades.
+  const bash = ['/bin/bash', '/usr/bin/bash', '/run/current-system/sw/bin/bash'].find(existsSync) ?? '/bin/bash';
   const shim = [
-    '#!/bin/bash',
+    `#!${bash}`,
     'set -euo pipefail',
     `CANONICAL_ENV="${canonicalEnvPath}"`,
     '',
@@ -415,7 +418,7 @@ async function main() {
   // Convenience shim for the Happier CLI (avoid clashing with Happy stacks' `happy`).
   await writeExecutable(
     happierShimPath,
-    `#!/bin/bash\nset -euo pipefail\nexec "${hstackShimPath}" happier "$@"\n`
+    `#!${bash}\nset -euo pipefail\nexec "${hstackShimPath}" happier "$@"\n`
   );
 
   // Remove legacy `happy` shim if it exists (it conflicts with Happy stacks installs).
