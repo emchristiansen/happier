@@ -43,7 +43,8 @@ test('hstack happier --server-url clears stack-scoped HAPPIER_ACTIVE_SERVER_ID',
     HAPPIER_ACTIVE_SERVER_ID: 'stack_main__id_default',
   };
 
-  const res = await runNodeCapture([hstackBinPath(rootDir), 'happier', '--server-url=http://localhost:3014'], { cwd: rootDir, env });
+  const interfaces = new URL('./testkit/core/loopback_interfaces.mjs', import.meta.url);
+  const res = await runNodeCapture(['--import', interfaces.href, hstackBinPath(rootDir), 'happier', '--server-url=http://localhost:3014'], { cwd: rootDir, env });
   assert.equal(res.code, 0, `expected exit 0, got ${res.code}\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
   const parsed = JSON.parse(res.stdout.trim());
   function deriveEnvServerId(url) {

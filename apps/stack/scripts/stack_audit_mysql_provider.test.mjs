@@ -64,7 +64,8 @@ async function createAuditFixture(t) {
   }
 
   async function audit(args) {
-    return await runNodeCapture([join(rootDir, 'scripts', 'stack.mjs'), 'audit', ...args, '--json'], {
+    const interfaces = new URL('./testkit/core/loopback_interfaces.mjs', import.meta.url);
+    return await runNodeCapture(['--import', interfaces.href, join(rootDir, 'scripts', 'stack.mjs'), 'audit', ...args, '--json'], {
       cwd: rootDir,
       env,
     });

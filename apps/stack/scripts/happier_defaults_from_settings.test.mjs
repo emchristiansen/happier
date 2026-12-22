@@ -320,8 +320,9 @@ test('hstack happier honors explicit --server-url after a forwarded subcommand',
 
   const env = buildHappierFixtureEnv({ rootDir, fixtureDir: fixture.dir, homeDir });
 
+  const interfaces = new URL('./testkit/core/loopback_interfaces.mjs', import.meta.url);
   const res = await runNodeCapture(
-    [hstackBinPath(rootDir), 'happier', 'auth', 'login', '--server-url=https://override.example'],
+    ['--import', interfaces.href, hstackBinPath(rootDir), 'happier', 'auth', 'login', '--server-url=https://override.example'],
     { cwd: rootDir, env },
   );
   assert.equal(res.code, 0, `expected exit 0, got ${res.code}\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
