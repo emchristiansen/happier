@@ -1,6 +1,5 @@
 import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
-import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { Query, SDKMessage, SDKAssistantMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Query, SDKMessage, SDKAssistantMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
@@ -2415,7 +2414,6 @@ describe('claudeRemoteAgentSdk stream events', () => {
 
                     const followup = (await input.next()).value;
                     receivedPrompts.push(followup?.message.content);
-
                     // Next turn starts emitting assistant output as stream events only (no assembled
                     // assistant message), then ends with a result message.
                     yield {
@@ -2428,7 +2426,7 @@ describe('claudeRemoteAgentSdk stream events', () => {
                             delta: { type: 'text_delta', text: 'ok' },
                         },
                     } as any;
-                    yield { type: 'result', subtype: 'success', user_message_uuid: followup?.uuid } as any;
+                    yield { type: 'result', subtype: 'success', user_message_uuid: followup.uuid };
                     receivedPrompts.push((await input.next()).value?.message.content);
 
                     await streamClosed;

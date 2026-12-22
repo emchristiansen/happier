@@ -146,9 +146,11 @@ async function getSessionByIdResponse(params: Readonly<{
   }
 }
 
+export class SessionIdMismatchError extends Error {}
+
 function parseSessionByIdResponse(payload: unknown, expectedSessionId: string): RawSessionRecord {
   const session = parseOrThrow<V2SessionByIdResponse>(V2SessionByIdResponseSchema, payload, 'Unexpected /v2/sessions response shape').session;
-  if (session.id !== expectedSessionId) throw new Error('Unexpected /v2/sessions response shape');
+  if (session.id !== expectedSessionId) throw new SessionIdMismatchError('Unexpected /v2/sessions response shape');
   return session;
 }
 

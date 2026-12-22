@@ -4,6 +4,7 @@ import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessio
 import {
   fetchSessionById,
   fetchSessionsPage,
+  SessionIdMismatchError,
   type RawSessionRecord,
 } from '@/session/transport/http/sessionsHttp';
 
@@ -32,9 +33,13 @@ export async function resolveSessionIdOrPrefix(params: Readonly<{
   const resolve = async (signal?: AbortSignal): Promise<ResolveSessionIdResult> => {
     // Prefer exact matches for long inputs, while retaining fallback tag and prefix resolution.
     if (input.length >= 12) {
-      const exact = await fetchSessionById({ token: params.credentials.token, sessionId: input, signal });
-      if (exact) {
-        return { ok: true, sessionId: input, rawSession: exact };
+      try {
+        const exact = await fetchSessionById({ token: params.credentials.token, sessionId: input, signal });
+        if (exact) return { ok: true, sessionId: input, rawSession: exact };
+      } catch (error) {
+        // A response for another session must never fall through to prefix lookup.
+        if (error instanceof SessionIdMismatchError) return { ok: false, code: 'unsupported' };
+        throw error;
       }
     }
 

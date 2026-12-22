@@ -147,12 +147,14 @@ describe('waitForIdleViaSocket', () => {
     });
 
     signal(1);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(httpRead).toHaveBeenCalled();
     expect(settled).toBe(false);
 
+    // Projection rechecks back off after the first busy snapshot.
     pendingBlockedNoEffectCount = 1;
     signal(2);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersToNextTimerAsync();
     await expect(result).resolves.toMatchObject({ idle: true });
     httpRead.mockRestore();
   });

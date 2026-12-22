@@ -1236,10 +1236,15 @@ function selectPerSessionSoftmaxCandidate(input: Readonly<{
 /** Exclusions a per_session_uniform failover may override once every member has failed in a row. */
 const UNIFORM_FAILOVER_RESTART_REASONS: ReadonlySet<string> = new Set(['cooldown', 'quota_exhausted', 'capacity_limited', 'quota_probe_deferred']);
 
+// Eric, 2026-12-06: use allowance before reset while distributing sessions.
+// Treat resets within one busy session-hour of the earliest as a tie for headroom.
+const RESET_TIE_WINDOW_MS = 60 * 60_000;
+
 /**
  * per_session_uniform: among the eligible members (the gate above already dropped disabled, held,
  * auth-invalid, cooldown, plan-unavailable, blocked and known-exhausted members), draw uniformly from
- * the most model headroom when measured, otherwise from members carrying the least load.
+ * the most model headroom in the earliest reset window. Without model readings, prefer
+ * the least loaded metered members before falling back to unmetered profiles.
  * Load counts live sessions plus this session's recent failures on the member.
  * Missing quota is eligible, but a spent window stays spent until reset or a newer reading.
  * Load spreads sessions even when quota readings lag (2026-12-05, ten sessions on one account).
@@ -1281,13 +1286,19 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   const measured = placement ? candidates.flatMap(candidate => {
     const snapshot = params.memberStatesByProfileId.get(candidate.profileId)?.quotaSnapshot;
     if (!isFreshQuotaSnapshot(snapshot, params.nowMs, params.quotaFreshnessMs)) return [];
-    const remaining = placement.modelHeadroom(snapshot, params.requiredModelIds ?? [], params.nowMs);
-    return remaining === null ? [] : [{ candidate, remaining }];
+    const room = placement.modelHeadroom(snapshot, params.requiredModelIds ?? [], params.nowMs);
+    return room === null ? [] : [{ candidate, ...room }];
   }) : [];
   if (measured.length) {
-    const best = Math.max(...measured.map(row => row.remaining));
-    candidates = measured.filter(row => row.remaining === best).map(row => row.candidate);
+    const earliest = Math.min(...measured.map(row => row.deadline));
+    const tied = measured.filter(row => row.deadline <= earliest + RESET_TIE_WINDOW_MS);
+    const best = Math.max(...tied.map(row => row.remaining));
+    candidates = tied.filter(row => row.remaining === best).map(row => row.candidate);
   } else if (candidates.length) {
+    if (placement) {
+      const metered = candidates.filter(candidate => params.memberStatesByProfileId.get(candidate.profileId)?.quotaSnapshot?.meters?.length);
+      if (metered.length) candidates = metered;
+    }
     const loadOf = (profileId: string) => (perSession.reservationCountsByProfileId.get(profileId) ?? 0)
       + (perSession.recentFailedAttemptCountsByProfileId.get(profileId) ?? 0);
     const leastLoad = Math.min(...candidates.map((candidate) => loadOf(candidate.profileId)));
@@ -1316,7 +1327,7 @@ function selectPerSessionUniformCandidate(input: Readonly<{
   }
   return {
     selected,
-    // A second placement pass would break equal-headroom ties by reset time.
+    // A second placement pass would break ties inside the reset window.
     ...(measured.length ? {} : { drawMembers: candidates }),
     reason,
     excluded: input.excluded,

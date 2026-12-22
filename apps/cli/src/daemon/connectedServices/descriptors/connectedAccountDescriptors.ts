@@ -116,7 +116,7 @@ export type ConnectedAccountDescriptor = Readonly<{
   groupPlacement?: Readonly<{
     groupId: string;
     requiredWindow: (meterId: string, modelScope: string | null) => boolean;
-    modelHeadroom: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, modelIds: readonly string[], nowMs: number) => number | null;
+    modelHeadroom: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, modelIds: readonly string[], nowMs: number) => { remaining: number; deadline: number } | null;
     rank: (snapshot: ConnectedServiceAuthGroupQuotaSnapshot, modelIds: readonly string[], nowMs: number) => { qualified: boolean; deadline: number; remaining: number | null };
   }>;
   id: ConnectedServiceId;

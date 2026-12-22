@@ -1263,7 +1263,7 @@ describe('PoolDetailView', () => {
         return dropdown.props.items.map((item: { id: string }) => item.id);
     }
 
-    it('offers per-session weighted selection only for Claude subscription pools on supporting servers', async () => {
+    it('offers per-session weighted selection only for supported pools on supporting servers', async () => {
         useClaudeSubscriptionPool();
         const screen = await renderPoolDetail();
         expect(strategyIds(screen)).toContain('per_session_softmax');
@@ -1282,6 +1282,10 @@ describe('PoolDetailView', () => {
         featureEnabledById.clear();
         connectedServicesModuleState.searchParams = { serviceId: 'openai-codex', groupId: 'primary' };
         authoritativeGroupState.groups = [createAuthoritativeGroup()];
+        expect(strategyIds(await renderPoolDetail())).toContain('per_session_softmax');
+
+        connectedServicesModuleState.searchParams = { serviceId: 'openai', groupId: 'primary' };
+        authoritativeGroupState.groups = [createAuthoritativeGroup({ serviceId: 'openai' })];
         expect(strategyIds(await renderPoolDetail())).not.toContain('per_session_softmax');
     });
 

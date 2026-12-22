@@ -109,6 +109,19 @@ const SCOPED_ENV_KEYS = [
   'PATH',
 ] as const;
 
+function isolateSystemServiceInventory() {
+  // The fixture owns its user service directory, not the host's system inventory.
+  vi.doMock('node:fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs')>();
+    return {
+      ...actual,
+      readdirSync: (...args: Parameters<typeof actual.readdirSync>) => (
+        args[0] === '/etc/systemd/system' ? [] : actual.readdirSync(...args)
+      ),
+    };
+  });
+}
+
 async function loadCliModule(): Promise<typeof import('./cli.js')> {
   return import('./cli.js');
 }
@@ -3499,16 +3512,7 @@ describe('runDaemonServiceCliCommand', () => {
         PATH: '/usr/bin',
       });
       vi.resetModules();
-      // The fixture owns its user service directory, not the host's system inventory.
-      vi.doMock('node:fs', async (importOriginal) => {
-        const actual = await importOriginal<typeof import('node:fs')>();
-        return {
-          ...actual,
-          readdirSync: (...args: Parameters<typeof actual.readdirSync>) => (
-            args[0] === '/etc/systemd/system' ? [] : actual.readdirSync(...args)
-          ),
-        };
-      });
+      isolateSystemServiceInventory();
 
       const { runDaemonServiceCliCommand, resolveDaemonServiceCliRuntimeFromEnv, resolveDaemonServicePaths } = await loadCliModule();
       // The managed copy is still on disk, and this computer chose "Keep my own".
@@ -4274,6 +4278,7 @@ describe('runDaemonServiceCliCommand', () => {
       writeFileSync(join(binDir, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       envScope.patch({ HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_USER_HOME_DIR: homeDir, HAPPIER_DAEMON_SERVICE_HAPPIER_HOME_DIR: happierHomeDir, PATH: `${binDir}:${process.env.PATH}` });
       doMockChildProcessSpawnSync(() => ({ status: 0, stdout: Buffer.from(''), stderr: Buffer.from('') }));
+      isolateSystemServiceInventory();
       const { runDaemonServiceCliCommand, recordDesktopDaemonServiceUse } = await loadCliModule();
       const { recordDesktopResourceUse } = await import('@happier-dev/cli-common/firstPartyRuntime');
       const unitDir = join(homeDir, '.config/systemd/user');
