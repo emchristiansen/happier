@@ -127,15 +127,20 @@ test('probeCliDistRuntimeImport rejects when the import process stays alive past
   try {
     const entrypoint = join(tmp, 'index.mjs');
     const pidPath = join(tmp, 'probe.pid');
-    const pipeHolderPidPath = join(tmp, 'pipe-holder.pid');
+    const pipeMarker = join(tmp, 'pipe-marker');
     await writeFile(
       entrypoint,
       [
         `import { spawn } from 'node:child_process';`,
         `import { writeFileSync } from 'node:fs';`,
         `writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));`,
-        `const pipeHolder = spawn(process.execPath, ['--eval', 'setTimeout(() => {}, 350)'], { stdio: ['ignore', 'ignore', 'inherit'] });`,
-        `writeFileSync(${JSON.stringify(pipeHolderPidPath)}, String(pipeHolder.pid));`,
+        // The grandchild can remain a zombie after closing stderr. Check that
+        // it finished using the pipe, independently of the host's orphan reaper.
+        `spawn(process.execPath, ['--eval', ${JSON.stringify(`
+          setTimeout(() => {
+            process.stderr.write('done', () => require('node:fs').writeFileSync(${JSON.stringify(pipeMarker)}, 'done'));
+          }, 350);
+        `)}], { stdio: ['ignore', 'ignore', 'inherit'] });`,
         `setInterval(() => {}, 1000);`,
         '',
       ].join('\n'),
@@ -157,12 +162,7 @@ test('probeCliDistRuntimeImport rejects when the import process stays alive past
       (error) => error?.code === 'ESRCH',
       'expected the timed-out import probe process to be reaped before rejection',
     );
-    const pipeHolderPid = Number(await readFile(pipeHolderPidPath, 'utf-8'));
-    assert.throws(
-      () => process.kill(pipeHolderPid, 0),
-      (error) => error?.code === 'ESRCH',
-      'expected the timed-out import probe stderr pipe to be closed before rejection',
-    );
+    assert.equal(await readFile(pipeMarker, 'utf-8'), 'done');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
