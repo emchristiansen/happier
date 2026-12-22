@@ -221,6 +221,28 @@ describe('resolveConnectedServiceAuthForSpawn per_session_softmax', () => {
     });
   });
 
+  it.each([[45, 'a'], [0, 'b']] as const)('credential restart reuses a with %i percent left only while usable', async (remaining, expected) => {
+    const groupId = 'claude-all';
+    const serviceId = 'claude-subscription';
+    const f = await fixture('per_session_uniform', groupId);
+    recordServiceScores(f.runtimeQuotaSnapshots, { a: remaining, b: 90 }, serviceId, groupId, NOW - 1, 'seven_day');
+    const result = await resolveConnectedServiceAuthForSpawnOfExactBindings({
+      nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE,
+      agentId: 'claude', sessionId: 'pool-session', materializationKey: 'pool-session',
+      connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+        [serviceId]: { source: 'connected', selection: 'group', groupId,
+          member: { assignment: 'per_session', profileId: 'a', decisionId: 'prior', reason: 'initial_sampled', appliedAtMs: 1 } },
+      } },
+      activeServerDir: f.activeServerDir, baseDir: f.baseDir, credentials, api: f.api, processEnv: f.processEnv,
+      runtimeQuotaSnapshots: f.runtimeQuotaSnapshots, nowMs: () => NOW,
+      perSessionAssignment: { ...f.deps(() => 0.99), credentialRestart: { serviceId, profileId: 'a' } },
+    });
+    expect(result!.connectedServicesBindings.bindingsByServiceId[serviceId]).toMatchObject(
+      expected === 'a' ? { member: { profileId: 'a', decisionId: 'prior' } } : { materializedAssignment: { profileId: 'b' } },
+    );
+    if (expected === 'a') expect(result!.perSessionSpawnDecisionIds ?? []).toEqual([]);
+  });
+
   it('keeps custody when a bound pending launch becomes ineligible before replay', async () => {
     const groupId = 'claude-all';
     const serviceId = 'claude-subscription';

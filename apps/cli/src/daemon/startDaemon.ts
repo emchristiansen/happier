@@ -24,7 +24,7 @@ import {
 
 import { ApiClient, isMachineContentPublicKeyMismatchError } from '@/api/api';
 import { readSessionArchiveState } from '@/session/services/readSessionArchiveState';
-import { createBackoff } from '@/utils/time';
+import { createBackoff, delay } from '@/utils/time';
 import { serializeAxiosErrorForLog } from '@/api/client/serializeAxiosErrorForLog';
 import { ensureMachineRegistered } from '@/api/machine/ensureMachineRegistered';
 import { reconcileRecoveredSessionMachineControl } from './sessions/reconcileRecoveredSessionMachineControl';
@@ -3757,6 +3757,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         // Only the internal respawn resolver can mark an options object. No public
         // request field can bypass the ordinary persisted runtime snapshot.
+        const credentialRespawns = new WeakMap<SpawnSessionOptions, Readonly<{ serviceId: string; profileId: string }>>();
         const quotaRespawnOptions = new WeakMap<SpawnSessionOptions, SpawnSessionOptions>();
         // Stop cancels automatic preflight, then waits for any already-entered
         // launch adapter to publish its owned runner before physical cleanup.
@@ -4615,7 +4616,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       sessionId: connectedServiceAuthSessionId,
                       authGroupSwitchCoordinator: createLaunchAuthGroupSwitchCoordinator(connectedServiceAuthSessionId ?? materializationKey),
                       quotaProbeDeadlineAtMs: connectedServiceSpawnQuotaProbeDeadlineAtMs,
-                      perSessionAssignment: perSessionAssignmentRuntime.spawnDeps,
+                      perSessionAssignment: credentialRespawns.has(options)
+                        ? { ...perSessionAssignmentRuntime.spawnDeps, credentialRestart: credentialRespawns.get(options) }
+                        : perSessionAssignmentRuntime.spawnDeps,
                       modelId: normalizedOptions.modelId ?? null,
                       accountSettings: activeAccountSettings?.settings ?? null,
                       processEnv: process.env,
@@ -6207,18 +6210,18 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           return { ok: false, status: 'spawn_failed', diagnostics };
         };
         const connectedServiceRestartAmplificationGuard = createConnectedServiceSessionRestartAmplificationGuard();
-        // Work a credential-refresh restart interrupted, by the retired runner's pid: read just before
-        // the signal, consumed when its replacement is up (credentialRestartContinuation.ts).
+        // Carry the exact credential and any forced recovery work across runner replacement.
         const credentialRestartWorkByPid = new Map<number, Readonly<{
           sessionId: string;
-          work: Extract<CredentialRestartRunnerWork, { kind: 'interrupted' }>;
+          work: CredentialRestartRunnerWork;
+          profileId: string;
           serviceId: string;
           groupId: string;
         }>>();
         const continueAfterCredentialRestart = async (sessionId: string, previousPid: number): Promise<void> => {
           const entry = credentialRestartWorkByPid.get(previousPid);
           credentialRestartWorkByPid.delete(previousPid);
-          if (!entry || entry.sessionId !== sessionId) return;
+          if (!entry || entry.sessionId !== sessionId || entry.work.kind === 'idle') return;
           const effectiveCredentials = (await readCredentials().catch(() => null)) ?? credentials;
           const result = await continueSessionAfterCredentialRestart({
             sessionId,
@@ -6271,6 +6274,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               credentials,
               readCredentials,
             });
+            const refresh = credentialRestartWorkByPid.get(input.previousPid);
+            if (refresh?.sessionId === input.sessionId && !quotaRestart) credentialRespawns.set(options, refresh);
             if (quotaRestart) quotaRespawnOptions.set(options, structuredClone(options));
             return options;
           },
@@ -6417,8 +6422,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
           const refreshRestart = input.restartDiagnostic.trigger === 'refresh_triggered_restart'
             || input.restartDiagnostic.trigger === 'reconnect_propagation';
-          // The daemon's turn boundary does not prove the provider idle: background agents and shells
-          // run on past it. Read the work at the last gate before the signal; the replacement resumes it.
+          // A provider can report idle between messages while the server still owns the turn
+          // or has queued input. Check both sources before retiring the runner.
           let workAtSignal: CredentialRestartRunnerWork = { kind: 'idle' };
           const request = () => requestPlannedRunnerRestart({
             completionWaiters: sessionRunnerRestartCompletionWaiters,
@@ -6445,6 +6450,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               if (shutdownInitiated) return false;
               const activityDisabledReason = resolveSessionRunnerActivityDisabledReason(input.sessionId);
               if (!input.probeProviderRestart && activityDisabledReason) return activityDisabledReason;
+              if (input.probeProviderRestart) {
+                const decision = await input.probeProviderRestart();
+                if (decision === 'defer' || decision === 'superseded') return false;
+                if (input.shouldSignal && !await input.shouldSignal()) return false;
+              }
               if (refreshRestart) {
                 workAtSignal = await readCredentialRestartRunnerWork({
                   sessionId: input.sessionId,
@@ -6455,11 +6465,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     return await fetchSessionByIdCompat({ token: effectiveCredentials.token, sessionId });
                   },
                 });
-              }
-              if (input.probeProviderRestart) {
-                const decision = await input.probeProviderRestart();
-                if (decision === 'defer' || decision === 'superseded') return false;
-                if (input.shouldSignal && !await input.shouldSignal()) return false;
               }
               return true;
             },
@@ -6473,8 +6478,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 shouldSignal,
                 isShutdownRequested: () => shutdownInitiated,
                 providerRestartDecision: input.providerRestartDecision,
+                credentialRestartWork: refreshRestart ? () => workAtSignal : undefined,
                 isTurnOpen: refreshRestart
-                  ? () => connectedServiceTurnDeferralQueue.isTurnInFlight(input.sessionId)
+                  ? () => Boolean(input.tracked.activeTurnId)
+                    || connectedServiceTurnDeferralQueue.isTurnInFlight(input.sessionId)
                   : undefined,
                 restartDiagnostic: input.restartDiagnostic,
                 recordRestartDiagnostic: recordConnectedServiceRestartDiagnostic,
@@ -6498,10 +6505,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             },
             onRestartSignaled: () => {
-              if (refreshRestart && workAtSignal.kind === 'interrupted') {
+              if (refreshRestart) {
                 credentialRestartWorkByPid.set(input.tracked.pid, {
                   sessionId: input.sessionId,
                   work: workAtSignal,
+                  profileId: input.target.profileId,
                   serviceId: input.target.serviceId,
                   groupId: input.target.groupId,
                 });
@@ -6526,7 +6534,15 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // A daemon stopping during a boundary wait leaves the target bindings and intent for recovery.
           const restart = await requestRestartAtTurnBoundary({
             recordIntent: () => recordConnectedServiceRestartIntent(input.tracked),
-            request,
+            request: async () => {
+              const result = await request();
+              // Server-only work has no local turn-boundary wake. Release the reservation
+              // before polling again, so a waiting refresh cannot block the queued turn.
+              if (result.activityDisabledReason === 'turn_in_progress' && workAtSignal.kind !== 'idle') {
+                await delay(5_000);
+              }
+              return result;
+            },
             retryForSuccessor: () => refreshRestart && !isDaemonShuttingDown(),
           });
           // A revoked idle grant returns to the provider waiter before retirement is required.

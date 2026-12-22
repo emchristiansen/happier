@@ -15,6 +15,7 @@ export type CredentialRestartInterruptionEvidence =
   | 'daemon_tracked_turn'
   /** The server's latest turn was still in progress at the signal. */
   | 'server_turn_in_progress'
+  | 'pending_input'
   /** The server's runtime activity showed provider tasks (background agents or shells) running. */
   | 'server_runtime_activity'
   /** The server could not be read; a missed continuation is a stuck session, so this counts as work. */
@@ -37,6 +38,7 @@ export type CredentialRestartRunnerWork =
 
 /** The fields of the server's session record this decision reads. */
 export type CredentialRestartServerSession = Readonly<{
+  pendingCount?: number;
   latestTurnId?: string | null;
   latestTurnStatus?: string | null;
   runtimeActivityState?: string | null;
@@ -67,9 +69,11 @@ export async function readCredentialRestartRunnerWork(input: Readonly<{
     session = await input.readServerSession(input.sessionId);
   } catch {
     session = null;
-    evidence ??= 'server_unreadable';
   }
-  if (session) {
+  if (!session) {
+    evidence ??= 'server_unreadable';
+  } else {
+    if (!evidence && (session.pendingCount ?? 0) > 0) evidence = 'pending_input';
     if (!evidence && session.latestTurnStatus === 'in_progress') evidence = 'server_turn_in_progress';
     if (!evidence && hasActiveSessionRuntimeActivity({
       state: session.runtimeActivityState,
