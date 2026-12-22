@@ -130,7 +130,7 @@ test('probeExistingAccountCountForServerComponent uses the bounded server-light 
       [
         'export class PrismaClient {',
         '  constructor() {',
-        '    if (!process.env.DATABASE_URL.includes("socket_timeout=1&connection_limit=1")) {',
+        '    if (!process.env.DATABASE_URL.includes("socket_timeout=60&connection_limit=1")) {',
         '      throw new Error(`unexpected DATABASE_URL: ${process.env.DATABASE_URL}`);',
         '    }',
         '    this.account = { count: async () => 3 };',
