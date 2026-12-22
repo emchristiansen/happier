@@ -72,7 +72,7 @@ import {
 import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
 import type { ClaudeRemoteProviderInput } from './providerPromptAcceptance';
-import { isClaudeRequestInterruptedMessage, isClaudeRequestInterruptedText } from '../utils/readClaudeUserMessageText';
+import { isClaudeRequestInterruptedMessage } from '../utils/readClaudeUserMessageText';
 import { repairClaudeTranscriptAfterInterrupt } from './agentSdk/repairClaudeTranscriptAfterInterrupt';
 import { enforceClaudeModelEffortPinBeforePrompt } from '../utils/claudeModelEffortPinBridge';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
@@ -147,14 +147,6 @@ function argsContainMcpConfigFlag(args?: string[] | null): boolean {
 
 function isRecordObject(value: unknown): value is Readonly<Record<string, unknown>> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isClaudeSdkInterruptResultText(value: unknown): boolean {
-    if (typeof value !== 'string') return false;
-    const text = value.trim();
-    return isClaudeRequestInterruptedText(text)
-        || isClaudeRequestInterruptedText(`[${text}]`)
-        || (text === 'Interrupted by user');
 }
 
 function isLiveOwnedRootAssistantToolUseMessage(
@@ -1160,6 +1152,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         const createForegroundTurn = () => ({
             closing: false,
             released: new AbortController(),
+            taskId: null as string | null,
             interrupt: null as ForegroundInterrupt | null,
         });
         let foregroundTurn: ReturnType<typeof createForegroundTurn> | null = createForegroundTurn();
@@ -1169,11 +1162,28 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             reason: ForegroundInterrupt['reason'],
         ): Promise<boolean> => {
             if (turn.interrupt) return turn.interrupt.request;
-            if (turn.closing || abortSignal.aborted || typeof response?.interrupt !== 'function') {
-                return Promise.resolve(false);
-            }
+            const taskId = reason === 'turn-interrupt' ? turn.taskId : null;
+            const promptUuid = promptSettlements.latestSubmittedPromptUuid();
+            if (turn.closing || abortSignal.aborted) return Promise.resolve(false);
+            const stillCurrent = (): boolean => foregroundTurn === turn && !turn.closing && !abortSignal.aborted
+                && turn.interrupt?.request === request && promptSettlements.latestSubmittedPromptUuid() === promptUuid;
             const request = Promise.resolve().then(async () => {
-                if (turn.closing || abortSignal.aborted) return false;
+                if (!stillCurrent()) return false;
+                if (taskId && typeof response?.stopTask === 'function') {
+                    try {
+                        await response.stopTask(taskId);
+                        return true;
+                    } catch (error) {
+                        // A result can release this turn while stopTask is pending. A query-wide
+                        // interrupt at that point would stop its successor.
+                        if (!stillCurrent()) return false;
+                        logger.warnFile('[claudeRemoteAgentSdk] Foreground task cancellation failed', { taskId, error });
+                    }
+                }
+                if (typeof response?.interrupt !== 'function') {
+                    turn.interrupt = null;
+                    return false;
+                }
                 try {
                     await response.interrupt();
                     return true;
@@ -1185,15 +1195,22 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     return false;
                 }
             });
-            turn.interrupt = { reason, request, promptUuid: promptSettlements.latestSubmittedPromptUuid(), observedInterruption: false };
+            turn.interrupt = { reason, request, promptUuid, observedInterruption: false };
             return request;
         };
+
+        const waitForForegroundRelease = (turn: NonNullable<typeof foregroundTurn>) =>
+            waitForAbort(AbortSignal.any([abortSignal, turn.released.signal]));
 
         let qualifyingPrompt: { cancelled: boolean } | null = null;
         const interruptTurn = async (): Promise<void> => {
             if (qualifyingPrompt) qualifyingPrompt.cancelled = true;
             if (foregroundTurn) {
-                await requestForegroundInterrupt(foregroundTurn, 'turn-interrupt');
+                const turn = foregroundTurn;
+                await requestForegroundInterrupt(turn, 'turn-interrupt');
+                // If the result won the race, let its terminal marker settle before returning.
+                // An acknowledgment alone does not promise that a result will follow.
+                if (turn.closing) await waitForForegroundRelease(turn);
                 return;
             }
             const taskId = detachedTaskInterruptId;
@@ -1673,9 +1690,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
         };
 
-        const waitForForegroundRelease = (turn: NonNullable<typeof foregroundTurn>) =>
-            waitForAbort(AbortSignal.any([abortSignal, turn.released.signal]));
-
         const startForegroundTurn = () => {
             idleInput.abort();
             awaitingNextTurnStart = false;
@@ -1957,6 +1971,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             options: { flushSubagent: boolean },
         ): Promise<boolean> => {
             const taskId = activity.taskId;
+            if (foregroundTurn?.taskId === taskId) foregroundTurn.taskId = null;
             publishClaudeProviderTaskRuntimeActivity({
                 ...runtimeActivityEffectParams,
                 activity,
@@ -2441,12 +2456,23 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     : providerTaskFacts?.interruptTarget ?? null;
                 if (providerTaskInterruptTarget?.type === 'active') {
                     const taskId = providerTaskInterruptTarget.taskId;
+                    const activity = providerTaskFacts?.activity;
+                    // Only a new root task started after the SDK took this prompt can belong
+                    // to it. Progress on detached work cannot transfer it to a new turn.
+                    if (foregroundTurn && !foregroundTurn.taskId && messages.queueSize === 0
+                        && activity?.type === 'started' && activity.admission === 'known-only'
+                        && !activity.parentTaskId && message.is_backgrounded !== true
+                        && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
+                        && taskId !== detachedTaskInterruptId) {
+                        foregroundTurn.taskId = taskId;
+                    }
                     detachedTaskInterruptId = taskId;
                 } else if (
                     providerTaskInterruptTarget?.type === 'terminal'
                     && providerTaskFacts?.activity === null
                 ) {
                     const taskId = providerTaskInterruptTarget.taskId;
+                    if (foregroundTurn?.taskId === taskId) foregroundTurn.taskId = null;
                     if (detachedTaskInterruptId === taskId) {
                         detachedTaskInterruptId = resolveReplacementProviderTaskInterruptId(taskId);
                     }
@@ -2577,20 +2603,21 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 const isProviderApiErrorResult = failure !== null && !isAgentSdkExecutionFailureResult(message);
                 const resultTurn = foregroundTurn;
                 const interrupt = resultTurn?.interrupt;
-                const interruptedReason = interrupt
-                    && (retainForeground || promptSettlements.relateResultToPrompt(message, interrupt.promptUuid) === 'answers')
-                    && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
-                    && (interrupt.observedInterruption || (
-                        message.subtype === 'error_during_execution'
-                        && (extractResultText(message)?.split('\n').some(isClaudeSdkInterruptResultText)
-                            || (Array.isArray(message.errors) && message.errors.some(isClaudeSdkInterruptResultText)))
-                    )
-                    ) ? interrupt.reason : undefined;
-                if (interruptedReason && resultTurn) {
-                    // This ordered result consumes the evidence even when another submitted
-                    // prompt keeps the foreground active.
-                    didRequestTurnInterrupt = true;
-                    resultTurn.interrupt = null;
+                // The result can beat the request acknowledgment. Native prompt attribution
+                // binds an execution error to the request even when the SDK varies its wording.
+                let interruptedReason: ForegroundInterrupt['reason'] | undefined;
+                if (resultTurn && interrupt && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) {
+                    const relation = promptSettlements.relateResultToPrompt(message, interrupt.promptUuid);
+                    if (relation === 'earlier') {
+                        // An interruption marker preceding this result belongs to the older prompt.
+                        interrupt.observedInterruption = false;
+                    } else {
+                        resultTurn.interrupt = null;
+                        if (relation === 'answers' && (interrupt.observedInterruption || message.subtype === 'error_during_execution')) {
+                            didRequestTurnInterrupt = true;
+                            interruptedReason = interrupt.reason;
+                        }
+                    }
                 }
                 if (interruptedReason && !retainForeground) {
                     isCompactCommand = false;
