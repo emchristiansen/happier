@@ -68,24 +68,58 @@ function select(requiredModelIds: ReadonlyArray<string>) {
 }
 
 describe('model-scoped quota: a meter limits exactly the sessions in its scope', () => {
-  function draw(readings: (number | null)[], sample: number, model = 'fable', switchReason?: string, meterId = `seven_day_${model}`) {
+  const hour = 60 * 60_000;
+  type Reading = { room: number; hours: number; shortRoom?: number };
+  function draw(readings: (number | Reading | null | undefined)[], sample: number, model = 'fable', switchReason?: string, meterId = `seven_day_${model}`) {
     const group = { serviceId: 'claude-subscription', groupId: 'claude-all' };
     return selectConnectedServiceAuthGroupCandidate({
       group, nowMs: NOW, quotaFreshnessMs: 300_000, activeProfileId: null, switchReason,
       policy: ConnectedServiceAuthGroupPolicyV1Schema.parse({ strategy: 'per_session_uniform', softSwitchRemainingPercent: 15 }),
       members: readings.map((_, i) => ({ profileId: String(i), priority: i, createdAtMs: i, enabled: true })),
       requiredModelIds: [`claude-${model}-${model === 'opus' ? '5-5' : '5-2'}`], memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS,
-      memberStatesByProfileId: new Map(readings.map((remaining, i) => [String(i), buildConnectedServiceAuthGroupRuntimeStateFromMeters({
-        group, capturedAtMs: NOW - 1, meters: [
-          meter({ meterId: 'seven_day', utilizationPct: i * 20 }),
-          meter({ meterId: 'seven_day_overage_included', utilizationPct: 0 }),
-          ...(remaining === null ? [] : [meter({ meterId, utilizationPct: 100 - remaining })]),
-        ],
-      })])),
+      memberStatesByProfileId: new Map(readings.map((reading, i) => {
+        if (reading === undefined) return [String(i), {}];
+        const { room, hours, shortRoom } = typeof reading === 'object' && reading !== null
+          ? reading : { room: reading, hours: 72, shortRoom: undefined };
+        return [String(i), buildConnectedServiceAuthGroupRuntimeStateFromMeters({
+          group, capturedAtMs: NOW - 1, meters: [
+            meter({ meterId: 'seven_day', utilizationPct: i * 20 }),
+            meter({ meterId: 'seven_day_overage_included', utilizationPct: 0 }),
+            ...(room === null ? [] : [{ ...meter({ meterId, utilizationPct: 100 - room }), resetsAt: NOW + hours * hour }]),
+            ...(shortRoom === undefined ? [] : [{
+              ...meter({ meterId: 'five_hour', utilizationPct: 100 - shortRoom }), resetsAt: NOW + hour,
+            }]),
+          ],
+        })];
+      })),
       perSession: { reservationCountsByProfileId: new Map([['1', 2]]), recentFailedAttemptCountsByProfileId: new Map(),
         uniformSample: sample, degraded: false },
     }).selected?.profileId;
   }
+
+  it.each([undefined, 'usage_limit'])('uses the earliest usable week on draw or redraw (%s)', reason => {
+    const later = [{ room: 80, hours: 12 }, { room: 35, hours: 8 }];
+    expect(draw([...later, { room: 32, hours: 5 }], 0, 'opus', reason)).toBe('2');
+    expect(draw([...later, { room: 0, hours: 5 }], 0, 'opus', reason)).toBe('1');
+    expect(draw([...later, { room: 4, hours: 5 }], 0, 'opus', reason)).toBe('1');
+  });
+
+  it('compares headroom within one hour of the earliest reset without chaining ties', () => {
+    expect(draw([{ room: 30, hours: 5 }, { room: 50, hours: 6 }, { room: 90, hours: 7 }], 0)).toBe('1');
+  });
+
+  it('counts an earlier five-hour reset only when that window binds', () => {
+    const early = { room: 70, hours: 4 };
+    expect(draw([early, { room: 30, hours: 8, shortRoom: 20 }], 0)).toBe('1');
+    expect(draw([early, { room: 30, hours: 8, shortRoom: 40 }], 0)).toBe('0');
+    expect(draw([early, { room: 90, hours: 8, shortRoom: 0 }], 0)).toBe('0');
+  });
+
+  it('prefers measured model room, then unknown model quota, then an unmetered profile', () => {
+    expect(draw([undefined, null, 20], 0)).toBe('2');
+    expect(draw([undefined, null], 0)).toBe('1');
+    expect(draw([undefined], 0)).toBe('0');
+  });
 
   it.each(['fable', 'opus'])('draws uniformly among the most remaining %s weeks despite load and general quota', model => {
     expect(draw([94, 98, 98], 0, model)).toBe('1');

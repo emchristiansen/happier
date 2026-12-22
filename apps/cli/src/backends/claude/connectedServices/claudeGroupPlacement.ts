@@ -5,11 +5,17 @@ import type { ConnectedServiceAuthGroupQuotaSnapshot } from '@/daemon/connectedS
 // The December 6 placement measurements estimated five percentage points for one busy session-hour.
 const MINIMUM_ROOM_PERCENT = 5;
 
-// A reset or overage window can block a draw, but only the model's own usage meter measures room.
+/**
+ * Prefer the earliest account or requested-model week with a busy session-hour left
+ * across all applicable windows. If five-hour room binds, take the earlier of its
+ * reset and the weekly resets. Keep the model week alone as the headroom tie-break.
+ * Below the floor a member still competes on headroom when no deadline qualifies.
+ */
 function modelHeadroom(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly string[], nowMs: number) {
   const families = new Set(models.map(resolveKnownModelFamily).filter(family => family !== null));
   if (!families.size) return null;
   let remaining = Infinity;
+  let deadline = Infinity;
   for (const family of families) {
     const weeks = snapshot.meters?.filter(row => row.limitCategory === 'usage_limit'
       && row.meterId.startsWith('seven_day_') && !row.meterId.includes('overage')
@@ -19,9 +25,21 @@ function modelHeadroom(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models:
       if (meter.reliable === false || meter.remainingPct === null || !Number.isFinite(meter.remainingPct)
         || (meter.resetAtMs !== null && meter.resetAtMs <= nowMs)) return null;
       remaining = Math.min(remaining, meter.remainingPct);
+      deadline = Math.min(deadline, meter.resetAtMs ?? Infinity);
     }
   }
-  return remaining;
+  const activeWindow = (id: string) => snapshot.meters?.find(meter => meter.meterId === id
+    && meter.limitCategory === 'usage_limit' && meter.reliable !== false && Number.isFinite(meter.remainingPct)
+    && (meter.resetAtMs === null || meter.resetAtMs > nowMs));
+  const weekly = activeWindow('seven_day');
+  let usable = Math.min(remaining, weekly?.remainingPct ?? Infinity);
+  deadline = Math.min(deadline, weekly?.resetAtMs ?? Infinity);
+  const short = activeWindow('five_hour');
+  if (short && short.remainingPct !== null && short.remainingPct <= usable) {
+    usable = short.remainingPct;
+    deadline = Math.min(deadline, short.resetAtMs ?? Infinity);
+  }
+  return { remaining, deadline: usable >= MINIMUM_ROOM_PERCENT ? deadline : Infinity };
 }
 
 function rank(snapshot: ConnectedServiceAuthGroupQuotaSnapshot, models: readonly string[], nowMs: number) {
