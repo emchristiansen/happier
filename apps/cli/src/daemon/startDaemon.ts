@@ -8669,19 +8669,15 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
       handleSessionRunnerRestart: async (request: RestartSessionRunnerRequestV1) => {
         const tracked = getCurrentChildren().find((child) => child.happySessionId === request.sessionId) ?? null;
-        if (request.reason === 'restart_session_runners_on_update_config'
-          && (await readSettings()).restartSessionRunnersOnUpdate === false) {
-          return { ok: false, status: 'ineligible', sessionId: request.sessionId } as const;
-        }
-        const result = await restartSessionRunnerOnCurrentRuntime({
-          request,
-          tracked,
-          currentIdentity: resolveCurrentSessionRunnerLaunchIdentity(),
-          requestRestart: requestVersionRuntimeRefreshWithDeferral,
-          resolveActivityDisabledReason: resolveSessionRunnerActivityDisabledReason,
-          refreshTrackedSessionRuntimeSnapshot: refreshTrackedSessionRuntimeSnapshotForPlannedRestart,
-          readServerRuntimeActivity: readSessionRunnerServerRuntimeActivity,
-        });
+          const result = await restartSessionRunnerOnCurrentRuntime({
+            request,
+            tracked,
+            currentIdentity: resolveCurrentSessionRunnerLaunchIdentity(),
+            requestRestart: requestVersionRuntimeRefreshWithDeferral,
+            resolveActivityDisabledReason: resolveSessionRunnerActivityDisabledReason,
+            refreshTrackedSessionRuntimeSnapshot: refreshTrackedSessionRuntimeSnapshotForPlannedRestart,
+            readServerRuntimeActivity: readSessionRunnerServerRuntimeActivity,
+          });
         return RestartSessionRunnerResultV1Schema.parse(result);
       },
       handleSessionRunnerRestartAll: async (request) => {

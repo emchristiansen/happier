@@ -169,8 +169,6 @@ export interface Settings {
   lastTokenSubByServerId?: Record<string, string | undefined>
   machineIdConfirmedByServerByServerId?: Record<string, boolean | undefined>
   daemonAutoStartWhenRunningHappy?: boolean
-  /** Refresh a stale runner before its next queued turn unless explicitly disabled. */
-  restartSessionRunnersOnUpdate?: boolean
   chromeMode?: boolean
   /**
    * Per-server, per-account reconnect cursor for `/v2/changes`.

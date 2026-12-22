@@ -4688,7 +4688,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   type StaleRunnerOnUpdateScenario = Readonly<{
-    startTurn: (sessionId: string, pid: number) => Promise<unknown>;
+    restartSession: (sessionId: string, pid: number) => Promise<unknown>;
     run: Promise<void>;
     isSignalled: (pid: number) => boolean;
     waitUntil: (condition: () => boolean, attempts?: number) => Promise<void>;
@@ -4720,11 +4720,12 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         return true;
       });
     const persistence = await import('@/persistence');
-    vi.mocked(persistence.readSettings).mockResolvedValue({
+    const legacySettings = {
       schemaVersion: 6,
       onboardingCompleted: true,
       restartSessionRunnersOnUpdate: true,
-    });
+    };
+    vi.mocked(persistence.readSettings).mockResolvedValue(legacySettings);
     const { buildHappyCliSubprocessLaunchSpec } = await import('@/utils/spawnHappyCLI');
     vi.mocked(buildHappyCliSubprocessLaunchSpec).mockImplementation((args) => ({
       runtime: 'node',
@@ -4789,10 +4790,10 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       const control = vi.mocked((await import('./controlServer')).startDaemonControlServer);
       await waitUntil(() => harness.getSessionRunnerStatusHandler() !== null);
       const restart = control.mock.calls.at(-1)![0].handleSessionRunnerRestart!;
-      const startTurn = (sessionId: string, pid: number) => restart({
-        sessionId, expectedRunnerPid: pid, mode: 'if_stale', reason: 'restart_session_runners_on_update_config',
+      const restartSession = (sessionId: string, pid: number) => restart({
+        sessionId, expectedRunnerPid: pid, mode: 'if_stale', reason: 'daemon_restart_session_runners_command',
       });
-      await body({ run, isSignalled, waitUntil, exitObservers, startTurn });
+      await body({ run, isSignalled, waitUntil, exitObservers, restartSession });
     } finally {
       if (run && !finished) {
         harness.requestShutdown('happier-cli');
@@ -4816,12 +4817,12 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   }
 
-  it('leaves stale runners idle on startup and replaces only the session starting a turn', async () => {
-    await runStaleRunnerOnUpdateScenario(async ({ isSignalled, waitUntil, startTurn }) => {
-      await startTurn('sess-current-on-update', 6481);
+  it('leaves stale runners idle on startup and restarts only explicitly selected sessions', async () => {
+    await runStaleRunnerOnUpdateScenario(async ({ isSignalled, waitUntil, restartSession }) => {
+      await restartSession('sess-current-on-update', 6481);
       expect([6480, 6481, 6482].filter(isSignalled)).toEqual([]);
       for (const [sessionId, pid] of [['sess-other', 6482], ['sess-stale-on-update', 6480]] as const) {
-        const result = startTurn(sessionId, pid);
+        const result = restartSession(sessionId, pid);
         await waitUntil(() => isSignalled(pid));
         expect(isSignalled(pid)).toBe(true);
         expect(isSignalled(6481)).toBe(false);
@@ -4836,31 +4837,11 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     });
   });
 
-  it('honors the automatic refresh opt-out without disabling explicit single-session restart', async () => {
-    await runStaleRunnerOnUpdateScenario(async ({ isSignalled, waitUntil, startTurn }) => {
-      const persistence = await import('@/persistence');
-      vi.mocked(persistence.readSettings).mockResolvedValue({
-        schemaVersion: 6, onboardingCompleted: true, restartSessionRunnersOnUpdate: false,
-      });
-      const sessionId = 'sess-stale-on-update';
-      await expect(startTurn(sessionId, 6480)).resolves.toMatchObject({ status: 'ineligible' });
-      expect(isSignalled(6480)).toBe(false);
-      const control = vi.mocked((await import('./controlServer')).startDaemonControlServer);
-      const result = control.mock.calls.at(-1)![0].handleSessionRunnerRestart!({
-        sessionId, mode: 'if_stale', reason: 'daemon_restart_session_runners_command',
-      });
-      await waitUntil(() => isSignalled(6480));
-      expect(isSignalled(6480)).toBe(true);
-      sessionRespawnManagerCapture.instances.at(-1)?.__params.onRespawnSuccess?.({ sessionId, previousPid: 6480, result: {} });
-      await expect(result).resolves.toMatchObject({ status: 'restarted' });
-    });
-  });
-
   it('does not signal a stale runner once shutdown begins during the final safety probe', async () => {
     let probeStarted = false;
     let probeFinished = false;
-    await runStaleRunnerOnUpdateScenario(async ({ run, isSignalled, waitUntil, startTurn }) => {
-      void startTurn('sess-stale-on-update', 6480);
+    await runStaleRunnerOnUpdateScenario(async ({ run, isSignalled, waitUntil, restartSession }) => {
+      void restartSession('sess-stale-on-update', 6480);
       await waitUntil(() => probeStarted);
       harness.requestShutdown('happier-cli');
       await run;
@@ -4881,8 +4862,8 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   it('keeps shutdown open until an already-signalled restart has respawned', async () => {
-    await runStaleRunnerOnUpdateScenario(async ({ run, isSignalled, waitUntil, startTurn }) => {
-      void startTurn('sess-stale-on-update', 6480);
+    await runStaleRunnerOnUpdateScenario(async ({ run, isSignalled, waitUntil, restartSession }) => {
+      void restartSession('sess-stale-on-update', 6480);
       await waitUntil(() => isSignalled(6480));
       expect(isSignalled(6480)).toBe(true);
 

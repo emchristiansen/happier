@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RestartAllSessionRunnersResultV1, SessionRunnerRuntimeStateV1 } from '@happier-dev/protocol';
 
-import { createDeferred } from '@/testkit/async/deferred';
 import { createDaemonControlApp, startDaemonControlServer } from './controlServer';
 
 // Substitute only socket publication; the actual Fastify app, auth and routes run via inject.
@@ -38,45 +37,6 @@ function createBaseControlApp(overrides: Partial<Parameters<typeof createDaemonC
 describe('daemon control server: session runner planned restart', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it('reports the original decision by id even after on-update is disabled', async () => {
-    const started = createDeferred<void>();
-    const finish = createDeferred<void>();
-    let enabled = true;
-    const handleSessionRunnerRestart = vi.fn(async () => {
-      if (!enabled) {
-        return { sessionId: 's1', ok: false, status: 'ineligible' as const };
-      }
-      started.resolve();
-      await finish.promise;
-      return { sessionId: 's1', ok: true, status: 'already_current' as const };
-    });
-    const app = createBaseControlApp({
-      handleSessionRunnerRestart,
-      getChildren: () => [{ startedBy: 'daemon', happySessionId: 's1', pid: process.pid }],
-    });
-    const post = (requestId: string, inspectOnly = false) => app.inject({
-      method: 'POST', url: '/session-runners/restart',
-      headers: { 'x-happier-daemon-token': 'test-token' },
-      payload: {
-        sessionId: 's1', expectedRunnerPid: process.pid, mode: 'if_stale',
-        reason: 'restart_session_runners_on_update_config', requestId, inspectOnly,
-      },
-    });
-    try {
-      const first = post('first').then(response => response.json());
-      await started.promise;
-      enabled = false;
-      expect((await post('second')).json()).toMatchObject({ requestId: 'second', status: 'ineligible' });
-      finish.resolve();
-      expect(await first).toMatchObject({ requestId: 'first', status: 'already_current' });
-      expect((await post('first', true)).json()).toMatchObject({ requestId: 'first', status: 'already_current' });
-      expect(handleSessionRunnerRestart).toHaveBeenCalledTimes(2);
-    } finally {
-      finish.resolve();
-      await app.close();
-    }
   });
 
   it('preserves a typed incomplete physical stop outcome at the local control boundary', async () => {

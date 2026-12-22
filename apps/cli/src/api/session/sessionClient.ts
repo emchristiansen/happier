@@ -41,7 +41,6 @@ import {
     type ClaudeJsonlMessageIdentity,
     type CommittedClaudeJsonlMessageBaseline,
 } from '@/backends/claude/utils/claudeJsonlMessageKey';
-import type { RestartSessionRunnerResultV1 } from '@happier-dev/protocol';
 import { createHash, randomUUID } from 'node:crypto';
 import {
     openAgentStateRequestSettlement,
@@ -371,7 +370,7 @@ import { createSessionUsageLimitRecoveryRuntime } from '@/session/usageLimitReco
 import { observeAcpLifecycleMarker } from '@/agent/runtime/session/turn/lifecycleMarkerAdapter';
 import type { SessionTurnLifecycleControllerWithActiveTurnWitness } from '@/agent/runtime/session/turn/types';
 import { createSessionTurnMutationWriter } from '@/agent/runtime/session/turn/writer';
-import { RestartNotSentError, requestDaemonSessionRunnerRestart, notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
+import { notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
 import {
     ConnectedServiceTurnLifecycleResultSchema,
     type ConnectedServiceTurnLifecycleResult,
@@ -956,12 +955,6 @@ export class ApiSessionClient extends EventEmitter {
     private startupMessageCatchUpInitialAfterSeq = 0;
     private readonly startupMessageCatchUpExplicitAfterSeq: number | null;
     private readonly startedByDaemonProcess: boolean;
-    private runnerRefreshInFlight: Promise<boolean> | null = null;
-    private restartDecision:
-        | { kind: 'None' }
-        | { kind: 'Outstanding'; requestId: string }
-        | { kind: 'Settled'; requestId: string; outcome: RestartSessionRunnerResultV1['status'] }
-        = { kind: 'None' };
     /** The active turn a provider runner marked as settled by its own result (see TURN_COMPLETION_CONTRACTS). */
     private resultBoundTurnCompletion: Readonly<{ turnId: string; contract: TurnCompletionContract }> | null = null;
     private readonly transcriptStorage: 'persisted' | 'direct';
@@ -5335,7 +5328,7 @@ export class ApiSessionClient extends EventEmitter {
         // existing immediacy while leaving the row durable if the runtime cannot accept it yet.
         if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization()) return;
         params.firstInputSignal?.throwIfAborted();
-        const materialization = await this.runMaterializeNextPendingMessageInner({ justEnqueued: true });
+        const materialization = await this.runMaterializeNextPendingMessageInner();
         if (materialization.result.type === 'retryable_transport') {
             // The durable row is now present, but startup/reconnect may have raced the
             // negotiated contract or session socket. Reuse the canonical wake path so it
@@ -7855,48 +7848,6 @@ export class ApiSessionClient extends EventEmitter {
         return addedCount;
     }
 
-    // Concurrent queue drains must share the decision. A second request could see
-    // "busy" while the first is retiring this process and claim the prompt too early.
-    private shouldYieldToReplacement(): Promise<boolean> {
-        this.runnerRefreshInFlight ??= this.resolveRestartDecision()
-            .finally(() => { this.runnerRefreshInFlight = null; });
-        return this.runnerRefreshInFlight;
-    }
-
-    private restartBlocksClaim(): boolean {
-        const decision = this.restartDecision;
-        return decision.kind === 'Outstanding' || (decision.kind === 'Settled'
-            && (decision.outcome === 'restarted' || decision.outcome === 'runner_identity_changed'));
-    }
-
-    private async resolveRestartDecision(): Promise<boolean> {
-        const prior = this.restartDecision;
-        if (prior.kind === 'Settled' && this.restartBlocksClaim()) {
-            return true;
-        }
-        const requestId = prior.kind === 'Outstanding' ? prior.requestId : randomUUID();
-        try {
-            const result = await requestDaemonSessionRunnerRestart({
-                sessionId: this.sessionId,
-                expectedRunnerPid: process.pid,
-                mode: 'if_stale',
-                reason: 'restart_session_runners_on_update_config',
-                requestId,
-                ...(prior.kind === 'Outstanding' ? { inspectOnly: true } : {}),
-                ...(prior.kind === 'Settled' ? { acknowledgedRequestId: prior.requestId } : {}),
-            });
-            if (result.requestId === requestId) {
-                this.restartDecision = { kind: 'Settled', requestId, outcome: result.status };
-                return this.restartBlocksClaim();
-            }
-        } catch (error) {
-            logger.debug('[pendingQueue] daemon runner refresh unavailable', { error });
-            if (error instanceof RestartNotSentError) return prior.kind === 'Outstanding';
-        }
-        this.restartDecision = { kind: 'Outstanding', requestId };
-        return true;
-    }
-
     /**
      * Drain one server-backed queued message (pending queue V2).
      *
@@ -7905,7 +7856,6 @@ export class ApiSessionClient extends EventEmitter {
      * and resolved into the transcript only when the provider proves custody.
      */
     private async runMaterializeNextPendingMessageInner(opts: {
-        justEnqueued?: boolean;
         requestedLocalId?: string;
         expectedPendingVersion?: number;
         expectedRuntimeActivityRevision?: number;
@@ -7983,20 +7933,6 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (opts.requestedLocalId !== undefined && this.canonicalPendingDeliveryByLocalId.has(opts.requestedLocalId)) {
             return { didMaterialize: false, result: { type: 'no_pending' } };
-        }
-        // The lifecycle notification is too late to hand off a prompt. Leave it in Pending
-        // while the daemon checks this exact process, before either transport claims it.
-        if (
-            this.runnerRefreshInFlight || this.restartBlocksClaim() || (
-                this.startedByDaemonProcess
-                && (opts.justEnqueued || opts.requestedLocalId || countMaterializablePendingRows(this.pendingQueueState) > 0)
-                && this.canonicalPendingDeliveryByLocalId.size === 0
-                && this.resolvePendingForegroundState() === 'ready'
-            )
-        ) {
-            if (await this.shouldYieldToReplacement() || !isServerContractCurrent()) {
-                return { didMaterialize: false, result: { type: 'retryable_transport' } };
-            }
         }
         this.pendingReofferDue = false;
         this.schedulePendingReoffer();

@@ -1,7 +1,6 @@
 import axios, { AxiosError } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { configuration } from '@/configuration';
 import { initializeBackendRunSession } from '@/agent/runtime/initializeBackendRunSession';
 import { HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY, createPendingFirstInputCommitter } from '@/daemon/spawn/pendingFirstInput';
 import {
@@ -15,7 +14,6 @@ import {
   resolveApiSessionSocketDefaultAck,
   type ApiSessionSocketStub,
 } from '@/testkit/backends/apiSessionSocketHarness';
-import { createDeferred } from '@/testkit/async/deferred';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { decodeBase64, decrypt } from '../encryption';
 import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -105,7 +103,6 @@ const {
   materializeNextPendingQueueV2MessageMock,
   listPendingQueueV2DeliveryStatusesFromServerMock,
   listPendingQueueV2ProviderDeliveryLocalIdsFromServerMock,
-  requestRestartMock,
   notifyDaemonConnectedServiceTurnLifecycleMock,
   blockPendingQueueV2DeliveryMock,
   resolveAcceptedPendingQueueV2DeliveryMock,
@@ -114,7 +111,6 @@ const {
   materializeNextPendingQueueV2MessageMock: vi.fn(),
   listPendingQueueV2DeliveryStatusesFromServerMock: vi.fn(),
   listPendingQueueV2ProviderDeliveryLocalIdsFromServerMock: vi.fn(),
-  requestRestartMock: vi.fn(),
   notifyDaemonConnectedServiceTurnLifecycleMock: vi.fn(),
   blockPendingQueueV2DeliveryMock: vi.fn(),
   resolveAcceptedPendingQueueV2DeliveryMock: vi.fn(),
@@ -124,7 +120,6 @@ vi.mock('@/daemon/controlClient', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/daemon/controlClient')>();
   return {
     ...actual,
-    requestDaemonSessionRunnerRestart: requestRestartMock,
     notifyDaemonConnectedServiceTurnLifecycle: (...args: unknown[]) => notifyDaemonConnectedServiceTurnLifecycleMock(...args),
   };
 });
@@ -202,7 +197,6 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     })), { status: 200 })));
     enqueuePendingQueueV2MessageViaHttpMock.mockReset();
     enqueuePendingQueueV2MessageViaHttpMock.mockResolvedValue(undefined);
-    requestRestartMock.mockReset().mockImplementation(async ({ requestId }) => ({ status: 'already_current', requestId }));
     materializeNextPendingQueueV2MessageMock.mockReset();
     listPendingQueueV2DeliveryStatusesFromServerMock.mockReset();
     listPendingQueueV2DeliveryStatusesFromServerMock.mockResolvedValue([]);
@@ -1060,7 +1054,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       localId: 'request-stalled-recovery',
       meta: { source: 'ui' },
     });
-    await vi.advanceTimersByTimeAsync(configuration.transcriptRecoveryMaxWaitMs);
+    await vi.advanceTimersByTimeAsync(7_500);
     await expect(delivery).resolves.toEqual({
       recoveryBlocked: {
         status: 'unavailable',
@@ -1592,96 +1586,6 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     expect(received).toHaveLength(1);
     expect(received[0]?.content?.text).toBe('hello');
   });
-
-  it('leaves the queued turn for the replacement before claiming provider input', async () => {
-    sessionSocketStub = createApiSessionSocketStub({ connected: true });
-    userSocketStub = createApiSessionSocketStub({ connected: true });
-    const originalArgv = process.argv;
-    try {
-      process.argv = [...originalArgv, '--started-by', 'daemon'];
-      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
-      await waitForCurrentPendingInputContract(client);
-      let finish!: () => void;
-      requestRestartMock.mockImplementationOnce(() => new Promise((resolve) => {
-        finish = () => resolve({ status: 'restarted', requestId: requestRestartMock.mock.calls[0][0].requestId });
-      }));
-      const drains = [client.materializeNextPendingMessageSafely(), client.materializeNextPendingMessageSafely()];
-      await waitForCondition(() => Boolean(finish), { timeoutMs: 60_000, label: 'runner refresh' });
-      expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
-      finish();
-      await expect(Promise.all(drains)).resolves.toEqual([{ type: 'retryable_transport' }, { type: 'retryable_transport' }]);
-      expect(requestRestartMock).toHaveBeenCalledExactlyOnceWith({
-        sessionId: 's1', expectedRunnerPid: process.pid, mode: 'if_stale', requestId: expect.any(String),
-        reason: 'restart_session_runners_on_update_config',
-      });
-      expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
-    } finally {
-      process.argv = originalArgv;
-    }
-  });
-
-  it.each([false, true].flatMap(timedOut =>
-    ['absent', 'refused', 'state error'].map(failure => ({ timedOut, failure })),
-  ))('claims after $failure only without an outstanding restart (timeout=$timedOut)', async ({ timedOut, failure }) => {
-    sessionSocketStub = createApiSessionSocketStub({ connected: true });
-    userSocketStub = createApiSessionSocketStub({ connected: true });
-    const originalArgv = process.argv;
-    const readState = vi.spyOn(persistence, 'readDaemonState').mockResolvedValue(null);
-    try {
-      process.argv = [...originalArgv, '--started-by', 'daemon'];
-      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
-      await waitForCurrentPendingInputContract(client);
-      if (timedOut) {
-        requestRestartMock.mockRejectedValueOnce(new Error('request timed out'));
-        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
-      }
-      const control = await vi.importActual<typeof import('@/daemon/controlClient')>('@/daemon/controlClient');
-      if (failure === 'refused') {
-        readState.mockResolvedValue({ pid: process.pid, httpPort: 48765, startedAt: 1, startedWithCliVersion: '1.0.0' });
-        vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }));
-      }
-      if (failure === 'state error') readState.mockRejectedValue(new Error('unreadable state'));
-      requestRestartMock.mockImplementationOnce(control.requestDaemonSessionRunnerRestart);
-      await client.materializeNextPendingMessageSafely();
-      expect(readState).toHaveBeenCalled();
-      expect(materializeNextPendingQueueV2MessageMock).toHaveBeenCalledTimes(timedOut ? 0 : 1);
-    } finally {
-      readState.mockRestore();
-      process.argv = originalArgv;
-    }
-  });
-
-  it.each(['restarted', 'already_current'] as const)(
-    'keeps input queued after a restart timeout until the daemon decides %s',
-    async (decision) => {
-      sessionSocketStub = createApiSessionSocketStub({ connected: true });
-      userSocketStub = createApiSessionSocketStub({ connected: true });
-      const originalArgv = process.argv;
-      try {
-        process.argv = [...originalArgv, '--started-by', 'daemon'];
-        const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
-        await waitForCurrentPendingInputContract(client);
-        const daemon = createDeferred<{ status: typeof decision; requestId: string }>();
-        requestRestartMock
-          .mockImplementationOnce(() => Promise.race([daemon.promise, Promise.reject(new Error('request timed out'))]))
-          .mockResolvedValueOnce({ status: 'ineligible', requestId: 'different-request' })
-          .mockImplementationOnce(() => daemon.promise);
-
-        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
-        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
-        expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
-
-        const { requestId } = requestRestartMock.mock.calls[0][0];
-        expect(requestRestartMock.mock.calls[1][0]).toMatchObject({ requestId, inspectOnly: true });
-        daemon.resolve({ status: decision, requestId });
-        await client.materializeNextPendingMessageSafely();
-        expect(requestRestartMock).toHaveBeenCalledTimes(3);
-        expect(materializeNextPendingQueueV2MessageMock).toHaveBeenCalledTimes(decision === 'already_current' ? 1 : 0);
-      } finally {
-        process.argv = originalArgv;
-      }
-    },
-  );
 
   it('delivers persisted Pending once without waiting for a daemon lifecycle response', async () => {
     sessionSocketStub = createApiSessionSocketStub({

@@ -85,7 +85,7 @@ function skipped(
 }
 
 // The UI asks the user before sending this reason while background agents run, so only
-// unconfirmed restarts (CLI and automatic updates) consult the server.
+// unconfirmed restarts (CLI) consult the server.
 const USER_CONFIRMED_RESTART_REASON: RestartSessionRunnerRequest['reason'] = 'ui_stale_runner_banner';
 
 /**
