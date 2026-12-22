@@ -956,6 +956,7 @@ export class ApiSessionClient extends EventEmitter {
     private readonly startupMessageCatchUpExplicitAfterSeq: number | null;
     private readonly startedByDaemonProcess: boolean;
     private runnerRefreshInFlight: Promise<boolean> | null = null;
+    private runnerRefreshUncertain = false;
     /** The active turn a provider runner marked as settled by its own result (see TURN_COMPLETION_CONTRACTS). */
     private resultBoundTurnCompletion: Readonly<{ turnId: string; contract: TurnCompletionContract }> | null = null;
     private readonly transcriptStorage: 'persisted' | 'direct';
@@ -7857,10 +7858,18 @@ export class ApiSessionClient extends EventEmitter {
             expectedRunnerPid: process.pid,
             mode: 'if_stale',
             reason: 'restart_session_runners_on_update_config',
-        }).then(({ status }) => status === 'restarted' || status === 'runner_identity_changed')
+        })
+            .then(({ status }) => {
+                // A busy response can mean the earlier restart is still running.
+                if (status === 'busy') return this.runnerRefreshUncertain;
+                this.runnerRefreshUncertain = false;
+                return status === 'restarted' || status === 'runner_identity_changed';
+            })
             .catch((error) => {
                 logger.debug('[pendingQueue] daemon runner refresh unavailable', { error });
-                return false;
+                // Losing the response does not cancel the daemon's restart.
+                this.runnerRefreshUncertain = true;
+                return true;
             })
             .finally(() => { this.runnerRefreshInFlight = null; });
         return this.runnerRefreshInFlight;

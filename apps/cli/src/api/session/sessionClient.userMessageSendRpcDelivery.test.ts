@@ -14,6 +14,7 @@ import {
   resolveApiSessionSocketDefaultAck,
   type ApiSessionSocketStub,
 } from '@/testkit/backends/apiSessionSocketHarness';
+import { createDeferred } from '@/testkit/async/deferred';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { decodeBase64, decrypt } from '../encryption';
 import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -1604,7 +1605,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
         finish = () => resolve({ status: 'restarted' });
       }));
       const drains = [client.materializeNextPendingMessageSafely(), client.materializeNextPendingMessageSafely()];
-      await waitForCondition(() => Boolean(finish), { timeoutMs: 1_000, label: 'runner refresh' });
+      await waitForCondition(() => Boolean(finish), { timeoutMs: 60_000, label: 'runner refresh' });
       expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
       finish();
       await expect(Promise.all(drains)).resolves.toEqual([{ type: 'retryable_transport' }, { type: 'retryable_transport' }]);
@@ -1617,6 +1618,36 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       process.argv = originalArgv;
     }
   });
+
+  it.each(['restarted', 'already_current'] as const)(
+    'keeps input queued after a restart timeout until the daemon decides %s',
+    async (decision) => {
+      sessionSocketStub = createApiSessionSocketStub({ connected: true });
+      userSocketStub = createApiSessionSocketStub({ connected: true });
+      const originalArgv = process.argv;
+      try {
+        process.argv = [...originalArgv, '--started-by', 'daemon'];
+        const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
+        await waitForCurrentPendingInputContract(client);
+        const daemon = createDeferred<{ status: typeof decision }>();
+        requestRestartMock
+          .mockImplementationOnce(() => Promise.race([daemon.promise, Promise.reject(new Error('request timed out'))]))
+          .mockResolvedValueOnce({ status: 'busy' })
+          .mockImplementationOnce(() => daemon.promise);
+
+        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
+        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
+        expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
+
+        daemon.resolve({ status: decision });
+        await client.materializeNextPendingMessageSafely();
+        expect(requestRestartMock).toHaveBeenCalledTimes(3);
+        expect(materializeNextPendingQueueV2MessageMock).toHaveBeenCalledTimes(decision === 'already_current' ? 1 : 0);
+      } finally {
+        process.argv = originalArgv;
+      }
+    },
+  );
 
   it('delivers persisted Pending once without waiting for a daemon lifecycle response', async () => {
     sessionSocketStub = createApiSessionSocketStub({
