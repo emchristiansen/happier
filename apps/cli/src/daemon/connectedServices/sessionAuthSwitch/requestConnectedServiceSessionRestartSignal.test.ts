@@ -1,3 +1,4 @@
+import { readCredentialRestartRunnerWork } from '../continuation/credentialRestartContinuation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -11,6 +12,30 @@ describe('requestConnectedServiceSessionRestartSignal', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('holds an idle provider until the server turn and pending input have both cleared', async () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    for (const session of [
+      { latestTurnStatus: 'in_progress', pendingCount: 0 },
+      { latestTurnStatus: 'completed', pendingCount: 1 },
+      { latestTurnStatus: 'completed', pendingCount: 0 },
+    ]) {
+      const work = await readCredentialRestartRunnerWork({
+        sessionId: 'session', previousPid: 123, trackedActiveTurnId: null, readServerSession: async () => session,
+      });
+      const result = await requestConnectedServiceSessionRestartSignal({
+        pid: 123, delayMs: 0, isTurnOpen: () => false, providerRestartDecision: () => 'provider_idle',
+        credentialRestartWork: () => work, onSignalFailure: () => {},
+      });
+      if (session.pendingCount || session.latestTurnStatus === 'in_progress') {
+        expect(result.status).toBe('skipped_active_turn');
+        expect(kill).not.toHaveBeenCalled();
+      } else {
+        expect(result.status).toBe('requested');
+        expect(kill).toHaveBeenCalledOnce();
+      }
+    }
   });
 
   it('allows a failed credential through the final open turn check', async () => {

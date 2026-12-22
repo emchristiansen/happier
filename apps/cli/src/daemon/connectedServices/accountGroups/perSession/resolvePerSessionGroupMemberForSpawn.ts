@@ -24,6 +24,7 @@ import type { PerSessionAssignmentLedger } from './PerSessionAssignmentLedger';
 
 /** Daemon facilities for reserving and tracking spawn decisions. */
 export type PerSessionSpawnAssignmentDeps = Readonly<{
+  credentialRestart?: Readonly<{ serviceId: string; profileId: string }>;
   refreshStaleQuota?: PerSessionStaleQuotaRefresher;
   ledger: PerSessionAssignmentLedger;
   ownerMachineId: string;
@@ -208,7 +209,12 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
   // A stopped session draws from the entire pool, including its former member. An in-flight
   // decision still owns its launch until the runtime proves it can be released.
   const pending = ownDecisionId && input.deps?.ledger.get(ownDecisionId)?.state === 'pending';
-  const redraw = !pending && usesPoolHeadroom(input, state.policy);
+  // Credential rotation replaces a running process. Keep only its exact assignment,
+  // subject to the same replacement and eligibility checks as any other reuse.
+  const restart = input.deps?.credentialRestart;
+  const refreshing = restart?.serviceId === input.serviceId
+    && restart.profileId === resolvePerSessionTargetProfileId(input.selection);
+  const redraw = !pending && !refreshing && usesPoolHeadroom(input, state.policy);
   const ownTarget = redraw || replaced(ownDecisionId) ? null : resolvePerSessionTargetProfileId(input.selection);
   if ((input.deps || input.resumingPersistedAssignment) && ownTarget && eligible(ownTarget)) {
     if (input.selection.materializedAssignment) {
