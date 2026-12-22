@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createClaudeRefreshRestartGate } from '@/daemon/connectedServices/refresh/claudeRefreshRestart';
 import { admitTurnLifecycleProviderActivity } from '@/daemon/connectedServices/recovery/providerActivityProofRecorder';
 import { once } from 'node:events';
 import { spawnInlineNodeTestProcess, isPidAlive } from '@/testkit/process/spawn';
@@ -455,5 +456,55 @@ it('keeps a refresh pending after bounded server checks and signals once on a la
   expect(await restart).toMatchObject({ signaled: true });
   expect(pending.size).toBe(0);
   expect(kill).toHaveBeenCalledTimes(1);
+  waiters.settle(sessionId, tracked.pid, { ok: true });
+});
+
+it('restarts once on a live rejection after exhausting the server checks without a turn boundary', async () => {
+  vi.useFakeTimers();
+  const { tracked, kill } = createHarness();
+  const sessionId = tracked.happySessionId!;
+  const pending = new Set<PendingRunnerRestart>();
+  const gate = createClaudeRefreshRestartGate(pending);
+  const waiters = createRestartCompletionWaiters({ timeoutMs: 60_000 });
+  const restartRequestedPids = new Set<number>();
+  const readWork = vi.fn(() => ({
+    kind: 'interrupted', evidence: 'pending_input', interruptedOriginId: 'turn',
+    latestTurnAtSignal: { kind: 'read', turnId: 'turn' },
+  } as const));
+  const restart = gate.run<{ signaled: boolean }>({
+    owner: tracked, profileId: 'work', read: async () => 'idle', consumeIdle: () => true,
+    turnInProgress: () => false, superseded: { signaled: false }, log: () => {},
+    request: (probe, providerRestartDecision) => requestRestartAtTurnBoundary({
+      tracked, pending, recordIntent: async () => {}, isCurrent: () => true, hasServerWork: () => true,
+      request: (watchBoundary) => requestPlannedRunnerRestart({
+        sessionId, tracked, reason: 'connected_service_switch', completionWaiters: waiters,
+        restartRequestedPids, pidToTrackedSession: new Map([[tracked.pid, tracked]]),
+        deferral: { kind: 'none' }, isProcessSafeToSignal: async () => true,
+        canSignal: async () => {
+          watchBoundary();
+          const decision = await probe();
+          return decision === 'provider_idle' || decision === 'auth_failed';
+        },
+        requestSignal: ({ shouldSignal, onSignalFailure }) => requestConnectedServiceSessionRestartSignal({
+          pid: tracked.pid, delayMs: 0, shouldSignal, onSignalFailure, providerRestartDecision,
+          credentialRestartWork: readWork,
+        }),
+        logDebug: () => {},
+      }),
+    }),
+  });
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(readWork).toHaveBeenCalledTimes(4);
+  expect(kill).not.toHaveBeenCalled();
+  gate.revisit(tracked);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(kill).not.toHaveBeenCalled();
+  expect(gate.authFailed(tracked, 'work')).toBe(true);
+  expect(gate.authFailed(tracked, 'work')).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(kill).toHaveBeenCalledTimes(1);
+  expect(readWork).toHaveBeenCalledTimes(5);
+  expect(await restart).toMatchObject({ signaled: true });
+  expect(pending.size).toBe(0);
   waiters.settle(sessionId, tracked.pid, { ok: true });
 });

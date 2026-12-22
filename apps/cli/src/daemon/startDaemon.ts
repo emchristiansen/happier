@@ -2178,7 +2178,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         // Setup state - key by PID
         const pidToTrackedSession = new Map<number, TrackedSession>();
-        const claudeRefreshRestart = createClaudeRefreshRestartGate();
+        const pendingRunnerRestarts = new Set<PendingRunnerRestart>();
+        const claudeRefreshRestart = createClaudeRefreshRestartGate(pendingRunnerRestarts);
         const ownedRunnerGroupTails = new OwnedRunnerGroupTailCustody();
         const spawnResourceCleanupByPid = new Map<number, () => void>();
         const sessionAttachCleanupByPid = new Map<number, () => Promise<void>>();
@@ -6328,7 +6329,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         let observeConnectedServiceRestartProcessMissing: ((tracked: TrackedSession) => Promise<void>) | null = null;
 
         const reconnectRevisionsBySession = new Map<string, Set<string>>();
-        const pendingRunnerRestarts = new Set<PendingRunnerRestart>();
         const wakePendingRestarts = (sessionId?: string) => {
           for (const entry of pendingRunnerRestarts) {
             if (sessionId === undefined || entry.tracked.happySessionId === sessionId) entry.wake();

@@ -1,3 +1,4 @@
+import type { PendingRunnerRestart } from '@/daemon/plannedRunnerRestart/requestPlannedRunnerRestart';
 import { CLAUDE_REFRESH_WAIT_LOG_INTERVAL_MS } from './constants';
 
 export type ClaudeProviderTaskState = 'idle' | 'active' | 'unknown';
@@ -6,7 +7,7 @@ export type ClaudeRefreshRestartDecision = 'defer' | 'provider_idle' | 'auth_fai
 // Object identity ties a rejection to one recovery even when the provider omits its revision.
 export type ClaudeRefreshRejection = Readonly<{ credentialRevision: string | null }>;
 
-export function createClaudeRefreshRestartGate() {
+export function createClaudeRefreshRestartGate(parked?: ReadonlySet<PendingRunnerRestart>) {
   let rejected = new WeakMap<object, { profileId: string; cause: ClaudeRefreshRejection }>();
   const pending = new Map<object, {
     matchesLaunch: (profileId: string, revision: string) => boolean;
@@ -76,7 +77,14 @@ export function createClaudeRefreshRestartGate() {
       let interrupt!: () => void;
       const interrupted = new Promise<'unknown'>((resolve) => { interrupt = () => resolve('unknown'); });
       const owner = {
-        wake,
+        wake() {
+          wake();
+          // Live events must reach the inner boundary wait too. The log timer only wakes this gate.
+          if (!parked) return;
+          for (const entry of parked) {
+            if (entry.tracked === input.owner) entry.wake();
+          }
+        },
         matchesLaunch: (profileId: string, revision: string) =>
           current && input.profileId === profileId && Boolean(revision) && input.launchRevision === revision,
         rejectedProfile: () => current && failed ? input.profileId : undefined,
@@ -86,7 +94,7 @@ export function createClaudeRefreshRestartGate() {
           if (!failed) {
             failed = true;
             interrupt();
-            wake();
+            owner.wake();
           }
           return true;
         },

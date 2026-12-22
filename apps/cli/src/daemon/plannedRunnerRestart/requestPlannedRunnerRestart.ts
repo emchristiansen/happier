@@ -24,7 +24,7 @@ import type {
 export type PendingRunnerRestart = Readonly<{ tracked: TrackedSession; wake: () => void }>;
 
 // Machine sockets don't receive ordinary pending-queue changes. After these server
-// checks the intent stays parked until a turn ends or the machine reconnects.
+// checks the intent stays parked until a turn, provider, credential or reconnect event.
 const SERVER_RECHECK_DELAYS_MS = [60_000, 120_000, 240_000];
 
 export async function requestRestartAtTurnBoundary<T extends { activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
