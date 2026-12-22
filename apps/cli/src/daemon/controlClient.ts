@@ -5,6 +5,7 @@ import { SessionSwitchAccountResultSchema, type SessionSwitchAccountRequest } fr
  */
 
 import { z } from 'zod';
+import { LocalRestartRequestSchema, LocalRestartResultSchema } from './localRestartDecision';
 import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueWake';
 import { logger } from '@/ui/logger';
@@ -58,8 +59,6 @@ import { resolveComparableCliVersion } from './resolveComparableCliVersion';
 import {
   RestartAllSessionRunnersRequestV1Schema,
   RestartAllSessionRunnersResultV1Schema,
-  RestartSessionRunnerRequestV1Schema,
-  RestartSessionRunnerResultV1Schema,
   SessionRunnerRuntimeStateV1Schema,
   SessionRunnerStatusGetRequestV1Schema,
   type ConnectedServiceBindingsV1,
@@ -67,8 +66,6 @@ import {
   type SessionConnectedServiceAuthSwitchRpcParams,
   type RestartAllSessionRunnersRequestV1,
   type RestartAllSessionRunnersResultV1,
-  type RestartSessionRunnerRequestV1,
-  type RestartSessionRunnerResultV1,
   type SessionRunnerRestartModeV1,
   type SessionRunnerRuntimeStateV1,
   type SessionRunnerStatusGetRequestV1,
@@ -127,7 +124,7 @@ export type DaemonControlRequestOptions = {
 type DaemonPostAuthScope = 'daemon-control' | 'connected-service-broker-refresh' | 'connected-service-run-materialize';
 
 type DaemonPostOptions = DaemonControlRequestOptions & {
-  throwIfDaemonNotRunning?: boolean;
+  onDispatch?: () => void;
   authScope?: DaemonPostAuthScope;
   nativeProviderSource?: NativeProviderTurnSource;
   turnCompletionContract?: TurnCompletionContract;
@@ -440,13 +437,16 @@ async function daemonExchange(path: string, body: unknown, options: DaemonPostOp
     if (authToken) {
       headers['x-happier-daemon-token'] = authToken;
     }
-    const response = await fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
+    signal?.throwIfAborted();
+    const pendingResponse = fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body || {}),
       ...(signal ? { signal } : {}),
     });
-    
+
+    options.onDispatch?.();
+    const response = await pendingResponse;
     const rawBody = await response.text();
     return { kind: 'response', status: response.status, ok: response.ok, rawBody };
   } catch (error) {
@@ -461,13 +461,13 @@ async function daemonExchange(path: string, body: unknown, options: DaemonPostOp
   }
 }
 
-export class DaemonNotRunningError extends Error {}
+export class RestartNotSentError extends Error {}
 
 async function daemonPost(path: string, body?: any, options: DaemonPostOptions = {}): Promise<{ error?: string } | any> {
   const response = await daemonExchange(path, body, options);
   if (response.kind === 'failure') {
-    if (options.throwIfDaemonNotRunning && response.code === 'daemon_not_running') {
-      throw new DaemonNotRunningError(response.error);
+    if (options.onDispatch && (response.systemCode === 'ECONNREFUSED' || response.systemCode === 'UND_ERR_CONNECT_TIMEOUT')) {
+      throw new RestartNotSentError(response.error);
     }
     return { error: response.error };
   }
@@ -1018,23 +1018,27 @@ export function resolveDaemonSessionRunnerRestartTimeoutMs(
 }
 
 export async function requestDaemonSessionRunnerRestart(
-  request: RestartSessionRunnerRequestV1,
+  request: z.infer<typeof LocalRestartRequestSchema>,
   options: DaemonControlRequestOptions = {},
-): Promise<RestartSessionRunnerResultV1> {
-  const body = RestartSessionRunnerRequestV1Schema.parse(request);
-  const result = await daemonPost('/session-runners/restart', body, {
-    timeoutMs: resolveDaemonSessionRunnerRestartTimeoutMs(),
-    ...options,
-    throwIfDaemonNotRunning: true,
-  });
-  if (result?.error) {
-    throw new Error(String(result.error));
+): Promise<z.infer<typeof LocalRestartResultSchema>> {
+  let dispatched = false;
+  try {
+    const body = LocalRestartRequestSchema.parse(request);
+    const result = await daemonPost('/session-runners/restart', body, {
+      timeoutMs: Math.max(TIMEOUT_FLOOR_MS, resolveDaemonSessionRunnerRestartTimeoutMs()),
+      ...options,
+      onDispatch: () => { dispatched = true; },
+    });
+    if (result?.error) throw new Error(String(result.error));
+    const parsed = LocalRestartResultSchema.safeParse(result);
+    if (!parsed.success || parsed.data.sessionId !== request.sessionId) {
+      throw new Error('Invalid daemon session runner restart response');
+    }
+    return parsed.data;
+  } catch (error) {
+    if (!dispatched) throw new RestartNotSentError('Restart request was not sent', { cause: error });
+    throw error;
   }
-  const parsed = RestartSessionRunnerResultV1Schema.safeParse(result);
-  if (!parsed.success) {
-    throw new Error('Invalid daemon session runner restart response');
-  }
-  return parsed.data;
 }
 
 export async function restartAllDaemonSessionRunners(

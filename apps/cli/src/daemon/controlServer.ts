@@ -9,6 +9,7 @@ import type { SessionPendingQueueWakeDiagnostic } from './sessions/pendingQueueW
 
 import fastify, { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { LocalRestartRequestSchema, LocalRestartResultSchema } from './localRestartDecision';
 import { serializerCompiler, validatorCompiler, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { logger } from '@/ui/logger';
@@ -86,8 +87,6 @@ import {
   ConnectedServiceQuotaSnapshotV1Schema,
   RestartAllSessionRunnersRequestV1Schema,
   RestartAllSessionRunnersResultV1Schema,
-  RestartSessionRunnerRequestV1Schema,
-  RestartSessionRunnerResultV1Schema,
   SessionConnectedServiceAuthSwitchRpcParamsSchema,
   SessionPublisherIncarnationIdSchema,
   SessionRunnerRuntimeStateV1Schema,
@@ -1179,11 +1178,18 @@ export function createDaemonControlApp({
     return await handleSessionPendingQueueWake(request.body);
   });
 
+  // Keep the original promise across HTTP disconnects. Inspection never re-enters
+  // the restart handler (including its on-update eligibility check).
+  const decisions = new Map<string, {
+    sessionId: string;
+    pid: number;
+    outcome: Promise<RestartSessionRunnerResultV1>;
+  }>();
   typed.post('/session-runners/restart', {
     schema: {
-      body: RestartSessionRunnerRequestV1Schema,
+      body: LocalRestartRequestSchema,
       response: {
-        200: RestartSessionRunnerResultV1Schema,
+        200: LocalRestartResultSchema,
         401: authSchema401,
         501: z.object({
           ok: z.literal(false),
@@ -1200,7 +1206,26 @@ export function createDaemonControlApp({
         errorCode: 'session_runner_restart_handler_unavailable' as const,
       };
     }
-    return await handleSessionRunnerRestart(request.body);
+    const { requestId, inspectOnly, acknowledgedRequestId, ...input } = request.body;
+    if (!requestId && !inspectOnly) return await handleSessionRunnerRestart(input);
+    const { sessionId, expectedRunnerPid: pid } = input;
+    const existing = requestId ? decisions.get(requestId) : undefined;
+    if (existing && existing.sessionId === sessionId && existing.pid === pid) {
+      return { ...await existing.outcome, requestId };
+    }
+    if (!requestId || inspectOnly || existing || !pid) {
+      // No matching decision. Never label this as the requested outcome.
+      return { sessionId, ok: false, status: 'busy' as const };
+    }
+    const children = getChildren();
+    for (const [id, decision] of decisions) {
+      const acknowledged = id === acknowledgedRequestId && decision.sessionId === sessionId && decision.pid === pid;
+      if (acknowledged || !children.some(child => child.happySessionId === decision.sessionId
+        && (child.sessionRunnerPid ?? child.pid) === decision.pid)) decisions.delete(id);
+    }
+    const outcome = handleSessionRunnerRestart(input);
+    decisions.set(requestId, { sessionId, pid, outcome });
+    return { ...await outcome, requestId };
   });
 
   typed.post('/session-runners/restart-all', {
