@@ -77,7 +77,7 @@ export type PlannedRunnerRestartDeferralQueue = Readonly<{
 }>;
 
 export type PlannedRunnerRestartDeferral =
-  | Readonly<{ kind: 'none' }>
+  | Readonly<{ kind: 'none'; target?: ConnectedServiceSwitchTarget }>
   | Readonly<{
     kind: 'connected_service_switch';
     source: PlannedRunnerRestartSource;

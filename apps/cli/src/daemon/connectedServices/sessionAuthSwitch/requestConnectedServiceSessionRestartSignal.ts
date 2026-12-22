@@ -261,6 +261,7 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
   delayMs: number;
   shouldSignal?: () => boolean | Promise<boolean>;
   isTurnOpen?: () => boolean;
+  takeRestart?: () => boolean;
   credentialRestartWork?: () => CredentialRestartRunnerWork;
   providerRestartDecision?: () => ClaudeRefreshRestartDecision;
   /** Synchronous daemon lifetime check, including after the final asynchronous authority check. */
@@ -311,6 +312,10 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
       && (params.isTurnOpen?.() || params.credentialRestartWork?.().kind === 'interrupted')) {
       recordDiagnostic('skipped_active_turn');
       return { status: 'skipped_active_turn' };
+    }
+    if (params.takeRestart && !params.takeRestart()) {
+      recordDiagnostic('skipped_stale_owner');
+      return { status: 'skipped_stale_owner' };
     }
     const reservation = params.restartDiagnostic
       ? params.restartAmplificationGuard?.reserve({ pid: params.pid, diagnostic: params.restartDiagnostic })

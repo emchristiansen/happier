@@ -21,46 +21,156 @@ import type {
   PlannedRunnerRestartSignalResult,
 } from './types';
 
-export type PendingRunnerRestart = Readonly<{ tracked: TrackedSession; wake: () => void }>;
-
 // Machine sockets don't receive ordinary pending-queue changes. After these server
 // checks the intent stays parked until a turn, provider, credential or reconnect event.
 const SERVER_RECHECK_DELAYS_MS = [60_000, 120_000, 240_000];
 
-export async function requestRestartAtTurnBoundary<T extends { activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
-  input: Readonly<{
-    tracked: TrackedSession;
-    pending: Set<PendingRunnerRestart>;
-    recordIntent: () => Promise<void>;
-    request: (watchBoundary: () => void) => Promise<T>;
-    isCurrent: () => boolean;
-    hasServerWork: () => boolean;
-  }>,
-): Promise<T> {
-  let checks = 0;
-  await input.recordIntent();
-  for (;;) {
-    // Subscribe before probing so a boundary during the server read isn't lost.
-    let wake!: () => void;
-    const boundary = new Promise<void>((resolve) => { wake = resolve; });
-    const entry = { tracked: input.tracked, wake };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const result = await input.request(() => input.pending.add(entry));
-      if (result.activityDisabledReason !== 'turn_in_progress' || !input.isCurrent()) return result;
-      input.pending.add(entry);
-      // A refused signal released its PID reservation and cleared the marker.
-      // Restore the intent before sleeping, without blocking the next turn.
-      await input.recordIntent();
-      const delayMs = input.hasServerWork() ? SERVER_RECHECK_DELAYS_MS[checks++] : undefined;
-      if (delayMs !== undefined) timer = setTimeout(wake, delayMs);
+type RestartWait = 'server' | 'boundary' | 'provider';
+export type RestartAttempt = {
+  current: () => boolean;
+  take: () => boolean;
+  changed: () => boolean;
+  watchBoundary: () => void;
+};
+type Payload = {
+  owner: object;
+  attempt: (attempt: RestartAttempt) => Promise<RestartWait | (() => void)>;
+  cancel: () => void;
+  providerCheckMs?: number;
+};
+type Slot = { payload: Payload; wake: () => void };
+
+// Only the slot's driver can enter PID reservation. A replacement invalidates the
+// old signal check immediately, but waits for that attempt to release its PID.
+export function createPendingRunnerRestarts() {
+  const slots = new Map<string | object, Slot>();
+  const keyFor = (owner: object) => (owner as Partial<TrackedSession>).happySessionId || owner;
+
+  async function drive(key: string | object, slot: Slot) {
+    let checks = 0;
+    while (slots.get(key) === slot) {
+      const payload = slot.payload;
+      let changed = false;
+      slot.wake = () => { changed = true; };
+      const current = () => slots.get(key) === slot && slot.payload === payload;
+      // The signal adapter calls take synchronously after its last idle check.
+      // From here on the completion waiter owns retirement, even on runner exit.
+      const take = () => current() && slots.delete(key);
+      const outcome = await payload.attempt({
+        current, take, changed: () => changed,
+        // The turn queue may have consumed a boundary while admitting this request.
+        watchBoundary: () => { changed = false; },
+      });
+      if (typeof outcome === 'function') {
+        take();
+        outcome();
+        continue;
+      }
+      if (!current() || changed) continue;
+      const delay = outcome === 'server' ? SERVER_RECHECK_DELAYS_MS[checks++]
+        : outcome === 'provider' ? payload.providerCheckMs : undefined;
+      const boundary = new Promise<void>((resolve) => { slot.wake = resolve; });
+      const timer = delay === undefined ? undefined : setTimeout(slot.wake, delay);
+      timer?.unref?.();
       await boundary;
-      if (!input.isCurrent()) return result;
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      input.pending.delete(entry);
+      clearTimeout(timer);
     }
   }
+
+  return {
+    get size() { return slots.size; },
+    wake(sessionId?: string) {
+      if (sessionId) slots.get(sessionId)?.wake();
+      else for (const slot of slots.values()) slot.wake();
+    },
+    revisit(owner: object) {
+      const slot = slots.get(keyFor(owner));
+      if (slot?.payload.owner === owner) slot.wake();
+    },
+    forget(owner: object) {
+      const key = keyFor(owner);
+      const slot = slots.get(key);
+      if (slot?.payload.owner !== owner) return;
+      slots.delete(key);
+      slot.payload.cancel();
+      slot.wake();
+    },
+    run<T extends object>(input: {
+      owner: object;
+      superseded: T;
+      attempt: (attempt: RestartAttempt) => Promise<T | RestartWait>;
+      onCancel?: () => void;
+      providerCheckMs?: number;
+    }): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        const key = keyFor(input.owner);
+        const payload: Payload = {
+          owner: input.owner,
+          providerCheckMs: input.providerCheckMs,
+          cancel() { input.onCancel?.(); resolve(input.superseded); },
+          async attempt(attempt) {
+            try {
+              const result = await input.attempt(attempt);
+              if (typeof result === 'string') return result;
+              return () => resolve(result);
+            } catch (error) {
+              return () => reject(error);
+            }
+          },
+        };
+        const existing = slots.get(key);
+        if (existing) {
+          existing.payload.cancel();
+          existing.payload = payload;
+          existing.wake();
+          return;
+        }
+        const slot = { payload, wake: () => {} };
+        slots.set(key, slot);
+        void drive(key, slot);
+      });
+    },
+  };
+}
+
+export type BoundaryResult = { waitFor?: 'server' | 'boundary' };
+
+export function requestRestartAtTurnBoundary<T extends { signaled: boolean; activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
+  input: Readonly<{
+    tracked: TrackedSession;
+    pending: ReturnType<typeof createPendingRunnerRestarts>;
+    recordIntent: () => Promise<void>;
+    request: (attempt: RestartAttempt) => Promise<T>;
+    isCurrent: () => boolean;
+    hasServerWork: () => boolean;
+    attempt?: RestartAttempt;
+    defer?: boolean;
+    superseded: T;
+  }>,
+): Promise<T & BoundaryResult> {
+  let recorded = false;
+  async function run(attempt: RestartAttempt): Promise<T & BoundaryResult> {
+    if (!recorded) await input.recordIntent();
+    if (!attempt.current()) return input.superseded;
+    const result = await input.request(attempt);
+    if (result.activityDisabledReason !== 'turn_in_progress' || !input.isCurrent() || !attempt.current()) return result;
+    // A refused signal cleared the marker. Restore it before parking.
+    await input.recordIntent();
+    recorded = true;
+    return { ...result, waitFor: input.hasServerWork() ? 'server' : 'boundary' };
+  }
+  if (input.attempt) return run(input.attempt);
+  if (input.defer === false) {
+    return run({ current: () => true, take: () => true, changed: () => false, watchBoundary: () => {} });
+  }
+  return input.pending.run<T>({
+    owner: input.tracked,
+    superseded: input.superseded,
+    attempt: async (attempt) => {
+      const result = await run(attempt);
+      return result.waitFor ?? result;
+    },
+  });
 }
 
 async function runWithDeferral(input: Readonly<{
@@ -139,7 +249,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
   const intent: PlannedRunnerRestartIntent = {
     reason: input.reason,
     tracked: input.tracked,
-    ...(input.deferral.kind === 'connected_service_switch' ? { target: input.deferral.target } : {}),
+    ...(input.deferral.target ? { target: input.deferral.target } : {}),
   };
   const clearUnsignaledRequest = () => {
     completionWaiter?.cancel();

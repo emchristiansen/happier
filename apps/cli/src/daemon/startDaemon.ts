@@ -469,7 +469,7 @@ import {
 } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
 import { createClaudeProviderTaskProbe } from './connectedServices/refresh/readClaudeProviderTaskActivity';
 import { createClaudeRefreshRestartGate, type ClaudeRefreshRejection, type ClaudeRefreshRestartDecision } from './connectedServices/refresh/claudeRefreshRestart';
-import { type PendingRunnerRestart, requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
+import { createPendingRunnerRestarts, type RestartAttempt, type BoundaryResult, requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './plannedRunnerRestart/requestPlannedRunnerRestart';
 import { createRestartCompletionWaiters } from './plannedRunnerRestart/completionWaiters';
 import type { PlannedRunnerRestartNotSignaledReason } from './plannedRunnerRestart/types';
 import {
@@ -2178,7 +2178,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         // Setup state - key by PID
         const pidToTrackedSession = new Map<number, TrackedSession>();
-        const pendingRunnerRestarts = new Set<PendingRunnerRestart>();
+        const pendingRunnerRestarts = createPendingRunnerRestarts();
         const claudeRefreshRestart = createClaudeRefreshRestartGate(pendingRunnerRestarts);
         const ownedRunnerGroupTails = new OwnedRunnerGroupTailCustody();
         const spawnResourceCleanupByPid = new Map<number, () => void>();
@@ -6329,11 +6329,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         let observeConnectedServiceRestartProcessMissing: ((tracked: TrackedSession) => Promise<void>) | null = null;
 
         const reconnectRevisionsBySession = new Map<string, Set<string>>();
-        const wakePendingRestarts = (sessionId?: string) => {
-          for (const entry of pendingRunnerRestarts) {
-            if (sessionId === undefined || entry.tracked.happySessionId === sessionId) entry.wake();
-          }
-        };
+        const wakePendingRestarts = pendingRunnerRestarts.wake;
         const connectedServiceTurnDeferralQueue = createConnectedServiceSwitchDeferralQueue({
           timeoutMs: CONNECTED_SERVICE_SWITCH_EXECUTION_TIMEOUT_MS,
           hasTrackedActiveTurn: (id) => getCurrentChildren().some((tracked) => tracked.happySessionId === id && Boolean(tracked.activeTurnId)),
@@ -6421,9 +6417,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           shouldSignal?: () => boolean | Promise<boolean>;
           /** The caller owns the boundary or supplies the final provider decision. */
           skipTurnDeferral?: boolean;
+          attempt?: RestartAttempt;
           probeProviderRestart?: () => Promise<ClaudeRefreshRestartDecision>;
           providerRestartDecision?: () => ClaudeRefreshRestartDecision;
-        }>): Promise<Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason; activityDisabledReason?: SessionRunnerRestartDisabledReason }>> => {
+        }>): Promise<BoundaryResult & Readonly<{ signaled: boolean; notSignaledReason?: PlannedRunnerRestartNotSignaledReason; activityDisabledReason?: SessionRunnerRestartDisabledReason }>> => {
           // K5:gated_restart connected-service restarts route through the generic planned runner
           // restart primitive, preserving deferral, stale-owner checks, PID reservation, and respawn.
           const refreshRestart = input.restartDiagnostic.trigger === 'refresh_triggered_restart'
@@ -6431,7 +6428,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // A provider can report idle between messages while the server still owns the turn
           // or has queued input. Check both sources before retiring the runner.
           let workAtSignal: CredentialRestartRunnerWork = { kind: 'idle' };
-          const request = (watchBoundary: () => void) => requestPlannedRunnerRestart({
+          const request = (attempt: RestartAttempt) => requestPlannedRunnerRestart({
             completionWaiters: sessionRunnerRestartCompletionWaiters,
             awaitCompletion: input.awaitPreviousRunnerRetirement,
             observeRunnerRetirement: observePlannedRunnerRetirement,
@@ -6439,7 +6436,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             tracked: input.tracked,
             reason: 'connected_service_switch',
             deferral: input.skipTurnDeferral === true
-              ? { kind: 'none' }
+              ? { kind: 'none', target: input.attempt ? input.target : undefined }
               : {
                   kind: 'connected_service_switch',
                   source: input.source,
@@ -6451,7 +6448,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             restartRequestedPids: connectedServicesRestartRequestedPids,
             pidToTrackedSession,
             canSignal: async () => {
-              watchBoundary();
+              if (!attempt.current()) return false;
+              if (!input.probeProviderRestart) attempt.watchBoundary();
               if (shutdownInitiated) return false;
               if (input.shouldSignal && !await input.shouldSignal()) return false;
               if (shutdownInitiated) return false;
@@ -6484,6 +6482,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 delayMs: input.restartSignalDelayMs,
                 shouldSignal,
                 isShutdownRequested: () => shutdownInitiated,
+                takeRestart: attempt.take,
                 providerRestartDecision: input.providerRestartDecision,
                 credentialRestartWork: refreshRestart ? () => workAtSignal : undefined,
                 isTurnOpen: refreshRestart
@@ -6542,16 +6541,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           const restart = await requestRestartAtTurnBoundary({
             tracked: input.tracked,
             pending: pendingRunnerRestarts,
+            attempt: input.attempt,
+            superseded: { signaled: false, notSignaledReason: 'superseded' as const },
+            defer: refreshRestart,
             recordIntent: () => recordConnectedServiceRestartIntent(input.tracked),
-            request: (watchBoundary) => {
+            request: (attempt) => {
               workAtSignal = { kind: 'idle' };
-              return request(watchBoundary);
+              return request(attempt);
             },
             hasServerWork: () => workAtSignal.kind === 'interrupted',
             isCurrent: () => refreshRestart && !isDaemonShuttingDown()
               && pidToTrackedSession.get(input.tracked.pid) === input.tracked,
           });
-          // A revoked idle grant returns to the provider waiter before retirement is required.
+          // A revoked idle grant returns to the same slot before retirement is required.
           if (!input.awaitPreviousRunnerRetirement || (input.probeProviderRestart && restart.notSignaledReason === 'activity_in_progress')) return restart;
           if (!restart.signaled) {
             throw Object.assign(
@@ -6585,8 +6587,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           return claudeRefreshRestart.run<Awaited<ReturnType<typeof requestConnectedServiceRestartWithDeferral>>>({
             ...probe, owner: tracked, profileId, authFailed, rejection, turnInProgress,
             launchRevision: launch?.kind === 'profile' && launch.profileId === profileId ? launch.credentialRevision : null,
-            request: (probeProviderRestart, providerRestartDecision) => requestConnectedServiceRestartWithDeferral({
-              ...input, probeProviderRestart, providerRestartDecision, skipTurnDeferral: true,
+            request: (probeProviderRestart, providerRestartDecision, attempt) => requestConnectedServiceRestartWithDeferral({
+              ...input, attempt, probeProviderRestart, providerRestartDecision, skipTurnDeferral: true,
               shouldSignal: () => readTrackedSessionRunner(tracked).pid === pid && (input.shouldSignal?.() ?? true),
             }),
             superseded: { signaled: false, notSignaledReason: 'superseded' },
@@ -9184,9 +9186,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId });
             // A runner the stale-runner pass skipped mid-turn is moved onto the current runtime now that
             // its turn ended; the revisit applies the same activity gates, so it never interrupts work.
-            const owner = getCurrentChildren().find((child) => child.happySessionId === input.sessionId);
             wakePendingRestarts(input.sessionId);
-            if (owner) claudeRefreshRestart.revisit(owner);
             void staleRunnerTurnEndRevisit?.onTurnBoundary(input.sessionId);
           },
         });
