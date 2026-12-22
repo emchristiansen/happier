@@ -31,6 +31,7 @@ import {
     MACHINE_SESSION_RUNNER_EXITED_EVENT,
     MachineSessionRunnerExitedAckSchema,
     sealAccountScopedBlobCiphertext,
+    EphemeralUpdateSchema,
     type ActionOperationSnapshotV1,
     type MachineSessionRunnerExitedAck,
     type MachineSessionRunnerExitedRequest,
@@ -209,6 +210,7 @@ export class ApiMachineClient {
     });
     private projectionSchedulingClosed = false;
     private updateListeners = new Set<(update: Update) => boolean | void>();
+    private providerAccountUsageRefreshListeners = new Set<() => void>();
     private accountSettingsVersionHintListeners = new Set<(hint: AccountSettingsVersionHintNotification) => void | Promise<void>>();
     private pendingSessionActivationHintListeners = new Set<(
         hint: PendingSessionActivationHintNotification,
@@ -435,39 +437,12 @@ export class ApiMachineClient {
         });
     }
 
-    setRPCHandlers({
-        spawnSession,
-        spawnSessionForHandoff,
-        resolveSpawnSessionByNonce,
-        abandonSpawnSessionByNonce,
-        stopSession,
-        isSessionActive,
-        loadLocalSessionMetadata,
-        resolveExistingStateEnvironment,
-        requestShutdown,
-        memory,
-        daemonServerWorkScheduler,
-        machineTransferChannel,
-        directPeerTransfer,
-    }: MachineRpcHandlers, deps?: MachineRpcHandlerDeps) {
+    setRPCHandlers(handlers: MachineRpcHandlers, deps?: MachineRpcHandlerDeps) {
         const machineRpcLifecycleRegistration = registerMachineRpcHandlers({
             rpcHandlerManager: this.rpcHandlerManager,
             machineId: this.machine.id,
-            handlers: {
-                spawnSession,
-                ...(spawnSessionForHandoff ? { spawnSessionForHandoff } : {}),
-                ...(resolveSpawnSessionByNonce ? { resolveSpawnSessionByNonce } : {}),
-                ...(abandonSpawnSessionByNonce ? { abandonSpawnSessionByNonce } : {}),
-                stopSession,
-                ...(isSessionActive ? { isSessionActive } : {}),
-                ...(loadLocalSessionMetadata ? { loadLocalSessionMetadata } : {}),
-                ...(resolveExistingStateEnvironment ? { resolveExistingStateEnvironment } : {}),
-                requestShutdown,
-                ...(memory ? { memory } : {}),
-                ...(daemonServerWorkScheduler ? { daemonServerWorkScheduler } : {}),
-                ...(machineTransferChannel ? { machineTransferChannel } : {}),
-                ...(directPeerTransfer ? { directPeerTransfer } : {}),
-            },
+            // Handed over whole: a re-listed copy silently drops any handler it forgets.
+            handlers,
             deps: {
                 ...deps,
                 pushNotifications: new PushNotificationClient(this.token, resolveServerHttpBaseUrl()),
@@ -508,6 +483,11 @@ export class ApiMachineClient {
         return () => {
             this.updateListeners.delete(listener);
         };
+    }
+
+    onProviderAccountUsageRefreshRequested(listener: () => void): () => void {
+        this.providerAccountUsageRefreshListeners.add(listener);
+        return () => { this.providerAccountUsageRefreshListeners.delete(listener); };
     }
 
     onAccountSettingsVersionHint(listener: (hint: AccountSettingsVersionHintNotification) => void | Promise<void>): () => void {
@@ -1016,6 +996,13 @@ export class ApiMachineClient {
             }
         });
 
+        socket.on('ephemeral', (data: unknown) => {
+            if (this.projectionSchedulingClosed || !this.isActiveTransportGeneration(transportGeneration) || socket !== this.socket) return;
+            const parsed = EphemeralUpdateSchema.safeParse(data);
+            if (parsed.success && parsed.data.type === 'provider-account-usage-refresh-requested') {
+                for (const listener of this.providerAccountUsageRefreshListeners) listener();
+            }
+        });
         socket.on('update', (data: Update) => {
             if (this.projectionSchedulingClosed || !this.isActiveTransportGeneration(transportGeneration) || socket !== this.socket) {
                 return;

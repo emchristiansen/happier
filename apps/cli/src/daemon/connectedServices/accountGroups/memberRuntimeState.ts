@@ -441,11 +441,12 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
 
   const quotaUsable = state.lastFailureKind === 'usage_limit'
     ? windowsProveQuotaRecovery(quotaSnapshot, state.lastFailureProviderLimitId?.trim(), numberOrNull(state.providerResetsAtMs))
-    : state.lastFailureKind === undefined || state.lastFailureKind === null
-      ? snapshotProvesQuotaUsable(quotaSnapshot)
-      : false;
+    : (state.lastFailureKind == null || (state.lastFailureKind === 'rate_limit' && state.quotaExhaustedUntilMs != null))
+      && (state.quotaExhaustedUntilMs == null || quotaSnapshot.capturedAtMs >= state.quotaExhaustedUntilMs)
+      && snapshotProvesQuotaUsable(quotaSnapshot);
   if (
     quotaUsable
+    && (state.lastFailureKind == null || state.lastFailureKind === 'usage_limit')
     && (
       numberOrNull(state.cooldownStartedAtMs) !== null
       || numberOrNull(state.cooldownUntilMs) !== null
@@ -470,12 +471,13 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
 
   const rateUsable = (
     state.lastFailureKind === 'rate_limit'
+    || (state.lastFailureKind === 'usage_limit' && state.rateLimitedUntilMs != null)
     || state.lastFailureKind === undefined
     || state.lastFailureKind === null
   ) && snapshotProvesRateLimitUsable(quotaSnapshot);
   if (rateUsable && (numberOrNull(state.rateLimitedUntilMs) !== null || state.lastFailureKind === 'rate_limit')) {
     delete next.rateLimitedUntilMs;
-    delete next.providerResetsAtMs;
+    if (state.lastFailureKind !== 'usage_limit') delete next.providerResetsAtMs;
     if (state.lastFailureKind === 'rate_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
@@ -544,6 +546,7 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
   observedAtMs: number;
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
   const existing = input.existing ?? {};
+  const newerObservation = (existing.lastObservedAtMs ?? -1) > input.observedAtMs;
   const state: ConnectedServiceAuthGroupMemberRuntimeState = {
     ...(existing.cooldownUntilMs === undefined ? {} : { cooldownUntilMs: existing.cooldownUntilMs }),
     ...(existing.exhaustedUntilMs === undefined ? {} : { exhaustedUntilMs: existing.exhaustedUntilMs }),
@@ -557,11 +560,18 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
     ...(existing.validationBlockedUntilMs === undefined ? {} : { validationBlockedUntilMs: existing.validationBlockedUntilMs }),
     ...(existing.autoDisabledReason === undefined ? {} : { autoDisabledReason: existing.autoDisabledReason }),
     ...(existing.lastFailureCode === undefined ? {} : { lastFailureCode: existing.lastFailureCode }),
-    lastFailureKind: input.reason,
-    ...((input.reason === 'usage_limit' || input.reason === 'rate_limit') && input.providerLimitId?.trim()
-      ? { lastFailureProviderLimitId: input.providerLimitId.trim() } : {}),
-    lastObservedAtMs: input.observedAtMs,
-    ...(input.planType ? { lastObservedPlanType: input.planType } : {}),
+    ...(newerObservation ? {
+      lastFailureKind: existing.lastFailureKind,
+      ...(existing.lastFailureProviderLimitId === undefined ? {} : { lastFailureProviderLimitId: existing.lastFailureProviderLimitId }),
+      lastObservedAtMs: existing.lastObservedAtMs,
+      ...(existing.lastObservedPlanType === undefined ? {} : { lastObservedPlanType: existing.lastObservedPlanType }),
+    } : {
+      lastFailureKind: input.reason,
+      ...((input.reason === 'usage_limit' || input.reason === 'rate_limit') && input.providerLimitId?.trim()
+        ? { lastFailureProviderLimitId: input.providerLimitId.trim() } : {}),
+      lastObservedAtMs: input.observedAtMs,
+      ...(input.planType ? { lastObservedPlanType: input.planType } : {}),
+    }),
   };
   const providerLimitId = input.providerLimitId?.trim();
   if (
@@ -574,7 +584,10 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
       lastFailureCode: 'model_not_entitled',
       modelUnavailableUntilMsByModelId: {
         ...existing.modelUnavailableUntilMsByModelId,
-        [providerLimitId]: resolvePlanInvalidRetryAtMs(input.retryAtMs, input.observedAtMs),
+        [providerLimitId]: Math.max(
+          resolvePlanInvalidRetryAtMs(input.retryAtMs, input.observedAtMs),
+          newerObservation ? existing.modelUnavailableUntilMsByModelId?.[providerLimitId] ?? 0 : 0,
+        ),
       },
       ...(input.policy.autoDisablePlanInvalidAccounts === true
         ? { autoDisabledReason: 'model_not_entitled' as const }
@@ -596,16 +609,19 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
     );
     // Its failure kind names the model scope, so the account-wide recent-limiter cooldown (which
     // reads `usage_limit`) does not keep every other model off the account either.
-    const modelScopedState = { ...state, lastFailureKind: MODEL_SCOPED_USAGE_LIMIT_FAILURE_KIND };
+    const modelScopedState = newerObservation ? state : { ...state, lastFailureKind: MODEL_SCOPED_USAGE_LIMIT_FAILURE_KIND };
     return untilMs === null ? modelScopedState : {
       ...modelScopedState,
       modelUnavailableUntilMsByModelId: { ...existing.modelUnavailableUntilMsByModelId, [limitedModelFamily]: untilMs },
     };
   }
-  if (input.reason === 'permission_denied' && input.limitCategory === 'plan_invalid') {
+  if (input.reason === 'plan' || (input.reason === 'permission_denied' && input.limitCategory === 'plan_invalid')) {
     return {
       ...state,
-      planUnavailableUntilMs: resolvePlanInvalidRetryAtMs(input.retryAtMs, input.observedAtMs),
+      planUnavailableUntilMs: resolveLimiterRetryAtMs(
+        resolvePlanInvalidRetryAtMs(input.retryAtMs, input.observedAtMs),
+        newerObservation ? numberOrNull(existing.planUnavailableUntilMs) : null,
+      ),
     };
   }
   switch (input.reason) {
@@ -649,8 +665,6 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
           observedAtMs: input.observedAtMs,
         }),
       };
-    case 'plan':
-      return { ...state, planUnavailableUntilMs: resolvePlanInvalidRetryAtMs(input.retryAtMs, input.observedAtMs) };
     case 'validation':
       return { ...state, validationBlockedUntilMs: input.retryAtMs };
     default:

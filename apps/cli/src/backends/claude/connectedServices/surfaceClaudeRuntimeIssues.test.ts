@@ -1809,6 +1809,34 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     return { ...call, snapshot: ConnectedServiceQuotaSnapshotV1Schema.parse(call.snapshot) };
   }
 
+  it.each(['failure', 'availability'] as const)('preserves when Claude observed delayed %s quota evidence', async (kind) => {
+    await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });
+    const beforeReceipt = Date.now();
+    const observedAtMs = beforeReceipt - 60_000;
+    const timestamp = new Date(observedAtMs).toISOString();
+    const session = { client: { sessionId: `delayed-quota-${kind}` } };
+
+    if (kind === 'failure') {
+      const details = mapClaudeProviderFailureToUsageDetails({
+        type: 'assistant', isApiErrorMessage: true, apiErrorStatus: 429, error: 'rate_limit_error',
+        providerLimitId: 'five_hour', timestamp,
+      });
+      if (!details) throw new Error('Expected Claude to report quota failure details');
+      await surfaceClaudeRateLimitRuntimeIssue(session, details, '[test]');
+    } else {
+      const windows = mapClaudeRateLimitEventToQuotaEvidence({
+        type: 'rate_limit_event', timestamp,
+        rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.35 },
+      });
+      await recordClaudeRateLimitQuotaEvidence(session, windows, '[test]');
+    }
+
+    const snapshot = deliveredQuotaCall().snapshot;
+    expect(snapshot.evidence).toMatchObject({ observedAtMs });
+    expect(snapshot.fetchedAt).toBeGreaterThanOrEqual(beforeReceipt);
+    expect(snapshot.fetchedAt).toBeLessThanOrEqual(Date.now());
+  });
+
   it('routes a live wrap-up without a 429 to usage recovery attributed to the issued request', async () => {
     mockNotifyDaemonConnectedServiceRuntimeAuthFailure.mockClear();
     await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });

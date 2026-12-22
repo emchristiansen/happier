@@ -40,6 +40,7 @@ import {
   createPendingFirstInputCommitter,
 } from '@/daemon/spawn/pendingFirstInput'
 import { logger } from '@/ui/logger'
+import { createCurrentSessionView } from '@/api/session/createCurrentSessionView'
 
 export interface InitializeBackendRunSessionOptions {
   api: Pick<ApiClient, 'getOrCreateSession' | 'sessionSyncClient'>
@@ -243,7 +244,8 @@ export async function initializeBackendRunSession(
       deps.createSessionRuntimeActivityFn ?? createSessionRuntimeActivity,
     )
   const startupSideEffectsOrder = opts.startupSideEffectsOrder ?? 'report-first'
-  const pendingFirstInputCommitter = createPendingFirstInputCommitter()
+  const existingSessionId = normalizeExistingSessionId(opts.existingSessionId)
+  const pendingFirstInputCommitter = createPendingFirstInputCommitter(process.env, { existingSession: Boolean(existingSessionId) })
   let currentSession: ApiSessionClient | undefined
   let runtimeReady: { signal?: AbortSignal; stopSignal?: AbortSignal } | null = null
   let completeStartupAfterAdmission: (() => Promise<void>) | null = null
@@ -286,7 +288,6 @@ export async function initializeBackendRunSession(
 
   try {
 
-  const existingSessionId = normalizeExistingSessionId(opts.existingSessionId)
   const attachMetadataIdentityPolicy =
     opts.attachMetadataIdentityPolicy
     ?? readSessionAttachMetadataIdentityPolicyFromEnv()
@@ -421,9 +422,10 @@ export async function initializeBackendRunSession(
     }
   }
 
+  const metadata = pendingFirstInputCommitter.prepareNewSessionMetadata(opts.metadata)
   const response = await opts.api.getOrCreateSession({
     tag: opts.sessionTag,
-    metadata: opts.metadata,
+    metadata,
     state: opts.state,
   })
   if (response) await claimSessionRunnerOwnership(response.id)
@@ -440,21 +442,23 @@ export async function initializeBackendRunSession(
     await runStartupSideEffects(
       sessionToUse,
       sessionId,
-      opts.metadata,
+      metadata,
       opts.waitForDaemonReportReadiness ? 'background' : 'await',
     )
   }
 
-  const { session, reconnectionHandle } = setupOfflineReconnectionFn({
+  let offlineRunSession: ApiSessionClient | null = null
+  const { session, reconnectionHandle, isOffline } = setupOfflineReconnectionFn({
     api: opts.api as ApiClient,
     sessionTag: opts.sessionTag,
-    metadata: opts.metadata,
+    metadata,
     state: opts.state,
     response: response as Session | null,
     runtimeActivity: preparedRuntimeActivity.clientConfig(),
     configureSessionClient: opts.configureSessionClient,
     onNotify: opts.offlineNotify,
     onSessionSwap: async (newSession) => {
+      offlineRunSession = newSession
       await preparedRuntimeActivity.attachSession(newSession)
       if (opts.onSessionSwap) {
         try {
@@ -503,7 +507,8 @@ export async function initializeBackendRunSession(
   }
 
   return {
-    session,
+    // Consumers created during an offline start keep this object for the whole run; it follows the swap.
+    session: isOffline ? createCurrentSessionView(() => offlineRunSession ?? session) : session,
     reconnectionHandle,
     reportedSessionId,
     attachedToExistingSession: false,

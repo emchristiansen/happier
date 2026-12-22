@@ -128,6 +128,7 @@ vi.mock('@/api/session/mutations/createSessionMutationOutbox', () => ({
     enqueueSessionTurn: async (mutation) => {
       queueMicrotask(() => params.onSessionTurnDelivered?.(mutation));
     },
+    enqueueRecoveredTranscriptMessages: async () => true,
     enqueueTranscriptMessage: async () => ({ persisted: true, delivered: true }),
     enqueueRuntimeActivitySnapshot: async () => ({ persisted: true, delivered: true }),
     setSessionSyncPendingInputServerContract: async () => {},

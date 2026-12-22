@@ -56,6 +56,7 @@ export {
 } from './localControl.js';
 export {
   getAgentRuntimeInputCapability,
+  resolveAgentPromptSlashCommandsRunAnywhere,
   supportsAgentInFlightSteer,
   supportsAgentTerminalPromptInjection,
 } from './runtimeInput.js';
@@ -77,6 +78,10 @@ export {
   type ConnectedServiceAccountUsageReadsDeclaration,
   type ConnectedServicePoolConsentPolicy,
 } from './connectedServices/poolConsent.js';
+export {
+  listConnectedServiceQuotaModelFamilyIds,
+  resolveConnectedServiceQuotaModelFamily,
+} from './connectedServices/quotaModelFamilies.js';
 export {
   buildConnectedServiceAccountGroupOptionsByServiceId,
   buildConnectedServiceProfileOptionsByServiceId,
@@ -430,7 +435,9 @@ export {
 
 export {
   buildHappierReplayPromptFromDialog,
+  findPromptSlashCommandRunAnywhere,
   fitHappierReplaySeedWithinTotalBudget,
+  makeHappierReplaySlashCommandsInert,
   measureHappierReplayDialogLineChars,
   planHappierReplayTranscriptCharBudget,
   HAPPIER_REPLAY_SEED_DISPATCH_RESERVED_CHARS,

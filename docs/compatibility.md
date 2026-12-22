@@ -58,6 +58,18 @@ remain risk-selected; deep certification owns cross-OS, provider, mobile, and
 comprehensive review.
 Product seams still own the actual compatibility implementation.
 
+In 0.2 development, the CLI keeps recovered transcript history in its durable
+session outbox while connected to `server-v0.2.1`. That relay's message event has
+no fields for the original timestamps or history provenance. Live messages still
+use the released event. After the CLI reconnects to a relay with transcript
+observations, it delivers the queued history with its original metadata. The
+runtime outbox stores these rows under `session-mutations/recovered-history/`
+regardless of the current relay version. CLI v0.2.27 reads the original session
+journal filename during rollback, so ordinary pending mutations remain available
+and recovered transcript rows are held for the next upgrade. If the newer CLI
+finds history in the original file, it moves that history before trying to send
+it. The outbox restores the recorded queue order when it loads both files.
+
 - New readers accept supported old shapes; new writes use the canonical current shape.
 - Old readers need to accept new writes only when coexistence, independent component rollout, or rollback makes that direction reachable.
 - New clients talking to old servers must capability-negotiate or degrade safely instead of assuming the new contract.
@@ -91,12 +103,17 @@ failure, retry/reset and status facts. Stored identity is unchanged. Encrypted
 transcript records and recovery metadata retain their existing per-record
 degradation on older clients; the server cannot rewrite encrypted content.
 
-A session notice can carry a link as the `actionV1` sidecar on the passthrough
-`type:'message'` agent-event arm, in the same open-url shape as a runtime
-issue's `usageLimit.action` (`SessionOpenUrlActionV1Schema`). Writers also end
-the prose with the URL, so older clients still show the link as text; newer
-clients read the sidecar only through `readSessionEventOpenUrlActionV1`, which
-accepts http(s) links, and render one action control for both carriers.
+A session notice can carry an action as the `actionV1` sidecar on the passthrough
+`type:'message'` agent-event arm (`SessionEventActionV1Schema`). The `open_url`
+kind has the same shape as a runtime issue's `usageLimit.action`
+(`SessionOpenUrlActionV1Schema`); writers also end the prose with the URL, so
+older clients still show the link as text. The `continue_with_history` kind (a
+failed resume whose native conversation is gone) carries no payload; the prose
+states the failure, and the client starts the existing Replay fork from the
+latest message. Clients read the sidecar only through `readSessionEventActionV1`,
+which accepts http(s) links and returns `null` for an unknown kind, so a released
+client that predates a kind renders the notice as plain prose. The sidecar field
+stays `unknown` in the transcript schema, so no kind can invalidate a row.
 
 New-service authoring requires the server's typed `supportedServiceIds` operation
 declaration. Session launch separately requires the selected daemon's real
@@ -265,7 +282,7 @@ cohorts, or a global cutover.
 
 For desktop setup and managed-CLI/service state, the `desktop-setup` suite
 (`scripts/release/release-assets-e2e/README.md`; it gates the production desktop
-publish in `build-tauri.yml`, using the candidate CLI release) runs the
+publish at the `desktop:validate` release node, using the candidate CLI release) runs the
 hsetup shipped in a Linux desktop artifact against a fresh systemd machine, and
 upgrades a machine set up by the previous published stable desktop + CLI (pinned
 immutable tags) to the candidate. It proves the Linux systemd user-service path
@@ -479,6 +496,8 @@ Same-machine session handoff extends the existing tracked handoff operation and 
 
 Source start validates a distinct local destination before stopping the session. Once the target is committed, source cleanup preserves its v2 job and does not stop the resumed session on the same daemon. Cancellation addresses that shared job once through the existing abort owner. The v1 cleanup adapter remains available for source cleanup; it cannot mutate an uncommitted v2 target job.
 
+For a Claude transcript transfer, the target importer carries the installed project through the existing resume environment. The runner verifies the requested native conversation in that project before reporting readiness. Final handoff binding drops source transcript and checkpoint references through the shared Agent metadata projector. Later resumes use the target binding until the target runtime publishes its proven transcript path.
+
 ### Existing-state session handoff (development)
 
 The existing Start/Prepare handoff schemas accept optional `stateTransfer: 'existing'`. The public `session.handoff` CLI Action consumes the existing tracked source entry point, whose coordinator requires source and target daemons to advertise `existingState: true` through their v2 capability owner before source stop/export. The raw source handler independently checks target support before effects. Missing or older peer support refuses admission. Explicit `transfer` normalizes to omission on outgoing requests so default transfer retains its existing peer contract.
@@ -509,6 +528,7 @@ runner used by handoff, fork, and session creation. `takeoverPersist.start`
 acknowledges admission with the shared operation snapshot. Direct takeover and
 import admission share writer/auth/source checks and exclude competing requests
 for the same linked session; repeat delivery joins the existing completion.
+
 The runner owns both the early admission receipt and final completion for tracked
 spawn, fork, handoff, and takeover requests. Reusing a request identity with changed
 canonical input is rejected. Spawn admission uses the existing native nonce identity
@@ -552,16 +572,44 @@ session-local and is cleared when that work is observed again. These local
 preferences are not synchronized across devices. Older UIs ignore the new key;
 upgrading cannot recover acknowledgements lost by a previous app restart.
 
+Persisted takeover checks the target runner's workspace before committing history.
+A retry can choose the saved workspace again if another client has already updated
+it. A running session in a different workspace blocks the takeover before import.
+If an existing runner stops during import, the session stays linked so the user can
+retry takeover. If only its launcher exits, takeover can continue with the same
+runner after the daemon transfers its tracking to the runner's PID.
+
 Cancellation is cooperative during transcript reading and uploading. The current
-page/media/upload effect may finish before cancellation settles; no next message
-or runner startup follows. Accepted messages remain stored with the existing
+page, media or upload effect may finish before cancellation settles. No further
+message or runner startup follows. Accepted messages remain stored with the existing
 stable import IDs, so retry deduplicates them. Cancellation becomes unavailable
-when runner startup begins. Completion still requires the existing metadata
-conversion. Operations follow the shared daemon-local retention and recovery
+when the daemon proceeds with runner acceptance. Completion still requires the
+existing metadata conversion. Operations follow the shared daemon-local retention and recovery
 rules: reopening the session recovers status, while daemon restart loses the
 operation record. An authoritative missing record marks status unavailable and
 settles pending UI work without claiming completion. Retry uses a new request
 identity and the existing importer IDs to preserve accepted history.
+
+### Workspace selection for Windows paths (development)
+
+A Windows drive or UNC path that the daemon's host would interpret as relative
+fails before directory access or creation. Ordinary Resume returns
+`DIRECTORY_CREATE_FAILED` and a readable message with an optional, path-free
+`workspace_path_platform_mismatch` detail. Synchronous Direct takeover keeps its
+existing `internal_error` response and adds the detail. Persisted Direct takeover
+reports the same reason in the existing Action Operation failure before importing
+history. Explicit recovery retries on the same machine and uses the existing
+`replace_with_runtime_identity` attach policy to publish the chosen workspace.
+The daemon checks the chosen folder before stopping another writer or importing
+history. If launch later fails, the Direct link stays in place. A retry reuses
+the import's message IDs.
+
+Released `cli-v0.2.27` and `ui-web-v0.2.28` at
+`8b2df2ce7f9ba571dea6c2797a99d7530f258490` use passthrough Direct response schemas
+and normalize ordinary spawn errors without unknown details. Older clients can
+show the failure messages. Updated clients send the optional Direct
+`workspaceDirectory` input only after receiving the typed failure from that
+daemon. An older daemon reports no such detail and keeps its existing behavior.
 
 ### ACP session-list browse source
 

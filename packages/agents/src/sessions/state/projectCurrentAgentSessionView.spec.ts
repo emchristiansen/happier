@@ -278,7 +278,7 @@ describe('projectCurrentAgentSessionView — handoff carry policy', () => {
       metadata: { ...HANDOFF_SOURCE },
       target: { agentId: 'opencode', updatedAtMs: 42 },
       nativeResumeId: 'op-new',
-      agentScopedCurrentState: 'carry',
+      agentScopedCurrentState: 'handoff',
     });
 
     expect(next.opencodeSessionId).toBe('op-new');
@@ -291,7 +291,7 @@ describe('projectCurrentAgentSessionView — handoff carry policy', () => {
       metadata: { ...HANDOFF_SOURCE },
       target: { agentId: 'opencode', updatedAtMs: 42 },
       nativeResumeId: 'op-new',
-      agentScopedCurrentState: 'carry',
+      agentScopedCurrentState: 'handoff',
     });
 
     // The opencode handoff provider patch READS these to derive the target's
@@ -389,7 +389,7 @@ describe('projectCurrentAgentSessionView — handoff carry policy', () => {
       metadata: { ...HANDOFF_SOURCE },
       target: { agentId: 'opencode', updatedAtMs: 42 },
       nativeResumeId: '   ',
-      agentScopedCurrentState: 'carry',
+      agentScopedCurrentState: 'handoff',
     });
 
     expect(next.opencodeSessionId).toBeUndefined();

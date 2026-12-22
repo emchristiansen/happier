@@ -7,13 +7,17 @@ import { assertApprovedReleaseIntent, readApprovedReleaseIntent } from './releas
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { loadPipelineEnv } from './env/load-pipeline-env.mjs';
+import { requireProductionAppKeys } from './env/require-production-app-keys.mjs';
 import { loadSecrets } from './secrets/load-secrets.mjs';
+import { createReleaseOutputRedactor } from './lib/release-output-redaction.mjs';
 import { importDotenvIntoKeychainBundle } from './secrets/import-keychain-bundle.mjs';
-import { resolveKeychainBundleAccounts } from './secrets/keychain-bundle-accounts.mjs';
+import { isKeychainBundleEnvironment, keychainBundleEnvironments, resolveKeychainBundleAccounts } from './secrets/keychain-bundle-accounts.mjs';
 import { assertCleanWorktree } from './git/ensure-clean-worktree.mjs';
 import { createAnsiStyle } from './cli/ansi-style.mjs';
 import { renderCommandHelp, renderPipelineHelp } from './cli/help.mjs';
@@ -241,8 +245,7 @@ function resolveEnvCleanupCandidates(opts) {
   const repoRoot = path.resolve(String(opts.repoRoot ?? ''));
   const allowedBasenames = new Set([
     '.env.pipeline.local',
-    '.env.pipeline.preview.local',
-    '.env.pipeline.production.local',
+    ...keychainBundleEnvironments.map((environment) => `.env.pipeline.${environment}.local`),
   ]);
 
   /** @type {string[]} */
@@ -325,7 +328,7 @@ function resolveAutoBool(value, name, autoValue) {
  *
  * @param {string[]} argv
  * @returns {{
- *   deployEnvironment: 'production' | 'preview';
+ *   deployEnvironment: import('./secrets/keychain-bundle-accounts.mjs').KeychainBundleEnvironment;
  *   dryRun: boolean;
  *   secretsSource: 'auto' | 'env' | 'keychain';
  *   keychainService: string;
@@ -334,7 +337,7 @@ function resolveAutoBool(value, name, autoValue) {
  * }}
  */
 function splitWrappedReleaseArgs(argv) {
-  /** @type {'production' | 'preview'} */
+  /** @type {import('./secrets/keychain-bundle-accounts.mjs').KeychainBundleEnvironment} */
   let deployEnvironment = 'production';
   let dryRun = false;
   /** @type {'auto' | 'env' | 'keychain'} */
@@ -374,8 +377,8 @@ function splitWrappedReleaseArgs(argv) {
       const { value, nextIndex } = takeValue(arg, i);
       i = nextIndex;
       const v = String(value ?? '').trim();
-      if (!isDeployEnvironment(v)) {
-        fail(`--deploy-environment must be 'production' or 'preview' (got: ${v || '<empty>'})`);
+      if (!isKeychainBundleEnvironment(v)) {
+        fail(`--deploy-environment must be 'dev', 'preview', or 'production' (got: ${v || '<empty>'})`);
       }
       deployEnvironment = v;
       continue;
@@ -669,7 +672,7 @@ function runExpoOtaUpdate({ repoRoot, env, args, dryRun }) {
  * @param {{ repoRoot: string; env: Record<string, string>; args: string[]; dryRun: boolean }} opts
  */
 function runExpoNativeBuild({ repoRoot, env, args, dryRun }) {
-  const scriptPath = path.join(repoRoot, 'scripts', 'pipeline', 'expo', 'native-build.mjs');
+  const scriptPath = fileURLToPath(new URL('./expo/native-build.mjs', import.meta.url));
   const fullArgs = [scriptPath, ...args];
   if (dryRun) {
     console.log(`[pipeline] exec: node ${fullArgs.map((a) => JSON.stringify(a)).join(' ')}`);
@@ -1008,20 +1011,35 @@ function runGithubPromoteDeployBranch({ repoRoot, env, args, dryRun }) {
  *   args: string[];
  *   dryRun: boolean;
  *   skipExecOnDryRun?: boolean;
+ *   secretValues?: string[];
  * }} opts
  */
-function runReleaseWrappedScript({ repoRoot, env, scriptFile, args, dryRun, skipExecOnDryRun }) {
+async function runReleaseWrappedScript({
+  repoRoot, env, scriptFile, args, dryRun, skipExecOnDryRun, secretValues = [],
+}) {
   const scriptPath = path.join(repoRoot, 'scripts', 'pipeline', 'release', scriptFile);
   const fullArgs = [scriptPath, ...args];
   if (dryRun) {
     console.log(`[pipeline] exec: node ${fullArgs.map((a) => JSON.stringify(a)).join(' ')}`);
     if (skipExecOnDryRun) return;
   }
-  execFileSync(process.execPath, fullArgs, {
+  const filterOutput = secretValues.length > 0;
+  const child = spawn(process.execPath, fullArgs, {
     cwd: repoRoot,
     env,
-    stdio: 'inherit',
+    stdio: filterOutput ? ['inherit', 'pipe', 'pipe'] : 'inherit',
   });
+  const closed = once(child, 'close');
+  const output = child.stdout && child.stderr
+    ? [
+      pipeline(child.stdout, createReleaseOutputRedactor(secretValues), process.stdout, { end: false }),
+      pipeline(child.stderr, createReleaseOutputRedactor(secretValues), process.stderr, { end: false }),
+    ]
+    : [];
+  const [[status, signal]] = await Promise.all([closed, ...output]);
+  if (status !== 0) {
+    throw new Error(`[pipeline] ${scriptFile} failed with ${signal ?? `exit ${status}`}`);
+  }
 }
 
 /**
@@ -1052,7 +1070,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
   }
 }
 
-  async function main() {
+async function main() {
   const repoRoot = resolvePipelineRepoRoot();
 
   const { argv, style } = parseGlobalCliFlags(process.argv.slice(2));
@@ -2133,7 +2151,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
           (isHermeticWrappedReleaseCommand && !dryRun) ||
           (subcommand === 'release-local-candidates' && dryRun)
         ) {
-          runReleaseWrappedScript({
+          await runReleaseWrappedScript({
             repoRoot,
             env: process.env,
             scriptFile,
@@ -2144,7 +2162,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         }
 
         if (dryRun) {
-          runReleaseWrappedScript({
+          await runReleaseWrappedScript({
             repoRoot,
             env: process.env,
             scriptFile,
@@ -2155,12 +2173,15 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
           return;
         }
 
-        const { env, sources } = loadPipelineEnv({ repoRoot, deployEnvironment });
-        const { env: mergedEnv, usedKeychain } = loadSecrets({
+        const { env, sources } = loadPipelineEnv({
+          repoRoot, deployEnvironment, includeFiles: secretsSource !== 'env',
+        });
+        const { env: mergedEnv, usedKeychain, secretValues } = loadSecrets({
           baseEnv: env,
           secretsSource,
           keychainService,
           keychainAccount,
+          deployEnvironment,
         });
       if (sources.length > 0) {
         console.log(`[pipeline] using env sources: ${sources.join(', ')}`);
@@ -2170,9 +2191,10 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         console.log(`[pipeline] loaded secrets from Keychain service '${keychainService}'`);
       }
 
-        runReleaseWrappedScript({
+        await runReleaseWrappedScript({
           repoRoot,
           env: mergedEnv,
+          secretValues,
           scriptFile,
           args: scriptArgs,
           dryRun: false,
@@ -2610,6 +2632,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
       options: {
         environment: { type: 'string' },
         'apk-path': { type: 'string' },
+        'build-json': { type: 'string', default: '' },
         'retry-version': { type: 'string', default: '' },
         'target-sha': { type: 'string' },
         'release-message': { type: 'string', default: '' },
@@ -2670,6 +2693,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         '--environment',
         environmentArg,
         ...(apkPath ? ['--apk-path', apkPath] : []),
+        ...(values['build-json'] ? ['--build-json', String(values['build-json'])] : []),
         ...(retryVersion ? ['--retry-version', retryVersion] : []),
         '--target-sha',
         targetSha,
@@ -3019,6 +3043,11 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         return;
       }
 
+      // A cloud build reads its keys from the Expo environment, which this process cannot see.
+      if (!dryRun && action !== 'ota' && nativeBuildMode === 'local') {
+        requireProductionAppKeys({ environment, env: mergedEnv });
+      }
+
       console.log(`[pipeline] ui-mobile release: environment=${environmentArg} action=${action} platform=${platform}`);
 
       if (action === 'ota') {
@@ -3094,6 +3123,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
                 ? shouldHandleAndroid && localArtifactOutForPlatform('android', appVersion || '0.0.0').endsWith('.apk')
                 : shouldDownloadAndroidApk);
 
+      const skippedLocalPlatforms = new Set();
       if (nativeBuildMode === 'local') {
         if (nativeLocalRuntime === 'dagger' && platform !== 'android') {
           fail("--native-local-runtime 'dagger' currently supports only --platform android.");
@@ -3130,6 +3160,14 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
               ...(dryRun ? ['--dry-run'] : []),
             ],
           });
+          if (!dryRun) {
+            const result = JSON.parse(fs.readFileSync(path.resolve(repoRoot, buildJsonForPlatform(p)), 'utf8'));
+            if (result.skipped === true) skippedLocalPlatforms.add(p);
+          }
+        }
+        if (buildPlatforms.every(p => skippedLocalPlatforms.has(p))) {
+          console.log('[pipeline] ui-mobile release: skipped native build (fingerprint unchanged).');
+          return;
         }
       } else {
         const waitForCloudBuild = action !== 'native_submit' || (productionStoreSubmit && shouldHandleAndroid);
@@ -3190,7 +3228,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
       }
 
       let apkPath = '';
-      if (shouldDownloadAndroidApk) {
+      if (shouldDownloadAndroidApk && !skippedLocalPlatforms.has('android')) {
         if (!dryRun && nativeBuildMode === 'cloud' && !cloudBuildPresence.android) {
           console.log('[pipeline] ui-mobile release: skipping APK download (no Android build was scheduled).');
         } else {
@@ -3230,7 +3268,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         }
       }
 
-      if (shouldPublishApkRelease) {
+      if (shouldPublishApkRelease && !skippedLocalPlatforms.has('android')) {
         if (!dryRun && nativeBuildMode === 'cloud' && !cloudBuildPresence.android) {
           console.log('[pipeline] ui-mobile release: skipping APK GitHub release publish (no Android build was scheduled).');
         } else {
@@ -3256,6 +3294,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
           environmentArg,
           '--apk-path',
           apkPath,
+          ...(nativeBuildMode === 'local' && !dryRun ? ['--build-json', buildJsonForPlatform('android')] : []),
           '--target-sha',
           sha,
           ...(releaseMessage ? [`--release-message=${releaseMessage}`] : []),
@@ -3269,6 +3308,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         if (nativeBuildMode === 'local') {
           const toSubmit = platform === 'all' ? ['android', 'ios'] : [platform];
           for (const p of toSubmit) {
+            if (skippedLocalPlatforms.has(p)) continue;
             const rel = localArtifactOutForPlatform(p, appVersion || '0.0.0');
             runExpoSubmit({
               repoRoot,
@@ -3358,7 +3398,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         }
 
         const shouldHandleIos = platform === 'ios' || platform === 'all';
-        if (shouldHandleIos) {
+        if (shouldHandleIos && !skippedLocalPlatforms.has('ios')) {
           if (productionStoreSubmit) {
             if (testflightDistributionMode === 'deferred') {
               console.log('[pipeline] ui-mobile release: App Store publication deferred to the recovery workflow.');
@@ -3607,6 +3647,7 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         console.log(`[pipeline] loaded secrets from Keychain service '${keychainService}'`);
       }
 
+      if (!dryRun && !bundleOnly) requireProductionAppKeys({ environment, env: mergedEnv });
       runTauriBuildUpdaterArtifacts({
         repoRoot,
         env: mergedEnv,
@@ -3803,28 +3844,28 @@ function runJsonScript({ repoRoot, env, scriptRel, args }) {
         const verbose = parseBoolString(values.verbose, '--verbose');
         const dryRun = values['dry-run'] === true;
 
-        /** @type {('production'|'preview')[]} */
+        /** @type {import('./secrets/keychain-bundle-accounts.mjs').KeychainBundleEnvironment[]} */
         let envTargets = [];
         if (envRaw) {
           const parts = parseCsvList(envRaw);
           for (const env of parts) {
-            if (!isDeployEnvironment(env)) {
-              fail(`--env must be 'preview' or 'production' (got: ${env || '<empty>'})`);
+            if (!isKeychainBundleEnvironment(env)) {
+              fail(`--env must be 'dev', 'preview', or 'production' (got: ${env || '<empty>'})`);
             }
             envTargets.push(env);
           }
         } else if (!hasExplicitEnvFiles) {
           // Default behavior: when importing from standard repo env files, import all env overlays.
-          envTargets = ['preview', 'production'];
+          envTargets = [...keychainBundleEnvironments];
         }
 
         const envFilesList = envFilesRaw ? parseCsvList(envFilesRaw) : [];
         /** @returns {'production'|'preview'|''} */
         const envFileMatch = (filePath) => {
           const base = path.basename(String(filePath ?? '').trim());
-          if (base === '.env.pipeline.production.local') return 'production';
-          if (base === '.env.pipeline.preview.local') return 'preview';
-          return '';
+          return keychainBundleEnvironments.find((environment) =>
+            base === `.env.pipeline.${environment}.local`,
+          );
         };
 
         if (hasExplicitEnvFiles) {

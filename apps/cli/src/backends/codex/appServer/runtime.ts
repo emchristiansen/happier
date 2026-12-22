@@ -87,6 +87,7 @@ import {
     type DisposableCodexAppServerClient,
     type CodexAppServerRequestOptions,
 } from './client/createCodexAppServerClient';
+import { sanitizeCodexAppServerRpcDiagnosticString } from './client/codexAppServerRpcLogSanitizer';
 import {
     readCodexAppServerResumeRecoveryTimeoutMs,
     readCodexAppServerRpcTimeoutMs,
@@ -121,7 +122,9 @@ import {
     isCodexAppServerMethodNotFoundError,
     isCodexAppServerNoActiveTurnToSteerError,
     isCodexAppServerManagedGranularApprovalRejection,
+    isCodexAppServerThreadRolloutMissingError,
 } from './appServerCompatibility';
+import { markAgentNativeSessionMissing } from '@/session/agentTransition/agentNativeSessionMissing';
 import { readCodexRateLimitsSnapshot } from './readCodexRateLimitsSnapshot';
 import {
     buildCodexAppServerLegacyPermissionParams,
@@ -2009,12 +2012,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return null;
     };
 
-    const publishThreadId = (isExistingResume = false): void => {
+    const publishThreadId = (isExistingResume = false): Promise<void> => {
         if (!canPublishSessionResumeIdentity({
             isExistingResume,
             hasResumeEvidence: nativeReadyThreadId !== null && nativeReadyThreadId === threadId,
-        })) return;
-        void publishCodexSessionIdMetadata({
+        })) return Promise.resolve();
+        return publishCodexSessionIdMetadata({
             session: params.session,
             getCodexThreadId: () => threadId,
             backendMode: 'appServer',
@@ -2036,7 +2039,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // A provider turn acknowledgement is the first boundary that proves the fresh thread has
         // accepted work, so only then may its id become Happier's durable resume identity.
         nativeReadyThreadId = candidate.threadId;
-        publishThreadId();
+        void publishThreadId();
         const deferred = deferredUnacknowledgedTerminalNotifications.get(observedTurnId) ?? null;
         clearDeferredUnacknowledgedTerminalNotificationsForOwner(candidate.promise);
         return deferred?.ownerPromise === candidate.promise ? deferred : null;
@@ -2049,7 +2052,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const nextThreadId = trimSessionId(requestedThreadId);
         if (!nextThreadId) return;
         threadId = nextThreadId;
-        publishThreadId(true);
+        void publishThreadId(true);
     };
 
     const publishSessionControls = async (
@@ -3839,7 +3842,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
 
         nativeReadyThreadId = activeThreadId;
-        publishThreadId();
+        void publishThreadId();
 
         pendingTurnStartSeqInclusive = readLastObservedMessageSeq(params.session);
         activeTurnHasMeaningfulContextWindowRecoveryActivity = false;
@@ -4167,7 +4170,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (!activeTurn || !notificationMatchesPendingTurn(notificationParams, notificationTurnId)) {
                                     return;
                                 }
-                                publishThreadId();
+                                void publishThreadId();
                                 await bindActiveNativeTurnIdFromProviderActivity(activeTurn, notificationParams, {
                                     turnId: notificationTurnId,
                                 });
@@ -4186,7 +4189,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (nextThreadId && nextThreadId !== threadId) {
                                     threadId = nextThreadId;
                                     nativeReadyThreadId = nextThreadId;
-                                    publishThreadId();
+                                    void publishThreadId();
                                 }
                                 startDetachedProviderProjection('turn/started:context-window', () => (
                                     publishRuntimeContextWindow(readCodexRuntimeContextWindowTokens(notificationParams))
@@ -4274,15 +4277,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             }, async () => {
                                 if (attachedClientGeneration !== clientLifecycleGeneration) return;
                                 if (!notificationMatchesPendingTurn(notificationParams)) return;
-                                // App-server `error` is diagnostic and can be followed by more
-                                // activity for the same native turn even when willRetry is false.
-                                // Only the provider's terminal turn notification can release the
-                                // active owner; otherwise a later prompt can start a split-brain
-                                // turn while Codex still considers this one active.
+                                const willRetry = readRecord(notificationParams)?.willRetry === true;
+                                if (willRetry) {
+                                    const payload = readCodexAppServerErrorPayload(notificationParams);
+                                    const diagnostic = payload ? formatCodexAppServerErrorPayloadMessage(payload) : null;
+                                    params.session.sendSessionEvent({
+                                        type: 'message',
+                                        message: diagnostic
+                                            ? sanitizeCodexAppServerRpcDiagnosticString(diagnostic)
+                                            : 'Codex is reconnecting',
+                                    });
+                                }
+
+                                // App-server can continue the same native turn after either value of
+                                // willRetry. Only its terminal notification releases the active turn.
                                 logger.debug('[codex-app-server] Awaiting terminal notification after provider error', {
                                     threadId: readThreadId(notificationParams),
                                     turnId: readProviderEventTurnId(notificationParams),
-                                    willRetry: readRecord(notificationParams)?.willRetry === true,
+                                    willRetry,
                                 });
                             })),
                         ).catch((error) => {
@@ -4619,6 +4631,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 permissionSupport = 'supported';
             }
         } catch (error) {
+            if (isCodexAppServerThreadRolloutMissingError(error) && typeof error === 'object' && error !== null) {
+                throw markAgentNativeSessionMissing(error);
+            }
             const recoveredResponse = await recoverOversizedResumeResponse(error);
             if (recoveredResponse) {
                 if (Object.prototype.hasOwnProperty.call(requestParams, 'permissions')) {
@@ -4706,7 +4721,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (options.publishThreadIdImmediately !== false) {
             nativeReadyThreadId = nextThreadId;
-            publishThreadId();
+            void publishThreadId();
         }
         await publishActivePermissionProfile(startOrLoadResponse);
         const attachmentGeneration = ++sessionAttachmentGeneration;
@@ -4877,7 +4892,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             nativeReadyThreadId = attachedThreadId;
         }
-        publishThreadId();
+        // The attached CLI resumes by the returned id, and the runtime's published identity is set
+        // synchronously; the outward metadata write must not hold the terminal launch for its
+        // retry window. A failed write is retried by the next call.
+        void publishThreadId();
         return attachedThreadId;
     };
 

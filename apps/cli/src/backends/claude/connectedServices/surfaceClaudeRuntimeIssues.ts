@@ -569,7 +569,7 @@ function buildClaudeRuntimeExtraUsageMeter(
  */
 function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
     windows: readonly [NormalizedProviderUsageLimitDetailsV1, ...NormalizedProviderUsageLimitDetailsV1[]];
-    fetchedAt: number;
+    receivedAtMs: number;
     serviceId: RuntimeIssueConnectedService['serviceId'];
     profileId: string;
     source?: ClaudeQuotaSnapshotSource;
@@ -589,10 +589,10 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
         providerId: 'claude',
         ...(primaryWindow.sourceProviderAccountId ? { activeAccountId: primaryWindow.sourceProviderAccountId } : {}),
         ...(primaryWindow.sourceProviderOrganizationId ? { providerOrganizationId: primaryWindow.sourceProviderOrganizationId } : {}),
-        fetchedAt: params.fetchedAt,
-        fetchedAtMs: params.fetchedAt,
+        fetchedAt: params.receivedAtMs,
+        fetchedAtMs: params.receivedAtMs,
         staleAfterMs: CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
-        staleAtMs: params.fetchedAt + CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
+        staleAtMs: params.receivedAtMs + CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
         planLabel: primaryWindow.planType,
         accountLabel: null,
         source,
@@ -670,6 +670,7 @@ export async function recordClaudeRateLimitQuotaEvidence(
     void logPrefix;
     const [observedPrimaryWindow] = windows;
     if (!observedPrimaryWindow) return;
+    const receivedAtMs = Date.now();
     // Retain the response before any identity/delivery await. All launchers share this
     // request context, reset at dispatch/UserPromptSubmit; sidechain errors are not a window snapshot.
     const issued = requestContextBySession.get(session);
@@ -682,8 +683,8 @@ export async function recordClaudeRateLimitQuotaEvidence(
     const target = resolveClaudeQuotaSnapshotTarget(session, {});
     if (!target.profileId) return;
     // All windows come from one provider response, so one account identity covers them.
-    const receivedAt = Date.now();
-    if (capture?.replayed && !isReplayedClaudeQuotaCaptureCurrent(capture.providerCapturedAtMs, receivedAt)) return;
+
+    if (capture?.replayed && !isReplayedClaudeQuotaCaptureCurrent(capture.providerCapturedAtMs, receivedAtMs)) return;
     const enrichedPrimaryWindow = issued
         ? { ...primaryWindow, ...await issued.identity }
         : 'transcriptPath' in session
@@ -691,7 +692,7 @@ export async function recordClaudeRateLimitQuotaEvidence(
             : await enrichClaudeRuntimeEvidenceWithAccountIdentity(session, primaryWindow);
     // A live row's freshness runs from receipt; a replayed row's from the capture it states, so it can
     // never present history as fresher than it is or displace newer state.
-    const observedAt = capture?.replayed && typeof capture.providerCapturedAtMs === 'number' ? capture.providerCapturedAtMs : receivedAt;
+    const observedAt = capture?.replayed && typeof capture.providerCapturedAtMs === 'number' ? capture.providerCapturedAtMs : receivedAtMs;
     void claudeQuotaSnapshotDeliveryOutbox.enqueueAndFlush({
         sessionId: session.client.sessionId,
         serviceId: target.serviceId,
@@ -702,13 +703,13 @@ export async function recordClaudeRateLimitQuotaEvidence(
             : {}),
         snapshot: buildClaudeRuntimeQuotaSnapshot({
             windows: [enrichedPrimaryWindow, ...otherWindows],
-            fetchedAt: observedAt,
+            receivedAtMs: observedAt,
             serviceId: target.serviceId,
             profileId: target.profileId,
             source: 'in_band_provider_snapshot',
             evidenceKind: 'claude_runtime_quota_utilization',
             // Receipt time stays the freshness clock; capture time is only what the provider stated.
-            providerCapturedAtMs: capture?.providerCapturedAtMs ?? null,
+            providerCapturedAtMs: capture?.providerCapturedAtMs ?? primaryWindow.providerObservedAtMs ?? null,
         }),
     }).catch(() => undefined);
 }
@@ -904,7 +905,8 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
                     sourceProviderAccountId: enrichedDetails.sourceProviderAccountId,
                     sourceProviderOrganizationId: enrichedDetails.sourceProviderOrganizationId,
                 }, ...windows.slice(1)],
-                fetchedAt: occurredAt,
+                receivedAtMs: occurredAt,
+                providerCapturedAtMs: details.providerObservedAtMs,
                 serviceId: connectedServiceId,
                 profileId,
             }),

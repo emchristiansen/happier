@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { render } from 'ink';
 import type { ComponentType } from 'react';
 import { resolveAgentIdFromFlavor } from '@happier-dev/agents';
+import { describeProviderAccountSlashCommand } from '@/agent/runtime/providerAccountSlashCommands';
 import { readPendingLocalId, type BackendTargetRefV1 } from '@happier-dev/protocol';
 
 import type { ApiClient } from '@/api/api';
@@ -389,6 +390,7 @@ export async function runStandardAcpProvider(
     supportsInFlightSteer: () => runtimeForInFlightSteer?.supportsInFlightSteer?.() === true,
     isTurnInFlight: () => runtimeForInFlightSteer?.isTurnInFlight?.() === true,
     isProviderNativeCommand: (text) => runtimeForInFlightSteer?.isProviderNativeCommand?.(text) ?? false,
+    isLocallyAnsweredCommand: (text) => describeProviderAccountSlashCommand(config.flavor, text, config.providerName) !== null,
     listSkills: () => runtimeForInFlightSteer?.listSkills?.() ?? Promise.resolve({ supported: false, skills: [] }),
     listVendorPlugins: () => runtimeForInFlightSteer?.listVendorPlugins?.() ?? Promise.resolve({ supported: false, vendorPlugins: [] }),
     steerText: async (
@@ -823,6 +825,12 @@ export async function runStandardAcpProvider(
           session,
           runtime,
           isStarted,
+          reportTerminalFailure: (failure) => {
+            const control = failure.kind === 'model' ? 'model' : `configuration option ${failure.configId}`;
+            const message = `Could not apply ${control} "${failure.requested}". ${config.formatPromptErrorMessage(failure.error)}`;
+            messageBuffer.addMessage(message, 'status');
+            session.sendSessionEvent({ type: 'message', message });
+          },
         });
         rebindOverrideSynchronizerSession = synchronizer.rebindSession;
         return synchronizer;

@@ -48,9 +48,11 @@ function installSettings(extra: Record<string, unknown> = {}) {
 }
 
 function normalize(argv: string[]) {
+  // The CLI resolves the launch profile before dispatch. These fixtures use IDs as queries.
+  const { actionInput, profileQuery } = parseSessionCreateSpawnOptions(['--backend', 'claude', '--path', '/repo', ...argv]);
   return normalizeSessionAgentSpawnActionRequest({
     credentials, surface: 'cli',
-    input: parseSessionCreateSpawnOptions(['--backend', 'claude', '--path', '/repo', ...argv]).actionInput,
+    input: { ...actionInput, ...(profileQuery ? { profileId: profileQuery } : {}) },
     parentMetadata: null, currentSession: { machineId: 'target-machine' },
     resolveConnectedServicesDefaults: async () => null,
   });

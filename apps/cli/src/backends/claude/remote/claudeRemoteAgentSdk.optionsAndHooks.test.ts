@@ -11,7 +11,7 @@ import {
 import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
 import { makeMode } from './claudeRemoteAgentSdk.testkit';
 import type { EnhancedMode } from '../loop';
-import type { Query } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query } from '@anthropic-ai/claude-agent-sdk';
 import { resolveClaudeProjectId } from '../utils/path';
 import type { SessionWorkflowRunSnapshotV1 } from '@happier-dev/protocol';
 import { createClaudeWorkflowActivitySource } from '../workflows/claudeWorkflowActivitySource';
@@ -590,14 +590,16 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         expect(capturedOptions.effort).toBe('low');
     });
 
-    it('suppresses the requested interrupt error while the replacement prompt awaits its own result', async () => {
+    it('publishes the interrupted turn before the replacement prompt can settle', async () => {
         type CreateQuery = NonNullable<Parameters<typeof claudeRemoteAgentSdk>[0]['createQuery']>;
         let finishInput!: () => void;
         const inputFinished = new Promise<void>((resolve) => { finishInput = resolve; });
         let releaseReplacementResult!: () => void;
         const replacementResultReady = new Promise<void>((resolve) => { releaseReplacementResult = resolve; });
         let reachedInterruptedResult = false;
-        const interrupt = vi.fn(async () => {});
+        let reportInterruptRequested = () => {};
+        const interruptRequested = new Promise<void>((resolve) => { reportInterruptRequested = resolve; });
+        const interrupt = vi.fn(async () => { reportInterruptRequested(); });
         // The SDK control response can acknowledge interrupt before its separate result frame.
         // Keep the real runner, prompt settlement and input iterable beneath that SDK boundary.
         const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
@@ -606,11 +608,11 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
                 const first = await input.next();
                 if (first.done) throw new Error('Expected initial prompt');
                 yield { type: 'system', subtype: 'init', session_id: 'interrupted-session' };
-                const replacement = await input.next();
-                if (replacement.done) throw new Error('Expected replacement prompt');
-                // This older result's queue snapshot predates the replacement's submission.
+                await interruptRequested;
                 yield { type: 'result', subtype: 'error_during_execution', session_id: 'interrupted-session',
                     errors: ['Interrupted by user'], user_message_uuid: first.value.uuid, queued_turn_count: 0 };
+                const replacement = await input.next();
+                if (replacement.done) throw new Error('Expected replacement prompt');
                 reachedInterruptedResult = true;
                 await replacementResultReady;
                 yield { type: 'result', subtype: 'success', session_id: 'interrupted-session',
@@ -641,10 +643,10 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         try {
             await vi.waitFor(() => { expect(reachedInterruptedResult).toBe(true); });
             expect(interrupt).toHaveBeenCalledOnce();
-            expect(onReady).not.toHaveBeenCalled();
+            expect(onReady.mock.calls).toEqual([['interrupted']]);
             expect(onCompletionEvent.mock.calls.flat()).not.toContainEqual(expect.stringContaining('error_during_execution'));
             releaseReplacementResult();
-            await vi.waitFor(() => { expect(onReady).toHaveBeenCalledOnce(); });
+            await vi.waitFor(() => { expect(onReady.mock.calls).toEqual([['interrupted'], []]); });
         } finally {
             releaseReplacementResult();
             finishInput();
@@ -652,8 +654,9 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         }
     });
 
-    it('exposes a turn interrupt handler that stops the active task via query.stopTask()', async () => {
+    it('targets a background task by ID while no foreground turn is active', async () => {
         const stopTask = vi.fn(async (_taskId: string) => {});
+        const onReady = vi.fn();
         let capturedTurnInterrupt: null | (() => Promise<void>) = null;
         let resolveFinish: (() => void) | null = null;
         const finish = new Promise<void>((resolve) => {
@@ -663,9 +666,10 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         const createQuery = vi.fn((_params: any) => {
             return {
                 async *[Symbol.asyncIterator]() {
-                    yield { type: 'system', subtype: 'task_started', task_id: 'task_1', session_id: 'sess_1' } as any;
+                    yield { type: 'system', subtype: 'init', session_id: 'sess_1' };
+                    yield { type: 'system', subtype: 'task_started', task_id: 'task_1', task_type: 'local_bash', session_id: 'sess_1' };
+                    yield { type: 'result', subtype: 'success', session_id: 'sess_1' };
                     await finish;
-                    yield { type: 'result' } as any;
                 },
                 stopTask,
                 close: vi.fn(),
@@ -679,7 +683,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
 
         let didSendFirst = false;
         const nextMessage = vi.fn(async () => {
-            if (didSendFirst) return null;
+            if (didSendFirst) { await finish; return null; }
             didSendFirst = true;
             return { message: 'hello', mode: makeMode({ permissionMode: 'default' } as any) };
         });
@@ -693,7 +697,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
             canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
             isAborted: () => false,
             nextMessage,
-            onReady: () => {},
+            onReady,
             onSessionFound: () => {},
             onMessage: () => {},
             setTurnInterrupt: (next: (() => Promise<void>) | null) => {
@@ -708,6 +712,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         }
         if (!capturedTurnInterrupt) throw new Error('Expected claudeRemoteAgentSdk to register a turn interrupt handler');
 
+        await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
         await (capturedTurnInterrupt as unknown as () => Promise<void>)();
         expect(stopTask).toHaveBeenCalledWith('task_1');
         (resolveFinish as unknown as (() => void) | null)?.();
@@ -790,8 +795,8 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         await runnerPromise;
     });
 
-    it('does not emit duplicate assistant text after stopTask interrupt when streamed text already covered it', async () => {
-        const stopTask = vi.fn(async (_taskId: string) => {});
+    it('does not emit duplicate assistant text after a foreground interrupt when streamed text already covered it', async () => {
+        const interrupt = vi.fn(async () => {});
         let capturedTurnInterrupt: null | (() => Promise<void>) = null;
 
         const assistantText = 'hello';
@@ -846,9 +851,9 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
                         patch: { status: 'killed' },
                         session_id: 'sess_1',
                     } as any;
-                    yield { type: 'result' } as any;
+                    yield { type: 'result', subtype: 'error_during_execution', errors: ['Interrupted by user'] };
                 },
-                stopTask,
+                interrupt,
                 close: vi.fn(),
                 setPermissionMode: vi.fn(),
                 setModel: vi.fn(),
@@ -892,7 +897,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
 
         await afterTaskStarted;
         await (capturedTurnInterrupt as unknown as () => Promise<void>)();
-        expect(stopTask).toHaveBeenCalledWith('task_1');
+        expect(interrupt).toHaveBeenCalledOnce();
 
         (resolveContinue as unknown as (() => void) | null)?.();
         await runnerPromise;
@@ -1284,6 +1289,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
             JSON.stringify({
                 type: 'assistant',
                 uuid: 'asst_1',
+                sessionId: 'sess_1',
                 isSidechain: false,
                 message: {
                     role: 'assistant',
@@ -1300,7 +1306,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
             'utf8',
         );
 
-        const stopTask = vi.fn(async (_taskId: string) => {});
+        const interrupt = vi.fn(async () => {});
         let capturedTurnInterrupt: null | (() => Promise<void>) = null;
         let resolveFinish: (() => void) | null = null;
         const finish = new Promise<void>((resolve) => {
@@ -1313,9 +1319,9 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
                     yield { type: 'system', subtype: 'init', session_id: 'sess_1' } as any;
                     yield { type: 'system', subtype: 'task_started', task_id: 'task_1', session_id: 'sess_1' } as any;
                     await finish;
-                    yield { type: 'result' } as any;
+                    yield { type: 'result', subtype: 'error_during_execution', errors: ['Interrupted by user'] };
                 },
-                stopTask,
+                interrupt,
                 close: vi.fn(),
                 setPermissionMode: vi.fn(),
                 setModel: vi.fn(),
@@ -1357,7 +1363,7 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         if (!capturedTurnInterrupt) throw new Error('Expected claudeRemoteAgentSdk to register a turn interrupt handler');
 
         await (capturedTurnInterrupt as unknown as () => Promise<void>)();
-        expect(stopTask).toHaveBeenCalledWith('task_1');
+        expect(interrupt).toHaveBeenCalledOnce();
         (resolveFinish as unknown as (() => void) | null)?.();
         await runnerPromise;
 
@@ -2490,6 +2496,64 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         }
     });
 
+    it.each(['settings_rejected', 'interrupt_rejected'] as const)('keeps Send Now settings out of the selected foreground when %s', async (rejection) => {
+        let finishFirstTurn = () => {};
+        const firstTurnFinished = new Promise<void>((resolve) => { finishFirstTurn = resolve; });
+        const observations: string[] = [];
+        const onFailure = vi.fn(() => finishFirstTurn());
+        const interrupt = vi.fn(async () => {
+            observations.push('interrupt request');
+            if (rejection === 'interrupt_rejected') throw new Error('Interrupt rejected');
+            finishFirstTurn();
+        });
+        const createQuery: NonNullable<Parameters<typeof claudeRemoteAgentSdk>[0]['createQuery']> = ({ prompt }) => ({
+            async *[Symbol.asyncIterator]() {
+                if (typeof prompt === 'string') throw new Error('Expected streaming input');
+                let submissions = 0;
+                for await (const input of prompt) {
+                    if (submissions++ > 0) throw new Error('Unexpected Send Now submission');
+                    await firstTurnFinished;
+                    observations.push('foreground result');
+                    yield { type: 'result', subtype: 'success', user_message_uuid: input.uuid };
+                }
+            },
+            interrupt,
+            close() {},
+            async setPermissionMode(permissionMode: string) {
+                observations.push(`permission: ${permissionMode}`);
+            },
+            async setModel(model: string) {
+                observations.push(`model: ${model}`);
+                throw new Error('Model rejected');
+            },
+        } as unknown as Query);
+        let promptIndex = 0;
+        await claudeRemoteAgentSdk({
+            sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+            canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+            nextMessage: async () => {
+                promptIndex += 1;
+                if (promptIndex === 1) return { message: 'initial', mode: makeMode({ model: 'original' }) };
+                if (promptIndex === 2) return {
+                    message: 'replacement',
+                    mode: makeMode({ model: 'rejected', permissionMode: 'acceptEdits' }),
+                    pendingProviderAction: 'interrupt_and_send',
+                    userMessageLocalIds: ['replacement'],
+                };
+                return null;
+            },
+            onReady: () => {}, onSessionFound: () => {}, onMessage: () => {}, createQuery,
+            onPromptTransportFailure: onFailure,
+        });
+        expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({
+            kind: 'rejected_before_effect',
+            userMessageLocalIds: ['replacement'],
+        }));
+        expect(observations).toEqual(rejection === 'interrupt_rejected'
+            ? ['interrupt request', 'foreground result']
+            : ['interrupt request', 'foreground result', 'model: rejected']);
+    });
+
     it('applies live setModel, setPermissionMode, and setMaxThinkingTokens before the next queued message of a daemon-started session', async () => {
         const transcriptPath = await createMaterializedClaudeTranscript('session-runtime-settings');
         let response: any = null;
@@ -3125,16 +3189,28 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
         );
     });
 
-    it('derives a transcript path when SessionStart hook omits transcript_path/transcriptPath', async () => {
-        const onSessionFound = vi.fn();
+    it.each(['session_id', 'sessionId'] as const)(
+        'offers the derived transcript path on result after SessionStart reports %s without a path',
+        async (sessionIdKey) => {
+            const onSessionFound = vi.fn();
+            const sessionId = 'sess_999';
+            const cwd = tmpdir();
+            const claudeConfigDir = join(cwd, 'claude-hook-test-config');
+            process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
 
-        let capturedHooks: any = null;
-
-        const createQuery = vi.fn((_params: any) => {
-            capturedHooks = _params.options?.hooks;
-            return {
+            // The mock is the external SDK boundary. Its query emits the hook before its result.
+            const createQuery = vi.fn(({ options }: { options?: Record<string, unknown> }) => ({
                 async *[Symbol.asyncIterator]() {
-                    yield { type: 'result' } as any;
+                    const hooks = options?.hooks as Options['hooks'];
+                    const sessionStart = hooks?.SessionStart?.[0]?.hooks?.[0];
+                    if (!sessionStart) throw new Error('Expected Claude SessionStart hook');
+                    await sessionStart(
+                        { hook_event_name: 'SessionStart', [sessionIdKey]: sessionId, cwd } as Parameters<typeof sessionStart>[0],
+                        undefined,
+                        { signal: new AbortController().signal },
+                    );
+                    expect(onSessionFound).toHaveBeenLastCalledWith(sessionId, { hook_event_name: 'SessionStart' });
+                    yield { type: 'result' };
                 },
                 close: vi.fn(),
                 setPermissionMode: vi.fn(),
@@ -3142,116 +3218,37 @@ describe('claudeRemoteAgentSdk options and hooks', () => {
                 setMaxThinkingTokens: vi.fn(),
                 supportedCommands: vi.fn(async () => []),
                 supportedModels: vi.fn(async () => []),
-            } as any;
-        });
-
-        let didSendFirst = false;
+            }) as unknown as Query);
+            let didSendFirst = false;
             const nextMessage = vi.fn(async () => {
                 if (didSendFirst) return null;
                 didSendFirst = true;
                 return { message: 'hello', mode: makeMode() };
             });
 
-            process.env.CLAUDE_CONFIG_DIR = '/tmp/claude_cfg';
-
             await claudeRemoteAgentSdk({
                 sessionId: null,
                 transcriptPath: null,
-                path: '/tmp',
+                path: cwd,
                 claudeArgs: [],
-                claudeExecutablePath: '/tmp/claude',
+                claudeExecutablePath: join(cwd, 'claude'),
                 canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
                 isAborted: () => false,
                 nextMessage,
-            onReady: () => {},
-            onSessionFound,
-            onMessage: () => {},
-            createQuery,
-        } as any);
-
-        expect(capturedHooks?.SessionStart?.[0]?.hooks?.length).toBe(1);
-
-        await capturedHooks.SessionStart[0].hooks[0](
-            {
-                hook_event_name: 'SessionStart',
-                session_id: 'sess_999',
-                cwd: '/tmp',
-            },
-            undefined,
-            { signal: new AbortController().signal },
-        );
-
-        expect(onSessionFound).toHaveBeenCalledWith(
-            'sess_999',
-            expect.objectContaining({
-                transcript_path: `/tmp/claude_cfg/projects/${resolveClaudeProjectId('/tmp')}/sess_999.jsonl`,
-            }),
-        );
-    });
-
-    it('supports SessionStart hook sessionId (camelCase) when publishing transcript path', async () => {
-        const onSessionFound = vi.fn();
-
-        let capturedHooks: any = null;
-
-        const createQuery = vi.fn((_params: any) => {
-            capturedHooks = _params.options?.hooks;
-            return {
-                async *[Symbol.asyncIterator]() {
-                    yield { type: 'result' } as any;
-                },
-                close: vi.fn(),
-                setPermissionMode: vi.fn(),
-                setModel: vi.fn(),
-                setMaxThinkingTokens: vi.fn(),
-                supportedCommands: vi.fn(async () => []),
-                supportedModels: vi.fn(async () => []),
-            } as any;
-        });
-
-        let didSendFirst = false;
-            const nextMessage = vi.fn(async () => {
-                if (didSendFirst) return null;
-                didSendFirst = true;
-                return { message: 'hello', mode: makeMode() };
+                onReady: () => {},
+                onSessionFound,
+                onMessage: () => {},
+                createQuery,
             });
 
-            process.env.CLAUDE_CONFIG_DIR = '/tmp/claude_cfg';
-
-            await claudeRemoteAgentSdk({
-                sessionId: null,
-                transcriptPath: null,
-                path: '/tmp',
-                claudeArgs: [],
-                claudeExecutablePath: '/tmp/claude',
-                canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
-                isAborted: () => false,
-                nextMessage,
-            onReady: () => {},
-            onSessionFound,
-            onMessage: () => {},
-            createQuery,
-        } as any);
-
-        expect(capturedHooks?.SessionStart?.[0]?.hooks?.length).toBe(1);
-
-        await capturedHooks.SessionStart[0].hooks[0](
-            {
-                hook_event_name: 'SessionStart',
-                sessionId: 'sess_abc',
-                cwd: '/tmp',
-            },
-            undefined,
-            { signal: new AbortController().signal },
-        );
-
-        expect(onSessionFound).toHaveBeenCalledWith(
-            'sess_abc',
-            expect.objectContaining({
-                transcript_path: `/tmp/claude_cfg/projects/${resolveClaudeProjectId('/tmp')}/sess_abc.jsonl`,
-            }),
-        );
-    });
+            expect(onSessionFound).toHaveBeenLastCalledWith(
+                sessionId,
+                expect.objectContaining({
+                    transcript_path: join(claudeConfigDir, 'projects', resolveClaudeProjectId(cwd), `${sessionId}.jsonl`),
+                }),
+            );
+        },
+    );
 
     it('supports SessionStart hook transcriptPath (camelCase) when publishing transcript path', async () => {
         const onSessionFound = vi.fn();

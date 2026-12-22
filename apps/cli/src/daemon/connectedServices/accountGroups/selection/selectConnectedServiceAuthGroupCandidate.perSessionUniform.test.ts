@@ -210,7 +210,7 @@ describe('per_session_uniform never draws a credit-backed member', () => {
     quotaSnapshot: { capturedAtMs: NOW - 1_000, creditsAvailable: true, meters: [meter('seven_day', 0)] },
   };
   // Reset already passed: the reading is unknown, so the member may be drawn when every other is out.
-  const spent: ConnectedServiceAuthGroupMemberRuntimeState = { quotaSnapshot: { capturedAtMs: NOW - 1_000, meters: [{ ...meter('five_hour', 0), resetAtMs: NOW - 1_000 }] } };
+  const spent: ConnectedServiceAuthGroupMemberRuntimeState = { quotaSnapshot: { capturedAtMs: NOW - 2_000, meters: [{ ...meter('five_hour', 0), resetAtMs: NOW - 1_000 }] } };
 
   it('redraw (failover): skips the credit-backed member while another is eligible', () => {
     for (const uniformSample of [0, 0.5, 0.99]) {
