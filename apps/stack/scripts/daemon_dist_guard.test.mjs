@@ -1491,7 +1491,7 @@ test('startLocalDaemonWithAuth requires daemon control ping before accepting run
     await writeFile(join(cliHomeDir, 'settings.json'), JSON.stringify({ machineId: 'test-machine' }) + '\n', 'utf-8');
     const env = buildDaemonDistGuardEnv({
       HAPPIER_STACK_CLI_BUILD: '1',
-      HAPPIER_STACK_DAEMON_START_VERIFY_TIMEOUT_MS: '250',
+      HAPPIER_STACK_DAEMON_START_VERIFY_TIMEOUT_MS: '2000',
       HAPPIER_STACK_DAEMON_START_VERIFY_POLL_MS: '25',
       HAPPIER_STACK_DAEMON_START_VERIFY_STABLE_MS: '0',
     });

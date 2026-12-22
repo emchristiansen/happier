@@ -77,7 +77,8 @@ test('hstack happier uses source CLI for an active source-backed stack even when
     HAPPIER_HOME_DIR: join(runtimeFixture.root, '.happy-home'),
   };
 
-  const res = await runNode([join(rootDir, 'scripts', 'happier.mjs'), '--help'], { cwd: rootDir, env });
+  const interfaces = new URL('./testkit/core/loopback_interfaces.mjs', import.meta.url);
+  const res = await runNode(['--import', interfaces.href, join(rootDir, 'scripts', 'happier.mjs'), '--help'], { cwd: rootDir, env });
   assert.equal(res.code, 0, `stderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
   assert.match(res.stdout, /SOURCE CLI HELP/);
   assert.doesNotMatch(res.stdout, /SNAPSHOT CLI HELP/);

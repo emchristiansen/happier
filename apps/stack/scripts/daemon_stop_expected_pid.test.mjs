@@ -74,13 +74,20 @@ async function waitForFile(path, timeoutMs = 5_000) {
   throw new Error(`timed out waiting for ${path}`);
 }
 
-async function waitForPidExit(pid, timeoutMs = 5_000) {
+async function waitForPidExit(pid, { orphan = false, timeoutMs = 5_000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       process.kill(pid, 0);
-    } catch {
-      return true;
+    } catch (error) {
+      if (error.code === 'ESRCH') return true;
+      throw error;
+    }
+    // Linux can retain an exited grandchild until its new parent reaps it.
+    // Signal 0 still succeeds while the process is in the zombie state.
+    if (orphan && process.platform === 'linux') {
+      const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+      if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z ')) return true;
     }
     await delay(20);
   }
@@ -175,7 +182,7 @@ setInterval(() => {}, 1000);
       'hung CLI stop process group should be terminated',
     );
     assert.equal(
-      await waitForPidExit(stopDescendantPid),
+      await waitForPidExit(stopDescendantPid, { orphan: true }),
       true,
       'hung CLI stop descendant must be terminated with its group',
     );

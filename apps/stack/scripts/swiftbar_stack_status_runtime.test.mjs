@@ -52,7 +52,7 @@ test('SwiftBar stack status uses server-scoped daemon state and canonical stack 
 
   await writeExecutable(
     join(fakeBin, 'launchctl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'if [[ "${1:-}" == "list" ]]; then\n' +
       '  printf -- "-\\t0\\tdev.happier.stack.dev-built\\n"\n' +
       '  exit 0\n' +
@@ -61,7 +61,7 @@ test('SwiftBar stack status uses server-scoped daemon state and canonical stack 
   );
   await writeExecutable(
     join(fakeBin, 'curl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'printf "{\\"status\\":\\"ok\\"}\\n"\n'
   );
 
@@ -183,7 +183,7 @@ test('installed SwiftBar assets resolve server-scoped daemon state without HAPPI
 
   await writeExecutable(
     join(fakeBin, 'launchctl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'if [[ "${1:-}" == "list" ]]; then\n' +
       '  printf -- "-\\t0\\tdev.happier.stack.dev-built\\n"\n' +
       '  exit 0\n' +
@@ -192,7 +192,7 @@ test('installed SwiftBar assets resolve server-scoped daemon state without HAPPI
   );
   await writeExecutable(
     join(fakeBin, 'curl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'printf "{\\"status\\":\\"ok\\"}\\n"\n'
   );
 
@@ -318,7 +318,7 @@ test('installed SwiftBar assets prefer the stack repo helper from HAPPIER_STACK_
 
   await writeExecutable(
     join(fakeBin, 'launchctl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'if [[ "${1:-}" == "list" ]]; then\n' +
       '  printf -- "-\\t0\\tdev.happier.stack.dev-built\\n"\n' +
       '  exit 0\n' +
@@ -327,7 +327,7 @@ test('installed SwiftBar assets prefer the stack repo helper from HAPPIER_STACK_
   );
   await writeExecutable(
     join(fakeBin, 'curl'),
-    '#!/bin/bash\n' +
+    '#!/usr/bin/env bash\n' +
       'printf "{\\"status\\":\\"ok\\"}\\n"\n'
   );
 

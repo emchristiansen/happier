@@ -1,3 +1,4 @@
+import { systemPath } from './testkit/core/system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -121,7 +122,7 @@ async function createCliBuildFixture(t) {
   await chmod(yarnPath, 0o755);
 
   applyEnv(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     FIXTURE_ROOT: root,
     EVENTS_PATH: eventsPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'auto',

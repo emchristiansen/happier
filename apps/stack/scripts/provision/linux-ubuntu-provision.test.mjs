@@ -66,7 +66,7 @@ test('linux provision (happier profile) runs corepack enable as root', async () 
       '    exit 0',
       '  fi',
       'done',
-      'exec /bin/mkdir "$@"',
+      'PATH="${PATH#*:}" exec mkdir "$@"',
     ].join('\n') + '\n',
     'utf-8'
   );

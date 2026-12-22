@@ -13,22 +13,22 @@ test('applyRuntimeServerSqliteEnv uses the bounded local pool by default', () =>
 
   assert.equal(
     env.DATABASE_URL,
-    'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=30&connection_limit=1',
+    'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=60&connection_limit=1',
   );
 });
 
-test('applyRuntimeServerSqliteEnv applies sqlite URL params from env when generating DATABASE_URL', () => {
+test('applyRuntimeServerSqliteEnv applies SQLite URL overrides above the server-light timeout floor', () => {
   const env = {
     HAPPIER_SERVER_LIGHT_DATA_DIR: '/tmp/happier-data',
-    HAPPIER_SQLITE_BUSY_TIMEOUT_MS: '500',
-    HAPPIER_SQLITE_CONNECTION_LIMIT: '1',
+    HAPPIER_SQLITE_BUSY_TIMEOUT_MS: '90500',
+    HAPPIER_SQLITE_CONNECTION_LIMIT: '2',
   };
 
   applyRuntimeServerSqliteEnv({ env, serverDir: '/tmp/happier-server' });
 
   assert.equal(
     env.DATABASE_URL,
-    'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=1&connection_limit=1',
+    'file:/tmp/happier-data/happier-server-light.sqlite?socket_timeout=91&connection_limit=2',
   );
 });
 

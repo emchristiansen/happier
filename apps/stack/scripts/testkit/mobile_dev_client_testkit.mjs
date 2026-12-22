@@ -49,13 +49,13 @@ export async function createMobileDevClientTestFixture(
     stackName,
     writeBin,
     writeNoopBin(name) {
-      return writeBin(name, '#!/bin/bash\nexit 0\n');
+      return writeBin(name, '#!/usr/bin/env bash\nexit 0\n');
     },
     writeAdbDevicesBin({ serial = 'ABC123', hasDevice = true } = {}) {
       const deviceLine = hasDevice ? `  printf "${serial}\\tdevice\\n"\n` : '';
       return writeBin(
         'adb',
-        `#!/bin/bash
+        `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "\${1:-}" == "devices" ]]; then
   echo "List of devices attached"
@@ -69,7 +69,7 @@ exit 0
     writeXcrunListBin(jsonText = '[]') {
       return writeBin(
         'xcrun',
-        `#!/bin/bash
+        `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "\${1:-}" == "xcdevice" && "\${2:-}" == "list" ]]; then
   cat <<'JSON'
