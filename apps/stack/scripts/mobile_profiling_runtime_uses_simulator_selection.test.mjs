@@ -1,3 +1,4 @@
+import { systemPath } from './testkit/core/system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -20,7 +21,7 @@ test('hstack mobile --profiling-runtime lets the simulator runtime select a boot
     const xcrunStub = join(binDir, 'xcrun');
     await writeFile(
       xcrunStub,
-      `#!/bin/bash
+      `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "\${1:-}" == "xcdevice" && "\${2:-}" == "list" ]]; then
   cat <<'JSON'
@@ -61,7 +62,7 @@ exit 1
     const xcodebuildStub = join(binDir, 'xcodebuild');
     await writeFile(
       xcodebuildStub,
-      `#!/bin/bash
+      `#!/usr/bin/env bash
 set -euo pipefail
 if [[ " $* " == *" -showBuildSettings "* ]]; then
   cat <<'SETTINGS'
@@ -79,7 +80,7 @@ exit 0
     );
 
     const yarnStub = join(binDir, 'yarn');
-    await writeFile(yarnStub, '#!/bin/bash\nexit 0\n', 'utf-8');
+    await writeFile(yarnStub, '#!/usr/bin/env bash\nexit 0\n', 'utf-8');
 
     if (process.platform !== 'win32') {
       await chmod(xcrunStub, 0o755);
@@ -94,7 +95,7 @@ exit 0
 
     const env = {
       ...process.env,
-      PATH: `${binDir}:/usr/bin:/bin`,
+      PATH: `${binDir}:${systemPath}`,
       HAPPIER_STACK_REPO_DIR: repoDir,
       HAPPIER_STACK_HOME_DIR: join(tmp, 'home'),
       HAPPIER_STACK_STORAGE_DIR: storageDir,

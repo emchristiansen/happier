@@ -1,3 +1,4 @@
+import { systemPath } from '../../testkit/core/system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -96,7 +97,7 @@ async function runExportAndReadArgs({ t, maxWorkersEnv, extraArgs = [] }) {
   await writeExpoStubCaptureArgs({ expoPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_EXPO_EXPORT_MAX_WORKERS: maxWorkersEnv,
     HAPPIER_STACK_ENV_FILE: null,

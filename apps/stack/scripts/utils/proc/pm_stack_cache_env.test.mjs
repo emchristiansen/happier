@@ -1,3 +1,4 @@
+import { systemPath } from '../../testkit/core/system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
@@ -66,8 +67,8 @@ async function writeNvmNodeShim({ nvmDir, version }) {
   await writeFile(
     nodePath,
     [
-      '#!/bin/bash',
-      'set -euo pipefail',
+      '#!/bin/sh',
+      'set -eu',
       'export FAKE_NODE_USED=1',
       `exec ${JSON.stringify(process.execPath)} "$@"`,
     ].join('\n') + '\n',
@@ -153,8 +154,8 @@ async function writeNpmArgDumpStub({ binDir, outputPath }) {
   await writeFile(
     npmPath,
     [
-      '#!/bin/bash',
-      'set -euo pipefail',
+      '#!/bin/sh',
+      'set -eu',
       'echo "$*" >> "${OUTPUT_PATH:?}"',
     ].join('\n') + '\n',
     'utf-8'
@@ -169,10 +170,10 @@ async function writeCorepackYarnArgDumpStub({ binDir, outputPath }) {
   await writeFile(
     corepackPath,
     [
-      '#!/bin/bash',
-      'set -euo pipefail',
+      '#!/bin/sh',
+      'set -eu',
       'echo "$*" >> "${OUTPUT_PATH:?}"',
-      'if [[ "${1:-}" == "yarn" && "${2:-}" == "--version" ]]; then',
+      'if [ "${1:-}" = "yarn" ] && [ "${2:-}" = "--version" ]; then',
       '  echo "1.22.22"',
       'fi',
     ].join('\n') + '\n',
@@ -726,7 +727,7 @@ test('ensureDepsInstalled prefers the .nvmrc node runtime for yarn shebangs when
   await writeFile(join(componentDir, '.nvmrc'), `${version}\n`, 'utf-8');
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${binDir}:${dirname(process.execPath)}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
     NVM_DIR: nvmDir,
@@ -793,7 +794,7 @@ test('ensureDepsInstalled forces non-production yarn installs', async (t) => {
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -837,7 +838,7 @@ test('ensureDepsInstalled regenerates server Prisma provider outputs when sqlite
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -899,7 +900,7 @@ test('ensureDepsInstalled repairs missing UI postinstall outputs on a warm depen
   await writeYarnUiPostinstallStub({ binDir, outputPath, requiredOutputPath });
   const env = {
     ...process.env,
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
     HAPPIER_STACK_ENV_FILE: '',
@@ -964,7 +965,7 @@ test('ensureDepsInstalled reapplies UI postinstall when a refresh is triggered o
   await writeYarnUiPostinstallStub({ binDir, outputPath, requiredOutputPath });
   const env = {
     ...process.env,
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
     HAPPIER_STACK_ENV_FILE: '',
@@ -1021,7 +1022,7 @@ test('ensureDepsInstalled restores pristine packages once when a changed UI patc
   await writeYarnUiPostinstallStub({ binDir, outputPath, requiredOutputPath });
   const env = {
     ...process.env,
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     MIXED_TREE_PATH: mixedTreePath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
@@ -1081,7 +1082,7 @@ test('ensureDepsInstalled refreshes monorepo dependencies when root yarn.lock ch
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -1139,7 +1140,7 @@ test('ensureDepsInstalled refreshes monorepo dependencies when a workspace packa
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -1184,7 +1185,7 @@ test('ensureDepsInstalled does not repeat a successful no-op refresh while depen
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     YARN_INSTALL_DELAY_SECONDS: '0.2',
     YARN_INSTALL_FAIL: null,
@@ -1247,7 +1248,7 @@ test('ensureDepsInstalled keeps a current dependency tree outside dependency and
   const stackHome = join(root, 'stack-home');
   await writeYarnArgDumpStub({ binDir, outputPath });
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: stackHome,
     HAPPIER_STACK_ENV_FILE: null,
@@ -1311,7 +1312,7 @@ test('ensureDepsInstalled waits for the monorepo CLI bundle lock before deciding
   await writeSlowYarnArgDumpStub({ binDir, outputPath });
   const env = {
     ...process.env,
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     LOCK_OUTPUT_PATH: heldLockOutputPath,
     HAPPIER_STACK_ENV_FILE: '',
@@ -1371,7 +1372,7 @@ test('ensureDepsInstalled serializes the initial Yarn install and records it thr
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     YARN_INSTALL_DELAY_SECONDS: '0.2',
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
@@ -1409,7 +1410,7 @@ test('ensureDepsInstalled performs one marker bootstrap refresh for a legacy Yar
   const outputPath = join(root, 'argv.txt');
   await writeYarnArgDumpStub({ binDir, outputPath });
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
     HAPPIER_STACK_ENV_FILE: null,
@@ -1436,7 +1437,7 @@ test('ensureDepsInstalled bootstraps the canonical marker when a legacy Yarn ins
   const outputPath = join(root, 'argv.txt');
   await writeYarnArgDumpStub({ binDir, outputPath });
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
     HAPPIER_STACK_ENV_FILE: null,
@@ -1486,7 +1487,7 @@ test('ensureDepsInstalled bootstraps one canonical snapshot when legacy node_mod
   await writeYarnArgDumpStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -1620,7 +1621,7 @@ test('ensureCliBuilt delegates atomic dist promotion to the CLI build owner', as
   const outputPath = join(root, 'argv.txt');
   await writeYarnBuildAtomicallyPromotesDistStub({ binDir, outputPath });
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
     HAPPIER_STACK_ENV_FILE: null,
@@ -1692,7 +1693,7 @@ test('ensureCliBuilt restores previous dist output when build fails', async (t) 
   await writeYarnBuildFailsBeforePromotionStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
     HAPPIER_STACK_ENV_FILE: null,
@@ -1727,7 +1728,7 @@ test('ensureCliBuilt restores previous dist output when build produces a broken 
   await writeYarnBuildCreatesPartialDistWithMissingChunkStub({ binDir, outputPath, cliDir });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
     HAPPIER_STACK_ENV_FILE: null,
@@ -1761,7 +1762,7 @@ test('ensureCliBuilt keeps the previous dist readable while a staged build is in
   await writeYarnSlowBuildCreatesDistStub({ binDir, outputPath, cliDir });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     BUILD_SIGNAL_PATH: buildSignalPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
@@ -1803,7 +1804,7 @@ test('ensureCliBuilt rejects staged ESM link failures before promoting over the 
   await writeYarnBuildCreatesEsmLinkFailureStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
     HAPPIER_STACK_ENV_FILE: null,
@@ -1848,7 +1849,7 @@ test('ensureCliBuilt serializes concurrent rebuilds so a fresh dist is built onc
   await writeYarnSlowBuildCreatesDistStub({ binDir, outputPath, cliDir });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
@@ -1975,7 +1976,7 @@ test('ensureCliBuilt ignores stale legacy .dist.hstack-backup and rebuilds throu
   await writeYarnBuildCreatesDistStub({ binDir, outputPath, cliDir });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'auto',
     HAPPIER_STACK_ENV_FILE: null,
@@ -2053,7 +2054,7 @@ test('ensureCliBuilt rebuilds only for CLI runtime and build inputs in a nested 
   await writeFile(outputPath, '', 'utf-8');
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_CLI_BUILD_MODE: 'auto',
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
@@ -2319,7 +2320,7 @@ test('ensureCliBuilt defaults to no rebuild in service mode even when runtime in
 
   // 1) Force an initial build so a usable dist exists.
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_HOME_DIR: join(root, 'home'),
     HAPPIER_STACK_CLI_BUILD_MODE: 'always',

@@ -1,3 +1,4 @@
+import { systemPath } from './system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -38,11 +39,11 @@ test('Lima fixtures exclude ambient stack, provider, shell, and executable selec
 
 test('fake Lima executes guest scripts without a host login shell, preserving explicit guest environment and argv', () => {
   for (const prefix of [[], ['env', 'LIMA_INSTANCE=fixture-vm']]) {
-    const result = spawnSync('/bin/bash', ['--noprofile', '--norc', '-c', limaGuestExec, 'fake-lima',
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', limaGuestExec, 'fake-lima',
       ...prefix, 'bash', '-lc',
       'if shopt -q login_shell; then exit 42; fi; printf "%s\\n" "${LIMA_INSTANCE:-}" "$1"',
       'guest', 'argument with spaces',
-    ], { env: { PATH: '/usr/bin:/bin', HOME: '/tmp' }, encoding: 'utf8' });
+    ], { env: { PATH: systemPath, HOME: '/tmp' }, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, `${prefix.length ? 'fixture-vm' : ''}\nargument with spaces\n`);
   }
@@ -51,10 +52,10 @@ test('fake Lima executes guest scripts without a host login shell, preserving ex
 test('fake guest daemon cleanup cannot invoke host process matching', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lima-guest-process-boundary-'));
   const marker = join(root, 'host-pkill-invoked');
-  await writeFile(join(root, 'pkill'), '#!/bin/bash\nprintf called > "$HOST_KILL_MARKER"\n', { mode: 0o755 });
-  const result = spawnSync('/bin/bash', ['-c', limaGuestExec, 'fake-lima', 'bash', '-lc',
+  await writeFile(join(root, 'pkill'), '#!/usr/bin/env bash\nprintf called > "$HOST_KILL_MARKER"\n', { mode: 0o755 });
+  const result = spawnSync('bash', ['-c', limaGuestExec, 'fake-lima', 'bash', '-lc',
     'pkill -f "package-dist/index.mjs daemon start-sync"; printf done',
-  ], { env: { PATH: `${root}:/usr/bin:/bin`, HOME: root, HOST_KILL_MARKER: marker }, encoding: 'utf8' });
+  ], { env: { PATH: `${root}:${systemPath}`, HOME: root, HOST_KILL_MARKER: marker }, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'done');
   await assert.rejects(access(marker), { code: 'ENOENT' });

@@ -193,7 +193,7 @@ case " $* " in
       "$OWNED_LISTENER_PID" "$OWNED_STACK_NAME" "$OWNED_STACK_ENV_PATH"
     ;;
   *" -o pgid= "*) printf '%s\\n' "$OWNED_LISTENER_PID" ;;
-  *) exec /bin/ps "$@" ;;
+  *) PATH="\${PATH#*:}" exec ps "$@" ;;
 esac
 `, 'utf8');
     await chmod(join(binDir, 'lsof'), 0o755);

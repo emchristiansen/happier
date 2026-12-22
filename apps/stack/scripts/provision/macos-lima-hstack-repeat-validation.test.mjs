@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, chmod, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+import { resolveCommandPath } from '../utils/proc/commands.mjs';
 import { createLimaTestEnv, limaGuestExec } from '../testkit/core/lima_guest_harness.mjs';
 
 const testEnv = createLimaTestEnv();
@@ -30,6 +31,7 @@ test('macos lima repeat-validation wrapper records per-run artifacts for repeate
   const limaHome = join(homeDir, '.lima');
 
   await mkdir(binDir, { recursive: true });
+  await symlink(await resolveCommandPath('python3'), join(binDir, 'python3'));
   await mkdir(homeDir, { recursive: true });
   await mkdir(reportDir, { recursive: true });
   await mkdir(logDir, { recursive: true });
@@ -205,6 +207,7 @@ test('macos lima repeat-validation wrapper writes summary.json with failureReaso
   const limaHome = join(homeDir, '.lima');
 
   await mkdir(binDir, { recursive: true });
+  await symlink(await resolveCommandPath('python3'), join(binDir, 'python3'));
   await mkdir(homeDir, { recursive: true });
   await mkdir(reportDir, { recursive: true });
   await mkdir(logDir, { recursive: true });

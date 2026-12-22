@@ -1,3 +1,4 @@
+import { systemPath } from '../../testkit/core/system_path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
@@ -196,7 +197,7 @@ test('ensureWorkspacePackagesBuiltForComponent builds internal dist-based worksp
   await writeYarnWorkspaceBuildStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -379,7 +380,7 @@ test('ensureWorkspacePackagesBuiltForComponent walks the full internal workspace
   await writeYarnWorkspaceBuildStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -474,7 +475,7 @@ test('ensureWorkspacePackagesBuiltForComponent rebuilds internal workspaces when
   await writeYarnWorkspaceBuildStub({ binDir, outputPath });
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -541,7 +542,7 @@ test('ensureWorkspacePackagesBuiltForComponent serializes concurrent internal wo
   await writeFile(outputPath, '', 'utf-8');
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -652,7 +653,7 @@ if (args[0] === '--version') {
   await writeFile(outputPath, '', 'utf-8');
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });
@@ -783,7 +784,7 @@ if (args[0] === '--version') {
   await writeFile(outputPath, '', 'utf-8');
 
   applyEnvOverrides(t, {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${systemPath}`,
     OUTPUT_PATH: outputPath,
     HAPPIER_STACK_ENV_FILE: null,
   });

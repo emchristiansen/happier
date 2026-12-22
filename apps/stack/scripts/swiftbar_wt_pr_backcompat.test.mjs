@@ -72,7 +72,7 @@ test('swiftbar wt-pr falls back to legacy component form when modern invocation 
     );
     await chmod(osascriptPath, 0o755);
 
-    const res = await run(scriptPath, [], {
+    const res = await run('bash', [scriptPath], {
       cwd: scriptDir,
       env: {
         ...process.env,
@@ -141,7 +141,7 @@ test('swiftbar wt-pr treats legacy component prompt cancel as a no-op exit 0', a
     );
     await chmod(osascriptPath, 0o755);
 
-    const res = await run(scriptPath, [], {
+    const res = await run('bash', [scriptPath], {
       cwd: scriptDir,
       env: {
         ...process.env,

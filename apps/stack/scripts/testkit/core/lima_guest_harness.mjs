@@ -1,3 +1,4 @@
+import { systemPath } from './system_path.mjs';
 import { filterEnvForSpawn } from './env_scope.mjs';
 
 export function createLimaTestEnv(parentEnv = process.env) {
@@ -5,7 +6,7 @@ export function createLimaTestEnv(parentEnv = process.env) {
   // provider settings can give a fixture access to the developer's live daemon.
   return {
     ...filterEnvForSpawn(parentEnv, { keepKeys: ['TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL'] }),
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: `${systemPath}:/usr/sbin:/sbin`,
   };
 }
 
@@ -28,5 +29,5 @@ if [[ "$1" == "-lc" ]]; then shift; set -- -c "$@"; fi
 # fixtures have no real guest processes and must never match host daemons.
 pkill() { return 0; }
 export -f pkill
-exec /bin/bash --noprofile --norc "$@"
+exec bash --noprofile --norc "$@"
 `;
