@@ -1619,6 +1619,30 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     }
   });
 
+  it.each([false, true])('claims input with no daemon only if no earlier restart timed out (timeout=%s)', async (timedOut) => {
+    sessionSocketStub = createApiSessionSocketStub({ connected: true });
+    userSocketStub = createApiSessionSocketStub({ connected: true });
+    const originalArgv = process.argv;
+    const readState = vi.spyOn(persistence, 'readDaemonState').mockResolvedValue(null);
+    try {
+      process.argv = [...originalArgv, '--started-by', 'daemon'];
+      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
+      await waitForCurrentPendingInputContract(client);
+      if (timedOut) {
+        requestRestartMock.mockRejectedValueOnce(new Error('request timed out'));
+        await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({ type: 'retryable_transport' });
+      }
+      const control = await vi.importActual<typeof import('@/daemon/controlClient')>('@/daemon/controlClient');
+      requestRestartMock.mockImplementationOnce(control.requestDaemonSessionRunnerRestart);
+      await client.materializeNextPendingMessageSafely();
+      expect(readState).toHaveBeenCalled();
+      expect(materializeNextPendingQueueV2MessageMock).toHaveBeenCalledTimes(timedOut ? 0 : 1);
+    } finally {
+      readState.mockRestore();
+      process.argv = originalArgv;
+    }
+  });
+
   it.each(['restarted', 'already_current'] as const)(
     'keeps input queued after a restart timeout until the daemon decides %s',
     async (decision) => {

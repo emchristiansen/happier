@@ -370,7 +370,7 @@ import { createSessionUsageLimitRecoveryRuntime } from '@/session/usageLimitReco
 import { observeAcpLifecycleMarker } from '@/agent/runtime/session/turn/lifecycleMarkerAdapter';
 import type { SessionTurnLifecycleControllerWithActiveTurnWitness } from '@/agent/runtime/session/turn/types';
 import { createSessionTurnMutationWriter } from '@/agent/runtime/session/turn/writer';
-import { requestDaemonSessionRunnerRestart, notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
+import { DaemonNotRunningError, requestDaemonSessionRunnerRestart, notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
 import {
     ConnectedServiceTurnLifecycleResultSchema,
     type ConnectedServiceTurnLifecycleResult,
@@ -7867,6 +7867,8 @@ export class ApiSessionClient extends EventEmitter {
             })
             .catch((error) => {
                 logger.debug('[pendingQueue] daemon runner refresh unavailable', { error });
+                // Nothing was sent, but an earlier restart may still be outstanding.
+                if (error instanceof DaemonNotRunningError) return this.runnerRefreshUncertain;
                 // Losing the response does not cancel the daemon's restart.
                 this.runnerRefreshUncertain = true;
                 return true;

@@ -127,6 +127,7 @@ export type DaemonControlRequestOptions = {
 type DaemonPostAuthScope = 'daemon-control' | 'connected-service-broker-refresh' | 'connected-service-run-materialize';
 
 type DaemonPostOptions = DaemonControlRequestOptions & {
+  throwIfDaemonNotRunning?: boolean;
   authScope?: DaemonPostAuthScope;
   nativeProviderSource?: NativeProviderTurnSource;
   turnCompletionContract?: TurnCompletionContract;
@@ -460,9 +461,16 @@ async function daemonExchange(path: string, body: unknown, options: DaemonPostOp
   }
 }
 
+export class DaemonNotRunningError extends Error {}
+
 async function daemonPost(path: string, body?: any, options: DaemonPostOptions = {}): Promise<{ error?: string } | any> {
   const response = await daemonExchange(path, body, options);
-  if (response.kind === 'failure') return { error: response.error };
+  if (response.kind === 'failure') {
+    if (options.throwIfDaemonNotRunning && response.code === 'daemon_not_running') {
+      throw new DaemonNotRunningError(response.error);
+    }
+    return { error: response.error };
+  }
   const { rawBody } = response;
   let parsedBody: unknown = null;
   if (rawBody.trim().length > 0) {
@@ -1017,6 +1025,7 @@ export async function requestDaemonSessionRunnerRestart(
   const result = await daemonPost('/session-runners/restart', body, {
     timeoutMs: resolveDaemonSessionRunnerRestartTimeoutMs(),
     ...options,
+    throwIfDaemonNotRunning: true,
   });
   if (result?.error) {
     throw new Error(String(result.error));
