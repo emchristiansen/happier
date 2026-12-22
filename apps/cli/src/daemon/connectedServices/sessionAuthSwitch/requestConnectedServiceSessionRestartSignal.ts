@@ -1,6 +1,7 @@
 import { CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES } from '@happier-dev/protocol';
 
 import { buildConnectedServiceUxDiagnostic } from '../diagnostics/connectedServiceUxDiagnostics';
+import type { CredentialRestartRunnerWork } from '../continuation/credentialRestartContinuation';
 import type { ClaudeRefreshRestartDecision } from '../refresh/claudeRefreshRestart';
 
 export type ConnectedServiceDaemonRestartTrigger =
@@ -260,6 +261,8 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
   delayMs: number;
   shouldSignal?: () => boolean | Promise<boolean>;
   isTurnOpen?: () => boolean;
+  takeRestart?: () => boolean;
+  credentialRestartWork?: () => CredentialRestartRunnerWork;
   providerRestartDecision?: () => ClaudeRefreshRestartDecision;
   /** Synchronous daemon lifetime check, including after the final asynchronous authority check. */
   isShutdownRequested?: () => boolean;
@@ -304,9 +307,15 @@ export async function requestConnectedServiceSessionRestartSignal(params: Readon
       recordDiagnostic('skipped_provider_work');
       return { status: 'skipped_provider_work' };
     }
-    if (providerDecision !== 'auth_failed' && params.isTurnOpen?.()) {
+    // A live rejection needs recovery even when the rejected turn cannot finish.
+    if (providerDecision !== 'auth_failed'
+      && (params.isTurnOpen?.() || params.credentialRestartWork?.().kind === 'interrupted')) {
       recordDiagnostic('skipped_active_turn');
       return { status: 'skipped_active_turn' };
+    }
+    if (params.takeRestart && !params.takeRestart()) {
+      recordDiagnostic('skipped_stale_owner');
+      return { status: 'skipped_stale_owner' };
     }
     const reservation = params.restartDiagnostic
       ? params.restartAmplificationGuard?.reserve({ pid: params.pid, diagnostic: params.restartDiagnostic })

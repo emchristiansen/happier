@@ -50,6 +50,17 @@ async function restartAndContinue(input: Readonly<{
 }
 
 describe('credential-refresh restart continuation', () => {
+  it.each([
+    [{ latestTurnStatus: 'completed', pendingCount: 1 }, 'pending_input'],
+    [null, 'server_unreadable'],
+  ] as const)('does not admit a refresh on %j', async (session, evidence) => {
+    const work = await readCredentialRestartRunnerWork({
+      sessionId: 'session-1', previousPid: 4242, trackedActiveTurnId: null,
+      readServerSession: async () => session,
+    });
+    expect(work).toMatchObject({ kind: 'interrupted', evidence });
+  });
+
   it('resumes a session whose provider tasks were still running past the daemon turn boundary', async () => {
     // The 2026-12-10 incidents: the daemon saw its turn end, signalled the runner, and the
     // background agents it killed were never re-offered; the replacement sat idle.
