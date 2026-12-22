@@ -38,6 +38,9 @@ function killProcessTreeByPid(pid) {
 
 test('ensureDevExpoServer in stack mode starts managed Expo instead of adopting port-fallback state', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'hstack-expo-runtime-meta-'));
+  // Stable ports are keyed by stack name. Give each worker its own stack
+  // and mark both generations so restart can identify its prior listener.
+  const stackName = `qa-runtime-meta-${process.pid}`;
   const uiDir = join(tmp, 'ui');
   const projectDir = uiDir;
   const runtimeStatePath = join(tmp, 'stack.runtime.json');
@@ -101,6 +104,8 @@ test('ensureDevExpoServer in stack mode starts managed Expo instead of adopting 
       baseEnv: buildStackFixtureEnv({
         baseEnv: process.env,
         stripStackEnv: true,
+        stackName,
+        envPath,
         extraEnv: {
           HAPPIER_STACK_SKIP_REFRESH_DEPS: '1',
           HAPPIER_STACK_EXPO_DEV_PORT_STRATEGY: 'stable',
@@ -112,7 +117,7 @@ test('ensureDevExpoServer in stack mode starts managed Expo instead of adopting 
       restart: false,
       stackMode: true,
       runtimeStatePath,
-      stackName: 'qa-agent-4',
+      stackName,
       envPath,
       children,
       quiet: true,
@@ -149,6 +154,8 @@ test('ensureDevExpoServer in stack mode starts managed Expo instead of adopting 
         baseEnv: buildStackFixtureEnv({
           baseEnv: process.env,
           stripStackEnv: true,
+          stackName,
+          envPath,
           extraEnv: {
             HAPPIER_STACK_SKIP_REFRESH_DEPS: '1',
             HAPPIER_STACK_EXPO_DEV_PORT_STRATEGY: 'stable',
@@ -160,7 +167,7 @@ test('ensureDevExpoServer in stack mode starts managed Expo instead of adopting 
         restart: true,
         stackMode: true,
         runtimeStatePath,
-        stackName: 'qa-agent-4',
+        stackName,
         envPath,
         children,
         quiet: true,
