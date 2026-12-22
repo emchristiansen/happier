@@ -1,6 +1,6 @@
 import { AGENTS_CORE } from '../../manifest.js';
 import { buildAcpConfiguredBackendV1, type BackendTargetRefV1 } from '@happier-dev/protocol';
-import { AGENT_IDS, type AgentId } from '../../types.js';
+import { AGENT_IDS, type AgentHandoffConfig, type AgentId } from '../../types.js';
 
 /**
  * The one place a Session's decrypted metadata is rewritten to name a different
@@ -33,9 +33,7 @@ import { AGENT_IDS, type AgentId } from '../../types.js';
  */
 const AGENT_OWNED_CONTINUITY_KEYS: Readonly<Partial<Record<AgentId, readonly string[]>>> = {
   claude: [
-    'claudeTranscriptPath',
-    'claudeLastCheckpointId',
-    'claudeLastAssistantUuid',
+    ...AGENTS_CORE.claude.handoff.sourcePlacementMetadataKeys,
     'claudeSubscriptionAccessTokenRefreshV1',
   ],
   pi: ['piSessionFile'],
@@ -153,9 +151,8 @@ export type CurrentAgentSessionViewTargetV1 = Readonly<{
  * - `clear` (default) is the Agent TRANSITION: a different Agent takes over, so
  *   its predecessor's continuity facts, current projections and selections are
  *   dropped and the target republishes its own.
- * - `carry` is physical Session HANDOFF: the SAME Agent moves to another
- *   machine, so those facts are still true and only the identity rewrite
- *   applies.
+ * - `handoff` carries the current Agent's facts across a physical Session move
+ *   and clears its source placement evidence.
  *
  * Both modes enforce the one-flat-key invariant. That is precisely why handoff
  * routes through this owner rather than writing a resume key of its own: a
@@ -163,7 +160,7 @@ export type CurrentAgentSessionViewTargetV1 = Readonly<{
  * unresumable, because `buildInactiveSessionResumeSpawnOptions` can only build
  * options from an unambiguous identity.
  */
-export type CurrentAgentSessionViewStatePolicyV1 = 'carry' | 'clear';
+export type CurrentAgentSessionViewStatePolicyV1 = 'handoff' | 'clear';
 
 function vendorResumeIdFieldsByAgent(): readonly string[] {
   const fields: string[] = [];
@@ -218,7 +215,7 @@ export function projectCurrentAgentSessionView(params: Readonly<{
    * gets, including every target that never ran this Session.
    */
   nativeResumeId?: string | null;
-  /** Defaults to `clear`; physical Session handoff passes `carry`. */
+  /** Defaults to `clear`; physical Session handoff passes `handoff`. */
   agentScopedCurrentState?: CurrentAgentSessionViewStatePolicyV1;
 }>): Record<string, unknown> {
   const next: Record<string, unknown> = { ...params.metadata };
@@ -231,6 +228,9 @@ export function projectCurrentAgentSessionView(params: Readonly<{
     for (const key of CURRENT_RUNTIME_PROJECTION_KEYS) delete next[key];
     for (const key of AGENT_SELECTION_KEYS) delete next[key];
     for (const key of AGENT_SCOPED_CONNECTED_SERVICE_KEYS) delete next[key];
+  } else {
+    const handoff: AgentHandoffConfig = AGENTS_CORE[params.target.agentId].handoff;
+    for (const key of handoff.sourcePlacementMetadataKeys ?? []) delete next[key];
   }
 
   const backendTarget = params.target.backendTarget;

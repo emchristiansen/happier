@@ -1,4 +1,7 @@
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import { getDefaultClaudeCodePath } from '../sdk/utils';
+import { prepareClaudeSubprocessEnv } from '../spawn/buildClaudeSubprocessEnv';
+import { probeClaudeInstalledRuntimeCapabilities, resolveClaudeHelpProbeTimeoutMs } from '../sessionControls/probeClaudeInstalledRuntimeCapabilities';
 import { randomUUID } from 'node:crypto';
 
 import type { AgentBackend, AgentMessage, AgentMessageHandler, SessionId, StartSessionResult } from '@/agent/core/AgentBackend';
@@ -13,7 +16,7 @@ import { resolveClaudeLaunchSettingsOverlayArg } from '@/backends/claude/utils/r
 import { enforceClaudeModelEffortPinBeforePrompt } from '@/backends/claude/utils/claudeModelEffortPinBridge';
 import { ClaudeTurnChangeTracker } from '../utils/ClaudeTurnChangeTracker';
 import { isClaudeExplicitDiffToolInput } from '../utils/isClaudeExplicitDiffToolInput';
-import { createClaudeSdkResultError } from './failure';
+import { createClaudeSdkResultFailure } from './failure';
 import type { AcpPermissionHandler } from '@/agent/acp/AcpBackend';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import {
@@ -76,6 +79,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
     private readonly opts: Readonly<{
       cwd: string;
       modelId: string;
+      reasoningEffort?: string | null;
       permissionHandler: AcpPermissionHandler;
       settingsPath?: string;
       env?: NodeJS.ProcessEnv;
@@ -130,9 +134,8 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
   private async startSessionInternal(params: Readonly<{ resume: string | null }>): Promise<void> {
     if (this.started) return;
     const model = this.normalizeModelId(this.opts.modelId);
-    // Execution runs select no effort of their own; only a configured per-model pin applies.
     // Resolving it here also rejects a malformed policy before anything is spawned.
-    const effortArgs = buildClaudeEffortCliArgs({ modelId: model, effort: undefined });
+    const effortArgs = buildClaudeEffortCliArgs({ modelId: model, effort: this.opts.reasoningEffort });
     const settingsPath = resolveClaudeLaunchSettingsOverlayArg({
         settingsPath: this.opts.settingsPath,
         // Explicitly off: an ultracode Claude Code saved would otherwise override a pinned effort.
@@ -152,6 +155,15 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       label: 'claude-sdk',
     });
     const runtimeExecutable = await ensureClaudeJsRuntimeExecutable();
+    const pathToClaudeCodeExecutable = effortArgs.length > 0 ? getDefaultClaudeCodePath() : undefined;
+    const supportsEffort = pathToClaudeCodeExecutable && (await probeClaudeInstalledRuntimeCapabilities({
+      cwd: this.opts.cwd,
+      processEnv: prepareClaudeSubprocessEnv({
+        baseEnv: process.env,
+        envOverlay: { ...this.env, HAPPIER_CLAUDE_PATH: pathToClaudeCodeExecutable },
+      }),
+      timeoutMs: resolveClaudeHelpProbeTimeoutMs(),
+    })).supportsEffort;
     const q = await query({
       prompt: this.promptStream,
       options: {
@@ -165,7 +177,8 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         forcePermissionMode: true,
         canCallTool,
         settingsPath,
-        ...(effortArgs.length > 0 ? { extraArgs: effortArgs } : {}),
+        ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),
+        extraArgs: supportsEffort ? effortArgs : [],
         env: this.env,
         ...(params.resume ? { resume: params.resume } : {}),
         abort: this.abortController.signal,
@@ -653,6 +666,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         this.ignoreNextNonSuccessResult = false;
         if (!namesPending) return;
       }
+      const { error, detail } = createClaudeSdkResultFailure(result);
       // A failure in the turn answering this prompt, or in a turn Claude ran on its own while this
       // prompt waited for its background work, ends the prompt: that turn would carry the answer.
       if (pending && (answersPending || pending.answered)) {
@@ -660,9 +674,9 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         this.pendingTurnCompletion = null;
         this.turnChangeTracker.resetTurn();
         this.suppressedExplicitDiffCallIds.clear();
-        pending.reject(createClaudeSdkResultError(result));
+        pending.reject(error);
       }
-      this.emit({ type: 'status', status: 'error', detail: String(result.subtype) });
+      this.emit({ type: 'status', status: 'error', detail });
       return;
     }
   }

@@ -17,6 +17,11 @@ import {
 import { listDaemonStatusesForAllKnownServers, stopAllDaemonsBestEffort } from './multiDaemon';
 import { resolveDaemonServiceCliRuntimeFromEnv, resolveDaemonServicePaths } from './service/cli';
 
+// Stop verifies process identity even for legacy publications without a control token.
+function spawnDaemonProcess() {
+  return spawnSleepyDetachedProcess(['/repo/dist/index.mjs', 'daemon', 'start-sync']);
+}
+
 /** The pinned background service that serves `serverId` (its own service, not the default-following one). */
 function writeValidPinnedDaemonServiceForCurrentRuntime(homeDir: string, serverId: string): void {
   const runtime = resolveDaemonServiceCliRuntimeFromEnv({ processEnv: process.env, targetMode: 'pinned', instanceId: serverId });
@@ -94,7 +99,7 @@ describe('multi-daemon helpers', () => {
 
   it('fails closed on a removed profile startup lock without a state publication', async () => {
     await withConfiguredDaemonTestHome({ prefix: 'multi-stop-removed-starting-' }, async ({ homeDir }) => {
-      const child = spawnSleepyDetachedProcess(['/repo/dist/index.mjs', 'daemon', 'start-sync']);
+      const child = spawnDaemonProcess();
       const lockPath = join(homeDir, 'servers', 'removed', 'daemon.preview.state.json.lock');
       try {
         mkdirSync(dirname(lockPath), { recursive: true });
@@ -110,8 +115,8 @@ describe('multi-daemon helpers', () => {
 
   it('rechecks startup-only successors after stopping the original daemon', async () => {
     await withConfiguredDaemonTestHome({ prefix: 'multi-stop-starting-successor-' }, async ({ homeDir }) => {
-      const predecessor = spawnSleepyDetachedProcess();
-      const successor = spawnSleepyDetachedProcess(['/repo/dist/index.mjs', 'daemon', 'start-sync']);
+      const predecessor = spawnDaemonProcess();
+      const successor = spawnDaemonProcess();
       const statePath = await writeDaemonStateFixture(homeDir, 'removed', { pid: predecessor.pid, httpPort: 47891 });
       const lockPath = join(homeDir, 'servers', 'successor', 'daemon.state.json.lock');
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
@@ -136,8 +141,8 @@ describe('multi-daemon helpers', () => {
   it.each([false, true])('attempts siblings after an incomplete stop (accepted=%s)', async (accepted) => {
     // The stop-all exit wait is the 60 s floor; the first daemon never exits here, so the test waits the old 2.5 s.
     await withConfiguredDaemonTestHome({ prefix: 'multi-stop-sibling-rings-', env: { HAPPIER_DAEMON_STOP_WAIT_FOR_DEATH_TIMEOUT_MS: '2500' } }, async ({ homeDir }) => {
-      const first = spawnSleepyDetachedProcess();
-      const second = spawnSleepyDetachedProcess();
+      const first = spawnDaemonProcess();
+      const second = spawnDaemonProcess();
       await writeDaemonStateFixture(homeDir, 'removed', { pid: first.pid, httpPort: 47891 });
       const secondPath = join(homeDir, 'servers', 'removed', 'daemon.preview.state.json');
       writeFileSync(secondPath, JSON.stringify({ pid: second.pid, httpPort: 47892, startedAt: Date.now(), startedWithCliVersion: 'test' }));
@@ -164,8 +169,8 @@ describe('multi-daemon helpers', () => {
 
   it('stops two live release rings in the same removed profile', async () => {
     await withConfiguredDaemonTestHome({ prefix: 'multi-stop-two-rings-' }, async ({ homeDir }) => {
-      const first = spawnSleepyDetachedProcess();
-      const second = spawnSleepyDetachedProcess();
+      const first = spawnDaemonProcess();
+      const second = spawnDaemonProcess();
       await writeDaemonStateFixture(homeDir, 'removed', { pid: first.pid, httpPort: 47891 });
       writeFileSync(join(homeDir, 'servers', 'removed', 'daemon.preview.state.json'), JSON.stringify({ pid: second.pid, httpPort: 47892, startedAt: Date.now(), startedWithCliVersion: 'test' }));
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
@@ -328,11 +333,13 @@ describe('multi-daemon helpers', () => {
       await writeDaemonSettingsFixture(homeDir);
 
       const port = await reserveEphemeralPort();
-      const daemon = spawnStoppableHttpDaemon(port);
+      const controlToken = 'stop-all';
+      const daemon = spawnStoppableHttpDaemon(port, 200, { controlToken });
       expect(await waitForHttpReady(port, { timeoutMs: 2_000 })).toBe(true);
 
       const statePath = await writeDaemonStateFixture(homeDir, 'company', {
         pid: daemon.pid,
+        controlToken,
         httpPort: port,
       });
       expect(existsSync(statePath)).toBe(true);
@@ -353,7 +360,7 @@ describe('multi-daemon helpers', () => {
       await writeDaemonSettingsFixture(homeDir);
 
       const port = await reserveEphemeralPort();
-      const predecessor = spawnSleepyDetachedProcess();
+      const predecessor = spawnDaemonProcess();
       const statePath = await writeDaemonStateFixture(homeDir, 'company', {
         pid: predecessor.pid,
         httpPort: port,
@@ -366,8 +373,15 @@ describe('multi-daemon helpers', () => {
         startedWithCliVersion: '0.0.0-successor',
         controlToken: 'successor-token',
       }) + '\n';
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-        if (String(url).endsWith('/ping')) throw Object.assign(new Error('Control closed'), { cause: { code: 'ECONNREFUSED' } });
+      let replaced = false;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (String(url).endsWith('/ping')) {
+          const token = new Headers(init?.headers).get('x-happier-daemon-token');
+          return token === (replaced ? 'successor-token' : 'predecessor-token')
+            ? Response.json({ status: 'ok' })
+            : new Response(null, { status: 401 });
+        }
+        replaced = true;
         try {
           process.kill(predecessor.pid, 'SIGTERM');
         } catch {
@@ -410,7 +424,7 @@ describe('multi-daemon helpers', () => {
       await writeDaemonSettingsFixture(homeDir);
 
       const port = await reserveEphemeralPort();
-      const sleepy = spawnSleepyDetachedProcess();
+      const sleepy = spawnDaemonProcess();
       const statePath = await writeDaemonStateFixture(homeDir, 'company', {
         pid: sleepy.pid,
         httpPort: port,
@@ -419,6 +433,7 @@ describe('multi-daemon helpers', () => {
 
       const observed: Array<{ url: string; body: unknown; headers: unknown }> = [];
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: any, init: any) => {
+        if (String(url).endsWith('/ping') && observed.length === 0) return Response.json({ status: 'ok' });
         if (String(url).endsWith('/ping')) throw Object.assign(new Error('Control closed'), { cause: { code: 'ECONNREFUSED' } });
         observed.push({ url: String(url), body: init?.body, headers: init?.headers });
         try {
@@ -455,7 +470,7 @@ describe('multi-daemon helpers', () => {
         await writeDaemonSettingsFixture(homeDir);
 
         const port = await reserveEphemeralPort();
-        const sleepy = spawnSleepyDetachedProcess();
+        const sleepy = spawnDaemonProcess();
         const statePath = await writeDaemonStateFixture(homeDir, 'company', {
           pid: sleepy.pid,
           httpPort: port,

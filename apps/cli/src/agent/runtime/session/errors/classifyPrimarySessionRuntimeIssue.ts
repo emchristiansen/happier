@@ -391,7 +391,7 @@ function readAcpFailureDetails(error: unknown): NonNullable<SessionRuntimeIssueV
     ?? readErrorCode(data?.providerErrorCode) ?? readErrorCode(record?.providerErrorCode)
     ?? (statusCode === null ? null : readErrorCode(data?.code) ?? (rpcCode === null ? readErrorCode(record?.code) : null));
   const foreignMessage = message === undefined ? null : { kind: 'foreign_text', text: message } as const;
-  if (statusCode !== null || providerErrorCode !== null) {
+  if (statusCode !== null || providerErrorCode !== null || record?.isProviderResponse === true) {
     return { kind: 'provider_response', statusCode, providerErrorCode, requestErrorCode: rpcCode, message: foreignMessage };
   }
   if (rpcCode !== null) return { kind: 'acp_request_error', requestErrorCode: rpcCode, message: foreignMessage };

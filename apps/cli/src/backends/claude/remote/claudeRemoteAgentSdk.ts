@@ -24,7 +24,7 @@ import type { ClaudeRemotePermissionOptions } from '@/backends/claude/utils/perm
 import { getDefaultClaudeCodePathForAgentSdk } from '@/backends/claude/sdk/utils';
 import { normalizeAvailableCommands } from '@/agent/acp/commands/publishSlashCommands';
 import type { SessionHookData } from '@/backends/claude/utils/startHookServer';
-import { getProjectPath } from '@/backends/claude/utils/path';
+import { resolveClaudeSessionTranscriptPath } from '@/backends/claude/utils/claudeCheckSession';
 import { getClaudeRemoteSystemPrompt } from '@/backends/claude/utils/remoteSystemPrompt';
 import { parseClaudeSdkFlagOverridesFromArgs } from '@/backends/claude/remote/sdkFlagOverrides';
 import { resolveClaudeRemoteSessionStartPlan } from '@/backends/claude/remote/sessionStartPlan';
@@ -69,6 +69,10 @@ import {
     reconcileClaudeRuntimeActivity,
     type ClaudeRuntimeActivityEvidence,
 } from './runtimeActivityEvidence';
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
+import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
+import type { ClaudeRemoteProviderInput } from './providerPromptAcceptance';
+import { isClaudeRequestInterruptedMessage } from '../utils/readClaudeUserMessageText';
 import { repairClaudeTranscriptAfterInterrupt } from './agentSdk/repairClaudeTranscriptAfterInterrupt';
 import { enforceClaudeModelEffortPinBeforePrompt } from '../utils/claudeModelEffortPinBridge';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
@@ -141,6 +145,27 @@ function argsContainMcpConfigFlag(args?: string[] | null): boolean {
     return false;
 }
 
+function isRecordObject(value: unknown): value is Readonly<Record<string, unknown>> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isLiveOwnedRootAssistantToolUseMessage(
+    rawMessage: unknown,
+    emittedMessage: unknown,
+    isOwnedSessionId: (sessionId: string) => boolean,
+): boolean {
+    if (!isRecordObject(rawMessage) || !isRecordObject(emittedMessage)) return false;
+    if (emittedMessage.type !== 'assistant') return false;
+    if (isReplaySdkMessage(rawMessage)) return false;
+    if (rawMessage.parent_tool_use_id !== null) return false;
+    const sessionId = typeof rawMessage.session_id === 'string' ? rawMessage.session_id.trim() : '';
+    if (!sessionId || !isOwnedSessionId(sessionId)) return false;
+    const payload = isRecordObject(emittedMessage.message) ? emittedMessage.message : null;
+    const content = payload && Array.isArray(payload.content) ? payload.content : null;
+    if (!content) return false;
+    return content.some((block) => isRecordObject(block) && block.type === 'tool_use');
+}
+
 export async function claudeRemoteAgentSdk(opts: {
             // Fixed parameters
             sessionId: string | null;
@@ -170,8 +195,8 @@ export async function claudeRemoteAgentSdk(opts: {
     jsRuntime?: JsRuntime;
 
     // Dynamic parameters
-    nextMessage: () => Promise<ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null>;
-    onReady: () => void | Promise<void>;
+    nextMessage: (selection?: PendingInputSelection) => Promise<ClaudeRemoteProviderInput | null>;
+    onReady: (outcome?: 'interrupted') => void | Promise<void>;
     onSubagentFlush?: () => void | Promise<void>;
     isAborted: (toolCallId: string) => boolean;
 
@@ -188,7 +213,7 @@ export async function claudeRemoteAgentSdk(opts: {
     onThinkingChange?: (thinking: boolean, release?: Readonly<{ endedWithoutResult?: 'cancelled' | 'failed' }>) => void;
     /** Capture request-scoped evidence at submission, never while reading queued input ahead. */
     onBeforeProviderPrompt?: () => void | Promise<void>;
-    onProviderPromptStarted?: () => void | Promise<void>;
+    onProviderPromptStarted?: (promptMode?: EnhancedMode, localIds?: readonly string[]) => void | Promise<void>;
     onMessage: (message: SDKMessage) => void;
     /** Live provider ingress, before transcript filtering or buffering. */
     onProviderEvent?: () => void;
@@ -404,6 +429,7 @@ export async function claudeRemoteAgentSdk(opts: {
 		    const recordSessionFound = (sessionId: string, data?: SessionHookData) => {
 		        const normalized = typeof sessionId === 'string' ? sessionId.trim() : '';
 		        if (normalized.length > 0) {
+		            const previousPath = normalized === latestClaudeSessionId ? latestTranscriptPath : null;
 		            latestClaudeSessionId = normalized;
 		            // The one chokepoint where provider session identity moves (`init`, compact
 		            // boundary, hook-reported resume). The ledger accumulates the lineage so a
@@ -411,23 +437,10 @@ export async function claudeRemoteAgentSdk(opts: {
 		            // Safe despite the later `const`: this closure only ever runs after the query
 		            // options are built.
 		            providerActivityLedger.noteOwnedSessionId(normalized);
-		            const explicitTranscriptPath = (() => {
-		                if (!data || typeof data !== 'object') return '';
-		                const obj: any = data;
-		                const raw = typeof obj.transcriptPath === 'string'
-		                    ? obj.transcriptPath
-		                    : typeof obj.transcript_path === 'string'
-		                        ? obj.transcript_path
-		                        : '';
-		                return typeof raw === 'string' ? raw.trim() : '';
-		            })();
-		            if (explicitTranscriptPath.length > 0) {
-		                latestTranscriptPath = explicitTranscriptPath;
-		            } else if (!latestTranscriptPath) {
-		                latestTranscriptPath = join(getProjectPath(opts.path, claudeConfigDir), `${normalized}.jsonl`);
-		            }
+		            const hookPath = readNonBlankOpaqueIdentifier(data?.transcriptPath ?? data?.transcript_path);
+		            latestTranscriptPath = resolveClaudeSessionTranscriptPath(normalized, opts.path, hookPath ?? previousPath, claudeConfigDir);
 		        }
-		        opts.onSessionFound(normalized, data as any);
+		        opts.onSessionFound(normalized, data);
 		    };
 
     const mergedMcp = tryMergeUserMcpConfigArgsIntoHappierMcp({
@@ -560,11 +573,6 @@ export async function claudeRemoteAgentSdk(opts: {
     let runtimeSettingsUpdate = Promise.resolve();
     const applyRuntimeSettingsUpdatesIfNeeded = (next: Partial<RuntimeSettingsSnapshot>): Promise<void> => {
         const update = runtimeSettingsUpdate.then(async () => {
-            if (next.permissionMode !== undefined && next.permissionMode !== lastAppliedRuntimeSettings.permissionMode) {
-                await response?.setPermissionMode?.(next.permissionMode);
-                lastAppliedRuntimeSettings = { ...lastAppliedRuntimeSettings, permissionMode: next.permissionMode };
-            }
-
             if (next.model !== undefined && next.model !== lastAppliedRuntimeSettings.model) {
                 await response?.setModel?.(next.model ?? undefined);
                 lastAppliedRuntimeSettings = { ...lastAppliedRuntimeSettings, model: next.model };
@@ -573,6 +581,12 @@ export async function claudeRemoteAgentSdk(opts: {
             if (next.maxThinkingTokens !== lastAppliedRuntimeSettings.maxThinkingTokens && next.maxThinkingTokens !== undefined) {
                 await response?.setMaxThinkingTokens?.(next.maxThinkingTokens ?? null);
                 lastAppliedRuntimeSettings = { ...lastAppliedRuntimeSettings, maxThinkingTokens: next.maxThinkingTokens };
+            }
+
+            // Apply permission changes only after the other settings have been accepted.
+            if (next.permissionMode !== undefined && next.permissionMode !== lastAppliedRuntimeSettings.permissionMode) {
+                await response?.setPermissionMode?.(next.permissionMode);
+                lastAppliedRuntimeSettings = { ...lastAppliedRuntimeSettings, permissionMode: next.permissionMode };
             }
         });
         // A rejected control must not poison later explicit prompt attempts or permission updates.
@@ -651,9 +665,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         nativePrompt: true,
     });
     const { hooks } = buildClaudeAgentSdkHooks({
-        cwd: opts.path,
-        claudeConfigDir,
-        onSessionFound: (sessionId, data) => recordSessionFound(sessionId, data as SessionHookData),
+        onSessionFound: recordSessionFound,
         onSessionHook: (data) => {
             if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();
             opts.onSessionHook?.(data);
@@ -873,13 +885,9 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
     }
 
     let thinking = false;
-    // Advances each time a foreground turn begins holding thinking, so a late effect of an earlier
-    // turn (an interrupt acknowledged after that turn already ended) can tell it is no longer current.
-    let thinkingEpoch = 0;
     const updateThinking = (newThinking: boolean) => {
         if (thinking !== newThinking) {
             thinking = newThinking;
-            if (newThinking) thinkingEpoch += 1;
             opts.onThinkingChange?.(thinking);
         }
     };
@@ -990,7 +998,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         return observation.process;
     };
     let nextMessagePump: Promise<void> | null = null;
-    let deferredUntilForegroundTurnEnds: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null = null;
     const swallowOptionalPromise = async (promise: Promise<void> | null): Promise<void> => {
         if (!promise) return;
         await promise.catch(() => {});
@@ -1017,9 +1024,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
 	    };
 
 	    let didRequestTurnInterrupt = false;
-	    let awaitingRequestedTurnInterruptResult = false;
-	    // The submitted prompt whose turn a pending requested interrupt targets.
-	    let requestedInterruptPromptUuid: string | null = null;
 	    const repairTranscriptAfterAbort = async () => {
 	        if (!didRequestTurnInterrupt && !abortSignal.aborted) return;
 	        try {
@@ -1138,76 +1142,86 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             },
         });
 
-        let foregroundTaskInterruptId: string | null = null;
         let detachedTaskInterruptId: string | null = null;
-        let foregroundTurnInterruptActive = true;
-        let deferredInterruptedReason: string | null = null;
-        // The accepted next message while its runtime settings and pinned effort are checked: not
-        // yet sent, so a turn interrupt in that window cancels it instead of a provider turn.
-        let qualifyingPrompt: { cancelled: boolean } | null = null;
-
-	        const interruptTurn = async (): Promise<void> => {
-                if (qualifyingPrompt) qualifyingPrompt.cancelled = true;
-                let stopTaskSucceeded = false;
-                // The interrupt belongs to the turn holding thinking now. Its own result may end that
-                // turn before the acknowledgment, and a next turn may start meanwhile: the late
-                // acknowledgment must not cancel or truncate that next turn.
-                const interruptedEpoch = thinkingEpoch;
-                const interruptedTurnStillCurrent = () => thinkingEpoch === interruptedEpoch;
-	            try {
-                    const stopTask = (response as any)?.stopTask;
-                    if (typeof stopTask === 'function') {
-                        const taskId = foregroundTaskInterruptId
-                            ?? (foregroundTurnInterruptActive ? null : detachedTaskInterruptId);
-                        if (typeof taskId === 'string' && taskId.trim().length > 0) {
-                            didRequestTurnInterrupt = true;
-                            deferredInterruptedReason = deferredInterruptedReason ?? 'turn-interrupt';
-                            awaitingRequestedTurnInterruptResult = true;
-                            requestedInterruptPromptUuid = promptSettlements.latestSubmittedPromptUuid();
-                            try {
-                                await stopTask.call(response, taskId);
-                                stopTaskSucceeded = true;
-                                return;
-                            } catch {
-                                // A late stopTask failure after a next turn began belongs to the
-                                // interrupted turn only: the turn-wide interrupt() fallback would
-                                // stop that next turn, and its interrupt state is not ours to clear.
-                                if (!interruptedTurnStillCurrent()) return;
-                                awaitingRequestedTurnInterruptResult = false;
-                                // Best-effort: if stopTask fails, fall back to interrupt().
-                            }
-                        }
+        type ForegroundInterrupt = {
+            reason: 'turn-interrupt' | 'pending-interrupt-and-send';
+            request: Promise<boolean>;
+            promptUuid: string | null;
+            observedInterruption: boolean;
+        };
+        const createForegroundTurn = () => ({
+            closing: false,
+            released: new AbortController(),
+            taskId: null as string | null,
+            interrupt: null as ForegroundInterrupt | null,
+        });
+        let foregroundTurn: ReturnType<typeof createForegroundTurn> | null = createForegroundTurn();
+        let idleInput = new AbortController();
+        const requestForegroundInterrupt = (
+            turn: NonNullable<typeof foregroundTurn>,
+            reason: ForegroundInterrupt['reason'],
+        ): Promise<boolean> => {
+            if (turn.interrupt) return turn.interrupt.request;
+            const taskId = reason === 'turn-interrupt' ? turn.taskId : null;
+            const promptUuid = promptSettlements.latestSubmittedPromptUuid();
+            if (turn.closing || abortSignal.aborted) return Promise.resolve(false);
+            const stillCurrent = (): boolean => foregroundTurn === turn && !turn.closing && !abortSignal.aborted
+                && turn.interrupt?.request === request && promptSettlements.latestSubmittedPromptUuid() === promptUuid;
+            const request = Promise.resolve().then(async () => {
+                if (!stillCurrent()) return false;
+                if (taskId && typeof response?.stopTask === 'function') {
+                    try {
+                        await response.stopTask(taskId);
+                        return true;
+                    } catch (error) {
+                        // A result can release this turn while stopTask is pending. A query-wide
+                        // interrupt at that point would stop its successor.
+                        if (!stillCurrent()) return false;
+                        logger.warnFile('[claudeRemoteAgentSdk] Foreground task cancellation failed', { taskId, error });
                     }
+                }
+                if (typeof response?.interrupt !== 'function') {
+                    turn.interrupt = null;
+                    return false;
+                }
+                try {
+                    await response.interrupt();
+                    return true;
+                } catch (error) {
+                    if (turn.interrupt?.request === request && !turn.interrupt.observedInterruption) {
+                        turn.interrupt = null;
+                    }
+                    logger.warnFile('[claudeRemoteAgentSdk] Turn interrupt failed; the turn may still be running', { error });
+                    return false;
+                }
+            });
+            turn.interrupt = { reason, request, promptUuid, observedInterruption: false };
+            return request;
+        };
 
-	                const interrupt = (response as any)?.interrupt;
-	                if (typeof interrupt === 'function') {
-	                    didRequestTurnInterrupt = true;
-                        deferredInterruptedReason = deferredInterruptedReason ?? 'turn-interrupt';
-	                    awaitingRequestedTurnInterruptResult = true;
-	                    requestedInterruptPromptUuid = promptSettlements.latestSubmittedPromptUuid();
-	                    await interrupt.call(response);
-	                }
-	            } catch {
-	                if (interruptedTurnStillCurrent()) awaitingRequestedTurnInterruptResult = false;
-	                // Best-effort: interrupt is optional and should not crash cancellation.
-	            } finally {
-	                // Ensure UI thinking state is released even if Claude does not emit a clean result;
-	                // the interrupt is that turn's cancellation, not its completion. A turn that
-	                // already ended through its own result settled its buffers then.
-	                if (interruptedTurnStillCurrent()) {
-	                    releaseThinkingWithoutResult('cancelled');
-	                    if (!stopTaskSucceeded) {
-	                        try {
-	                            cleanupBufferedAssistantMessages?.(null);
-	                        } catch {
-	                            // ignore
-	                        }
-	                        await flushStreamedTranscriptWriter('abort', 'turn-interrupt');
-	                    }
-	                }
-	            }
-	        };
-	        opts.setTurnInterrupt?.(interruptTurn);
+        const waitForForegroundRelease = (turn: NonNullable<typeof foregroundTurn>) =>
+            waitForAbort(AbortSignal.any([abortSignal, turn.released.signal]));
+
+        let qualifyingPrompt: { cancelled: boolean } | null = null;
+        const interruptTurn = async (): Promise<void> => {
+            if (qualifyingPrompt) qualifyingPrompt.cancelled = true;
+            if (foregroundTurn) {
+                const turn = foregroundTurn;
+                await requestForegroundInterrupt(turn, 'turn-interrupt');
+                // If the result won the race, let its terminal marker settle before returning.
+                // An acknowledgment alone does not promise that a result will follow.
+                if (turn.closing) await waitForForegroundRelease(turn);
+                return;
+            }
+            const taskId = detachedTaskInterruptId;
+            if (!taskId || typeof response?.stopTask !== 'function') return;
+            try {
+                await response.stopTask(taskId);
+            } catch (error) {
+                logger.warnFile('[claudeRemoteAgentSdk] Background task cancellation failed', { taskId, error });
+            }
+        };
+        opts.setTurnInterrupt?.(interruptTurn);
 
         updateThinking(true);
         const streamingToolUses = new Map<
@@ -1365,7 +1379,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             streamedThinkingTextAwaitingAssembly.clear();
             didReleaseTurnForResult = false;
             didSettleRuntimeActivityForCurrentTurn = false;
-            foregroundTaskInterruptId = null;
         };
 
         const markAssistantTextPublished = (text: string | null | undefined, sidechainId: string | null) => {
@@ -1579,21 +1592,45 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
             });
 
-        const handleFileCheckpointCommand = async (next: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode>): Promise<boolean> => {
-            const checkpointsCommand = parseCheckpointsCommand(next.message);
-            const rewindCommand = parseRewindCommand(next.message);
-            if (!checkpointsCommand && !rewindCommand) return false;
+        const inputAborted = waitForAbort(abortSignal);
+        const PREPARATION_REJECTED = Symbol('preparation rejected');
+        const prepareInput = async <Result>(
+            selected: ClaudeRemoteProviderInput,
+            prepare: () => Promise<Result>,
+        ) => {
+            try {
+                return await Promise.race([prepare(), inputAborted]);
+            } catch (error) {
+                if (abortSignal.aborted) return ABORTED;
+                const reason = error instanceof ResolvedMentionContextTooLargeError ? 'payload_too_large' : undefined;
+                logger.warnFile('[claudeRemoteAgentSdk] Prompt preparation failed before submission', error);
+                promptSettlements.rejectBeforeEffect(selected, reason);
+                return PREPARATION_REJECTED;
+            }
+        };
+        const endProviderInput = () => {
+            messages.end();
+            try {
+                response?.close?.();
+            } catch {
+                // Runner teardown owns process cleanup even if closing the input fails.
+            }
+        };
 
+        const handleFileCheckpointCommand = async (
+            next: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode>,
+            command: NonNullable<ReturnType<typeof parseCheckpointsCommand> | ReturnType<typeof parseRewindCommand>>,
+        ): Promise<void> => {
             promptSettlements.accept(next);
-            if (checkpointsCommand) {
+            if (command.type === 'checkpoints') {
                 if (!enableFileCheckpointing) {
                     opts.onCompletionEvent?.('No checkpoints are available unless file checkpointing is enabled.');
-                    return true;
+                    return;
                 }
 
                 if (checkpointIds.length === 0) {
                     opts.onCompletionEvent?.('No checkpoints have been captured yet.');
-                    return true;
+                    return;
                 }
 
                 opts.onCompletionEvent?.(
@@ -1608,54 +1645,57 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         'To rewind: /rewind <checkpoint-id> --confirm',
                     ].join('\n'),
                 );
-                return true;
+                return;
             }
 
-            if (rewindCommand) {
-                if (!enableFileCheckpointing) {
-                    opts.onCompletionEvent?.('Rewind is not available unless file checkpointing is enabled.');
-                    return true;
-                }
-
-                const checkpointId = rewindCommand.checkpointId ?? lastCheckpointId;
-                if (!checkpointId) {
-                    opts.onCompletionEvent?.('No checkpoint id is available yet. Send a normal message first, then try /rewind again.');
-                    return true;
-                }
-
-                if (!rewindCommand.confirmed) {
-                    opts.onCompletionEvent?.(
-                        [
-                            'Rewind is a destructive filesystem operation.',
-                            'It restores files to a previous checkpoint and may discard your local file edits.',
-                            '',
-                            'Important: Agent SDK rewind restores files only; it does not rewind the conversation.',
-                            '',
-                            `To confirm, re-run: /rewind ${checkpointId} --confirm`,
-                        ].join('\n'),
-                    );
-                    return true;
-                }
-
-                const result: unknown = await response.rewindFiles?.(checkpointId, undefined);
-                if (result && typeof result === 'object' && 'canRewind' in result && result.canRewind === false) {
-                    const error = 'error' in result && typeof result.error === 'string' ? result.error : 'Rewind failed';
-                    opts.onCompletionEvent?.(error);
-                    return true;
-                }
-
-                emitMessage({
-                    type: 'system',
-                    subtype: 'happier',
-                    happierTraceMarker: 'checkpoint-rewind',
-                    checkpointId,
-                });
-                recordTraceMarker({ kind: 'checkpoint-rewind', payload: { marker: 'checkpoint-rewind', checkpointId } });
-                opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
-                return true;
+            if (!enableFileCheckpointing) {
+                opts.onCompletionEvent?.('Rewind is not available unless file checkpointing is enabled.');
+                return;
             }
 
-            return false;
+            const checkpointId = command.checkpointId ?? lastCheckpointId;
+            if (!checkpointId) {
+                opts.onCompletionEvent?.('No checkpoint id is available yet. Send a normal message first, then try /rewind again.');
+                return;
+            }
+
+            if (!command.confirmed) {
+                opts.onCompletionEvent?.(
+                    [
+                        'Rewind is a destructive filesystem operation.',
+                        'It restores files to a previous checkpoint and may discard your local file edits.',
+                        '',
+                        'Important: Agent SDK rewind restores files only; it does not rewind the conversation.',
+                        '',
+                        `To confirm, re-run: /rewind ${checkpointId} --confirm`,
+                    ].join('\n'),
+                );
+                return;
+            }
+
+            const result: unknown = await response.rewindFiles?.(checkpointId, undefined);
+            if (result && typeof result === 'object' && 'canRewind' in result && result.canRewind === false) {
+                const error = 'error' in result && typeof result.error === 'string' ? result.error : 'Rewind failed';
+                opts.onCompletionEvent?.(error);
+                return;
+            }
+
+            emitMessage({
+                type: 'system',
+                subtype: 'happier',
+                happierTraceMarker: 'checkpoint-rewind',
+                checkpointId,
+            });
+            recordTraceMarker({ kind: 'checkpoint-rewind', payload: { marker: 'checkpoint-rewind', checkpointId } });
+            opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
+        };
+
+        const startForegroundTurn = () => {
+            idleInput.abort();
+            awaitingNextTurnStart = false;
+            didFinalizeTurn = false;
+            resetForegroundTurn();
+            foregroundTurn = createForegroundTurn();
         };
 
         const scheduleNextMessagePump = () => {
@@ -1664,53 +1704,99 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             nextMessagePump = (async () => {
                 try {
                     while (!abortSignal.aborted) {
-                        const nextOrAbort = deferredUntilForegroundTurnEnds ?? await Promise.race([
-                            opts.nextMessage(),
-                            waitForAbort(abortSignal),
+                        const waitingForTurn = foregroundTurn;
+                        const selection: PendingInputSelection = {
+                            signal: AbortSignal.any([abortSignal, waitingForTurn?.released.signal ?? idleInput.signal]),
+                            accepts: (action) => !waitingForTurn || action === 'steer' || action === 'interrupt_and_send',
+                        };
+                        const selected = await Promise.race([
+                            opts.nextMessage(selection).then((prompt) => {
+                                if (prompt) {
+                                    promptSettlements.track(prompt);
+                                    if (abortSignal.aborted) promptSettlements.rejectBeforeEffect(prompt);
+                                }
+                                return prompt;
+                            }),
+                            inputAborted,
                         ]);
-                        deferredUntilForegroundTurnEnds = null;
-                        if (nextOrAbort === ABORTED) {
+                        if (selected === ABORTED || abortSignal.aborted) return;
+                        if (!selected) {
+                            if (selection.signal.aborted) continue;
+                            endProviderInput();
                             return;
                         }
 
-                        const next: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null = nextOrAbort;
-                        if (!next) {
-                            messages.end();
-                            try {
-                                response?.close?.();
-                            } catch {
-                                // ignore
+                        const activeTurn = foregroundTurn;
+                        const action = selected.pendingProviderAction;
+                        const steerTargetIsUnavailable = () => !waitingForTurn
+                            || foregroundTurn !== waitingForTurn
+                            || waitingForTurn.closing;
+                        if (action === 'steer' && steerTargetIsUnavailable()) {
+                            promptSettlements.rejectBeforeEffect(selected, 'steering_unavailable');
+                            continue;
+                        }
+                        const prepare = selected.prepareForProvider;
+                        const finalize = prepare
+                            ? await prepareInput(selected, () => prepare(abortSignal))
+                            : null;
+                        if (finalize === ABORTED || abortSignal.aborted) return;
+                        if (finalize === PREPARATION_REJECTED) continue;
+
+                        if (action === 'interrupt_and_send' && activeTurn && foregroundTurn === activeTurn
+                            && (!waitingForTurn || waitingForTurn === activeTurn)) {
+                            const release = waitForForegroundRelease(activeTurn);
+                            const requested = await Promise.race([
+                                requestForegroundInterrupt(activeTurn, 'pending-interrupt-and-send'),
+                                release,
+                            ]);
+                            if (requested === false && !activeTurn.closing) {
+                                promptSettlements.rejectBeforeEffect(selected);
+                                continue;
                             }
-                            return;
+                            await release;
                         }
-                        promptSettlements.track(next);
-
-                        // The active pump exists only to consume an explicit provider action.
-                        // Preserve an ordinary queued row for the normal post-result turn rather
-                        // than silently turning it into in-flight steering input.
-                        if (foregroundTurnInterruptActive && next.pendingProviderAction === undefined) {
-                            deferredUntilForegroundTurnEnds = next;
-                            return;
+                        // Replay-seed finalization and live SDK settings belong to the replacement.
+                        while (action !== 'steer' && foregroundTurn && !abortSignal.aborted) {
+                            await waitForForegroundRelease(foregroundTurn);
                         }
-
-                        // A local command read after a result owns a new launcher turn, but an
-                        // explicit action during provider work must not complete that active turn.
-                        const completesLocalTurn = !foregroundTurnInterruptActive;
-                        if (await handleFileCheckpointCommand(next)) {
-                            if (completesLocalTurn) await opts.onReady();
+                        if (abortSignal.aborted) return;
+                        if (action === 'steer' && steerTargetIsUnavailable()) {
+                            promptSettlements.rejectBeforeEffect(selected, 'steering_unavailable');
                             continue;
                         }
 
-                        const nextSpecial = parseSpecialCommand(next.message);
-                        if (nextSpecial.type === 'clear') {
-                            await completeClaudeRemoteClear(opts, () => promptSettlements.accept(next));
-                            messages.end();
-                            try {
-                                response?.close?.();
-                            } catch {
-                                // ignore
-                            }
+                        const next = finalize ? await prepareInput(selected, finalize) : selected;
+                        if (next === ABORTED || abortSignal.aborted) return;
+                        if (next === PREPARATION_REJECTED) continue;
+                        promptSettlements.replaceUnsubmitted(selected, next);
+                        if (!next) {
+                            endProviderInput();
                             return;
+                        }
+                        const startsTurn = next.pendingProviderAction !== 'steer';
+                        while (startsTurn && foregroundTurn && !abortSignal.aborted) {
+                            await waitForForegroundRelease(foregroundTurn);
+                        }
+                        if (abortSignal.aborted) return;
+                        if (!startsTurn && steerTargetIsUnavailable()) {
+                            promptSettlements.rejectBeforeEffect(next, 'steering_unavailable');
+                            continue;
+                        }
+                        const nextSpecial = parseSpecialCommand(next.message);
+                        const localCommand = nextSpecial.type === 'clear' ? { type: 'clear' } as const
+                            : parseCheckpointsCommand(next.message) ?? parseRewindCommand(next.message);
+                        if (localCommand) {
+                            const completesLocalTurn = !foregroundTurn;
+                            if (startsTurn) await opts.onProviderPromptStarted?.(next.mode, next.userMessageLocalIds ?? []);
+                            if (abortSignal.aborted) return;
+                            if (localCommand.type === 'clear') {
+                                await completeClaudeRemoteClear(opts, () => promptSettlements.accept(next));
+                                endProviderInput();
+                                return;
+                            }
+                            await handleFileCheckpointCommand(next, localCommand);
+                            if (completesLocalTurn && !foregroundTurn) await opts.onReady();
+                            continue;
                         }
 
                         mode = next.mode;
@@ -1735,40 +1821,27 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             continue;
                         }
 
+                        if (startsTurn) {
+                            await opts.onBeforeProviderPrompt?.();
+                            // Claude can begin an autonomous reaction while this prompt's settings
+                            // or credentials are being prepared. The native turn retains ownership
+                            // until its own result, even if this batch was collected while idle.
+                            while (foregroundTurn && !abortSignal.aborted) {
+                                await waitForForegroundRelease(foregroundTurn);
+                            }
+                        }
+                        if (abortSignal.aborted) return;
+                        if (!startsTurn && steerTargetIsUnavailable()) {
+                            promptSettlements.rejectBeforeEffect(next, 'steering_unavailable');
+                            continue;
+                        }
+                        lastTurnFlushSummary = null;
+                        if (startsTurn) startForegroundTurn();
                         if (nextSpecial.type === 'compact') {
                             isCompactCommand = true;
                             emitManualCompactionStarted();
                         }
 
-                        const pendingProviderAction = next.pendingProviderAction;
-                        if (pendingProviderAction === 'interrupt_and_send') {
-                            const interrupt = (response as any)?.interrupt;
-                            if (typeof interrupt !== 'function') {
-                                promptSettlements.rejectBeforeEffect(next);
-                                continue;
-                            }
-                            opts.onInFlightSteerAvailabilityChange?.(false);
-                            try {
-                                didRequestTurnInterrupt = true;
-                                deferredInterruptedReason = deferredInterruptedReason ?? 'pending-interrupt-and-send';
-                                awaitingRequestedTurnInterruptResult = true;
-                                requestedInterruptPromptUuid = promptSettlements.latestSubmittedPromptUuid();
-                                await interrupt.call(response);
-                                cleanupBufferedAssistantMessages?.(null);
-                                await flushStreamedTranscriptWriter('abort', 'pending-interrupt-and-send');
-                            } catch {
-                                awaitingRequestedTurnInterruptResult = false;
-                                promptSettlements.rejectBeforeEffect(next);
-                                opts.onInFlightSteerAvailabilityChange?.(true);
-                                continue;
-                            }
-                        }
-
-                        if (pendingProviderAction !== 'steer') {
-                            if (opts.onBeforeProviderPrompt) await opts.onBeforeProviderPrompt();
-                            resetForegroundTurn();
-                        }
-                        foregroundTurnInterruptActive = true;
                         messages.push({
                             type: 'user',
                             uuid: promptSettlements.submit(next),
@@ -1780,8 +1853,10 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             },
                         });
 
+                        const turnStarted = startsTurn ? opts.onProviderPromptStarted?.(next.mode, next.userMessageLocalIds ?? []) : undefined;
                         updateThinking(true);
                         opts.onInFlightSteerAvailabilityChange?.(true);
+                        await turnStarted;
                     }
                 } finally {
                     nextMessagePump = null;
@@ -1789,21 +1864,42 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             })();
         };
 
-        const finalizeCurrentTurn = async (params?: { completionEvent?: ClaudeCompletionEvent }) => {
+        const beginForegroundSettlement = () => {
+            const turn = foregroundTurn;
+            if (turn) turn.closing = true;
+            opts.onInFlightSteerAvailabilityChange?.(false);
+            return turn;
+        };
+
+        const finishForegroundSettlement = async (
+            turn: typeof foregroundTurn,
+            outcome?: 'interrupted',
+        ) => {
+            if (outcome) {
+                // The Session publishes turn_aborted before the thinking edge can complete it.
+                await opts.onReady(outcome);
+                releaseThinkingWithoutResult('cancelled');
+            } else {
+                await opts.onReady();
+            }
+            if (foregroundTurn === turn) {
+                idleInput = new AbortController();
+                foregroundTurn = null;
+            }
+            turn?.released.abort();
+            scheduleNextMessagePump();
+        };
+
+        const finalizeCurrentTurn = async (params?: {
+            completionEvent?: ClaudeCompletionEvent;
+            publishResultFallback?: () => void;
+        }) => {
             if (didFinalizeTurn) return;
             didFinalizeTurn = true;
             awaitingNextTurnStart = true;
-            foregroundTurnInterruptActive = false;
-            opts.onInFlightSteerAvailabilityChange?.(false);
-            foregroundTaskInterruptId = null;
+            const settledTurn = beginForegroundSettlement();
             updateThinking(false);
-            const interruptedReason = deferredInterruptedReason;
-            deferredInterruptedReason = null;
-            if (typeof interruptedReason === 'string' && interruptedReason.trim().length > 0) {
-                lastTurnFlushSummary = await flushStreamedTranscriptWriter('abort', interruptedReason);
-            } else {
-                lastTurnFlushSummary = await flushStreamedTranscriptWriter('turn-end');
-            }
+            lastTurnFlushSummary = await flushStreamedTranscriptWriter('turn-end');
             turnDiagnostics.didDurablyFlushAssistantTextThisTurn = lastTurnFlushSummary?.assistantRoot.didDurablyFlush === true;
             logger.debug('[claudeRemoteAgentSdk] Turn summary', {
                 ...turnDiagnostics,
@@ -1818,19 +1914,20 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             if (params?.completionEvent) {
                 opts.onCompletionEvent?.(params.completionEvent);
             }
-            await opts.onReady();
-            scheduleNextMessagePump();
+            params?.publishResultFallback?.();
+            await finishForegroundSettlement(settledTurn);
         };
 
-        const reconcileRuntimeActivityForResult = async () => {
-            foregroundTurnInterruptActive = false;
-            opts.onInFlightSteerAvailabilityChange?.(false);
-            foregroundTaskInterruptId = null;
+        const reconcileRuntimeActivityForResult = async (interruptedReason?: ForegroundInterrupt['reason']) => {
             if (!hasActiveProviderTasks()) {
                 detachedTaskInterruptId = null;
             }
-            updateThinking(false);
-            lastTurnFlushSummary = await flushStreamedTranscriptWriter('turn-end');
+            if (interruptedReason) {
+                lastTurnFlushSummary = await flushStreamedTranscriptWriter('abort', interruptedReason);
+            } else {
+                updateThinking(false);
+                lastTurnFlushSummary = await flushStreamedTranscriptWriter('turn-end');
+            }
             turnDiagnostics.didDurablyFlushAssistantTextThisTurn = lastTurnFlushSummary?.assistantRoot.didDurablyFlush === true;
             logger.debug('[claudeRemoteAgentSdk] Turn result summary', {
                 ...turnDiagnostics,
@@ -1847,12 +1944,16 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             resetTurnDiagnostics();
         };
 
-        const releaseCurrentTurnForResult = async () => {
+        const releaseCurrentTurnForResult = async (params: {
+            interruptedReason?: ForegroundInterrupt['reason'];
+            publishResultFallback?: () => void;
+        }) => {
             if (didFinalizeTurn || didReleaseTurnForResult) return;
             didReleaseTurnForResult = true;
-            await reconcileRuntimeActivityForResult();
-            await opts.onReady();
-            scheduleNextMessagePump();
+            const settledTurn = beginForegroundSettlement();
+            await reconcileRuntimeActivityForResult(params.interruptedReason);
+            params.publishResultFallback?.();
+            await finishForegroundSettlement(settledTurn, params.interruptedReason ? 'interrupted' : undefined);
         };
 
         const finalizeSubagentTurn = async () => {
@@ -1870,13 +1971,11 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             options: { flushSubagent: boolean },
         ): Promise<boolean> => {
             const taskId = activity.taskId;
+            if (foregroundTurn?.taskId === taskId) foregroundTurn.taskId = null;
             publishClaudeProviderTaskRuntimeActivity({
                 ...runtimeActivityEffectParams,
                 activity,
             });
-            if (taskId === foregroundTaskInterruptId) {
-                foregroundTaskInterruptId = null;
-            }
             if (taskId === detachedTaskInterruptId) {
                 detachedTaskInterruptId = resolveReplacementProviderTaskInterruptId(taskId);
             }
@@ -1884,6 +1983,13 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 await finalizeSubagentTurn();
             }
             return true;
+        };
+
+        const reopenForegroundTurn = async (): Promise<void> => {
+            startForegroundTurn();
+            await opts.onProviderPromptStarted?.();
+            updateThinking(true);
+            opts.onInFlightSteerAvailabilityChange?.(true);
         };
 
         opts.onInFlightSteerAvailabilityChange?.(true);
@@ -1951,6 +2057,17 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 const raw = (message as any).type;
                 return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : 'unknown';
             })();
+            if (
+                !isAcceptedPromptEcho
+                && foregroundTurn?.interrupt
+                && message?.parent_tool_use_id == null
+                && !isReplaySdkMessage(message)
+                && typeof message?.session_id === 'string'
+                && providerActivityLedger.isOwnedSessionId(message.session_id)
+                && isClaudeRequestInterruptedMessage(message)
+            ) {
+                foregroundTurn.interrupt.observedInterruption = true;
+            }
             shapeLogger.log(`inbound:${inboundType}`, message);
             if (inboundType === 'stream_event') {
                 turnDiagnostics.streamEventCount += 1;
@@ -2003,22 +2120,16 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 // Resume can emit an earlier result before processing the supplied prompt.
                 // A new live root message proves foreground work restarted; late deltas and
                 // child output alone must not reopen an already completed turn.
-                if (
-                    (didReleaseTurnForResult || didFinalizeTurn)
-                    && !isReplaySdkMessage(message)
+                const isLiveOwnedRootStreamEvent = (
+                    !isReplaySdkMessage(message)
                     && message.parent_tool_use_id === null
                     && typeof message.session_id === 'string'
                     && message.session_id.trim().length > 0
                     && providerActivityLedger.isOwnedSessionId(message.session_id)
-                    && message.event?.type === 'message_start'
-                ) {
-                    awaitingNextTurnStart = false;
-                    didFinalizeTurn = false;
-                    resetForegroundTurn();
-                    foregroundTurnInterruptActive = true;
-                    await opts.onProviderPromptStarted?.();
-                    updateThinking(true);
-                    opts.onInFlightSteerAvailabilityChange?.(true);
+                );
+                const streamEventType = message.event?.type;
+                if (isLiveOwnedRootStreamEvent && !foregroundTurn && streamEventType === 'message_start') {
+                    await reopenForegroundTurn();
                 }
                 const clearFinalizeGuardForNextTurnStart = () => {
                     // Claude can emit the next turn's assistant output exclusively via stream_event
@@ -2267,6 +2378,16 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 const deduped = stripSeenToolBlocksFromMessage(sdkMessage, seen);
                 if (!deduped) continue;
 
+                // Reopen before publication accounting so the reset clears only the previous turn's evidence.
+                const isLiveOwnedRootToolUseAssistant = isLiveOwnedRootAssistantToolUseMessage(
+                    message,
+                    deduped,
+                    (sessionId) => providerActivityLedger.isOwnedSessionId(sessionId),
+                );
+                if (isLiveOwnedRootToolUseAssistant && !foregroundTurn) {
+                    await reopenForegroundTurn();
+                }
+
                 let messageToEmit = deduped;
                 if (incomingMessageType === 'assistant' && streamedTranscriptWriter) {
                     const { assistantText, thinkingText } = extractAssistantAndThinkingTextFromAssistantMessage(deduped);
@@ -2335,21 +2456,23 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     : providerTaskFacts?.interruptTarget ?? null;
                 if (providerTaskInterruptTarget?.type === 'active') {
                     const taskId = providerTaskInterruptTarget.taskId;
-                    const previousDetachedTaskId: string | null = detachedTaskInterruptId;
-                    detachedTaskInterruptId = taskId;
-                    if (
-                        foregroundTurnInterruptActive
-                        && !foregroundTaskInterruptId
-                        && taskId !== previousDetachedTaskId
-                    ) {
-                        foregroundTaskInterruptId = taskId;
+                    const activity = providerTaskFacts?.activity;
+                    // Only a new root task started after the SDK took this prompt can belong
+                    // to it. Progress on detached work cannot transfer it to a new turn.
+                    if (foregroundTurn && !foregroundTurn.taskId && messages.queueSize === 0
+                        && activity?.type === 'started' && activity.admission === 'known-only'
+                        && !activity.parentTaskId && message.is_backgrounded !== true
+                        && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
+                        && taskId !== detachedTaskInterruptId) {
+                        foregroundTurn.taskId = taskId;
                     }
+                    detachedTaskInterruptId = taskId;
                 } else if (
                     providerTaskInterruptTarget?.type === 'terminal'
                     && providerTaskFacts?.activity === null
                 ) {
                     const taskId = providerTaskInterruptTarget.taskId;
-                    if (foregroundTaskInterruptId === taskId) foregroundTaskInterruptId = null;
+                    if (foregroundTurn?.taskId === taskId) foregroundTurn.taskId = null;
                     if (detachedTaskInterruptId === taskId) {
                         detachedTaskInterruptId = resolveReplacementProviderTaskInterruptId(taskId);
                     }
@@ -2380,9 +2503,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
 
                     if (subtype === 'init' || subtype === 'compact_boundary') {
                         if (system.session_id) {
-                            const transcriptPath = latestClaudeSessionId === system.session_id && latestTranscriptPath
-                                ? latestTranscriptPath
-                                : join(getProjectPath(opts.path, claudeConfigDir), `${system.session_id}.jsonl`);
+                            const transcriptPath = latestClaudeSessionId === system.session_id ? latestTranscriptPath : null;
                             logger.debug(
                                 subtype === 'compact_boundary'
                                     ? '[claudeRemoteAgentSdk] Compact boundary'
@@ -2393,8 +2514,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                                 },
                             );
                             recordSessionFound(system.session_id, {
-                                transcript_path: transcriptPath,
-                                transcriptPath,
+                                ...(transcriptPath ? { transcript_path: transcriptPath, transcriptPath } : {}),
                                 ...(subtype === 'compact_boundary' ? { source: 'compact' } : {}),
                             });
                         }
@@ -2441,7 +2561,12 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 }
                 if (msg.message?.role === 'user' && Array.isArray(msg.message.content)) {
                     for (const c of msg.message.content) {
-                        if (c.type === 'tool_result' && c.tool_use_id && opts.isAborted(c.tool_use_id)) {
+                        if (
+                            c.type === 'tool_result'
+                            && c.tool_use_id
+                            && opts.isAborted(c.tool_use_id)
+                            && !foregroundTurn?.interrupt
+                        ) {
                             logger.debug('[claudeRemoteAgentSdk] Tool aborted, exiting claudeRemoteAgentSdk');
                             didEndForegroundByAbort = true;
                             return;
@@ -2471,30 +2596,36 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 if (!resultAdmission.ownsForeground && !resultAdmission.retainForeground) {
                     continue;
                 }
-                // A requested interrupt is answered only by its own turn's result. A late result for a
-                // prompt submitted before the interrupted one leaves it pending; a result for a later
-                // prompt means the interrupted turn is over without that answer.
-                const interruptRelation = awaitingRequestedTurnInterruptResult
-                    ? promptSettlements.relateResultToPrompt(message, requestedInterruptPromptUuid)
-                    : null;
-                const didRequestThisResult = interruptRelation === 'answers';
-                if (interruptRelation !== 'earlier') awaitingRequestedTurnInterruptResult = false;
                 const failure = readAgentSdkResultFailure(message);
                 // Decided once on arrival (admitResult), before the failure taps above.
                 const resultForLatestPrompt = resultAdmission.forLatestPrompt;
                 const retainForeground = resultAdmission.retainForeground;
-                const isRequestedExecutionInterrupt = didRequestThisResult && message.subtype === 'error_during_execution';
                 const isProviderApiErrorResult = failure !== null && !isAgentSdkExecutionFailureResult(message);
-                if (failure && !retainForeground) {
-                    if (isRequestedExecutionInterrupt) {
-                        if (!didFinalizeTurn) {
-                            // The requested interrupt's own result may arrive before the interrupt
-                            // acknowledgment: it is that turn's cancellation, never its completion.
-                            releaseThinkingWithoutResult('cancelled');
-                            await releaseCurrentTurnForResult();
+                const resultTurn = foregroundTurn;
+                const interrupt = resultTurn?.interrupt;
+                // The result can beat the request acknowledgment. Native prompt attribution
+                // binds an execution error to the request even when the SDK varies its wording.
+                let interruptedReason: ForegroundInterrupt['reason'] | undefined;
+                if (resultTurn && interrupt && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) {
+                    const relation = promptSettlements.relateResultToPrompt(message, interrupt.promptUuid);
+                    if (relation === 'earlier') {
+                        // An interruption marker preceding this result belongs to the older prompt.
+                        interrupt.observedInterruption = false;
+                    } else {
+                        resultTurn.interrupt = null;
+                        if (relation === 'answers' && (interrupt.observedInterruption || message.subtype === 'error_during_execution')) {
+                            didRequestTurnInterrupt = true;
+                            interruptedReason = interrupt.reason;
                         }
-                        continue;
                     }
+                }
+                if (interruptedReason && !retainForeground) {
+                    isCompactCommand = false;
+                    activeCompactionLifecycleId = null;
+                    await releaseCurrentTurnForResult({ interruptedReason });
+                    continue;
+                }
+                if (failure && !retainForeground) {
                     // This result is bound to the foreground turn (not replayed, and no submitted prompt
                     // still awaits its own result). Fail that turn BEFORE reconcile/release settles
                     // thinking, which would otherwise publish task_complete (completed) first.
@@ -2505,19 +2636,20 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         );
                     }
                     if (!isProviderApiErrorResult) {
+                        beginForegroundSettlement();
                         await reconcileRuntimeActivityForResult();
                         throw new Error(failure);
                     }
                     // The provider answered with an error, not work. The query stays usable
                     // (usage-limit recovery owns any switch); the failed turn is released below.
                 }
-                if (failure && !isRequestedExecutionInterrupt && !isProviderApiErrorResult) opts.onCompletionEvent?.(failure);
+                if (failure && !interruptedReason && !isProviderApiErrorResult) opts.onCompletionEvent?.(failure);
                 if (!failure && !retainForeground && resultForLatestPrompt && !didFinalizeTurn && !didReleaseTurnForResult) {
                     opts.onResultBoundCompletion?.();
                 }
 
                 const resultText = extractResultText(message);
-                if (!streamedTranscriptWriter && !didPublishAssistantTextThisTurn && resultText) {
+                if (!interruptedReason && !streamedTranscriptWriter && !didPublishAssistantTextThisTurn && resultText) {
                     const { key, sessionId, parentToolUseId } = buildBufferedStreamEventAssistantMessageKey(message);
                     bufferedStreamEventAssistantMessages.set(key, {
                         sessionId,
@@ -2532,8 +2664,10 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 if (retainForeground) {
                     // Preserve output from earlier or partially answered work until the submitted
                     // prompts have outcomes. Session backlog alone does not identify those prompts.
-                    lastTurnFlushSummary = await flushStreamedTranscriptWriter('turn-end');
-                    maybeEmitResultAssistantFallback(message, resultText);
+                    lastTurnFlushSummary = interruptedReason
+                        ? await flushStreamedTranscriptWriter('abort', interruptedReason)
+                        : await flushStreamedTranscriptWriter('turn-end');
+                    if (!interruptedReason) maybeEmitResultAssistantFallback(message, resultText);
                     if (!didReleaseTurnForResult && !didFinalizeTurn) resetForegroundTurn();
                     if (isCompactCommand) {
                         emitCompactionCompleted();
@@ -2546,7 +2680,12 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     continue;
                 }
 
-                if (!didFinalizeTurn) {
+                const publishResultFallback = () => {
+                    maybeEmitResultAssistantFallback(message, resultText);
+                };
+                if (didFinalizeTurn || didReleaseTurnForResult) {
+                    publishResultFallback();
+                } else {
                     if (isCompactCommand) {
                         isCompactCommand = false;
                         await finalizeCurrentTurn({
@@ -2554,17 +2693,12 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                                 lifecycleId: activeCompactionLifecycleId ?? nextCompactionLifecycleId(),
                                 source: 'provider-event',
                             }),
+                            publishResultFallback,
                         });
                         activeCompactionLifecycleId = null;
                     } else {
-                        await releaseCurrentTurnForResult();
+                        await releaseCurrentTurnForResult({ publishResultFallback });
                     }
-                }
-
-                maybeEmitResultAssistantFallback(message, resultText);
-
-                if (didFinalizeTurn) {
-                    continue;
                 }
             }
         }
@@ -2604,6 +2738,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         }
         throw e;
     } finally {
+        const cancelled = didEndForegroundByAbort || abortSignal.aborted;
+        abortController.abort();
         disposeProviderMessageObservation?.();
         await opts.setPermissionModeApplier?.(null);
         opts.onInFlightSteerAvailabilityChange?.(false);
@@ -2615,12 +2751,11 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 reason: 'claude_agent_sdk_stream_finalized',
             });
         }
-        releaseThinkingWithoutResult(didEndForegroundByAbort || abortSignal.aborted ? 'cancelled' : 'failed');
+        releaseThinkingWithoutResult(cancelled ? 'cancelled' : 'failed');
         cleanupBufferedAssistantMessages?.(null);
 
         await flushStreamedTranscriptWriter('abort', 'runner-finalize');
 
-        abortController.abort();
         await swallowOptionalPromise(nextMessagePump);
 
         try {

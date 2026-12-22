@@ -6,6 +6,7 @@ import {
   isPerSessionConnectedServiceAuthGroupStrategy,
   isConnectedServiceQuotaObservationFresh,
   isConnectedServiceCredentialHealthStatusUsable,
+  type ConnectedServiceAuthGroupMemberStateV1,
   type ConnectedServiceCredentialHealthStatusV1,
   type ProviderAccountSubscriptionV1,
   type ConnectedServiceAuthGroupPolicyV1 as ProtocolConnectedServiceAuthGroupPolicyV1,
@@ -95,7 +96,7 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   creditsAvailable?: boolean;
 }>;
 
-export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<{
+export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<Pick<ConnectedServiceAuthGroupMemberStateV1, 'lastObservedPlanType'> & {
   subscription?: ProviderAccountSubscriptionV1;
   credentialHealthStatus?: ConnectedServiceCredentialHealthStatusV1 | null;
   cooldownStartedAtMs?: number | null;
@@ -349,6 +350,24 @@ function isQuotaSnapshotWithinFreshnessWindow(
   });
 }
 
+function elapsedExhaustedMeters(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
+  nowMs: number,
+) {
+  return (snapshot.meters ?? []).filter((meter) => (
+    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter)
+    && meter.resetAtMs !== null && meter.resetAtMs > snapshot.capturedAtMs && meter.resetAtMs <= nowMs
+  ));
+}
+
+/** True when a recorded exhaustion has passed its reset time, so the snapshot no longer says anything about the account. */
+export function quotaSnapshotHasElapsedExhaustedAllowance(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null | undefined,
+  nowMs: number,
+): boolean {
+  return snapshot ? elapsedExhaustedMeters(snapshot, nowMs).length > 0 : false;
+}
+
 /** An elapsed allowance is unknown, never positive recovery proof. No reset means
  * the observed exhaustion still applies; age alone cannot invent replenishment. */
 function ageElapsedExhaustedAllowances(
@@ -356,10 +375,7 @@ function ageElapsedExhaustedAllowances(
   nowMs: number,
 ): ConnectedServiceAuthGroupQuotaSnapshot | null {
   if (!snapshot) return null;
-  const expired = (snapshot.meters ?? []).filter((meter) => (
-    (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter)
-    && meter.resetAtMs !== null && meter.resetAtMs <= nowMs
-  ));
+  const expired = elapsedExhaustedMeters(snapshot, nowMs);
   if (expired.length === 0) return snapshot;
   return { ...snapshot, exhausted: false, effectiveRemainingPercent: null,
     meters: snapshot.meters?.map((meter) => expired.includes(meter) ? { ...meter, remainingPct: null } : meter),
@@ -872,11 +888,15 @@ function selectForModelScopedQuota(params: ConnectedServiceAuthGroupCandidateSel
       continue;
     }
     if (!params.allowCurrentProfileRetry && params.activeProfileId === member.profileId) {
-      excluded.push({ profileId: member.profileId, reason: 'current_active' });
+      const retryAtMs = hardLimitRecovery ? resolveQuotaRuntimeExhaustion(effectiveState, params.nowMs)
+        ?? resolveRecentLimiterRetry({ state: effectiveState, policy: params.policy, nowMs: params.nowMs })?.retryAtMs : undefined;
+      excluded.push({ profileId: member.profileId, reason: 'current_active',
+        ...(retryAtMs == null ? {} : { retryAtMs }) });
       decisionTraceCandidates.push({
         profileId: member.profileId,
         decision: 'excluded',
         exclusionReason: 'current_active',
+        ...(retryAtMs == null ? {} : { retryAtMs }),
         quotaEvidence,
       });
       continue;

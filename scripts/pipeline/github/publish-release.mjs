@@ -345,6 +345,7 @@ async function main() {
       assets: { type: 'string', default: '' },
       'assets-dir': { type: 'string', default: '' },
       clobber: { type: 'string', default: 'false' },
+      'preserve-assets': { type: 'string', default: '' },
       'prune-assets': { type: 'string', default: 'false' },
       'release-message': { type: 'string', default: '' },
       'dry-run': { type: 'boolean', default: false },
@@ -529,7 +530,11 @@ async function main() {
     const releaseApi = `repos/${repo}/releases/tags/${tag}`;
     let assetIds = '';
     try {
-      assetIds = run('gh', ['api', releaseApi, '--jq', '.assets[].id'], { env: ghEnv, dryRun }).trim();
+      const preserved = String(values['preserve-assets'] ?? '').split('\n').filter(Boolean);
+      const query = preserved.length
+        ? `.assets[] | select(.name as $name | ${JSON.stringify(preserved)} | index($name) | not) | .id`
+        : '.assets[].id';
+      assetIds = run('gh', ['api', releaseApi, '--jq', query], { env: ghEnv, dryRun }).trim();
     } catch {
       assetIds = '';
     }

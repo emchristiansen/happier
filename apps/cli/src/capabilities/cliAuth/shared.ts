@@ -18,6 +18,7 @@ export async function runCliCommandBestEffort(params: Readonly<{
   resolvedPath: string;
   args: string[];
   timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
 }>): Promise<Readonly<{ ok: boolean; stdout: string; stderr: string; exitCode: number | null }>> {
   // Eric, 2026-12-09: timeouts are at least 60 s (the default was 1 s).
   const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : TIMEOUT_FLOOR_MS;
@@ -42,6 +43,7 @@ export async function runCliCommandBestEffort(params: Readonly<{
 
       const { stdout, stderr } = await execFileAsync(runtimeExecutable, [params.resolvedPath, ...params.args], {
         timeout: timeoutMs,
+        env: params.env,
         windowsHide: true,
       });
       return { ok: true, stdout: asString(stdout), stderr: asString(stderr), exitCode: 0 };
@@ -55,6 +57,7 @@ export async function runCliCommandBestEffort(params: Readonly<{
       });
       const { stdout, stderr } = await execFileAsync(invocation.command, invocation.args, {
         timeout: timeoutMs,
+        env: params.env,
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       });
@@ -63,6 +66,7 @@ export async function runCliCommandBestEffort(params: Readonly<{
 
     const { stdout, stderr } = await execFileAsync(params.resolvedPath, params.args, {
       timeout: timeoutMs,
+      env: params.env,
       windowsHide: true,
     });
     return { ok: true, stdout: asString(stdout), stderr: asString(stderr), exitCode: 0 };

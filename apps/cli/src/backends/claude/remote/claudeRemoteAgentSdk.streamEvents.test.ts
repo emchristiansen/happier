@@ -1,3 +1,4 @@
+import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
 import type { Query, SDKMessage, SDKAssistantMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -363,14 +364,24 @@ describe('claudeRemoteAgentSdk stream events', () => {
     it('interrupts the active Agent SDK turn before streaming an exact interrupt-and-send action', async () => {
         let nextMessageCall = 0;
         let didInterrupt = false;
+        let noteInterrupt!: () => void;
+        const interrupted = new Promise<void>((resolve) => { noteInterrupt = resolve; });
         let interruptObservedBeforeSecondPrompt = false;
         const interrupt = vi.fn(async () => {
             didInterrupt = true;
+            noteInterrupt();
         });
         const createQuery = vi.fn((params: any) => ({
             async *[Symbol.asyncIterator]() {
                 const promptIterator = (params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
                 await promptIterator.next();
+                await interrupted;
+                yield {
+                    type: 'result',
+                    subtype: 'error_during_execution',
+                    is_error: true,
+                    result: 'Request interrupted by user',
+                } as any;
                 const timeout = Symbol('timeout');
                 const second = await Promise.race([
                     promptIterator.next(),
@@ -379,12 +390,6 @@ describe('claudeRemoteAgentSdk stream events', () => {
                 if (second !== timeout && !second.done) {
                     interruptObservedBeforeSecondPrompt = didInterrupt;
                 }
-                yield {
-                    type: 'result',
-                    subtype: 'error_during_execution',
-                    is_error: true,
-                    result: 'Request interrupted by user',
-                } as any;
                 yield { type: 'result' } as any;
             },
             interrupt,
@@ -2438,7 +2443,13 @@ describe('claudeRemoteAgentSdk stream events', () => {
         });
 
         let call = 0;
-        const nextMessage = vi.fn(async () => {
+        const nextMessage = vi.fn(async (selection?: PendingInputSelection) => {
+            if (selection && !selection.accepts(undefined)) {
+                if (!selection.signal.aborted) {
+                    await new Promise<void>((resolve) => selection.signal.addEventListener('abort', () => resolve(), { once: true }));
+                }
+                return null;
+            }
             call++;
             if (call === 1) {
                 return { message: '/compact', mode: makeMode({ claudeRemoteAgentSdkEnabled: true }) };
@@ -2468,7 +2479,6 @@ describe('claudeRemoteAgentSdk stream events', () => {
 
         try {
             await vi.waitFor(() => {
-                expect(nextMessage).toHaveBeenCalledTimes(4);
                 expect(receivedPrompts).toEqual([
                     [{ type: 'text', text: '/compact' }],
                     [{ type: 'text', text: 'follow-up after compaction' }],

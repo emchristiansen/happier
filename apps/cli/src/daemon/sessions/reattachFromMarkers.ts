@@ -17,6 +17,7 @@ import {
   SessionRunnerRespawnDescriptorV1Schema,
 } from '../processSupervision/sessionRunnerRespawnDescriptor';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
+import { readNonBlankDirectory } from '@/agent/runtime/resolveRequestedSessionDirectory';
 import { resolveSessionRuntimeSnapshot } from './runtimeSnapshot/resolveSessionRuntimeSnapshot';
 
 import type { TrackedSession } from '../types';
@@ -68,7 +69,7 @@ function shouldRecoverMarkerlessDaemonSpawnedSessions(env: NodeJS.ProcessEnv = p
 function buildRecoveredSpawnOptions(
   processInfo: Readonly<{ command: string; cwd?: string; environmentVariables?: Record<string, string> }>,
 ): SpawnSessionOptions | undefined {
-  const directory = typeof processInfo.cwd === 'string' ? processInfo.cwd.trim() : '';
+  const directory = readNonBlankDirectory(processInfo.cwd);
   const backendTarget = extractBackendTargetFromCommand(processInfo.command);
   if (!directory || !backendTarget) {
     return undefined;

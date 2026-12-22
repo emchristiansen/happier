@@ -873,9 +873,22 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         return;
       }
       const next = queue[0];
-      const interruptAfterCustody = next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running';
       const isSteerDelivery = next.pendingProviderAction === 'steer'
         || next.pendingRequestedAction?.kind === 'steer_now';
+      // Let a new idle turn reach Enter even when a previous steer hook is late.
+      // Claude can consume queued steers as plain user rows with only provider-generated IDs.
+      // Keep that evidence attributable when multiple Pending rows normalize to the same text.
+      if ((isSteerDelivery || turnState === 'running') && (terminalCustody.length > 0 || submittedSteerAcceptances.length > 0)) {
+        const promptText = normalizePromptText(next.message);
+        const matches = ({ batch }: PendingProviderAcceptance<Mode>) => normalizePromptText(batch.message) === promptText;
+        if (promptText && (terminalCustody.some(matches) || submittedSteerAcceptances.some(matches))) {
+          lastDeferredReason = 'matching_prompt_awaiting_provider_acceptance';
+          clearCurrentHeadBlocker();
+          headInputState = 'waiting_for_readiness';
+          return;
+        }
+      }
+      const interruptAfterCustody = next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running';
       const isConditionalSteer = isConditionalPendingSteerClaim({
         requestedAction: next.pendingRequestedAction,
         providerAction: next.pendingProviderAction,
@@ -1218,10 +1231,14 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     },
     async confirmPromptAcceptedByProviderIf(matcher, evidence = 'transcript') {
       try {
-        return await confirmPromptAcceptedByProviderMatching(matcher, {
+        const confirmed = await confirmPromptAcceptedByProviderMatching(matcher, {
           includeTerminalCustody: true,
           evidence,
         });
+        if (confirmed && lastDeferredReason === 'matching_prompt_awaiting_provider_acceptance') {
+          scheduleRetryDrain(0);
+        }
+        return confirmed;
       } finally {
         notifyPendingQueuePumpStateChangedIfNeeded();
         publishPendingInputInterruptAndRunLocalId();

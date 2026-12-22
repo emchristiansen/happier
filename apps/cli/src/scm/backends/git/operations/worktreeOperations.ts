@@ -19,7 +19,7 @@ import type { ScmBackendContext } from '../../../types';
 import { runScmCommand } from '../../../runtime';
 import { buildScmNonInteractiveEnv } from '../../shared/nonInteractiveEnv';
 import { mapGitErrorCode } from '../remote';
-import { resolveGitMainWorktreePath } from '../checkoutIdentity';
+import { readGitWorktreeRoot, resolveGitMainWorktreePath } from '../checkoutIdentity';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 function normalizeBaseRef(value: string | null | undefined): string | null {
@@ -33,23 +33,17 @@ function normalizeBranchMode(value: string | null | undefined): 'new' | 'existin
     return value === 'existing' ? 'existing' : 'new';
 }
 
-function trimCommandOutput(value: string | null | undefined): string {
-    return String(value ?? '').trim();
-}
-
 async function resolveCreateWorktreePaths(context: ScmBackendContext): Promise<{
     sourceRootPath: string;
     repositoryRootPath: string;
 }> {
-    const sourceRootResult = await runScmCommand({
-        bin: 'git',
+    const sourceRootResult = await readGitWorktreeRoot({
         cwd: context.cwd,
-        args: ['rev-parse', '--show-toplevel'],
         timeoutMs: TIMEOUT_FLOOR_MS,
         env: buildScmNonInteractiveEnv(),
     });
     const sourceRootPath = sourceRootResult.success
-        ? trimCommandOutput(sourceRootResult.stdout) || context.cwd
+        ? sourceRootResult.path || context.cwd
         : context.cwd;
 
     const worktreesResult = await runScmCommand({
