@@ -8,7 +8,7 @@ import { createConnectedServiceSwitchDeferralQueue } from '@/daemon/connectedSer
 import { requestConnectedServiceSessionRestartSignal } from '@/daemon/connectedServices/sessionAuthSwitch/requestConnectedServiceSessionRestartSignal';
 import { resolveSessionRunnerActivityDisabledReason } from '@/daemon/sessionRunnerRuntime/resolveActivityDisabledReason';
 import { createRestartCompletionWaiters } from './completionWaiters';
-import { requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './requestPlannedRunnerRestart';
+import { type PendingRunnerRestart, requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './requestPlannedRunnerRestart';
 import { restartSessionRunnerOnCurrentRuntime } from './restartSessionRunnerOnCurrentRuntime';
 import { restartStaleSessionRunnersAfterDaemonStart } from './restartStaleRunnersAfterDaemonStart';
 import { applyTrackedSessionTurnLifecycle } from '@/daemon/sessions/applyTrackedSessionTurnLifecycle';
@@ -283,11 +283,17 @@ it.each(['idless', 'untracked', 'failed submission', 'missing marker'] as const)
   },
 );
 
-it('records and queues one refresh attempt per boundary when a successor opens during authorization', async () => {
+it('records one refresh attempt per boundary when a successor opens during authorization', async () => {
   vi.useFakeTimers();
   const { tracked, queue, kill } = createHarness();
   const sessionId = tracked.happySessionId!;
-  const event = (event: 'task_started' | 'assistant_message_end') => queue.recordTurnLifecycleEvent({ sessionId, event });
+  const pending = new Set<PendingRunnerRestart>();
+  const event = (event: 'task_started' | 'assistant_message_end') => {
+    queue.recordTurnLifecycleEvent({ sessionId, event });
+    if (event === 'assistant_message_end') {
+      for (const entry of pending) entry.wake();
+    }
+  };
   event('task_started');
   const requestSwitch = vi.spyOn(queue, 'requestSwitch');
   const recordIntent = vi.fn(async () => {});
@@ -295,8 +301,9 @@ it('records and queues one refresh attempt per boundary when a successor opens d
   const restartRequestedPids = new Set<number>();
   const authorize = vi.fn(async () => true).mockImplementationOnce(async () => { event('task_started'); return true; });
   const restart = requestRestartAtTurnBoundary({
-    recordIntent, retryForSuccessor: () => true,
-    request: () => requestPlannedRunnerRestart({
+    tracked, pending, recordIntent, isCurrent: () => true, hasServerWork: () => false,
+    request: (watchBoundary) => requestPlannedRunnerRestart({
+      canSignal: () => { watchBoundary(); return true; },
       sessionId, tracked, reason: 'connected_service_switch', completionWaiters: waiters,
       restartRequestedPids, pidToTrackedSession: new Map([[tracked.pid, tracked]]),
       deferral: { kind: 'connected_service_switch', policy: 'defer_until_turn_boundary', source: 'automatic',
@@ -315,7 +322,7 @@ it('records and queues one refresh attempt per boundary when a successor opens d
   expect(requestSwitch).toHaveBeenCalledTimes(1);
   event('assistant_message_end');
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(requestSwitch).toHaveBeenCalledTimes(2);
+  expect(requestSwitch).toHaveBeenCalledTimes(1);
   expect(recordIntent).toHaveBeenCalledTimes(2);
   expect(authorize).toHaveBeenCalledTimes(1);
   expect(kill).not.toHaveBeenCalled();
@@ -396,4 +403,57 @@ it.each(['acp_prompt_completed', 'acp_turn_settled'] as const)('keeps an ACP res
   await report(settlement, turnId);
   await pending;
   expect(runSwitch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a refresh pending after bounded server checks and signals once on a later idle boundary', async () => {
+  vi.useFakeTimers();
+  const { tracked, kill } = createHarness();
+  const sessionId = tracked.happySessionId!;
+  const pending = new Set<PendingRunnerRestart>();
+  const waiters = createRestartCompletionWaiters({ timeoutMs: 60_000 });
+  const restartRequestedPids = new Set<number>();
+  let busy = true;
+  const readWork = vi.fn(() => busy);
+  const restart = requestRestartAtTurnBoundary({
+    tracked, pending, recordIntent: async () => {},
+    isCurrent: () => true, hasServerWork: () => true,
+    request: (watchBoundary) => requestPlannedRunnerRestart({
+      canSignal: () => { watchBoundary(); return true; },
+      sessionId, tracked, reason: 'connected_service_switch', completionWaiters: waiters,
+      restartRequestedPids, pidToTrackedSession: new Map([[tracked.pid, tracked]]),
+      deferral: { kind: 'none' },
+      isProcessSafeToSignal: async () => true,
+      requestSignal: ({ shouldSignal, onSignalFailure, onProcessAlreadyMissing }) =>
+        requestConnectedServiceSessionRestartSignal({
+          pid: tracked.pid, delayMs: 0, shouldSignal, onSignalFailure, onProcessAlreadyMissing,
+          credentialRestartWork: () => readWork() ? {
+            kind: 'interrupted', evidence: 'pending_input', interruptedOriginId: 'turn',
+            latestTurnAtSignal: { kind: 'read', turnId: 'turn' },
+          } : { kind: 'idle' },
+        }),
+      logDebug: () => {},
+    }),
+  });
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(readWork).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(readWork).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(readWork).toHaveBeenCalledTimes(4);
+  expect(restartRequestedPids.size).toBe(0);
+  expect(kill).not.toHaveBeenCalled();
+  for (const entry of pending) entry.wake();
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(readWork).toHaveBeenCalledTimes(5);
+  expect(kill).not.toHaveBeenCalled();
+  busy = false;
+  for (const entry of pending) {
+    entry.wake();
+    entry.wake();
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await restart).toMatchObject({ signaled: true });
+  expect(pending.size).toBe(0);
+  expect(kill).toHaveBeenCalledTimes(1);
+  waiters.settle(sessionId, tracked.pid, { ok: true });
 });

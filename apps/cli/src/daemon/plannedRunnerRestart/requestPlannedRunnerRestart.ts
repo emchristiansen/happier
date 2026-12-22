@@ -21,14 +21,45 @@ import type {
   PlannedRunnerRestartSignalResult,
 } from './types';
 
-/** A refused signal clears its intent, so each successor needs a fresh intent and boundary wait. */
+export type PendingRunnerRestart = Readonly<{ tracked: TrackedSession; wake: () => void }>;
+
+// Machine sockets don't receive ordinary pending-queue changes. After these server
+// checks the intent stays parked until a turn ends or the machine reconnects.
+const SERVER_RECHECK_DELAYS_MS = [60_000, 120_000, 240_000];
+
 export async function requestRestartAtTurnBoundary<T extends { activityDisabledReason?: SessionRunnerRestartDisabledReason }>(
-  input: Readonly<{ recordIntent: () => Promise<void>; request: () => Promise<T>; retryForSuccessor: () => boolean }>,
+  input: Readonly<{
+    tracked: TrackedSession;
+    pending: Set<PendingRunnerRestart>;
+    recordIntent: () => Promise<void>;
+    request: (watchBoundary: () => void) => Promise<T>;
+    isCurrent: () => boolean;
+    hasServerWork: () => boolean;
+  }>,
 ): Promise<T> {
+  let checks = 0;
+  await input.recordIntent();
   for (;;) {
-    await input.recordIntent();
-    const result = await input.request();
-    if (result.activityDisabledReason !== 'turn_in_progress' || !input.retryForSuccessor()) return result;
+    // Subscribe before probing so a boundary during the server read isn't lost.
+    let wake!: () => void;
+    const boundary = new Promise<void>((resolve) => { wake = resolve; });
+    const entry = { tracked: input.tracked, wake };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await input.request(() => input.pending.add(entry));
+      if (result.activityDisabledReason !== 'turn_in_progress' || !input.isCurrent()) return result;
+      input.pending.add(entry);
+      // A refused signal released its PID reservation and cleared the marker.
+      // Restore the intent before sleeping, without blocking the next turn.
+      await input.recordIntent();
+      const delayMs = input.hasServerWork() ? SERVER_RECHECK_DELAYS_MS[checks++] : undefined;
+      if (delayMs !== undefined) timer = setTimeout(wake, delayMs);
+      await boundary;
+      if (!input.isCurrent()) return result;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      input.pending.delete(entry);
+    }
   }
 }
 
