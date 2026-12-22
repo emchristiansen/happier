@@ -11,7 +11,6 @@ import { resolveSessionRunnerActivityDisabledReason } from '@/daemon/sessionRunn
 import { createRestartCompletionWaiters } from './completionWaiters';
 import { createPendingRunnerRestarts, requestPlannedRunnerRestart, requestRestartAtTurnBoundary } from './requestPlannedRunnerRestart';
 import { restartSessionRunnerOnCurrentRuntime } from './restartSessionRunnerOnCurrentRuntime';
-import { restartStaleSessionRunnersAfterDaemonStart } from './restartStaleRunnersAfterDaemonStart';
 import { applyTrackedSessionTurnLifecycle } from '@/daemon/sessions/applyTrackedSessionTurnLifecycle';
 import { resolveSessionRunnerRuntimeState } from '@/daemon/sessionRunnerRuntime/resolveRuntimeState';
 
@@ -99,22 +98,6 @@ describe('foreground turn custody during runner restart', () => {
       result: { ok: false, status: 'busy', reasonCode: 'turn_in_progress' },
       osSignals: [],
     });
-  });
-
-  it('also blocks the startup restart pass', async () => {
-    const probe = createHarness();
-    const result = await restartStaleSessionRunnersAfterDaemonStart({
-      readSettings: async () => ({ restartSessionRunnersOnUpdate: true }),
-      isShuttingDown: () => false,
-      resolveCurrentIdentity: () => probe.currentIdentity,
-      trackedSessions: () => [probe.tracked],
-      requestRestart: probe.requestRestart,
-      resolveActivityDisabledReason: probe.activityGuard,
-      readServerRuntimeActivity: probe.readServerRuntimeActivity,
-      logDebug: () => {}, logWarn: () => {},
-    });
-    expect(result).toMatchObject({ status: 'completed', result: { restartedCount: 0, skippedCount: 1 } });
-    expect(probe.kill).not.toHaveBeenCalled();
   });
 
   it('blocks a live queue turn at the final signal boundary', async () => {

@@ -112,8 +112,12 @@ After a successful `self update`, a daemon that lane's background service is run
 version. A daemon you started yourself (`happier daemon start`) and another lane's service are left running; restart
 those yourself when you are ready.
 
-Restarting the daemon keeps your sessions running, and each session runner stays on the CLI version it started with.
-To move them onto the new version yourself, run `happier daemon restart-session-runners` (add `--dry-run` to preview).
+In this development build, restarting the daemon leaves idle runners alone. Before taking its next queued turn, each daemon-started
+runner asks the daemon to replace it if its build is stale. The prompt stays queued for the replacement.
+Runners from builds predating this check need a one-time explicit restart to participate.
+
+Use `happier daemon restart-session-runners --dry-run` to preview eligible runners. To restart one now,
+run `happier daemon restart-session-runners --session-id <id>`. Bulk restart is unavailable.
 
 Restarting a runner stops the agent's process, including any background agents or shells it is running. The command
 skips runners that are mid-turn or that the server reports as running background work, and reports them as busy; run
@@ -121,18 +125,8 @@ it again once that work has finished. Restarting a runner from the app asks you 
 running, including while a foreground turn is also shown, and only restarts it once you confirm.
 The app also asks when its last activity report is old but still says work is running.
 
-In development builds, you can opt in to automatic runner restarts:
-
-```bash
-hdev daemon restart-session-runners --on-update on
-```
-
-With this on, every time the daemon starts (after `self update`, an update started from the app, or a service
-restart after a manual install) it restarts the daemon-started session runners that are still on an older CLI. The
-sessions retain their identity and history. Runners already on the current version are not touched, and runners that
-are mid-turn or running background work are skipped, as are runners whose background activity the daemon cannot read
-from the server; restart them later with `hdev daemon restart-session-runners`. The setting is off by default, is read
-when the daemon starts, and is turned off again with `--on-update off`.
+Automatic refresh is on by default. Use `happier daemon restart-session-runners --on-update off` to
+disable it or `--on-update on` to enable it. Neither option restarts any process immediately.
 
 In development source, runner restart commands and previews also honor an active turn restored from the runner's
 persisted session marker after daemon restart. This protection applies even with `--force-current-cli`, which selects

@@ -135,202 +135,25 @@ describe('handleDaemonCliCommand session runner restart controls', () => {
     });
   }, 60_000);
 
-  it('passes restart-session-runners intent to daemon restart with force-current-cli mode', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit:${code ?? ''}`);
-    }) as never);
-
-    try {
-      const { handleDaemonCliCommand } = await import('./daemon');
-
-      await expect(handleDaemonCliCommand({
-        args: ['daemon', 'restart', '--restart-session-runners'],
-        rawArgv: ['happier', 'daemon', 'restart', '--restart-session-runners'],
-        terminalRuntime: null,
-      })).rejects.toThrow(/exit:0/);
-    } finally {
-      exitSpy.mockRestore();
-    }
-
-    expect(restartDaemonAndWaitMock).toHaveBeenCalledWith({
-      stopSessions: false,
-      takeover: false,
-      restartSessionRunners: true,
-      restartSessionRunnersMode: 'force_current_cli',
-    });
-  }, 60_000);
-
-  it('prints daemon restart runner refresh summary in JSON output', async () => {
-    restartDaemonAndWaitMock.mockImplementation(async () => ({
-      ok: true,
-      sessionRunnerRestart: {
-        ok: true,
-        mode: 'force_current_cli',
-        requestedCount: 2,
-        restartedCount: 1,
-        skippedCount: 1,
-        failedCount: 0,
-        results: [
-          { ok: true, status: 'restarted', sessionId: 'sess_1' },
-          { ok: true, status: 'already_current', sessionId: 'sess_2' },
-        ],
-      },
-    }));
+  it.each([
+    ['restart', '--restart-session-runners'],
+    ['restart-session-runners'],
+    ['restart-session-runners', '--force-current-cli'],
+  ])('rejects bulk %s %s before contacting the daemon', async (...flags) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => { throw new Error(`exit:${code}`); });
     const output = captureStdoutJsonOutput();
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit:${code ?? ''}`);
-    }) as never);
-
     try {
       const { handleDaemonCliCommand } = await import('./daemon');
-
-      await expect(handleDaemonCliCommand({
-        args: ['daemon', 'restart', '--restart-session-runners', '--json'],
-        rawArgv: ['happier', 'daemon', 'restart', '--restart-session-runners', '--json'],
-        terminalRuntime: null,
-      })).rejects.toThrow(/exit:0/);
-    } finally {
-      exitSpy.mockRestore();
-      output.restore();
-    }
-
-    expect(output.json()).toEqual(expect.objectContaining({
-      ok: true,
-      status: 'restarted',
-      sessionRunnerRestart: expect.objectContaining({
-        ok: true,
-        requestedCount: 2,
-        restartedCount: 1,
-        skippedCount: 1,
-        failedCount: 0,
-      }),
-    }));
-  }, 60_000);
-
-  it('reports daemon restart runner refresh failures distinctly in text output', async () => {
-    restartDaemonAndWaitMock.mockImplementation(async () => ({
-      ok: false,
-      sessionRunnerRestart: {
-        ok: false,
-        mode: 'force_current_cli',
-        requestedCount: 2,
-        restartedCount: 1,
-        skippedCount: 0,
-        failedCount: 1,
-        results: [
-          { ok: true, status: 'restarted', sessionId: 'sess_1' },
-          {
-            ok: false,
-            status: 'spawn_failed',
-            sessionId: 'sess_2',
-            reasonCode: 'missing_credentials',
-          },
-        ],
-      },
-    }));
-    const output = captureConsoleText();
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit:${code ?? ''}`);
-    }) as never);
-
-    try {
-      const { handleDaemonCliCommand } = await import('./daemon');
-
-      await expect(handleDaemonCliCommand({
-        args: ['daemon', 'restart', '--restart-session-runners'],
-        rawArgv: ['happier', 'daemon', 'restart', '--restart-session-runners'],
-        terminalRuntime: null,
-      })).rejects.toThrow(/exit:1/);
+      const args = ['daemon', ...flags, '--json'];
+      await expect(handleDaemonCliCommand({ args, rawArgv: ['happier', ...args], terminalRuntime: null })).rejects.toThrow('exit:1');
+      expect(output.json()).toMatchObject({ ok: false, message: expect.stringContaining('--session-id') });
+      expect(restartDaemonAndWaitMock).not.toHaveBeenCalled();
+      expect(restartAllDaemonSessionRunnersMock).not.toHaveBeenCalled();
     } finally {
       output.restore();
       exitSpy.mockRestore();
     }
-
-    expect(output.text()).not.toContain('Failed to restart daemon');
-    expect(output.text()).toContain('Session runner restart failed after daemon restart');
-    expect(output.text()).toContain('1 restarted, 0 skipped, 1 failed');
-    expect(output.text()).toContain('sess_2: spawn_failed (missing_credentials)');
-  }, 60_000);
-
-  it('reports daemon restart runner refresh failures distinctly in JSON output', async () => {
-    restartDaemonAndWaitMock.mockImplementation(async () => ({
-      ok: false,
-      sessionRunnerRestart: {
-        ok: false,
-        mode: 'force_current_cli',
-        requestedCount: 1,
-        restartedCount: 0,
-        skippedCount: 0,
-        failedCount: 1,
-        results: [
-          {
-            ok: false,
-            status: 'spawn_failed',
-            sessionId: 'sess_2',
-            reasonCode: 'missing_credentials',
-          },
-        ],
-      },
-    }));
-    const output = captureStdoutJsonOutput();
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit:${code ?? ''}`);
-    }) as never);
-
-    try {
-      const { handleDaemonCliCommand } = await import('./daemon');
-
-      await expect(handleDaemonCliCommand({
-        args: ['daemon', 'restart', '--restart-session-runners', '--json'],
-        rawArgv: ['happier', 'daemon', 'restart', '--restart-session-runners', '--json'],
-        terminalRuntime: null,
-      })).rejects.toThrow(/exit:1/);
-    } finally {
-      exitSpy.mockRestore();
-      output.restore();
-    }
-
-    expect(output.json()).toEqual(expect.objectContaining({
-      ok: false,
-      error: 'session_runner_restart_failed_after_daemon_restart',
-      message: 'Session runner restart failed after daemon restart',
-      sessionRunnerRestart: expect.objectContaining({
-        ok: false,
-        failedCount: 1,
-        results: [
-          expect.objectContaining({
-            sessionId: 'sess_2',
-            status: 'spawn_failed',
-            reasonCode: 'missing_credentials',
-          }),
-        ],
-      }),
-    }));
-  }, 60_000);
-
-  it('rejects daemon restart when runner restart and kill sessions are both requested', async () => {
-    const output = captureConsoleText();
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit:${code ?? ''}`);
-    }) as never);
-
-    try {
-      const { handleDaemonCliCommand } = await import('./daemon');
-
-      await expect(handleDaemonCliCommand({
-        args: ['daemon', 'restart', '--restart-session-runners', '--kill-sessions'],
-        rawArgv: ['happier', 'daemon', 'restart', '--restart-session-runners', '--kill-sessions'],
-        terminalRuntime: null,
-      })).rejects.toThrow(/exit:1/);
-    } finally {
-      output.restore();
-      exitSpy.mockRestore();
-    }
-
-    expect(output.text()).toContain('--restart-session-runners');
-    expect(output.text()).toContain('--kill-sessions');
-    expect(restartDaemonAndWaitMock).not.toHaveBeenCalled();
-  }, 60_000);
+  });
 
   it('runs daemon restart-session-runners as a dry-run if-stale bulk request', async () => {
     const output = captureStdoutJsonOutput();

@@ -1032,6 +1032,7 @@ export async function restartAllDaemonSessionRunners(
   request: RestartAllDaemonSessionRunnersRequest,
   options: DaemonControlRequestOptions = {},
 ): Promise<RestartAllDaemonSessionRunnersResult> {
+  if (request.dryRun !== true) throw new Error('Bulk runner restart removed. Specify --session-id or use --dry-run.');
   const body = RestartAllSessionRunnersRequestV1Schema.parse(request);
   const result = await daemonPost('/session-runners/restart-all', body, {
     timeoutMs: resolveDaemonSessionRunnerRestartTimeoutMs(),

@@ -85,7 +85,7 @@ function skipped(
 }
 
 // The UI asks the user before sending this reason while background agents run, so only
-// unconfirmed restarts (daemon/CLI/doctor/self-update/startup passes) consult the server.
+// unconfirmed restarts (CLI and automatic updates) consult the server.
 const USER_CONFIRMED_RESTART_REASON: RestartSessionRunnerRequest['reason'] = 'ui_stale_runner_banner';
 
 /**
@@ -298,21 +298,16 @@ export async function restartSessionRunnerOnCurrentRuntime(input: Readonly<{
 export async function restartAllSessionRunnersOnCurrentRuntime(input: Readonly<{
   mode: PlannedRunnerRestartMode;
   reason: RestartSessionRunnerRequest['reason'];
-  dryRun?: boolean;
+  dryRun: true;
   currentIdentity: SessionRunnerEntrypointIdentity;
   trackedSessions: ReadonlyArray<TrackedSession>;
   requestRestart: RequestRestart;
   resolveActivityDisabledReason?: ResolveActivityDisabledReason;
   refreshTrackedSessionRuntimeSnapshot?: RefreshTrackedSessionRuntimeSnapshot;
   readServerRuntimeActivity?: ReadServerRuntimeActivity;
-  /** Checked before each runner; returning false ends the pass with the results so far. */
-  shouldContinue?: () => boolean;
-  /** Each runner's result as soon as it is known, before the pass ends. */
-  onResult?: (result: RestartSessionRunnerResult) => void;
 }>): Promise<RestartAllSessionRunnersResult> {
   const results: RestartSessionRunnerResult[] = [];
   for (const tracked of input.trackedSessions) {
-    if (input.shouldContinue && !input.shouldContinue()) break;
     const sessionId = normalizeString(tracked.happySessionId);
     if (!sessionId) continue;
     const result = await restartSessionRunnerOnCurrentRuntime({
@@ -320,7 +315,7 @@ export async function restartAllSessionRunnersOnCurrentRuntime(input: Readonly<{
         sessionId,
         mode: input.mode,
         reason: input.reason,
-        dryRun: input.dryRun === true,
+        dryRun: true,
       },
       tracked,
       currentIdentity: input.currentIdentity,
@@ -332,7 +327,6 @@ export async function restartAllSessionRunnersOnCurrentRuntime(input: Readonly<{
       ...(input.readServerRuntimeActivity ? { readServerRuntimeActivity: input.readServerRuntimeActivity } : {}),
     });
     results.push(result);
-    input.onResult?.(result);
   }
 
   const restartableStatuses = new Set<RestartSessionRunnerStatus>(['restarted', 'dry_run_restartable']);

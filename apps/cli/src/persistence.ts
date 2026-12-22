@@ -169,10 +169,7 @@ export interface Settings {
   lastTokenSubByServerId?: Record<string, string | undefined>
   machineIdConfirmedByServerByServerId?: Record<string, boolean | undefined>
   daemonAutoStartWhenRunningHappy?: boolean
-  /**
-   * Opt-in: after the daemon starts, restart tracked session runners still pinned to an older
-   * CLI runtime onto the current one (idle runners only). Off unless explicitly `true`.
-   */
+  /** Refresh a stale runner before its next queued turn unless explicitly disabled. */
   restartSessionRunnersOnUpdate?: boolean
   chromeMode?: boolean
   /**

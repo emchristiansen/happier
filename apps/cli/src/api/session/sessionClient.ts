@@ -370,7 +370,7 @@ import { createSessionUsageLimitRecoveryRuntime } from '@/session/usageLimitReco
 import { observeAcpLifecycleMarker } from '@/agent/runtime/session/turn/lifecycleMarkerAdapter';
 import type { SessionTurnLifecycleControllerWithActiveTurnWitness } from '@/agent/runtime/session/turn/types';
 import { createSessionTurnMutationWriter } from '@/agent/runtime/session/turn/writer';
-import { notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
+import { requestDaemonSessionRunnerRestart, notifyDaemonConnectedServiceTurnLifecycle, notifyDaemonConnectedServiceUsageLimitWaitResumeCancel } from '@/daemon/controlClient';
 import {
     ConnectedServiceTurnLifecycleResultSchema,
     type ConnectedServiceTurnLifecycleResult,
@@ -955,6 +955,7 @@ export class ApiSessionClient extends EventEmitter {
     private startupMessageCatchUpInitialAfterSeq = 0;
     private readonly startupMessageCatchUpExplicitAfterSeq: number | null;
     private readonly startedByDaemonProcess: boolean;
+    private runnerRefreshInFlight: Promise<boolean> | null = null;
     /** The active turn a provider runner marked as settled by its own result (see TURN_COMPLETION_CONTRACTS). */
     private resultBoundTurnCompletion: Readonly<{ turnId: string; contract: TurnCompletionContract }> | null = null;
     private readonly transcriptStorage: 'persisted' | 'direct';
@@ -5328,7 +5329,7 @@ export class ApiSessionClient extends EventEmitter {
         // existing immediacy while leaving the row durable if the runtime cannot accept it yet.
         if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization()) return;
         params.firstInputSignal?.throwIfAborted();
-        const materialization = await this.runMaterializeNextPendingMessageInner();
+        const materialization = await this.runMaterializeNextPendingMessageInner({ justEnqueued: true });
         if (materialization.result.type === 'retryable_transport') {
             // The durable row is now present, but startup/reconnect may have raced the
             // negotiated contract or session socket. Reuse the canonical wake path so it
@@ -7848,6 +7849,23 @@ export class ApiSessionClient extends EventEmitter {
         return addedCount;
     }
 
+    // Concurrent queue drains must share the decision. A second request could see
+    // "busy" while the first is retiring this process and claim the prompt too early.
+    private shouldYieldToReplacement(): Promise<boolean> {
+        this.runnerRefreshInFlight ??= requestDaemonSessionRunnerRestart({
+            sessionId: this.sessionId,
+            expectedRunnerPid: process.pid,
+            mode: 'if_stale',
+            reason: 'restart_session_runners_on_update_config',
+        }).then(({ status }) => status === 'restarted' || status === 'runner_identity_changed')
+            .catch((error) => {
+                logger.debug('[pendingQueue] daemon runner refresh unavailable', { error });
+                return false;
+            })
+            .finally(() => { this.runnerRefreshInFlight = null; });
+        return this.runnerRefreshInFlight;
+    }
+
     /**
      * Drain one server-backed queued message (pending queue V2).
      *
@@ -7856,6 +7874,7 @@ export class ApiSessionClient extends EventEmitter {
      * and resolved into the transcript only when the provider proves custody.
      */
     private async runMaterializeNextPendingMessageInner(opts: {
+        justEnqueued?: boolean;
         requestedLocalId?: string;
         expectedPendingVersion?: number;
         expectedRuntimeActivityRevision?: number;
@@ -7933,6 +7952,18 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (opts.requestedLocalId !== undefined && this.canonicalPendingDeliveryByLocalId.has(opts.requestedLocalId)) {
             return { didMaterialize: false, result: { type: 'no_pending' } };
+        }
+        // The lifecycle notification is too late to hand off a prompt. Leave it in Pending
+        // while the daemon checks this exact process, before either transport claims it.
+        if (
+            this.startedByDaemonProcess
+            && (opts.justEnqueued || opts.requestedLocalId || countMaterializablePendingRows(this.pendingQueueState) > 0)
+            && this.canonicalPendingDeliveryByLocalId.size === 0
+            && this.resolvePendingForegroundState() === 'ready'
+        ) {
+            if (await this.shouldYieldToReplacement() || !isServerContractCurrent()) {
+                return { didMaterialize: false, result: { type: 'retryable_transport' } };
+            }
         }
         this.pendingReofferDue = false;
         this.schedulePendingReoffer();

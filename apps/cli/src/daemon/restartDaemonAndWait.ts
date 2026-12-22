@@ -1,11 +1,6 @@
 import {
   inspectDaemonRunningStateAndCleanupStaleState,
-  restartAllDaemonSessionRunners,
   stopDaemon,
-} from '@/daemon/controlClient';
-import type {
-  DaemonSessionRunnerRestartMode,
-  RestartAllDaemonSessionRunnersResult,
 } from '@/daemon/controlClient';
 import { spawnDetachedDaemonStartSync } from '@/daemon/runtime/spawnDetachedDaemonStartSync';
 import {
@@ -69,14 +64,11 @@ function isSameDaemonIdentity(
 export type RestartDaemonAndWaitParams = Readonly<{
   stopSessions?: boolean;
   takeover?: boolean;
-  restartSessionRunners?: boolean;
-  restartSessionRunnersMode?: DaemonSessionRunnerRestartMode;
 }>;
 
 export type RestartDaemonAndWaitResult = Readonly<{
   ok: boolean;
   status?: 'starting';
-  sessionRunnerRestart?: RestartAllDaemonSessionRunnersResult;
 }>;
 
 function restartFailed(): RestartDaemonAndWaitResult {
@@ -193,27 +185,5 @@ export async function restartDaemonAndWait(params: RestartDaemonAndWaitParams = 
     return restartFailed();
   }
 
-  let sessionRunnerRestart: RestartAllDaemonSessionRunnersResult | undefined;
-  if (params.restartSessionRunners === true) {
-    try {
-      sessionRunnerRestart = await restartAllDaemonSessionRunners({
-        mode: params.restartSessionRunnersMode ?? 'force_current_cli',
-        dryRun: false,
-        reason: 'daemon_restart_session_runners',
-      });
-    } catch {
-      return restartFailed();
-    }
-    if (!sessionRunnerRestart.ok || sessionRunnerRestart.failedCount > 0) {
-      return {
-        ok: false,
-        sessionRunnerRestart,
-      };
-    }
-  }
-
-  return {
-    ok: true,
-    ...(sessionRunnerRestart ? { sessionRunnerRestart } : {}),
-  };
+  return { ok: true };
 }

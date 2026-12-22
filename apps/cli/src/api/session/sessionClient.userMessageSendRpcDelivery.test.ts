@@ -103,6 +103,7 @@ const {
   materializeNextPendingQueueV2MessageMock,
   listPendingQueueV2DeliveryStatusesFromServerMock,
   listPendingQueueV2ProviderDeliveryLocalIdsFromServerMock,
+  requestRestartMock,
   notifyDaemonConnectedServiceTurnLifecycleMock,
   blockPendingQueueV2DeliveryMock,
   resolveAcceptedPendingQueueV2DeliveryMock,
@@ -111,6 +112,7 @@ const {
   materializeNextPendingQueueV2MessageMock: vi.fn(),
   listPendingQueueV2DeliveryStatusesFromServerMock: vi.fn(),
   listPendingQueueV2ProviderDeliveryLocalIdsFromServerMock: vi.fn(),
+  requestRestartMock: vi.fn(),
   notifyDaemonConnectedServiceTurnLifecycleMock: vi.fn(),
   blockPendingQueueV2DeliveryMock: vi.fn(),
   resolveAcceptedPendingQueueV2DeliveryMock: vi.fn(),
@@ -120,6 +122,7 @@ vi.mock('@/daemon/controlClient', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/daemon/controlClient')>();
   return {
     ...actual,
+    requestDaemonSessionRunnerRestart: requestRestartMock,
     notifyDaemonConnectedServiceTurnLifecycle: (...args: unknown[]) => notifyDaemonConnectedServiceTurnLifecycleMock(...args),
   };
 });
@@ -197,6 +200,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     })), { status: 200 })));
     enqueuePendingQueueV2MessageViaHttpMock.mockReset();
     enqueuePendingQueueV2MessageViaHttpMock.mockResolvedValue(undefined);
+    requestRestartMock.mockReset().mockResolvedValue({ status: 'already_current' });
     materializeNextPendingQueueV2MessageMock.mockReset();
     listPendingQueueV2DeliveryStatusesFromServerMock.mockReset();
     listPendingQueueV2DeliveryStatusesFromServerMock.mockResolvedValue([]);
@@ -1585,6 +1589,33 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     expect(slowLifecycleNotify).not.toHaveBeenCalled();
     expect(received).toHaveLength(1);
     expect(received[0]?.content?.text).toBe('hello');
+  });
+
+  it('leaves the queued turn for the replacement before claiming provider input', async () => {
+    sessionSocketStub = createApiSessionSocketStub({ connected: true });
+    userSocketStub = createApiSessionSocketStub({ connected: true });
+    const originalArgv = process.argv;
+    try {
+      process.argv = [...originalArgv, '--started-by', 'daemon'];
+      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingVersion: 1 }));
+      await waitForCurrentPendingInputContract(client);
+      let finish!: () => void;
+      requestRestartMock.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ status: 'restarted' });
+      }));
+      const drains = [client.materializeNextPendingMessageSafely(), client.materializeNextPendingMessageSafely()];
+      await waitForCondition(() => Boolean(finish), { timeoutMs: 1_000, label: 'runner refresh' });
+      expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
+      finish();
+      await expect(Promise.all(drains)).resolves.toEqual([{ type: 'retryable_transport' }, { type: 'retryable_transport' }]);
+      expect(requestRestartMock).toHaveBeenCalledExactlyOnceWith({
+        sessionId: 's1', expectedRunnerPid: process.pid, mode: 'if_stale',
+        reason: 'restart_session_runners_on_update_config',
+      });
+      expect(materializeNextPendingQueueV2MessageMock).not.toHaveBeenCalled();
+    } finally {
+      process.argv = originalArgv;
+    }
   });
 
   it('delivers persisted Pending once without waiting for a daemon lifecycle response', async () => {

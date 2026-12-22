@@ -28,7 +28,15 @@ describe('daemon control client: session runner restart', () => {
     vi.restoreAllMocks();
   });
 
-  it('posts bulk restart requests to the authenticated daemon control endpoint', async () => {
+  it('refuses bulk restarts even against older daemons', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    await expect(restartAllDaemonSessionRunners({
+      mode: 'force_current_cli', reason: 'daemon_restart_session_runners',
+    })).rejects.toThrow('--session-id');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('posts bulk preview requests to the authenticated daemon control endpoint', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
@@ -48,7 +56,7 @@ describe('daemon control client: session runner restart', () => {
 
     await expect(restartAllDaemonSessionRunners({
       mode: 'force_current_cli',
-      dryRun: false,
+      dryRun: true,
       reason: 'daemon_restart_session_runners',
     })).resolves.toMatchObject({
       ok: true,
@@ -68,7 +76,7 @@ describe('daemon control client: session runner restart', () => {
         }),
         body: JSON.stringify({
           mode: 'force_current_cli',
-          dryRun: false,
+          dryRun: true,
           reason: 'daemon_restart_session_runners',
         }),
       }),
