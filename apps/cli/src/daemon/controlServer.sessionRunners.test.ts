@@ -95,6 +95,22 @@ describe('daemon control server: session runner planned restart', () => {
     }
   });
 
+  it('refuses a bulk restart from an older client', async () => {
+    const handleSessionRunnerRestartAll = vi.fn();
+    const app = createBaseControlApp({ handleSessionRunnerRestartAll });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/session-runners/restart-all',
+        headers: { 'x-happier-daemon-token': 'test-token' },
+        payload: { mode: 'force_current_cli', reason: 'daemon_restart_session_runners' },
+      });
+      expect(response.statusCode).toBe(501);
+      expect(handleSessionRunnerRestartAll).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects malformed bulk planned restart requests before calling the handler', async () => {
     const handleSessionRunnerRestartAll = vi.fn(async (): Promise<RestartAllSessionRunnersResultV1> => ({
       ok: true,

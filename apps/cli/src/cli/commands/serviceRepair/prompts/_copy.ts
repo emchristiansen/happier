@@ -341,7 +341,6 @@ export type FindingPromptCopy = Readonly<{
 
 export type RunningDaemonCliMismatchChoice =
   | 'restart-daemon'
-  | 'restart-daemon-and-session-runners'
   | 'skip';
 
 export type RunningDaemonCliMismatchChoicePrompt = Readonly<{
@@ -589,7 +588,7 @@ export function copyRunningDaemonCliMismatchChoicePrompt(
     body: [
       ...base.body,
       '',
-      'Choose the daemon-only repair to preserve active session runners. Choose session runners when you want eligible tracked sessions to restart on the updated CLI too.',
+      'Restarting the daemon preserves running sessions.',
     ],
     question: 'Repair action?',
     choices: [
@@ -597,11 +596,6 @@ export function copyRunningDaemonCliMismatchChoicePrompt(
         id: 'restart-daemon',
         keys: ['y', 'yes', 'daemon'],
         short: 'Y',
-      },
-      {
-        id: 'restart-daemon-and-session-runners',
-        keys: ['r', 'runners', 'session-runners'],
-        short: 'r',
       },
       {
         id: 'skip',

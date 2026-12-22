@@ -1217,7 +1217,7 @@ export function createDaemonControlApp({
     },
     preHandler: requireAuth,
   }, async (request, reply) => {
-    if (!handleSessionRunnerRestartAll) {
+    if (!handleSessionRunnerRestartAll || request.body.dryRun !== true) {
       reply.code(501);
       return {
         ok: false as const,

@@ -22,7 +22,7 @@ import { getLatestDaemonLog } from '@/ui/logger';
 import { runDoctorCommand } from '@/ui/doctor';
 import { listDaemonStatusesForAllKnownServers, stopAllDaemonsBestEffort } from '@/daemon/multiDaemon';
 import { spawnDetachedDaemonStartSync } from '@/daemon/runtime/spawnDetachedDaemonStartSync';
-import { readCredentials, updateSettings } from '@/persistence';
+import { readCredentials } from '@/persistence';
 import { resolveLaunchAgentPlistPath, resolveSystemdUserUnitPath } from '@/daemon/service/plan';
 import { configuration } from '@/configuration';
 import { decodeJwtPayload } from '@/cloud/decodeJwtPayload';
@@ -88,11 +88,10 @@ function printDaemonHelp(): void {
 ${chalk.bold('Usage:')}
   happier daemon start [--takeover]  Start the daemon (detached)
   happier daemon restart [--takeover]  Restart the daemon (stop -> start)
-  happier daemon restart --restart-session-runners  Restart the daemon, preserve sessions, then restart tracked session runners on the current CLI
-  happier daemon restart-session-runners [--session-id <id>] [--dry-run] [--force-current-cli]  Restart eligible tracked session runners on the current CLI
+  happier daemon restart-session-runners --session-id <id> [--dry-run] [--force-current-cli]  Restart one runner on the current CLI
+  happier daemon restart-session-runners --dry-run  Preview eligible runners
   happier daemon pending-queue-wake <full-session-id> [--json]  Request a pending-queue callback without starting or replacing a runner
   happier daemon session-debug-log <on|off|status> <session-id>  Spawn that session's runner with HAPPIER_LOG_LEVEL=debug from its next start (other sessions unchanged)
-  happier daemon restart-session-runners --on-update on|off  Automatically restart idle stale session runners whenever the daemon starts on a newer CLI
   happier daemon stop               Stop a manual daemon (sessions stay alive; use happier service stop for installed background services)
   happier daemon stop --kill-sessions  Stop a manual daemon and its tracked sessions
   happier daemon stop --all         Stop daemons for all configured relays
@@ -137,17 +136,6 @@ function parseDaemonSessionIdOption(args: readonly string[]): string | null {
   return value;
 }
 
-function parseDaemonOnUpdateOption(args: readonly string[]): boolean | 'invalid' | null {
-  const index = args.indexOf('--on-update');
-  if (index < 0) return null;
-  const value = args[index + 1]?.trim().toLowerCase();
-  if (value === 'on') return true;
-  if (value === 'off') return false;
-  return 'invalid';
-}
-
-const ON_UPDATE_CONFLICTING_FLAGS = ['--session-id', '--dry-run', '--force-current-cli'] as const;
-
 async function exitWithDaemonError(
   error: string,
   message: string,
@@ -161,62 +149,12 @@ async function exitWithDaemonError(
   process.exit(1);
 }
 
-async function handleSessionRunnerOnUpdateOption(
-  args: readonly string[],
-  enabled: boolean | 'invalid',
-  jsonRequested: boolean,
-): Promise<never> {
-  if (enabled === 'invalid') {
-    return await exitWithDaemonError('invalid_on_update_value', '`--on-update` requires `on` or `off`.', jsonRequested);
-  }
-  const conflictingFlag = ON_UPDATE_CONFLICTING_FLAGS.find((flag) => args.includes(flag));
-  if (conflictingFlag) {
-    return await exitWithDaemonError(
-      'on_update_conflicting_options',
-      `\`--on-update\` only changes the setting and cannot be combined with \`${conflictingFlag}\`.`,
-      jsonRequested,
-    );
-  }
-
-  try {
-    await updateSettings((current) => ({ ...current, restartSessionRunnersOnUpdate: enabled }));
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return await exitWithDaemonError('settings_update_failed', `Failed to save the setting: ${reason}`, jsonRequested);
-  }
-  if (jsonRequested) {
-    await printDaemonJson({ ok: true, restartSessionRunnersOnUpdate: enabled });
-  } else if (enabled) {
-    console.log('Automatic session runner restart after updates: on (takes effect the next time the daemon starts)');
-  } else {
-    console.log('Automatic session runner restart after updates: off');
-  }
-  process.exit(0);
-}
-
-function printSessionRunnerRestartSummary(result: RestartAllDaemonSessionRunnersResult, dryRun: boolean): void {
-  const verb = dryRun ? 'would restart' : 'restarted';
-  console.log(`Session runner restart ${dryRun ? 'dry run' : 'complete'}:`);
-  console.log(`  ${verb}: ${result.restartedCount}`);
+function printSessionRunnerRestartSummary(result: RestartAllDaemonSessionRunnersResult): void {
+  console.log('Session runner restart dry run:');
+  console.log(`  would restart: ${result.restartedCount}`);
   console.log(`  skipped: ${result.skippedCount}`);
   console.log(`  failed: ${result.failedCount}`);
   console.log(`  requested: ${result.requestedCount}`);
-}
-
-function formatSessionRunnerRestartResultLine(result: RestartSessionRunnerResultV1): string {
-  const reason = result.ok ? null : result.reasonCode;
-  return `  ${result.sessionId}: ${result.status}${reason ? ` (${reason})` : ''}`;
-}
-
-function printSessionRunnerRestartFailureAfterDaemonRestart(result: RestartAllDaemonSessionRunnersResult): void {
-  console.error('Session runner restart failed after daemon restart');
-  console.error(
-    `  Session runners: ${result.restartedCount} restarted, ` +
-    `${result.skippedCount} skipped, ${result.failedCount} failed`,
-  );
-  for (const entry of result.results) {
-    console.error(formatSessionRunnerRestartResultLine(entry));
-  }
 }
 
 function printSingleSessionRunnerRestartSummary(result: RestartSessionRunnerResultV1, dryRun: boolean): void {
@@ -326,9 +264,9 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
 
   if (daemonSubcommand === 'restart-session-runners') {
     const jsonRequested = args.includes('--json');
-    const onUpdate = parseDaemonOnUpdateOption(args);
-    if (onUpdate !== null) {
-      await handleSessionRunnerOnUpdateOption(args, onUpdate, jsonRequested);
+    if (args.includes('--on-update')) {
+      return await exitWithDaemonError('on_update_removed',
+        'The --on-update option was removed. Use restart-session-runners --session-id <id>.', jsonRequested);
     }
     const dryRun = args.includes('--dry-run');
     const mode = parseDaemonSessionRunnerRestartMode(args);
@@ -337,7 +275,7 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
       | { kind: 'bulk'; result: RestartAllDaemonSessionRunnersResult }
       | { kind: 'single'; result: RestartSessionRunnerResultV1 };
 
-    if (sessionId === '') {
+    if (sessionId === '' || (!sessionId && !dryRun)) {
       const message = '`--session-id` requires a non-empty session id.';
       if (jsonRequested) {
         await printDaemonJson({
@@ -391,7 +329,7 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
     } else if (commandResult.kind === 'single') {
       printSingleSessionRunnerRestartSummary(commandResult.result, dryRun);
     } else {
-      printSessionRunnerRestartSummary(commandResult.result, dryRun);
+      printSessionRunnerRestartSummary(commandResult.result);
     }
     const hasFailures = commandResult.kind === 'bulk' && commandResult.result.failedCount > 0;
     process.exit(commandResult.result.ok && !hasFailures ? 0 : 1);
@@ -656,18 +594,9 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
     const jsonRequested = args.includes('--json');
     const restartSessionRunners = args.includes('--restart-session-runners');
     const stopSessions = args.includes('--kill-sessions');
-    if (restartSessionRunners && stopSessions) {
-      const message = '`happier daemon restart --restart-session-runners` cannot be combined with `--kill-sessions`.';
-      if (jsonRequested) {
-        await printDaemonJson({
-          ok: false,
-          error: 'restart_session_runners_kill_sessions_conflict',
-          message,
-        });
-      } else {
-        console.error(message);
-      }
-      process.exit(1);
+    if (restartSessionRunners) {
+      return await exitWithDaemonError('bulk_restart_removed',
+        'The --restart-session-runners option was removed. Use restart-session-runners --session-id <id>.', jsonRequested);
     }
     if (args.includes('--all')) {
       const message = '`happier daemon restart --all` is not supported yet.';
@@ -750,12 +679,6 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
       restartResult = await restartDaemonAndWait({
         stopSessions,
         takeover: takeoverRequested,
-        ...(restartSessionRunners
-          ? {
-            restartSessionRunners: true,
-            restartSessionRunnersMode: 'force_current_cli' as const,
-          }
-          : {}),
       });
     } catch (error) {
       restartSteps.stop('x', 'Restarting daemon');
@@ -765,10 +688,6 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
     if (started && !(typeof restartResult !== 'boolean' && restartResult.status === 'starting')) restartSteps.stop('✓', 'Restarted daemon');
     else restartSteps.pause();
     const restartStatus = typeof restartResult === 'boolean' ? undefined : restartResult.status;
-    const sessionRunnerRestart = typeof restartResult === 'boolean'
-      ? undefined
-      : restartResult.sessionRunnerRestart;
-
     if (started) {
       if (restartStatus === 'starting') {
         const latestDaemonLog = await getLatestDaemonLog().catch(() => null);
@@ -797,45 +716,29 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
           status: 'restarted',
           relay: configuration.serverUrl,
           relayId: configuration.activeServerId,
-          ...(sessionRunnerRestart ? { sessionRunnerRestart } : {}),
         });
       } else {
         console.log(definitionList([
           { label: 'Relay URL', value: configuration.serverUrl },
           { label: 'Relay profile', value: configuration.activeServerId },
-          ...(sessionRunnerRestart
-            ? [{
-              label: 'Session runners',
-              value: `${sessionRunnerRestart.restartedCount} restarted, ${sessionRunnerRestart.skippedCount} skipped, ${sessionRunnerRestart.failedCount} failed`,
-            }]
-            : []),
         ], { indent: '  ' }));
       }
       process.exit(0);
     }
 
-    const latestDaemonLog = sessionRunnerRestart
-      ? null
-      : await getLatestDaemonLog().catch(() => null);
-    const failureMessage = sessionRunnerRestart
-      ? 'Session runner restart failed after daemon restart'
-      : 'Failed to restart daemon';
+    const latestDaemonLog = await getLatestDaemonLog().catch(() => null);
+    const failureMessage = 'Failed to restart daemon';
     if (jsonRequested) {
       await printDaemonJson({
         ok: false,
-        error: sessionRunnerRestart ? 'session_runner_restart_failed_after_daemon_restart' : 'restart_failed',
+        error: 'restart_failed',
         message: failureMessage,
         relay: configuration.serverUrl,
         relayId: configuration.activeServerId,
-        ...(sessionRunnerRestart ? { sessionRunnerRestart } : {}),
         ...(latestDaemonLog?.path ? { latestDaemonLogPath: latestDaemonLog.path } : {}),
       });
     } else {
-      if (sessionRunnerRestart) {
-        printSessionRunnerRestartFailureAfterDaemonRestart(sessionRunnerRestart);
-      } else {
-        console.error(errorFrame(failureMessage, latestDaemonLog?.path ? [`Latest daemon log: ${latestDaemonLog.path}`] : []));
-      }
+      console.error(errorFrame(failureMessage, latestDaemonLog?.path ? [`Latest daemon log: ${latestDaemonLog.path}`] : []));
     }
     process.exit(1);
   }

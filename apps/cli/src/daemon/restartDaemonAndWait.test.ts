@@ -435,35 +435,9 @@ describe('restartDaemonAndWait', () => {
     });
   });
 
-  it('returns the structured runner restart result when requested', async () => {
+  it('never requests a runner sweep after restart', async () => {
     const { restartDaemonAndWait } = await importSubject();
-
-    await expect(restartDaemonAndWait({
-      stopSessions: false,
-      restartSessionRunners: true,
-      restartSessionRunnersMode: 'force_current_cli',
-    })).resolves.toEqual({
-      ok: true,
-      sessionRunnerRestart: {
-        ok: true,
-        mode: 'force_current_cli',
-        requestedCount: 1,
-        restartedCount: 1,
-        skippedCount: 0,
-        failedCount: 0,
-        results: [
-          {
-            ok: true,
-            status: 'restarted',
-            sessionId: 'sess-1',
-          },
-        ],
-      },
-    });
-    expect(restartAllDaemonSessionRunnersMock).toHaveBeenCalledWith({
-      mode: 'force_current_cli',
-      dryRun: false,
-      reason: 'daemon_restart_session_runners',
-    });
+    await expect(restartDaemonAndWait({ stopSessions: false })).resolves.toEqual({ ok: true });
+    expect(restartAllDaemonSessionRunnersMock).not.toHaveBeenCalled();
   });
 });

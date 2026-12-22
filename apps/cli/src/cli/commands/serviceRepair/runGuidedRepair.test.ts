@@ -104,25 +104,4 @@ describe('runGuidedRepair running daemon CLI mismatch repair', () => {
       expect.any(String), expect.arrayContaining(['--restart-session-runners']), expect.any(Object),
     );
   });
-
-  it('can explicitly restart eligible session runners through the daemon restart command path', async () => {
-    promptInputMock.mockResolvedValueOnce('r');
-    const { runGuidedRepair } = await import('./runGuidedRepair');
-
-    await runGuidedRepair({
-      findings: [makeRunningDaemonCliMismatch()],
-      currentCli: {
-        releaseChannel: 'dev',
-        version: '0.12.0',
-        invoker: 'happier',
-      },
-    });
-
-    expect(spawnSyncMock).toHaveBeenCalledWith(expect.any(String), expect.arrayContaining([
-      'daemon',
-      'restart',
-      '--takeover',
-      '--restart-session-runners',
-    ]), expect.any(Object));
-  });
 });

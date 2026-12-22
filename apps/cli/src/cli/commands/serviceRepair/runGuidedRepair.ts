@@ -184,9 +184,7 @@ export async function runGuidedRepair(params: Readonly<{
       );
       if (choice === 'skip') continue;
 
-      const ok = dispatchFindingAction(finding, {
-        restartSessionRunners: choice === 'restart-daemon-and-session-runners',
-      });
+      const ok = dispatchFindingAction(finding);
       if (ok) {
         console.log(`${FINDING_BODY_INDENT}${glyph.success()} done.`);
       } else {
@@ -349,15 +347,12 @@ async function dispatchChannelSwitch(
 
 function dispatchFindingAction(
   finding: RepairFinding,
-  options: Readonly<{ restartSessionRunners?: boolean }> = {},
 ): boolean {
   switch (finding.kind) {
     case 'cli_self_update_available':
       return runCliCommand(cliSelfUpdateArgs(finding.releaseChannel));
     case 'running_daemon_cli_mismatch':
-      return dispatchRunningDaemonCliMismatchAction(finding, {
-        restartSessionRunners: options.restartSessionRunners === true,
-      });
+      return dispatchRunningDaemonCliMismatchAction(finding);
     case 'running_daemon_duplicate_profile': {
       // Stop the older daemon: prefer the one NOT started by automatic startup,
       // else the last one in the list.
@@ -407,7 +402,6 @@ function dispatchFindingAction(
 
 function dispatchRunningDaemonCliMismatchAction(
   finding: Extract<RepairFinding, { kind: 'running_daemon_cli_mismatch' }>,
-  options: Readonly<{ restartSessionRunners: boolean }>,
 ): boolean {
   // Three cases:
   //   * `service-restart`: a managing service exists on the same relay
@@ -426,9 +420,7 @@ function dispatchRunningDaemonCliMismatchAction(
     // confusing state they ran repair to fix. `service restart --takeover`
     // is safe to run when no manual conflict exists — it's a no-op in
     // that case.
-    const restarted = runCliCommand(['service', 'restart', '--takeover']);
-    if (!restarted || !options.restartSessionRunners) return restarted;
-    return runCliCommand(['daemon', 'restart-session-runners', '--force-current-cli']);
+    return runCliCommand(['service', 'restart', '--takeover']);
   }
   if (finding.recoveryStrategy === 'daemon-stop') {
     // Cross-channel replace: stop the old-channel daemon, then start a
@@ -442,15 +434,12 @@ function dispatchRunningDaemonCliMismatchAction(
       '--pid', String(finding.daemon.pid),
     ]);
     if (!stopped) return false;
-    const started = runCliCommand(['daemon', 'start']);
-    if (!started || !options.restartSessionRunners) return started;
-    return runCliCommand(['daemon', 'restart-session-runners', '--force-current-cli']);
+    return runCliCommand(['daemon', 'start']);
   }
   return runCliCommand([
     'daemon',
     'restart',
     '--takeover',
-    ...(options.restartSessionRunners ? ['--restart-session-runners'] : []),
   ]);
 }
 

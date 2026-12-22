@@ -482,11 +482,6 @@ import {
   type RestartSessionRunnerCompletion,
 } from './plannedRunnerRestart/restartSessionRunnerOnCurrentRuntime';
 import {
-  createStaleRunnerTurnEndRevisit,
-  restartStaleSessionRunnersAfterDaemonStart,
-  type StaleRunnerTurnEndRevisit,
-} from './plannedRunnerRestart/restartStaleRunnersAfterDaemonStart';
-import {
   CONNECTED_SERVICE_RESUMED_RESTART_SIGNAL_DELAY_MS,
   resolveResumedConnectedServiceRestartTarget,
   resumeDeferredConnectedServiceRestarts,
@@ -3640,10 +3635,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         // The subset of restart-requested runners the daemon signalled to move them onto the current
         // CLI runtime; their relaunch is named a version refresh, not a connected-service restart.
         const versionRuntimeRefreshRestartPids = new Set<number>();
-        // Set once startup reattach is done (below); until then no stale-runner pass has run, so no
-        // session awaits a revisit. Declared here, before any exit or turn handler can reach it.
-        let staleRunnerTurnEndRevisit: StaleRunnerTurnEndRevisit | null = null;
-
         // Handle webhook from happy session reporting itself
         const onHappySessionWebhook = createOnHappySessionWebhook({
           pidToTrackedSession,
@@ -7219,7 +7210,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               );
             }
             if (!stillLive && !wasConnectedServicesRestartRequested) {
-              staleRunnerTurnEndRevisit?.forget(trackedBeforeExit.happySessionId);
               reconnectRevisionsBySession.delete(trackedBeforeExit.happySessionId);
               connectedServiceRuntimeAuthSwitchAttempts.clearSession(trackedBeforeExit.happySessionId);
               connectedServiceSessionAuthSwitchCore.clearSession(trackedBeforeExit.happySessionId);
@@ -8694,7 +8684,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const result = await restartAllSessionRunnersOnCurrentRuntime({
           mode: request.mode,
           reason: request.reason,
-          dryRun: request.dryRun === true,
+          dryRun: true,
           currentIdentity: resolveCurrentSessionRunnerLaunchIdentity(),
           trackedSessions: getCurrentChildren(),
           requestRestart: requestVersionRuntimeRefreshWithDeferral,
@@ -9254,10 +9244,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ...(input.turnId ? { turnId: input.turnId } : {}),
           onTurnBoundary: () => {
             connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId });
-            // A runner the stale-runner pass skipped mid-turn is moved onto the current runtime now that
-            // its turn ended; the revisit applies the same activity gates, so it never interrupts work.
             wakePendingRestarts(input.sessionId);
-            void staleRunnerTurnEndRevisit?.onTurnBoundary(input.sessionId);
           },
         });
         if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
@@ -11361,30 +11348,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
     logger.debug('[DAEMON RUN] Daemon started successfully, waiting for shutdown request');
-
-    // Startup reattach and every restart dependency are ready here; the pass logs and contains
-    // its own failures, so it must not delay or abort waiting for shutdown.
-    const staleRunnerRestartDeps = {
-      readSettings: () => readSettings(),
-      isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
-      resolveCurrentIdentity: resolveCurrentSessionRunnerLaunchIdentity,
-      requestRestart: requestVersionRuntimeRefreshWithDeferral,
-      resolveActivityDisabledReason: resolveSessionRunnerActivityDisabledReason,
-      refreshTrackedSessionRuntimeSnapshot: refreshTrackedSessionRuntimeSnapshotForPlannedRestart,
-      readServerRuntimeActivity: readSessionRunnerServerRuntimeActivity,
-      logDebug: (message: string, payload?: unknown) => logger.debug(message, payload),
-      logWarn: (message: string, payload?: unknown) => logger.warn(message, payload),
-    };
-    const revisit = createStaleRunnerTurnEndRevisit({
-      ...staleRunnerRestartDeps,
-      findTrackedSession: (sessionId) => getCurrentChildren().find((child) => child.happySessionId === sessionId) ?? null,
-    });
-    staleRunnerTurnEndRevisit = revisit;
-    void restartStaleSessionRunnersAfterDaemonStart({
-      ...staleRunnerRestartDeps,
-      trackedSessions: getCurrentChildren,
-      onBusy: revisit.awaitTurnEnd,
-    });
 
     // Connected-service restarts the previous daemon recorded but did not complete (it stopped before
     // the turn ended) are requested again; each runs at its runner's turn boundary.
