@@ -2,6 +2,10 @@
 
 This file is the canonical cross-tool constitution for this repository.
 
+## Never a reduced goal
+
+Eric, 2026-12-22 at 16:51:35, for everyone's guidance: "also, put into guidance for everyone to never suggest nor even consider reduced goals, and to never propose them - anything short of a full solution is worse than nothing at all, bc it wastes my time in addition to being incorrect" (recorded in emchristiansen/blackboard PR #10308, docs/decisions/2026-12-22-1651-never-suggest-or-propose-reduced-goals.toml).
+
 ## What Happier is
 
 Happier is a cross-device client and companion for coding agents. Think of it as what you would get if Claude Desktop, Codex App, Cursor Glass and Conductor were merged into one open-source app.
