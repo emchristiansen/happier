@@ -51,6 +51,8 @@ describe('Claude launcher refresh capability', () => {
         async *[Symbol.asyncIterator]() {
           if (start === 'fresh') {
             yield { type: 'system', subtype: 'init', session_id: id };
+            // Provider ingress reads ahead of the launcher. Wait for init before creating the transcript.
+            await vi.waitFor(() => expect(session.sessionId).toBe(id));
             await session.drainCriticalMetadataWrites();
             expect(client.getMetadataSnapshot()?.claudeSessionId).toBeUndefined();
             await writeFile(transcript, JSON.stringify({ type: 'user', sessionId: id }) + '\n');
@@ -60,7 +62,6 @@ describe('Claude launcher refresh capability', () => {
                 { type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: cli } },
               ] },
             };
-            await session.drainCriticalMetadataWrites();
           }
           enteredSdk.resolve();
           await finishSdk.promise;
@@ -110,7 +111,9 @@ describe('Claude launcher refresh capability', () => {
         // A startup rejection must fail the test rather than leave a pending readiness wait.
         await Promise.race([enteredSdk.promise, launch.then(() => { throw new Error('Launcher exited before SDK query'); })]);
         if (start === 'fresh') {
-          expect(client.getMetadataSnapshot()).toMatchObject({ claudeSessionId: id, claudeTranscriptPath: transcript });
+          await vi.waitFor(() => {
+            expect(client.getMetadataSnapshot()).toMatchObject({ claudeSessionId: id, claudeTranscriptPath: transcript });
+          });
         }
         expect(notifyDaemon.mock.calls).toContainEqual(['happier-refresh-session', expect.objectContaining({
             claudeSubscriptionAccessTokenRefreshV1: { v: 1, mode: 'unavailable' },
