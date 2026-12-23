@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
@@ -10,6 +10,7 @@ import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { createDeferred } from '@/testkit/async/deferred';
 import type { EnhancedMode } from './loop';
 import { hashClaudeEnhancedModeForQueue } from './remote/modeHash';
+import { getProjectPath } from './utils/path';
 import { Session } from './session';
 
 const { query, notifyDaemon } = vi.hoisted(() => ({
@@ -34,17 +35,33 @@ const env = createEnvKeyScope(['HAPPIER_HOME_DIR', 'CLAUDE_CONFIG_DIR', 'HAPPIER
 afterEach(() => { env.restore(); vi.clearAllMocks(); });
 
 describe('Claude launcher refresh capability', () => {
-  it('reports unavailable at the daemon boundary while running the Agent SDK', async () => {
+  it.each(['resume', 'fresh'] as const)('reports SDK refresh capability and publishes identity before a result (%s)', async (start) => {
     await withTempDir('claude-refresh-capability-', async (dir) => {
       const cli = join(dir, 'claude.js');
       await writeFile(cli, '// SDK boundary fixture; never executed\n');
-      const transcript = join(dir, 'claude-refresh-session.jsonl');
-      await writeFile(transcript, '{"type":"summary"}\n');
+      const id = 'claude-refresh-session';
+      const project = getProjectPath(dir, dir);
+      await mkdir(project, { recursive: true });
+      const transcript = join(project, `${id}.jsonl`);
+      if (start === 'resume') await writeFile(transcript, '{"type":"summary"}\n');
       env.patch({ HAPPIER_HOME_DIR: dir, CLAUDE_CONFIG_DIR: dir, HAPPIER_CLAUDE_PATH: cli });
       const enteredSdk = createDeferred<void>();
       const finishSdk = createDeferred<void>();
       query.mockImplementation(() => ({
         async *[Symbol.asyncIterator]() {
+          if (start === 'fresh') {
+            yield { type: 'system', subtype: 'init', session_id: id };
+            await session.drainCriticalMetadataWrites();
+            expect(client.getMetadataSnapshot()?.claudeSessionId).toBeUndefined();
+            await writeFile(transcript, JSON.stringify({ type: 'user', sessionId: id }) + '\n');
+            yield {
+              type: 'assistant', session_id: id, parent_tool_use_id: null,
+              message: { role: 'assistant', stop_reason: 'tool_use', content: [
+                { type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: cli } },
+              ] },
+            };
+            await session.drainCriticalMetadataWrites();
+          }
           enteredSdk.resolve();
           await finishSdk.promise;
         },
@@ -69,13 +86,13 @@ describe('Claude launcher refresh capability', () => {
         client,
         path: dir,
         logPath: join(dir, 'session.log'),
-        sessionId: 'claude-refresh-session',
+        sessionId: start === 'resume' ? id : null,
         messageQueue: queue,
         onModeChange: () => {},
         hookSettingsPath: join(dir, 'hooks.json'),
         precomputedMcpBridge: { mcpServers: {}, stop: () => {} },
       });
-      session.transcriptPath = transcript;
+      if (start === 'resume') session.transcriptPath = transcript;
       queue.push('hello', {
         permissionMode: 'default',
         claudeRemoteAgentSdkEnabled: true,
@@ -92,6 +109,9 @@ describe('Claude launcher refresh capability', () => {
       try {
         // A startup rejection must fail the test rather than leave a pending readiness wait.
         await Promise.race([enteredSdk.promise, launch.then(() => { throw new Error('Launcher exited before SDK query'); })]);
+        if (start === 'fresh') {
+          expect(client.getMetadataSnapshot()).toMatchObject({ claudeSessionId: id, claudeTranscriptPath: transcript });
+        }
         expect(notifyDaemon.mock.calls).toContainEqual(['happier-refresh-session', expect.objectContaining({
             claudeSubscriptionAccessTokenRefreshV1: { v: 1, mode: 'unavailable' },
         }), expect.any(Object)]);
