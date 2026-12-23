@@ -369,7 +369,8 @@ export class Session {
      * only — the reconciler must never write desired-state surfaces.
      */
     private claudeStatuslineRuntimeReconciler: ((input: ClaudeStatuslineRuntimeReconcileInput) => void) | null = null;
-    private readonly criticalMetadataWrites = new Set<Promise<void>>();
+    private identityWrite: Promise<void> | null = null;
+    private pendingIdentityWrite: (() => Promise<void>) | null = null;
     private readonly providerInputConsumers = new Set<SessionProviderInputConsumer<EnhancedMode, string>>();
     private providerInputAdmissionClosed = false;
     private connectedServiceExactApplicationHandler: (() => Promise<void>) | null = null;
@@ -673,25 +674,39 @@ export class Session {
         return { ok: true, appliedVia: 'current_truth_fence' };
     };
 
-    private trackCriticalMetadataWrite(write: () => Promise<void> | void, reason: string): void {
-        let result: Promise<void> | void;
-        try {
-            result = write();
-        } catch (error) {
-            logger.debug(`[Session] Failed to update session metadata (${reason}) (non-fatal)`, error);
+    private scheduleIdentityWrite(sessionId: string, changed: boolean, write: () => Promise<void>): void {
+        if (this.identityWrite) {
+            // A new id or path supersedes queued proof. Repeated output only requests
+            // one retry, and must not replace a pending path change with a plain retry.
+            if (changed) {
+                this.pendingIdentityWrite = write;
+            } else {
+                this.pendingIdentityWrite ??= async () => {
+                    if (this.client.getMetadataSnapshot?.()?.claudeSessionId !== sessionId) await write();
+                };
+            }
             return;
         }
-        const tracked = Promise.resolve(result).catch((error) => {
-            logger.debug(`[Session] Failed to update session metadata (${reason}) (non-fatal)`, error);
-        }).finally(() => {
-            this.criticalMetadataWrites.delete(tracked);
+
+        // Drain retries as part of the same critical write, including after a failed attempt.
+        this.identityWrite = Promise.resolve().then(async () => {
+            let attempt: (() => Promise<void>) | null = write;
+            while (attempt) {
+                try {
+                    await attempt();
+                } catch (error) {
+                    logger.debug('[Session] Failed to update session metadata (claude_session_found) (non-fatal)', error);
+                }
+                attempt = this.pendingIdentityWrite;
+                this.pendingIdentityWrite = null;
+            }
+            this.identityWrite = null;
         });
-        this.criticalMetadataWrites.add(tracked);
     }
 
     async drainCriticalMetadataWrites(opts: Readonly<{ timeoutMs?: number }> = {}): Promise<void> {
-        const pending = [...this.criticalMetadataWrites];
-        if (pending.length === 0) return;
+        const pending = this.identityWrite;
+        if (!pending) return;
 
         const timeoutMs = opts.timeoutMs ?? resolveSessionCriticalMetadataDrainTimeoutMs();
         let timer: NodeJS.Timeout | null = null;
@@ -701,7 +716,7 @@ export class Session {
         });
         try {
             await Promise.race([
-                Promise.allSettled(pending).then(() => undefined),
+                pending,
                 timeout,
             ]);
         } catch (error) {
@@ -984,7 +999,10 @@ export class Session {
         }
         // Hooks need the observed identity immediately, but allocation alone does not
         // establish a native session that a later inactive resume can load.
-        this.trackCriticalMetadataWrite(
+        const didTranscriptPathChange = Boolean(observedTranscriptPath) && observedTranscriptPath !== prevTranscriptPath;
+        this.scheduleIdentityWrite(
+            sessionId,
+            didSessionIdChange || didTranscriptPathChange,
             async () => {
                 const observedTranscriptPathIsProven = await isProvenClaudeTranscriptPath({ sessionId, transcriptPath: observedTranscriptPath });
                 const metadataTranscriptPath = observedTranscriptPathIsProven
@@ -1020,11 +1038,9 @@ export class Session {
                 }
                 logger.debug(`[Session] Claude Code session ID ${sessionId} added to metadata`);
             },
-            'claude_session_found',
         );
 
         // Notify callbacks when either the sessionId changes or we learned a better transcript path.
-        const didTranscriptPathChange = Boolean(observedTranscriptPath) && observedTranscriptPath !== prevTranscriptPath;
         if (prevSessionId === sessionId && !didTranscriptPathChange) {
             return;
         }

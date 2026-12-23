@@ -130,6 +130,7 @@ import { createClaudeRemotePromptTurn } from './remote/claudeRemotePromptTurn';
 import {
     createClaudeRuntimeActivityEvidence,
     handleClaudeRuntimeActivityLoss,
+    isReplaySdkMessage,
     observeClaudeProviderTaskRuntimeActivityHook,
     observeClaudeProviderTaskRuntimeActivityRow,
 } from './remote/runtimeActivityEvidence';
@@ -926,6 +927,19 @@ export async function claudeRemoteLauncher(
     // is established, observing their creation conservatively excludes this activation from reclamation.
     let launchStartedResidentProviderWork = false;
     function onMessage(message: SDKMessage) {
+        // Init can precede the first native transcript row. Retry proof during live
+        // work so a long tool turn need not finish before it becomes resumable.
+        if (
+            (activeRemoteRunnerKind === 'agentSdk' || activeRemoteRunnerKind === 'legacy')
+            && message.type === 'assistant'
+            && message.parent_tool_use_id == null
+            && !isReplaySdkMessage(message)
+            && session.sessionId
+            && message.session_id === session.sessionId
+            && session.client.getMetadataSnapshot?.()?.claudeSessionId !== session.sessionId
+        ) {
+            session.onSessionFound(session.sessionId);
+        }
         if (!launchStartedResidentProviderWork && startsResidentProviderWork(message)) {
             launchStartedResidentProviderWork = true;
         }

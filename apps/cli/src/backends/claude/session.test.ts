@@ -579,14 +579,21 @@ describe('Session', () => {
     }
   });
 
-  it('tracks changed Claude session id metadata writes as drainable critical persistence', async () => {
+  it('drains a single retry when Claude output arrives during an unsuccessful identity write', async () => {
     const transcript = createTempClaudeTranscript('sess_critical');
     let resolveMetadataUpdate!: () => void;
     const metadataUpdate = new Promise<void>((resolve) => {
       resolveMetadataUpdate = resolve;
     });
+    let metadata = createMetadataStub();
     const client = createSessionClientStub({
-      updateMetadata: vi.fn(() => metadataUpdate),
+      getMetadataSnapshot: () => metadata,
+      updateMetadata: vi.fn<SessionClientPort['updateMetadata']>(async (update) => {
+        metadata = update(metadata);
+      }).mockImplementationOnce(async () => {
+        await metadataUpdate;
+        throw new Error('transient metadata failure');
+      }),
     });
     const session = createSession(client);
 
@@ -603,9 +610,12 @@ describe('Session', () => {
       await Promise.resolve();
       expect(didDrain).toBe(false);
 
+      for (let i = 0; i < 32; i++) session.onSessionFound('sess_critical');
       resolveMetadataUpdate();
       await drained;
       expect(didDrain).toBe(true);
+      expect(client.updateMetadata).toHaveBeenCalledTimes(2);
+      expect(metadata.claudeSessionId).toBe('sess_critical');
     } finally {
       session.cleanup();
       rmSync(transcript.tempDir, { recursive: true, force: true });
