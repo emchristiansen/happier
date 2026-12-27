@@ -5,8 +5,10 @@ Ruling n3260 (the Orchestrator, 2026-12-27): do not build this yet; build it on 
 
 ## The fault it answers
 
-On 2026-12-27 the Orchestrator's runner (pid 2632108, happier 0.2.28, Claude remote mode) logged nothing after accepting an input at 10:00:05.649.
-Its process stayed alive for 25 minutes, its heartbeat to the server stopped, the server marked the session inactive, every resume was refused, and the runner ignored SIGTERM until the daemon force-killed its process tree at 10:25:47.
+On 2026-12-27 the Orchestrator's runner (pid 2632108, Claude remote mode) logged nothing after accepting an input at 10:00:05.648.
+Its process stayed alive for 25 minutes, its heartbeat to the server stopped, the server marked the session inactive, and every resume was refused.
+The daemon's own log then records the stop: "Sent SIGTERM to daemon-spawned session process group ... (pid=2632108)" at 10:25:30.236, "Timed out waiting for tracked runner exit; escalating to forced termination" at 10:25:45.246, and "Forced process-tree termination ... reached process_group coverage" at 10:25:47.074.
+The runner did not exit within the stop's wait; the investigation could not confirm from the runner's side which signal ended it.
 The investigation (2026-12-27-runner-wedge-investigation.md, beside this file) did not find the blocking operation; the heartbeat timers share the runner's event loop with the turn's work, which fits an unresponsive loop.
 Of 4,467 runner logs, this was the only one with that signature.
 
