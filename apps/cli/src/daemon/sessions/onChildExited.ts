@@ -360,3 +360,28 @@ export function createOnChildExited(params: Readonly<{
     }
   };
 }
+
+type ExitHandler = (pid: number, exit: ChildExit) => Promise<void>;
+
+export function shareStoppedRunnerExit(
+  trackedByPid: ReadonlyMap<number, TrackedSession>,
+  handleExit: ExitHandler,
+): ExitHandler {
+  // Stop's physical probe and the child's exit event can both see the same runner
+  // before its marker is retired. Share the entire lifecycle, including the
+  // connected-service work after marker retirement. A reused PID gets a new owner.
+  const pending = new WeakMap<TrackedSession, Promise<void>>();
+  return (pid, exit) => {
+    const tracked = trackedByPid.get(pid);
+    if (!tracked || tracked.stopRequestedAtMs === undefined || tracked.startupCustody
+      || (exit.reason !== 'process-missing' && exit.reason !== 'process-exited')
+      || (tracked.sessionRunnerPid !== undefined && tracked.sessionRunnerPid !== pid)) {
+      return handleExit(pid, exit);
+    }
+    const existing = pending.get(tracked);
+    if (existing) return existing;
+    const work = handleExit(pid, exit).finally(() => { pending.delete(tracked); });
+    pending.set(tracked, work);
+    return work;
+  };
+}
