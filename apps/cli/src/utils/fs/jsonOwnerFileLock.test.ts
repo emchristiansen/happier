@@ -51,6 +51,7 @@ vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   return {
     ...actual,
+    readdir: vi.fn(actual.readdir),
     link: vi.fn(actual.link),
     rename: vi.fn(actual.rename),
     rm: vi.fn(actual.rm),
@@ -176,6 +177,31 @@ afterEach(() => {
 });
 
 describe('withJsonOwnerFileLock', () => {
+  it('lets the event loop run while checking 5580 session marker siblings', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-marker-scale-'));
+    try {
+      const entries = Array.from({ length: 5580 }, (_, i) => `pid-${i}.json`);
+      let heartbeat = false;
+      let responsive = false;
+      Object.defineProperty(entries, 0, { get() {
+        setImmediate(() => { heartbeat = true; });
+        return 'pid-0.json';
+      } });
+      Object.defineProperty(entries, entries.length - 1, { get() {
+        responsive = heartbeat;
+        return 'pid-5579.json';
+      } });
+      const listNames: (path: string) => Promise<string[]> = readdir;
+      vi.mocked(listNames).mockResolvedValueOnce(entries);
+      await withJsonOwnerFileLock({
+        lockPath: join(root, 'pid-124.json.lock'), timeoutMs: 60_000, staleAfterMs: 30_000, errorCode: 'timeout',
+      }, async () => {});
+      expect(responsive).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reports the active owner once while waiting and leaves acquisition cancellable', async () => {
     const root = await mkdtemp(join(tmpdir(), 'happier-owner-lock-wait-'));
     const lockPath = join(root, 'owner.lock');

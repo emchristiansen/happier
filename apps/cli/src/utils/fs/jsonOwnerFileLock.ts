@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -118,8 +119,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function parseLockArtifact(lockPath: string, name: string): LockArtifact | null {
-  const lockName = escapeRegExp(basename(lockPath));
+function parseLockArtifact(lockPath: string, lockName: string, name: string): LockArtifact | null {
   const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
   const privateMatch = name.match(new RegExp(`^${lockName}(?:\\.reclaim)?\\.owner-(\\d+)-(\\d+)-(${uuid})$`, 'i'));
   if (privateMatch) {
@@ -157,10 +157,19 @@ async function readArtifactOwner(artifact: LockArtifact): Promise<JsonOwnerFileL
 
 async function inspectAndScavengeLockArtifacts(lockPath: string, staleAfterMs: number): Promise<boolean> {
   const entries = await readdir(dirname(lockPath)).catch(() => [] as string[]);
-  const artifacts = entries
-    .map((name) => parseLockArtifact(lockPath, name))
-    .filter((artifact): artifact is LockArtifact => artifact !== null)
-    .sort((left, right) => Number(right.isLegacyDirectory) - Number(left.isLegacyDirectory));
+  // A marker lock shares its directory with thousands of unrelated pid-*.json
+  // files. Every artifact starts with the lock basename followed by a dot.
+  const lockBase = basename(lockPath);
+  const lockName = escapeRegExp(lockBase);
+  const artifacts: LockArtifact[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    if (i > 0 && i % 1024 === 0) await yieldToEventLoop();
+    const name = entries[i];
+    if (name[lockBase.length] !== '.') continue;
+    const artifact = parseLockArtifact(lockPath, lockName, name);
+    if (artifact) artifacts.push(artifact);
+  }
+  artifacts.sort((left, right) => Number(right.isLegacyDirectory) - Number(left.isLegacyDirectory));
   let hasArbitratingQuarantine = false;
   for (const artifact of artifacts) {
     const owner = await readArtifactOwner(artifact);

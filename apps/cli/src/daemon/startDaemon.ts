@@ -173,7 +173,7 @@ import { resolveSessionRuntimeSnapshot } from './sessions/runtimeSnapshot/resolv
 import { resolveRespawnSessionRuntimeSnapshot } from './sessions/runtimeSnapshot/resolveRespawnSessionRuntimeSnapshot';
 import { buildInactiveUsageLimitResumeSpawnOptions } from './sessions/runtimeSnapshot/buildInactiveUsageLimitResumeSpawnOptions';
 import { buildHandoffSessionMetadataFromTrackedSession } from './sessions/buildHandoffSessionMetadataFromTrackedSession';
-import { createOnChildExited } from './sessions/onChildExited';
+import { createOnChildExited, shareStoppedRunnerExit } from './sessions/onChildExited';
 import { OwnedRunnerGroupTailCustody, readTrackedOwnedRunnerProcessGroupLeaderPid } from './sessions/daemonOwnedRunnerProcessGroup';
 import { publishOrphanedStartupSessionEnds } from './sessions/publishOrphanedStartupSessionEnds';
 import {
@@ -7190,7 +7190,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             }
           },
             });
-        const onChildExited = async (pid: number, exit: { reason: string; code: number | null; signal: string | null }) => {
+        const onChildExited = shareStoppedRunnerExit(pidToTrackedSession, async (pid, exit) => {
           const trackedBeforeExit = pidToTrackedSession.get(pid) ?? null;
           if (trackedBeforeExit) claudeRefreshRestart.forget(trackedBeforeExit);
           const wasConnectedServicesRestartRequested = connectedServicesRestartRequestedPids.has(pid);
@@ -7232,7 +7232,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           void connectedServiceMaterializedHomeCleanupScheduler.cleanupPendingMaterializedHomes().catch((error) => {
             logger.debug('[DAEMON RUN] Connected-service materialized home cleanup tick failed (non-fatal)', error);
           });
-        };
+        });
 
         observeConnectedServiceRestartProcessMissing = async (tracked) => {
           const exit = { reason: 'process-missing', code: null, signal: null };
