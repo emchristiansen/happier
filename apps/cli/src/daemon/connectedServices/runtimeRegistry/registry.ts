@@ -521,6 +521,13 @@ export class ConnectedServiceRuntimeRegistry {
     return resolved;
   }
 
+  /** Membership checks do not need a sorted copy of both registries. */
+  public someTarget(matches: (target: ConnectedServiceRuntimeTarget) => boolean): boolean {
+    for (const { target } of this.targetsByPid.values()) if (matches(target)) return true;
+    for (const { target } of this.runTargetsByRunKey.values()) if (matches(target)) return true;
+    return false;
+  }
+
   public listTargets(): ReadonlyArray<ConnectedServiceRuntimeTarget> {
     return [
       ...Array.from(this.targetsByPid.values()).map((entry) => entry.target),

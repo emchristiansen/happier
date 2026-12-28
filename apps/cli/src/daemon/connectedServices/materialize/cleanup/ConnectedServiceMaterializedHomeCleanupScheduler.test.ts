@@ -13,6 +13,44 @@ async function touchOld(path: string, nowMs: number, ageMs: number): Promise<voi
 }
 
 describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
+  it('services the event loop while rechecking 250 live attempts on reconciliation and runner exit', async () => {
+    const baseDir = await createTempDir('happier-live-homes-');
+    try {
+      const attempts = Array.from({ length: 250 }, (_, i) => join(baseDir, '.attempts', `csm_live-codex-${i}`));
+      await Promise.all(attempts.map((path) => mkdir(path, { recursive: true })));
+      const visited = new Set<string>();
+      let heartbeat = false;
+      let progressed = false;
+      const scheduler = new ConnectedServiceMaterializedHomeCleanupScheduler({
+        baseDir,
+        nowMs: () => Number.MAX_SAFE_INTEGER,
+        attemptsTtlMs: 0,
+        hasLiveTarget: ({ path }) => {
+          if (visited.size === 0) setImmediate(() => { heartbeat = true; });
+          visited.add(path);
+          if (heartbeat) progressed = true;
+          return true;
+        },
+      });
+
+      const passes: boolean[] = [];
+      for (const run of [
+        () => scheduler.reconcileMaterializedHomes(),
+        () => scheduler.cleanupPendingMaterializedHomes(),
+      ]) {
+        visited.clear();
+        heartbeat = false;
+        progressed = false;
+        await expect(run()).resolves.toEqual([]);
+        expect(visited).toEqual(new Set(attempts));
+        passes.push(progressed);
+      }
+      expect(passes).toEqual([true, true]);
+    } finally {
+      await removeTempDir(baseDir);
+    }
+  });
+
   it.each([
     ['claude', 'claude-config/projects/project/session.jsonl', 'claude-config/.credentials.json'],
     ['codex', 'codex-home/sessions/2020/01/01/session.jsonl', 'codex-home/auth.json'],
