@@ -1,3 +1,5 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+
 import { resolveConnectedServiceCredentialLifecycleDescriptor } from '@/backends/catalog';
 import type { CatalogAgentId } from '@/backends/types';
 import type { ConnectedServiceCredentialLifecycleDescriptor } from '../../credentials/lifecycleTypes';
@@ -32,6 +34,10 @@ type PendingMaterializedCleanupTarget = ConnectedServiceMaterializedCleanupTarge
 type ResolveCredentialLifecycleDescriptor = (
   agentId: CatalogAgentId,
 ) => Promise<ConnectedServiceCredentialLifecycleDescriptor>;
+
+// Each liveness check may walk every tracked session. Live homes stay queued without
+// any storage I/O, so awaiting the queue alone can starve timers for the whole pass.
+const targetsPerTurn = 16;
 
 const defaultRootTtlMs = 30 * 24 * 60 * 60_000;
 const defaultAttemptsTtlMs = 60 * 60_000;
@@ -108,7 +114,7 @@ export class ConnectedServiceMaterializedHomeCleanupScheduler {
   private hasLiveTarget(target: ConnectedServiceMaterializedCleanupTarget): boolean {
     // Execution runs use a distinct Run-key registry alongside their runner Session. Reuse that
     // live registration here; a persisted marker's running status is not process liveness.
-    if (this.deps.runtimeRegistry?.listTargets().some((runtimeTarget) => {
+    if (this.deps.runtimeRegistry?.someTarget((runtimeTarget) => {
       if (runtimeTarget.agentId !== target.agentId) return false;
       const identityId = runtimeTarget.connectedServiceMaterializationIdentityV1?.id
         ?? (runtimeTarget.materializationKey ? normalizeMaterializationKeyForPath(runtimeTarget.materializationKey) : null);
@@ -168,16 +174,19 @@ export class ConnectedServiceMaterializedHomeCleanupScheduler {
     const nowMs = this.deps.nowMs();
     const readRetainedIdentityIds = this.createRetainedIdentityIdsReader();
     const results: ConnectedServiceMaterializedHomeCleanupResult[] = [];
+    let checked = 0;
 
     for (const target of await listMaterializedHomeTargets(this.deps.baseDir)) {
       if (!isStale({ nowMs, mtimeMs: target.mtimeMs, ttlMs: this.rootTtlMs })) continue;
       if ((await readRetainedIdentityIds()).has(target.materializationIdentityId)) continue;
+      if (++checked % targetsPerTurn === 0) await yieldToEventLoop();
       const result = await this.scheduleCleanup(target);
       if (result.cleaned) results.push(result);
     }
 
     for (const target of await listMaterializedAttemptTargets(this.deps.baseDir)) {
       if (!isStale({ nowMs, mtimeMs: target.mtimeMs, ttlMs: this.attemptsTtlMs })) continue;
+      if (++checked % targetsPerTurn === 0) await yieldToEventLoop();
       const result = await this.scheduleCleanup(target);
       if (result.cleaned) results.push(result);
     }
@@ -194,10 +203,14 @@ export class ConnectedServiceMaterializedHomeCleanupScheduler {
     path: string;
   }>>> {
     const readRetainedIdentityIds = this.createRetainedIdentityIdsReader();
+    let checked = 0;
     return await this.cleanupQueue.drainPending({
       shouldDropPending: async (target) => target.kind === 'home'
         && (await readRetainedIdentityIds()).has(target.materializationIdentityId),
-      shouldKeepPending: (target) => this.hasLiveTarget(target),
+      shouldKeepPending: async (target) => {
+        if (++checked % targetsPerTurn === 0) await yieldToEventLoop();
+        return this.hasLiveTarget(target);
+      },
       toCleanedResult: (target) => ({
         cleaned: true,
         kind: target.kind,
