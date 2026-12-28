@@ -156,10 +156,10 @@ function isLiveOwnedRootAssistantToolUseMessage(
 ): boolean {
     if (!isRecordObject(rawMessage) || !isRecordObject(emittedMessage)) return false;
     if (emittedMessage.type !== 'assistant') return false;
-    if (isReplaySdkMessage(rawMessage)) return false;
+    if (!isLivePrimaryClaudeProviderMessage(rawMessage, isOwnedSessionId)) return false;
     if (rawMessage.parent_tool_use_id !== null) return false;
     const sessionId = typeof rawMessage.session_id === 'string' ? rawMessage.session_id.trim() : '';
-    if (!sessionId || !isOwnedSessionId(sessionId)) return false;
+    if (!sessionId) return false;
     const payload = isRecordObject(emittedMessage.message) ? emittedMessage.message : null;
     const content = payload && Array.isArray(payload.content) ? payload.content : null;
     if (!content) return false;
@@ -1707,6 +1707,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         const waitingForTurn = foregroundTurn;
                         const selection: PendingInputSelection = {
                             signal: AbortSignal.any([abortSignal, waitingForTurn?.released.signal ?? idleInput.signal]),
+                            steerConditionalSends: Boolean(waitingForTurn && !waitingForTurn.closing),
                             accepts: (action) => !waitingForTurn || action === 'steer' || action === 'interrupt_and_send',
                         };
                         const selected = await Promise.race([
@@ -2121,11 +2122,10 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 // A new live root message proves foreground work restarted; late deltas and
                 // child output alone must not reopen an already completed turn.
                 const isLiveOwnedRootStreamEvent = (
-                    !isReplaySdkMessage(message)
-                    && message.parent_tool_use_id === null
+                    message.parent_tool_use_id === null
                     && typeof message.session_id === 'string'
                     && message.session_id.trim().length > 0
-                    && providerActivityLedger.isOwnedSessionId(message.session_id)
+                    && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
                 );
                 const streamEventType = message.event?.type;
                 if (isLiveOwnedRootStreamEvent && !foregroundTurn && streamEventType === 'message_start') {

@@ -1,6 +1,8 @@
+import { createDeferred } from '@/testkit/async/deferred';
 import { describe, expect, it, vi } from 'vitest';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
+import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionTurnLifecycle } from '@/agent/runtime/session/turn/lifecycle';
 import type { SessionClientPort } from '@/api/session/sessionClientPort';
@@ -300,4 +302,143 @@ describe('claudeRemoteAgentSdk result turn ownership (composed through daemon ad
             await runner.catch(() => {});
         }
     });
+});
+
+function createInputQueue() {
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const consumer = createSessionProviderInputConsumer({
+        messageQueue: queue,
+        session: {
+            waitForProviderInputAdmission: async signal => !signal.aborted,
+            waitForPendingEligibilityUpdate: signal => new Promise<boolean>(resolve => {
+                signal?.addEventListener('abort', () => resolve(false), { once: true });
+            }),
+            materializeNextPendingMessageSafely: async () => ({ type: 'no_pending' }),
+        },
+    });
+    return { queue, consumer };
+}
+
+describe('queued input after the main Claude result', () => {
+    it.each(['tool turn', 'delayed earlier result', 'background agent'])('releases ordinary input after %s', async (scenario) => {
+        const harness = createComposedHarness();
+        const session_id = 'native';
+        const root = { session_id, parent_tool_use_id: null };
+        const start = { ...root, type: 'stream_event', event: { type: 'message_start', message: { role: 'assistant', content: [] } } };
+        const result = { ...root, type: 'result', subtype: 'success', stop_reason: 'end_turn', queued_turn_count: 0 };
+        const controller = new AbortController();
+        const ready = vi.fn();
+        const delivered = vi.fn();
+        let reads = 0;
+        const { queue, consumer } = createInputQueue();
+        const stop = createDeferred<void>();
+        // Only the SDK transport is scripted. Keep the query open so teardown cannot release the turn.
+        const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+            async *[Symbol.asyncIterator]() {
+                const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+                const first = await input.next();
+                yield { type: 'system', subtype: 'init', session_id };
+                if (scenario === 'background agent') yield { type: 'system', subtype: 'task_started', task_id: 'child', session_id };
+                const latest = scenario === 'background agent' ? first : await input.next();
+                if (latest.done) throw new Error('missing prompt');
+                if (scenario !== 'background agent') {
+                    // An unattributed boundary reaches the ordered loop after a steer was submitted.
+                    yield result;
+                    yield start;
+                    if (scenario === 'tool turn') {
+                        yield { ...root, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tool', name: 'Read', input: {} }] } };
+                    }
+                }
+                yield { ...result, user_message_uuid: latest.value.uuid };
+                if (scenario === 'background agent') {
+                    yield { ...start, parent_tool_use_id: 'child' };
+                    yield { ...start, isSidechain: true };
+                    yield { ...root, isSidechain: true, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'child-tool', name: 'Read', input: {} }] } };
+                }
+                yield { type: 'system', subtype: 'status', session_id, status: null };
+                const next = await Promise.race([input.next(), stop.promise]);
+                if (next && !next.done) delivered(next.value.message.content);
+            },
+            close() {},
+        })) as unknown as CreateQuery;
+        const runner = claudeRemoteAgentSdk({
+            sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+            signal: controller.signal, createQuery, ...harness.runnerCallbacks,
+            canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+            onSessionFound() {}, onReady: ready,
+            onMessage(message) {
+                if (message.type === 'system' && String(message.subtype) === 'status') {
+                    queue.pushClaimed('ordinary', makeMode(), {
+                        userMessageLocalId: 'ordinary', providerAcceptancePending: true, pendingProviderAction: 'send',
+                        pendingRequestedAction: { v: 1, kind: 'enqueue' },
+                    });
+                }
+            },
+            nextMessage: async (selection) => {
+                if (++reads === 1) return { message: 'initial', mode: makeMode() };
+                if (reads === 2 && scenario !== 'background agent') return { message: 'follow-up', mode: makeMode(), pendingProviderAction: 'steer' };
+                return consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
+            },
+        });
+        try {
+            await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith([{ type: 'text', text: 'ordinary' }]));
+            expect(ready).toHaveBeenCalledTimes(scenario === 'background agent' ? 1 : 2);
+        } finally {
+            controller.abort();
+            stop.resolve();
+            await runner;
+        }
+    });
+});
+
+it('feeds both conditional sends claimed at idle into a live SDK turn before its result', async () => {
+    const { queue, consumer } = createInputQueue();
+    const controller = new AbortController();
+    const stop = createDeferred<void>();
+    const accepted: string[] = [];
+    const received: unknown[] = [];
+    const ready = vi.fn();
+    const mode = makeMode();
+    let initial = true;
+    // A new root turn won the race with the claim response. Only the external SDK is scripted.
+    const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+        async *[Symbol.asyncIterator]() {
+            const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+            await input.next();
+            for (const id of ['first', 'second']) {
+                queue.pushClaimed(id, mode, {
+                    userMessageLocalId: id, providerAcceptancePending: true, pendingProviderAction: 'send',
+                    pendingRequestedAction: { v: 1, kind: 'steer_if_active' },
+                });
+            }
+            for (let i = 0; i < 2; i++) {
+                const step = await Promise.race([input.next(), stop.promise]);
+                if (!step || step.done) return;
+                received.push(step.value.message.content);
+                yield step.value;
+            }
+            await stop.promise;
+        },
+        close() {},
+    })) as unknown as CreateQuery;
+    const runner = claudeRemoteAgentSdk({
+        sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+        signal: controller.signal, createQuery, onReady: ready, onMessage() {}, onSessionFound() {},
+        canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+        onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
+        nextMessage: async selection => {
+            if (initial) { initial = false; return { message: 'initial', mode }; }
+            return consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
+        },
+    });
+    try {
+        await vi.waitFor(() => expect(accepted).toEqual(['first', 'second']));
+        expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
+        expect(ready).not.toHaveBeenCalled();
+        expect(queue.size()).toBe(0);
+    } finally {
+        controller.abort();
+        stop.resolve();
+        await runner;
+    }
 });

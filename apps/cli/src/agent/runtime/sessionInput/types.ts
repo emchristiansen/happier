@@ -63,6 +63,8 @@ export type ActiveTurnPendingPumpOptions = Omit<DrainPendingOptions, 'abortSigna
 /** Restricts an input wait for the lifetime of a provider admission state. */
 export type PendingInputSelection = Readonly<{
   signal: AbortSignal;
+  /** Re-evaluate conditional Pending sends against the live streaming turn at dequeue. */
+  steerConditionalSends?: boolean;
   accepts: (action: import('@/agent/runtime/modeMessageQueue').PendingProviderAction | undefined) => boolean;
 }>;
 

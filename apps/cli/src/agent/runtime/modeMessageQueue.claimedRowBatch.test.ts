@@ -256,3 +256,15 @@ describe('MessageQueue2 claimed-row order and room', () => {
     expect(queue.claimedRowLocalIds()).toEqual(['l0']);
   });
 });
+
+it('leaves an enqueue-only rider behind when the active selector admits conditional steering', async () => {
+  const queue = new MessageQueue2<string>((mode) => mode);
+  pushClaimed(queue, 'steer', 'l0', { pendingRequestedAction: steerIfActive });
+  pushClaimed(queue, 'later', 'l1');
+  const batch = await queue.waitForMessagesAndGetAsString(undefined, {
+    accepts: (_, requested) => requested?.kind === 'steer_if_active',
+    claimedRowBatchLimits: limits,
+  });
+  expect(batch?.message).toBe('steer');
+  expect(queue.claimedRowLocalIds()).toEqual(['l1']);
+});

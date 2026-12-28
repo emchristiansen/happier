@@ -1,4 +1,4 @@
-import type { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
+import type { MessageEligibility, MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { readAuthenticationStatus, isPermanentRequestError } from '@/api/client/httpStatusError';
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { PendingInputRetryEpisode } from '@/api/session/pendingInputRetryEpisode';
@@ -14,7 +14,6 @@ import type {
   DrainPendingOptions,
   DrainPendingResult,
   MessageBatch,
-  PendingInputSelection,
   PendingForegroundSteerability,
   PendingQueueDeliveryTiming,
   PendingMaterializationReconcileWhenEmpty,
@@ -602,11 +601,20 @@ export function createSessionProviderInputConsumer<Mode, Message>(
         // returned batch has left the dequeue-to-invocation gap. This is the completion signal
         // for long-lived provider dispatches that consume multiple batches within one dispatch.
         providerInputBatchReserved = false;
-        const accepts = selection?.accepts;
+        // A row claimed while ready can arrive after a foreground turn opens. Only explicit
+        // steering intent can cross that boundary. Use the same decision for wake and dispatch.
+        const shouldSteer = (action: MessageBatch<Mode, Message>['pendingProviderAction'],
+          requested: MessageBatch<Mode, Message>['pendingRequestedAction']) =>
+          selection?.steerConditionalSends && action === 'send'
+          && (requested?.kind === 'steer_if_active' || requested?.kind === 'steer_now');
+        const accepts: MessageEligibility | undefined = selection
+          ? (action, requested) => selection.accepts(shouldSteer(action, requested) ? 'steer' : action)
+          : undefined;
         const onMetadataUpdate = waitOpts.onMetadataUpdate === undefined
           ? opts.onMetadataUpdate
           : waitOpts.onMetadataUpdate;
-        let index = retainedBatches.findIndex((batch) => accepts?.(batch.pendingProviderAction) ?? true);
+        let index = retainedBatches.findIndex((batch) => accepts?.(batch.pendingProviderAction,
+          batch.riderLocalIds?.length ? undefined : batch.pendingRequestedAction) ?? true);
         if (index < 0) {
           const batch = await waitForNextInput({
             ...opts,
@@ -632,7 +640,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
         if (waitSignal.aborted || !providerInputAdmissionOpen) return null;
         const [batch] = retainedBatches.splice(index, 1);
         providerInputBatchReserved = reservesPendingDelivery(batch);
-        return batch;
+        return shouldSteer(batch.pendingProviderAction, batch.pendingRequestedAction)
+          ? { ...batch, pendingProviderAction: 'steer' as const }
+          : batch;
       } finally {
         releaseTurn();
       }
@@ -757,7 +767,7 @@ function readDeferralRecheckAfterMs(result: PendingMaterializationResult): numbe
 async function waitForNextInput<Mode, Message>(
   opts: SessionProviderInputConsumerOptions<Mode, Message> & {
     abortSignal: AbortSignal;
-    accepts?: PendingInputSelection['accepts'] | undefined;
+    accepts?: MessageEligibility | undefined;
     isProviderInputAdmissionOpen: () => boolean;
     retryEpisode: PendingInputRetryEpisode;
     noInputLog: InputConsumerNoInputLog;
@@ -879,7 +889,7 @@ async function collectQueuedBatch<Mode, Message>(
   abortSignal: AbortSignal,
   session: SessionProviderInputConsumerSession,
   claimedRowBatchLimits: PendingQueueBatchLimits | undefined,
-  accepts?: PendingInputSelection['accepts'],
+  accepts?: MessageEligibility,
 ): Promise<MessageBatch<Mode, Message> | null> {
   if (!messageQueue.hasEligibleMessages(accepts)) {
     return null;
@@ -1223,7 +1233,7 @@ function logTerminalAuthDrainStop(opts: DrainPendingOptions, status: 401 | 403 |
 
 async function waitForWakeSignal<Mode, Message>(opts: {
   messageQueue?: MessageQueue2<Mode, Message>;
-  accepts?: PendingInputSelection['accepts'] | undefined;
+  accepts?: MessageEligibility | undefined;
   waitForPendingEligibilityUpdate: (abortSignal?: AbortSignal) => Promise<boolean>;
   waitForMetadataUpdate?: ((abortSignal?: AbortSignal) => Promise<boolean>) | undefined;
   onMetadataUpdate?: ((abortSignal: AbortSignal) => void | Promise<void>) | null | undefined;

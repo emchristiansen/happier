@@ -70,7 +70,7 @@ import { syncClaudePermissionModeFromMetadata } from "./utils/syncPermissionMode
 import { resolveClaudeSdkPermissionModeFromEnhancedMode } from "./utils/permissionMode";
 import { readClaudeActiveTerminalMode } from './utils/readClaudeActiveTerminalMode';
 import { formatErrorForUi } from '@/ui/formatErrorForUi';
-import { createClaudePendingAwareInputConsumer } from './createClaudePendingAwareInputConsumer';
+import { createClaudePendingAwareInputConsumer, createClaudeSdkPendingInputControl } from './createClaudePendingAwareInputConsumer';
 import type { MessageBatch } from '@/agent/runtime/sessionInput/types';
 import { readDaemonInitialGoalFromEnv } from '@/agent/runtime/sessionInitialGoal';
 import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
@@ -1309,10 +1309,13 @@ export async function claudeRemoteLauncher(
     const disposeAgentSdkInFlightSteerCapabilityPublisher = (
         publisher: ReturnType<typeof createClaudeInFlightSteerCapabilityPublisher> | null,
     ) => publisher?.dispose();
+    let sdkPendingControl: ReturnType<typeof createClaudeSdkPendingInputControl> | undefined;
+    let unregisterSdkInterruptAndRun: (() => void) | undefined;
     let refreshInFlightSteerAvailability: (() => Promise<ClaudeInFlightSteerAvailabilitySnapshot>) | null = null;
     let applyActiveLaunchPermissionMetadata: ReturnType<typeof createClaudeUnifiedTerminalMetadataModeApplier> | null = null;
     let applyAgentSdkPermissionMode: ((permissionMode: PermissionMode) => Promise<void>) | null = null;
     const inputConsumer = createClaudePendingAwareInputConsumer(session, {
+        onLocalInputDeferred: () => sdkPendingControl?.refresh(),
         resolveActiveTurnSteerability: () => (
             inFlightSteerAvailabilitySnapshot.available ? 'steerable' : 'unsteerable'
         ),
@@ -2117,6 +2120,7 @@ export async function claudeRemoteLauncher(
                         };
                         inFlightSteerAvailabilitySnapshot = snapshot;
                         agentSdkInFlightSteerCapabilityPublisher?.publish(snapshot);
+                        if (!available) sdkPendingControl?.refresh();
                     },
                     onProviderPromptStarted: (promptMode?: EnhancedMode, localIds: readonly string[] = []) => {
                         if (isUnifiedTerminalTranscriptActive()) {
@@ -2133,6 +2137,9 @@ export async function claudeRemoteLauncher(
                     // Capture the selected runner so the workflow `onMessage` feed + goal_status tail
                     // engage only for the SDK-stream runners (the unified runner explicitly reports null).
                     onRunnerSelected: (runner: ClaudeRemoteRunnerKind | null) => {
+                        unregisterSdkInterruptAndRun?.();
+                        unregisterSdkInterruptAndRun = undefined;
+                        sdkPendingControl = undefined;
                         activeRemoteRunnerKind = runner;
                         disposeAgentSdkInFlightSteerCapabilityPublisher(agentSdkInFlightSteerCapabilityPublisher);
                         agentSdkInFlightSteerCapabilityPublisher = null;
@@ -2144,6 +2151,22 @@ export async function claudeRemoteLauncher(
                                 terminalComposerControls: false,
                             });
                             agentSdkInFlightSteerCapabilityPublisher.publish(inFlightSteerAvailabilitySnapshot);
+                            sdkPendingControl = createClaudeSdkPendingInputControl({
+                                queue: session.queue,
+                                sessionId: session.client.sessionId,
+                                isAvailable: () => !controller.signal.aborted && activeRemoteRunnerKind === 'agentSdk'
+                                    && inFlightSteerAvailabilitySnapshot.available,
+                                publish: agentSdkInFlightSteerCapabilityPublisher.publishPendingInputInterruptAndRunLocalId,
+                                readPublishedStateAt: localId => {
+                                    const caps = session.client.getAgentStateSnapshot?.()?.capabilities;
+                                    return caps?.pendingInputInterruptAndRunLocalId === localId
+                                        ? caps.pendingInputInterruptAndRunStateAt ?? null : null;
+                                },
+                            });
+                            sdkPendingControl.refresh();
+                            unregisterSdkInterruptAndRun = session.client.registerSessionRuntimeControls?.({
+                                interruptPendingInputAndRun: sdkPendingControl.interruptPendingInputAndRun,
+                            });
                         }
                         if (runner === 'legacy') {
                             publishClaudeInFlightSteerBackendUnsupported({ session: session.client });
@@ -2511,6 +2534,9 @@ export async function claudeRemoteLauncher(
                 // session-owned consumer; otherwise MessageQueue2 correctly rejects a competing
                 // waiter and every subsequent relaunch can spin without consuming input.
                 controller.abort('claude-remote-provider-launch-finished');
+                unregisterSdkInterruptAndRun?.();
+                unregisterSdkInterruptAndRun = undefined;
+                sdkPendingControl = undefined;
                 disposeAgentSdkInFlightSteerCapabilityPublisher(agentSdkInFlightSteerCapabilityPublisher);
                 agentSdkInFlightSteerCapabilityPublisher = null;
                 refreshInFlightSteerAvailability = null;

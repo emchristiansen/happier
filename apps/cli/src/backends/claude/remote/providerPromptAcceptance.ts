@@ -142,11 +142,10 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         const hasQueuedUserTurns = hasClaudeQueuedUserTurns(message);
         const answeredUuids = readClaudeResultUserMessageUuids(message);
         if (answeredUuids.length === 0) {
-            // Older native producers lack attribution. Preserve their existing queue boundary.
-            if (!hasQueuedUserTurns) {
-                awaitingResultUuids.clear();
-                latestSubmittedUuid = null;
-            }
+            // Preserve the legacy queue boundary without forgetting submission order. An
+            // earlier unattributed result can reach the ordered consumer after a steer.
+            // When its stream opens, the steer's own result must still own the turn.
+            if (!hasQueuedUserTurns) awaitingResultUuids.clear();
             return hasQueuedUserTurns;
         }
         if (awaitingResultUuids.size === 0) return hasQueuedUserTurns;

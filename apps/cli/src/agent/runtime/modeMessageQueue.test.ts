@@ -590,3 +590,19 @@ describe('MessageQueue2 user-message delivery attribution (A3-HIGH-1 owed-delive
         expect(batch?.userMessageLocalIds).toEqual(['returned-1']);
     });
 });
+
+it('wakes the active input selector only for an exact claimed send at the head', async () => {
+    const queue = new MessageQueue2<string>(mode => mode);
+    for (const id of ['first', 'second']) {
+        queue.push(id, 'remote', { providerAcceptancePending: true, pendingProviderAction: 'send', userMessageLocalId: id });
+    }
+    const wake = queue.waitForMessagesSignal(undefined, action => action === 'interrupt_and_send');
+    expect(queue.interruptAndRunClaimedHead('second')).toBe(false);
+    expect(queue.interruptAndRunClaimedHead('first')).toBe(true);
+    expect(queue.interruptAndRunClaimedHead('first')).toBe(false);
+    expect(await wake).toBe(true);
+    expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({
+        message: 'first', pendingProviderAction: 'interrupt_and_send', userMessageLocalIds: ['first'],
+    });
+    expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({ message: 'second', pendingProviderAction: 'send' });
+});

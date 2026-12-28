@@ -77,7 +77,10 @@ export type MessageQueueText<Message> = Readonly<{
   replace: (message: Message, text: string) => Message;
 }>;
 
-type MessageEligibility = (action: PendingProviderAction | undefined) => boolean;
+export type MessageEligibility = (
+  action: PendingProviderAction | undefined,
+  requested?: EnqueueMessageOptions['pendingRequestedAction'],
+) => boolean;
 
 export type CollectMessageQueueBatchOptions = Readonly<{
   accepts?: MessageEligibility | undefined;
@@ -378,7 +381,7 @@ export class MessageQueue2<Mode, Message = string> {
 
   private firstEligibleIndex(accepts?: MessageEligibility): number {
     return accepts
-      ? this.queue.findIndex((item) => accepts(item.pendingProviderAction))
+      ? this.queue.findIndex((item) => accepts(item.pendingProviderAction, item.pendingRequestedAction))
       : this.size() > 0 ? 0 : -1;
   }
 
@@ -440,6 +443,20 @@ export class MessageQueue2<Mode, Message = string> {
     return measurePendingQueueBatchTextBytes(text) < limits.maxTextBytes;
   }
 
+  interruptibleClaimedHead(): string | null {
+    const head = this.queue[0];
+    return !this.closed && head && isClaimedRow(head) && head.pendingProviderAction === 'send'
+      && head.userMessageLocalIds.length === 1 ? head.userMessageLocalIds[0] : null;
+  }
+
+  /** Escalate exactly the claimed head without changing its custody or overtaking another input. */
+  interruptAndRunClaimedHead(localId: string): boolean {
+    if (this.interruptibleClaimedHead() !== localId) return false;
+    this.queue[0].pendingProviderAction = 'interrupt_and_send';
+    if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
+    return true;
+  }
+
   /** The localIds of claimed rows waiting in this queue, oldest first. */
   claimedRowLocalIds(): string[] {
     return this.queue.filter(isClaimedRow).flatMap((item) => item.userMessageLocalIds);
@@ -458,7 +475,7 @@ export class MessageQueue2<Mode, Message = string> {
    * oldest first, while the count stays within `maxMessages` and the rendered batch text within
    * `maxTextBytes`. The first row is always taken, so a row over the byte cap goes alone.
    */
-  private collectClaimedRowBatch(start: number, limits: PendingQueueBatchLimits): MessageQueueBatch<Mode, Message> {
+  private collectClaimedRowBatch(start: number, limits: PendingQueueBatchLimits, accepts?: MessageEligibility): MessageQueueBatch<Mode, Message> {
     const carrier = this.queue[start];
     const members: Array<QueueItem<Mode, Message>> = [carrier];
     const entries: PendingQueueBatchEnvelopeEntry[] = [this.toEnvelopeEntry(carrier)];
@@ -468,6 +485,7 @@ export class MessageQueue2<Mode, Message = string> {
       if (
         next.modeHash !== carrier.modeHash
         || next.pendingProviderAction !== carrier.pendingProviderAction
+        || (accepts && !accepts(next.pendingProviderAction, next.pendingRequestedAction))
         || !this.isBatchableClaimedRow(next)
       ) break;
       const candidateEntries = [...entries, this.toEnvelopeEntry(next)];
@@ -507,7 +525,7 @@ export class MessageQueue2<Mode, Message = string> {
     if (start < 0) return null;
     const firstItem = this.queue[start];
     if (collectOpts?.claimedRowBatchLimits && this.isBatchableClaimedRow(firstItem)) {
-      return this.collectClaimedRowBatch(start, collectOpts.claimedRowBatchLimits);
+      return this.collectClaimedRowBatch(start, collectOpts.claimedRowBatchLimits, collectOpts.accepts);
     }
     const sameModeMessages: Message[] = [];
     const mode = firstItem.mode;
