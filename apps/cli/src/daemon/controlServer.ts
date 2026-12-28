@@ -58,6 +58,7 @@ import {
   buildConnectedServiceBridgeRefreshFailureResponse,
 } from './connectedServices/refresh/bridgeRefreshFailureContract';
 import { TrackedSession } from './types';
+import type { StopSessionOptions } from './sessions/stopSession';
 import {
   StopSessionResultSchema,
   type StopSessionResult,
@@ -88,6 +89,7 @@ import {
   SessionPublisherIncarnationIdSchema,
   SessionRunnerRuntimeStateV1Schema,
   SessionRunnerStatusGetRequestV1Schema,
+  StopSessionRequestSchema,
   type ConnectedServiceId,
   type ConnectedServiceQuotaSnapshotV1,
   type RestartAllSessionRunnersRequestV1,
@@ -831,7 +833,7 @@ export function createDaemonControlApp({
   getChildren: () => TrackedSession[];
   machineId: string;
   runtimeId?: string;
-  stopSession: (sessionId: string) => Promise<StopSessionResult>;
+  stopSession: (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult>;
   prepareStopSession?: (child: TrackedSession) => Promise<void> | void;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   resolveSpawnSessionByNonce?: (spawnNonce: string) => Promise<SpawnSessionNonceResolution> | SpawnSessionNonceResolution;
@@ -1931,9 +1933,7 @@ export function createDaemonControlApp({
   // Stop specific session
   typed.post('/stop-session', {
     schema: {
-      body: z.object({
-        sessionId: z.string()
-      }),
+      body: StopSessionRequestSchema,
       response: {
         200: StopSessionResultSchema,
         401: authSchema401,
@@ -1941,10 +1941,10 @@ export function createDaemonControlApp({
     },
     preHandler: requireAuth,
   }, async (request) => {
-    const { sessionId } = request.body;
+    const { sessionId, source } = request.body;
 
     logger.debug(`[CONTROL SERVER] Stop session request: ${sessionId}`);
-    return await stopSession(sessionId);
+    return await stopSession(sessionId, { source, transport: 'local_http' });
   });
 
   // Spawn new session
@@ -1958,6 +1958,7 @@ export function createDaemonControlApp({
           status: z.enum(['success', 'pending']).optional(),
           spawnNonce: z.string().optional(),
           sessionIdStatus: z.enum(['available', 'pending']).optional(),
+          initialTitleAccepted: z.literal(true).optional(),
           approvedNewDirectoryCreation: z.boolean().optional(),
         }),
         202: z.object({
@@ -2047,6 +2048,7 @@ export function createDaemonControlApp({
               status: 'pending' as const,
               ...(resultSpawnNonce ? { spawnNonce: resultSpawnNonce } : {}),
               sessionIdStatus: 'pending' as const,
+              ...(result.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
               approvedNewDirectoryCreation: true,
             };
           }
@@ -2061,6 +2063,7 @@ export function createDaemonControlApp({
           sessionId: result.sessionId,
           ...(result.spawnNonce ? { spawnNonce: result.spawnNonce } : {}),
           ...(result.sessionIdStatus ? { sessionIdStatus: result.sessionIdStatus } : {}),
+          ...(result.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
           approvedNewDirectoryCreation: true,
         };
 
@@ -2094,6 +2097,7 @@ export function createDaemonControlApp({
           success: z.literal(true),
           status: z.enum(['success', 'error', 'pending', 'not_found']),
           sessionId: z.string().optional(),
+          initialTitleAccepted: z.literal(true).optional(),
           errorCode: z.string().optional(),
           errorMessage: z.string().optional(),
           errorDetail: z.unknown().optional(),
@@ -2112,6 +2116,7 @@ export function createDaemonControlApp({
             success: true as const,
             status: 'success' as const,
             sessionId: resolved.sessionId,
+            ...(resolved.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
           };
         }
         if (resolved.status === 'error') {
@@ -2456,7 +2461,7 @@ export function startDaemonControlServer({
   getChildren: () => TrackedSession[];
   machineId: string;
   runtimeId?: string;
-  stopSession: (sessionId: string) => Promise<StopSessionResult>;
+  stopSession: (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult>;
   prepareStopSession?: (child: TrackedSession) => Promise<void> | void;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   resolveSpawnSessionByNonce?: (spawnNonce: string) => Promise<SpawnSessionNonceResolution> | SpawnSessionNonceResolution;

@@ -180,9 +180,9 @@ describe("pendingMessageService (shared sessions)", () => {
         if (registered.status !== "registered") throw new Error(`publisher registration failed: ${registered.status}`);
         currentMaterializationFenceBySession.set(
             `${params.accountId}:${params.sessionId}`,
-            Promise.resolve({ ...binding, committedFence: registered.committedFence }),
+            Promise.resolve({ ...binding, publisherGeneration: registered.publisherGeneration }),
         );
-        return { machineId, presence, socket, binding, committedFence: registered.committedFence };
+        return { machineId, presence, socket, binding, publisherGeneration: registered.publisherGeneration };
     };
 
     const materializeNextPendingMessage = async (
@@ -199,7 +199,7 @@ describe("pendingMessageService (shared sessions)", () => {
                     sessionId: params.sessionId,
                 }).then((publisher) => ({
                     ...publisher.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 }));
                 currentMaterializationFenceBySession.set(key, pendingFence);
             }
@@ -323,7 +323,7 @@ describe("pendingMessageService (shared sessions)", () => {
                     sessionId: params.sessionId,
                 }).then((publisher) => ({
                     ...publisher.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 }));
                 currentMaterializationFenceBySession.set(key, pendingFence);
             }
@@ -1110,7 +1110,7 @@ describe("pendingMessageService (shared sessions)", () => {
 
         const sessionState = await db.session.findUniqueOrThrow({
             where: { id: session.id },
-            select: { lastActiveAt: true },
+            select: { publisherGeneration: true },
         });
         const materialize = await materializeNextPendingMessageOwner({
             actorUserId: collaborator.id,
@@ -1119,7 +1119,7 @@ describe("pendingMessageService (shared sessions)", () => {
                 accountId: collaborator.id,
                 machineId: "missing-machine",
                 sessionId: session.id,
-                committedFence: sessionState.lastActiveAt,
+                publisherGeneration: sessionState.publisherGeneration,
             },
         });
         expect(materialize.ok).toBe(false);
@@ -1164,7 +1164,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("owner");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-delivery-${randomUUID()}`;
 
         const enqueue = await enqueuePendingMessage({
@@ -2872,7 +2872,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("owner");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-delivery-live-fresh-${randomUUID()}`;
 
         await expect(enqueuePendingMessage({
@@ -2987,7 +2987,7 @@ describe("pendingMessageService (shared sessions)", () => {
             actorUserId: owner.id,
             sessionId: session.id,
             localId,
-            trustedPublisherFence: { ...publisher.binding, committedFence: publisher.committedFence },
+            trustedPublisherFence: { ...publisher.binding, publisherGeneration: publisher.publisherGeneration },
         })).resolves.toMatchObject({ ok: true, didResolve: true, pendingCount: 0 });
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
     });
@@ -3049,7 +3049,7 @@ describe("pendingMessageService (shared sessions)", () => {
             actorUserId: owner.id,
             sessionId: session.id,
             localId,
-            trustedPublisherFence: { ...publisher.binding, committedFence: publisher.committedFence },
+            trustedPublisherFence: { ...publisher.binding, publisherGeneration: publisher.publisherGeneration },
         })).resolves.toMatchObject({ ok: true, didResolve: true, pendingCount: 1, pendingBlockedCount: 0 });
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(1);
         await expect(db.sessionPendingMessage.findUniqueOrThrow({
@@ -3870,7 +3870,7 @@ describe("pendingMessageService (shared sessions)", () => {
             ciphertext: "cipher-provider-rejoin",
             requestedAction: { v: 1, kind: "send_now" },
         });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
 
         const first = await materializeNextPendingMessageForCurrentPublisher({
             actorUserId: owner.id,
@@ -3891,7 +3891,7 @@ describe("pendingMessageService (shared sessions)", () => {
         });
         const touched = await publisher.presence.touchPublisher({ socket: publisher.socket });
         if (touched.status !== "touched") throw new Error("expected publisher heartbeat advance");
-        const rejoinPublisherFence = { ...publisher.binding, committedFence: touched.committedFence };
+        const rejoinPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const frozenSessionUpdatedAt = new Date("2020-01-02T03:04:05.000Z");
         await db.session.update({
             where: { id: session.id },
@@ -3984,7 +3984,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("provider-actionless-rejoin");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-actionless-rejoin-${randomUUID()}`;
         await db.sessionPendingMessage.create({
             data: {
@@ -4074,7 +4074,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("provider-idle-current-revision");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-idle-current-revision-${randomUUID()}`;
         await enqueuePendingMessage({
             actorUserId: owner.id,
@@ -4124,7 +4124,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("provider-urgent-zero-activity");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-urgent-zero-activity-${randomUUID()}`;
         await enqueuePendingMessage({
             actorUserId: owner.id,
@@ -4184,8 +4184,8 @@ describe("pendingMessageService (shared sessions)", () => {
         const session = await createSession(owner.id);
         const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
         const successor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const predecessorFence = { ...predecessor.binding, committedFence: predecessor.committedFence };
-        const successorFence = { ...successor.binding, committedFence: successor.committedFence };
+        const predecessorFence = { ...predecessor.binding, publisherGeneration: predecessor.publisherGeneration };
+        const successorFence = { ...successor.binding, publisherGeneration: successor.publisherGeneration };
         const localId = `provider-replaced-${randomUUID()}`;
         await enqueuePendingMessage({ actorUserId: owner.id, sessionId: session.id, localId, ciphertext: "cipher-replaced" });
 
@@ -4246,7 +4246,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("provider-replaced-settlement");
         const session = await createSession(owner.id);
         const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const predecessorFence = { ...predecessor.binding, committedFence: predecessor.committedFence };
+        const predecessorFence = { ...predecessor.binding, publisherGeneration: predecessor.publisherGeneration };
         const localId = `provider-replaced-settlement-${randomUUID()}`;
         await enqueuePendingMessage({ actorUserId: owner.id, sessionId: session.id, localId, ciphertext: "cipher-replaced-settlement" });
 
@@ -4356,7 +4356,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const owner = await createAccount("owner");
         const session = await createSession(owner.id);
         const publisher = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
-        const trustedPublisherFence = { ...publisher.binding, committedFence: publisher.committedFence };
+        const trustedPublisherFence = { ...publisher.binding, publisherGeneration: publisher.publisherGeneration };
         const localId = `provider-race-${randomUUID()}`;
 
         const enqueue = await enqueuePendingMessage({

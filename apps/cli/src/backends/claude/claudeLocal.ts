@@ -1,3 +1,4 @@
+import { extractClaudeTerminalInitialPrompt } from './cli/terminalInitialPrompt';
 import { buildClaudePermissionModeArgs, extractClaudePermissionModeArgs } from './utils/permissionMode';
 import { materializeClaudeSystemPromptArgsForSpawn, type MaterializedClaudeSystemPromptArgs } from './utils/materializeClaudeSystemPromptArgsForSpawn';
 import { spawn } from "node:child_process";
@@ -112,6 +113,8 @@ export async function claudeLocal(opts: {
     sessionId: string | null,
     path: string,
     onSessionFound: (id: string) => void,
+    initialPrompt?: string,
+    onProviderStarted?: () => void,
     onProcessExit?: (result: Readonly<{ providerStopped: boolean }>) => void,
     onThinkingChange?: (thinking: boolean) => void,
     onLifecycleGapDetected?: ((event: Readonly<{
@@ -334,8 +337,9 @@ export async function claudeLocal(opts: {
         const nodeExecutable = shouldUseNodeLauncher
             ? await ensureClaudeJsRuntimeExecutable()
             : null;
+        const explicitLaunch = opts.initialPrompt === undefined ? null : extractClaudeTerminalInitialPrompt(opts.claudeArgs ?? [], opts.initialPrompt, { keepPrintMode: true });
         materializedMcpConfig = await materializeClaudeMcpConfigArgsForSpawn([
-            ...(opts.claudeArgs ?? []),
+            ...(explicitLaunch?.claudeArgs ?? opts.claudeArgs ?? []),
             ...(typeof opts.happierMcpConfigJson === 'string' && opts.happierMcpConfigJson.trim().length > 0
                 ? ['--mcp-config', opts.happierMcpConfigJson.trim()]
                 : []),
@@ -402,7 +406,8 @@ export async function claudeLocal(opts: {
             // Claude CLI treats the first non-flag token as the prompt. If a positional prompt
             // is provided before later flags, those flags can be mis-parsed as prompt text.
             // Ensure positional args come after all flags (including our injected --settings).
-            const { positionalArgs, hasExplicitPositionalDelimiter } = launchArgs;
+            const { hasExplicitPositionalDelimiter } = launchArgs;
+            const positionalArgs = explicitLaunch?.prompt ? [...launchArgs.positionalArgs, explicitLaunch.prompt] : launchArgs.positionalArgs;
             const flagArgs = applyClaudeModelEffortPinToFlagGroups(launchFlagGroups);
 
             // Happier-injected flags were appended before parsing so user ordering stays intact.
@@ -421,6 +426,8 @@ export async function claudeLocal(opts: {
                 logger.debug(`[ClaudeLocal] Using hook plugin dir: ${opts.hookPluginDir}`);
             }
             const settingsOverlay = resolveClaudeLaunchSettingsOverlayArg({
+                env: processEnv,
+                interactiveTerminal: true,
                 settingsPath: opts.hookSettingsPath,
                 // No ultracode setting for the pin: the pinned `--effort` already overrides any saved
                 // ultracode (native 2.1.280), and Claude Code keeps only the last `--settings`, so an
@@ -446,7 +453,7 @@ export async function claudeLocal(opts: {
                 const hasVariadicFlag =
                     flagArgs.includes('--mcp-config') ||
                     flagArgs.some((arg) => typeof arg === 'string' && arg.startsWith('--mcp-config='));
-                if (hasVariadicFlag || hasExplicitPositionalDelimiter) {
+                if (hasVariadicFlag || hasExplicitPositionalDelimiter || explicitLaunch) {
                     args.push('--');
                 }
                 args.push(...positionalArgs);
@@ -517,9 +524,13 @@ export async function claudeLocal(opts: {
             if (shouldUseNodeLauncher) {
                 child.on('message', (message: unknown) => {
                     if (isNativeProcessExited(message)) nativeExited = true;
-                    if (isProviderInLauncher(message)) providerInLauncher = true;
+                    if (isProviderInLauncher(message) && !providerInLauncher) {
+                        providerInLauncher = true;
+                        opts.onProviderStarted?.();
+                    }
                 });
             }
+            if (!shouldUseNodeLauncher && invocation.command === resolvedClaudeCliPath && opts.onProviderStarted) child.once('spawn', opts.onProviderStarted);
             const processChannelClosed = shouldUseNodeLauncher && child.connected
                 ? new Promise<void>(resolve => { child.once('disconnect', resolve); })
                 : Promise.resolve();

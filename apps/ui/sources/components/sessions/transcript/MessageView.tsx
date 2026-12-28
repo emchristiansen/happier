@@ -1,6 +1,6 @@
 import * as React from "react";
 import { View, Pressable, Platform } from 'react-native';
-import { isRecoveredHistoryTranscriptObservationProvenance } from '@happier-dev/protocol';
+import { isRecoveredHistoryTranscriptObservationProvenance, readSessionMessageProvenanceV1, type SessionMessageProvenanceV1 } from '@happier-dev/protocol';
 import { Modal } from '@/modal';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { MarkdownView } from '@/components/markdown/MarkdownView';
@@ -14,6 +14,7 @@ import { ToolTimelineRow } from '@/components/tools/shell/views/ToolTimelineRow'
 import { buildMessageRouteId, resolveMessageRouteIdForDisplay } from '@/sync/domains/messages/messageRouteIds';
 import { sync } from '@/sync/sync';
 import { Option, type OptionLongPressHandler } from '@/components/markdown/MarkdownView';
+import { MarkdownInteractiveOptionsFrameContext, type MarkdownInteractiveOptionsFrame } from '@/components/markdown/MarkdownBlockView';
 import { isCommittedMessageDiscarded } from "@/utils/sessions/discardedCommittedMessages";
 import { shouldShowTranscriptRowActions, shouldShowTranscriptRowPinAction } from '@/components/sessions/transcript/messageCopyVisibility';
 import { renderStructuredMessage, StructuredMessageBlock } from '@/components/sessions/transcript/structured/StructuredMessageBlock';
@@ -37,16 +38,13 @@ import {
   resolveUnsupportedContentPresentation,
   type UnsupportedContentPresentation,
 } from '@/sync/domains/messages/unsupportedContentPresentation';
-import { AttachmentsMessageRow } from '@/components/sessions/attachments/messages/AttachmentsMessageRow';
-import { SessionMediaInlineImages } from '@/components/sessions/sessionMedia/SessionMediaInlineImages';
-import { SessionMediaUnavailableItems } from '@/components/sessions/sessionMedia/SessionMediaUnavailableItems';
+import { SessionMessageMedia } from '@/components/sessions/sessionMedia/SessionMessageMedia';
 import { parseSessionMediaMessageMeta } from '@/sync/domains/sessionMedia/sessionMediaMessageMeta';
 import { canForkFromMessage } from '@/sync/domains/sessionFork/forkUiSupport';
 import { resolveForkFromMessageSemantics } from '@/sync/domains/sessionFork/forkFromMessageSemantics';
 import { openSessionForkStrategyFlow } from '@/components/sessions/fork/openSessionForkStrategyFlow';
 import { readMachineTargetForSession } from '@/sync/ops/sessionMachineTarget';
 import { resolveServerIdForSessionIdFromLocalCache } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerIdForSessionIdFromLocalCache';
-import { getImageMimeTypeFromPath } from '@/scm/utils/filePresentation';
 import { normalizeVoiceAgentTurnTranscriptText } from '@happier-dev/agents';
 import { MessageSelectionCheckbox } from '@/components/sessions/transcript/messageSelection/MessageSelectionCheckbox';
 import { SelectMessageButton } from '@/components/sessions/transcript/messageSelection/SelectMessageButton';
@@ -59,7 +57,9 @@ import {
 } from '@/components/sessions/transcript/messageSelection/resolveSelectableMessageText';
 import { TranscriptRollbackActionButton } from '@/components/sessions/transcript/TranscriptRollbackActionButton';
 import { MessageActionRow } from '@/components/sessions/transcript/messageActions/MessageActionRow';
+import { RowActionDeferredIcon } from '@/components/sessions/transcript/messageActions/RowActionRevealSlot';
 import { MessagePinButton } from '@/components/sessions/transcript/messageActions/MessagePinButton';
+import { MessageSpeakButton } from '@/components/sessions/transcript/messageActions/MessageSpeakButton';
 import { resolveMessagePinAvailability } from '@/components/sessions/transcript/messageActions/resolveMessagePinAvailability';
 import { readCoarsePrimaryPointer, useRowActionHoverHost } from '@/components/sessions/transcript/messageActions/rowActionRevealHost';
 import { resolveToolRowPinAction } from '@/components/sessions/transcript/toolCalls/ToolCallPinAction';
@@ -91,8 +91,11 @@ import {
   deriveTranscriptInteractionFromSession,
   type TranscriptInteraction,
 } from '@/utils/sessions/deriveTranscriptInteraction';
-import { useSessionInteractionSource } from '@/sync/domains/state/storage';
-import { Icon } from '@/components/ui/icons/Icon';
+import { useIsFollowedByUserTextMessage, useSessionInteractionSource, useSessionReferenceTarget } from '@/sync/domains/state/storage';
+import { TranscriptCollapsible } from '@/components/sessions/transcript/motion/TranscriptCollapsible';
+import { mayHaveSuggestedReplies } from '@/components/sessions/transcript/suggestedReplies';
+import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
+import { getSessionDisplayTitle } from '@/utils/sessions/sessionUtils';
 
 type StreamSegmentStateForRendering = 'streaming' | 'complete' | 'interrupted';
 const FAIL_CLOSED_TRANSCRIPT_INTERACTION = deriveTranscriptInteraction({ kind: 'public' });
@@ -108,6 +111,26 @@ function pushSessionFileDeepLink(
 ): void {
   const href = buildSessionFileDeepLink(params);
   router.push(href as never);
+}
+
+function useTranscriptMarkdownLinkPress(params: Readonly<{
+  canOpenFiles: boolean;
+  sessionId: string;
+  workspacePath: string | null | undefined;
+  router: SessionFileDeepLinkRouter;
+}>) {
+  const { canOpenFiles, sessionId, workspacePath, router } = params;
+  return React.useCallback((url: string) => {
+    if (!canOpenFiles) return false;
+    const resolved = resolveTranscriptMarkdownFileLink({ url, workspacePath });
+    if (!resolved) return false;
+    pushSessionFileDeepLink(router, {
+      sessionId,
+      filePath: resolved.filePath,
+      ...(resolved.anchor ? { source: 'file' as const, anchor: resolved.anchor } : {}),
+    });
+    return true;
+  }, [canOpenFiles, sessionId, router, workspacePath]);
 }
 
 function useStructuredMessageJumpHandler(
@@ -269,6 +292,8 @@ type MessageViewProps = {
   activeThinkingMessageId?: string | null;
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
+  /** Presentation-only count of adjacent thinking messages merged into this row; does not change content. */
+  thinkingGroupMessageIds?: readonly string[];
   getMessageById?: (id: string) => Message | null;
   rollbackAction?: TranscriptRollbackAction | null;
   messagePins?: readonly PersistedSessionMessagePinV1[];
@@ -344,6 +369,7 @@ export const MessageViewWithSessionCommon = React.memo(function MessageViewWithS
           activeThinkingMessageId={props.activeThinkingMessageId ?? null}
           thinkingExpanded={props.thinkingExpanded}
           onThinkingExpandedChange={props.onThinkingExpandedChange}
+          thinkingGroupMessageIds={props.thinkingGroupMessageIds}
           getMessageById={props.getMessageById}
           rollbackAction={props.rollbackAction}
           messagePins={props.messagePins}
@@ -376,6 +402,7 @@ function RenderBlock(props: {
   activeThinkingMessageId: string | null;
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
+  thinkingGroupMessageIds?: readonly string[];
   getMessageById?: (id: string) => Message | null;
   interaction: TranscriptInteraction;
   canFork: boolean;
@@ -431,6 +458,7 @@ function RenderBlock(props: {
           activeThinkingMessageId={props.activeThinkingMessageId}
           thinkingExpanded={props.thinkingExpanded}
           onThinkingExpandedChange={props.onThinkingExpandedChange}
+          thinkingGroupMessageIds={props.thinkingGroupMessageIds}
           rollbackAction={props.rollbackAction}
           messagePins={props.messagePins}
           onToggleMessagePin={props.onToggleMessagePin}
@@ -476,6 +504,8 @@ function RenderBlock(props: {
             localId={props.message.localId}
             sessionId={props.sessionId}
             emphasis={props.eventEmphasis}
+            forkCommon={props.forkCommon}
+            isForkAllowed={props.isForkAllowed}
           />
         </TranscriptJumpAttention>
       );
@@ -486,6 +516,32 @@ function RenderBlock(props: {
       const _exhaustive: never = props.message;
       throw new Error(`Unknown message kind: ${_exhaustive}`);
   }
+}
+
+function SessionMessageProvenanceAttribution(props: Readonly<{
+  messageId: string;
+  provenance: SessionMessageProvenanceV1;
+}>) {
+  const { theme } = useUnistyles();
+  const { sourceSessionId, via } = props.provenance;
+  const target = useSessionReferenceTarget(sourceSessionId);
+  const title = target.deleted ? null : getSessionDisplayTitle({ id: sourceSessionId, metadata: target.metadata });
+  const source = title ? `${title} (${sourceSessionId})` : `${t('message.provenanceSession')} ${sourceSessionId}`;
+  const label = `${t('message.provenanceFrom', { source })} · ${via}`;
+  return (
+    <View style={styles.messageProvenanceAttributionRow}>
+      <Icon name="chat-circle" size={ICON_SIZE.xs} color={theme.colors.text.secondary} />
+      <Text
+        testID={`transcript-provenance-attribution:${props.messageId}`}
+        selectable
+        accessibilityRole="text"
+        accessibilityLabel={label}
+        style={[styles.discardedCommittedMessageLabel, styles.messageProvenanceAttributionText]}
+      >
+        {label}
+      </Text>
+    </View>
+  );
 }
 
 function UserTextBlock(props: {
@@ -514,6 +570,7 @@ function UserTextBlock(props: {
   const isWeb = Platform.OS === 'web';
   const router = useRouter();
   const isDiscarded = isCommittedMessageDiscarded(props.metadata, props.message.localId);
+  const provenance = readSessionMessageProvenanceV1(props.message.meta);
   const quoteMarkdownProps = useTranscriptQuoteMarkdownProps(props.sessionId, !isDiscarded && props.historical !== true);
   const handleJumpToAnchor = useStructuredMessageJumpHandler(props.sessionId, props.canOpenFiles);
 
@@ -540,19 +597,6 @@ function UserTextBlock(props: {
     [props.message.meta],
   );
   const attachmentsMeta = parsedSessionMediaMeta.legacyAttachments;
-  const sessionMediaInlineImages = parsedSessionMediaMeta.inlineImages;
-  const unavailableSessionMedia = parsedSessionMediaMeta.unavailableMedia;
-
-  const nonImageAttachments = React.useMemo(() => {
-    if (!attachmentsMeta) return [];
-    return attachmentsMeta.attachments.filter((a) => {
-      if (a.mimeType && a.mimeType.startsWith('image/')) return false;
-      return getImageMimeTypeFromPath(a.path) == null;
-    });
-  }, [attachmentsMeta]);
-  const handleOpenAttachmentPath = React.useCallback((filePath: string) => {
-    pushSessionFileDeepLink(router, { sessionId: props.sessionId, filePath });
-  }, [props.sessionId, router]);
 
   const unsupportedContentText = unsupportedContentMeta
     ? resolveUnsupportedContentText({
@@ -620,18 +664,9 @@ function UserTextBlock(props: {
   const agentSwitchingEnabled = props.forkCommon.agentSwitchingEnabled;
   const sessionForkSupportSource = props.forkCommon.sessionForkSupportSource;
   const workspacePath = props.messageDisplayCommon.workspacePath;
-  const handleMarkdownLinkPress = React.useCallback((url: string) => {
-    if (!props.canOpenFiles) return false;
-    const resolved = resolveTranscriptMarkdownFileLink({ url, workspacePath });
-    if (!resolved) return false;
-    const anchor = resolved.anchor ?? null;
-    pushSessionFileDeepLink(router, {
-      sessionId: props.sessionId,
-      filePath: resolved.filePath,
-      ...(anchor ? { source: 'file' as const, anchor } : {}),
-    });
-    return true;
-  }, [props.canOpenFiles, props.sessionId, router, workspacePath]);
+  const handleMarkdownLinkPress = useTranscriptMarkdownLinkPress({
+    canOpenFiles: props.canOpenFiles, sessionId: props.sessionId, router, workspacePath,
+  });
   const seq = resolveTranscriptMessageSeq(props.message);
   const showForkButton = props.canFork && canForkFromMessage({ session: sessionForkSupportSource, messageSeq: seq, replayEnabled: sessionReplayEnabled, agentSwitchingEnabled });
   const forkSemantics = React.useMemo(() => {
@@ -701,23 +736,14 @@ function UserTextBlock(props: {
             radius={TRANSCRIPT_MESSAGE_HIGHLIGHT_RADIUS}
             style={styles.structuredUserMessageContent}
           >
+            {provenance ? <SessionMessageProvenanceAttribution messageId={props.message.id} provenance={provenance} /> : null}
             {structuredNode}
-            {sessionMediaInlineImages.length > 0 ? (
-              <SessionMediaInlineImages
-                sessionId={props.sessionId}
-                media={sessionMediaInlineImages}
-                onOpenPath={handleOpenAttachmentPath}
-                fileOpenEnabled={props.canOpenFiles}
-                mediaPreviewEnabled={props.canPreviewMedia}
-              />
-            ) : null}
-            <SessionMediaUnavailableItems items={unavailableSessionMedia} />
-            {nonImageAttachments.length > 0 ? (
-              <AttachmentsMessageRow
-                attachments={nonImageAttachments}
-                onOpenPath={props.canOpenFiles ? handleOpenAttachmentPath : undefined}
-              />
-            ) : null}
+            <SessionMessageMedia
+              sessionId={props.sessionId}
+              media={parsedSessionMediaMeta}
+              canOpenFiles={props.canOpenFiles}
+              canPreviewMedia={props.canPreviewMedia}
+            />
             {isDiscarded ? (
               <Text selectable style={styles.discardedCommittedMessageLabel}>{t('message.discarded')}</Text>
             ) : null}
@@ -785,6 +811,14 @@ function UserTextBlock(props: {
                 invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
               />
             ) : null}
+            <MessageSpeakButton
+              messageKey={String(props.message.id)}
+              text={copyText}
+              testID={`transcript-message-speak:${props.message.id}`}
+              onHoverIn={isWeb ? () => setIsCopyButtonHovered(true) : undefined}
+              onHoverOut={isWeb ? () => setIsCopyButtonHovered(false) : undefined}
+              invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
+            />
             <CopyMessageButton
               markdown={copyText}
               testID={`transcript-message-copy:${props.message.id}`}
@@ -817,6 +851,7 @@ function UserTextBlock(props: {
           style={styles.userMessageWrapper}
           {...(isWeb ? {} : { pointerEvents: 'box-none' as const })}
         >
+          {provenance ? <SessionMessageProvenanceAttribution messageId={props.message.id} provenance={provenance} /> : null}
           <View style={styles.userMessageBubbleAligner}>
             <TranscriptJumpAttention
               sessionId={props.sessionId}
@@ -832,22 +867,12 @@ function UserTextBlock(props: {
                 onJumpToAnchor={handleJumpToAnchor}
               />
               <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
-              {sessionMediaInlineImages.length > 0 ? (
-                <SessionMediaInlineImages
-                  sessionId={props.sessionId}
-                  media={sessionMediaInlineImages}
-                  onOpenPath={handleOpenAttachmentPath}
-                  fileOpenEnabled={props.canOpenFiles}
-                  mediaPreviewEnabled={props.canPreviewMedia}
-                />
-              ) : null}
-              <SessionMediaUnavailableItems items={unavailableSessionMedia} />
-              {nonImageAttachments.length > 0 ? (
-                <AttachmentsMessageRow
-                  attachments={nonImageAttachments}
-                  onOpenPath={props.canOpenFiles ? handleOpenAttachmentPath : undefined}
-                />
-              ) : null}
+              <SessionMessageMedia
+                sessionId={props.sessionId}
+                media={parsedSessionMediaMeta}
+                canOpenFiles={props.canOpenFiles}
+                canPreviewMedia={props.canPreviewMedia}
+              />
               {structuredReferences.length > 0 ? (
                 <StructuredReferencesRow
                   sessionId={props.sessionId}
@@ -923,6 +948,14 @@ function UserTextBlock(props: {
                 invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
               />
             ) : null}
+            <MessageSpeakButton
+              messageKey={String(props.message.id ?? props.message.localId)}
+              text={copyText}
+              testID={`transcript-message-speak:${props.message.id ?? props.message.localId}`}
+              onHoverIn={isWeb ? () => setIsCopyButtonHovered(true) : undefined}
+              onHoverOut={isWeb ? () => setIsCopyButtonHovered(false) : undefined}
+              invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
+            />
             <CopyMessageButton
               markdown={copyText}
               testID={`transcript-message-copy:${props.message.id ?? props.message.localId}`}
@@ -950,6 +983,7 @@ function AgentTextBlock(props: {
   activeThinkingMessageId: string | null;
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
+  thinkingGroupMessageIds?: readonly string[];
   rollbackAction?: TranscriptRollbackAction | null;
   messagePins?: readonly PersistedSessionMessagePinV1[];
   onToggleMessagePin?: SessionMessagePinToggleHandler;
@@ -998,11 +1032,6 @@ function AgentTextBlock(props: {
     () => parseSessionMediaMessageMeta(props.message.meta),
     [props.message.meta],
   );
-  const sessionMediaInlineImages = parsedSessionMediaMeta.inlineImages;
-  const unavailableSessionMedia = parsedSessionMediaMeta.unavailableMedia;
-  const handleOpenMediaPath = React.useCallback((filePath: string) => {
-    pushSessionFileDeepLink(router, { sessionId: props.sessionId, filePath });
-  }, [props.sessionId, router]);
   const unsupportedContentText = unsupportedContentMeta
     ? resolveUnsupportedContentText({
       presentation: resolveUnsupportedContentPresentation({
@@ -1060,6 +1089,26 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
+  const hideSuggestedRepliesAfterReplyRaw = props.messageDisplayCommon.transcriptHideSuggestedRepliesAfterReply;
+  const hideSuggestedRepliesAfterReply = props.historical !== true && (
+    typeof hideSuggestedRepliesAfterReplyRaw === 'boolean'
+      ? hideSuggestedRepliesAfterReplyRaw
+      : settingsDefaults.transcriptHideSuggestedRepliesAfterReply
+  );
+  // The options stay in the message text; answering only hides their buttons, so turning the
+  // setting off brings every set back.
+  const suggestedRepliesAnswered = useIsFollowedByUserTextMessage(
+    props.sessionId,
+    props.message,
+    hideSuggestedRepliesAfterReply && mayHaveSuggestedReplies(props.message),
+  );
+  const messageId = props.message.id;
+  const messageCreatedAt = props.message.createdAt;
+  const frameSuggestedReplies = React.useCallback<MarkdownInteractiveOptionsFrame>((options) => (
+    <TranscriptCollapsible id={`suggested-replies:${messageId}`} createdAt={messageCreatedAt} expanded={!suggestedRepliesAnswered}>
+      {options}
+    </TranscriptCollapsible>
+  ), [messageCreatedAt, messageId, suggestedRepliesAnswered]);
   const handleOptionLongPress = React.useCallback<OptionLongPressHandler>(async (option) => {
     const ok = await setClipboardStringSafe(option.title);
     if (!ok) {
@@ -1069,25 +1118,16 @@ function AgentTextBlock(props: {
     return true;
   }, []);
 
-  const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
+  const selectionRow = useOptionalTranscriptSelectionRow(props.thinkingGroupMessageIds ?? props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;
 
   const sessionReplayEnabled = props.forkCommon.sessionReplayEnabled;
   const agentSwitchingEnabled = props.forkCommon.agentSwitchingEnabled;
   const sessionForkSupportSource = props.forkCommon.sessionForkSupportSource;
   const workspacePath = props.messageDisplayCommon.workspacePath;
-  const handleMarkdownLinkPress = React.useCallback((url: string) => {
-    if (!props.canOpenFiles) return false;
-    const resolved = resolveTranscriptMarkdownFileLink({ url, workspacePath });
-    if (!resolved) return false;
-    const anchor = resolved.anchor ?? null;
-    pushSessionFileDeepLink(router, {
-      sessionId: props.sessionId,
-      filePath: resolved.filePath,
-      ...(anchor ? { source: 'file' as const, anchor } : {}),
-    });
-    return true;
-  }, [props.canOpenFiles, props.sessionId, router, workspacePath]);
+  const handleMarkdownLinkPress = useTranscriptMarkdownLinkPress({
+    canOpenFiles: props.canOpenFiles, sessionId: props.sessionId, router, workspacePath,
+  });
   const seq = resolveTranscriptMessageSeq(props.message);
   const showForkButton = props.canFork && canForkFromMessage({ session: sessionForkSupportSource, messageSeq: seq, replayEnabled: sessionReplayEnabled, agentSwitchingEnabled });
   const forkSemantics = React.useMemo(() => {
@@ -1252,6 +1292,7 @@ function AgentTextBlock(props: {
           <View style={styles.messageSelectionCheckboxSlot}>
             <MessageSelectionCheckbox
               messageId={props.message.id}
+              memberMessageIds={props.thinkingGroupMessageIds}
               role={selectableMessage.role}
               previewText={selectableMessage.text}
               testID={`transcript-message-select-checkbox:${props.message.id}`}
@@ -1259,6 +1300,7 @@ function AgentTextBlock(props: {
           </View>
         ) : null}
         {structuredNode}
+        <MarkdownInteractiveOptionsFrameContext.Provider value={frameSuggestedReplies}>
         {isStructuredOnly ? null : (
           renderThinkingAsToolCard ? (
             <ToolView
@@ -1281,7 +1323,9 @@ function AgentTextBlock(props: {
                 <ThinkingTimelineRow
                   id={props.message.id}
                   createdAt={props.message.createdAt}
-                  label={t('sessionInfo.thinking')}
+                  label={props.thinkingGroupMessageIds && props.thinkingGroupMessageIds.length > 1
+                    ? t('sessionInfo.thinkingGroupCount', { count: props.thinkingGroupMessageIds.length })
+                    : t('sessionInfo.thinking')}
                   summary={deriveThinkingSummary(thinkingRenderMarkdown)}
                   expandedByDefault={normalizedThinkingInlinePresentation === 'full'}
                   pulseEnabled={thinkingPulseEnabled}
@@ -1371,6 +1415,7 @@ function AgentTextBlock(props: {
             )
           )
         )}
+        </MarkdownInteractiveOptionsFrameContext.Provider>
         {structuredReferences.length > 0 && !isStructuredOnly ? (
           <StructuredReferencesRow
             sessionId={props.sessionId}
@@ -1378,16 +1423,12 @@ function AgentTextBlock(props: {
             fileOpenEnabled={props.canOpenFiles}
           />
         ) : null}
-        {sessionMediaInlineImages.length > 0 ? (
-          <SessionMediaInlineImages
-            sessionId={props.sessionId}
-            media={sessionMediaInlineImages}
-            onOpenPath={handleOpenMediaPath}
-            fileOpenEnabled={props.canOpenFiles}
-            mediaPreviewEnabled={props.canPreviewMedia}
-          />
-        ) : null}
-        <SessionMediaUnavailableItems items={unavailableSessionMedia} />
+        <SessionMessageMedia
+          sessionId={props.sessionId}
+          media={parsedSessionMediaMeta}
+          canOpenFiles={props.canOpenFiles}
+          canPreviewMedia={props.canPreviewMedia}
+        />
         <MessageActionRow
           messageId={props.message.id}
           timestampText={timestampText}
@@ -1441,6 +1482,7 @@ function AgentTextBlock(props: {
           {selectableMessage ? (
             <SelectMessageButton
               messageId={props.message.id}
+              memberMessageIds={props.thinkingGroupMessageIds}
               enabled={selectionEnabled}
               visible={showSelectButton}
               role={selectableMessage.role}
@@ -1451,6 +1493,14 @@ function AgentTextBlock(props: {
               invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
             />
           ) : null}
+          <MessageSpeakButton
+            messageKey={String(props.message.id)}
+            text={copyText}
+            testID={`transcript-message-speak:${props.message.id}`}
+            onHoverIn={isWeb ? () => setIsCopyButtonHovered(true) : undefined}
+            onHoverOut={isWeb ? () => setIsCopyButtonHovered(false) : undefined}
+            invertedActionsLayout={timestampPresentation.invertTimestampAndActions}
+          />
           <CopyMessageButton
             markdown={copyText}
             testID={`transcript-message-copy:${props.message.id}`}
@@ -1557,11 +1607,13 @@ function ForkMessageButton(props: {
         pressed && styles.copyMessageButtonPressed,
       ]}
     >
-      <Icon
-        name="git-branch"
-        size={14}
-        color={theme.colors.text.secondary}
-      />
+      <RowActionDeferredIcon size={14}>
+        <Icon
+          name="git-branch"
+          size={14}
+          color={theme.colors.text.secondary}
+        />
+      </RowActionDeferredIcon>
     </Pressable>
   );
 }
@@ -1612,11 +1664,13 @@ function CopyMessageButton(props: { markdown: string; testID?: string; invertedA
         pressed && styles.copyMessageButtonPressed,
       ]}
     >
-      <Icon
-        name={copied ? "check" : "copy"}
-        size={14}
-        color={copied ? theme.colors.state.success.foreground : theme.colors.text.secondary}
-      />
+      <RowActionDeferredIcon size={14}>
+        <Icon
+          name={copied ? "check" : "copy"}
+          size={14}
+          color={copied ? theme.colors.state.success.foreground : theme.colors.text.secondary}
+        />
+      </RowActionDeferredIcon>
     </Pressable>
   );
 }
@@ -1639,28 +1693,18 @@ function ToolCallBlock(props: {
   toolChromeCommon: TranscriptToolChromeCommon;
   toolRouteCommon: TranscriptToolRouteCommon;
 }) {
-  const router = useRouter();
   const sessionMedia = React.useMemo(
     () => parseSessionMediaMessageMeta(props.message.meta),
     [props.message.meta],
   );
-  const handleOpenMediaPath = React.useCallback((filePath: string) => {
-    pushSessionFileDeepLink(router, { sessionId: props.sessionId, filePath });
-  }, [props.sessionId, router]);
   const hasToolMedia = sessionMedia.inlineImages.length > 0 || sessionMedia.unavailableMedia.length > 0;
   const toolMedia = hasToolMedia ? (
-    <>
-      {sessionMedia.inlineImages.length > 0 ? (
-        <SessionMediaInlineImages
-          sessionId={props.sessionId}
-          media={sessionMedia.inlineImages}
-          onOpenPath={handleOpenMediaPath}
-          fileOpenEnabled={props.interaction.canOpenFiles === true}
-          mediaPreviewEnabled={props.interaction.canPreviewMedia === true}
-        />
-      ) : null}
-      <SessionMediaUnavailableItems items={sessionMedia.unavailableMedia} />
-    </>
+    <SessionMessageMedia
+      sessionId={props.sessionId}
+      media={sessionMedia}
+      canOpenFiles={props.interaction.canOpenFiles === true}
+      canPreviewMedia={props.interaction.canPreviewMedia === true}
+    />
   ) : null;
 
   const handleJumpToAnchor = useStructuredMessageJumpHandler(
@@ -1771,6 +1815,18 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: 'flex-end',
     justifyContent: 'flex-end',
     paddingHorizontal: 16,
+  },
+  messageProvenanceAttributionRow: {
+    flexDirection: 'row',
+    alignSelf: 'flex-end',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginBottom: 6,
+    maxWidth: '100%',
+  },
+  messageProvenanceAttributionText: {
+    marginTop: 0,
+    flexShrink: 1,
   },
   structuredUserMessageContainer: {
     maxWidth: '100%',

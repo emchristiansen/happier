@@ -150,7 +150,7 @@ export async function findV2SessionListRowById(params: Readonly<{
             userId,
             sessionId,
             visibilityWhere,
-            select: createV2SessionListLegacyRowSelect({ userId }),
+            select: createV2SessionListLegacyRowSelect({ userId, pendingBlockedNoEffectCountSessionId: sessionId }),
         }),
     );
 }

@@ -47,7 +47,9 @@ auth: {
   clientType: "user-scoped" | "session-scoped" | "machine-scoped",
   sessionId?: "<session id>",
   machineId?: "<machine id>",
-  publisherIncarnationId?: "<runner process id>"
+  publisherIncarnationId?: "<runner process id>",
+  sessionUpdateInterest?: "<session id>",
+  liveTranscriptDisabled?: true
 }
 ```
 
@@ -61,6 +63,22 @@ Rules enforced server-side:
 - `user-scoped`: receives account-wide updates.
 - `session-scoped`: receives updates for a specific session only.
 - `machine-scoped`: used by daemons; receives machine updates and emits machine state.
+
+In 0.2 development, a session runner's `user-scoped` connection declares
+`sessionUpdateInterest` for its Session. The relay continues to deliver account
+updates on that connection and limits session-targeted delivery to the named
+Session. The declaration only narrows delivery within the authenticated account.
+Omitted or malformed declarations keep the broad audience, and older relays
+ignore the optional field. During a rolling relay upgrade, older publishers can
+still send the broad audience the pre-upgrade payloads.
+
+In 0.2 development, user-scoped RPC and concurrent-server cache connections send
+`liveTranscriptDisabled: true` because they do not consume live transcript frames.
+The relay excludes these connections from hosted stream segments and deltas and
+Direct transcript deltas. Durable session updates and other ephemeral events
+still follow their existing routes. The main UI sync connection omits the field.
+Missing or malformed values preserve the usual audience. Older relays ignore the
+field, and older publishers can still send frames during a rolling relay upgrade.
 
 ### Server -> client events
 The server emits two event types:
@@ -151,6 +169,13 @@ active. The CLI publishes the same work transitions to runtime activity and its
 public run observers. Reachability and retained handle lifetime remain separate
 from this current-work projection.
 
+Current development source accepts `delivery: 'steer'` on `execution.run.send`.
+It uses provider steering during an active turn and rejects the request with
+`execution_run_steer_unsupported` if steering is unavailable. An idle long-lived
+run can accept the same request as a new turn. The released `steer_if_supported`
+value retains its cancel-and-send fallback for existing callers that choose it.
+Older hosts reject the new delivery value before running the operation.
+
 ### Client -> server WebSocket events
 - `ping` -> callback `{}`
 
@@ -180,7 +205,9 @@ from this current-work projection.
 
 - `usage-report`
   - `{ key, sessionId?, tokens, cost }`
-  - Stores usage report and optionally emits `ephemeral` usage for the session.
+  - Stores a session report by account, session, and caller-supplied key and optionally emits `ephemeral` usage for the session.
+  - The development CLI uses a stable report key per live Claude inference when the assistant message supplies an inference ID. Repeated observations update the same report. Each report stays in its first receipt-time bucket. The relay continues to read older session-level reports as stored. Recovering a transcript does not reconstruct missing usage reports.
+  - Gemini ACP token counts travel in the session transcript as `token_count` records. The UI also reads `token-count` records already stored in existing Gemini transcripts.
 
 - `machine-alive`
   - `{ machineId, time }`
@@ -260,7 +287,10 @@ snapshot repair and checkpoints it only after successful repair. Every repair
 requires materializing reads started after that capture: active refresh commands
 finish before a fresh queue cycle, and the sessions queue drains any older shared
 direct list read before fetching again. Existing wait budgets, stopped queues and
-terminal failures still prevent checkpointing an incomplete repair. Established
+terminal failures still prevent checkpointing an incomplete repair. If a partial
+list refresh retains older ordinary rows, snapshot repair verifies those rows
+through the required-only list and its exact-read fallback before saving the
+cursor. A failed verification leaves the previous cursor in place. Established
 cursors materialize each page's changed sessions through the same row reader
 before checkpointing. Share, pin and membership changes still reconcile the
 ordinary list; metadata/activity-only pages do not replace it. Targeted reads
@@ -349,6 +379,8 @@ The development UI supervises HTTP readiness separately from active sync socket 
 
 Latest-page catch-up merges rows into the retained cache and records omitted history through the existing tail-discontinuity owner. It does not clear cached history. The current viewport intent is checked again after asynchronous work: a reader who has scrolled away or entered a target window must not acquire a new live-tail display floor from the outstanding response. Forward-edge paging, target-window paging, and jump-to-bottom keep their existing distinct navigation responsibilities; visibility alone is not an instruction to jump to the bottom.
 
+The transcript reducer reconciles a live stream segment with its stored row by segment local ID. The first stored snapshot supplies the row's server ID and sequence while the existing bubble keeps its render identity. An older in-progress checkpoint can supply that ordering information while newer live text stays visible. A stored completion or interruption settles the preview even when its timestamp is older, and late live frames cannot reopen a settled segment.
+
 The shared message-page pipeline publishes coverage and received revisions only after decryption and application succeed. An unavailable encrypted row leaves the page retryable, rather than advancing past it. Realtime messages can arrive beyond a missing interval, so the deferred-transcript owner retains a gap floor independently of the highest observed message. A successful page acknowledges only the interval it covers; a successful latest snapshot transfers skipped history to the tail-discontinuity owner.
 
 Revision repair uses message identities and available sequence hints to fetch bounded affected ranges, rather than replaying every row between distant edits. Each group uses the configured page size and can refresh already-known neighbors without inserting unseen, unrequested rows. It suppresses historical lifecycle events and does not change the visible target window or forward paging cursor. Already-current revisions count as repaired; missing or unavailable rows remain outstanding. Account-change hints are coalesced per session and retain only the latest hint, not a complete journal of edited message identities. Consequently, bounded repair cannot certify the freshness of every historical row outside the fetched ranges.
@@ -367,7 +399,7 @@ After a bounded direct read or push reports a page-limited backlog, the next liv
 
 The existing tail-discontinuity owner represents both hosted sequence gaps and direct opaque-cursor gaps. Direct continuity is established by original source-row overlap, never timestamps or displayed tool identities. The same transcript projection keeps the connected suffix visible with the existing “Earlier messages” separator, while retaining disconnected older rows in the cache. Normal older-edge loading walks from the latest island into the hole; after overlap it resumes the preserved pre-gap older cursor. Stacked jumps retain the deepest prefix, and terminal exhaustion stops network requests without pretending that an unbridged gap became contiguous.
 
-Within the main transcript, initial-fill and jump reads report exhaustion to the existing older-pagination machine rather than retaining a separate component flag. A later fillable tail gap can reset an exhausted pager; that reset alone does not fetch a page or move the viewport. If bounded initial fill leaves the main transcript too short to scroll, “Earlier messages” lets the reader request one page through that same pager and prepend path. It does not restart automatic fill or use the main cursor inside a target window. Sidechain and public transcript lists retain their dataset-scoped pagination lifecycles.
+Within the main transcript, initial-fill and jump reads report exhaustion to the existing older-pagination machine rather than retaining a separate component flag. A later fillable tail gap can reset an exhausted pager; that reset alone does not fetch a page or move the viewport. On native, a transcript that could scroll and then stops filling the viewport after its fill settled (row estimates that measure shorter, rows that collapse) runs one more bounded fill for that transition. If a bounded fill leaves the main transcript too short to scroll, “Earlier messages” lets the reader request one page through that same pager and prepend path. It does not restart automatic fill or use the main cursor inside a target window. Sidechain and public transcript lists retain their dataset-scoped pagination lifecycles.
 
 An older-page response is admitted only while the accepted transcript window that requested it still exists. Ordinary tail growth preserves that window identity; source reset or replacement retires it, so a held response cannot reinsert rows from the replaced source even when cursor strings are reused. Forward reads and staged snapshots also check their request-start cursor so they cannot overwrite a newer accepted tail.
 

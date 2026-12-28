@@ -13,7 +13,9 @@ import { isMachineOnline } from '@/utils/sessions/machineUtils';
 import { buildTerminalAutoExitCommand } from './buildTerminalAutoExitCommand';
 
 type ProviderAuthenticationTerminalPaneProps = Readonly<{
+    attemptId: string;
     providerId: AgentId;
+    serverId?: string | null;
     machineId: string | null;
     machineHomeDir: string | null;
     authLaunch: ProviderLocalAuthLaunch | null;
@@ -39,6 +41,7 @@ export const ProviderAuthenticationTerminalPane = React.memo(function ProviderAu
     );
     const controller = useMachineTerminalSession({
         machineId: props.machineId,
+        serverId: props.serverId,
         cwd: terminalCwd,
         machineReachable,
         machineRpcTargetAvailable,

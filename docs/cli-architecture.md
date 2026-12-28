@@ -45,6 +45,92 @@ graph TB
 - **Persistence/config:** `src/persistence.ts` + `src/configuration.ts` manage local state in `~/.happy`.
 - **Agents:** `src/claude`, `src/codex`, `src/gemini` provide provider-specific runners.
 
+## CLI session dispatch (development)
+
+CLI dispatch resolves the registered command from argv after removing the tmux
+wrapper option. The same session command classification controls tmux admission,
+daemon autostart, and inherited terminal detection. Interactive default-agent
+sessions still accept positional prompts. A bare word in a noninteractive launch
+requires an explicit session or provider operation, and dispatch checks that
+before starting the tmux host. The host receives the effective argv and puts its
+internal startup options before the `--` terminator.
+
+## Session message provenance and references (development)
+
+Session-bound Happier action and MCP tools bind their sender independently of the
+selected recipient. The shared action executor passes that host origin through
+`createCliActionDeps` and `sendSessionMessage` into the existing Pending admission
+metadata. `sessionMessages/sessionMessageProvenance.ts` in protocol owns the
+`happierProvenanceV1` session-origin shape, compatible with the corresponding 0.3
+shape, and its tolerant reader. Tool input cannot override the host binding.
+Unbound CLI and external MCP calls do not acquire a sender from their current target.
+Deferred approvals preserve this host origin on the existing approval request;
+replay uses the original origin and never the approving session's identity.
+
+`resolveProviderPromptForDispatch` renders the origin once as
+`<happier_input_context>` alongside the existing session-reference block, for both
+new turns and in-flight steering. For ordinary agent messages,
+`<happier_session_message>` groups this context and the exact JSON-string body;
+replay and restored conversation history stay outside it. Provider-native slash
+commands retain their first-line syntax with the source context appended. Claude's
+local clear/checkpoint/rewind commands retain their raw grammar without model-only
+context or replay seeds. Terminal compaction acceptance uses the shared special
+command parser, including when attribution follows the command on a new line.
+Replay context reserves the framing overhead through the existing total budget.
+The short guidance allows agent requests within the user's authorized scope and
+existing permissions, without treating an agent message as user approval. Replying
+normally completes an existing send wait; a separate message can use
+`session.message.send` with the source session ID. This guidance is included only
+with attributed input, without startup instructions or a persistent received flag.
+Claude, Gemini, Codex and shared ACP preserve input metadata through the shared mode queue; entries
+carrying metadata stay separate so batching cannot attribute a neighbor's text to
+another sender. Their adapters use the same finalizer. Queued metadata has one
+carrier rather than competing mode fields or typed-message fields. Rejected
+Codex steering returns raw input to queue custody for fresh dispatch, avoiding
+nested attribution or repeated reference resolution. This does not introduce the
+0.3 reply action or returned-answer state machine.
+Delivery's existing `source`, `sentFrom`, permissions, and notice behavior retain
+their separate meanings. The UI reads the same protocol shape and displays the
+sender's cached title, exact ID, and transport without fetching another transcript.
+
+Composer session mentions continue to use typed reference metadata rather than
+resolving pasted titles or slugs. Editing a queued message hydrates those bindings
+into the existing composer and saves replacements through the Pending writer's
+canonical structured-input sanitizer. Removed bindings also remove shadowed legacy
+mention aliases so they cannot become active again. Existing attachments and other
+message metadata survive the edit. No referenced transcript is embedded or read
+automatically.
+
+Older messages without provenance remain readable without an inferred identity.
+The `cli-v0.2.20` message-meta reader at `282a8fc3f999df1d104b78daa489317e65d395a6`
+accepts additive metadata through its passthrough schema. Older receiving runtimes
+and UIs retain message delivery but do not render this new attribution; displaying
+it requires updated consumers. This section describes development source, not a
+released-channel guarantee.
+
+## Repository grouping evidence (development)
+
+The shared local session-metadata preparation path records optional
+`sessionRepositoryV1` evidence for automatic project headings. Its protocol-owned
+reader requires the observing `machineId`, the main repository `rootPath`, and the
+observed checkout `worktreePath`. Git's ordered worktree registrations establish
+the main repository; a separate Git administrative directory is not assumed to be
+a working checkout. Independent clones therefore retain separate local identities.
+
+The UI uses valid evidence only for the same machine and a session path inside
+the observed checkout. This changes heading identity, while execution paths and
+saved folder scopes remain checkout-specific. Handoffs and machine reassignment
+discard source-host evidence; the target can publish a fresh local observation.
+Container paths without a proven host mapping, unsupported repository layouts,
+and sessions without evidence retain directory grouping. Existing historical
+sessions are not scanned speculatively.
+
+The field is additive: released older UI metadata readers accept unknown fields,
+and updated readers fall back to directory grouping when evidence is absent or
+invalid. The machine binding also rejects evidence retained by an older handoff
+writer after reassignment. This describes development source, not a released
+channel guarantee.
+
 ## Claude unified questions and approvals (development)
 
 `backends/claude/localPermissions/routeClaudePermissionHook` owns hook delivery
@@ -67,10 +153,17 @@ structured-question projection to preserve Claude's exact displayed scopes;
 the original tool or plan remains in the transcript. Plan controls require a
 live matching request, including after reconnect.
 
+Native permission identity excludes Claude's changing unattended safety countdown.
+The displayed warning remains intact; a changed command, warning or permission
+scope still replaces the request and prevents answering an older prompt.
+The request retains the warning captured when published; Claude owns the timeout.
+
 The existing screen probe observes native rendering and the existing terminal
 drivers navigate verified forms. App question responses are acknowledged only
 after Claude's correlated structured result matches. Native tool results,
 including cancellation results without a completion hook, retire the app waiter.
+Native reviews match the hook-owned questions, requested answers and Submit/Cancel
+controls; the optional “Ready to submit your answers?” prose is not required.
 Terminal successes record the observed answer instead of a canceled request.
 Unknown forms and conflicting local drafts fail closed to terminal interaction.
 This is development source behavior, not a released-channel guarantee.
@@ -87,7 +180,23 @@ input or waiting for a reconnect. Other errors retain their original meaning;
 no timeout budget, wire format, or acceptance authority changes. This correction
 is development source, not a statement of stable release availability.
 
+In development source, `ApiSessionClient.commitSessionMessage` shares socket
+acknowledgement handling across direct and persisted transcript storage. An
+explicit rejection settles only that message's retry intent and is recorded in
+the normal file log. Required commits reject their caller; best-effort commits
+return without interrupting replay of later offline messages. Missing
+acknowledgements retain each storage mode's existing confirmation and retry
+behavior. This does not add retry or process-restart durability for an explicitly
+rejected best-effort message.
+
 ## Direct-session JSONL read progress (development)
+
+Claude's direct-session mapper and stored-session writer share
+`backends/claude/utils/readClaudeUserMessageText` to project human prompts from
+both string content and SDK text-block arrays into user text messages. Direct
+history, follow and import use the same mapper. Tool/media content, peer deliveries,
+sidechains and meta records retain their structured output path. This correction
+is in development source; it does not establish preview or stable availability.
 
 The shared readers in `api/directSessions/filePaging` own byte paging for native
 JSONL sources. If their existing read allowance cannot complete the next record
@@ -108,18 +217,32 @@ development source; they do not establish preview or stable availability.
 settlement. Closing a segment freezes its completion or interruption intent and
 separates it from subsequent output. A rejected terminal write retains the full
 snapshot for the next flush with the same local id; unresolved delivery is recorded
-in the default file log. While closed snapshots remain, the writer subscribes to
-the session's existing connection-state events and retries them when its transport
-comes online, including a reconnect that races an in-flight failed write. Retries
-reuse the same local id and terminal state through the session commit queue, without
-waiting for pending-input readiness or a new prompt. The subscription ends when
-the snapshots settle or the writer is discarded. This retention is process-local;
-it does not provide recovery after process exit or replacement of the session client.
+in the default file log. The session retries retained snapshots during connection
+convergence, after the replacement socket settles its Runtime Activity publisher
+registration on relays that support the publisher fence. The writer waits for
+any in-flight attempt, then retries with the original local id and terminal state.
+Pending input materialization becomes eligible once the replay attempt settles.
+
+The writer batches live appends on a 100 ms default interval. Set
+`HAPPIER_STREAM_LIVE_INTERVAL_MS` to tune it. Opening snapshots and terminal
+publications bypass the batching window.
+The subscription ends when the snapshots settle or the writer is discarded.
+Retention lasts for the lifetime of the session client in the current process.
 
 `createKeyedStreamedTranscriptBridge` keeps writers with active, in-flight, or failed
 segments and releases only drained writers. Codex tool boundaries wait for admission
 into the existing session commit queue, while acknowledgement settles in the writer;
 turn-end flushes await settlement and return the durable delivery summaries.
+
+Claude's live provider rows, streamed text revisions, and ordered transcript
+notices use the session mutation journal. The SDK runner's existing message queue orders local
+admission at tool boundaries, interruptions, and turn completion. Output keeps
+its place through reconnect once journal admission succeeds, so a held relay
+reply does not hold up admission of subsequent output. Live text previews
+continue over the ephemeral stream. Relay acknowledgement supplies the exact
+committed sequence for consumers of the transcript. The terminal transcript
+scanner uses the same journal for live rows, and recovered history reuses
+matching live custody by exact transcript identity.
 
 In development source, ACP output observations enter the existing session mutation
 journal with explicit external provenance. Assistant and thinking snapshots,
@@ -170,6 +293,14 @@ This development diagnostic changes no session status and performs no abort,
 restart, or other recovery. A healthy long tool call may also be silent. It does
 not detect idle-process CPU spins, establish the cause of a hang, or replace
 provider-specific terminal dialog recovery and task-activity tracking.
+
+## Claude unified terminal startup dialogs (development)
+
+The Claude terminal screen parser identifies the workspace trust chooser. The
+dialog registry maps both visible choices by label and uses either a visible
+shortcut or verified focus navigation. The same mapping serves in-app answers
+and saved trust policies. An incomplete trust capture or a first-run security
+notice uses the existing terminal action without sending terminal input.
 
 ## CLI entry flow
 
@@ -222,25 +353,30 @@ strip it during writeback; this addition does not provide lossless old-editor
 round trips. The successor line translates the preference into its native
 preferred-Agent model rather than adding another default field.
 
-### Profile restoration on resume (development)
+### Profile environment on daemon launch (development)
+
+`happier session create --launch-profile` resolves an ID or display name before
+dispatching the spawn. The request, tracked spawn options and session metadata
+carry the canonical profile ID. Renaming a profile leaves that identity intact.
 
 The daemon runtime snapshot restores the session's persisted `profileId` when a
 resume or respawn caller omits it. An explicit empty identity selects no profile.
-Before launching an existing session, the child-environment owner uses the same
-profile lookup, target compatibility, template expansion and saved-secret
-resolver as `--profile`. Explicit session environment values win; a selected
-saved-secret binding wins over ambient daemon credentials. Missing profiles,
-unavailable account settings, and unavailable bound secrets fail spawn validation
-instead of silently launching with native authentication. Sessions without a
-profile retain their existing behavior. This correction requires the updated
-CLI daemon; it does not change the resume RPC or session metadata format.
+For fresh and resumed sessions with a profile ID, the child-environment owner
+uses the same profile lookup, target compatibility, template expansion and
+saved-secret resolver as `--profile`. Explicit session environment values take
+precedence over the profile. A selected saved-secret binding takes precedence
+over ambient daemon credentials. Missing profiles, unavailable account settings,
+and unavailable bound secrets fail spawn validation. This behavior requires an
+updated CLI daemon and uses the existing spawn RPC and session metadata format.
 
 ## Automated session targets and permissions (development)
 
-Action machine discovery reads the authenticated account inventory on the selected
-relay, independently of the caller's local daemon profiles. Revoked and replaced
-rows are excluded; offline machines remain visible with `daemonRunning: false`.
-An unreadable inventory reports an error instead of an empty fleet.
+Action machine discovery and `happier machine list` share the authenticated
+account inventory on the selected relay. Revoked and replaced rows are excluded.
+Offline machines remain visible with `daemonRunning: false` in action results and
+`active: false` in CLI JSON. When the inventory cannot be read, the action reports
+`action_failed` and `happier machine list --json` reports `machine_inventory_unavailable`.
+The action limits its options while the CLI lists the full inventory.
 
 An explicit `machineId` in session creation dispatches and resolves its launch nonce
 through exact-machine RPC. An unavailable target fails without local execution or
@@ -481,6 +617,21 @@ holding its `daemon.state.json` and `daemon.state.json.lock` — and only that s
 - `daemon stop` stops the current scope only; `daemon stop --all` and `auth logout --all` deliberately
   stop every relay's daemon.
 
+### Session Stop without a live runtime (development)
+
+The existing Protocol Session Stop owner classifies a missing runtime separately
+from a missing saved Session. CLI and UI both report `already_stopped` with
+`no_runtime_session_inactive` only when an authoritative Session read confirms
+that the saved Session is inactive. An active Session or an unavailable read
+leaves termination unconfirmed; cached UI activity and transport errors do not
+prove that a process stopped.
+
+After a daemon restart, explicit Stop and the Resume repair path can retire
+a legacy plain or Windows terminal attachment using persisted runner markers
+from the current daemon scope. A Windows attachment must name the same runner
+PID. Stop requires positive evidence that the runner exited and removes the
+captured attachment only if it still matches the record on disk.
+
 ### Confirmed daemon stop outcomes (development)
 
 Current 0.2 development source reports `not_running` separately from a confirmed `stopped`
@@ -489,20 +640,31 @@ holders remain alive and return `daemon_stop_incomplete`; stale live owners whos
 identity cannot be read also remain incomplete, while startup/health diagnostics retain their
 stale-ignore policy. Graceful stop waits for process exit, and forced stop requires daemon process classification and confirmed death after the
 existing TERM/KILL waits. The shared process signal probe treats access denial and unknown
-probe failures as inconclusive, preserving live ownership. For a PID hidden by a namespace,
+probe failures as inconclusive, preserving live ownership. Startup bypasses Stop when the
+incumbent is absent and proceeds to acquire the lifecycle lock. A mismatched publication still
+uses the confirmed Stop path, including when its presence is unverified. A live local PID on a
+legacy lock may refer to a different process than its owner. Acquisition preserves the lock even
+if the PID belongs to an unrelated process or its endpoint refuses connections. An unverified
+incumbent blocks startup with a nonzero exit. If the PID is
+absent, acquisition checks matching published control before reclaiming and verifies the observed
+lock still owns its path. An unreachable control request leaves ownership unresolved. Forced Stop requires
+local daemon identity before sending a signal. For a PID hidden by a namespace,
 the existing authenticated control probe establishes publication presence. Its transport failures
 remain unverified. After observing a hidden owner through authenticated ping or an accepted
 authenticated stop, confirmed stop requires the matching lifecycle lock to release after control ceases, because control closes before final cleanup; without an
 observed lock confirmation remains incomplete. Ordinary dead publications remain absent, and stop
 reclaims their unchanged state and matching lifecycle lock through persistence's exact-owner file
-primitive. Cleanup requires proven process absence and the captured lock bytes; a replacement
-state or lock cancels reclamation. Live, inaccessible, unverified, and hidden owners are not
+primitive. Cleanup requires proven process absence and the captured lock identity. A replacement
+state or lock cancels reclamation, even when the new lock contains the same PID. Live, inaccessible, unverified, and hidden owners are not
 reclaimed by the stop observer. Status
-projections and service-update readers share the same presence owner; full daemon health inspection
-also validates process identity. An unverified publication remains explicit in status output and
+projections and service-update readers share the same presence owner. Relay inventory uses
+visible PID liveness without an authenticated control request. Full daemon health inspection also
+validates process identity. An unverified publication remains explicit in status output and
 blocks service-update planning until authenticated presence can be observed. Initial startup-only
 locks outside an observable PID namespace,
 with no authenticated publication, cannot establish that namespace relationship.
+A matching version on an unverified publication cannot establish startup success.
+Both start commands use the same incumbent verification as lifecycle-lock acquisition.
 
 `multiDaemon.stopAllDaemonsBestEffort` attempts every durable publication under the home's
 servers directory, including removed profiles, all release-ring filenames, and startup-only
@@ -518,6 +680,12 @@ home on incomplete stop. Restart remains best effort for its stop phase, logs in
 through the default file logger, and requires its existing distinct running identity proof.
 
 ### One CLI update transaction (plan R13 f)
+
+In development source, the post-update repair handoff also runs when the canonical doctor relay
+inventory finds an installed local relay, even if background services need no repair. The newly
+activated CLI owns the diagnosis: repair displays installed relay versions, checks the matching
+channel against the published server release, and asks before updating. Relay update commands
+preserve the installed channel and user/system scope; CLI activation itself does not update relays.
 
 `runManagedCliUpdate` (`packages/cli-common/src/firstPartyRuntime/runManagedCliUpdate.ts`) is the
 only way a managed first-party CLI is updated in place. `happier self update`, the desktop's
@@ -598,6 +766,11 @@ directory in-process; bootstrap reads `daemon status --json` through `createSele
 (inherited relay selectors cleared) plus each pinned service's status from `daemon service list
 --json`.
 
+On Linux and macOS, payload cleanup checks process arguments and files in use before removing
+any version outside the current and previous slots. A running daemon or runner can keep an older
+version on disk until it exits. When the check cannot establish safe cleanup, the updater retains
+the older versions and reports a warning.
+
 **Windows.** The two local paths differ. `happier self update` stops the payload's processes before
 activation (`quiesceInstalledCliWindowsPayloadOwners`: `service stop`, `daemon stop --all
 --kill-sessions`, `taskkill /T` — **running sessions are ended**, on every relay), as the installer
@@ -607,19 +780,34 @@ desktop's `cli.update.v1` does not pass that step: it relies on the launcher mov
 not end sessions, but it is unverified on a real Windows host. Remote update is disabled on Windows
 (below).
 
+In current development source (not yet released), self-update and direct `self __install-payload` CLI promotion reject
+invocations below a Happier daemon or daemon-started session before downloads, locks, launcher
+capture or service shutdown. The update owner uses the daemon's Windows process inspection and
+shared session-command classification to walk the calling process's ancestors. Run the update
+from an independent terminal after saving work. System/service ancestors without command lines
+are traversed using their parent PID; command lines are required only for potential Happier hosts.
+This also applies to fresh-install payload promotion. Failure to inspect ancestry still refuses the
+update without modifying the installation, with the inspection reason (no command text) in the error.
+`self update --help` and `-h` print help before update
+dispatch. This prevents self-termination during quiescing; the recovery limits above still apply.
+
 **Rolling back across a migration.** The previous version must read whatever the new one wrote
 before it failed. CLI self-update callers are ≥ 0.2.13; current desktop hsetup can also replace
 an installed 0.2.12 CLI to satisfy its 0.2.13 setup floor. The persisted
 formats a new daemon may migrate at start are forward-tolerant within 0.2 (settings
 `SUPPORTED_SCHEMA_VERSION` 6 is unchanged since 0.2.12 and a newer schema only logs a warning). No
-0.2 release forbids rollback; the first release whose migration an older reader cannot read must add
-a rollback floor to this transaction before it ships.
+0.2 release forbids automatic rollback. An incompatible migration must wait until the activation
+transaction commits or establish a rollback floor. The first borrowed-terminal descendant
+checkpoint can take the existing home-wide activation lock only outside an active update,
+and checks that the running managed CLI is still selected before it writes.
 
 **K5 — per-machine update facts.** `readCliUpdateFacts` (`apps/cli/src/cli/runtime/update/cliUpdateFacts.ts`,
 schema `CliUpdateFactsSchema` in `@happier-dev/protocol`) reports `currentVersion`, the ring-filtered
-cached `latestVersion`, `channel`, `installSource` (`managed` only when the running executable is
-inside its ring's recorded install; npm/brew name their own update command), `updateCommand`,
-`canUpdateRemotely` and `lastUpdate`. Every daemon publishes it in its encrypted machine metadata
+cached `latestVersion`, `channel`, `installSource`, `updateCommand`,
+`canUpdateRemotely` and `lastUpdate`. A managed executable belongs to its ring's recorded install,
+including a managed home `bin` shortcut, and the install must retain `current.version`.
+`managedCliShimInstall` owns default/channel shortcut resolution, including Windows hardlinks and
+copy fallbacks; npm/brew installs name their own update command. Every daemon publishes these facts in its encrypted machine metadata
 as `cliUpdate` on its first connect after start and again whenever `last-update.json` changes
 (the daemon watches its install root — no poller; `watchLastCliUpdateResult`), and
 `daemon status --json` extends `cliUpdate` with it. The update-check cache has one writer (`self check`, `recordCliUpdateCheck`) and one
@@ -650,7 +838,12 @@ fails the task instead, so a refused attempt is never shown as started. The upda
 service restart because systemd uses `KillMode=process` and launchd `AbandonProcessGroup`. The
 outcome is observed when the machine reconnects: its metadata carries the new (or restored)
 version and `lastUpdate`; an attempt that ended without a restart (e.g. the download failed) is
-republished by the still-running daemon when the updater records it. npm/Homebrew installs are refused with their exact update command
+republished by the still-running daemon when the updater records it. After a successful install,
+`readCliUpdateFacts` publishes `restartRequiredVersion` if the ring's active install marker matches
+that attempt and the daemon still runs a different version. The remote Updates row shows that
+installed version and asks for a restart on the machine. A daemon started on the target version
+omits the fact. Older daemon and UI versions can exchange the existing facts without this optional
+field. npm/Homebrew installs are refused with their exact update command
 (`cli_not_managed`). Windows reports `canUpdateRemotely: false`: its update stops the payload's
 processes with `taskkill /T`, which would end the updater (a descendant of the daemon), and Task
 Scheduler's treatment of a detached descendant across `/End` is unverified.
@@ -705,6 +898,13 @@ layout boundary (`isManagedCliDaemonServiceLauncher`: a managed shim or a payloa
 install root) either way — leaves the definition as it is and starts what is installed, so the
 desktop's quiet start of a stopped service (D6) runs the CLI the service already runs and any switch
 goes through the install dry-run's consent and the strict install.
+
+In development source, status and start/restart resolve their expected launcher through
+`resolveDaemonServiceInstallRuntimeTarget`, the installer's canonical launcher policy, without
+acquiring a JavaScript runtime. Once a managed shim is available, start/restart refresh an older
+version-pinned managed bootstrap launcher to that shim. With no stable launcher available they
+retain the already-resolved runtime target. The installed autostart mode and desktop attribution
+are preserved; the managed/user-installed CLI consent boundary above still applies.
 
 **One CLI per computer (plan R12).** That consent is asked at most once per decision: when the
 executor has asked "Let Happier manage it / Keep my own" (prompt `setup.cliChoice`, before any write;
@@ -784,7 +984,7 @@ login start the mode exists to remove — at the deliberate cost of no crash rel
 on-demand.
 
 In current development source (not yet released), the same shared planner gives current-user
-tasks (daemon, relay host and stack self-host) a native action instead of `powershell.exe`: Task
+tasks (daemon, relay host, stack self-host and its auto-updater) a native action instead of `powershell.exe`: Task
 Scheduler starts `services/<label>/launcher-<build>-<sha256 prefix>/happier-service-launcher.exe
 --wrapper "<services/<label>.ps1>" --diagnostic-log "<services/<label>.launcher.log>"`. It is a
 GUI-subsystem program, so no console window is created for the task; it starts the unchanged
@@ -808,8 +1008,11 @@ PowerShell action, and refuses any other registered action. A task still registe
 action keeps working for start, stop and restart, and service status reports it as a launcher
 upgrade (`windowsLauncherUpgradeNeeded`), which doctor and background-service repair treat as needing
 a reinstall. Only `install` rewrites the action and verifies it afterwards; start/restart drift
-refresh rewrites the wrapper but never the task action. SYSTEM tasks and the self-host auto-update task
-still use the PowerShell action.
+refresh rewrites the wrapper but never the task action. CLI self-update repairs a discovered legacy
+user task through that installer before its version-proven restart. It preserves the definition's
+autostart and Desktop ownership, and preserves an external CLI command. A custom command prefix
+that the installer cannot represent is left unchanged with a warning. SYSTEM tasks still use the
+PowerShell action.
 
 ### Desktop control of the background service
 
@@ -873,6 +1076,11 @@ quit, an OS shutdown or a logout that kills the app part-way through leaves it r
 update relaunch never asks at all. Nothing waits on a timer: a quit the webview cannot finish is
 finished by pressing Quit again.
 
+When a native system task is in flight, the desktop shell defers Quit until the task store is
+idle, then runs the same shutdown policy with the original request. A tray status refresh can
+briefly defer Quit without showing a setup error or requiring another click. An executor's final
+result is insufficient to resume Quit until the child has exited.
+
 **Which quit gestures reach the handoff.** Only `app.exit` produces `RunEvent::ExitRequested`, so a
 quit reaches the handoff exactly when it goes through a menu item this app owns. Two menus do, and
 both route through one global menu-event router (`src-tauri/src/menu.rs`), registered once at the app
@@ -911,7 +1119,7 @@ platform opens its menu, built by one native builder (`src-tauri/src/tray/model.
   template (`Sessions: {count}`), including zero; absent/null makes no session-count claim;
 - Open Happier (⌘O), the Updates item when there is one, Settings… (⌘,), the **Start at login** check
   item (the same login-start setting, through `daemon.service.autostart.set.v1`), then **Quit Happier**
-  (⌘Q) and **Stop background services and quit**.
+  (⌘Q) and **Quit Happier (close background services)**.
   Tray Quit, service mutations and the login toggle are disabled while a native service action runs.
 
 The web UI pushes its localized labels (U14), its rows, the setting and the status task's params
@@ -948,7 +1156,7 @@ from its `tauri.conf.json` entry (`"create": false`: the app creates it at start
 implicit exit request, which menu-bar mode holds; only an explicit Quit ends the tray process, and it
 follows the one login-start setting (D11-1): **on**, it leaves every service running — they and the
 tray come back at the next login; **off**, it stops every desktop-managed service first, through the
-same confirmed path as **Stop background services and quit**, and a stop that fails keeps the tray
+same confirmed path as **Quit Happier (close background services)**, and a stop that fails keeps the tray
 alive with the failure shown so it can be retried; **unknown**, it leaves every service as it is. Once
 the setting is known the item says which it will do (*Quit Happier (keep background services
 running)* / *Quit Happier and stop background services*); unknown, it is the plain *Quit Happier*.
@@ -964,8 +1172,9 @@ Current development source keeps compact integrated window controls in the left 
 default on Windows and Linux; macOS keeps its native traffic lights. Windows users can opt into
 **Use Windows title bar** in desktop settings to show the standard Windows frame and controls.
 The native policy in `apps/ui/src-tauri/src/window_chrome.rs` owns both modes, and the UI derives
-its controls and setting state from that policy's returned result. Both modes keep the same
-close-to-tray behavior: closing the main window hides it, and the tray reopens it.
+its controls and setting state from one shared policy read. If the read fails, desktop settings
+offers **Retry** and shares the recovered policy with the controls and drag regions. Both modes
+keep the same close-to-tray behavior: closing the main window hides it, and the tray reopens it.
 
 The native preference owner, `window_chrome_preferences.rs`, stores the choice in the channel's
 AppConfig directory at `window-state/main-window-chrome.json`. It loads before main-window
@@ -973,6 +1182,17 @@ creation, and the same creation path applies the resolved decorations when the t
 the window. Changing the setting applies the native frame immediately. A failed save retains the
 applied runtime mode and exposes the persistence failure in settings so another change can retry.
 This is unreleased development behavior; compatibility with ActualTitleButtons has not been tested.
+
+On Windows and Linux, `window_frame.rs` owns the main window's remembered physical position,
+inner size and maximized state in `window-state/main-window-frame.json`. One app-lifetime tracker
+survives tray-driven window recreation, debounces changes and flushes pending state on destruction,
+actual app exit and Windows updater installation. Failed writes remain pending for the next flush.
+Controls and persistence share the chrome owner's native presentation-state read; Linux uses
+current GDK flags so stale GTK/Tao flags cannot classify maximized geometry as normal.
+Minimized and fullscreen geometry does not replace the last normal frame. Restoration rejects
+frames without reachable title-bar space on a connected monitor; Linux Wayland does not support
+restoring window position.
+macOS continues to use its native frame autosave. This persistence is development-only.
 
 ### What may repoint this computer's daemon
 
@@ -1191,6 +1411,16 @@ Local state lives under `~/.happier` (or `HAPPIER_HOME_DIR`):
 - `daemon.state.json`: daemon PID + control port + version.
 - `logs/`: CLI/daemon logs.
 
+In development source, settings reads and updates share the parser, migrations,
+and derived-field normalization in `persistence.ts`. Read-only `readSettings()`
+callers retain a warning and defaults when loading fails. Under the settings
+lock, `updateSettings()` uses that same loader without the fallback: only an
+`ENOENT` from reading the file permits initialization from defaults. Other read,
+parse, and migration errors reject before the updater or temporary write runs,
+preserving the existing file and releasing the lock. Repair invalid JSON or retry
+after a file lock clears before updating again. The persisted schema and existing
+atomic-write/rename retry policy are unchanged; this is not a released guarantee.
+
 In current development source, protected local files and MCP runtime
 configuration use the shared Windows ACL boundary in
 `packages/cli-common/src/fs/windowsProtectedAcl.ts`. It grants only the current
@@ -1215,6 +1445,20 @@ Antigravity's isolated-state policy still refuses continuation across different
 accounts, including a pool rotation; the storage change does not relax it.
 Configuration inheritance remains a separate policy. Discovery probes and other
 temporary materializers use private roots whose histories survive retirement.
+
+For an interactive Gemini session using native authentication, each ACP launch
+gets private settings and its own project registry. On an orderly stop,
+Happier waits for the ACP child to close and saves the matching conversation
+journal in protected local state. Before resume, the Gemini journal importer
+restores that file into the new private launch home. The checkpoint is consumed
+once Gemini opens the same conversation, so an abrupt stop cannot resume an
+older copy. This handoff is local to the same Happier session and native profile
+home. Standalone Gemini keeps its own history. Happier delivers MCP servers
+through ACP and leaves native MCP OAuth grants in the source home.
+Connected-service Gemini sessions and execution runs use disposable ACP homes.
+For connected resume, the same importer stages the exact conversation from the
+verified materialized home into the private launch. Direct ACP loads and the
+interactive replay-capture path use the same journal handoff.
 
 Direct linking recovers a connected-service runtime snapshot only from a marker
 for the same Agent and native conversation. A matching working directory does
@@ -1290,10 +1534,32 @@ live runtime application verifies that preparation without becoming another file
 writer. Refresh distribution checks pool generation and credential revision
 inside the existing materialization lock.
 
+Same-account quota fan-out reads effective pool bindings from the runtime
+registry for both the reporting session and its siblings. Exact application
+adoption updates those bindings even when launch selections were absent or
+older. A provider-observed account change alone leaves its applied generation
+unknown; launch selections cannot restore that proof. Same-account candidate
+proof fails closed for unknown or mismatched generations. Committed pool
+convergence remains with the existing generation consumer and does not depend
+on the number of same-account candidates.
+
 Execution-run isolation no longer assigns private XDG cache, data or state
 directories. User-configured locations and ordinary tool caches are preserved,
 while inherited connected-service authentication is still scrubbed. Account
 selection, pool cutover, refresh and recovery remain with their existing owners.
+
+The isolation bundle (`src/runtime/isolation/resolveBackendIsolationBundle.ts`,
+built in `createExecutionRunBackend`) is the one owner of helper isolation.
+Every one-off helper reaches it with `retentionPolicy: 'ephemeral'`: memory
+hints and replay summaries as execution runs, and commit messages
+(`ephemeral.task.run`) with scope `ephemeral_task`, which keeps the session's
+own connected account instead of scrubbing it. A backend contributes through
+`resolveIsolation` on its execution-run registry descriptor: it may add env and
+cleanup. After an ephemeral run's backend is disposed, the bundle cleanup
+receives the native session ids the run opened. Antigravity deletes the helper
+conversation; the helper runs with the profile's global hooks and MCP servers,
+like every Antigravity session of that account. Configured custom ACP backends
+return before the bundle and have no contribution.
 
 ## API client architecture
 
@@ -1390,14 +1656,19 @@ Claude's existing spawn owner disables prompt suggestions through that environme
 the readiness parser continues to protect genuine user drafts.
 
 Terminal-host setup failures keep the released `SPAWN_FAILED` result and attach optional,
-protocol-owned `terminal_host_unavailable` detail. Missing supported Herdr/Zellij
+protocol-owned `terminal_host_unavailable` detail. Missing supported Herdr/Zellij/agent-manager
 installations and an unsupported running Herdr server are setup failures, not provider
-errors or automatic retry instructions. The creation UI explains installation/update or
+errors or automatic retry instructions. agent-manager publishes no availability capability,
+so the daemon checks for agent-manager 0.50.0 or newer before it starts any agent-manager
+presentation and refuses it on native Windows. The creation UI explains installation/update or
 host selection and retains the draft. Other startup failures keep their existing classification.
 
 The daemon resolves presentation through provider-owned launch hooks before choosing
-a terminal host. Runtimes with a real terminal surface can open in tmux, zellij, or
-Herdr; headless ACP runtimes do not acquire a synthetic TUI. Codex App Server and
+a terminal host. Runtimes with a real terminal surface can open in tmux, zellij,
+Herdr, or agent-manager; headless ACP runtimes do not acquire a synthetic TUI.
+agent-manager follows the Zellij presentation: each Happier terminal is its own
+agent-manager row, and `happier attach` opens that row's tmux session on
+agent-manager's private server, because agent-manager has no attach command. Codex App Server and
 OpenCode server open their native TUI against the existing provider session rather
 than starting another provider conversation. Hosted and ordinary runners share
 daemon registration and webhook completion. The common owner binds the reported
@@ -1409,6 +1680,14 @@ terminal binding, and host-failure reporting to its runtime, including deferred 
 after a server connection failure. The shared session initializer still reports the
 session to the daemon; its temporary plain/requested-tmux launch metadata is not a
 terminal fallback. Ordinary daemon tmux fallbacks retain their warning.
+In development source, the Claude liveness monitor can prove native exit in an
+independent host after matching a positive PID/argv observation to the actual
+provider invocation and retaining its process-instance fingerprint. Foreground
+omission is not exit evidence: a foreground job list is not a descendant census.
+The existing process-custody reader qualifies death, then the existing lifecycle
+owner reconciles provider tasks before expected or unexpected exit disposition.
+Owned processes retain their IPC exit authority. Adopted hosts without the launch
+invocation, shell shims, and unavailable identity observations remain unqualified.
 Hosted clients of supported Codex App Server and OpenCode server runtimes use the same ownership:
 their shared attached-terminal supervisor persists and reports the actual presenter.
 In development source, the tmux host adapter uses the requested `TMUX_TMPDIR` for
@@ -1416,6 +1695,12 @@ host creation and records it in the attachment for subsequent control and attach
 The shared tmux spawn owner creates a missing socket root before contacting tmux;
 passing the root only into the pane's environment would create the host on the
 ambient server while recording a different attachment endpoint.
+On macOS, a new Happier-owned tmux host defaults to a private socket root scoped
+to the Happier installation and its executable path. An update can change the
+path macOS uses for protected-folder grants while the previous tmux server is
+still running. New hosts use the current executable's socket. Existing
+attachments continue to use their recorded sockets, and explicit socket roots
+and shared tmux sessions retain their selected server.
 For these shared provider-attach runtimes, the hosted native TUI is optional:
 `spawnHooks.resolveDaemonTerminalPresentation` keeps the controller headless,
 and `createSharedProviderLocalControl.onTerminalExit` releases the local-control
@@ -1558,16 +1843,108 @@ inventory withdraws its choices; a failed discovery retains the last published
 choices. This accommodates V2's initially empty plugin inventory without polling
 or weakening validation against the server's current model inventory.
 
-Herdr-specific transport lives in `integrations/herdr`. The adapter uses direct argv
+herdr-core (`hc`, the terminal server behind the Herdr app) is a separate runtime from the
+Herdr terminal multiplexer: its API has terminals, labels and documents, not sessions,
+workspaces and panes. It is therefore its own explicit host, `herdr_core`, owned by
+`integrations/herdrCore`, and is never selected by `auto` or as a substitute for `herdr`.
+The implementation follows herdr-core's published protocol (generation 1, from `hc schema`
+and its `schema/README.md`, observed on `0.1.22`):
+
+- `endpoint.ts` resolves the client socket by herdr-core's documented endpoint order
+  (`HC_SOCKET`, `HC_TERMINAL_SOCKET` inside a terminal, then the directory selected for
+  `HC_SESSION` using the runtime, per-user, and state directory rules). It checks for a
+  socket only in that directory. It never starts a core. A missing socket fails launch closed
+  with `installation_unavailable`. A core is admitted by the protocol generation and methods
+  `hello` advertises, not by parsing a version.
+- `client.ts` speaks JSON-RPC over that socket, one request per plain-mode connection.
+  Literal input for runtime controls has no request method (`terminal.send` always submits and
+  `terminal.keys` accepts only named keys), so it uses a framed attach stream at the terminal's
+  current size and tags the bytes as `AUTOMATIC_INPUT` when negotiated, leaving herdr-core's
+  human quiet period and draft detection untouched. The client checks the program identity
+  in the attach reply and again after Core acknowledges detach, since detach can discard a
+  queued exit notification.
+- `adapter.ts` launches through the shared `terminalHost/launchSpec.ts` handoff (also used by
+  Herdr and Agent Manager), so launch environment never
+  crosses the host API. A herdr-core terminal starts in the core's environment, so the adapter
+  refuses a `preparedLaunch` (an optional native client whose spec expects its host to supply
+  the environment) as `not_started`. The adapter keeps the handoff when a launch error
+  could have occurred after dispatch. Liveness, adoption, input and `happier attach`
+  (`terminal/attachment/herdrCoreAttach.ts`) require a live process, the session label, and
+  the managed runner's command, or, for a terminal-started session's own terminal (below),
+  the root program it was adopted with. Herdr Core can restart a lost kept terminal as a shell
+  with the same address and labels. Happier retires the attachment and leaves that shell available.
+  `dispose` and `releaseEndedHost` act only on terminals Happier launched.
+  Herdr Core keeps a
+  finished terminal (its last screen and exit code) until it is removed, which tmux, zellij and
+  Herdr panes do not, so the shared confirmed-dead retirement in
+  `terminal/attachment/terminalHostDisposition.ts` calls the optional adapter hook
+  `releaseEndedHost`; the herdr-core adapter removes the record only when it is finished and
+  still describes the session's managed runner. A failure there is logged and never holds
+  the retirement. Placement copies `herdr.space` from the live terminal
+  whose folder most closely contains the session directory, the documented way for an
+  `hc`-started terminal to opt into a space; the app's layout document is not read.
+- Prompt delivery is one `terminal.send` under the shared prompt-submission owner and the
+  prompt write budget. A `blocked` status (a permission or question dialog) is read before
+  the write is authorized and defers with `permission_blocked`. The core holds a send while a
+  person has an unsent draft (up to 60 s) and cancels it when the client disconnects (observed
+  on `0.1.22`), so a send that outlives the budget is not delivered late.
+
+The daemon hosts only the provider-presentation launch on this host (the Claude unified
+terminal). `isTerminalPresentationHostable` in `daemon/spawnHooks.ts` refuses runner and
+optional-client presentations with a spawn error instead of running them outside the selected
+host; a provider with no terminal presentation starts headless, as with every other host. The
+daemon also admits the running core before spawning the runner, resolving the socket from the
+runner's environment (a session or profile environment can name another core), so a missing or
+unsupported core is a spawn refusal (`terminal_host_unavailable`) and not a failure inside the
+runner.
+
+`runClaude` calls `terminal/runtime/inheritedHerdrCoreRuntime.ts` for sessions started from a
+terminal with the unified runtime enabled and both input and output attached to a TTY. CLI
+dispatch resolves classic Herdr panes, and the Core resolver preserves an existing terminal
+mode. Other agent commands use their existing startup paths. The launch-origin parser checks
+the provider's option arity before treating `--started-by` as a runner flag.
+Herdr Core sets `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` in every terminal, and programs
+it did not start (a tmux server, for example) can inherit them, so adoption requires the core to
+report the terminal live, its root program to be an OS ancestor of the process, and the runner to
+hold that controlling terminal's foreground (`terminal/runtime/processAncestry.ts`, shared with native
+client custody). An inherited shell and the runner have distinct job-control process groups. A process running in an
+`hc` terminal cannot outlive the core that owns it, so a core that cannot be reached or admitted
+means stale inherited variables: the command warns on the console and keeps the normal host. A
+terminal that is gone, finished or not an ancestor is not adopted. The adopted identity's session
+name is `adopted-<address>-<root pid>-<process group>` (`adoptedHerdrCoreSessionName`). The root PID
+identifies where the session is displayed, and the process group controls the foreground viewer's
+suspend and resume. Claude runs in Happier's private PTY. The existing PTY host adapter owns app
+prompt delivery, controls, screen capture, and liveness. `launchForegroundPtyProcess` relays the
+private PTY's input and output in the current terminal. Claude keeps the `HC_*` variables used for
+its own status reports. The child startup receipt identifies the native client for the borrowed
+attachment, and Stop retires that process before removing the attachment. The shell can be reused
+after Claude exits. Session metadata records `terminal.herdrCore = { sessionName, socketPath, terminalId }`.
+`happier attach` runs `hc attach` in the invoking terminal against the recorded Core socket for a
+managed session. From inside that Core or for a borrowed attachment, it names the terminal to
+switch to in Herdr.
+
+Herdr-specific transport lives in `integrations/herdr`. In current development source, the socket client maps
+Windows marker endpoints to Herdr's namespaced pipe address and preserves already-qualified pipe
+names regardless of prefix casing. This transport correction does not enable Windows direct terminal
+attach; the terminal-host resolver still refuses that mode.
+The adapter uses direct argv
 launch, styled screen capture, input, process inspection, and terminal attachment.
 Runtime detection requires a stable Herdr release at or after `0.9.2`, and attach
 and startup also verify the running server's version before using it.
+In development source, Stop and liveness checks for an existing Herdr pane use the
+recorded socket and terminal ID independently of executable detection.
 In the development source, standalone Claude unified uses the default Herdr server,
 matching `happier herdr`; recovery of a retained attachment keeps its recorded server namespace. Daemon
 requests retain their explicitly selected namespace. Generated agent names label
 the panes rather than creating separate Herdr servers.
 Claude unified reuses the existing composer parser and prompt-submission verifier;
 successful terminal writes are not provider acceptance acknowledgements.
+The development parser recognizes Claude's bordered `↑ N more` composer viewport
+when a small terminal hides the prompt marker. The parser accepts labels such as the
+session name or `↓ N more` in the horizontal rules. A scrolled viewport requires an
+`↑ N more` label delimited by rule glyphs in its top row. Submission verifies the visible
+prompt text through that same parser, without requiring a terminal attachment or
+resize; an unrelated visible draft remains protected.
 In development source, normal and shell prompts share one active-input selection and
 wrapped-text reader. Shell input is verification-only: it cannot make the terminal
 ready for an ordinary message, and only a request starting with `!` can authorize
@@ -1634,7 +2011,41 @@ In the development source, daemon startup reattachment uses the same terminal
 serviceability publication owner as live session reports. This retains the exact
 attachment identity and borrowed lifecycle before runner exit, even if the runner
 releases its local descriptor first; exit retirement cannot clear a replacement
-attachment's serviceability.
+attachment's serviceability. A borrowed terminal can outlive its runner. Stop
+recovery (`daemon/sessions/recoverStrandedTerminalControlServiceability.ts`) uses
+runner absence when the local borrowed descriptor matches the session's attachment metadata
+or when that metadata records retirement and the local descriptor is absent. If the
+exact borrowed descriptor remains, Stop retries release through the existing
+terminal disposition owner and leaves the user's shell open. Release requires
+confirmed exit of any recorded native client process before publishing retirement
+and removing the descriptor. A cleanup failure keeps Stop available for retry
+and yields an incomplete result. A failed process census or newly observed child
+leaves a retained launcher running so its descendants can still be found on retry.
+Before a successful census can authorize signaling, the shared process-tree owner
+records its verified descendants in the exact borrowed descriptor under the existing
+attachment lock. If discovery loses a descendant's ancestry mid-check, the
+descriptor retains its observed birth identity as evidence. A live child with an
+unreadable birth can also keep retirement pending. Stop preserves any birth
+already recorded for that PID. A PID-only observation cannot authorize a signal.
+If the child is reparented before Stop can prove its birth and ancestry, Stop
+keeps the descriptor until the PID exits. Closing that client makes Stop retryable.
+A retry in the runner or daemon rechecks the recorded birth identities
+even after the launcher dies and a child is reparented. The descriptor stays in
+place until every retained generation is gone. A concurrent caller with a
+captured descriptor can confirm an earlier release when the file is absent and
+its captured identities have exited.
+The first descendant checkpoint advances the on-disk descriptor from v3 to
+v4. While managed activation holds the home lock, Stop remains incomplete and can be retried.
+A managed candidate left running after rollback also cannot advance the descriptor. The restored
+CLI can still read the v3 attachment. If a manual downgrade encounters an already committed v4
+checkpoint, the older CLI leaves it in place. Use a CLI that supports v4 to finish Stop.
+Retrying an already published retirement keeps its original observation.
+Runner absence requires a dead `hostPid` and a conclusive absence result from
+`classifySessionRunnerLockPresence`. A resumed runner claims that lock before
+it connects or rewrites `hostPid`, so metadata can still name the departed
+runner. A live or suspended holder blocks recovery, and unreadable lock
+evidence produces a missing-topology result. An older borrowed descriptor without
+native client custody can also use a positively dead exact pane and an absent lock.
 Owned runner exit also invokes the existing disconnected-host supervisor: a
 positively dead pane retires its exact attachment, while an alive independent
 provider host remains recoverable rather than being closed on controller loss.
@@ -1660,10 +2071,35 @@ deadlines and cancellation remain available. A guarded refusal to signal never
 authorizes an unsafe kill: Stop rechecks positive runner exit before deciding
 that termination is incomplete. Transport timeout or disconnect still does not
 prove physical termination.
+A successful explicit Resume clears the Stop it observed, including when it
+adopts a live runner. A newer Stop still prevents automatic respawn. If a
+newer runner exit replaces an in-flight respawn, the supervisor settles the
+older restart request as superseded. The local respawn descriptor retains an
+explicit refusal to create a missing workspace. Older descriptors without a
+directory decision keep the previous default.
+When a hosted launch reports a separate runner PID, Stop and planned restart
+use that runner's own process witness for signaling and exit observation. The
+launcher remains the tracking key until exit or promotion, so cleanup settles
+the original tracked session. On POSIX, a terminal hangup now enters the runner's
+existing shutdown path, giving it a chance to close its publisher before the
+terminal host forcibly terminates the process.
+In current 0.2 development source, Stop actions retain the original tool caller
+through approval replay and carry optional diagnostic source fields to the daemon.
+The authenticated HTTP and machine-RPC receivers record their own transport;
+caller-supplied source fields are diagnostic claims, never authorization. Daemon
+file logs record each received request before coalescing and each physical Stop
+attempt, including unknown legacy/internal callers. The existing terminal-host
+kill audit includes that context on signals. Only surface, requesting session ID
+and tool-call ID travel as source metadata; tool input and credentials do not.
+Older daemons ignore the additive metadata. Stop still terminates active work;
+per-surface action availability and approvals remain the policy owners.
+
 After proving runner exit, Stop supplies its captured attachment to that owner:
 if normal exit already removed the descriptor, the same owned-host disposal and
 metadata-retirement pipeline still completes. Borrowed attachments release control
-without closing the user's pane. The canonical descriptor reader distinguishes
+without closing the user's pane. When the descriptor retains a native launcher,
+the process-tree terminator rechecks the launcher and its captured children's
+process identities before each signal. The canonical descriptor reader distinguishes
 absence from unreadable evidence; a replacement or unreadable descriptor never
 counts as successful completion. No separate supervisor-deferral mechanism is
 needed for this overlap.
@@ -1672,10 +2108,17 @@ remote serviceability projection does not block retirement of the old local
 evidence. That projection remains untouched. Remote-only recovery without captured
 local custody still refuses a changed target; transport failures remain retryable.
 
-On Linux, startup migration always considers explicitly tracked daemon-owned
-session processes. Sweeping untracked processes from the daemon's cgroup additionally
-requires a service-managed startup in an actual service cgroup; a manually started
-daemon must not transfer unrelated processes from a shared SSH or editor scope.
+On Linux, new daemon-spawned runners use a systemd user scope when the provisioned
+`happier-jobs.slice` policy is available. Otherwise the runner launches directly
+and inherits the launching process's cgroup. The scope sets `OOMPolicy=continue`:
+when the kernel OOM-kills one process inside it, such as a tool command, only that
+process fails and the runner and its agent keep running. With systemd's default
+`stop`, one such kill stopped the whole Session. The installed daemon service uses
+`KillMode=process` so direct children can survive a daemon restart. Reattachment
+tracks existing sessions in their current cgroups.
+
+The daemon strips the retired self-migration flag from child environments and masks
+it in tmux windows so an older runner snapshot cannot reactivate cgroup writes.
 
 For child-owned same-pane launches, the shared terminal runtime owns the native
 process. Claude unified, runner-managed Codex/OpenCode TUIs, and standalone native
@@ -1724,6 +2167,22 @@ be verified requires reopening the original server; live custom sockets remain
 attachable. There is no parallel Herdr session synchronization service.
 
 ## Daemon architecture
+
+In current 0.2 development source, the daemon checks the version stamp beside the
+packaged JavaScript entrypoint selected by its launcher. The CLI build stamps the
+version from the compiler input, so editing the checkout's package metadata
+alone does not trigger a restart. If the selected build has no readable stamp,
+the daemon keeps its running version for the comparison. A replacement daemon
+reports its own loaded CLI version during startup, which the incumbent verifies
+before handing off.
+
+In current 0.2 development source, Windows process inspection in
+`apps/cli/src/daemon/doctor.ts` awaits PowerShell/CIM asynchronously for both
+PID-specific enrichment and the full-discovery fallback. Slow queries keep the
+daemon event loop available; inspection adds no query-local deadline or buffer
+override. Query and JSON failures retain the existing unavailable-evidence result
+and write a file warning without command lines or query output. Process
+classification and PID safety continue to use the same inspection owner.
 
 Startup reattachment and resume of an already-running session reconcile both
 the daemon's session access key and the session's machine routing metadata.
@@ -1858,6 +2317,13 @@ marker evidence. Visible-console startup reports the early exit immediately;
 the tracked exit owner completes retirement separately and logs cleanup failure
 without discarding the remaining custody evidence.
 
+In current development, routine `writeSessionMarker` refreshes preserve the existing
+marker’s `activeTurnId` for the same Session under the marker mutation lock.
+`updateSessionMarkerActiveTurn` owns lifecycle changes to that field. A delayed
+metadata webhook therefore cannot resurrect a completed turn or erase an active
+one before daemon reattachment; the webhook does not copy volatile turn state.
+The marker format and restart-admission rules are unchanged.
+
 Development startup recovery uses `daemonProcessScopeIdentity.ts` to keep runners
 within their owning Happier home and daemon lifecycle. Markerless recovery requires
 recorded home and lifecycle identity; older runners without an explicit lifecycle
@@ -1868,6 +2334,26 @@ override recorded foreign-home or foreign-scope facts. The child-environment
 builder publishes the resolved home even when the daemon inherited no home override.
 
 ### Connected-service quota refresh outcomes (development)
+
+Quota automation starts only after account settings are ready and Provider Account
+Usage has hydrated from the current connected-service inventory. Startup activation
+runs as background daemon server work, sharing its budget, connectivity gate,
+transient-error classification and sampled warning logs. Transient settings,
+network, timeout, inventory-conflict and server failures retry until activation or
+shutdown. Delays use the existing quota failure-backoff bounds and jitter through
+the daemon's backoff calculator; activation does not hold machine connection open.
+Authentication and invalid-content failures leave the policy disabled and emit a
+warning. Shutdown cancels retry waits and prevents late activation.
+
+When quota support is enabled, the daemon can redeem a manually selected reset
+while inventory hydration is pending or has failed. The quota coordinator checks
+the selected credential and fresh provider eligibility and owns the receipt for
+manual and automatic use. After hydration, the daemon uses that same coordinator
+to schedule current-source refresh and start the quota loop. Connectivity pause/resume reads
+the current loop handle, so a loop created after machine connection still follows
+connectivity changes. Session credential hot-apply warnings include the Session,
+service, available profile/group/generation, mapped failure code and sanitized
+underlying error summary.
 
 An explicit quota refresh records a request, then the daemon quota coordinator
 publishes its outcome through the existing Provider Account Usage owner.
@@ -1899,6 +2385,57 @@ read fails, or the consumer cancels it. The quota store has no authoritative dae
 availability fact; if no daemon serves an accepted request, that request can
 remain pending. The [compatibility notes](compatibility.md#quota-refresh-outcomes-02-development)
 describe the released plain/sealed wire shapes and mixed-version limits.
+
+### Connected-service refresh failure classification (development)
+
+A profile's credential health is shared through the server. Confirmed refresh
+failures, including `invalid_grant`, `invalid_client`, a token-endpoint 401,
+and a missing refresh token, can mark the profile `needs_reauth`. Provider
+checks can also establish that reconnect is required, for example when a
+Claude credential lacks the Claude Code scope.
+
+A token-endpoint 403 without `invalid_grant` or `invalid_client` leaves the
+grant's status uncertain. An edge or network policy can return that status.
+The refresh classifier reports `unknown` and records `refresh_failed_retryable`
+with the HTTP status and provider code. Other machines remain eligible to
+refresh the profile. A forced reprobe preserves an existing reconnect latch
+when its result is inconclusive. A successful eligible refresh or a reconnect
+can clear the latch. A quota-endpoint 403 still triggers a refresh probe. The
+quota coordinator can also require reconnect when the provider marks the quota
+failure itself as terminal.
+
+### Claude pool launch settings (development)
+
+Claude connected-service pool launches set `autoContinueAtUsageLimit: false`
+through `resolveClaudeLaunchSettingsOverlayArg`, the existing per-launch settings
+owner used by local, unified-terminal and both remote SDK runners. This lets
+Happier handle pool switching and reset recovery. The optional pool policy
+`claudeCodeAutoContinueAtUsageLimit: true` restores Claude's native waiting for
+new launches; absence keeps Happier-managed behavior. The Claude materializer
+carries that preference in the child environment, and the launch owner applies it
+only when the connected-service selection identifies a pool. Native and individual
+profile launches retain their existing settings. Shared Claude home
+`settings.json` files are never rewritten for this setting.
+
+The strict V1 policy field uses the existing auth-group reader negotiation:
+current readers append `happierClaudeCodeAutoContinueAtUsageLimit=1`; the server
+omits it from older-reader responses and preserves its stored value across their
+unrelated edits.
+
+### Claude memory folder of a connected account (development)
+
+A connected account's Claude home links `projects` to the machine's native Claude
+home. Claude treats a memory file reached through that link as sensitive and asks
+before every edit, also in Auto and despite an allow rule. `resolveClaudeLaunchSettingsOverlayArg` therefore sets `autoMemoryDirectory`
+to the real path of the same folder. `resolveClaudeMemoryProjectId` names that
+folder as Claude does: one per repository, shared by its subfolders and worktrees.
+Happier leaves the setting out when the person or the environment already chooses
+a memory folder, when `projects` is not linked, when Claude would shorten the
+folder name with its own hash, or when a raw `--settings` file would have to move
+to the command line. The checked settings files are the account's own, those in the
+working directory, and the main checkout's `.claude/settings.local.json`. A file
+that exists but cannot be read or parsed counts as a choice. Catalog probes use no
+memory and skip this step.
 
 ### Usage-limit reset continuation (development)
 
@@ -1937,15 +2474,24 @@ on this superseded source. A different failed-turn report can start a new
 attempt after terminal recovery; replaying the settled report cannot revive it.
 The failed member's attributed evidence is retained
 through the coordinator's existing member-state writer; provider-scoped capacity
-does not penalize an individual member. Scheduler retries observe the pool's
-current member without replaying account selection or spending switch budget.
-Fresh eligible quota evidence is necessary but does not prove that this runner
+does not penalize an individual member. Scheduler retries that observe a different
+eligible replacement use that member without replaying account selection or
+spending switch budget. If the pool's current member is still the failed member, recovery
+uses normal failure persistence and selection, including existing switch budgets
+and restart handling.
+In development source, hard usage-limit recovery prefers fresh usable quota but
+can adopt an eligible replacement using last-known quota when probes are unavailable.
+The canonical selector excludes known exhaustion (including weekly allowances),
+credential/plan blockers and the failed member, and ranks fresh evidence before
+the healthiest last-known candidate. A pool member explicitly selected by the user
+can be adopted without a fresh probe, including under manual selection policy;
+known blockers still apply. These decisions do not prove that this runner
 adopted the account: when its authorized tuple differs, the existing generation
 consumer must settle the already-committed target before continuation. If that
 application redirects to newer committed truth, continuation and the recovery's
 provider-proof identity follow the recipient's actual settled target. Missing or
-stale current-member quota proof uses the existing recovery backoff and quota
-probe owner to recheck that member. Fresh exhaustion waits for that member's
+stale quota proof for the same failed member uses the existing recovery backoff
+and quota probe owner to recheck that member. Fresh exhaustion waits for that member's
 reset; a different failed member's classification reset cannot govern this wait.
 Equivalent concurrent quota reads share one provider fetch, bounded by the quota
 owner's fetch timeout. A waiter's cancellation leaves other waiters active, and
@@ -1959,13 +2505,34 @@ cannot reuse a quota read begun before the provider consumed the recovery credit
 
 In development source, group probes report provider-backoff deferrals per member
 with their retry boundaries. These are completed admission decisions rather than
-an incomplete group observation: the selector excludes deferred members while
-using other members' evidence. A genuine incomplete probe, including deadline
-expiry, returns `quota_proof_unavailable` from the switch owner for every trigger.
-Interrupted turns retain durable recovery at the existing unknown-quota backoff
-or a later provider boundary. New spawns retain their existing retryable launch
+an incomplete group observation: where fresh evidence is required, the selector
+excludes deferred members while using other members' evidence. A genuine
+incomplete probe, including deadline
+expiry, returns `quota_proof_unavailable` when fresh evidence is required. Hard
+usage-limit replacement selection instead reloads the latest member state and
+logs `hard_limit_last_known_quota`; soft switches retain fresh, meaningfully better
+quota admission. Resuming the same failed member still requires fresh usable
+proof. Interrupted turns without an eligible replacement retain durable recovery
+at the existing unknown-quota backoff or a later provider boundary. New spawns retain their existing retryable launch
 rejection for hard-limit uncertainty; predictive soft switching keeps the current
 selection. Consumers no longer catch a separate quota-probe exception.
+
+Permission to reconsider the failed member on scheduler replay does not gate
+replacement selection. An exhausted allowance whose recorded reset has elapsed
+becomes unknown for hard replacement or manual adoption, without supplying
+positive same-member proof. Active longer windows and credential, model, plan or
+later runtime blockers remain exclusionary. Exhaustion with no reset boundary
+remains known until a new observation changes it; age alone cannot prove a reset.
+When all members are exhausted, recovery wakes at the earliest member retry
+boundary rather than inheriting only the failed member's later reset.
+
+The daemon's single local-server storm owner observes completed local HTTP
+attempts. Stored recovery classifications replayed by waiting intents do not add
+failures. Its window expires independently of recovery traffic; local-server
+success, successful quota observation or completed recovery clears it. Recovery
+and quota admission read the same owner. A committed hard-limit switch fans out
+through the existing generation consumer for both initial reports and scheduler
+retries, so recovery after a server outage also carries reachable siblings.
 
 Initial intake and scheduler replay use the same durable recovery identity for
 Pending deduplication, even after the first continuation is consumed and the
@@ -1973,12 +2540,57 @@ daemon is replaced. The selected target and durable interrupted recovery determi
 that identity; quota reset receipts and snapshots only establish eligibility.
 A later independent recovery can continue at the same account and generation.
 Recovery continuations also recheck the current failed-turn
-projection and live turn at message admission, so an old wait cannot steer newer
-consumed user work. An unresolved original turn projection is retryable, not proof
-of newer work: the durable recovery retains custody until the failure projection arrives
-and Pending admits the continuation, or terminal supersession/disabled policy
-retires it. Failure reporting does not wait for that projection. Recovery remains
-pending until provider outcome proof arrives.
+projection and live turn at message admission. A failed projection whose issue
+occurred at or before recovery arming is eligible; a failure after arming is
+superseded. When the issue is absent, the turn-status observation supplies that
+boundary. Provider observers can describe one rejection with different timestamps
+and reset details, so report and projection fingerprints are diagnostic evidence,
+not a byte-equality admission requirement. The protocol session recovery owner also
+associates daemon-owned usage-limit presentation, controls and reset revalidation
+with an enriched issue when its structured fingerprint identifies the same provider
+and does not contradict a known turn, both observations are at or before arming, and its selected auth source
+still matches. Opaque attempt ids do not associate presentation or controls with
+another issue. Daemon projection may rebase its visible fingerprint through that
+same rule without changing the attempt or arming boundary. The live Session observer
+uses that association too, so an enriched report does not rearm a daemon-owned wait.
+Local unowned recovery
+continues to require the exact captured issue. The arming-time check cannot establish
+the original failure across a restart or re-arming. A superseded live turn or
+archived session settles the old recovery
+terminally instead of waiting for provider proof after suppressing admission.
+Claude's public usage-limit issue is projected through the protocol schema's own
+field set without validating provider values before failure publication. Provider
+observation time, account attribution, sidechain attribution and note kind remain
+internal evidence. Invalid values reach the existing durable admission reduction
+below rather than throwing before local turn failure and recovery reporting. At durable
+mutation validation, an invalid issue on an otherwise valid terminal failure loses
+only the deepest invalid fields or unknown keys first. The same owner revalidates
+before dropping an affected top-level field, then falls back to the shared generic
+failure issue if necessary, with a warning in the default file log. Valid reset and
+account-association details survive optional-field errors. The terminal transition
+remains authoritative; malformed mutation fields still fail validation. Historical
+invalid-issue failures retained only as recovery evidence remain quarantined at
+startup; this admission correction does not replay them. Existing recovery of other
+supported dead-letter shapes is unchanged. The server may settle delayed terminal
+evidence for an older turn without replacing a later-begun current turn, including
+when that current turn has completed. Lists, badges, presence and socket updates
+continue to consume the canonical current-turn projection.
+Runtime-state revision and generation conflicts retry under the existing recovery
+scheduler budget and backoff, rather than immediately cancelling recovery.
+Failure reporting does not wait for its durable projection.
+An unresolved in-progress projection remains retryable when there is no local
+active turn, or when the local active turn matches the projection. This allows a
+locally failed turn to publish its durable terminal mutation before continuation
+admission. A conflicting local turn, an archived session or a failure after arming
+still supersedes recovery; completed or cancelled projections settle terminally.
+Projection waits consume the existing recovery attempt budget and backoff.
+Completed projections omit both the failed issue and input origin; they cannot
+distinguish provider task notifications from newer human work. The terminal
+recovery event appears in the session transcript, but cancelled usage-limit
+recovery currently hides its dedicated Retry controls. The default diagnostic
+records the deciding turn ids, status, timestamps and failure fingerprints.
+Once Pending admits a continuation, recovery remains pending until provider
+outcome proof arrives.
 Application correlation only carries that guarded context into an early exact
 recipient acknowledgement; it does not decide admission or deduplication. A late
 superseded in-band report cannot author a continuation before durable recovery
@@ -2001,9 +2613,23 @@ Claude's provider-owned transcript mapper reads reset seconds and allowance iden
 from `apiErrorParams.rate_limit_info`, with `quotaLimits` as a fallback. It converts
 the reset to milliseconds for the existing runtime report, pool exclusion and
 recovery wait. An explicit `usage_limit_reached` remains a usage failure even when
-the accompanying meter is below 100 percent. Standard account-switch continuation
-uses neutral text; a resume after the reset retains the limits-lifted text. Both
-paths use the existing prompt owner and preserve custom resume prompts.
+the accompanying meter is below 100 percent. In current development source,
+standard usage-limit continuation uses the limits-lifted text after either an
+account switch or a reset wait. Transient rate-limit recovery uses neutral text
+unless it actually waited for a usage reset. Both paths use the existing prompt
+owner and preserve custom resume prompts.
+
+For Claude pools, the same transcript router recognizes structured `near_limit`
+and `wrap_up` meta user notes (`isMeta` and `turnCompanion`), even when no 429 or
+rejected rate-limit event follows. A fresh `wrap_up` enters hard usage recovery
+with request-issued identity and transcript organization evidence. A `near_limit`
+keeps the parent turn runnable and is file-logged with its issued account identity
+(or unattributed); it publishes no quota and requests no refresh or switch.
+Wrap-up supplies no numeric quota or reset. Historical
+replay, sidechains, other sessions, `release` notes and non-pool sessions do not
+trigger this path. Local and unified runners use their scanner's raw channel;
+the SDK runner shares its existing goal-status transcript tail.
+Follow-up: native near-limit notes have no session-to-daemon refresh path; switching relies on existing soft quota polling and wrap-up hard recovery.
 
 Claude's existing transcript router also reads `credential_org` attachments. A
 failure uses the latest organization observation at or before its timestamp.
@@ -2051,6 +2677,12 @@ soft threshold. The quota intake precheck uses that same selector; a daemon
 restart cannot make stale or exhausted targets eligible. Failure-driven
 `usage_limit` and `same_provider_account_exhausted` selection retains its existing
 unknown-quota allowance, and pre-turn probes can establish fresh evidence.
+Predictive burn evidence uses the same `probeIfSnapshotOlderThanMs` value as its
+projection horizon. The runtime snapshot store anchors its baseline to the oldest
+observation in the matching generation, effective meter, provider-limit and reset
+context that spans that horizon; readings captured only seconds apart therefore do
+not extrapolate a multi-minute switch. A reset or context change starts a new
+baseline, and non-decreasing, stale or inconsistent observations fail closed.
 Selection also checks learned model exclusions against the requested and applied
 models of the group's live sessions. Generic turn success has no model identity
 and therefore cannot erase a model-specific rejection. This is learned evidence,
@@ -2093,6 +2725,10 @@ member. The daemon projects that pool wait even when its profile is null.
 Codex app-server's accepted terminal failure owns the report; account-change and
 temporary-capacity presentation retain prompt-loop handling without a second
 report, and provider-owned intra-turn retries remain nonterminal.
+When Codex app-server reports a retry for the active turn, the runtime publishes
+its sanitized reconnect message and available details through the standard
+informational transcript event. The provider owns the retry policy and terminal
+turn result.
 
 After a successful Codex continuation, the runtime re-reads a previously
 usage-limited native goal and uses the existing status-only goal setter to
@@ -2260,6 +2896,24 @@ Sessions can be started by:
 
 Daemon session spawning uses `registerCommonHandlers` to expose a controlled RPC surface (shell commands, file operations, search/diff helpers).
 
+In development source, the runner reuses the same Pending request body when the
+daemon-carried first prompt has an ambiguous HTTP acknowledgement. The same
+handoff id and content also reproduce the encrypted body on a later commit in
+that session. `HAPPIER_FIRST_INPUT_ADMISSION_BUDGET_MS` sets the total retry
+budget in the runner environment and defaults to 180,000 ms. Each attempt can
+wait up to 60 seconds for the Pending route to complete its transaction retries
+and publish the result. Online runners can report their session and register
+Stop before waiting for admission. On reconnect, Codex and Gemini expose Stop
+on the new session. Stopping first-input admission leaves the runner active and
+lets it finish reconnect startup. A prompt already stored remains under server
+custody. Runner shutdown cancels outstanding admission and skips deferred
+reconnect startup. An empty legacy success response lets startup proceed with
+write confirmation unavailable.
+The handoff is process-local and is dropped on respawn. A re-enqueue against an
+older row sealed with a random nonce can still return a conflict.
+
+In development builds, the regular daemon runner inherits the daemon's D-Bus session address and the tmux runner carries it in its essential window environment. Claude's Agent SDK and unified-terminal launches both use `buildClaudeSubprocessEnv`, which preserves that address. `resolveSpawnChildEnvironment` takes named defaults from the daemon's `HAPPIER_SESSION_FORWARD_ENV` setting and uses the existing explicit environment handoff so the same values reach hosted runners and filtered provider launches. Profile and session values take precedence. Selected values stay in the process launch environment.
+
 In development builds, Claude's metadata producer supplies its explicit non-secret native account-directory override to `createSessionMetadata`, which publishes it in `nativeAgentEnvironmentV1`. `resolveSessionRuntimeSnapshot` restores it before spawn environment validation, with explicit incoming overrides taking precedence. `sessionNativeEnvironment` owns the allowlist also consumed by durable respawn descriptors; arbitrary shell variables and credentials are not copied into metadata. The shared factory does not infer native directories from another Agent's ambient environment. Older session metadata without this optional field retains its existing behavior.
 
 Before resuming a provider conversation under another Happier session id, daemon spawn admission checks matching tracked provider targets and resume ids through the existing process-presence classifier. A live or unverified sibling runner blocks the new launch; a positively absent runner does not. This prevents an old entry from starting another runner after a terminal restart creates a replacement entry.
@@ -2425,6 +3079,18 @@ in the existing dead-letter file, preserving its encrypted bytes and allowing la
 mutations to proceed. Missing credentials or an undecryptable payload remain
 retryable so restoring the correct credentials can recover the entry. Both failures
 are reported in the normal file log without request contents.
+A settlement that still exceeds the relay packet budget after the Agent-state write
+path retired all published plain decisions (`agent_state_too_large`) is quarantined
+the same way, so the transcript and turn mutations ordered behind it keep delivering.
+On restart the journal replays through the same write path. In development source, when a trusted transcript
+observation matches the stored row's identity, provenance, and source creation time,
+the relay acknowledges an older revision as already covered by the newer row.
+The acknowledgement leaves the stored row and participant cursors as they are.
+Retryable failures remain in the journal. If a failure persists through the existing
+attempt threshold and blocks later writes, the session client posts a delay notice.
+When a delivery pass commits quarantined authoritative mutations, the client posts
+one notice for that batch. The normal runner log retains each affected mutation's
+identity, kind, disposition, and reason.
 Envelope markers are parsed explicitly. An older reader that does not recognize
 the marker uses its existing journal quarantine path rather than another key.
 Released CLI v0.2.15 does not recognize this private mutation kind; its existing
@@ -2437,6 +3103,13 @@ separate ownership scopes. Coordinator-owned requests settle through their exist
 waiter lifecycle, while state-only requests use the same durable request store.
 Automatic history can replay only while its request remains absent, including on
 the first write after a version conflict.
+
+In development source, journal and dead-letter reads treat only a missing file
+(`ENOENT`) as absent. Other filesystem failures reject journal startup and admission
+without replacing unread data. Startup failures include the filesystem error code
+in the normal file log. Once filesystem access is restored, reconstructing the
+runtime retries the original journal. Readable malformed queue data still follows
+the existing quarantine path.
 
 This is runtime-owned recovery: reconstructing an ApiSessionClient for the same
 session resumes admitted settlements after a process restart. Closing drains local

@@ -13,8 +13,162 @@ import {
   reconcileMemberRuntimeStateWithFreshQuotaEvidence,
   reconcileMemberRuntimeStateWithPositiveEvidence,
 } from './memberRuntimeState';
+import { mergePersistedMemberRuntimeState } from './switching/buildConnectedServiceAuthGroupSwitchState';
+
+it('restores a missing usage limiter without replacing a newer persisted rate-limit observation', () => {
+  const existing = mergePersistedMemberRuntimeState(null, {
+    v: 1,
+    lastFailureKind: 'rate_limit',
+    lastFailureProviderLimitId: 'session',
+    lastObservedPlanType: 'team',
+    lastObservedAtMs: 20_000,
+    rateLimitedUntilMs: 40_000,
+  });
+  const failure = {
+    reason: 'usage_limit',
+    providerLimitId: 'weekly',
+    planType: 'free',
+    observedAtMs: 10_000,
+    retryAtMs: 30_000,
+    policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+  };
+  const recovered = buildObservedFailureMemberRuntimeState({ ...failure, existing });
+  expect(recovered).toMatchObject({
+    lastFailureKind: 'rate_limit',
+    lastFailureProviderLimitId: 'session',
+    lastObservedPlanType: 'team',
+    lastObservedAtMs: 20_000,
+    rateLimitedUntilMs: 40_000,
+    quotaExhaustedUntilMs: 30_000,
+  });
+  expect(buildObservedFailureMemberRuntimeState({ ...failure, existing: recovered })).toEqual(recovered);
+});
+
+it('keeps an unidentified usage window blocked across rate recovery', () => {
+  // The replay restored the usage deadline while keeping the newer rate observation.
+  const state = {
+    lastFailureKind: 'rate_limit',
+    lastFailureProviderLimitId: 'session',
+    lastObservedAtMs: 20_000,
+    quotaExhaustedUntilMs: 90_000,
+    rateLimitedUntilMs: 80_000,
+  };
+  const quotaSnapshot = {
+    capturedAtMs: 52_000,
+    meters: [{ meterId: 'session', providerLimitId: 'session',
+      limitCategory: 'usage_limit' as const, remainingPct: 80, resetAtMs: null }],
+  };
+  const evidence = { state, quotaSnapshot, nowMs: 52_000, policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, quotaFreshnessMs: 60_000 };
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence(evidence)).toBe(state);
+
+  const usableRate = { meterId: 'minute', providerLimitId: 'minute',
+    limitCategory: 'rate_limit' as const, remainingPct: 80, resetAtMs: null };
+  const mixedEvidence = { ...evidence, quotaSnapshot: { ...quotaSnapshot,
+    meters: [...quotaSnapshot.meters, usableRate] } };
+  const rateRecovered = reconcileMemberRuntimeStateWithFreshQuotaEvidence(mixedEvidence);
+  expect(rateRecovered).toEqual({ quotaExhaustedUntilMs: 90_000 });
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    ...mixedEvidence, state: rateRecovered, nowMs: 90_000,
+  })).toBe(rateRecovered);
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    ...mixedEvidence, state: rateRecovered, nowMs: 90_000,
+    quotaSnapshot: { ...quotaSnapshot, capturedAtMs: 90_000 },
+  })).toEqual({});
+});
+
+it.each([
+  { evidence: 'an idle window without a reading', fiveHour: null, sevenDay: 100, cleared: true },
+  { evidence: 'a spent readable window', fiveHour: 0, sevenDay: 100, cleared: false },
+  { evidence: 'no readable window at all', fiveHour: null, sevenDay: null, cleared: false },
+])('judges an unidentified usage block by its readable windows: $evidence', ({ fiveHour, sevenDay, cleared }) => {
+  const meter = (id: string, remainingPct: number | null) => ({
+    meterId: id, providerLimitId: id, limitCategory: 'usage_limit' as const,
+    remainingPct, reliable: remainingPct !== null, resetAtMs: null,
+  });
+  const usageFailure = { lastFailureKind: 'usage_limit', lastObservedAtMs: 1_000,
+    quotaExhaustedUntilMs: 90_000_000, providerResetsAtMs: 90_000_000 };
+  const evidence = {
+    policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, quotaFreshnessMs: 60_000,
+    quotaSnapshot: { capturedAtMs: 80_000, meters: [meter('five_hour', fiveHour), meter('seven_day', sevenDay)] },
+    nowMs: 80_000,
+  };
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({ ...evidence, state: usageFailure }))
+    .toEqual(cleared ? {} : usageFailure);
+  // The same readings settle a leftover deadline whose failure kind is no longer known.
+  const leftover = { quotaExhaustedUntilMs: 70_000 };
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({ ...evidence, state: leftover }))
+    .toEqual(cleared ? {} : leftover);
+});
+
+it('clears an independent rate deadline while a known usage window is still blocked', () => {
+  const state = {
+    lastFailureKind: 'usage_limit',
+    lastFailureProviderLimitId: 'weekly',
+    lastObservedAtMs: 20_000,
+    quotaExhaustedUntilMs: 90_000,
+    rateLimitedUntilMs: 80_000,
+  };
+  expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state,
+    quotaSnapshot: {
+      capturedAtMs: 52_000,
+      meters: [{ meterId: 'minute', providerLimitId: 'minute',
+        limitCategory: 'rate_limit', remainingPct: 80, resetAtMs: null }],
+    },
+    nowMs: 52_000, policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, quotaFreshnessMs: 60_000,
+  })).toEqual({
+    lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'weekly',
+    lastObservedAtMs: 20_000, quotaExhaustedUntilMs: 90_000,
+  });
+});
+
+it('retains the newer exclusion when replaying an older rejection of the same model', () => {
+  const failure = {
+    existing: null,
+    policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+    reason: 'plan',
+    limitCategory: 'plan_invalid',
+    quotaScope: 'model',
+    providerLimitId: 'gpt-5.6-sol',
+    retryAtMs: null,
+    planType: null,
+    observedAtMs: 20_000,
+  };
+  const newer = buildObservedFailureMemberRuntimeState(failure);
+  expect(buildObservedFailureMemberRuntimeState({
+    ...failure, existing: newer, observedAtMs: 1_000,
+  })).toEqual(newer);
+});
+
+it.each(['plan', 'permission_denied'])('preserves the newer account-wide plan deadline on older %s replay', reason => {
+  const failure = {
+    existing: null, policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+    reason,
+    limitCategory: 'plan_invalid',
+    quotaScope: 'provider',
+    retryAtMs: null,
+    planType: null,
+    observedAtMs: 20_000,
+  };
+  const newer = buildObservedFailureMemberRuntimeState(failure);
+  expect(buildObservedFailureMemberRuntimeState({
+    ...failure, existing: newer, observedAtMs: 1_000,
+  })).toEqual(newer);
+});
 
 describe('buildObservedFailureMemberRuntimeState', () => {
+  it('keeps the newer observation when replaying a usage failure without provider timing', () => {
+    const failure = {
+      policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, cooldownMs: 60_000 },
+      reason: 'usage_limit',
+      retryAtMs: null,
+      observedAtMs: 1_000,
+      planType: null,
+    };
+    const existing = { lastFailureKind: 'rate_limit', lastObservedAtMs: 2_000, rateLimitedUntilMs: 3_000 };
+    expect(buildObservedFailureMemberRuntimeState({ ...failure, existing })).toEqual(existing);
+  });
+
   it('keeps the failing usage window with its blocker', () => {
     expect(buildObservedFailureMemberRuntimeState({
       existing: null,
@@ -26,6 +180,65 @@ describe('buildObservedFailureMemberRuntimeState', () => {
       observedAtMs: 1_000,
     })).toMatchObject({ lastFailureProviderLimitId: 'five_hour' });
   });
+  it('does not shrink a known hard-limit block when a same-failure report lacks reset timing', () => {
+    const state = buildObservedFailureMemberRuntimeState({
+      existing: {
+        quotaExhaustedUntilMs: 7_000_000,
+        providerResetsAtMs: 7_000_000,
+        lastFailureKind: 'usage_limit',
+        lastFailureProviderLimitId: 'seven_day',
+      },
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+      reason: 'usage_limit',
+      providerLimitId: null,
+      retryAtMs: 30_000,
+      planType: null,
+      observedAtMs: 2_000,
+    });
+
+    expect(state).toMatchObject({
+      quotaExhaustedUntilMs: 7_000_000,
+      providerResetsAtMs: 7_000_000,
+      lastFailureKind: 'usage_limit',
+    });
+  });
+
+  it.each([
+    { order: 'the unnamed report last', named: 1_000, unnamed: 1_400, namedFirst: true },
+    { order: 'the unnamed report first', named: 1_400, unnamed: 1_000, namedFirst: false },
+    { order: 'an older named report persisted last', named: 1_000, unnamed: 1_400, namedFirst: false },
+  ])('keeps the failing window when a provider reports one rejection twice, with $order', ({ named, unnamed, namedFirst }) => {
+    const rejection = {
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, reason: 'usage_limit', planType: null,
+      retryAtMs: 7_000_000, providerResetsAtMs: 7_000_000,
+    };
+    const reports = [
+      { ...rejection, providerLimitId: 'seven_day', observedAtMs: named },
+      { ...rejection, providerLimitId: null, observedAtMs: unnamed },
+    ];
+    const [first, second] = namedFirst ? reports : [...reports].reverse();
+    expect(buildObservedFailureMemberRuntimeState({
+      ...second!, existing: buildObservedFailureMemberRuntimeState({ ...first!, existing: null }),
+    })).toMatchObject({
+      lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'seven_day',
+      lastObservedAtMs: 1_400, quotaExhaustedUntilMs: 7_000_000,
+    });
+  });
+
+  it.each([
+    { difference: 'a different reset', providerResetsAtMs: 9_000_000 },
+    { difference: 'no reset', providerResetsAtMs: null },
+  ])('does not borrow the earlier window for an unnamed failure with $difference', ({ providerResetsAtMs }) => {
+    expect(buildObservedFailureMemberRuntimeState({
+      existing: {
+        quotaExhaustedUntilMs: 7_000_000, providerResetsAtMs: 7_000_000, lastObservedAtMs: 1_000,
+        lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'seven_day',
+      },
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, reason: 'usage_limit', providerLimitId: null,
+      retryAtMs: providerResetsAtMs, providerResetsAtMs, planType: null, observedAtMs: 2_000,
+    }).lastFailureProviderLimitId).toBeUndefined();
+  });
+
   it('cools down an unsupported ChatGPT model for 24 hours without blocking other models', () => {
     expect(buildObservedFailureMemberRuntimeState({
       existing: null,

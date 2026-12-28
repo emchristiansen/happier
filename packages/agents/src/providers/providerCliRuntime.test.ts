@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { AGENT_IDS } from '../types.js';
@@ -14,6 +19,24 @@ import { getProviderCliManualInstallSummaryLines } from './providerCliInstallGui
 const cursorAgentId = 'cursor' as AgentId;
 
 describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
+  it.skipIf(process.platform === 'win32')('propagates a failed vendor download through the Bash pipeline', () => {
+    const root = mkdtempSync(join(tmpdir(), 'happier-vendor-bash-'));
+    try {
+      const startupFile = join(root, 'bash-env');
+      // Replace the external download while letting both real Bash processes run.
+      writeFileSync(startupFile, 'curl() { return 22; }\n');
+      const recipe = getProviderCliRuntimeSpec('droid').manualInstallRecipes?.linux?.[0];
+      if (!recipe) throw new Error('Droid must declare a Bash install recipe');
+      const result = spawnSync(recipe.cmd, recipe.args, {
+        env: { ...process.env, BASH_ENV: startupFile },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(22);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('marks backend CLIs as system-first by default', () => {
     expect(getProviderCliRuntimeSpec('codex').sourcePreferenceDefault).toBe('system-first');
     expect(getProviderCliRuntimeSpec('gemini').sourcePreferenceDefault).toBe('system-first');
@@ -33,24 +56,8 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
             x64: 'codex-package-x86_64-pc-windows-msvc.tar.gz',
           },
         },
-        archiveExtractionLimits: {
-          maxFileBytes: 384 * 1024 * 1024,
-          maxExpandedBytes: 512 * 1024 * 1024,
-        },
       },
     });
-
-    const managedInstall = getProviderCliRuntimeSpec('codex').managedInstall;
-    expect(managedInstall?.kind).toBe('github_release_binary');
-    if (managedInstall?.kind !== 'github_release_binary') return;
-    const archiveExtractionLimits = managedInstall.archiveExtractionLimits;
-    expect(archiveExtractionLimits).toBeDefined();
-    if (!archiveExtractionLimits) return;
-
-    // Digest-verified rust-v0.163.0 Windows x64 package: SHA-256
-    // 901028b285614a9974f431f9d9f6534b3e5ed8d62eba4ba64f4762c00f040522.
-    expect(archiveExtractionLimits.maxFileBytes).toBeGreaterThanOrEqual(341_270_320);
-    expect(archiveExtractionLimits.maxExpandedBytes).toBeGreaterThanOrEqual(465_689_987);
   });
 
   it('declares managed package sources for package-backed CLIs', () => {
@@ -59,9 +66,9 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
       alternativeBinaryNames: ['opencode2'],
       managedInstall: {
         kind: 'managed_package',
-        packageName: 'opencode-ai',
+        packageName: '@opencode/cli',
         binaryName: 'opencode',
-        packageBinarySetup: { kind: 'opencode_platform_binary' },
+        allowBuild: true,
       },
     });
     expect(getProviderCliRuntimeSpec('gemini')).toMatchObject({
@@ -109,7 +116,7 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
 
   it('keeps provider-specific setup guide links on the runtime catalog when they differ from general docs', () => {
     expect(getProviderCliRuntimeSpec('claude').installGuideUrl).toBe('https://code.claude.com/docs/en/setup');
-    expect(getProviderCliRuntimeSpec('opencode').installGuideUrl).toBe('https://opencode.ai/docs');
+    expect(getProviderCliRuntimeSpec('opencode').installGuideUrl).toBe('https://dev.opencode.ai/v2/docs/');
     expect(getProviderCliRuntimeSpec('kimi').installGuideUrl).toContain('moonshotai.github.io/kimi-code');
     expect(getProviderCliRuntimeSpec('qwen').installGuideUrl).toBe('https://qwenlm.github.io/qwen-code-docs/');
     expect(getProviderCliRuntimeSpec('pi').installGuideUrl).toBe('https://github.com/badlogic/pi-mono');
@@ -138,6 +145,30 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
       binaryName: 'droid', managedInstall: null, manualInstallKind: 'vendor_recipe',
     });
     expect(JSON.stringify(getProviderCliRuntimeSpec('droid').manualInstallRecipes)).toContain('app.factory.ai/cli');
+  });
+
+  it('declares goose as a system-first CLI installed and updated by its official release tooling', () => {
+    const goose = getProviderCliRuntimeSpec('goose');
+    expect(goose).toMatchObject({
+      id: 'goose',
+      binaryName: 'goose',
+      sourcePreferenceDefault: 'system-first',
+      managedInstall: null,
+      manualInstallKind: 'vendor_recipe',
+      githubReleaseRepo: 'aaif-goose/goose',
+      nativeUpdate: { args: ['update'], installPaths: ['.local/bin/goose', '.local/bin/goose.exe'] },
+    });
+    // The official scripts run the interactive `goose configure` unless CONFIGURE=false.
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const recipe = JSON.stringify(goose.manualInstallRecipes?.[platform]);
+      expect(recipe).toContain('aaif-goose/goose');
+      expect(recipe).toMatch(/CONFIGURE=.?false/);
+    }
+    // Without pipefail a failed download leaves `bash` reading nothing and exiting 0: a silent non-install.
+    for (const platform of ['darwin', 'linux'] as const) {
+      expect(goose.manualInstallRecipes?.[platform]?.[0]?.args.at(-1)).toMatch(/^set -o pipefail; curl /);
+    }
+    expect(goose.knownCommandCandidates).toContainEqual({ kind: 'homeBinDir', relativeDir: '.local/bin' });
   });
 
   it('declares CodeBuddy Code as a system-first CLI Happier can install from its npm package', () => {
@@ -276,9 +307,9 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
     expect(getProviderCliRuntimeSpec('opencode')).toMatchObject({
       managedInstall: {
         kind: 'managed_package',
-        packageName: 'opencode-ai',
+        packageName: '@opencode/cli',
         binaryName: 'opencode',
-        packageBinarySetup: { kind: 'opencode_platform_binary' },
+        allowBuild: true,
       },
       manualInstallKind: 'command',
       manualInstallRecipes: null,
@@ -307,7 +338,7 @@ describe('PROVIDER_CLI_RUNTIME_SPECS', () => {
     });
     expect(resolveProviderCliLatestVersionSource(getProviderCliRuntimeSpec('opencode'))).toEqual({
       kind: 'npm',
-      packageName: 'opencode-ai',
+      packageName: '@opencode/cli',
     });
     expect(resolveProviderCliLatestVersionSource(getProviderCliRuntimeSpec('claude'))).toEqual({
       kind: 'npm',

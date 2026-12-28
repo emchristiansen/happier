@@ -9,6 +9,7 @@ import { appendFile, rename, rm, stat } from 'node:fs/promises';
 import { expandHomeDirPath } from '@happier-dev/cli-common/providers';
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
 
+import { readNativeCodexSqliteHome, type CodexSqliteLaunch } from '../../connectedServices/codexStateFileNames';
 import { CODEX_APP_SERVER_OVERRIDE_ENV_KEYS, resolveCodexCliInvocation } from '../../utils/resolveCodexCliInvocation';
 import { readCodexNativeStartupVersion, withCodexNativeStartupLock } from '../../utils/withCodexNativeStartupLock';
 import { appendCodexCliConfigOverridesArgs } from '../../utils/appendCodexCliConfigOverridesArgs';
@@ -27,6 +28,7 @@ import {
     HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY,
 } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR } from '@/daemon/spawn/spawnExplicitEnvKeysMarker';
+import { HAPPIER_DAEMON_INITIAL_TITLE_FILE_ENV_KEY } from '@/agent/runtime/sessionAttachPaths';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 
 type JsonRpcMessage = Readonly<{
@@ -47,6 +49,7 @@ export type CodexAppServerRequestOptions = Readonly<{
 }>;
 
 export type CodexAppServerClient = Readonly<{
+    readRuntimeSqliteHome?: (options?: CodexAppServerRequestOptions) => Promise<string | null>;
     request: (method: string, params?: unknown, options?: CodexAppServerRequestOptions) => Promise<unknown>;
     notify: (method: string, params?: unknown) => Promise<void>;
     registerRequestHandler: (method: string, handler: JsonRpcRequestHandler) => () => void;
@@ -120,6 +123,7 @@ function privateIoFailure(owner: CodexAppServerPrivateIoOwner, operation: string
 }
 
 type CodexAppServerClientParameters = Readonly<{
+    runtimeStore?: CodexSqliteLaunch | null;
     processEnv?: NodeJS.ProcessEnv;
     cwd?: string;
     configOverrides?: ReadonlyArray<string>;
@@ -395,6 +399,7 @@ export function sanitizeCodexAppServerEnv(processEnv: NodeJS.ProcessEnv): NodeJS
         [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: undefined,
         [HAPPIER_CONNECTED_SERVICE_MATERIALIZED_ENV_KEYS_ENV_KEY]: undefined,
         [HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR]: undefined,
+        [HAPPIER_DAEMON_INITIAL_TITLE_FILE_ENV_KEY]: undefined,
     };
 }
 
@@ -475,9 +480,9 @@ export async function createCodexAppServerClient(params: CodexAppServerClientPar
         const versionOutput = await readCodexNativeStartupVersion(baseInvocation, processEnv, params.cwd, params.initializeRequestOptions?.signal);
         const timeoutMs = params.initializeRequestOptions?.timeoutMs
             ?? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env);
-        return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async configOverrides => (
-            await createOwnedCodexAppServerClient({ ...params, configOverrides }, privateOwner, baseInvocation)
-        ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput });
+        return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async (configOverrides, runtimeStore) => (
+            await createOwnedCodexAppServerClient({ ...params, configOverrides, runtimeStore }, privateOwner, baseInvocation)
+        ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput, runtimeStore: params.runtimeStore });
     } catch (error) {
         if (!privateOwner) throw error;
         const failure = privateIoFailure(privateOwner, 'construction', error);
@@ -1295,6 +1300,13 @@ async function createOwnedCodexAppServerClient(
             await notify('initialized');
         }
 
+        const store = params.runtimeStore;
+        // A proxy attaches to an independently launched daemon. Its environment
+        // cannot prove the daemon's store when the native config omits it.
+        const readEffectiveSqliteHome = transport.kind === 'daemonProxy'
+            ? (read: Parameters<CodexSqliteLaunch['readEffectiveSqliteHome']>[0]) =>
+                readNativeCodexSqliteHome({ cwd: params.cwd ?? process.cwd() }, read)
+            : store?.readEffectiveSqliteHome;
         return {
             request: privateOwner ? async (...args: Parameters<typeof request>) => {
                 assertPrivateWorkAdmission();
@@ -1306,6 +1318,11 @@ async function createOwnedCodexAppServerClient(
                 catch (error) { throw audienceFailure('notification', error); }
             } : notify,
             registerRequestHandler, registerNotificationHandler, onExit, dispose,
+            ...(readEffectiveSqliteHome ? {
+                readRuntimeSqliteHome: (options?: CodexAppServerRequestOptions) =>
+                    readEffectiveSqliteHome((method, input) => request(method, input, options)),
+            } : {}),
+
         };
     } catch (error) {
         // Record the constructor failure before disposal performs the owner's final flush.

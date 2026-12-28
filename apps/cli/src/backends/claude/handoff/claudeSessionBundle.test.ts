@@ -1,10 +1,11 @@
-import { mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { resolveClaudeProjectId } from '../utils/path';
+import { CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV } from '../utils/resolveClaudeNativeSessionLogPath';
 import { resolveExistingClaudeSessionHandoffState } from '../sessionHandoff/resolveExistingSessionHandoffState';
 import { exportClaudeSessionBundle } from './exportClaudeSessionBundle';
 import { importClaudeSessionBundle } from './importClaudeSessionBundle';
@@ -110,6 +111,80 @@ describe('claude session handoff bundle', () => {
       remoteSessionId: 'claude_session_1',
       transcriptFile: { t: 'happier.handoff.file.v1', filePath: transcriptPath, offsetBytes: 0, sizeBytes: 16 },
     });
+  });
+
+  it.each(['directSessionV1', 'externalHistoryImportV1'] as const)('exports a moved session when %s records no project', async (binding) => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-claude-handoff-export-moved-'));
+    const configDir = join(root, '.claude');
+    const transcriptDir = join(configDir, 'projects', resolveClaudeProjectId(root));
+    const transcriptPath = join(transcriptDir, 'moved-session.jsonl');
+    await mkdir(transcriptDir, { recursive: true });
+    await writeFile(transcriptPath, '{"type":"user","uuid":"first","sessionId":"moved-session"}\n', 'utf8');
+    await utimes(transcriptPath, 1, 1);
+    // A newer file with the same name but another conversation must never be packaged.
+    const otherDir = join(configDir, 'projects', 'other');
+    await mkdir(otherDir, { recursive: true });
+    const otherPath = join(otherDir, 'moved-session.jsonl');
+    await writeFile(otherPath, '{"type":"user","uuid":"other","sessionId":"other-session"}\n', 'utf8');
+
+    const result = await exportClaudeSessionBundle({
+      metadata: {
+        path: join(root, 'work', 'project'),
+        claudeSessionId: 'moved-session',
+        claudeTranscriptPath: otherPath,
+        [binding]: { v: 1, providerId: 'claude', remoteSessionId: 'moved-session', source: { kind: 'claudeConfig', configDir } },
+      },
+      remoteSessionId: 'moved-session',
+      env: { HOME: root, USERPROFILE: root },
+    });
+
+    expect(result.transcriptFile?.filePath).toBe(await realpath(transcriptPath));
+  });
+
+  it('refuses to export a working-directory transcript that failed the projectless link identity check', async ({ onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-claude-handoff-export-unproven-'));
+    onTestFinished(() => rm(root, { force: true, recursive: true }));
+    const configDir = join(root, '.claude');
+    const workspace = join(root, 'workspace');
+    const projectDir = join(configDir, 'projects', resolveClaudeProjectId(workspace));
+    await mkdir(projectDir, { recursive: true });
+    await writeFile(join(projectDir, 'moved-session.jsonl'), '{"type":"user","uuid":"other","sessionId":"other-session"}\n');
+
+    await expect(exportClaudeSessionBundle({
+      metadata: {
+        path: workspace,
+        claudeSessionId: 'moved-session',
+        externalHistoryImportV1: {
+          v: 1, providerId: 'claude', remoteSessionId: 'moved-session', source: { kind: 'claudeConfig' },
+        },
+      },
+      remoteSessionId: 'moved-session',
+      env: { HOME: root, USERPROFILE: root },
+    })).rejects.toThrow('Missing linked Claude transcript for handoff export');
+  });
+
+  it('still exports from the working directory when an imported link names a project without the transcript', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-claude-handoff-export-imported-'));
+    const configDir = join(root, '.claude');
+    const workspace = join(root, 'workspace');
+    const transcriptDir = join(configDir, 'projects', resolveClaudeProjectId(workspace));
+    await mkdir(transcriptDir, { recursive: true });
+    await writeFile(join(transcriptDir, 'imported-session.jsonl'), '{"type":"user"}\n', 'utf8');
+
+    const result = await exportClaudeSessionBundle({
+      metadata: {
+        path: workspace,
+        claudeSessionId: 'imported-session',
+        externalHistoryImportV1: {
+          v: 1, providerId: 'claude', remoteSessionId: 'imported-session',
+          source: { kind: 'claudeConfig', configDir, projectId: 'empty-project' },
+        },
+      },
+      remoteSessionId: 'imported-session',
+      env: { HOME: root, USERPROFILE: root },
+    });
+
+    expect(result.transcriptFile?.filePath).toBe(join(transcriptDir, 'imported-session.jsonl'));
   });
 
   it('falls back to the fake Claude transcript log when no transcript path metadata is available', async () => {
@@ -257,6 +332,7 @@ describe('claude session handoff bundle', () => {
       resume: 'claude_session_1',
       environmentVariables: {
         CLAUDE_CONFIG_DIR: join(root, '.claude-target'),
+        [CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV]: projectId,
       },
       transcriptStorage: 'direct',
       approvedNewDirectoryCreation: true,
@@ -355,6 +431,7 @@ describe('claude session handoff bundle', () => {
         resume: 'claude_session_happier_override',
         environmentVariables: {
           CLAUDE_CONFIG_DIR: configDir,
+          [CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV]: resolveClaudeProjectId(targetPath),
         },
         transcriptStorage: 'direct',
         approvedNewDirectoryCreation: true,
@@ -388,7 +465,7 @@ describe('claude session handoff bundle', () => {
         configDir: join(root, '.claude'),
         projectId: resolveClaudeProjectId(targetPath),
       });
-      expect(result.resume.environmentVariables).toEqual({});
+      expect(result.resume.environmentVariables).not.toHaveProperty('CLAUDE_CONFIG_DIR');
 
       const projectId = resolveClaudeProjectId(targetPath);
       const importedPath = join(root, '.claude', 'projects', projectId, 'claude_session_home_fallback.jsonl');

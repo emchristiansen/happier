@@ -33,6 +33,7 @@ import { NotificationsSettingsV1Schema } from '@happier-dev/protocol';
 import { useTrackScreens } from '@/track/useTrackScreens';
 import { RealtimeProvider } from '@/realtime/RealtimeProvider';
 import { FaviconPermissionIndicator } from '@/components/web/FaviconPermissionIndicator';
+import { SessionDocumentTitle } from '@/components/web/SessionDocumentTitle';
 import { CommandPaletteProvider } from '@/components/appShell/commandPalette/CommandPaletteProvider';
 import { StatusBarProvider } from '@/components/ui/layout/StatusBarProvider';
 import { ThemeProfileRuntimeSync } from '@/theme/profiles/ThemeProfileRuntimeSync';
@@ -746,7 +747,9 @@ function AppBoot(props: {
     );
     if (tracking) {
         providers = (
-            <PostHogProvider client={tracking}>
+            // autocapture off: its default navigation tracker sends a second, unsanitized $screen
+            // for every route change; useTrackScreens is the one screen producer.
+            <PostHogProvider client={tracking} autocapture={false}>
                 <SettingsAnalyticsRuntime />
                 {providers}
             </PostHogProvider>
@@ -782,6 +785,9 @@ function RootAppShell(props: Readonly<{
 
     const shellContent = (
         <View style={{ flex: 1, position: 'relative' }}>
+            {Platform.OS === 'web' && !props.isDesktopPetOverlayWindow
+                ? <SessionDocumentTitle enabled={auth.isAuthenticated} />
+                : null}
             <ActionOperationRuntime enabled={auth.isAuthenticated && !props.isDesktopPetOverlayWindow} />
             <UpdateFactsBackgroundRuntime enabled={auth.isAuthenticated && !props.isDesktopPetOverlayWindow} />
             {/*

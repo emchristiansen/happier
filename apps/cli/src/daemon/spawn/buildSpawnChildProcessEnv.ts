@@ -1,15 +1,16 @@
 import { STANDARD_MANAGED_CLI_RELEASE_CHANNEL_ENV_KEYS } from '@happier-dev/cli-common/firstPartyRuntime';
 
 import { stripNestedSessionDetectionEnv } from '@/utils/processEnv/stripNestedSessionDetectionEnv';
-import { HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP_ENV_KEY } from '@/daemon/platform/linux/daemonSpawnedSessionCgroupSelfMigration';
 import {
   HAPPIER_RUNTIME_CONTEXT_ENV_KEYS,
   resolveHappierRuntimeContextEnv,
   type HappierRuntimeServerContext,
 } from '@/utils/env/resolveHappierRuntimeContextEnv';
-import { shouldUseSystemdUserSessionResourceGovernor } from '@/daemon/platform/linux/systemdUserResourceGovernor';
 import { resolveStackProcessKindOverrideForSessionSpawn } from './resolveStackProcessKindOverrideForSessionSpawn';
 import { CLAUDE_MODEL_EFFORT_OVERRIDES_ENV } from '@/backends/claude/utils/claudeModelEffortOverrides';
+import { MACHINE_SESSION_FORWARD_ENV_KEY } from './selectMachineSessionEnvironment';
+import { HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR } from './spawnExplicitEnvKeysMarker';
+import { isAllowedExactEnvKey } from '@/utils/env/isAllowedExactEnvKey';
 
 type ChildServerSelectionEnv = HappierRuntimeServerContext;
 
@@ -19,6 +20,8 @@ const DAEMON_ONLY_ENV_KEYS = [
   'HAPPIER_DAEMON_RUNTIME_ID',
   'HAPPIER_DAEMON_STARTUP_SOURCE',
   'HAPPIER_DAEMON_TAKEOVER',
+  // Old runner snapshots and terminal servers can outlive the daemon upgrade.
+  'HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP',
   // The desktop management marker a service definition hands its daemon.
   'HAPPIER_DAEMON_SERVICE_MANAGED_BY',
   'HAPPIER_DAEMON_SERVICE_BUNDLE_ID',
@@ -31,6 +34,8 @@ export const DAEMON_DECIDED_CHILD_ENV_KEYS = [
   // The operator's per-model effort pin follows the daemon's configuration, never a stale
   // value left in a long-lived tmux server's environment.
   CLAUDE_MODEL_EFFORT_OVERRIDES_ENV,
+  MACHINE_SESSION_FORWARD_ENV_KEY,
+  HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR,
 ] as const;
 
 export function buildSpawnChildProcessEnv(params: {
@@ -39,8 +44,18 @@ export function buildSpawnChildProcessEnv(params: {
   homeDir?: string;
   serverSelectionEnv?: ChildServerSelectionEnv;
 }): NodeJS.ProcessEnv {
-  const env = stripNestedSessionDetectionEnv({ ...params.processEnv, ...params.extraEnv });
+  const extraKeys = new Set(Object.keys(params.extraEnv));
+  const baseEnv = process.platform === 'win32'
+    ? Object.fromEntries(Object.entries(params.processEnv).filter(([key]) => !isAllowedExactEnvKey(key, extraKeys)))
+    : params.processEnv;
+  const env = stripNestedSessionDetectionEnv({ ...baseEnv, ...params.extraEnv });
   for (const key of DAEMON_ONLY_ENV_KEYS) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === MACHINE_SESSION_FORWARD_ENV_KEY) delete env[key];
+    if (key.toUpperCase() === HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR) delete env[key];
+  }
+  const explicitEnvKeys = params.extraEnv[HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR];
+  if (explicitEnvKeys !== undefined) env[HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR] = explicitEnvKeys;
   const stackProcessKindOverride = resolveStackProcessKindOverrideForSessionSpawn(env);
 
   // Stack-spawned session runners are headless: their file log is the ONLY forensic artifact
@@ -54,14 +69,6 @@ export function buildSpawnChildProcessEnv(params: {
     env.HAPPIER_LOG_LEVEL = 'debug';
   }
 
-  if (shouldUseSystemdUserSessionResourceGovernor({
-    platform: process.platform,
-    startupSource: String(params.processEnv.HAPPIER_DAEMON_STARTUP_SOURCE ?? '').trim(),
-  })) {
-    env[HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP_ENV_KEY] = '1';
-  } else {
-    delete env[HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP_ENV_KEY];
-  }
   delete env.HAPPIER_STACK_PROCESS_KIND;
   Object.assign(env, stackProcessKindOverride);
   Object.assign(env, resolveHappierRuntimeContextEnv({ homeDir: params.homeDir }));

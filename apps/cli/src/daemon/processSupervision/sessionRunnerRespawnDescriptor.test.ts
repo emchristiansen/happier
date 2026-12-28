@@ -80,28 +80,30 @@ describe('sessionRunnerRespawnDescriptor', () => {
     });
   });
 
-  it('round-trips existingSessionId through the respawn descriptor', () => {
+  it('round-trips the existing session and its directory-creation refusal', () => {
     const spawnOptions = {
-      directory: '/tmp/repo',
+      directory: '/tmp/repo ',
       backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
       existingSessionId: 'sess-existing-1',
+      approvedNewDirectoryCreation: false,
     } satisfies SpawnSessionOptions;
 
     const descriptor = buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(spawnOptions);
 
     expect(descriptor).toMatchObject({
       version: 1,
-      directory: '/tmp/repo',
+      directory: '/tmp/repo ',
       backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
       existingSessionId: 'sess-existing-1',
+      approvedNewDirectoryCreation: false,
     });
 
     const restored = buildSpawnSessionOptionsFromRespawnDescriptorV1(descriptor!);
     expect(restored).toMatchObject({
-      directory: '/tmp/repo',
+      directory: '/tmp/repo ',
       backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
       existingSessionId: 'sess-existing-1',
-      approvedNewDirectoryCreation: true,
+      approvedNewDirectoryCreation: false,
     });
   });
 
@@ -175,11 +177,11 @@ describe('sessionRunnerRespawnDescriptor', () => {
     expect(buildSpawnSessionOptionsFromRespawnDescriptorV1(descriptor!).terminal).toEqual(options.terminal);
   });
 
-  it('round-trips Zellij terminal placement through the same descriptor', () => {
+  it.each(['zellij', 'herdr_core', 'agent_manager'] as const)('round-trips %s terminal placement through the same descriptor', (mode) => {
     const options = {
       directory: '/tmp/repo',
       backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
-      terminal: { mode: 'zellij' },
+      terminal: { mode },
     } satisfies SpawnSessionOptions;
     const descriptor = buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(options);
     expect(descriptor?.terminal).toEqual(options.terminal);

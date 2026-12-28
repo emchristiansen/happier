@@ -5,6 +5,7 @@ type ConnectedServiceRefreshLoopHandle = Readonly<{
     stop: () => void;
     pause: () => void;
     resume: () => void;
+    trigger: () => void;
 }>;
 
 export function startConnectedServiceRefreshLoop(params: Readonly<{
@@ -43,6 +44,9 @@ export function startConnectedServiceRefreshLoop(params: Readonly<{
         },
         resume: () => {
             loop.resume();
+        },
+        trigger: () => {
+            loop.trigger();
         },
     };
 }

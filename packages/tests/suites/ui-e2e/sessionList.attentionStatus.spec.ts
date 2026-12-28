@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { createRunDirs } from '../../src/testkit/runDir';
+import { patchPlainAccountSettingsV2 } from '../../src/testkit/accountSettings';
 import { createTestAuthMtls } from '../../src/testkit/auth';
 import { fetchJson } from '../../src/testkit/http';
 import { startServerLight, type StartedServer } from '../../src/testkit/process/serverLight';
@@ -44,6 +45,7 @@ const sessionListTestIds = {
   attentionHeader: 'session-list-header:attention-promotion-v1',
   workingHeader: 'session-list-header:working-placement-v1',
   attentionPromotionModeTrigger: 'settings-session-attentionPromotionMode-trigger',
+  activeGroupingTrigger: 'settings-session-activeGrouping-trigger',
   workingPlacementModeTrigger: 'settings-session-workingPlacementMode-trigger',
   densityOption: (density: 'narrow' | 'cozy' | 'detailed') => `dropdown-option-${density}`,
   settingOption: (option: string) => `dropdown-option-${option}`,
@@ -328,7 +330,7 @@ async function chooseSessionListSettingOption(params: Readonly<{
   page: Page;
   baseUrl: string;
   triggerTestId: string;
-  option: 'off' | 'global' | 'withinGroups' | 'keepWorking' | 'keepWorkingUnread' | 'showUnread';
+  option: 'off' | 'global' | 'withinGroups' | 'keepWorking' | 'keepWorkingUnread' | 'showUnread' | 'date';
 }>): Promise<void> {
   await gotoDomContentLoadedWithRetries(params.page, `${params.baseUrl}/settings/session?happier_hmr=0`, 180_000);
   await expect(params.page.getByTestId(params.triggerTestId)).toHaveCount(1, { timeout: 60_000 });
@@ -607,6 +609,42 @@ test.describe('ui e2e: session list attention', () => {
     await server?.stop().catch(() => {});
   });
 
+  test('keeps elapsed activity visible when an idle session sends presence in a date group', async ({ page }) => {
+    test.setTimeout(300_000);
+    if (!server || !token || !uiBaseUrl || !quiet) throw new Error('missing session list attention fixtures');
+    const diagnostics = collectBrowserDiagnostics({ page });
+    const sessionId = quiet.id;
+    const account = { baseUrl: server.baseUrl, token };
+    let publisher: SocketCollector | undefined;
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/?happier_hmr=0`, 180_000);
+      await waitForInitialAppUi({ page, timeoutMs: 120_000 });
+      await chooseSessionListSettingOption({
+        page, baseUrl: uiBaseUrl, triggerTestId: sessionListTestIds.activeGroupingTrigger, option: 'date',
+      });
+      await page.goBack();
+
+      const sessionRow = row(page, sessionId);
+      const elapsedAge = sessionRow.getByText(/^\d+(?:m|h|d|w)$/, { exact: true });
+      await expect(elapsedAge).toBeVisible({ timeout: 120_000 });
+
+      publisher = await connectAuthenticatedMachinePublisher({ ...account, sessionId, thinking: false });
+
+      const activeDateHeader = page.locator('[data-testid^="session-list-header:server:"][data-testid*=":active:day:"]');
+      await expect(activeDateHeader).toBeVisible({ timeout: 60_000 });
+      const headerTestId = requireString(await activeDateHeader.getAttribute('data-testid'), 'active date header');
+      await expectRowInSection({ page, headerTestId, sessionId });
+      await expect(elapsedAge).toBeVisible();
+    } catch (error) {
+      throw appendBrowserDiagnostics(error, diagnostics());
+    } finally {
+      publisher?.close();
+      await patchPlainAccountSettingsV2({ ...account, settingsPatch: { sessionListActiveGroupingV1: 'project' } });
+    }
+  });
+
   test('keeps narrow rows compact while quiet rows have no attention indicator', async ({ page }) => {
     test.setTimeout(180_000);
     if (!server || !token || !uiBaseUrl || !quiet || !working || !ready) throw new Error('missing session list attention fixtures');
@@ -634,6 +672,52 @@ test.describe('ui e2e: session list attention', () => {
     await expect(anyAttentionIndicator(page, quiet.id)).toHaveCount(0);
     await expect(workingSubtitle(page, working.id)).toHaveCount(0);
     await expect(readySubtitle(page, ready.id)).toHaveCount(0);
+  });
+
+  test('keeps the session colour visible in regular and narrow rows', async ({ page }) => {
+    test.setTimeout(180_000);
+    if (!server || !token || !uiBaseUrl) throw new Error('missing session list attention fixtures');
+
+    const colored = await createPlainSession({ baseUrl: server.baseUrl, token, title: 'Session stripe e2e' });
+    const appearance = await fetchJson(`${server.baseUrl}/v2/session-organization/appearances/${colored.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display: { t: 'plain', v: { color: { kind: 'custom', hex: '#ff00ff' } } } }),
+      timeoutMs: 20_000,
+    });
+    expect(appearance.status).toBe(200);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/?happier_hmr=0`, 300_000);
+    await waitForInitialAppUi({ page, timeoutMs: 180_000 });
+
+    for (const [density, expectedFillWidth] of [['cozy', 3], ['narrow', 2]] as const) {
+      await chooseSessionListDensity({ page, baseUrl: uiBaseUrl, density });
+      await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/?happier_hmr=0`, 180_000);
+
+      const stripe = page.getByTestId(`session-item-appearance-stripe:${colored.id}`);
+      await expect(stripe).toBeVisible({ timeout: 60_000 });
+      const screenshot = await stripe.screenshot({ scale: 'css' });
+      const paintedWidth = await page.evaluate(async (png) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = 1;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('missing canvas context');
+        // Sample below the rounded top and above the rounded bottom.
+        context.drawImage(image, 0, -Math.floor(image.height / 2));
+        const pixels = context.getImageData(0, 0, image.width, 1).data;
+        let width = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] === 255 && pixels[i + 1] === 0 && pixels[i + 2] === 255) width++;
+        }
+        return width;
+      }, screenshot.toString('base64'));
+      expect(paintedWidth, density).toBeGreaterThanOrEqual(expectedFillWidth);
+    }
   });
 
   test('shows ready subtitle outside narrow mode and uses static working text when animation is disabled', async ({ page }) => {

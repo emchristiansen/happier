@@ -43,8 +43,9 @@ function resolveReleasedServerV021ArtifactTarget(
   return null;
 }
 
+// The versioned release is permanent; rolling releases such as server-preview drop old files.
 const RELEASED_SERVER_V0_2_1_RELEASE_BASE_URL =
-  'https://github.com/happier-dev/happier/releases/download/server-preview';
+  `https://github.com/happier-dev/happier/releases/download/server-v${RELEASED_SERVER_V0_2_1_VERSION}`;
 
 export type ReleasedServerV021ArtifactPrerequisite =
   | Readonly<{
@@ -503,6 +504,7 @@ export async function startReleasedServerLight(params: Readonly<{
       CI: '1',
       PORT: String(port),
       PUBLIC_URL: baseUrl,
+      HAPPIER_INSTANCE_PING: '0',
       HAPPIER_SERVER_HOST: '127.0.0.1',
       HAPPY_SERVER_HOST: '127.0.0.1',
       METRICS_ENABLED: 'false',

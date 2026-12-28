@@ -56,10 +56,11 @@ describe('DeferredApiSessionClient', () => {
     });
     const commit = vi.fn(async () => {});
     let settled = false;
-    const pending = deferred.sendClaudeSessionMessageCommittedExact(
-      { type: 'assistant', uuid: 'assistant-parent' },
-      { importedFrom: 'live' },
-    ).then(() => {
+    const observations = [
+      { message: { type: 'assistant' as const, uuid: 'assistant-parent' }, meta: { importedFrom: 'live' } },
+      { message: { type: 'user' as const, uuid: 'user-follow-up', message: { content: 'Follow-up' } } },
+    ];
+    const pending = deferred.enqueueClaudeTranscriptMessages(observations).then(() => {
       settled = true;
     });
     await Promise.resolve();
@@ -68,14 +69,68 @@ describe('DeferredApiSessionClient', () => {
     await deferred.attach({
       sessionId: 'session-claude-exact-commit',
       rpcHandlerManager: { registerHandler: vi.fn(), invokeLocal: vi.fn(async () => ({})) },
-      sendClaudeSessionMessageCommittedExact: commit,
+      enqueueClaudeTranscriptMessages: commit,
     } as unknown as DeferredApiSessionTarget);
 
     await pending;
-    expect(commit).toHaveBeenCalledExactlyOnceWith(
-      { type: 'assistant', uuid: 'assistant-parent' },
-      { importedFrom: 'live' },
-    );
+    expect(commit).toHaveBeenCalledExactlyOnceWith(observations);
+  });
+
+  it('rejects required transcript writes when startup drops them or the attached target cannot admit them', async () => {
+    const deferred = new DeferredApiSessionClient({
+      placeholderSessionId: 'PID-required-admission', limits: { maxEntries: 1, maxBytes: 10_000 },
+    });
+    const notice = expect(deferred.enqueueSessionEvent({ type: 'notice' })).rejects.toThrow('overflow');
+    const transcript = expect(deferred.enqueueClaudeTranscriptMessages([
+      { message: { type: 'assistant', uuid: 'local-observation' } },
+    ])).rejects.toThrow('cancelled');
+    deferred.cancel();
+    await Promise.all([notice, transcript]);
+
+    const attached = new DeferredApiSessionClient({
+      placeholderSessionId: 'PID-attached-admission', limits: { maxEntries: 1, maxBytes: 10_000 },
+    });
+    await attached.attach({
+      sessionId: 'session-required-admission',
+      rpcHandlerManager: { registerHandler: vi.fn(), invokeLocal: vi.fn(async () => ({})) },
+    } as unknown as DeferredApiSessionTarget);
+    await expect(attached.enqueueSessionEvent({ type: 'notice' })).rejects.toThrow('does not support');
+  });
+
+  it('leaves recovered Claude history with its producer until an attached client can admit it', async () => {
+    const deferred = new DeferredApiSessionClient({
+      placeholderSessionId: 'PID-claude-recovered-history',
+      limits: { maxEntries: 10, maxBytes: 10_000 },
+    });
+    const admission = createDeferred<boolean>();
+    const admitHistory = vi.fn(() => admission.promise);
+    const commitLive = vi.fn(async () => {});
+    const row = { type: 'user', uuid: 'pre-happier-user', message: { role: 'user', content: 'history' } } as const;
+    const batch = [{ message: row, observedAt: Date.parse('2026-12-13T10:00:00.000Z') }];
+    await expect(deferred.sendRecoveredClaudeTranscriptMessages(batch)).resolves.toBe(false);
+
+    const liveMessage = { type: 'user', uuid: 'live-after-attach', message: { content: 'live' } } as const;
+    const live = deferred.enqueueClaudeTranscriptMessages([{ message: liveMessage }]);
+    await deferred.attach({
+      sessionId: 'session-claude-recovered-history',
+      rpcHandlerManager: { registerHandler: vi.fn(), invokeLocal: vi.fn(async () => ({})) },
+      sendRecoveredClaudeTranscriptMessages: admitHistory,
+      enqueueClaudeTranscriptMessages: commitLive,
+    } as unknown as DeferredApiSessionTarget);
+    await live;
+    expect(commitLive).toHaveBeenCalledExactlyOnceWith([{ message: liveMessage }]);
+    expect(admitHistory).not.toHaveBeenCalled();
+
+    const admitted = deferred.sendRecoveredClaudeTranscriptMessages(batch);
+    try {
+      const observations = [{ message: { type: 'user' as const, uuid: 'live-during-recovery', message: { content: 'live' } } }];
+      await deferred.enqueueClaudeTranscriptMessages(observations);
+      expect(commitLive).toHaveBeenLastCalledWith(observations);
+    } finally {
+      admission.resolve(true);
+    }
+    await expect(admitted).resolves.toBe(true);
+    expect(admitHistory).toHaveBeenCalledExactlyOnceWith(batch);
   });
 
   it('returns and exactly replays a typed non-success when a pre-attach Claude enqueue overflows', async () => {
@@ -163,7 +218,9 @@ describe('DeferredApiSessionClient', () => {
     });
     const request = { text: 'queued', localId: 'flush-error-id', meta: {} };
     const pending = deferred.startupRpcHandlerManager.invokeLocal(SESSION_RPC_METHODS.SESSION_USER_MESSAGE_SEND, request);
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(deferred.getBufferStats().entryCount).toBe(1);
+    });
     const enqueueSessionUserMessage = vi.fn(async () => {
       throw new Error('target enqueue failed');
     });

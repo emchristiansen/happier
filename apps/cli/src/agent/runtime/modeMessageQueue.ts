@@ -19,6 +19,18 @@ export type MessageQueueBatch<Mode, Message> = {
   providerAcceptancePending?: boolean;
   pendingProviderAction?: PendingProviderAction;
   pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
+  providerPromptMeta?: unknown;
+};
+
+type EnqueueMessageOptions = {
+  userMessageSeq?: number | null;
+  userMessageLocalId?: string | null;
+  userMessageLocalIds?: readonly string[] | null;
+  providerAcceptancePending?: boolean | null;
+  pendingProviderAction?: PendingProviderAction;
+  pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
+  /** Original input metadata consumed by the shared provider-prompt finalizer. */
+  providerPromptMeta?: unknown;
 };
 
 type QueueItem<Mode, Message> = {
@@ -31,7 +43,10 @@ type QueueItem<Mode, Message> = {
   providerAcceptancePending: boolean;
   pendingProviderAction?: PendingProviderAction;
   pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
+  providerPromptMeta?: unknown;
 };
+
+type MessageEligibility = (action: PendingProviderAction | undefined) => boolean;
 
 type MessageBatcher<Message> = (messages: Message[]) => Message;
 
@@ -71,7 +86,10 @@ function defaultStringBatcher(messages: unknown[]): string {
  */
 export class MessageQueue2<Mode, Message = string> {
   public queue: Array<QueueItem<Mode, Message>> = []; // public for tests
-  private waiter: ((hasMessages: boolean) => void) | null = null;
+  private waiter: {
+    accepts: MessageEligibility | undefined;
+    settle: (hasMessages: boolean) => void;
+  } | null = null;
   private closed = false;
   private onMessageHandler: ((message: Message, mode: Mode) => void) | null = null;
   readonly modeHasher: (mode: Mode) => string;
@@ -99,14 +117,7 @@ export class MessageQueue2<Mode, Message = string> {
   push(
     message: Message,
     mode: Mode,
-    opts?: {
-      userMessageSeq?: number | null;
-      userMessageLocalId?: string | null;
-      userMessageLocalIds?: readonly string[] | null;
-      providerAcceptancePending?: boolean | null;
-      pendingProviderAction?: PendingProviderAction;
-      pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
-    },
+    opts?: EnqueueMessageOptions,
   ): void {
     if (this.closed) {
       throw new Error('Cannot push to closed queue');
@@ -122,6 +133,7 @@ export class MessageQueue2<Mode, Message = string> {
       userMessageSeq: normalizeUserMessageSeq(opts?.userMessageSeq),
       userMessageLocalIds: normalizeUserMessageLocalIds(opts),
       providerAcceptancePending: opts?.providerAcceptancePending === true,
+      ...(opts?.providerPromptMeta == null ? {} : { providerPromptMeta: opts.providerPromptMeta }),
       ...(opts?.pendingProviderAction ? { pendingProviderAction: opts.pendingProviderAction } : {}),
       ...(opts?.pendingRequestedAction ? { pendingRequestedAction: opts.pendingRequestedAction } : {}),
     });
@@ -130,11 +142,7 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    this.notifyWaiter();
   }
 
   pushImmediate(message: Message, mode: Mode): void {
@@ -144,14 +152,7 @@ export class MessageQueue2<Mode, Message = string> {
   pushIsolateAndClear(
     message: Message,
     mode: Mode,
-    opts?: {
-      userMessageSeq?: number | null;
-      userMessageLocalId?: string | null;
-      userMessageLocalIds?: readonly string[] | null;
-      providerAcceptancePending?: boolean | null;
-      pendingProviderAction?: PendingProviderAction;
-      pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
-    },
+    opts?: EnqueueMessageOptions,
   ): void {
     if (this.closed) {
       throw new Error('Cannot push to closed queue');
@@ -168,6 +169,7 @@ export class MessageQueue2<Mode, Message = string> {
       userMessageSeq: normalizeUserMessageSeq(opts?.userMessageSeq),
       userMessageLocalIds: normalizeUserMessageLocalIds(opts),
       providerAcceptancePending: opts?.providerAcceptancePending === true,
+      ...(opts?.providerPromptMeta == null ? {} : { providerPromptMeta: opts.providerPromptMeta }),
       ...(opts?.pendingProviderAction ? { pendingProviderAction: opts.pendingProviderAction } : {}),
       ...(opts?.pendingRequestedAction ? { pendingRequestedAction: opts.pendingRequestedAction } : {}),
     });
@@ -176,24 +178,13 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    this.notifyWaiter();
   }
 
   unshift(
     message: Message,
     mode: Mode,
-    opts?: {
-      userMessageSeq?: number | null;
-      userMessageLocalId?: string | null;
-      userMessageLocalIds?: readonly string[] | null;
-      providerAcceptancePending?: boolean | null;
-      pendingProviderAction?: PendingProviderAction;
-      pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
-    },
+    opts?: EnqueueMessageOptions,
   ): void {
     if (this.closed) {
       throw new Error('Cannot unshift to closed queue');
@@ -209,6 +200,7 @@ export class MessageQueue2<Mode, Message = string> {
       userMessageSeq: normalizeUserMessageSeq(opts?.userMessageSeq),
       userMessageLocalIds: normalizeUserMessageLocalIds(opts),
       providerAcceptancePending: opts?.providerAcceptancePending === true,
+      ...(opts?.providerPromptMeta == null ? {} : { providerPromptMeta: opts.providerPromptMeta }),
       ...(opts?.pendingProviderAction ? { pendingProviderAction: opts.pendingProviderAction } : {}),
       ...(opts?.pendingRequestedAction ? { pendingRequestedAction: opts.pendingRequestedAction } : {}),
     });
@@ -217,32 +209,20 @@ export class MessageQueue2<Mode, Message = string> {
       this.onMessageHandler(message, mode);
     }
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(true);
-    }
+    this.notifyWaiter();
   }
 
   reset(): void {
     this.queue = [];
     this.closed = false;
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(false);
-    }
+    this.settleWaiter(false);
   }
 
   close(): void {
     this.closed = true;
 
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = null;
-      waiter(false);
-    }
+    this.settleWaiter(false);
   }
 
   isClosed(): boolean {
@@ -259,39 +239,49 @@ export class MessageQueue2<Mode, Message = string> {
    * NOTE: This historically returned a string (joined by newlines). The method name is kept for
    * backwards compatibility with string queues.
    */
-  async waitForMessagesAndGetAsString(abortSignal?: AbortSignal): Promise<MessageQueueBatch<Mode, Message> | null> {
-    if (this.queue.length > 0) {
-      return this.collectBatch();
-    }
+  async waitForMessagesAndGetAsString(
+    abortSignal?: AbortSignal,
+    accepts?: MessageEligibility,
+  ): Promise<MessageQueueBatch<Mode, Message> | null> {
+    if (accepts && abortSignal?.aborted) return null;
+    const index = this.firstEligibleIndex(accepts);
+    if (index >= 0) return this.collectBatch(index);
+    if (this.closed || abortSignal?.aborted) return null;
 
-    if (this.closed || abortSignal?.aborted) {
-      return null;
-    }
-
-    const hasMessages = await this.waitForMessages(abortSignal);
-    if (!hasMessages) {
-      return null;
-    }
-
-    return this.collectBatch();
+    const hasMessages = await this.waitForMessages(abortSignal, accepts);
+    if (!hasMessages || (accepts && abortSignal?.aborted)) return null;
+    const nextIndex = this.firstEligibleIndex(accepts);
+    return nextIndex < 0 ? null : this.collectBatch(nextIndex);
   }
 
-  async waitForMessagesSignal(abortSignal?: AbortSignal): Promise<boolean> {
-    if (this.queue.length > 0) {
-      return true;
-    }
-    if (this.closed || abortSignal?.aborted) {
-      return false;
-    }
-    return await this.waitForMessages(abortSignal);
+  hasEligibleMessages(accepts?: MessageEligibility): boolean {
+    return this.firstEligibleIndex(accepts) >= 0;
   }
 
-  private collectBatch(): MessageQueueBatch<Mode, Message> | null {
-    if (this.queue.length === 0) {
-      return null;
-    }
+  async waitForMessagesSignal(abortSignal?: AbortSignal, accepts?: MessageEligibility): Promise<boolean> {
+    if (this.hasEligibleMessages(accepts)) return true;
+    if (this.closed || abortSignal?.aborted) return false;
+    return await this.waitForMessages(abortSignal, accepts);
+  }
 
-    const firstItem = this.queue[0];
+  private firstEligibleIndex(accepts?: MessageEligibility): number {
+    return accepts
+      ? this.queue.findIndex((item) => accepts(item.pendingProviderAction))
+      : this.size() > 0 ? 0 : -1;
+  }
+
+  private settleWaiter(hasMessages: boolean): void {
+    const waiter = this.waiter;
+    this.waiter = null;
+    waiter?.settle(hasMessages);
+  }
+
+  private notifyWaiter(): void {
+    if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
+  }
+
+  private collectBatch(index: number): MessageQueueBatch<Mode, Message> {
+    const firstItem = this.queue[index];
     const sameModeMessages: Message[] = [];
     const mode = firstItem.mode;
     const isolate = firstItem.isolate;
@@ -314,18 +304,21 @@ export class MessageQueue2<Mode, Message = string> {
       providerAcceptancePending = providerAcceptancePending || item.providerAcceptancePending;
     };
 
-    if (firstItem.isolate || firstItem.pendingProviderAction || firstItem.providerAcceptancePending) {
-      consume(this.queue.shift()!);
+    if (firstItem.isolate || firstItem.pendingProviderAction || firstItem.providerAcceptancePending || firstItem.providerPromptMeta != null) {
+      consume(this.queue.splice(index, 1)[0]);
     } else {
+      let end = index;
       while (
-        this.queue.length > 0
-        && this.queue[0].modeHash === targetModeHash
-        && !this.queue[0].isolate
-        && !this.queue[0].providerAcceptancePending
-        && this.queue[0].pendingProviderAction === pendingProviderAction
+        end < this.queue.length
+        && this.queue[end].modeHash === targetModeHash
+        && !this.queue[end].isolate
+        && !this.queue[end].providerAcceptancePending
+        && this.queue[end].providerPromptMeta == null
+        && this.queue[end].pendingProviderAction === pendingProviderAction
       ) {
-        consume(this.queue.shift()!);
+        end += 1;
       }
+      this.queue.splice(index, end - index).forEach(consume);
     }
 
     const combinedMessage = this.batcher(sameModeMessages);
@@ -338,12 +331,13 @@ export class MessageQueue2<Mode, Message = string> {
       maxUserMessageSeq,
       userMessageLocalIds,
       providerAcceptancePending,
+      ...(firstItem.providerPromptMeta == null ? {} : { providerPromptMeta: firstItem.providerPromptMeta }),
       ...(pendingProviderAction ? { pendingProviderAction } : {}),
       ...(firstItem.pendingRequestedAction ? { pendingRequestedAction: firstItem.pendingRequestedAction } : {}),
     };
   }
 
-  private waitForMessages(abortSignal?: AbortSignal): Promise<boolean> {
+  private waitForMessages(abortSignal?: AbortSignal, accepts?: MessageEligibility): Promise<boolean> {
     return new Promise((resolve, reject) => {
       let abortHandler: (() => void) | null = null;
 
@@ -364,7 +358,7 @@ export class MessageQueue2<Mode, Message = string> {
               logger.debug('[MessageQueue2] Wait aborted');
             }
           }
-          if (this.waiter === waiterFunc) {
+          if (this.waiter?.settle === waiterFunc) {
             this.waiter = null;
           }
           resolve(false);
@@ -372,7 +366,7 @@ export class MessageQueue2<Mode, Message = string> {
         abortSignal.addEventListener('abort', abortHandler);
       }
 
-      if (this.queue.length > 0) {
+      if (this.hasEligibleMessages(accepts)) {
         if (abortHandler && abortSignal) {
           abortSignal.removeEventListener('abort', abortHandler);
         }
@@ -396,7 +390,7 @@ export class MessageQueue2<Mode, Message = string> {
         return;
       }
 
-      this.waiter = waiterFunc;
+      this.waiter = { accepts, settle: waiterFunc };
       {
         const now = Date.now();
         if (now - this.lastWaitLogAt > 2000) {

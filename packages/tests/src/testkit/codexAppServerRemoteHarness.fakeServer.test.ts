@@ -626,7 +626,7 @@ describe('fake Codex app-server harness', () => {
             params: expect.objectContaining({
               item: expect.objectContaining({
                 type: 'exitedReviewMode',
-                review: expect.stringContaining('Full review comments:'),
+                review: expect.any(String),
               }),
             }),
           }),
@@ -635,7 +635,7 @@ describe('fake Codex app-server harness', () => {
             params: expect.objectContaining({
               item: expect.objectContaining({
                 type: 'agentMessage',
-                text: expect.stringContaining('Full review comments:'),
+                text: expect.any(String),
               }),
             }),
           }),
@@ -649,6 +649,23 @@ describe('fake Codex app-server harness', () => {
             }),
           }),
         ]);
+
+        const exitedReviewItem = notifications[3]?.params as { item: { review: string } };
+        const assistantItem = notifications[4]?.params as { item: { text: string } };
+        const expectedReview = {
+          overall_explanation: 'Native Codex review completed.',
+          findings: [{
+            title: 'Duplicate assistant text is persisted once',
+            body: 'The review bridge should not store both exitedReviewMode text and the matching final assistant message as duplicate output.',
+            priority: 2,
+            code_location: {
+              absolute_file_path: '/fake/workspace/src/nativeReview.ts',
+              line_range: { start: 12, end: 14 },
+            },
+          }],
+        };
+        expect(JSON.parse(exitedReviewItem.item.review)).toEqual(expectedReview);
+        expect(JSON.parse(assistantItem.item.text)).toEqual(expectedReview);
 
         const requests = await readFakeCodexAppServerRequestLog(requestLogPath);
         expect(requests).toEqual(expect.arrayContaining([
@@ -725,6 +742,41 @@ describe('fake Codex app-server harness', () => {
               ],
             },
           });
+
+          // The App pages history through this method; the newest item comes first when descending.
+          const newest = await request('thread/items/list', {
+            threadId: 'thread-started',
+            sortDirection: 'desc',
+            limit: 2,
+          }) as { result: { nextCursor: string; backwardsCursor: string } };
+          expect(newest).toMatchObject({
+            result: {
+              data: [
+                { turnId: 'turn-1', item: { type: 'agentMessage', id: expect.any(String) }, startedAtMs: null, completedAtMs: null },
+                { turnId: 'turn-1', item: { type: 'userMessage', text: 'steer turn' } },
+              ],
+              nextCursor: expect.any(String),
+              backwardsCursor: expect.any(String),
+            },
+          });
+          await expect(request('thread/items/list', {
+            threadId: 'thread-started',
+            sortDirection: 'desc',
+            limit: 2,
+            cursor: newest.result.nextCursor,
+          })).resolves.toMatchObject({
+            result: { data: [{ item: { type: 'userMessage', text: 'primary turn' } }], nextCursor: null },
+          });
+          await expect(request('thread/items/list', {
+            threadId: 'thread-started',
+            sortDirection: 'asc',
+            limit: 2,
+            cursor: newest.result.backwardsCursor,
+          })).resolves.toMatchObject({
+            result: { data: [{ item: { type: 'agentMessage' } }], nextCursor: null },
+          });
+          await expect(request('thread/items/list', { threadId: 'another-thread', sortDirection: 'desc', limit: 2 }))
+            .resolves.toMatchObject({ result: { data: [], nextCursor: null, backwardsCursor: null } });
 
           await expect(request('thread/rollback', {
             threadId: 'thread-started',

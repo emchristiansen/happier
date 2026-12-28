@@ -11,7 +11,7 @@ import {
 
 import { codexConnectedServiceStateSharingDescriptor } from '@/backends/codex/connectedServices/codexConnectedServiceStateSharingDescriptor';
 import { resolveConfiguredCodexHome } from '@/backends/codex/utils/resolveConfiguredCodexHome';
-import { isMatchingCodexRolloutFileName, normalizeCodexVendorResumeId } from '@/backends/codex/utils/codexSessionFiles';
+import { isCodexRolloutFilePath, isMatchingCodexRolloutFileName, normalizeCodexVendorResumeId, parseCodexRolloutFilename } from '@/backends/codex/utils/codexSessionFiles';
 import { resolveConnectedServiceHomesDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
 import { isConnectedServiceStateRootWithin } from '@/daemon/connectedServices/materialize/resolveConnectedServicePreviousStateRoot';
 import {
@@ -38,7 +38,8 @@ import {
   type CodexAdmittedNativeSource,
   type CodexHomeProvenance,
 } from './codexHomeNativeSource';
-import { resolveConfiguredCodexSqliteHome } from './codexStateFileNames';
+import { withCodexAppServerClient } from '../appServer/client/withCodexAppServerClient';
+import { resolveCodexSqliteLaunch } from './codexStateFileNames';
 import { isCodexFixedJsonlStateFile, reconcileCodexSharedJsonlState } from './reconcileCodexSharedJsonlState';
 
 const CODEX_IMPORTABLE_SESSION_HOME_ENTRIES = Object.freeze([
@@ -100,9 +101,18 @@ async function admitCodexNativeSource(params: Readonly<{
     }
   };
   if (params.nativeSourceAuthority === 'caller_env') {
+    const cwd = process.cwd();
+    const store = await resolveCodexSqliteLaunch({ env: params.processEnv, cwd });
+    const sqliteHome = store.sqliteHome ?? await withCodexAppServerClient({
+      processEnv: params.processEnv, cwd,
+      run: async client => await client.readRuntimeSqliteHome?.() ?? null,
+    });
+    if (!sqliteHome) throw new ConnectedServiceNativeSourceProvenanceError(
+      'connected_service_native_source_invalid', params.destinationCodexHome, 'Codex did not resolve its SQLite home',
+    );
     const requested: CodexAdmittedNativeSource = {
       CODEX_HOME: resolve(resolveConfiguredCodexHome(params.processEnv)),
-      CODEX_SQLITE_HOME: resolve(resolveConfiguredCodexSqliteHome(params.processEnv)),
+      CODEX_SQLITE_HOME: resolve(sqliteHome),
     };
     refuseUnless(destination, requested);
     refuseUnless(previous, requested);
@@ -151,7 +161,7 @@ export type SyncCodexConnectedServiceHomeResult = Readonly<{
   requestedStateMode: CodexStateMode;
   effectiveStateMode: CodexStateMode;
   diagnostics: readonly CodexConnectedServiceStateSharingDiagnostic[];
-  targetSqliteHome: string;
+  targetSqliteHome: string | null;
 }>;
 
 function resolveCodexHomeSharingSettings(
@@ -270,8 +280,8 @@ function resolveVendorResumeIdFromImportedRollout(
 ): string | null {
   const candidates = [basename(detail.sourcePath), basename(detail.destinationPath), detail.relativePath];
   for (const candidate of candidates) {
-    const match = /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(candidate);
-    if (match) return match[1];
+    const threadId = parseCodexRolloutFilename(candidate)?.threadId;
+    if (threadId) return threadId;
   }
   return null;
 }
@@ -461,7 +471,7 @@ export async function syncCodexConnectedServiceHome(params: Readonly<{
           ]).flatMap((sessionSourceHome) => CODEX_IMPORTABLE_SESSION_HOME_ENTRIES.map((entryName) => ({
             sourceRoot: join(sessionSourceHome, entryName),
             destinationRoot: join(sourceCodexHome, entryName),
-            includeFile: (relativePath: string) => relativePath.toLowerCase().endsWith('.jsonl'),
+            includeFile: isCodexRolloutFilePath,
           })))
           : [],
         resolveVendorResumeIdFromImportedFile: resolveVendorResumeIdFromImportedRollout,

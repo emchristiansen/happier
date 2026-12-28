@@ -17,8 +17,16 @@ import type { StopRequest, TerminationEvent } from '@/subprocess/supervision/typ
 
 export type DaemonChildExit = Readonly<{ reason: string; code: number | null; signal: string | null }>;
 
+export type SessionRunnerRespawnAdmission = Readonly<{
+  signal?: AbortSignal;
+  isCurrent: () => boolean;
+  trackReplacement: (tracked: TrackedSession) => void;
+}>;
+
 export type SessionRunnerRespawnManager = Readonly<{
   markStopRequested: (sessionId: string, request: StopRequest) => void;
+  prepareExplicitResumeAdmission: (sessionId: string) => () => void;
+  transferReplacement: (previous: TrackedSession, promoted: TrackedSession) => void;
   clearStopRequested: (sessionId: string) => void;
   handleUnexpectedExit: (
     trackedSession: TrackedSession,
@@ -36,6 +44,7 @@ export type SessionRunnerRespawnOptionsResolver = (input: Readonly<{
 }>) => SpawnSessionOptions | Promise<SpawnSessionOptions>;
 
 export type SessionRunnerRespawnTerminalReason =
+  | 'superseded_waiter'
   | 'already_running'
   | 'stop_requested'
   | 'missing_spawn_options'
@@ -142,7 +151,7 @@ function buildRespawnOptions(params: Readonly<{
     ...(effectiveResume ? { resume: effectiveResume } : {}),
     existingSessionId: params.sessionId,
     sessionId: undefined,
-    approvedNewDirectoryCreation: true,
+    approvedNewDirectoryCreation: params.spawnOptions.approvedNewDirectoryCreation !== false,
   };
 }
 
@@ -165,7 +174,7 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
   maxDelayMs: number;
   jitterMs: number;
   isSessionAlreadyRunning: (sessionId: string) => boolean | Promise<boolean>;
-  spawnSession: (opts: SpawnSessionOptions, signal?: AbortSignal) => Promise<unknown>;
+  spawnSession: (opts: SpawnSessionOptions, admission: SessionRunnerRespawnAdmission) => Promise<unknown>;
   resolveRespawnOptions?: SessionRunnerRespawnOptionsResolver;
   onRespawnSuccess?: (input: Readonly<{
     sessionId: string;
@@ -186,7 +195,7 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
   const enteredQuotaAttempts = new Set<string>();
   const stateBySessionId = new Map<
     string,
-    { controller: RestartController; timer: NodeJS.Timeout | null; intended: boolean; quotaRecoveryAttemptId?: string; spawnAbort?: AbortController }
+    { controller: RestartController; timer: NodeJS.Timeout | null; intended: boolean; quotaRecoveryAttemptId?: string; spawnAbort?: AbortController; replacement?: TrackedSession; replacementsAwaitingExit?: Set<TrackedSession>; previousPid?: number }
   >();
 
   const getOrCreateController = (sessionId: string): RestartController => {
@@ -258,6 +267,9 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
     if (!existing) return;
     delete existing.quotaRecoveryAttemptId;
     delete existing.spawnAbort;
+    delete existing.replacementsAwaitingExit;
+    delete existing.replacement;
+    delete existing.previousPid;
     if (existing.controller.hasRecentIntendedRestarts()) {
       existing.controller.resetCrashBudget();
       existing.intended = false;
@@ -277,6 +289,7 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
     const state = stateBySessionId.get(sessionId);
     if (!state) return;
 
+    if (state.replacement) (state.replacementsAwaitingExit ??= new Set()).add(state.replacement);
     const decision = decideRestartForCycle(sessionId, state.controller, event);
     if (decision.type === 'no_restart') {
       if (decision.reason.startsWith('max_restarts_exceeded') || decision.reason.startsWith('max_intended_restarts_exceeded')) {
@@ -311,14 +324,26 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
       if (stateBySessionId.get(sessionId)?.spawnAbort === spawnAbort) endRespawnCycle(sessionId);
       if (!cancellationNotified) {
         cancellationNotified = true;
-        params.onRespawnTerminal?.({ sessionId, previousPid, reason: 'stop_requested' });
+        params.onRespawnTerminal?.({ sessionId, previousPid, reason: stopRequestedBySessionId.has(sessionId) ? 'stop_requested' : 'superseded_waiter' });
       }
       return true;
     };
 
+    const isCurrent = () => stateBySessionId.get(sessionId)?.spawnAbort === spawnAbort
+      && !stopRequestedBySessionId.has(sessionId);
+    const readRunnerPresence = async (): Promise<boolean> => {
+      while (isCurrent()) {
+        const awaitingExit = existing.replacementsAwaitingExit?.size;
+        const running = await params.isSessionAlreadyRunning(sessionId);
+        // A staged exit can overtake a positive presence read. Check again only
+        // when this attempt just consumed an exit for one of its failed children.
+        if (!running || awaitingExit === existing.replacementsAwaitingExit?.size) return running;
+      }
+      return false;
+    };
     const timer = setTimeout(() => {
       void (async () => {
-        const alreadyRunning = await params.isSessionAlreadyRunning(sessionId);
+        const alreadyRunning = await readRunnerPresence();
         if (cancelled()) return;
         if (alreadyRunning) {
           endRespawnCycle(sessionId);
@@ -337,13 +362,28 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
           ? await params.resolveRespawnOptions({ sessionId, previousPid, spawnOptions, vendorResumeId, defaultOptions })
           : defaultOptions;
         if (cancelled()) return;
+        if (params.resolveRespawnOptions) {
+          const replacementRunning = await readRunnerPresence();
+          if (cancelled()) return;
+          if (replacementRunning) {
+            endRespawnCycle(sessionId);
+            params.onRespawnTerminal?.({ sessionId, previousPid, reason: 'already_running' });
+            return;
+          }
+        }
         params.logDebug(
           `[DAEMON RUN] Respawning runner for session ${sessionId} after ${delayMs}ms (attempt ${attempt})`,
           { exit: event, attempt, respawnKind: resolveRespawnKind(event) },
         );
 
         void params
-          .spawnSession(respawnOptions, spawnAbort.signal)
+          .spawnSession(respawnOptions, {
+            signal: spawnAbort.signal, isCurrent,
+            trackReplacement: (tracked) => {
+              const state = stateBySessionId.get(sessionId);
+              if (state?.spawnAbort === spawnAbort && isCurrent()) state.replacement = tracked;
+            },
+          })
           .then((result) => {
             if (cancelled()) return;
             if (result && typeof result === 'object' && (result as any).type === 'success') {
@@ -419,7 +459,7 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
       });
     }, delayMs) as unknown as { unref?: () => void };
     timer.unref?.();
-    stateBySessionId.set(sessionId, { ...existing, timer: timer as any, spawnAbort });
+    stateBySessionId.set(sessionId, { ...existing, timer: timer as any, spawnAbort, previousPid, replacement: undefined });
   };
 
   return {
@@ -433,6 +473,20 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
         clearTimer(sessionId);
       }
     },
+    prepareExplicitResumeAdmission: (sessionIdRaw: string) => {
+      const sessionId = normalizeSessionId(sessionIdRaw);
+      const witnessedStop = stopRequestedBySessionId.get(sessionId);
+      return () => {
+        if (!witnessedStop || stopRequestedBySessionId.get(sessionId) !== witnessedStop) return;
+        stopRequestedBySessionId.delete(sessionId);
+        stateBySessionId.get(sessionId)?.controller.clearStopRequested();
+      };
+    },
+    transferReplacement: (previous, promoted) => {
+      const state = stateBySessionId.get(normalizeSessionId(promoted.happySessionId));
+      if (state?.replacement === previous) state.replacement = promoted;
+      if (state?.replacementsAwaitingExit?.delete(previous)) state.replacementsAwaitingExit.add(promoted);
+    },
     clearStopRequested: (sessionIdRaw: string) => {
       const sessionId = normalizeSessionId(sessionIdRaw);
       if (!sessionId) return;
@@ -443,27 +497,23 @@ export function createSessionRunnerRespawnManager(params: Readonly<{
       }
     },
     handleUnexpectedExit: (trackedSession: TrackedSession, exit: DaemonChildExit, options) => {
-      if (!params.enabled && options?.forceRestart !== true) return;
+
       const operand = resolveSessionRunnerReplacementOperand(trackedSession);
       if (!operand.replaceable && operand.reason === 'not_daemon_started') return;
       const sessionId = normalizeSessionId(trackedSession.happySessionId);
       if (!sessionId) return;
       const forceRestart = options?.forceRestart === true;
-      if (options?.quotaRecoveryAttemptId !== undefined && stopRequestedBySessionId.has(sessionId)) {
-        params.onRespawnTerminal?.({ sessionId, previousPid: trackedSession.pid, reason: 'stop_requested' });
+      const active = stateBySessionId.get(sessionId);
+      if (active?.replacementsAwaitingExit?.delete(trackedSession)) return;
+      if (active?.replacement === trackedSession && operand.replaceable) {
+        scheduleRetryFromTermination(sessionId, operand.spawnOptions, operand.vendorResumeId, toTerminationEvent(exit), active.previousPid ?? trackedSession.pid);
         return;
       }
-      if (forceRestart) {
-        // A connected-service-initiated forced restart explicitly supersedes any prior stop request
-        // (e.g. a stop request before an explicit connected-service restart). Without this, the forced kill's respawn is
-        // silently vetoed and the session dies, surfaced to the user as an exit-143 crash. Clearing
-        // here makes the manager map, a freshly-created controller, and the scheduled-spawn re-check
-        // all treat this as the intentional restart it is.
-        stopRequestedBySessionId.delete(sessionId);
-        stateBySessionId.get(sessionId)?.controller.clearStopRequested();
+      if (!params.enabled && !forceRestart) return;
+      if (stopRequestedBySessionId.has(sessionId)) {
+        if (forceRestart) params.onRespawnTerminal?.({ sessionId, previousPid: trackedSession.pid, reason: 'stop_requested' });
+        return;
       }
-      const stopRequest = stopRequestedBySessionId.get(sessionId);
-      if (stopRequest) return;
 
       if (!operand.replaceable) {
         if (forceRestart) {

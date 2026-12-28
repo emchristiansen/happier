@@ -1,4 +1,5 @@
 import { spawnProc, run, runCapture } from './utils/proc/proc.mjs';
+import { omitServerOnlyEnv } from './utils/server/server_only_env.mjs';
 import { terminateProcessGroup } from './utils/proc/terminate.mjs';
 import { killPidOwnedByStack } from './utils/proc/ownership.mjs';
 import { resolveAuthSeedFromEnv, resolveAutoCopyFromMainEnabled } from './utils/stack/startup.mjs';
@@ -38,7 +39,11 @@ import {
 } from './utils/cli/cliDistIntegrity.mjs';
 import { withStackDaemonLifecycleLock } from './utils/stack/daemon_lifecycle_lock.mjs';
 import { syncStackRuntimeDaemonPidFromDaemonState } from './utils/stack/runtime_daemon_state.mjs';
-import { pingDaemon, restartDaemonViaControlServer } from './utils/stack/daemonControlClient.mjs';
+import {
+  pingDaemon,
+  restartDaemonViaControlServer,
+  DEFAULT_RESTART_CONFIRM_TIMEOUT_MS as DEFAULT_STACK_DAEMON_START_VERIFY_TIMEOUT_MS,
+} from './utils/stack/daemonControlClient.mjs';
 import { pruneLogsByCount } from './utils/proc/pruneLogsByCount.mjs';
 
 /**
@@ -194,7 +199,7 @@ const parseNonNegativeInt = (value, fallback) => {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 };
 
-export const DEFAULT_STACK_DAEMON_START_VERIFY_TIMEOUT_MS = 120_000;
+export { DEFAULT_STACK_DAEMON_START_VERIFY_TIMEOUT_MS };
 const PRIOR_DIST_PUBLICATION_RETRY_DELAYS_MS = [25, 50, 100, 200];
 
 function sleepMs(ms) {
@@ -1464,6 +1469,11 @@ export function getDaemonEnv({
   if (hasStackOwnershipContext) {
     scopedEnv.HAPPIER_STACK_PROCESS_KIND = 'daemon';
   }
+  if (!String(scopedEnv.HAPPIER_DAEMON_RESTART_VERIFY_TIMEOUT_MS ?? '').trim()) {
+    scopedEnv.HAPPIER_DAEMON_RESTART_VERIFY_TIMEOUT_MS = String(
+      resolveStackDaemonStartVerifyTimeoutMs(scopedEnv),
+    );
+  }
   return {
     ...scopedEnv,
     HAPPIER_SERVER_URL: internalServerUrl,
@@ -1559,7 +1569,7 @@ export async function stopLocalDaemon({
   if (distIntegrity.ok && expectedPid == null) {
     const daemonCommand = resolveDaemonCommandSpec({ cliBin, cliEntrypoint, cliNodeEntrypoint, cliCommand, cliCommandArgs, env: daemonEnv });
     try {
-      const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'stop'], daemonEnv, {
+      const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'stop'], omitServerOnlyEnv(daemonEnv), {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const stopOutcome = new Promise((resolve) => {
@@ -1809,9 +1819,10 @@ export async function startLocalDaemonWithAuth({
           ...buildStackServerProfileSetArgs({ serverId, internalServerUrl, publicServerUrl }),
         ],
         {
-          env: { ...daemonEnv, HAPPIER_DEFER_SERVER_SELECTION_FOLLOW_UP: '1' },
+          env: { ...omitServerOnlyEnv(daemonEnv), HAPPIER_DEFER_SERVER_SELECTION_FOLLOW_UP: '1' },
           stdio: 'ignore',
-          timeoutMs: 10_000,
+          // Profile reconciliation belongs to daemon startup and shares its readiness budget.
+          timeoutMs: resolveStackDaemonStartVerifyTimeoutMs(daemonEnv),
           captureFailureDiagnostic: { env: daemonEnv },
         },
       );
@@ -2192,7 +2203,7 @@ export async function startLocalDaemonWithAuth({
   // Stop any existing daemon for THIS stack home dir.
   try {
     await new Promise((resolve) => {
-      const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'stop'], daemonEnv, {
+      const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'stop'], omitServerOnlyEnv(daemonEnv), {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       proc.on('exit', () => resolve());
@@ -2261,7 +2272,7 @@ export async function startLocalDaemonWithAuth({
       }
     };
 
-    const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'start'], daemonEnv, {
+    const proc = spawnProc('daemon', daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'start'], omitServerOnlyEnv(daemonEnv), {
       stdio: ['ignore', 'pipe', 'pipe'],
       // In TUI mode, stream the daemon-start output so it routes to the daemon pane.
       // (The background daemon itself still logs to files.)
@@ -2443,7 +2454,7 @@ export async function startLocalDaemonWithAuth({
 
   // Confirm the command surface separately; this status display is best-effort.
   try {
-    await run(daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'status'], { env: daemonEnv, stdio: 'ignore' });
+    await run(daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'status'], { env: omitServerOnlyEnv(daemonEnv), stdio: 'ignore' });
   } catch {
     // ignore
   }
@@ -2492,7 +2503,7 @@ export async function daemonStatusSummary({
   }
   try {
     const daemonCommand = resolveDaemonCommandSpec({ cliBin, cliEntrypoint, cliNodeEntrypoint, cliCommand, cliCommandArgs, env: daemonEnv });
-    return await runCapture(daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'status'], { env: daemonEnv });
+    return await runCapture(daemonCommand.command, [...daemonCommand.argsPrefix, 'daemon', 'status'], { env: omitServerOnlyEnv(daemonEnv) });
   } catch (error) {
     if ((distEntrypoint && !existsSync(distEntrypoint)) || isMissingDistStatusError({ error, distEntrypoint })) {
       return buildDistMissingStatusFallback({

@@ -1,10 +1,10 @@
 import { spawn, type SpawnOptions } from 'child_process';
-import { mkdir } from 'node:fs/promises';
 
 import { logger } from '@/ui/logger';
 import type { TerminalHostLaunchFailure } from '@/integrations/terminalHost/_types';
 
 import {
+  buildTmuxClientCommand,
   buildPosixShellCommand,
   isTmuxWindowIndexConflict,
   normalizeExitCode,
@@ -35,6 +35,7 @@ import {
   writeTmuxSpawnScript,
 } from './spawnScript';
 import { parseTmuxCursorPosition, type TmuxCursorPosition } from './cursorPosition';
+import { prepareTmuxSocketRoot } from './socketRoot';
 
 export interface TmuxSpawnOptions extends Omit<SpawnOptions, 'env'> {
   /** Target tmux session name */
@@ -71,21 +72,7 @@ export class TmuxUtilities {
   private readonly tmuxCommandEnv?: Record<string, string>;
   private readonly tmuxSocketPath?: string;
 
-  /**
-   * Build the leading argv for every tmux client this class spawns.
-   *
-   * `-u` declares the client UTF-8 capable. Without it tmux derives that flag from
-   * TMUX/LC_ALL/LC_CTYPE/LANG and, for a non-UTF-8 client, rewrites every control or
-   * non-ASCII byte of printed output (`-P`, `display-message -p`, `list-*`) as `_`.
-   * That silently corrupts the TAB-separated formats parsed here (pane pid + window
-   * id, cursor position, session selection) whenever the daemon inherits no locale,
-   * e.g. when it was started over SSH.
-   */
-  private static clientArgs(socketPath?: string): string[] {
-    return socketPath ? ['tmux', '-u', '-S', socketPath] : ['tmux', '-u'];
-  }
-
-  /** Index of the tmux command name in an argv built from `clientArgs()`. */
+  /** Index of the tmux command name in a tmux client argv. */
   private static commandIndex(args: readonly string[]): number {
     let index = 1;
     while (index < args.length) {
@@ -160,7 +147,8 @@ export class TmuxUtilities {
   ): Promise<TmuxCommandResult | null> {
     const targetSession = session || this.sessionName;
 
-    const baseCmd = TmuxUtilities.clientArgs(socketPath ?? this.tmuxSocketPath);
+    const clientSocketPath = socketPath ?? this.tmuxSocketPath;
+    const baseCmd = buildTmuxClientCommand(clientSocketPath ? { socketPath: clientSocketPath } : undefined);
 
     // Add the default target for commands that support it, immediately after the command name.
     // tmux does not permute arguments: a `-t` placed after a positional operand (`send-keys` text,
@@ -279,6 +267,7 @@ export class TmuxUtilities {
         stdio: stdin !== undefined ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
         shell: false,
         ...spawnOptions,
+        windowsHide: true,
         env: mergedEnv,
       });
 
@@ -567,7 +556,7 @@ export class TmuxUtilities {
     let launchDisposition: TerminalHostLaunchFailure['launchDisposition'] = 'not_started';
     try {
       const socketRoot = this.tmuxCommandEnv?.TMUX_TMPDIR;
-      if (socketRoot) await mkdir(socketRoot, { recursive: true });
+      if (socketRoot) await prepareTmuxSocketRoot(socketRoot);
 
       // Check if tmux is available
       const tmuxCheck = await this.executeTmuxCommand(['list-sessions']);
@@ -640,11 +629,8 @@ export class TmuxUtilities {
         baseCreateWindowArgs.push('-t', sessionName);
       }
 
-      // Add environment variables using -e flag (sets them in the window's environment)
-      // Note: tmux windows inherit environment from tmux server, but we need to ensure
-      // the daemon's environment variables (especially expanded auth variables) are available
+      // Windows inherit the environment of the tmux server, so the launch script sets the values this command needs.
       const envForWindow: Record<string, string> = {};
-      const windowEnvArgs: string[] = [];
       if (env && Object.keys(env).length > 0) {
         for (const [key, value] of Object.entries(env)) {
           // Skip undefined/null values with warning
@@ -659,21 +645,19 @@ export class TmuxUtilities {
             continue;
           }
 
-          // `new-window -e` takes KEY=VALUE literally (no shell parsing).
-          // Do NOT quote or escape values intended for shell parsing.
           envForWindow[key] = value;
-          windowEnvArgs.push('-e', `${key}=${value}`);
         }
         logger.debug(`[TMUX] Setting ${Object.keys(envForWindow).length} environment variables in tmux window`);
       }
 
       // Add the command to run in the window (runs immediately when window is created)
-      const inlineCreateWindowArgs = [...baseCreateWindowArgs, ...windowEnvArgs, fullCommand];
+      const inlineCreateWindowArgs = [...baseCreateWindowArgs, fullCommand];
       const inlineArgsLength = measureTmuxCommandArgsLength(inlineCreateWindowArgs);
       const inlineArgsLimit = resolveTmuxInlineSpawnMaxChars();
       let createWindowArgs = inlineCreateWindowArgs;
-      if (inlineArgsLength > inlineArgsLimit) {
-        logger.debug(`[TMUX] Externalizing oversized spawn command (${inlineArgsLength} bytes > ${inlineArgsLimit} bytes)`);
+      // Values can be keys, so they go through the private script and never onto a command line.
+      if (Object.keys(envForWindow).length > 0 || inlineArgsLength > inlineArgsLimit) {
+        logger.debug(`[TMUX] Starting through a private launch script (command: ${inlineArgsLength} bytes, inline limit: ${inlineArgsLimit} bytes)`);
         spawnScriptPath = await writeTmuxSpawnScript(fullCommand, envForWindow);
         createWindowArgs = [...baseCreateWindowArgs, buildTmuxSpawnScriptCommand(spawnScriptPath)];
       }

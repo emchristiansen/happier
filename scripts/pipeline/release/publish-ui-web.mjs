@@ -12,15 +12,17 @@ import {
   getPublicReleaseRingEntry,
   normalizePublicReleaseChannel,
   resolveEmbeddedPolicyForChannel,
-  resolveExpoAppEnvironmentForChannel,
+  resolveUiWebBuildEnvForChannel,
   resolveRollingPrerelease,
   resolveRollingReleaseLabel,
   resolveRollingReleaseTagSuffix,
-  resolveRollingVersionSuffix,
 } from './lib/public-release-rings.mjs';
+import { maybeSignFile } from './lib/minisign-signing.mjs';
+import { writeChecksumsFile } from './lib/release-files.mjs';
 import { withCurrentVersionLine } from './lib/rolling-release-notes.mjs';
 import {
   normalizeRollingBaseVersion,
+  resolveRollingPublishVersion,
   resolveRollingRecoveryVersion,
 } from './lib/rolling-version-allocation.mjs';
 import { resolveGitHubRepoSlug } from '../github/resolve-github-repo-slug.mjs';
@@ -58,24 +60,6 @@ function resolveAutoBool(value, name, autoValue) {
  */
 function withinRepo(repoRoot, rel) {
   return path.resolve(repoRoot, rel);
-}
-
-/**
- * @param {string} version
- */
-function normalizeBase(version) {
-  const m = String(version ?? '').trim().match(/^(\d+)\.(\d+)\.(\d+)/);
-  if (!m) fail(`Invalid ui version: ${version}`);
-  return `${m[1]}.${m[2]}.${m[3]}`;
-}
-
-/**
- * @param {import('@happier-dev/release-runtime/releaseRings').PublicReleaseRingId} channel
- */
-function computeUiVersion(channel, baseVersion) {
-  if (channel === 'stable') return baseVersion;
-  const base = normalizeBase(baseVersion);
-  return `${base}-${resolveRollingVersionSuffix(channel)}`;
 }
 
 function validateExactUiWebPublishVersion(channel, baseVersion, version) {
@@ -163,7 +147,6 @@ async function finalizePreparedUiWebArtifact({ artifactsDir, version, dryRun }) 
   if (names.length !== 1 || names[0] !== archiveName) {
     fail(`Prepared UI-web candidate must contain exactly ${archiveName} (found: ${names.join(', ') || '<empty>'}).`);
   }
-  const { maybeSignFile, writeChecksumsFile } = await import('./lib/binary-release.mjs');
   await writeChecksumsFile({
     product: 'happier-ui-web',
     version,
@@ -212,7 +195,8 @@ async function main() {
 
   const dryRun = values['dry-run'] === true;
   const runContracts = resolveAutoBool(values['run-contracts'], '--run-contracts', false);
-  const checkInstallers = parseBool(values['check-installers'], '--check-installers');
+  const checkInstallers = parseBool(values['check-installers'], '--check-installers')
+    && process.env.HAPPIER_RELEASE_TRUST_ROOTS_RESULT !== 'success';
   const releaseMessage = String(values['release-message'] ?? '').trim();
   const phase = String(values.phase ?? 'publish').trim();
   if (!['publish', 'publish-immutable', 'promote-rolling'].includes(phase)) {
@@ -242,14 +226,23 @@ async function main() {
           env: process.env,
         })
       ).version
-    : (() => {
+    : await (async () => {
         const packageJson = JSON.parse(fs.readFileSync(withinRepo(repoRoot, 'apps/ui/package.json'), 'utf8'));
         const rawBaseVersion = requestedBaseVersion || String(packageJson.version ?? '').trim();
         const baseVersion = normalizeRollingBaseVersion(rawBaseVersion);
         if (baseVersion !== rawBaseVersion) fail(`UI-web base version must be exact canonical semver: ${rawBaseVersion}`);
-        return explicitVersion
-          ? validateExactUiWebPublishVersion(channel, baseVersion, explicitVersion)
-          : computeUiVersion(channel, baseVersion);
+        if (explicitVersion) return validateExactUiWebPublishVersion(channel, baseVersion, explicitVersion);
+        return (
+          await resolveRollingPublishVersion({
+            repoRoot,
+            productId: 'ui-web',
+            channel,
+            baseVersion,
+            publishSurface: 'github',
+            dryRun,
+            env: process.env,
+          })
+        ).version;
       })();
 
   console.log(`[pipeline] ui-web: channel=${formatPublicReleaseChannel(channel)} version=${uiVersion}`);
@@ -275,9 +268,8 @@ async function main() {
     ? authorizedSha
     : authorizedSha || run(opts, 'git', ['rev-parse', 'HEAD'], { cwd: repoRoot, stdio: 'pipe' }).trim() || 'UNKNOWN_SHA';
 
-  const appEnv = resolveExpoAppEnvironmentForChannel(channel);
+  const uiWebBuildEnv = resolveUiWebBuildEnvForChannel(channel, process.env);
   const embeddedPolicy = resolveEmbeddedPolicyForChannel(channel);
-  const updatesChannel = releaseRing.expoUpdatesChannel;
 
   console.log(`[pipeline] ui-web: tag=${tag} target=${targetSha}`);
 
@@ -339,8 +331,7 @@ async function main() {
         cwd: repoRoot,
         env: {
           ...process.env,
-          APP_ENV: process.env.APP_ENV ?? appEnv,
-          EXPO_UPDATES_CHANNEL: process.env.EXPO_UPDATES_CHANNEL ?? updatesChannel,
+          ...uiWebBuildEnv,
           HAPPIER_EMBEDDED_POLICY_ENV: process.env.HAPPIER_EMBEDDED_POLICY_ENV ?? embeddedPolicy,
         },
       },

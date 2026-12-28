@@ -49,11 +49,11 @@ export interface TrackedSession {
    */
   sessionRunnerPid?: number;
   /**
-   * Hash of the observed process command line for PID reuse safety.
+   * Hash of the observed runner command line, for sessionRunnerPid ?? pid.
    * If present, we require this to match before sending SIGTERM by PID.
    */
   processCommandHash?: string;
-  /** Exact OS process-instance fingerprint used to distinguish PID generations. */
+  /** Exact OS process-instance fingerprint for sessionRunnerPid ?? pid. */
   processInstanceFingerprint?: string;
   /**
    * In-memory: the connected-service bindings this runner was actually launched with, captured by the

@@ -11,12 +11,25 @@ import {
 import { SessionClaudeSubagentLauncherView } from '@/agents/providers/claude/sessionSubagents/SessionClaudeSubagentLauncherView';
 import { resolveClaudeBrowseSourceOptions } from '@/agents/providers/claude/directSessions/resolveClaudeBrowseSourceOptions';
 import { claudeGoalActionCapabilityProfile, claudeSupportsEditableGoals } from '@/agents/providers/claude/workState/claudeEditableGoals';
-import { buildClaudeSessionHandoffProviderPatch } from '@/agents/providers/claude/sessionHandoff';
 import { isClaudeUnifiedAttachedSessionTerminalAvailable } from '@/agents/providers/claude/attachedSessionTerminal';
 import { resolveClaudePendingDeliveryLabelKey } from '@/agents/providers/claude/pendingDeliveryPresentation';
 import { isCurrentPendingInputServerWireMode } from '@/sync/engine/pending/pendingInputServerWireContract';
 
+// The state store reaches this module through the agent catalog, so a settings row imported eagerly
+// here closes storage -> catalog -> Item -> layout -> storage at module load. Loaded on first render.
+const ClaudePoolSettings = React.lazy(async () => {
+    const { ClaudePoolSettings: Component } = await import('@/agents/providers/claude/connectedServices/ClaudePoolSettings');
+    return { default: Component };
+});
+
 export const CLAUDE_UI_BEHAVIOR_OVERRIDE: AgentUiBehavior = {
+    connectedServices: {
+        renderPoolSettings: (props) => (
+            <React.Suspense fallback={null}>
+                <ClaudePoolSettings {...props} />
+            </React.Suspense>
+        ),
+    },
     pendingDelivery: {
         resolveLabelKey: ({ session, localId, detail }) => resolveClaudePendingDeliveryLabelKey({
             localId,
@@ -51,9 +64,6 @@ export const CLAUDE_UI_BEHAVIOR_OVERRIDE: AgentUiBehavior = {
             order: 20,
             getSourceOptions: () => resolveClaudeBrowseSourceOptions(),
         },
-    },
-    sessionHandoff: {
-        buildProviderPatch: () => buildClaudeSessionHandoffProviderPatch(),
     },
     sessionComposer: {
         buildNextMessageMetaOverrides: ({ configOptionOverrides, metaOverrides }) =>

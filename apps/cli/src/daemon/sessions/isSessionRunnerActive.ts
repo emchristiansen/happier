@@ -6,6 +6,7 @@ import { readSessionRunnerLockStatus, type SessionRunnerLockStatus } from '../se
 import {
   classifySessionRunnerProcessPresence,
   isValidProcessCommandHash,
+  readTrackedSessionRunner,
   readSessionRunnerProcessIdentity,
   type SessionRunnerProcessCommandHashReader,
   type SessionRunnerProcessInstanceFingerprintReader,
@@ -81,6 +82,21 @@ async function classifyLockPresence(params: {
   });
 }
 
+/**
+ * Lock-holder evidence alone. Unlike `probeSessionRunnerPresence`, a suspended holder stays
+ * `recoverable_stopped`: only a lock claimer may treat it as gone, because claiming kills it.
+ */
+export async function classifySessionRunnerLockPresence(params: Readonly<{
+  sessionId: string;
+  readSessionRunnerLockStatus: (args: { sessionId: string }) => Promise<SessionRunnerLockStatus>;
+}>): Promise<SessionRunnerProcessPresence> {
+  return await classifyLockPresence({
+    sessionId: normalizeSessionId(params.sessionId),
+    readProcessRunState: readProcessRunStateDefault,
+    readSessionRunnerLockStatus: params.readSessionRunnerLockStatus,
+  });
+}
+
 export async function classifyTrackedSessionRunnerPresence(params: {
   tracked: TrackedSession;
   readProcessRunState?: ReadProcessRunState;
@@ -95,14 +111,13 @@ export async function classifyTrackedSessionRunnerPresence(params: {
     && !params.tracked.sessionRunnerPid
     && !params.tracked.happySessionMetadataFromLocalWebhook
     && params.tracked.stopRequestedAtMs === undefined) return 'unknown';
-  const childPid = typeof params.tracked.childProcess?.pid === 'number' ? params.tracked.childProcess.pid : null;
-  const pidToCheck = params.tracked.sessionRunnerPid ?? childPid ?? params.tracked.pid;
+  const runner = readTrackedSessionRunner(params.tracked);
   const readProcessRunState = params.readProcessRunState ?? readProcessRunStateDefault;
-  const runState = await readProcessRunState(pidToCheck).catch(() => null);
+  const runState = await readProcessRunState(runner.pid).catch(() => null);
   return await classifyStoredProcessPresence({
-    storedProcessCommandHash: params.tracked.processCommandHash,
-    storedProcessInstanceFingerprint: params.tracked.processInstanceFingerprint,
-    pid: pidToCheck,
+    storedProcessCommandHash: runner.processCommandHash,
+    storedProcessInstanceFingerprint: runner.processInstanceFingerprint,
+    pid: runner.pid,
     runState,
     getProcessCommandHash: params.getProcessCommandHash,
     getProcessInstanceFingerprint: params.getProcessInstanceFingerprint,

@@ -1,6 +1,7 @@
 import { logger } from '@/ui/logger';
 import { normalizeOpenCodeCliGeneration } from '@happier-dev/agents';
-import { normalizeOpenCodeAppSkills } from '@happier-dev/protocol';
+import { normalizeOpenCodeAppSkills, readNonBlankOpaqueIdentifier } from '@happier-dev/protocol';
+import { ProviderPromptSubmissionRejectedBeforeEffectError } from '@/agent/runtime/providerPromptSubmission';
 import type { MessageBuffer } from '@/ui/ink/messageBuffer';
 import {
   OPEN_CODE_BROKER_LOAD_NONCE_ENV,
@@ -8,8 +9,15 @@ import {
   OPEN_CODE_BROKER_SELECTIONS_ENV,
   parseOpenCodeBrokerSelections,
 } from '@/backends/opencode/brokerPlugin';
+import { classifyOpenCodeAssistantCompletion } from '@/backends/opencode/transcriptProjection/classifyOpenCodeAssistantCompletion';
+import { readOpenCodeNestedRecord } from '@/backends/opencode/transcriptProjection/openCodeProjectionParsing';
 
-import { resolveOpenCodeServerAuthHeadersFromEnv } from './openCodeServerAuth';
+import {
+  resolveOpenCodeServerAuthHeaders,
+  resolveOpenCodeServerAuthHeadersFromEnv,
+  type OpenCodeServerAuthCredential,
+} from './openCodeServerAuth';
+import { readOpenCodeV2SessionModel } from './openCodeModelParsing';
 import { subscribeSseJson } from './openCodeSse';
 import type { OpenCodeGlobalEvent, OpenCodeModelRef, OpenCodeSession } from './types';
 import { waitForOpenCodeServerHealth } from './waitForOpenCodeServerHealth';
@@ -88,7 +96,7 @@ function redactOpenCodeUrlForError(rawUrl: string): string {
   }
 }
 
-function resolveOpenCodeServerHttpTimeoutMs(env: NodeJS.ProcessEnv): number | null {
+function resolveOpenCodeServerHttpTimeoutMs(env: NodeJS.ProcessEnv): number {
   const raw = env.HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS;
   const defaultTimeoutMs = 60_000;
   if (typeof raw !== 'string') return defaultTimeoutMs;
@@ -115,6 +123,7 @@ async function fetchOpenCodeJson<T>(params: {
   body?: unknown;
   timeoutMs?: number | null;
   signal?: AbortSignal;
+  v2Input?: { operation: 'prompt' | 'command'; sessionId: string };
 }): Promise<T> {
   const timeoutMs = typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) ? params.timeoutMs : null;
   const ctrl = timeoutMs ? new AbortController() : null;
@@ -127,9 +136,8 @@ async function fetchOpenCodeJson<T>(params: {
     : null;
   timer?.unref?.();
 
-  let response: Response;
   try {
-    response = await fetch(params.url, {
+    const response = await fetch(params.url, {
       method: params.method,
       headers: {
         ...params.headers,
@@ -140,6 +148,24 @@ async function fetchOpenCodeJson<T>(params: {
         ? { signal: ctrl && params.signal ? AbortSignal.any([ctrl.signal, params.signal]) : (ctrl?.signal ?? params.signal) }
         : {}),
     });
+    if (!response.ok) {
+      const error = new Error(
+        `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
+      );
+      // The released V2 input routes publish structured refusals. Read only the fields needed
+      // to prove pre-admission failure. Their bodies may contain prompt text or credentials.
+      if (params.v2Input && [400, 404, 409].includes(response.status)) {
+        const body: unknown = await response.json().catch(() => undefined);
+        if (isOpenCodeV2InputRefusedBeforeEffect(params.v2Input, response.status, body)) {
+          throw new ProviderPromptSubmissionRejectedBeforeEffectError('provider_rejected_before_acceptance', error);
+        }
+      } else {
+        void response.body?.cancel().catch(() => {});
+      }
+      throw error;
+    }
+    if (response.status === 204) return undefined as unknown as T;
+    return (await response.json()) as T;
   } catch (error) {
     if (timedOut && timeoutMs) {
       throw new Error(`OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} timed out after ${timeoutMs}ms`);
@@ -148,16 +174,19 @@ async function fetchOpenCodeJson<T>(params: {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (!response.ok) {
-    // Provider error bodies can echo prompt content or credentials. Keep request diagnostics to
-    // method, redacted URL, and HTTP status; do not deserialize or log the response body.
-    void response.body?.cancel().catch(() => {});
-    throw new Error(
-      `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
-    );
-  }
-  if (response.status === 204) return undefined as unknown as T;
-  return (await response.json()) as T;
+}
+
+function isOpenCodeV2InputRefusedBeforeEffect(
+  input: { operation: 'prompt' | 'command'; sessionId: string }, status: number, body: unknown,
+): boolean {
+  if (!body || typeof body !== 'object') return false;
+  // OpenCode 2.6.4 handlers/session.ts maps these errors from lookup and prompt preparation.
+  // A conflict on the message ID can refer to an existing admission, so it remains uncertain.
+  const { _tag, sessionID, field, resource } = body as Record<string, unknown>;
+  if (status === 404 && _tag === 'SessionNotFoundError') return sessionID === input.sessionId;
+  if (input.operation !== 'prompt') return false;
+  return (status === 400 && _tag === 'InvalidRequestError' && (field === 'files' || field === 'skills'))
+    || (status === 409 && _tag === 'ConflictError' && resource === input.sessionId);
 }
 
 type ManagedServerTransportFailureKind =
@@ -302,17 +331,19 @@ export type OpenCodeServerRuntimeClient = Readonly<{
   sessionList: () => Promise<unknown[]>;
   sessionCreate: (opts?: { permission?: unknown[] }) => Promise<OpenCodeSession>;
   sessionGet: (opts: { sessionId: string }) => Promise<OpenCodeSession>;
+  sessionDelete: (opts: { sessionId: string }) => Promise<void>;
   sessionUpdate: (opts: { sessionId: string; permission?: unknown[]; title?: string; time?: { archived?: number } }) => Promise<OpenCodeSession>;
   /** V2 durably selects the native session model; V1 selection remains frontend-local. */
   sessionSetModel: (opts: { sessionId: string; model?: OpenCodeModelRef; variant?: string }) => Promise<void>;
   /** V2 durably selects the native session agent; V1 keeps its prompt-owned selection. */
   sessionSetAgent: (opts: { sessionId: string; agent: string }) => Promise<void>;
+  sessionMessageGet: (opts: { sessionId: string; messageId: string; signal?: AbortSignal }) => Promise<unknown>;
   sessionMessagesList: (opts: { sessionId: string }) => Promise<unknown[]>;
   /** Raw provider envelope reserved for fail-closed authoritative inventory readers. */
   sessionMessagesListRaw?: (opts: { sessionId: string }) => Promise<unknown>;
   sessionTodo: (opts: { sessionId: string }) => Promise<unknown[]>;
   sessionDiff: (opts: { sessionId: string; messageId?: string }) => Promise<unknown[]>;
-  sessionStatusList: () => Promise<Record<string, { type?: string }>>;
+  sessionStatusList: (signal?: AbortSignal) => Promise<Record<string, { type?: string }>>;
   globalConfigGet: () => Promise<{ model?: string }>;
   agentsList: () => Promise<ReadonlyArray<{ id?: string; name: string; description?: string }>>;
   appCommands: () => Promise<unknown[]>;
@@ -329,7 +360,8 @@ export type OpenCodeServerRuntimeClient = Readonly<{
     variant?: string;
     config?: Record<string, unknown>;
     delivery?: 'steer' | 'queue';
-  }) => Promise<void>;
+    beforePost?: () => void;
+  }) => Promise<string | void>;
   sessionCommand: (opts: {
     sessionId: string;
     command: string;
@@ -340,6 +372,7 @@ export type OpenCodeServerRuntimeClient = Readonly<{
     model?: OpenCodeModelRef;
     variant?: string;
     delivery?: 'steer' | 'queue';
+    beforePost?: () => void;
   }) => Promise<void>;
   sessionSummarize: (opts: {
     sessionId: string;
@@ -429,12 +462,13 @@ function normalizeOpenCodeV2Session(raw: unknown): OpenCodeSession {
 
 /**
  * Released V2 assistant messages carry no `parentID`; Happier's turn-completion inventory anchors
- * an assistant message to the user message that started its turn. The chronological list is the
- * only place that relation exists, so it is inferred once over the fully paged list rather than
- * per page, and never overwrites an id the provider actually supplied.
+ * an assistant message to the user message that started its turn. Infer that relationship once
+ * over the fully paged list and preserve any parent supplied by the provider. A native subagent
+ * result delivered after a terminal reply can prompt its own reply within the same busy interval.
  */
 function anchorOpenCodeV2AssistantMessages(messages: readonly unknown[]): unknown[] {
   let lastUserMessageId = '';
+  let userMessageAnswered = false;
   return messages.map((message) => {
     const record = message && typeof message === 'object' && !Array.isArray(message)
       ? message as Record<string, unknown>
@@ -445,12 +479,23 @@ function anchorOpenCodeV2AssistantMessages(messages: readonly unknown[]): unknow
     if (!record || !info) return message;
     const id = typeof info.id === 'string' ? info.id : '';
     if (info.role === 'user') {
-      if (id) lastUserMessageId = id;
+      if (id) {
+        lastUserMessageId = id;
+        userMessageAnswered = false;
+      }
       return message;
     }
-    if (info.role !== 'assistant') return message;
-    if (typeof info.parentID === 'string' && info.parentID.length > 0) return message;
-    if (!lastUserMessageId) return message;
+    if (info.role === 'synthetic' && userMessageAnswered && readOpenCodeNestedRecord(info, 'metadata')?.source === 'subagent') {
+      lastUserMessageId = '';
+    }
+    if (info.role !== 'assistant' || !lastUserMessageId) return message;
+    const explicitParent = typeof info.parentID === 'string' && info.parentID.length > 0 ? info.parentID : null;
+    if ((!explicitParent || explicitParent === lastUserMessageId) && !userMessageAnswered) {
+      const completion = classifyOpenCodeAssistantCompletion(info);
+      // Released V2 can continue a length-limited reply without another user message.
+      userMessageAnswered = completion.kind === 'terminal_success' && completion.finish !== 'length';
+    }
+    if (explicitParent) return message;
     return { ...record, info: { ...info, parentID: lastUserMessageId } };
   });
 }
@@ -642,15 +687,17 @@ async function createOpenCodeServerRuntimeClientUnderLock(
   const probeHealth = async (
     candidateBaseUrl: string,
     apiGeneration: 'auto' | 'v2' = 'auto',
+    auth?: OpenCodeServerAuthCredential | null,
   ): Promise<boolean> => {
     try {
+      const probeHeaders = auth === undefined ? headers : resolveOpenCodeServerAuthHeaders(auth);
       const probeTimeoutMs = httpTimeoutMs ? Math.min(2_000, httpTimeoutMs) : 900;
       const paths = apiGeneration === 'v2'
           ? OPEN_CODE_V2_READINESS_PATHS
           : OPEN_CODE_AUTO_READINESS_PATHS;
       for (const path of paths) {
         const body = await fetchJson<unknown>({
-          url: buildUrl(candidateBaseUrl, path), method: 'GET', headers, timeoutMs: probeTimeoutMs,
+          url: buildUrl(candidateBaseUrl, path), method: 'GET', headers: probeHeaders, timeoutMs: probeTimeoutMs,
         }).catch(() => null);
         if (isOpenCodeServerReadyResponse(path, body)) return true;
       }
@@ -876,12 +923,15 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     diagnostic: Readonly<{
       operation: ManagedServerRetryOperation;
       method: 'GET' | 'PATCH';
+      signal?: AbortSignal;
     }>,
     request: (currentBaseUrl: string) => Promise<T>,
   ): Promise<T> => {
     try {
+      diagnostic.signal?.throwIfAborted();
       return await request(baseUrl);
     } catch (error) {
+      diagnostic.signal?.throwIfAborted();
       const failureKind = classifyRetryableManagedServerTransportError(error);
       if (!usingManagedServer || !failureKind) {
         throw error;
@@ -894,7 +944,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         failureKind,
       });
       await refreshBaseUrlIfManagedBestEffort({ allowEnsure: true, reason: 'http_retry_ensure' });
+      diagnostic.signal?.throwIfAborted();
       await waitForManagedServerHealthAfterRefreshBestEffort();
+      diagnostic.signal?.throwIfAborted();
       return await request(baseUrl);
     }
   };
@@ -982,24 +1034,47 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     });
   }
 
-  const readAppCatalog = async (path: '/command' | '/skill'): Promise<unknown[]> => {
-    const api = await ensureApiGeneration();
+  const pendingCatalogActivations = new Map<string, Promise<void>>();
+  const prepareV2CatalogRead = async () => {
     const directory = resolveDirectory();
     // Activation and inventory must use the same server and credential despite managed refresh.
     const catalogBaseUrl = baseUrl;
     const catalogHeaders = { ...headers };
-    const query = api.kind === 'v2' ? { 'location[directory]': directory } : { directory };
-    const read = (route: string) => fetchJson<unknown>({
+    const query = { 'location[directory]': directory };
+    const read = (route: string, signal?: AbortSignal) => fetchJson<unknown>({
       url: buildUrl(catalogBaseUrl, route, query), method: 'GET', headers: catalogHeaders,
-      timeoutMs: httpTimeoutMs, signal: commandAbort.signal,
+      timeoutMs: httpTimeoutMs, signal,
     });
-    if (api.kind === 'v2') {
-      // OpenCode 2.0.15/2.0.20 integration.list awaits Plugin.awaitActivation;
-      // command.list and skill.list otherwise expose the cold, empty registry.
-      await read('/api/integration');
+    const key = JSON.stringify([catalogBaseUrl, catalogHeaders, directory]);
+    let activation = pendingCatalogActivations.get(key);
+    if (!activation) {
+      activation = (async () => {
+        // The native V2 CLI waits for a location's plugin inventory before reading its catalogs.
+        // OpenCode 2.5.1 can return a successful integration list while the location is still cold.
+        const signal = AbortSignal.any([commandAbort.signal, AbortSignal.timeout(httpTimeoutMs)]);
+        for (;;) {
+          signal.throwIfAborted();
+          const plugins = readWrappedOpenCodeV2Data(await read('/api/plugin', signal));
+          signal.throwIfAborted();
+          if (!Array.isArray(plugins)) throw new Error('Invalid OpenCode plugin inventory');
+          if (plugins.length > 0) return;
+          await sleepUntilOrAbort(25, signal);
+        }
+      })().finally(() => pendingCatalogActivations.delete(key));
+      pendingCatalogActivations.set(key, activation);
     }
-    const raw = await read(api.kind === 'v2' ? `/api${path}` : path);
-    const items = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
+    await activation;
+    return read;
+  };
+
+  const readAppCatalog = async (path: '/command' | '/skill'): Promise<unknown[]> => {
+    const api = await ensureApiGeneration();
+    const read = api.kind === 'v2' ? await prepareV2CatalogRead() : undefined;
+    const items = read
+      ? readWrappedOpenCodeV2Data(await read(`/api${path}`))
+      : await fetchJson<unknown>({
+        url: buildUrl(baseUrl, path, { directory: resolveDirectory() }), method: 'GET', headers, timeoutMs: httpTimeoutMs,
+      });
     return Array.isArray(items) ? items : [];
   };
 
@@ -1085,6 +1160,14 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       });
       return api.kind === 'v2' ? normalizeOpenCodeV2Session(readWrappedOpenCodeV2Data(raw)) : raw as OpenCodeSession;
     },
+    sessionDelete: async ({ sessionId }) => {
+      const api = await ensureApiGeneration();
+      if (api.kind !== 'v2') return;
+      await fetchJson<void>({
+        url: buildUrl(baseUrl, `/api/session/${encodeURIComponent(sessionId)}`),
+        method: 'DELETE', headers, timeoutMs: httpTimeoutMs,
+      });
+    },
     sessionUpdate: async ({ sessionId, permission, title, time }) => {
       const initialApi = await ensureApiGeneration();
       if (initialApi.kind === 'v2') {
@@ -1132,6 +1215,17 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       });
       return api.kind === 'v2' ? normalizeOpenCodeV2Session(readWrappedOpenCodeV2Data(raw)) : raw as OpenCodeSession;
     },
+    sessionMessageGet: async ({ sessionId, messageId, signal }) => {
+      if ((await ensureApiGeneration()).kind !== 'v2') return null;
+      const raw = await fetchJson<unknown>({
+        url: buildUrl(baseUrl, `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`),
+        method: 'GET',
+        headers,
+        timeoutMs: httpTimeoutMs,
+        signal,
+      });
+      return normalizeOpenCodeV2Message(readWrappedOpenCodeV2Data(raw), sessionId);
+    },
     sessionMessagesList: async ({ sessionId }) => {
       const raw = await fetchSessionMessagesListRaw(sessionId);
       return Array.isArray(raw) ? raw : [];
@@ -1169,29 +1263,31 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       const data = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
       return Array.isArray(data) ? data : [];
     },
-    sessionStatusList: async () => {
-      const { api, raw } = await fetchJsonWithManagedServerRetry({ operation: 'session_status_list', method: 'GET' }, async (currentBaseUrl) => {
+    sessionStatusList: async (signal) => {
+      const { api, raw } = await fetchJsonWithManagedServerRetry({ operation: 'session_status_list', method: 'GET', signal }, async (currentBaseUrl) => {
         const api = await ensureApiGeneration();
+        signal?.throwIfAborted();
         const raw = await fetchJson<unknown>({
           url: buildUrl(currentBaseUrl, api.kind === 'v2' ? '/api/session/active' : '/session/status', api.kind === 'v2' ? undefined : { directory: resolveDirectory() }),
-          method: 'GET', headers, timeoutMs: httpTimeoutMs,
+          method: 'GET', headers, timeoutMs: httpTimeoutMs, signal,
         });
         return { api, raw };
       });
       const data = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
       if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
-      return data as Record<string, { type?: string }>;
+      const statuses = data as Record<string, { type?: string }>;
+      if (api.kind === 'v1') return statuses;
+      return Object.fromEntries(Object.entries(statuses).map(([id, status]) => [
+        id,
+        status?.type === 'running' ? { ...status, type: 'busy' } : status,
+      ]));
     },
     globalConfigGet: async () => {
       const api = await ensureApiGeneration();
       if (api.kind === 'v2') {
         // V2 has no `/global/config`; the default model is its own directory-scoped route.
-        const raw = await fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/model/default', { 'location[directory]': resolveDirectory() }),
-          method: 'GET',
-          headers,
-          timeoutMs: httpTimeoutMs,
-        });
+        const read = await prepareV2CatalogRead();
+        const raw = await read('/api/model/default');
         const model = readWrappedOpenCodeV2Data(raw);
         const record = model && typeof model === 'object' && !Array.isArray(model) ? model as Record<string, unknown> : null;
         const providerID = typeof record?.providerID === 'string' ? record.providerID.trim() : '';
@@ -1207,11 +1303,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     },
     agentsList: async () => {
       const api = await ensureApiGeneration();
-      const raw = await fetchJson<unknown>({
-        url: buildUrl(baseUrl, api.kind === 'v2' ? '/api/agent' : '/agent', api.kind === 'v2' ? { 'location[directory]': resolveDirectory() } : undefined),
-        method: 'GET',
-        headers,
-        timeoutMs: httpTimeoutMs,
+      const read = api.kind === 'v2' ? await prepareV2CatalogRead() : undefined;
+      const raw = read ? await read('/api/agent') : await fetchJson<unknown>({
+        url: buildUrl(baseUrl, '/agent'), method: 'GET', headers, timeoutMs: httpTimeoutMs,
       });
       const agents = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
       return Array.isArray(agents) ? agents as Array<{ id?: string; name: string; description?: string }> : [];
@@ -1227,15 +1321,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         return readOpenCodeProviderList(raw);
       }
 
-      const locationQuery = { 'location[directory]': resolveDirectory() };
-      const [providersRaw, modelsRaw] = await Promise.all([
-        fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/provider', locationQuery), method: 'GET', headers, timeoutMs: httpTimeoutMs,
-        }),
-        fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/model', locationQuery), method: 'GET', headers, timeoutMs: httpTimeoutMs,
-        }),
-      ]);
+      const read = await prepareV2CatalogRead();
+      const [providersRaw, modelsRaw] = await Promise.all([read('/api/provider'), read('/api/model')]);
       const providers = readWrappedOpenCodeV2Data(providersRaw);
       const models = readWrappedOpenCodeV2Data(modelsRaw);
       if (!Array.isArray(providers) || !Array.isArray(models)) throw new Error('Invalid OpenCode provider inventory');
@@ -1360,25 +1447,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     sessionSetModel: async ({ sessionId, model, variant }) => {
       const api = await ensureApiGeneration();
       if (api.kind !== 'v2') return;
-      let selectedModel = model;
+      const selectedModel = model ?? readOpenCodeV2SessionModel(await client.sessionGet({ sessionId }));
       if (!selectedModel) {
-        // An effort-only control refines the native session's own current model, not a global
-        // default that could replace a user's resumed selection.
-        const raw = await fetchJson<unknown>({
-          url: buildUrl(baseUrl, `/api/session/${encodeURIComponent(sessionId)}`),
-          method: 'GET', headers, timeoutMs: httpTimeoutMs,
-        });
-        const session = readWrappedOpenCodeV2Data(raw);
-        const record = session && typeof session === 'object' && !Array.isArray(session)
-          ? session as Record<string, unknown> : null;
-        const nativeModel = record?.model && typeof record.model === 'object' && !Array.isArray(record.model)
-          ? record.model as Record<string, unknown> : null;
-        if (typeof nativeModel?.id === 'string' && typeof nativeModel.providerID === 'string') {
-          selectedModel = { modelID: nativeModel.id, providerID: nativeModel.providerID };
-        }
-        if (!selectedModel) {
-          throw new Error('OpenCode session model is unavailable for reasoning selection');
-        }
+        throw new Error('OpenCode session model is unavailable for reasoning selection');
       }
       const normalizedVariant = typeof variant === 'string' ? variant.trim() : '';
       await fetchJson<void>({
@@ -1392,7 +1463,7 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         }, timeoutMs: httpTimeoutMs,
       });
     },
-    sessionPromptAsync: async ({ sessionId, messageId, parts, agent, model, variant, config, delivery }) => {
+    sessionPromptAsync: async ({ sessionId, messageId, parts, agent, model, variant, config, delivery, beforePost }) => {
       const api = await ensureApiGeneration();
       const normalizedVariant = typeof variant === 'string' ? variant.trim() : '';
       const prompt = api.kind === 'v2' ? buildOpenCodeV2Prompt(await resolveOpenCodeV2SkillParts(parts)) : null;
@@ -1414,10 +1485,12 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       }
       // prompt_async is effectful. Once its POST is attempted, transport loss is ambiguous and
       // must surface to the canonical Pending owner; replaying it can duplicate provider work.
-      await fetchJson<void>({
+      beforePost?.();
+      const response = await fetchJson<unknown>({
         url: buildUrl(baseUrl, `${api.kind === 'v2' ? '/api' : ''}/session/${encodeURIComponent(sessionId)}/${api.kind === 'v2' ? 'prompt' : 'prompt_async'}`, api.kind === 'v2' ? undefined : { directory: resolveDirectory() }),
         method: 'POST',
         headers,
+        ...(api.kind === 'v2' ? { v2Input: { operation: 'prompt', sessionId } } : {}),
         body: api.kind === 'v2' ? {
           ...(messageId ? { id: messageId } : {}),
           ...prompt,
@@ -1432,8 +1505,14 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         },
         timeoutMs: httpTimeoutMs,
       });
+      if (api.kind !== 'v2') return;
+      const data = readWrappedOpenCodeV2Data(response);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+      const receipt = data as Record<string, unknown>;
+      if (receipt.type !== 'user' || receipt.sessionID !== sessionId) return;
+      return readNonBlankOpaqueIdentifier(receipt.id) ?? undefined;
     },
-    sessionCommand: async ({ sessionId, command, arguments: commandArguments, messageId, parts, agent, model, variant, delivery }) => {
+    sessionCommand: async ({ sessionId, command, arguments: commandArguments, messageId, parts, agent, model, variant, delivery, beforePost }) => {
       const api = await ensureApiGeneration();
       const normalizedVariant = typeof variant === 'string' ? variant.trim() : '';
       let body: Record<string, unknown>;
@@ -1468,10 +1547,12 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       }
       // A callback can already have run when transport fails. Surface that ambiguity without
       // replaying the command; the runtime owns completion and native message correlation.
+      beforePost?.();
       await fetchJson<void>({
         url: buildUrl(baseUrl, `${api.kind === 'v2' ? '/api' : ''}/session/${encodeURIComponent(sessionId)}/command`, api.kind === 'v2' ? undefined : { directory: resolveDirectory() }),
         // V1 waits for inference and V2 waits for its callback; neither is a control read.
         method: 'POST', headers, body, signal: commandAbort.signal,
+        ...(api.kind === 'v2' ? { v2Input: { operation: 'command', sessionId } } : {}),
       });
     },
     sessionSummarize: async ({ sessionId, model, auto }) => {

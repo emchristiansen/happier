@@ -26,6 +26,11 @@ export type ConnectedServiceAuthGroupSwitchState = Readonly<{
   activeProfileId: string | null;
   lastSwitchReason?: string | null;
   lastSwitchAt?: number | null;
+  /**
+   * Set when the user explicitly selected the active member after its last limiter failure; its
+   * remembered limiter cooldowns are already dropped from `memberStatesByProfileId`.
+   */
+  userSelectedActiveProfile?: Readonly<{ profileId: string; overriddenRetryAtMs: number | null }>;
   generation: number;
   runtimeStateRevision: number;
   /** Exact credential epoch for the active profile when the projection can resolve it. */
@@ -93,6 +98,11 @@ export type LeaseAcquireResult =
   | Readonly<{
       kind: 'loser';
       waitForOwner(options?: Readonly<{ timeoutMs?: number; requireOwnerFinished?: boolean }>): Promise<LeaseCompletion>;
+      /**
+       * For a waiter the settled choice doesn't serve: resolves once the group can be decided anew,
+       * when the owner has finished handing its choice out or, at the latest, after the lease timeout.
+       */
+      waitForNextDecision(): Promise<void>;
     }>;
 
 export const DEFAULT_SWITCH_LEASE_TIMEOUT_MS = 30_000;
@@ -141,6 +151,17 @@ export class InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry {
           if (outcome.status === 'failed') throw outcome.error;
           return outcome.completion;
         },
+        waitForNextDecision: async () => {
+          let timeout: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            pending.finished,
+            new Promise<void>((resolve) => {
+              timeout = setTimeout(resolve, this.options.leaseTimeoutMs ?? DEFAULT_SWITCH_LEASE_TIMEOUT_MS);
+            }),
+          ]);
+          if (timeout) clearTimeout(timeout);
+          if (this.pendingByKey.get(key) === pending) this.pendingByKey.delete(key);
+        },
       };
     }
 
@@ -161,11 +182,13 @@ export class InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry {
         current.resolve({ status: 'completed', completion });
       },
       finish: () => {
+        resolveFinished();
         if (this.pendingByKey.get(key) !== entry) return;
         this.pendingByKey.delete(key);
         entry.resolveFinished();
       },
       fail: (error) => {
+        resolveFinished();
         const current = this.pendingByKey.get(key);
         if (current !== entry) return;
         this.pendingByKey.delete(key);
@@ -625,6 +648,7 @@ export type ConnectedServiceAuthGroupSwitchPipelineRequest = Readonly<{
   retryAtMs?: number | null;
   retryAfterMs?: number | null;
   resetsAtMs?: number | null;
+  replayedFailureObservedAtMs?: number;
   limitCategory?: string | null;
   quotaScope?: string | null;
   providerLimitId?: string | null;

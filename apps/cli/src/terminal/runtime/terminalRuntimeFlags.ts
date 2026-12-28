@@ -1,4 +1,6 @@
-import type { TerminalMode } from './terminalConfig';
+import type { Metadata } from '@/api/types';
+import { appendArgvOptions } from '@/cli/commands/shared/argvFlags';
+import { isTerminalMode, type TerminalMode } from './terminalConfig';
 
 export type TerminalRuntimeFlags = {
   mode?: TerminalMode;
@@ -10,14 +12,15 @@ export type TerminalRuntimeFlags = {
   herdrSocketPath?: string;
   herdrTerminalId?: string;
   herdrPaneId?: string;
+  /** The herdr-core terminal verified by the starting Claude Unified runtime. */
+  herdrCore?: NonNullable<NonNullable<Metadata['terminal']>['herdrCore']>;
   attachmentId?: string;
   windowId?: string;
   title?: string;
 };
 
 function parseTerminalMode(value: string | undefined): TerminalMode | undefined {
-  if (value === 'plain' || value === 'tmux' || value === 'zellij' || value === 'herdr' || value === 'windows_terminal' || value === 'windows_console') return value;
-  return undefined;
+  return isTerminalMode(value) ? value : undefined;
 }
 
 function parseTerminalRequestedMode(value: string | undefined): TerminalMode | 'console' | undefined {
@@ -35,10 +38,7 @@ function consumeFlagValue(argv: string[], index: number): { value: string | unde
 
 /** Keep runner controls outside the provider's literal argument tail. */
 export function withTerminalRuntimeFlags(argv: readonly string[], runtimeArgs: readonly string[]): string[] {
-  const boundary = argv.indexOf('--');
-  return boundary < 0
-    ? [...argv, ...runtimeArgs]
-    : [...argv.slice(0, boundary), ...runtimeArgs, ...argv.slice(boundary)];
+  return appendArgvOptions(argv, runtimeArgs);
 }
 
 export function parseAndStripTerminalRuntimeFlags(argv: string[]): {

@@ -1,23 +1,30 @@
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
+import { computeManagedConnectionBackoffMs } from '@happier-dev/connection-supervisor';
 import type { Socket } from 'socket.io-client';
 
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
-import { createInvalidResponseShapeError, isAuthenticationError } from '@/api/client/httpStatusError';
+import { createInvalidResponseShapeError, isAuthenticationError, isPermanentRequestError } from '@/api/client/httpStatusError';
 import type { ClientToServerEvents, ServerToClientEvents } from '../types';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 import { createSocketAckError, emitSocketWithAck } from '@/session/transport/shared/socketAck';
 import {
     ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
-    AcceptedPendingSettlementRequestV1Schema,
+    AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
+    AcceptedPendingSettlementResponseV2Schema,
     normalizePendingDeliveryStatusV1,
     parsePendingDeliveryStatusV1,
     pendingDeliveryStatusV1ToPersistedFields,
+    readPendingCustodyDeliveryStatuses,
     PendingProviderActionSchema,
     SessionMessageRoleSchema,
     type PendingDeliveryBlockedReason,
     type PendingDeliveryStatusV1,
+    type PendingClaimCustody,
+    type PendingCustodyDeliveryStatus,
+    isPendingForegroundState,
     PendingRequestedActionV1Schema,
+    type PendingForegroundState,
     readPendingLocalId,
     type PendingProviderAction,
     type PendingRequestedActionV1,
@@ -27,6 +34,9 @@ import {
 import { SessionMessageContentSchema, type SessionMessageContent } from '../types';
 import { readKnownPendingQueueState, type KnownPendingQueueState } from './pendingQueueState';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
+import { readPositiveIntEnv } from '@/utils/readPositiveIntEnv';
+import { delayUnrefAbortable } from '@/utils/time';
+import { logger } from '@/ui/logger';
 
 export type PendingMaterializationDeliveryState = Readonly<{
     mode: 'provider';
@@ -55,6 +65,7 @@ export type PendingQueueMaterializeNextResult = {
     pendingQueueState?: KnownPendingQueueState;
     deferredReason?: PendingQueueMaterializeDeferredReason;
     retryAfterMs?: number;
+    custodyDeliveryStatuses?: readonly PendingCustodyDeliveryStatus[];
     runtimeActivityNotice?: Readonly<{ id: string; message: string }>;
     deliveryState?: PendingMaterializationDeliveryState | null;
     providerDeliveryContractInvalid?: boolean;
@@ -146,21 +157,20 @@ export class PendingQueueMaterializationTransportAmbiguousError extends Error {
     }
 }
 
-type PendingQueueWriteBody = Readonly<(
+export type PendingQueueWriteBody = Readonly<(
     | { localId: string; ciphertext: string; messageRole?: SessionMessageRole; requestedAction: PendingRequestedActionV1 }
     | { localId: string; content: { t: 'plain'; v: unknown }; messageRole?: SessionMessageRole; requestedAction: PendingRequestedActionV1 }
 ) & Readonly<{
     deliveryMode?: 'continuation_if_no_queued_user_input';
 }>>;
 
-type PendingQueueSocketMaterializeResult =
-    | { ok: true; didMaterialize: true; localId: string | null; didWrite: boolean; message: PendingQueueMaterializedMessage | null; providerDeliveryContractInvalid?: boolean; pendingQueueState?: KnownPendingQueueState; runtimeActivityNotice?: Readonly<{ id: string; message: string }> }
-    | { ok: true; didMaterialize: false; pendingQueueState?: KnownPendingQueueState; deferredReason?: PendingQueueMaterializeDeferredReason; retryAfterMs?: number; deliveryState?: PendingMaterializationDeliveryState | null }
-    | { ok: false; error: unknown };
-
 type PendingQueueHttpMaterializeResult =
     | { ok: true; didMaterialize: true; localId: string | null; didWrite: boolean; message: PendingQueueMaterializedMessage | null; providerDeliveryContractInvalid?: boolean; pendingQueueState?: KnownPendingQueueState; runtimeActivityNotice?: Readonly<{ id: string; message: string }> }
     | { ok: true; didMaterialize: false; pendingQueueState?: KnownPendingQueueState; deferredReason?: PendingQueueMaterializeDeferredReason; retryAfterMs?: number; deliveryState?: PendingMaterializationDeliveryState | null };
+
+type PendingQueueMaterializeSuccess = PendingQueueHttpMaterializeResult
+    & Pick<PendingQueueMaterializeNextResult, 'custodyDeliveryStatuses'>;
+type PendingQueueSocketMaterializeResult = PendingQueueMaterializeSuccess | { ok: false; error: unknown };
 
 type PendingMaterializeAckSocket = Parameters<typeof emitSocketWithAck>[0]['socket'];
 
@@ -185,9 +195,9 @@ type PendingMaterializePayload = Readonly<{
     expectedRuntimeActivityRevision?: number;
     deliveryState?: 'provider';
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
-}>;
+}> & PendingClaimCustody;
 
 export type PendingQueueDeliveryBlockedReason = PendingDeliveryBlockedReason;
 
@@ -237,11 +247,6 @@ export function isAcceptedPendingQueueV2DeliveryNotFound(error: unknown): boolea
     return error instanceof PendingQueueAcceptedSettlementError && error.settlementError === 'not-found';
 }
 
-export type PendingQueueBlockedDelivery = Readonly<{
-    localId: string;
-    reason: PendingQueueDeliveryBlockedReason;
-}>;
-
 function buildSessionRunnerHttpHeaders(token: string, contentType?: 'application/json') {
     return {
         Authorization: `Bearer ${token}`,
@@ -249,10 +254,7 @@ function buildSessionRunnerHttpHeaders(token: string, contentType?: 'application
     };
 }
 
-/**
- * Reads the accepted-settlement overload contract without turning ordinary endpoint failures into
- * retry cadence. The typed response delay is authoritative; Retry-After is a compatibility fallback.
- */
+/** Reads the retry directive from accepted-settlement socket and HTTP overload responses. */
 export function readAcceptedPendingQueueV2DeliveryRetryDirective(
     error: unknown,
 ): AcceptedPendingQueueV2DeliveryRetryDirective | null {
@@ -268,6 +270,13 @@ export function readAcceptedPendingQueueV2DeliveryRetryDirective(
             ...(error.correlationId ? { correlationId: error.correlationId } : {}),
         };
     }
+    return readPendingQueueTransactionUnavailableRetryDirective(error);
+}
+
+/** Reads Pending's typed HTTP overload delay, with Retry-After for older responses. */
+function readPendingQueueTransactionUnavailableRetryDirective(
+    error: unknown,
+): AcceptedPendingQueueV2DeliveryRetryDirective | null {
     if (!error || typeof error !== 'object' || Array.isArray(error)) return null;
     const response = (error as { response?: unknown }).response;
     if (!response || typeof response !== 'object' || Array.isArray(response)) return null;
@@ -313,7 +322,7 @@ function readPendingMaterializePayload(payload: unknown): PendingMaterializePayl
     if (!payload || typeof payload !== 'object') {
         throw new Error('Invalid pending queue materialize payload');
     }
-    const record = payload as Record<string, unknown>;
+    const record = payload as Record<string, unknown> & PendingClaimCustody;
     if (typeof record.sid !== 'string') {
         throw new Error('Invalid pending queue materialize session id');
     }
@@ -325,6 +334,8 @@ function readPendingMaterializePayload(payload: unknown): PendingMaterializePayl
         ...(record.requestedLocalId === undefined
             ? {}
             : { requestedLocalId: requirePendingLocalId(record.requestedLocalId) }),
+        ...(record.custodyLocalIds ? { custodyLocalIds: record.custodyLocalIds } : {}),
+        ...(record.acceptedCustodyLocalIds ? { acceptedCustodyLocalIds: record.acceptedCustodyLocalIds } : {}),
         ...(typeof pendingVersion === 'number' && Number.isSafeInteger(pendingVersion) && pendingVersion >= 0
             ? { pendingVersion }
             : {}),
@@ -345,7 +356,7 @@ function readPendingMaterializePayload(payload: unknown): PendingMaterializePayl
         ...(Array.isArray(record.heldLocalIds) && record.heldLocalIds.every((id) => typeof id === 'string')
             ? { heldLocalIds: record.heldLocalIds }
             : {}),
-        ...(record.foregroundState === 'ready' || record.foregroundState === 'active_steerable' || record.foregroundState === 'active_unsteerable'
+        ...(isPendingForegroundState(record.foregroundState)
             ? { foregroundState: record.foregroundState }
             : {}),
     };
@@ -546,6 +557,7 @@ function parsePendingQueueV2Projection(value: unknown): PendingQueueV2Projection
 async function fetchPendingQueueV2List(params: {
     token: string;
     sessionId: string;
+    signal?: AbortSignal;
 }): Promise<unknown> {
     const serverUrl = resolveServerHttpBaseUrl();
     const response = await axios.get(
@@ -561,6 +573,7 @@ async function fetchPendingQueueV2List(params: {
 async function fetchPendingQueueV2Projection(params: {
     token: string;
     sessionId: string;
+    signal?: AbortSignal;
 }): Promise<PendingQueueV2ProjectionEntry[]> {
     return parsePendingQueueV2Projection(await fetchPendingQueueV2List(params));
 }
@@ -648,7 +661,7 @@ function buildPendingMaterializeBody(params: {
     expectedRuntimeActivityRevision?: number;
     deliveryStateOptIn?: boolean;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
 }): Record<string, unknown> {
     return {
@@ -701,7 +714,7 @@ function createAcceptedPendingSettlementAckSocket(
             if (event !== ACCEPTED_PENDING_SETTLEMENT_EVENT_V1) {
                 throw new Error(`Unexpected accepted pending settlement socket ACK event: ${event}`);
             }
-            const request = AcceptedPendingSettlementRequestV1Schema.parse(payload);
+            const request = AcceptedPendingSettlementRequestSchema.parse(payload);
             try {
                 return await target.emitWithAck(ACCEPTED_PENDING_SETTLEMENT_EVENT_V1, request);
             } catch (error) {
@@ -961,6 +974,17 @@ export async function listPendingQueueV2DeliveryStatusesFromServer(params: {
     }));
 }
 
+/** What each queued row asks for; null when the row names no readable action. */
+export async function listQueuedPendingQueueV2RequestedActionsFromServer(params: {
+    token: string;
+    sessionId: string;
+}): Promise<(PendingRequestedActionV1 | null)[]> {
+    const pending = await fetchPendingQueueV2Projection(params);
+    return pending
+        .filter((entry) => entry.deliveryStatus.status === 'queued')
+        .map((entry) => entry.requestedAction);
+}
+
 export async function listPendingQueueV2ProviderDeliveryLocalIdsFromServer(params: {
     token: string;
     sessionId: string;
@@ -971,17 +995,15 @@ export async function listPendingQueueV2ProviderDeliveryLocalIdsFromServer(param
         .map((entry) => entry.localId);
 }
 
-export async function readBlockedPendingQueueV2DeliveryByLocalIdFromServer(params: {
+export async function readPendingQueueV2DeliveryByLocalIdFromServer(params: {
     token: string;
     sessionId: string;
     localId: string;
-}): Promise<PendingQueueBlockedDelivery | null> {
+    signal?: AbortSignal;
+}): Promise<PendingDeliveryStatusV1 | null> {
     const localId = requirePendingLocalId(params.localId);
     const pending = await fetchPendingQueueV2Projection(params);
-    const entry = pending.find((candidate) => candidate.localId === localId);
-    return entry?.deliveryStatus.status === 'blocked'
-        ? { localId, reason: entry.deliveryStatus.reason }
-        : null;
+    return pending.find((entry) => entry.localId === localId)?.deliveryStatus ?? null;
 }
 
 export async function discardPendingQueueV2Messages(params: {
@@ -1011,27 +1033,108 @@ export async function discardPendingQueueV2Messages(params: {
     return discarded;
 }
 
+const PENDING_ENQUEUE_TIMEOUT_MS = 10_000;
+// The Pending route can make four attempts with up to two seconds of acquisition
+// and ten seconds in each transaction. Allow time for retry jitter and publishing.
+const FIRST_INPUT_ENQUEUE_TIMEOUT_MS = 60_000;
+// Leave room for several server attempts and proxy/network recovery.
+const DEFAULT_FIRST_INPUT_ADMISSION_BUDGET_MS = 180_000;
+
+/** Reads the delay hint for an ambiguous enqueue, or null for a definitive failure. */
+function readFirstInputEnqueueRetryAfterMs(error: unknown): number | null {
+    if (isPermanentRequestError(error) || !axios.isAxiosError<Record<string, unknown>>(error)) return null;
+    const { kind, statusCode, retryAfterMs } = classifyServerEndpointError(error);
+    if (kind === 'timeout' || kind === 'network' || (statusCode !== undefined && statusCode >= 400 && statusCode < 500)) {
+        return retryAfterMs ?? 0;
+    }
+    // Axios's Node adapter uses ERR_BAD_RESPONSE for a truncated HTTP body, without an HTTP status.
+    if (statusCode === undefined && error.code === 'ERR_BAD_RESPONSE' && error.message === 'stream has been aborted') return 0;
+    if (statusCode === undefined || statusCode < 500 || statusCode >= 600) return null;
+
+    const data = error.response?.data;
+    if (statusCode === 503 && data?.error === 'transaction-unavailable') {
+        return readPendingQueueTransactionUnavailableRetryDirective(error)?.retryAfterMs ?? 0;
+    }
+    // The Pending route's generic `internal` can hide a committed write or an
+    // exhausted database retry. A specific rejection code cannot be repaired by replaying bytes.
+    if (typeof data?.code === 'string' && data.code.length > 0) return null;
+    if (typeof data?.error === 'string' && data.error.length > 0 && data.error !== 'internal'
+        && data.error !== error.response?.statusText) return null;
+    return retryAfterMs ?? 0;
+}
+
+/** Retries only the prepared POST, sharing a hard deadline across requests and waits. */
+async function postPendingFirstInputWithinBudget(
+    post: (timeoutMs: number, signal: AbortSignal) => Promise<AxiosResponse<unknown>>,
+    lifecycleSignal: AbortSignal,
+): Promise<AxiosResponse<unknown>> {
+    lifecycleSignal.throwIfAborted();
+    // Larger delays overflow the runtime's signed 32-bit timer range.
+    const budgetMs = Math.min(2 ** 31 - 1, readPositiveIntEnv(
+        'HAPPIER_FIRST_INPUT_ADMISSION_BUDGET_MS', DEFAULT_FIRST_INPUT_ADMISSION_BUDGET_MS,
+    ));
+    const deadline = performance.now() + budgetMs;
+    const budget = new AbortController();
+    const signal = AbortSignal.any([lifecycleSignal, budget.signal]);
+    const timer = setTimeout(() => budget.abort(), budgetMs);
+    const exhausted = () => {
+        const message = `First input acknowledgement unconfirmed within the ${budgetMs} ms admission budget`;
+        logger.warnFile(`[pendingQueue] ${message}`);
+        return new Error(message);
+    };
+
+    try {
+        logger.infoFile('[pendingQueue] first input awaiting acknowledgement');
+        for (let attempt = 1; ; attempt++) {
+            lifecycleSignal.throwIfAborted();
+            const remaining = Math.ceil(deadline - performance.now());
+            if (remaining <= 0 || budget.signal.aborted) throw exhausted();
+            try {
+                const response = await post(Math.min(FIRST_INPUT_ENQUEUE_TIMEOUT_MS, remaining), signal);
+                signal.throwIfAborted();
+                return response;
+            } catch (error) {
+                lifecycleSignal.throwIfAborted();
+                if (budget.signal.aborted) throw exhausted();
+                const retryAfterMs = readFirstInputEnqueueRetryAfterMs(error);
+                if (retryAfterMs === null) throw error;
+                const delayMs = Math.max(retryAfterMs, computeManagedConnectionBackoffMs({
+                    attempt, minMs: 500, maxMs: PENDING_ENQUEUE_TIMEOUT_MS, jitterRatio: 0.2,
+                }));
+                if (delayMs >= deadline - performance.now()) throw exhausted();
+                await delayUnrefAbortable(delayMs, signal);
+            }
+        }
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Posts a Pending write and validates any terminal rejoin evidence returned by the server. */
 export async function enqueuePendingQueueV2MessageViaHttp(params: {
     token: string;
     sessionId: string;
     body: PendingQueueWriteBody;
+    firstInput?: Readonly<{ signal: AbortSignal }>;
 }): Promise<Readonly<{ didWrite: boolean | null; terminal: boolean; suppressed: boolean }>> {
     const localId = requirePendingLocalId(params.body.localId);
     const serverUrl = resolveServerHttpBaseUrl();
-    const response = await axios.post(
+    const post = (timeout: number, signal?: AbortSignal) => axios.post<unknown>(
         `${serverUrl}/v2/sessions/${encodeURIComponent(params.sessionId)}/pending`,
         params.body,
         {
             headers: buildSessionRunnerHttpHeaders(params.token, 'application/json'),
-            timeout: 10_000,
+            timeout,
+            ...(signal ? { signal } : {}),
         },
     );
-    const data = response?.data;
-    const terminal = data && typeof data === 'object' && (data as { terminal?: unknown }).terminal === true;
+    const response = params.firstInput
+        ? await postPendingFirstInputWithinBudget(post, params.firstInput.signal)
+        : await post(PENDING_ENQUEUE_TIMEOUT_MS);
+    const data = response?.data && typeof response.data === 'object' ? response.data as Record<string, unknown> : null;
+    const terminal = data?.terminal === true;
     if (terminal) {
-        const message = data && typeof data === 'object'
-            ? (data as { message?: unknown }).message
-            : null;
+        const message = data.message;
         const record = message && typeof message === 'object' && !Array.isArray(message)
             ? message as Record<string, unknown>
             : null;
@@ -1046,15 +1149,13 @@ export async function enqueuePendingQueueV2MessageViaHttp(params: {
             || !proofAction.success
             || proofAction.data.kind !== params.body.requestedAction.kind
         ) {
-            throw new Error('Invalid Pending enqueue terminal proof');
+            throw createInvalidResponseShapeError('Invalid Pending enqueue terminal proof');
         }
     }
     return {
-        didWrite: data && typeof data === 'object' && typeof (data as { didWrite?: unknown }).didWrite === 'boolean'
-            ? (data as { didWrite: boolean }).didWrite
-            : null,
+        didWrite: typeof data?.didWrite === 'boolean' ? data.didWrite : null,
         terminal,
-        suppressed: data && typeof data === 'object' && (data as { suppressed?: unknown }).suppressed === true,
+        suppressed: data?.suppressed === true,
     };
 }
 
@@ -1062,10 +1163,12 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
     socket: Socket<ServerToClientEvents, ClientToServerEvents>;
     sessionId: string;
     localId: string;
+    delivery?: 'terminal_handoff';
 }): Promise<{ didResolve: boolean; pendingQueueState?: KnownPendingQueueState; message?: PendingQueueMaterializedMessage | null }> {
     const localId = requirePendingLocalId(params.localId);
-    const payload = AcceptedPendingSettlementRequestV1Schema.parse({
-        v: 1, sessionId: params.sessionId, localId,
+    const handedOff = params.delivery === 'terminal_handoff';
+    const payload = AcceptedPendingSettlementRequestSchema.parse({
+        ...(handedOff ? { v: 2, outcome: "handed_off" } : { v: 1 }), sessionId: params.sessionId, localId,
     });
     let raw: unknown;
     try {
@@ -1080,7 +1183,8 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
         }
         throw new PendingQueueAcceptedSettlementAmbiguousError('transport_failure', error);
     }
-    const parsedAck = AcceptedPendingSettlementResponseV1Schema.safeParse(raw);
+    const responseSchema = handedOff ? AcceptedPendingSettlementResponseV2Schema : AcceptedPendingSettlementResponseV1Schema;
+    const parsedAck = responseSchema.safeParse(raw);
     if (!parsedAck.success) {
         throw new PendingQueueAcceptedSettlementAmbiguousError('malformed_ack', parsedAck.error);
     }
@@ -1095,7 +1199,7 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
     const pendingQueueState = readKnownPendingQueueState(ack);
     const didResolve = ack.didResolve;
     const message = 'message' in ack ? readMaterializedMessageFromAck(ack) : null;
-    if ((didResolve || 'message' in ack) && message?.localId !== localId) {
+    if (!handedOff && (didResolve || 'message' in ack) && message?.localId !== localId) {
         throw new PendingQueueAcceptedSettlementAmbiguousError(
             'malformed_ack', new Error('Accepted settlement acknowledgement does not prove the requested localId'),
         );
@@ -1264,9 +1368,9 @@ async function tryMaterializeNextViaSocket(params: {
     knownPendingVersion?: number;
     deliveryStateOptIn?: boolean;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
-}): Promise<PendingQueueSocketMaterializeResult> {
+} & PendingClaimCustody): Promise<PendingQueueSocketMaterializeResult> {
     try {
         const rawAck = await emitSocketWithAck<Record<string, unknown>>({
             socket: createPendingMaterializeAckSocket(params.socket),
@@ -1274,6 +1378,8 @@ async function tryMaterializeNextViaSocket(params: {
             payload: {
                 sid: params.sessionId,
                 ...(params.requestedLocalId ? { requestedLocalId: requirePendingLocalId(params.requestedLocalId) } : {}),
+                ...(params.custodyLocalIds ? { custodyLocalIds: params.custodyLocalIds } : {}),
+                ...(params.acceptedCustodyLocalIds ? { acceptedCustodyLocalIds: params.acceptedCustodyLocalIds } : {}),
                 ...(typeof params.expectedPendingVersion === 'number'
                     ? { expectedPendingVersion: params.expectedPendingVersion }
                     : typeof params.knownPendingVersion === 'number'
@@ -1332,6 +1438,8 @@ async function tryMaterializeNextViaSocket(params: {
             };
         }
         const pendingQueueState = readKnownPendingQueueState(rawAck);
+        const custodyDeliveryStatuses = readPendingCustodyDeliveryStatuses(rawAck.custodyDeliveryStatuses, params.custodyLocalIds);
+        const custodyReply = custodyDeliveryStatuses ? { custodyDeliveryStatuses } : {};
         if (rawAck.didMaterialize !== true) {
             const deferredReason = readPendingMaterializeDeferredReason(rawAck);
             const retryAfterMs = readPendingMaterializeRetryAfterMs(rawAck);
@@ -1339,6 +1447,7 @@ async function tryMaterializeNextViaSocket(params: {
             return {
                 ok: true,
                 didMaterialize: false,
+                ...custodyReply,
                 ...(pendingQueueState ? { pendingQueueState } : {}),
                 ...(deferredReason ? { deferredReason } : {}),
                 ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -1357,7 +1466,7 @@ async function tryMaterializeNextViaSocket(params: {
                 rawMessageRecord: readRawMaterializedMessageRecordFromAck(rawAck),
             });
         const runtimeActivityNotice = readRuntimeActivityNotice(rawAck);
-        return { ok: true, didMaterialize: true, localId, didWrite, message: providerDeliveryContractInvalid ? null : message, ...(providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}), ...(pendingQueueState ? { pendingQueueState } : {}), ...(runtimeActivityNotice ? { runtimeActivityNotice } : {}) };
+        return { ok: true, didMaterialize: true, localId, didWrite, message: providerDeliveryContractInvalid ? null : message, ...custodyReply, ...(providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}), ...(pendingQueueState ? { pendingQueueState } : {}), ...(runtimeActivityNotice ? { runtimeActivityNotice } : {}) };
     } catch (error) {
         if (isAuthenticationError(error)) {
             throw error;
@@ -1379,7 +1488,7 @@ async function tryMaterializeNextViaHttp(params: {
     expectedRuntimeActivityRevision?: number;
     deliveryStateOptIn?: boolean;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
 }): Promise<PendingQueueHttpMaterializeResult> {
     const serverUrl = resolveServerHttpBaseUrl();
@@ -1444,7 +1553,7 @@ export async function materializeNextPendingQueueV2MessageViaHttp(params: {
     expectedRuntimeActivityRevision?: number;
     deliveryStateOptIn?: boolean;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
 }): Promise<PendingQueueMaterializeNextResult> {
     const res = await tryMaterializeNextViaHttp({
@@ -1502,9 +1611,9 @@ export async function materializeNextPendingQueueV2Message(params: {
     knownPendingVersion?: number;
     deliveryStateOptIn?: boolean;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+    foregroundState?: PendingForegroundState;
     heldLocalIds?: readonly string[];
-}): Promise<PendingQueueMaterializeNextResult> {
+} & PendingClaimCustody): Promise<PendingQueueMaterializeNextResult> {
     const requestedLocalId = params.requestedLocalId === undefined
         ? undefined
         : requirePendingLocalId(params.requestedLocalId);
@@ -1527,6 +1636,8 @@ export async function materializeNextPendingQueueV2Message(params: {
             socket: connectedSocket,
             sessionId: params.sessionId,
             requestedLocalId: params.requestedLocalId,
+            custodyLocalIds: params.custodyLocalIds,
+            acceptedCustodyLocalIds: params.acceptedCustodyLocalIds,
             expectedPendingVersion: params.expectedPendingVersion,
             expectedRuntimeActivityRevision: params.expectedRuntimeActivityRevision,
             knownPendingVersion: params.knownPendingVersion,
@@ -1536,7 +1647,7 @@ export async function materializeNextPendingQueueV2Message(params: {
             heldLocalIds: params.heldLocalIds,
         })
         : null;
-    let res: PendingQueueSocketMaterializeResult | PendingQueueHttpMaterializeResult;
+    let res: PendingQueueMaterializeSuccess;
     if (socketRes?.ok) {
         res = socketRes;
     } else if (connectedSocket) {
@@ -1567,6 +1678,7 @@ export async function materializeNextPendingQueueV2Message(params: {
             didMaterialize: false,
             localId: null,
             didWrite: false,
+            ...(res.custodyDeliveryStatuses ? { custodyDeliveryStatuses: res.custodyDeliveryStatuses } : {}),
             ...(res.pendingQueueState ? { pendingQueueState: res.pendingQueueState } : {}),
             ...(res.deferredReason ? { deferredReason: res.deferredReason } : {}),
             ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
@@ -1577,6 +1689,7 @@ export async function materializeNextPendingQueueV2Message(params: {
         didMaterialize: true,
         localId: res.localId,
         didWrite: res.didWrite,
+        ...(res.custodyDeliveryStatuses ? { custodyDeliveryStatuses: res.custodyDeliveryStatuses } : {}),
         message: res.message,
         ...(res.providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}),
         ...(res.pendingQueueState ? { pendingQueueState: res.pendingQueueState } : {}),

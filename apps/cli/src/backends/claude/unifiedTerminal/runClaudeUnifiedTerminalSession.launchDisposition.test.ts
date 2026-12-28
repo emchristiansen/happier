@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as childProcess from 'child_process';
 import { spawn } from 'node:child_process';
 
@@ -12,7 +13,7 @@ import type {
   TerminalHostAdapter,
   TerminalHostHandle,
 } from '@/integrations/terminalHost/_types';
-import type { TerminalAttachmentInfo } from '@/terminal/attachment/terminalAttachmentInfo';
+import { readTerminalAttachmentInfo, writeTerminalAttachmentInfo, type TerminalAttachmentInfo } from '@/terminal/attachment/terminalAttachmentInfo';
 
 import { runClaudeUnifiedTerminalSession } from './runClaudeUnifiedTerminalSession';
 import { buildClaudeUnifiedTerminalSpawn } from './buildClaudeUnifiedTerminalSpawn';
@@ -23,7 +24,7 @@ import { launchOwnedTerminalProcess } from '@/terminal/runtime/ownedTerminalProc
 import { prepareOwnedTerminalSpawn } from '@/terminal/runtime/terminalLaunchSpec';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 import { isPidAlive, waitForProcessExit } from '@/testkit/process/spawn';
-import { reloadConfiguration } from '@/configuration';
+import { configuration, reloadConfiguration } from '@/configuration';
 import { createClaudeProviderActivityLedger } from '../providerActivity/createClaudeProviderActivityLedger';
 import { createClaudeProviderRuntimeActivityAdapter } from '../providerActivity/createClaudeProviderRuntimeActivityAdapter';
 import type { SessionHookData } from '../utils/startHookServer';
@@ -32,6 +33,9 @@ import { resolveClaudeRemoteLaunchErrorDisposition } from '../claudeRemoteLaunch
 import { createSessionRuntimeActivity } from '@/session/runtimeActivity/createSessionRuntimeActivity';
 import { createFakeControlPort } from './tuiControls/fakeControlPort';
 import { resolveTerminalPromptWriteBudget } from '@/agent/runtime/terminal/injection/promptWriteTimeout';
+import { ClaudeUnifiedTerminalHostDeadError } from './createClaudeUnifiedController';
+import { createHerdrCoreTerminalHostAdapter } from '@/integrations/herdrCore/adapter';
+import { isClaudeUnifiedTerminalRuntimeIssueError } from './surfaceClaudeUnifiedTerminalRuntimeIssue';
 
 vi.mock('child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('child_process')>();
@@ -105,6 +109,26 @@ function baseOptions(
     }),
   };
 }
+
+it.runIf(process.platform !== 'win32')('retires a saved borrowed Core attachment whose exact native client has exited', async () => {
+  const identity = { terminalId: 't1', sessionName: 'adopted-t1-123-456', socketPath: '/tmp/test-core.sock' };
+  const savedHandle = { ...existingHandle, kind: 'herdr_core', ...identity, paneId: identity.terminalId } as const;
+  const target = { happyHomeDir: configuration.happyHomeDir, sessionId: 'saved-borrowed-core-client' };
+  await writeTerminalAttachmentInfo({
+    ...target, lifecycle: 'borrowed', attachmentId,
+    handle: { ...savedHandle, attachmentId },
+    terminal: { mode: 'herdr_core', herdrCore: identity },
+    nativeClientProcess: { pid: 2_147_483_647, processInstanceFingerprint: 'former-native-client' },
+  });
+  const adapter = createAdapter({ createOrAttachHost: vi.fn(async () => { throw new Error('test launch boundary'); }) });
+  await expect(runClaudeUnifiedTerminalSession({
+    ...baseOptions(adapter, new AbortController()),
+    happySessionId: target.sessionId,
+    readTerminalHostAttachmentInfo: async () => await readTerminalAttachmentInfo(target),
+  })).rejects.toThrow('test launch boundary');
+  await expect(readTerminalAttachmentInfo(target)).resolves.toBeNull();
+  expect(adapter.dispose).not.toHaveBeenCalled();
+});
 
 describe('runClaudeUnifiedTerminalSession launch disposition', () => {
   it.each([
@@ -291,6 +315,89 @@ describe('runClaudeUnifiedTerminalSession launch disposition', () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+  it.runIf(process.platform !== 'win32').each(['unexpected-exit', 'expected-prompt-input-exit'] as const)(
+    'retires tasks when an independently hosted provider exits while its pane stays alive (%s)', async outcome => {
+    vi.stubEnv('HAPPIER_CLAUDE_UNIFIED_TERMINAL_HOST_LIVENESS_POLL_MS', '1000');
+    reloadConfiguration();
+    const providerInvocation = { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] };
+    const provider = spawn(providerInvocation.command, providerInvocation.args, { stdio: 'ignore' });
+    const providerPid = provider.pid;
+    const abortController = new AbortController();
+    const ledger = createClaudeProviderActivityLedger();
+    ledger.apply({ type: 'started', sessionId: 'claude-resume-id', taskId: 'background-child' });
+    const states: string[] = [];
+    const runtimeActivityAdapter = createClaudeProviderRuntimeActivityAdapter({
+      providerActivityLedger: ledger,
+      contributionHandle: {
+        report: async snapshot => { states.push(snapshot.state); },
+        markUnknown: async () => { states.push('unknown'); },
+        dispose: async () => {},
+      },
+    });
+    let observationStarted = false;
+    let liveProviderProbes = 0;
+    let hook: ((data: SessionHookData) => void) | undefined;
+    const terminalEvents: Array<{ reason: string; source: string }> = [];
+    const thinking: boolean[] = [];
+    const adapter = createAdapter({
+      captureInputState: async () => ({ stable: true, currentInput: 'What would you like to work on?\n> ', observedAt: Date.now() }),
+      // The terminal-host boundary reports the native argv. Process identity and exit
+      // remain real OS observations inside the production liveness bridge.
+      evaluateLiveness: async () => {
+        if (observationStarted && provider.exitCode === null && provider.signalCode === null) liveProviderProbes += 1;
+        return {
+          paneAlive: true, observedAt: Date.now(),
+          paneForegroundProcesses: providerPid && provider.exitCode === null && provider.signalCode === null
+            ? [{ pid: providerPid, argv: [providerInvocation.command, ...providerInvocation.args] }]
+            : [],
+        };
+      },
+    });
+    const session = runClaudeUnifiedTerminalSession({
+      ...baseOptions(adapter, abortController),
+      path: tmpdir(), happySessionId: undefined, createController: undefined,
+      buildSpawn: async () => ({ spawnArgv: [providerInvocation.command, ...providerInvocation.args], spawnEnv: {}, providerInvocation }),
+      subscribeClaudeSessionHooks: callback => { hook = callback; return () => {}; },
+      providerActivityLedger: ledger, runtimeActivityAdapter,
+      onThinkingChange: value => { thinking.push(value); },
+      onPromptTurnTerminal: event => { terminalEvents.push(event); },
+      onWorkflowActivityObserverReady: () => {
+        observationStarted = true;
+        hook?.({ hook_event_name: 'UserPromptSubmit', session_id: 'claude-resume-id', prompt: 'continue' });
+      },
+    });
+    const settled = session.then(() => undefined, (error: unknown) => error);
+    try {
+      expect(providerPid).toBeDefined();
+      // A second live probe establishes that the monitor has already captured the
+      // first probe's PID/fingerprint before the independent provider exits.
+      await vi.waitFor(() => expect(liveProviderProbes).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+      expect(thinking).toContain(true);
+      expect(ledger.getActiveProviderTaskCount()).toBe(1);
+      if (outcome === 'expected-prompt-input-exit') {
+        hook?.({ hook_event_name: 'SessionEnd', session_id: 'claude-resume-id', reason: 'prompt_input_exit' });
+        expect(ledger.getActiveProviderTaskCount()).toBe(1);
+      }
+      provider.kill();
+      expect(await waitForProcessExit(providerPid!)).toBe(true);
+      const error = await settled;
+      if (outcome === 'unexpected-exit') {
+        expect(error).toBeInstanceOf(ClaudeUnifiedTerminalHostDeadError);
+        expect(resolveClaudeRemoteLaunchErrorDisposition({ error, exitReason: null, runtimeTerminationStarted: false })).toBe('surface');
+        expect(isClaudeUnifiedTerminalRuntimeIssueError(error)).toBe(true);
+        expect(terminalEvents).toMatchObject([{ reason: 'process-exited', source: 'claude_local_process_exit' }]);
+      } else expect(error).toBeUndefined();
+      expect(thinking.at(-1)).toBe(false);
+      expect(ledger.getActiveProviderTaskCount()).toBe(0);
+      expect(states.at(-1)).toBe('idle');
+    } finally {
+      abortController.abort();
+      await killProcessTree(provider);
+      await settled;
+      vi.unstubAllEnvs();
+      reloadConfiguration();
+    }
+  });
   it.each(['expected-exit', 'confirmed-death', 'inconclusive'] as const)(
     'retains provider tasks when host exit cannot prove native provider exit (%s)',
     async (outcome) => {
@@ -333,10 +440,12 @@ describe('runClaudeUnifiedTerminalSession launch disposition', () => {
           abortController.abort();
         }
         const error = await settled;
-        if (outcome === 'confirmed-death') expect(error).toMatchObject({ errors: [
-          { code: 'claude_unified_terminal_host_dead' }, { code: 'claude_native_provider_exit_unverified' },
-        ] });
-        else expect(error).toBeUndefined();
+        if (outcome === 'confirmed-death') {
+          expect(error).toMatchObject({ errors: [
+            { code: 'claude_unified_terminal_host_dead' }, { code: 'claude_native_provider_exit_unverified' },
+          ] });
+          expect(resolveClaudeRemoteLaunchErrorDisposition({ error, exitReason: null, runtimeTerminationStarted: false })).toBe('preserve-resume-and-exit');
+        } else expect(error).toBeUndefined();
         expect(ledger.getActiveProviderTaskCount()).toBe(1);
       } finally {
         abortController.abort();
@@ -437,6 +546,48 @@ describe('runClaudeUnifiedTerminalSession launch disposition', () => {
     expect(ledger.getActiveProviderTaskBlockers().map(task => task.taskId)).toEqual(['old-child', 'replacement-child']);
     logger.flushSync();
     expect(await readFile(logger.logFilePath, 'utf8')).toContain('owned-child-cleanup-unverified');
+  });
+  it.runIf(process.platform !== 'win32')('gives the provider started in a borrowed terminal the identity variables its host declares', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'happier-claude-borrowed-terminal-env-'));
+    const envPath = join(directory, 'provider-env.json');
+    const fakeClaude = join(directory, 'fake-claude.cjs');
+    await writeFile(fakeClaude, `require('node:fs').writeFileSync(${JSON.stringify(envPath)}, JSON.stringify(process.env));`);
+    vi.stubEnv('HC_TERMINAL_ID', 't7');
+    vi.stubEnv('HC_TERMINAL_SOCKET', '/run/hc/default.sock');
+    vi.stubEnv('HC_SCOPE', 'default');
+    const herdrCore = createHerdrCoreTerminalHostAdapter({ socketPath: null, actionTimeoutMs: 1_000 });
+    const abortController = new AbortController();
+    try {
+      await runClaudeUnifiedTerminalSession({
+        ...baseOptions(createAdapter({ providerTerminalEnvKeys: herdrCore.providerTerminalEnvKeys }), abortController),
+        path: directory,
+        createController: undefined,
+        buildSpawn: (params) => buildClaudeUnifiedTerminalSpawn({
+          ...params,
+          deps: {
+            resolveClaudeCliPath: () => fakeClaude,
+            isClaudeCliJavaScriptFile: () => false,
+            ensureClaudeJsRuntimeExecutable: async () => process.execPath,
+            terminalLaunchSpecRunnerPath: fileURLToPath(new URL('../../../../scripts/terminal_launch_spec_runner.cjs', import.meta.url)),
+            resolveCommandInvocation: ({ args }) => ({ command: process.execPath, args: [fakeClaude, ...args] }),
+          },
+        }),
+        currentTerminalHost: { handle: existingHandle, lifecycle: 'borrowed' },
+        persistTerminalHostAttachmentInfo: async () => {},
+        removeTerminalHostAttachmentInfo: async () => {},
+        onTerminalHostReady: async () => {
+          await vi.waitFor(async () => { await stat(envPath); }, { timeout: 10_000 });
+          abortController.abort();
+        },
+      }).catch(() => undefined);
+      const providerEnv = JSON.parse(await readFile(envPath, 'utf8')) as Record<string, string>;
+      expect(providerEnv).toMatchObject({
+        HC_TERMINAL_ID: 't7', HC_TERMINAL_SOCKET: '/run/hc/default.sock', HC_SCOPE: 'default',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
   it('keeps confirmed provider exit idle when borrowed attachment release fails, with default diagnostics', async () => {
     logger.infoFile('Borrowed terminal cleanup regression started');
@@ -835,6 +986,48 @@ describe('runClaudeUnifiedTerminalSession launch disposition', () => {
     expect(adoptExistingHost).toHaveBeenCalledWith(existingHandle);
     expect(createOrAttachHost).not.toHaveBeenCalled();
     expect(onProviderLaunchStarting).not.toHaveBeenCalled();
+  });
+
+  it('adopts a saved agent-manager host through its own adapter when the preferred host differs', async () => {
+    const abortController = new AbortController();
+    const agentManagerHandle: TerminalHostHandle & Readonly<{ attachmentId: TerminalAttachmentId }> = {
+      attachmentId,
+      kind: 'agent_manager',
+      sessionName: 'am_0123abcd',
+      paneId: '@7',
+      socketPath: '/tmp/tmux-501/agentmgr',
+      terminalId: '0123abcd',
+      attachMetadata: { ...existingHandle.attachMetadata, topology: 'exclusive' },
+    };
+    const adoptExistingHost = vi.fn(async () => {
+      abortController.abort();
+      return agentManagerHandle;
+    });
+    const agentManagerAdapter = createAdapter({ kind: 'agent_manager', adoptExistingHost });
+    const tmuxAdapter = createAdapter();
+    const resolveHostAdapter = vi.fn(async (preference: string) => ({
+      status: 'resolved' as const,
+      adapter: preference === 'agent_manager' ? agentManagerAdapter : tmuxAdapter,
+      reason: 'test',
+    }));
+
+    await runClaudeUnifiedTerminalSession({
+      ...baseOptions(tmuxAdapter, abortController),
+      resolveHostAdapter,
+      expectedExistingTerminalHostAttachmentId: attachmentId,
+      readTerminalHostAttachmentInfo: async () => ({
+        ...existingAttachment,
+        handle: agentManagerHandle,
+        terminal: {
+          mode: 'agent_manager',
+          agentManager: { sessionName: 'am_0123abcd', socketPath: '/tmp/tmux-501/agentmgr', terminalId: '0123abcd', paneId: '@7' },
+        },
+      }),
+    });
+
+    expect(resolveHostAdapter).toHaveBeenCalledWith('agent_manager');
+    expect(adoptExistingHost).toHaveBeenCalledWith(agentManagerHandle);
+    expect(tmuxAdapter.createOrAttachHost).not.toHaveBeenCalled();
   });
 
   it('reports one provider launch immediately before a fresh create with spawn argv', async () => {

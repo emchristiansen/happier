@@ -1,3 +1,8 @@
+import {
+  CLAUDE_CONTINUE_FLAGS,
+  findClaudeSessionOption,
+  readExplicitClaudeResumeSessionIdFromArgs,
+} from '@/backends/claude/utils/claudeResumeArgs';
 import { createClaudeReadyHandler } from '../ready/createClaudeReadyHandler';
 import { createClaudePendingAwareInputConsumer } from '../createClaudePendingAwareInputConsumer';
 import { PendingQueueMaterializationAuthError } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
@@ -8,6 +13,7 @@ import { createClaudeSessionTranscriptProjector } from '../localControl/createCl
 import { createClaudeWorkflowActivitySourceForSession } from '../workflows/createClaudeWorkflowActivitySourceForSession';
 import { createWorkflowAgentTranscriptRegistrar } from '../remote/sidechains/createWorkflowAgentTranscriptRegistrar';
 import type { ClaudeRemoteSubagentFileCollector } from '../remote/sidechains/claudeRemoteSubagentFileCollector';
+import { isClaudeUnifiedTerminalHostKind, type ClaudeUnifiedTerminalHostKind } from '../remote/claudeRemoteMetaState';
 import type { NormalizedProviderUsageLimitDetailsV1 } from '../connectedServices/mapClaudeRateLimitEventToUsageDetails';
 import { adoptClaudePermissionModeFromMetadata } from '../utils/syncPermissionModeFromMetadata';
 import {
@@ -16,6 +22,7 @@ import {
   surfaceClaudeRuntimeAuthFailure,
   surfaceClaudeRateLimitRuntimeIssue,
 } from '../connectedServices/surfaceClaudeRuntimeIssues';
+import { isClaudeSidechainRuntimeEvidence } from '../utils/sessionHookAttribution';
 import {
   createClaudeInFlightSteerCapabilityPublisher,
   type ClaudeInFlightSteerAvailabilitySnapshot,
@@ -99,6 +106,7 @@ type ParkedUnifiedTerminalMessage = Readonly<{
   maxUserMessageSeq: number | null;
   userMessageLocalIds: readonly string[];
   providerAcceptancePending?: boolean;
+  providerPromptMeta?: unknown;
   pendingProviderAction?: import('@/agent/runtime/modeMessageQueue').PendingProviderAction;
   pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
 }>;
@@ -111,25 +119,6 @@ type InFlightStartupMessage = Readonly<{
   providerMessage: string;
   launchAttempt: number;
 }>;
-
-function readClaudeResumeSessionId(claudeArgs: readonly string[]): string | null {
-  for (let index = 0; index < claudeArgs.length; index += 1) {
-    const arg = claudeArgs[index];
-    if (arg === '--resume' || arg === '-r') {
-      const value = claudeArgs[index + 1];
-      return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-    }
-    if (typeof arg === 'string' && (arg.startsWith('--resume=') || arg.startsWith('-r='))) {
-      const value = arg.slice(arg.indexOf('=') + 1).trim();
-      return value.length > 0 ? value : null;
-    }
-  }
-  return null;
-}
-
-function hasClaudeContinueArg(claudeArgs: readonly string[]): boolean {
-  return claudeArgs.some((arg) => arg === '--continue' || arg === '-c');
-}
 
 function areSameUserMessageLocalIds(a: readonly string[], b: readonly string[] | null | undefined): boolean {
   const rhs = b ?? [];
@@ -224,7 +213,7 @@ function asStandaloneUnifiedMode(mode: EnhancedMode): EnhancedMode {
   };
 }
 
-function readActiveUnifiedTerminalHost(session: Session): 'tmux' | 'zellij' | 'herdr' | null {
+function readActiveUnifiedTerminalHost(session: Session): ClaudeUnifiedTerminalHostKind | null {
   const activeHost = readClaudeActiveUnifiedTerminalHost({
     terminalRuntime: session.terminalRuntime,
     metadata: session.client.getMetadataSnapshot?.(),
@@ -235,7 +224,7 @@ function readActiveUnifiedTerminalHost(session: Session): 'tmux' | 'zellij' | 'h
   const requested = session.terminalRuntime?.requested;
   if (session.terminalRuntime?.mode === 'plain'
     && !session.terminalRuntime.fallbackReason
-    && (requested === 'tmux' || requested === 'zellij' || requested === 'herdr')) {
+    && isClaudeUnifiedTerminalHostKind(requested)) {
     return requested;
   }
   return null;
@@ -245,7 +234,7 @@ function resolveCurrentTerminalHost(session: Session): Readonly<{
   handle: import('@/integrations/terminalHost/_types').TerminalHostHandle;
   lifecycle: 'owned' | 'borrowed';
 }> | null {
-  if (session.terminalRuntime?.mode !== 'herdr') return null;
+  if (!session.terminalRuntime) return null;
   const terminal = buildTerminalMetadataFromRuntimeFlags(session.terminalRuntime);
   const handle = terminal ? buildTerminalHostHandleFromAttachmentMetadata(terminal) : null;
   const lifecycle = resolveInheritedTerminalHostLifecycle({ terminal, startedBy: session.startedBy });
@@ -344,7 +333,7 @@ export async function claudeUnifiedTerminalLauncher(
     }
   }
   let turnInterrupt: (() => Promise<void>) | null = null;
-  const initialPrompt = extractClaudeTerminalInitialPrompt(session.claudeArgs);
+  const initialPrompt = extractClaudeTerminalInitialPrompt(session.claudeArgs, session.initialPrompt);
   let initialPromptPending = typeof initialPrompt.prompt === 'string';
   // Centralized Claude Dynamic Workflow ACTIVITY source (CWF2/CWF3/CWF4). Built at the launcher
   // (which owns credentials + stored-content encryption) and handed to the projector, which feeds it
@@ -379,6 +368,7 @@ export async function claudeUnifiedTerminalLauncher(
     pushSender: session.pushSender,
     waitingForCommandLabel: 'Claude',
     logPrefix: '[unified]',
+    transcriptOrder: transcriptProjector,
     getPending: () => null,
     getQueueSize: () => session.queue.size(),
     hasOnlyBlockedPendingWork: () => session.client.hasOnlyBlockedPendingWork?.() === true,
@@ -520,16 +510,23 @@ export async function claudeUnifiedTerminalLauncher(
     if (turnInterrupt) {
       try {
         await turnInterrupt();
-        await binding.recordPromptTurnCancelled();
-        session.abortCurrentTaskTurn();
-        session.client.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
-        return true;
       } catch (error) {
         logger.debug('[unified]: failed to interrupt Claude terminal turn; keeping unified host alive', error);
         await binding.recordPromptTurnCancelled();
         session.abortCurrentTaskTurn();
         return true;
       }
+      await binding.recordPromptTurnCancelled();
+      session.abortCurrentTaskTurn();
+      try {
+        await transcriptProjector.runInOrder(async () => {
+          if (!session.client.enqueueSessionEvent) throw new Error('Transcript journal admission is unavailable');
+          await session.client.enqueueSessionEvent({ type: 'message', message: 'Aborted by user' });
+        });
+      } catch (error) {
+        logger.warnFile('[unified]: failed to admit the abort notice', { error });
+      }
+      return true;
     }
     logger.debug('[unified]: UI abort requested before Claude terminal turn interrupt handler was ready');
     await binding.recordPromptTurnCancelled();
@@ -620,6 +617,7 @@ export async function claudeUnifiedTerminalLauncher(
         mode: batch.mode,
         maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
         userMessageLocalIds: [localId],
+        providerPromptMeta: batch.providerPromptMeta,
         ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
         ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
         ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
@@ -663,6 +661,7 @@ export async function claudeUnifiedTerminalLauncher(
     await replaySeedRetirement.drain();
     const resolution = await resolveClaudeQueuedPromptForDispatch({
       sessionClient: session.client,
+      sessionDirectory: session.path,
       batch,
       didBootstrap: didReplaySeedBootstrap,
     });
@@ -846,6 +845,7 @@ export async function claudeUnifiedTerminalLauncher(
       session.queue.unshift(inFlight.batch.message, inFlight.batch.mode, {
         userMessageSeq: inFlight.batch.maxUserMessageSeq,
         userMessageLocalIds: inFlight.batch.userMessageLocalIds,
+        providerPromptMeta: inFlight.batch.providerPromptMeta,
         ...(inFlight.batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
         ...(inFlight.batch.pendingProviderAction
           ? { pendingProviderAction: inFlight.batch.pendingProviderAction }
@@ -908,11 +908,11 @@ export async function claudeUnifiedTerminalLauncher(
         : initialPrompt.claudeArgs;
     unifiedTerminalLaunchAttempt += 1;
     const launchAttempt = unifiedTerminalLaunchAttempt;
-    const resumeSessionId = readClaudeResumeSessionId(claudeArgs);
+    const resumeSessionId = readExplicitClaudeResumeSessionIdFromArgs(claudeArgs);
     const startupLifecycle = await prepareClaudeUnifiedStartupLifecycle({
       intent: resumeSessionId
         ? { kind: 'resume_native', providerSessionId: resumeSessionId }
-        : hasClaudeContinueArg(claudeArgs)
+        : findClaudeSessionOption(claudeArgs, CLAUDE_CONTINUE_FLAGS) !== null
           ? { kind: 'continue_native' }
           : { kind: 'new_session' },
       binding,
@@ -995,11 +995,12 @@ export async function claudeUnifiedTerminalLauncher(
       ...binding.sessionOptions,
       onProviderEvent: () => session.client.sessionTurnLifecycle?.observeProviderTurnEvent(),
       readProviderSessionId: () => session.sessionId,
-      onHistoricalMessage: async (message) => {
-        if (binding.shouldSuppressTranscriptMessage(message)) return;
-        await transcriptProjector.observeCommitted(message);
-      },
       onProviderProcessExit: () => { providerExitObserved = true; },
+      prepareHistoricalMessages: (messages) => transcriptProjector.prepareCommitted((function* () {
+        for (const message of messages) {
+          if (!binding.shouldSuppressTranscriptMessage(message)) yield message;
+        }
+      })()),
       onProviderLaunchStarting: () => startupLifecycle.onProviderLaunchStarting(),
       onProviderSessionStarted: () => {
         startupLifecycle.onProviderSessionStarted();
@@ -1165,6 +1166,7 @@ export async function claudeUnifiedTerminalLauncher(
           mode,
           maxUserMessageSeq: batch.maxUserMessageSeq,
           userMessageLocalIds: batch.userMessageLocalIds,
+          providerPromptMeta: batch.providerPromptMeta,
           ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
           ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
           ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
@@ -1239,17 +1241,21 @@ export async function claudeUnifiedTerminalLauncher(
       onUsageLimitDetails: surfaceRateLimit,
       onQuotaEvidence: (windows, capture) => recordClaudeRateLimitQuotaEvidence(session, windows, '[unified-terminal]', capture),
       onRuntimeAuthFailureEvent: async (error) => {
-        try {
-          const surfaced = await surfaceClaudeRuntimeAuthFailure(session, error, '[unified]');
-          if (surfaced) {
-            lastSurfacedRuntimeAuthFailureAtMs = Date.now();
-            lastSurfacedRuntimeAuthRecoveryWillContinue = isClaudeRuntimeAuthRecoveryContinuing(error);
-          }
-        } finally {
-          binding.notePromptTurnTerminal();
+        const surfacing = surfaceClaudeRuntimeAuthFailure(session, error, '[unified]');
+        // The refused turn has ended; the report below can settle during a later turn.
+        if (!isClaudeSidechainRuntimeEvidence(error)) binding.notePromptTurnTerminal();
+        if (await surfacing) {
+          lastSurfacedRuntimeAuthFailureAtMs = Date.now();
+          lastSurfacedRuntimeAuthRecoveryWillContinue = isClaudeRuntimeAuthRecoveryContinuing(error);
         }
       },
       onPromptTurnTerminal: surfacePromptTurnTerminal,
+      onPendingDeliveryDelayed: () => {
+        session.client.sendSessionEvent({
+          type: 'message',
+          message: "Happier is still waiting for Claude's terminal to finish handling a message. Pending delivery may be delayed. Check the terminal before retrying.",
+        });
+      },
       onTerminalInjectionFailure: surfaceGenerationTerminalRuntimeIssue,
       onTerminalHostReady: async ({ handle, lifecycle, terminal, stopTerminalHostForExplicitStop }) => {
         if (lifecycle === 'owned' && handle.attachmentId) {

@@ -38,7 +38,7 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         });
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
         const common = { actorUserId: account.id, sessionId: session.id };
-        const trustedPublisherFence = { ...binding, committedFence: registered.committedFence };
+        const trustedPublisherFence = { ...binding, publisherGeneration: registered.publisherGeneration };
         const enqueue = async (localId: string) => {
             await expect(enqueuePendingMessage({
                 ...common, localId, ciphertext: `cipher-${localId}`, messageRole: "user",
@@ -175,7 +175,7 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             });
             expect(registered.status).toBe("registered");
             if (registered.status !== "registered") throw new Error("expected successor registration");
-            fence = { ...f.binding, committedFence: registered.committedFence };
+            fence = { ...f.binding, publisherGeneration: registered.publisherGeneration };
         }
         const materialize = () => materializeNextPendingMessageForCurrentPublisher({
             ...f.common, trustedPublisherFence: fence, foregroundState: "ready", deliveryTiming: "after_foreground_ready",

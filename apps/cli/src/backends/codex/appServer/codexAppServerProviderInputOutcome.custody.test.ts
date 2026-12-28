@@ -123,6 +123,9 @@ vi.mock('@/api/session/connection/createSessionSocketTransport', () => ({
 
 vi.mock('@/api/session/mutations/createSessionMutationOutbox', () => ({
   createSessionMutationOutbox: (params: CreateSessionMutationOutboxParams): SessionMutationOutbox => ({
+    enqueueAcceptedPendingSettlement: async () => { throw new Error("Unexpected queued settlement"); },
+    enqueueLiveTranscriptMessages: async () => { throw new Error("Unexpected live transcript batch"); },
+    enqueueRecoveredTranscriptMessages: async () => { throw new Error("Unexpected recovered transcript batch"); },
     enqueueAgentStateRequestSettlement: async () => ({ persisted: true, delivered: true }),
     // A delivered turn mutation publishes its turn, which accepted primary-turn Pending awaits.
     enqueueSessionTurn: async (mutation) => {

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpc';
 import { createRpcCallError } from '@/sync/runtime/rpcErrors';
 import { createMachineFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { createProjectForSessionResolver } from '@/sync/runtime/orchestration/projectForSessionResolver';
 import type { SessionMachineTargetState } from './sessionMachineTarget';
 
 const getStateSpy = vi.fn();
@@ -16,6 +18,26 @@ vi.mock('@/sync/domains/state/storage', async () => {
 });
 
 describe('sessionMachineTarget', () => {
+    it('keeps a saved workspace distinct from its unpadded sibling for inactive resume', async () => {
+        const { resolveMachineControlTargetForSessionFromState } = await import('./sessionMachineTarget');
+        const machine = createMachineFixture({ id: 'm1' });
+        const workspace = '/repo/workspace ';
+        const session = createSessionFixture({
+            id: 's1',
+            active: false,
+            metadata: { ...createSessionFixture().metadata!, machineId: machine.id, path: workspace },
+        });
+        const sessions = { [session.id]: session };
+        const getProjectForSession = createProjectForSessionResolver(sessions);
+
+        expect(getProjectForSession(session.id)?.key.path).toBe(workspace);
+        expect(resolveMachineControlTargetForSessionFromState({
+            sessions,
+            machines: { [machine.id]: machine },
+            getProjectForSession,
+        }, session.id)).toMatchObject({ machineId: machine.id, basePath: workspace });
+    });
+
     it.each(['replacement', 'locality'] as const)('does not recover an old workspace on a %s target', async (kind) => {
         const { resolveMachineControlTargetForSessionFromState } = await import('./sessionMachineTarget');
         const current = createMachineFixture({ id: 'machine-new' });
@@ -305,6 +327,33 @@ describe('sessionMachineTarget', () => {
             ...input,
             requestPath: '/home/coder/project-sibling/report.md',
         })).toBe('/home/coder/project-sibling/report.md');
+        expect(resolveMachinePathFromSessionBase({
+            ...input,
+            requestPath: '/tmp/output.md',
+        })).toBe('/tmp/output.md');
+        // The daemon resolves dot segments after the workspace root has been mapped.
+        expect(resolveMachinePathFromSessionBase({
+            ...input,
+            requestPath: '/home/coder/project/../artifacts/output.md',
+        })).toBe('C:\\Users\\alice\\project\\..\\artifacts\\output.md');
+        expect(resolveMachinePathFromSessionBase({
+            ...input,
+            requestPath: '../artifacts/output.md',
+        })).toBe('C:\\Users\\alice\\project\\../artifacts/output.md');
+    });
+
+    it('maps Windows parent paths onto a POSIX machine root while preserving outside absolute targets', async () => {
+        const { resolveMachinePathFromSessionBase } = await import('./sessionMachineTarget');
+        const input = { basePath: '/srv/workspace', agentBasePath: 'C:\\Agent\\Workspace' };
+
+        expect(resolveMachinePathFromSessionBase({
+            ...input,
+            requestPath: 'c:/agent/workspace/../artifacts/output.md',
+        })).toBe('/srv/workspace/../artifacts/output.md');
+        expect(resolveMachinePathFromSessionBase({
+            ...input,
+            requestPath: 'D:\\artifacts\\output.md',
+        })).toBe('D:\\artifacts\\output.md');
     });
 
     it('falls back to project key metadata for inactive sessions', async () => {

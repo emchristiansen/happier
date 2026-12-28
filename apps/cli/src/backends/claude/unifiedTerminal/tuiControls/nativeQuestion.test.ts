@@ -35,8 +35,284 @@ const fruitAnswers = { 'Which probe fruits?': ['Apple', 'Pear'], 'Which probe si
 const focus = (screen: string, from: string, to: string) => screen.replace(`❯ ${from}`, `  ${from}`).replace(`  ${to}`, `❯ ${to}`);
 const controls = { isCurrent: () => true, wait: async () => undefined, settleMs: 0, verifyPollIntervalMs: 1, verifyPollTimeoutMs: 2 };
 
+const compactAsk = (header: string, rows: string[], hint: string) => [
+  '─'.repeat(80),
+  `  Ask${header}`,
+  '',
+  ...rows,
+  '',
+  `  ↑/↓ to navigate · ${hint} · esc to cancel`,
+].join('\n');
+
+it('matches a compact Ask form to its hook payload', () => {
+  const prompt = compactAsk(' · Header Color', [
+    '  │ Which probe color?',
+    '  ❯ 1. Amber',
+    '       Warm amber probe color.',
+    '    2. Blue',
+    '       Cool blue probe color.',
+    '    3. Type something else',
+  ], 'enter to select');
+  const screen = parseClaudeScreenState(prompt);
+  expect(screen.unrecognizedConfirmationDialogVisible).toBe(false);
+  expect(screen.nativeQuestionPresentation).not.toBeNull();
+  expect(matchesClaudeNativeQuestionScreen(screen.nativeQuestionPresentation!, questions)).toBe(true);
+  expect(matchesClaudeNativeQuestionScreen(screen.nativeQuestionPresentation!, [
+    { ...questions[0]!, question: 'Which different color?' },
+  ])).toBe(false);
+  const clipped = parseClaudeScreenState(prompt.slice(prompt.indexOf('  │ Which')));
+  expect(clipped.nativeQuestionPresentation).toMatchObject({ kind: 'question', tabs: null });
+  expect(matchesClaudeNativeQuestionScreen(clipped.nativeQuestionPresentation!, questions)).toBe(true);
+});
+
+it('submits a single compact multi-select question through its inline Submit row', async () => {
+  const prompt = compactAsk(' · Header Color', [
+    '  Which probe color?',
+    '  ❯ 1. [ ] Amber',
+    '    2. [ ] Blue',
+    '    3. [ ] Type something else',
+    '       Submit',
+  ], 'space to toggle');
+  const chosen = prompt.replace('[ ] Amber', '[✔] Amber');
+  const submit = chosen.replace('❯ 1.', '  1.').replace('       Submit', '  ❯    Submit')
+    .replace('space to toggle', 'enter to confirm');
+  const port = createFakeControlPort({ captures: [prompt, chosen, submit, idle] });
+  await expect(answerClaudeNativeQuestion({
+    ...controls, port, questions: [{ ...questions[0]!, multiSelect: true }],
+    answers: { 'Which probe color?': ['Amber'] },
+  })).resolves.toEqual({ status: 'answered' });
+  expect(port.sentKeys).toEqual(['Enter', 'Tab', 'Enter']);
+});
+
+it('checks compact review answers by tab header before submitting a multi-question form', async () => {
+  const prompt = compactAsk('  Header Color   Size   Submit', [
+    '  Which probe color?',
+    '  ❯ 1. Amber',
+    '    2. Blue',
+    '    3. Type something else',
+  ], '←/→ to switch · enter to select');
+  const sizePage = compactAsk('  Header Color ✔   Size   Submit', [
+    '  Which probe size?',
+    '  ❯ 1. Small',
+    '    2. Large',
+    '    3. Type something else',
+  ], '←/→ to switch · enter to select');
+  const summary = compactAsk('  Header Color ✔   Size ✔   Submit', [
+    '  Header Color:  Amber',
+    '  Size:  Small',
+    '',
+    '  ❯ 1. Submit answers',
+    '    2. Cancel',
+  ], '←/→ to switch · enter to select');
+  const inputs = [questions[0]!, multipleQuestions[1]!];
+  const answers = { 'Which probe color?': ['Amber'], 'Which probe size?': ['Small'] };
+  const unansweredReview = summary.replace('Header Color ✔   Size ✔', 'Header Color   Size')
+    .replace('Color:  Amber', 'Color:  Not answered').replace('Size:  Small', 'Size:  Not answered');
+  const port = createFakeControlPort({ captures: [unansweredReview, sizePage, prompt, sizePage, summary, idle] });
+  await expect(answerClaudeNativeQuestion({ ...controls, port, questions: inputs, answers })).resolves.toEqual({ status: 'answered' });
+  expect(port.sentKeys).toEqual(['ShiftTab', 'ShiftTab', 'Enter', 'Enter', 'Enter']);
+
+  const changed = createFakeControlPort({ captures: [prompt, sizePage, summary.replace('Size:  Small', 'Size:  Large')] });
+  await expect(answerClaudeNativeQuestion({ ...controls, port: changed, questions: inputs, answers })).resolves.toEqual({
+    status: 'failed', reason: 'native_review_answers_mismatch',
+  });
+  expect(changed.sentKeys).toEqual(['Enter', 'Enter']);
+});
+
+describe('compact Ask form with the terminal cursor on the free-text row (2.1.358 captures)', () => {
+  // Claude replaces the footer hints while the free-text row owns the keyboard.
+  const typing = 'enter to submit · ctrl+g to edit in nano';
+  const page = (focused: 1 | 2 | 3, draft = ['Type something else']) => compactAsk(' · Header Color', [
+    '  │ Which probe color?',
+    `  ${focused === 1 ? '❯' : ' '} 1. Amber`,
+    '       Warm amber probe color.',
+    `  ${focused === 2 ? '❯' : ' '} 2. Blue`,
+    '       Cool blue probe color.',
+    `  ${focused === 3 ? '❯' : ' '} 3. ${draft[0]}`,
+    ...draft.slice(1).map((line) => `       ${line}`),
+  ], focused === 3 ? typing : 'enter to select');
+  const answer = (port: ReturnType<typeof createFakeControlPort>, value: string) => answerClaudeNativeQuestion({
+    ...controls, port, questions, answers: { 'Which probe color?': [value] },
+  });
+
+  it('keeps the choices available to the app', () => {
+    const screen = parseClaudeScreenState(page(3, ['Type something else', '[Image #4] (↓ to select)']));
+    expect(screen.unrecognizedConfirmationDialogVisible).toBe(false);
+    expect(screen.nativeQuestionPresentation).toMatchObject({ freeformIndex: 2, options: [{ focused: false }, { focused: false }, { focused: true }] });
+    expect(matchesClaudeNativeQuestionScreen(screen.nativeQuestionPresentation!, questions)).toBe(true);
+  });
+
+  it('answers with a listed choice or custom text', async () => {
+    const choice = createFakeControlPort({ captures: [page(3), page(2), page(1), idle] });
+    await expect(answer(choice, 'Amber')).resolves.toEqual({ status: 'answered' });
+    expect(choice.sentKeys).toEqual(['ArrowUp', 'ArrowUp', 'Enter']);
+
+    const custom = createFakeControlPort({ captures: [page(1), page(2), page(3), page(3, ['Otter']), idle] });
+    await expect(answer(custom, 'Otter')).resolves.toEqual({ status: 'answered' });
+    expect(custom.sentLiteral).toEqual(['Otter']);
+    expect(custom.sentKeys).toEqual(['ArrowDown', 'ArrowDown', 'Enter']);
+  });
+
+  it.each([
+    ['text', ['local draft']],
+    ['an image', ['Type something else', '[Image #4] (↓ to select)']],
+    ['a selected image', ['Type something else', '[Image #4] delete to remove · esc to cancel']],
+    ['text and an image', ['Otter', '[Image #4] (↓ to select)']],
+  ])('leaves a terminal draft containing %s untouched', async (_, draft) => {
+    for (const value of ['Amber', 'Otter']) {
+      const port = createFakeControlPort({ captures: [page(3, draft)] });
+      await expect(answer(port, value)).resolves.toEqual({ status: 'failed', reason: 'local_freeform_conflict' });
+      expect(port.sentKeys).toEqual([]);
+      expect(port.sentLiteral).toEqual([]);
+    }
+  });
+
+  it.each(['free-text', 'Next'])('returns to the first question from the %s row, where Shift+Tab only moves the cursor', async (row) => {
+    const inputs = [questions[0]!, multipleQuestions[0]!];
+    const color = compactAsk('  Header Color   Fruits   Submit', [
+      '  Which probe color?', '  ❯ 1. Amber', '    2. Blue', '    3. Type something else',
+    ], '←/→ to switch · enter to select');
+    const fruits = (focused: number, checked = false, hint = '←/→ to switch · space to toggle') => compactAsk(
+      `  Header Color   Fruits${checked ? ' ✔' : ''}   Submit`, [
+        '  Which probe fruits?',
+        ...[`[${checked ? '✔' : ' '}] Apple`, '[ ] Pear', '[ ] Plum', '[ ] Type something else']
+          .map((label, index) => `  ${focused === index ? '❯' : ' '} ${index + 1}. ${label}`),
+        `  ${focused === 4 ? '❯' : ' '}    Next`,
+      ], hint);
+    const freeformRow = fruits(3, false, 'enter to confirm · ctrl+g to edit in nano');
+    const start = row === 'Next' ? [fruits(4, false, 'enter to confirm'), freeformRow] : [freeformRow];
+    const summary = compactAsk('  Header Color ✔   Fruits ✔   Submit', [
+      '  Header Color:  Amber', '  Fruits:        Apple', '', '  ❯ 1. Submit answers', '    2. Cancel',
+    ], '←/→ to switch · enter to select');
+    const port = createFakeControlPort({ captures: [...start, fruits(2), color, fruits(0), fruits(0, true), summary, idle] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port, questions: inputs,
+      answers: { 'Which probe color?': ['Amber'], 'Which probe fruits?': ['Apple'] },
+    })).resolves.toEqual({ status: 'answered' });
+    expect(port.sentKeys).toEqual([...start.map(() => 'ArrowUp'), 'ShiftTab', 'Enter', 'Enter', 'Tab', 'Enter']);
+  });
+});
+
 describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
-  it('answers every question and submits when narrow tabs and Submit wrap into aligned columns', async () => {
+
+  it('answers the sole current question when its heading is above the terminal viewport', async () => {
+    const clipped = single.slice(single.indexOf('❯ 1. Amber'));
+    const port = createFakeControlPort({ captures: [clipped, idle] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port, questions,
+      answers: { 'Which probe color?': ['Amber'] },
+    })).resolves.toEqual({ status: 'answered' });
+    expect(port.sentKeys).toEqual(['Enter']);
+
+    const changed = createFakeControlPort({ captures: [clipped.replace('Amber', 'Other')] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: changed, questions,
+      answers: { 'Which probe color?': ['Amber'] },
+    })).resolves.toMatchObject({ status: 'failed' });
+    expect(changed.sentKeys).toEqual([]);
+
+    const ambiguous = createFakeControlPort({ captures: [clipped] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: ambiguous,
+      questions: [
+        { ...questions[0]!, header: 'First', question: 'First color?' },
+        { ...questions[0]!, header: 'Second', question: 'Second color?' },
+      ],
+      answers: { 'First color?': ['Amber'], 'Second color?': ['Amber'] },
+    })).resolves.toMatchObject({ status: 'failed' });
+    expect(ambiguous.sentKeys).toEqual([]);
+  });
+
+  it('waits for delayed text rendering without typing or submitting twice', async () => {
+    const empty = freeform.replace('Otter freeform probe', 'Type something.');
+    const port = createFakeControlPort({ captures: [empty, empty, '', freeform, idle] });
+    await expect(answerClaudeNativeQuestion({ ...controls, verifyPollTimeoutMs: 5, port,
+      questions: [{ question: 'Which probe animal?', header: 'Animal', options: ['Cat', 'Dog'] }],
+      answers: { 'Which probe animal?': ['Otter freeform probe'] },
+    })).resolves.toEqual({ status: 'answered' });
+    expect(port.sentLiteral).toEqual(['Otter freeform probe']);
+    expect(port.sentKeys).toEqual(['Enter']);
+  });
+
+  it('resumes its unchanged wrapped draft after an interrupted attempt', async () => {
+    const filled = fixture('wrapped');
+    const text = Array.from({ length: 32 }, (_, index) => `word${String(index + 1).padStart(2, '0')}`).join(' ');
+    const shown = parseClaudeNativeQuestionScreen(filled)!.options.at(-1)!.label;
+    const empty = filled.replace(shown.split('\n').join('\n     '), 'Type something.');
+    const state = { drafts: new Map<number, string>(), questionIndex: -1 };
+    const params = { ...controls, state,
+      questions: [{ question: 'Which comma probe?', header: 'Comma', options: ['Alpha, beta', '雪 🦦'] }],
+      answers: { 'Which comma probe?': [text] },
+    };
+    const first = createFakeControlPort({ captures: [empty, ''] });
+    await expect(answerClaudeNativeQuestion({ ...params, port: first })).resolves.toMatchObject({ status: 'failed' });
+    const retry = createFakeControlPort({ captures: [filled, idle] });
+    await expect(answerClaudeNativeQuestion({ ...params, port: retry })).resolves.toEqual({ status: 'answered' });
+    expect(retry.sentLiteral).toEqual([]);
+    expect(retry.sentKeys).toEqual(['Enter']);
+    const changed = createFakeControlPort({ captures: [filled.replace('word01', 'edited')] });
+    await expect(answerClaudeNativeQuestion({ ...params, state: { drafts: state.drafts, questionIndex: state.questionIndex }, port: changed })).resolves.toMatchObject({ status: 'failed' });
+    expect(changed.sentKeys).toEqual([]);
+  });
+
+  it('reports sent-but-unconfirmed answers and makes a retry verification-only', async () => {
+    const state = { drafts: new Map<number, string>(), questionIndex: -1 };
+    const params = { ...controls, state, questions, answers: { 'Which probe color?': ['Amber'] } };
+    const port = createFakeControlPort({ captures: [single] });
+    await expect(answerClaudeNativeQuestion({ ...params, port, verifyApplied: () => 'pending' })).resolves.toEqual({ status: 'submitted' });
+    const retry = createFakeControlPort({ captures: [single] });
+    await expect(answerClaudeNativeQuestion({ ...params, port: retry, verifyApplied: () => 'matched' })).resolves.toEqual({ status: 'answered' });
+    expect(retry.sentKeys).toEqual([]);
+    expect(retry.sentLiteral).toEqual([]);
+    expect(retry.captureCount()).toBe(0);
+    await expect(answerClaudeNativeQuestion({ ...params, port: retry,
+      answers: { 'Which probe color?': ['Blue'] }, verifyApplied: () => 'pending',
+    })).resolves.toEqual({ status: 'failed', reason: 'native_question_already_submitted' });
+    expect(retry.sentKeys).toEqual([]);
+  });
+
+  it('reports the failed answer state without recording question or answer content', async () => {
+    const failures: unknown[] = [];
+    const text = 'Private freeform answer';
+    const empty = freeform.replace('Otter freeform probe', 'Type something.');
+    const port = createFakeControlPort({ captures: [empty, freeform.replace('Otter freeform probe', 'Different terminal draft')] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port,
+      questions: [{ question: 'Which probe animal?', header: 'Animal', options: ['Cat', 'Dog'] }],
+      answers: { 'Which probe animal?': [text] }, onFailure: (failure) => failures.push(failure),
+    })).resolves.toEqual({ status: 'failed', reason: 'native_freeform_not_applied' });
+    expect(failures).toEqual([expect.objectContaining({
+      reason: 'native_freeform_not_applied', questionIndex: 0, questionCount: 1,
+      lastInput: 'text', ownedDraftLength: text.length,
+      screen: expect.objectContaining({ kind: 'question', notes: 'none', freeform: { length: 24, lines: 1 } }),
+    })]);
+    expect(JSON.stringify(failures)).not.toContain(text);
+    expect(JSON.stringify(failures)).not.toContain('Different terminal draft');
+    expect(JSON.stringify(failures)).not.toContain('Which probe animal?');
+    expect(port.sentKeys).toEqual([]);
+  });
+
+  it('submits its own freeform answer when typing scrolls the entire question heading out of view', async () => {
+    const initial = readFileSync(new URL('./__fixtures__/claude-2.1.316-question-long-freeform.initial.txt', import.meta.url), 'utf8');
+    const filled = readFileSync(new URL('./__fixtures__/claude-2.1.316-question-long-freeform.filled.txt', import.meta.url), 'utf8');
+    const input: { questions: StructuredQuestionLike[] } = JSON.parse(readFileSync(new URL('./__fixtures__/claude-2.1.316-question-long-freeform-input.json', import.meta.url), 'utf8'));
+    const text = ('This is harmless synthetic freeform text for an isolated diagnostic. The public fixture should preserve the selected status and explain each ordinary display change without changing any real settings. '.repeat(4)).trim();
+    const answers = { [String(input.questions[0]!.question)]: [text] };
+    const port = createFakeControlPort({ captures: [initial, filled, idle] });
+    await expect(answerClaudeNativeQuestion({ ...controls, port, questions: input.questions, answers })).resolves.toEqual({ status: 'answered' });
+    expect(port.sentLiteral).toEqual([text]);
+    expect(port.sentKeys).toEqual(['Enter']);
+
+    // A cropped preexisting draft has no operation-owned page identity. Changed choices,
+    // foreign draft text, and a different active dialog must never receive Enter.
+    for (const captures of [
+      [filled],
+      [initial, filled.replace('Publish changes only (Recommended)', 'Publish another choice')],
+      [initial, filled.replace('This is harmless synthetic freeform text', 'Someone else edited this text')],
+      [initial, filled + '\nUnrecognized active dialog'],
+    ]) {
+      const changed = createFakeControlPort({ captures });
+      await expect(answerClaudeNativeQuestion({ ...controls, port: changed, questions: input.questions, answers })).resolves.toMatchObject({ status: 'failed' });
+      expect(changed.sentKeys).not.toContain('Enter');
+    }
+  });
+
+  it.each([true, false])('answers every question with wrapped tabs and review confirmation prose present: %s', async (confirmationProse) => {
     // Tab columns captured from Claude 2.1.316 at 48 columns.
     const input = ['Color mode', 'Glass style', 'Phone hints'].map((header, index) => ({
       ...questions[0]!, header, question: `Which probe color for panel ${index + 1}?`,
@@ -50,7 +326,7 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
       .replaceAll('Which probe color?', question.question));
     const reviewed = [header(3), '', 'Review your answers', '',
       ...input.flatMap((question) => [` ● ${question.question}`, '   → Amber']),
-      '', 'Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel',
+      '', ...(confirmationProse ? ['Ready to submit your answers?', ''] : []), '❯ 1. Submit answers', '  2. Cancel',
     ].join('\n');
     const parsed = parseClaudeNativeQuestionScreen(reviewed);
     expect(parsed?.tabs).toEqual(input.map(({ header }) => ({ header: header.replace(' ', '\n'), answered: true })));
@@ -108,21 +384,28 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
       ...['notes.empty', 'notes.escaped', 'notes.continued'].map(capture),
       capture('notes.empty').replace('Notes: Add notes on this design…', 'Notes: press n to add notes'),
     ];
-    for (const notesScreen of notesScreens) {
+    for (const [index, notesScreen] of notesScreens.entries()) {
+      const reason = index === 0 || index === 3 ? 'local_notes_editor_active' : 'local_notes_draft_present';
+      const failures: unknown[] = [];
       const port = createFakeControlPort({ captures: [notesScreen] });
-      await expect(answerClaudeNativeQuestion({ ...controls, port, questions: input.questions, answers })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+      await expect(answerClaudeNativeQuestion({ ...controls, port, questions: input.questions, answers,
+        onFailure: (failure) => failures.push(failure),
+      })).resolves.toEqual({ status: 'failed', reason });
+      expect(failures).toEqual([expect.objectContaining({ reason, lastInput: null,
+        screen: expect.objectContaining({ notes: index === 0 || index === 3 ? 'editing' : 'draft' }),
+      })]);
       expect(port.sentKeys).toEqual([]);
       expect(port.sentLiteral).toEqual([]);
       const laterPage = notesScreen.replace(' ☐ Preview probe', '← ☐ Header Color ☐ Preview probe ✔ Submit →');
       const laterPort = createFakeControlPort({ captures: [laterPage] });
       await expect(answerClaudeNativeQuestion({ ...controls, port: laterPort, questions: [...questions, ...input.questions],
         answers: { ...answers, 'Which probe color?': ['Amber'] },
-      })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+      })).resolves.toEqual({ status: 'failed', reason });
       expect(laterPort.sentKeys).toEqual([]);
     }
     const changedNotes = focus(screen, '1. Compact fixture', '2. Keep fixture rows').replace('Notes: press n to add notes', 'Notes: A terminal note');
     const changedPort = createFakeControlPort({ captures: [screen, changedNotes] });
-    await expect(answerClaudeNativeQuestion({ ...controls, port: changedPort, questions: input.questions, answers })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: changedPort, questions: input.questions, answers })).resolves.toEqual({ status: 'failed', reason: 'local_notes_draft_present' });
     expect(changedPort.sentKeys).toEqual(['ArrowDown']);
     const freeformPort = createFakeControlPort({ captures: [screen] });
     await expect(answerClaudeNativeQuestion({ ...controls, port: freeformPort, questions: input.questions,
@@ -139,6 +422,16 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
     expect(parsed).toMatchObject({ kind: 'question', tabs: null });
     expect(matchesClaudeNativeQuestionScreen(parsed!, input.questions)).toBe(true);
     expect(matchesClaudeNativeQuestionScreen(parsed!, [input.questions[0]!, ...input.questions])).toBe(false);
+    // Claude 2.1.330 shows its upward scroll indicator before the wrapped key hints.
+    const scrolled = screen.replace('Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+      ' ↑ 8 more lines\nEnter to select · Tab/Arrow keys to navigate · Esc\nto cancel');
+    const scrolledState = parseClaudeScreenState(scrolled);
+    expect(scrolledState.nativeQuestionPresentation).not.toBeNull();
+    expect(matchesClaudeNativeQuestionScreen(scrolledState.nativeQuestionPresentation!, input.questions)).toBe(true);
+    const singleLine = parseClaudeNativeQuestionScreen(scrolled.replace('↑ 8 more lines', '↑ 1 more line'));
+    expect(singleLine).not.toBeNull();
+    expect(matchesClaudeNativeQuestionScreen(singleLine!, input.questions)).toBe(true);
+    expect(parseClaudeNativeQuestionScreen(scrolled.replace('↑ 8 more lines', 'Unknown control'))).toBeNull();
     expect(matchesClaudeNativeQuestionScreen(parseClaudeNativeQuestionScreen(screen.split('\n').slice(1).join('\n'))!, input.questions)).toBe(true);
     const width = screen.split('\n').find((line) => /^─+$/u.test(line))!.length;
     const split = screen.split('\n').map((line) => `${line.padEnd(width + 4)}Unrelated adjacent panel`).join('\n');
@@ -225,8 +518,9 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
     expect(parseClaudeScreenState(screen).nativeQuestionPresentation).not.toBeNull();
   });
 
-  it('recognizes an overflowing review by its complete visible suffix and submits after inspecting every question page', async () => {
-    const clipped = review.slice(review.indexOf(' ● Which probe size?'));
+  it.each([true, false])('submits an overflowing review after inspecting every page, confirmation prose present: %s', async (confirmationProse) => {
+    const source = confirmationProse ? review : review.replace('Ready to submit your answers?\n', '');
+    const clipped = source.slice(source.indexOf(' ● Which probe size?'));
     const parsed = parseClaudeNativeQuestionScreen(clipped);
     expect(parsed).toMatchObject({ kind: 'review', reviewClipped: true, reviewAnswers: [{ question: 'Which probe size?', answer: 'Large' }] });
     expect(matchesClaudeNativeQuestionScreen(parsed!, multipleQuestions)).toBe(true);
@@ -242,13 +536,13 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
       if (captures[0] === clipped) expect(port.sentKeys.slice(0, 2)).toEqual(['ShiftTab', 'ShiftTab']);
     }
     const wrong = createFakeControlPort({ captures: [...flow.slice(0, -2), clipped.replace('→ Large', '→ Small')] });
-    await expect(answerClaudeNativeQuestion({ ...controls, port: wrong, questions: multipleQuestions, answers: fruitAnswers })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: wrong, questions: multipleQuestions, answers: fruitAnswers })).resolves.toEqual({ status: 'failed', reason: 'native_review_answers_mismatch' });
     expect(wrong.sentKeys.filter((key) => key === 'Enter')).toHaveLength(3);
     const premature = createFakeControlPort({ captures: [...flow.slice(0, 4), clipped] });
-    await expect(answerClaudeNativeQuestion({ ...controls, port: premature, questions: multipleQuestions, answers: fruitAnswers })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: premature, questions: multipleQuestions, answers: fruitAnswers })).resolves.toEqual({ status: 'failed', reason: 'native_review_answers_mismatch' });
     expect(premature.sentKeys.filter((key) => key === 'Enter')).toHaveLength(2);
     expect(parseClaudeNativeQuestionScreen(clipped + '\nUnknown dialog')).toBeNull();
-    expect(parseClaudeNativeQuestionScreen(clipped.slice(clipped.indexOf('Ready to submit your answers?')))).toBeNull();
+    expect(parseClaudeNativeQuestionScreen(clipped.slice(clipped.indexOf('❯ 1. Submit answers')))).toBeNull();
   });
 
   it('recognizes the live Claude 309 question above its trailing native session-title rule', () => {
@@ -266,6 +560,10 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
     ]);
     expect(parseClaudeNativeQuestionScreen(size)).toMatchObject({ kind: 'question', question: 'Which probe size?' });
     expect(parseClaudeNativeQuestionScreen(review)).toMatchObject({ kind: 'review' });
+    const literalConfirmation = review.replace(/^Ready to submit your answers\?\n/mu, '')
+      .replace('→ Large', '→ Large\n   Ready to submit your answers?');
+    expect(parseClaudeNativeQuestionScreen(literalConfirmation)?.reviewAnswers.at(-1)?.answer)
+      .toBe('Large\nReady to submit your answers?');
     expect(parseClaudeNativeQuestionScreen(unfilledReview)).toMatchObject({ kind: 'review', reviewAnswers: [] });
     expect(parseClaudeNativeQuestionScreen(partialReview)).toMatchObject({ kind: 'review', reviewAnswers: [{ question: 'Which probe size?', answer: 'Small' }] });
     expect(parseClaudeNativeQuestionScreen(freeform)?.options.at(-1)?.label).toBe('Otter freeform probe');
@@ -509,7 +807,7 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
     await expect(answerClaudeNativeQuestion({ ...controls, port: own, questions: nativeQuestions, answers: { 'Which comma probe?': [text] } })).resolves.toEqual({ status: 'answered' });
     expect(own.sentLiteral).toEqual([text]);
     const local = createFakeControlPort({ captures: [filled] });
-    await expect(answerClaudeNativeQuestion({ ...controls, port: local, questions: nativeQuestions, answers: { 'Which comma probe?': [shown] } })).resolves.toEqual({ status: 'failed', reason: 'local_answer_conflict' });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: local, questions: nativeQuestions, answers: { 'Which comma probe?': [shown] } })).resolves.toEqual({ status: 'failed', reason: 'local_freeform_conflict' });
     expect(local.sentKeys).toEqual([]);
     expect(local.sentLiteral).toEqual([]);
   });
@@ -526,7 +824,7 @@ describe('native Claude AskUserQuestion (2.1.304 captures)', () => {
     await expect(answerClaudeNativeQuestion({ ...controls, port: mismatched, questions, answers: { 'Which probe color?': ['Amber'] }, verifyApplied: () => 'mismatched' })).resolves.toEqual({ status: 'failed', reason: 'native_answer_mismatch' });
     const pending = createFakeControlPort({ captures: [single], onSendSpecialKey: () => { current = false; } });
     current = true;
-    await expect(answerClaudeNativeQuestion({ ...controls, port: pending, questions, answers: { 'Which probe color?': ['Amber'] }, isCurrent: () => current, verifyApplied: () => 'pending' })).resolves.toEqual({ status: 'failed', reason: 'native_answer_unverified' });
+    await expect(answerClaudeNativeQuestion({ ...controls, port: pending, questions, answers: { 'Which probe color?': ['Amber'] }, isCurrent: () => current, verifyApplied: () => 'pending' })).resolves.toEqual({ status: 'submitted' });
   });
 
   it('leaves the multiline editor through Next and verifies complete multiline review before final Submit', async () => {

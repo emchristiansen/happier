@@ -44,6 +44,11 @@ type ActiveSessionLockOwner = Readonly<{
 
 const activeSessionLockOwners = new AsyncLocalStorage<ReadonlyArray<ActiveSessionLockOwner>>();
 
+/** Distribution runs independently of the session operation that triggered credential rotation. */
+export function runOutsideActiveSessionAuthSwitchLocks<T>(operation: () => T): T {
+  return activeSessionLockOwners.exit(operation);
+}
+
 export class ConnectedServiceSessionAuthSwitchLockRegistry {
   private readonly locksBySessionId = new Map<string, SessionLock>();
 

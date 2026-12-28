@@ -27,7 +27,8 @@ any machine, without wondering whether it will restart something mid-session.
   pointing at the right channel, and not duplicated.
 - **The CLI itself** — which channel it is on (`happier`, `hprev`, `hdev`),
   whether an update is waiting, and whether a running daemon was built from a
-  different version than the CLI you just invoked.
+  different version than the CLI you just invoked. The Current CLI section also
+  shows the Happier Home and active relay profile for this invocation.
 
 Agent readiness is a separate final check. Confirm that at least one agent CLI
 runs on this computer, then complete that agent's own authentication. A healthy
@@ -101,6 +102,19 @@ Both commands can emit JSON, which is what you want in CI or a health check:
 happier doctor --json
 happier doctor repair --report-only --json
 ```
+
+## The app connects, but the computer is missing
+
+Open **Settings → System Status → Run diagnosis** in the app. On the computer
+you expected to see, run `happier doctor --json`. Paste the output into
+**Paste CLI doctor JSON** in the app and select **Run diagnosis**. This lets
+you compare the relay and account even when the app cannot reach that computer.
+Keep the doctor output in the app rather than posting it in a public chat.
+
+If Windows Desktop reports `Unable to resolve bundled hsetup executor`, open
+Happier from the Start menu. Desktop needs the setup helper installed alongside
+its executable. If the installed copy gives the same error, tell support the
+Desktop version and the installer filename.
 
 ## Clearing stuck processes
 

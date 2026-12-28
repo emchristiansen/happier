@@ -1,5 +1,6 @@
 import { createServerFetchWithReachabilityProbe, getServerFetchUrl, matchServerFetchUrl } from '@/dev/testkit/mocks/serverFetch';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { subscribeActivityLocalNotifications, type ActivityLocalNotificationEvent } from '@/activity/notifications/runtime/activityLocalNotificationBus';
 import type { TranscriptRowShellItem } from '@/components/sessions/transcript/measurement/transcriptRowShellSignature';
 
 vi.mock('react-native', async () => {
@@ -29,7 +30,7 @@ const machineDirectSessionTranscriptReadAfterMock = vi.hoisted(() => vi.fn());
 const resolvePreferredServerIdForSessionIdMock = vi.hoisted(() => vi.fn());
 const sessionRpcWithPreferredSessionScopeMock = vi.hoisted(() => vi.fn());
 const emitSessionMetadataUpdateWithServerScopeMock = vi.hoisted(() => vi.fn());
-const notifyActivityReadyMock = vi.hoisted(() => vi.fn());
+const createEphemeralMetadataSocketMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/sync/ops/machineDirectSessions', () => ({
     machineDirectSessionTranscriptPage: machineDirectSessionTranscriptPageMock,
@@ -50,7 +51,8 @@ vi.mock('@/sync/api/session/apiSocket', () => ({
 vi.mock('@/utils/system/runtimeFetch', () => ({
     runtimeFetch: runtimeFetchMock,
 }));
-vi.mock('@/auth/storage/tokenStorage', () => ({
+vi.mock('@/auth/storage/tokenStorage', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/auth/storage/tokenStorage')>(),
     TokenStorage: {
         getCredentialsForServerUrl: getCredentialsForServerUrlMock,
     },
@@ -67,8 +69,8 @@ vi.mock('@/sync/runtime/orchestration/serverScopedRpc/sessionRpcWithPreferredSes
 vi.mock('@/sync/runtime/orchestration/serverScopedRpc/emitSessionMetadataUpdateWithServerScope', () => ({
     emitSessionMetadataUpdateWithServerScope: (params: unknown) => emitSessionMetadataUpdateWithServerScopeMock(params),
 }));
-vi.mock('@/activity/notifications/runtime/activityLocalNotificationBus', () => ({
-    notifyActivityReady: (...args: unknown[]) => notifyActivityReadyMock(...args),
+vi.mock('@/sync/runtime/orchestration/serverScopedRpc/createEphemeralServerSocketClient', () => ({
+    createEphemeralServerSocketClient: createEphemeralMetadataSocketMock,
 }));
 
 import { storage } from './domains/state/storage';
@@ -171,6 +173,10 @@ function buildTokenWithSub(sub: string): string {
     return `hdr.${payload}.sig`;
 }
 
+function restoreSettingsScope(sync: typeof import('./sync').sync, token: string): Promise<void> {
+    return sync.restore({ token, secret: encodeBase64(new Uint8Array(32).fill(3), 'base64url') }, Encryption.createWithoutKeyMaterial());
+}
+
 describe('sync.fetchMessages server-scoped known-session checks', () => {
     beforeEach(() => {
         resetServerFeaturesClientForTests();
@@ -184,13 +190,62 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         resolvePreferredServerIdForSessionIdMock.mockReset();
         sessionRpcWithPreferredSessionScopeMock.mockReset();
         emitSessionMetadataUpdateWithServerScopeMock.mockReset();
-        notifyActivityReadyMock.mockReset();
         resolvePreferredServerIdForSessionIdMock.mockReturnValue(undefined);
     });
 
     afterEach(() => {
         vi.clearAllMocks();
     });
+
+    it.each(['explicit', 'delete-session', 'session-share-revoked', 'remote-same-id'] as const)(
+        'retires session rows and active-server indexes with same-ID isolation: %s',
+        async (retirement) => {
+            const { sync } = await import('./sync');
+            sync.disconnectServer();
+            const activeServer = upsertServerProfile({ serverUrl: 'https://retirement-active.example', name: 'Retirement active' });
+            const remoteServer = upsertServerProfile({ serverUrl: 'https://retirement-remote.example', name: 'Retirement remote' });
+            setActiveServerId(activeServer.id, { scope: 'device' });
+            const sessionId = 'queued-retirement';
+            const internals = sync as unknown as {
+                credentials: { token: string };
+                encryption: Encryption;
+                activeServerSessionIds: Set<string>;
+                sessionDataKeys: Map<string, Uint8Array>;
+                sessionDataKeyEnvelopes: Map<string, string>;
+                handleUpdate: (update: unknown) => Promise<void>;
+            };
+            internals.credentials = { token: 'retirement-token' };
+            internals.encryption = await Encryption.create(new Uint8Array(32));
+            await internals.encryption.initializeSessions(new Map([[sessionId, null]]));
+            internals.activeServerSessionIds.add(sessionId);
+            internals.sessionDataKeys.set(sessionId, new Uint8Array([1]));
+            internals.sessionDataKeyEnvelopes.set(sessionId, 'envelope');
+            storage.getState().applySessions([{
+                ...createSession(sessionId), encryptionMode: 'plain', metadata: { path: '/original', host: 'host' },
+            }]);
+            try {
+                if (retirement === 'explicit' || retirement === 'remote-same-id') {
+                    sync.retireLocalSession(sessionId, retirement === 'remote-same-id' ? remoteServer.id : activeServer.id);
+                } else {
+                    await internals.handleUpdate({
+                        id: 'retirement-update', seq: 3, createdAt: Date.now(),
+                        body: retirement === 'delete-session'
+                            ? { t: retirement, sid: sessionId }
+                            : { t: retirement, sessionId, shareId: 'retirement-share' },
+                    });
+                }
+                const retained = retirement === 'remote-same-id';
+                expect(storage.getState().sessions[sessionId]?.seq).toBe(retained ? 0 : undefined);
+                expect(storage.getState().sessionListRenderables[sessionId]?.seq).toBe(retained ? 0 : undefined);
+                expect(internals.activeServerSessionIds.has(sessionId)).toBe(retained);
+                expect(internals.sessionDataKeys.has(sessionId)).toBe(retained);
+                expect(internals.sessionDataKeyEnvelopes.has(sessionId)).toBe(retained);
+                expect(internals.encryption.getSessionEncryption(sessionId) !== null).toBe(retained);
+            } finally {
+                sync.disconnectServer();
+            }
+        },
+    );
 
     it('does not publish an empty loaded transcript while the route owner is unresolved', async () => {
         const sessionId = 'route_owner_race';
@@ -806,7 +861,7 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             if (url.endsWith('/health')) {
                 return Response.json({ ok: true });
             }
-            if (url.endsWith('/v1/features')) {
+            if (url.split('?')[0]?.endsWith('/v1/features')) {
                 return Response.json(buildServerFeaturesResponse());
             }
             if (matchServerFetchUrl(`https://owner.example/v2/sessions/${sessionId}/pending/${localId}/action`).asymmetricMatch(url)) {
@@ -1054,6 +1109,7 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
 
         expect(emitSessionMetadataUpdateWithServerScopeMock).toHaveBeenCalledWith({
             sessionId,
+            context: expect.objectContaining({ scope: 'active' }),
             expectedVersion: 2,
             metadata: JSON.stringify({
                 path: '/tmp/repo',
@@ -1065,50 +1121,166 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         expect((storage.getState().sessions[sessionId]?.metadata as any)?.summary?.text).toBe('Renamed session');
     });
 
-    it('supports overriding the server scope used by patchSessionMetadataWithRetry', async () => {
-        const sessionId = 'plain_metadata_session_override';
-        storage.getState().applySessions([{
-            ...createSession(sessionId),
-            encryptionMode: 'plain',
-            metadataVersion: 2,
-            metadata: {
-                path: '/tmp/repo',
-                host: 'test-host',
-            },
-        } as Session]);
+    it.each(['explicit target with a same-ID active Session', 'implicit target with a hydrated Session'] as const)('updates Session metadata on the chosen Home (%s)', async (entry) => {
+        const implicitTarget = entry === 'implicit target with a hydrated Session';
+        const scopeOwner = await vi.importActual<typeof import('@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId')>(
+            '@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId',
+        );
+        resolvePreferredServerIdForSessionIdMock.mockImplementation(scopeOwner.resolvePreferredServerIdForSessionId);
+        const sessionId = 'same-id';
+        const activeServer = upsertServerProfile({ serverUrl: 'https://title-active.example', name: 'Active' });
+        const targetServer = upsertServerProfile({ serverUrl: 'https://title-target.example', name: 'Target' });
+        setActiveServerId(activeServer.id, { scope: 'device' });
+        const active = { ...createSession(sessionId), serverId: implicitTarget ? targetServer.id : activeServer.id,
+            encryptionMode: 'plain' as const, metadataVersion: 2,
+            metadata: { path: '/private/active', host: 'active-host' } } as Session;
+        storage.getState().applySessions([active]);
+        const targetToken = buildTokenWithSub('target-account');
+        getCredentialsForServerUrlMock.mockResolvedValue({ token: targetToken, secret: 'target-secret' });
+        createEncryptionFromAuthCredentialsMock.mockResolvedValue(Encryption.createWithoutKeyMaterial());
+        const target = { path: '/target', host: 'target-host' };
+        runtimeFetchMock.mockImplementation(createServerFetchWithReachabilityProbe(async (url) => {
+            if (getServerFetchUrl(url).pathname !== `/v2/sessions/${sessionId}`) return new Response(null, { status: 404 });
+            return Response.json({ session: {
+                id: sessionId, seq: 1, createdAt: 1, updatedAt: 1, active: true, activeAt: 1,
+                encryptionMode: 'plain', dataEncryptionKey: null, metadataVersion: 6,
+                metadata: JSON.stringify(target), agentStateVersion: 1, agentState: null, share: null,
+            } });
+        }));
+        const updated = { ...target, summary: { text: 'Renamed session', updatedAt: 123 } };
         emitSessionMetadataUpdateWithServerScopeMock.mockResolvedValue({
-            result: 'success',
-            version: 3,
-            metadata: JSON.stringify({
-                path: '/tmp/repo',
-                host: 'test-host',
-                summary: { text: 'Renamed session', updatedAt: 123 },
-            }),
+            result: 'success', version: 7, metadata: JSON.stringify(updated),
         });
 
         const { sync } = await import('./sync');
+        await sync.patchSessionMetadataWithRetry(
+            sessionId, (metadata) => ({ ...metadata, summary: updated.summary }),
+            implicitTarget ? undefined : { serverId: targetServer.id },
+        );
 
-        await expect(
-            sync.patchSessionMetadataWithRetry(
-                sessionId,
-                (metadata) => ({
-                    ...metadata,
-                    summary: { text: 'Renamed session', updatedAt: 123 },
-                }),
-                { serverId: 'server_override' },
-            ),
-        ).resolves.toBeUndefined();
+        expect(emitSessionMetadataUpdateWithServerScopeMock).toHaveBeenCalledWith(expect.objectContaining({
+            sessionId, expectedVersion: 6, metadata: JSON.stringify(updated),
+            context: expect.objectContaining({ scope: 'scoped', targetAccountId: 'target-account', targetServerId: targetServer.id }),
+        }));
+        expectHeaderValue(findRuntimeFetchCall(`https://title-target.example/v2/sessions/${sessionId}`)?.[1]?.headers,
+            'Authorization', `Bearer ${targetToken}`);
+        expect(storage.getState().sessions[sessionId]?.metadata).toEqual(implicitTarget ? updated : active.metadata);
+    });
 
-        expect(emitSessionMetadataUpdateWithServerScopeMock).toHaveBeenCalledWith({
-            sessionId,
-            expectedVersion: 2,
-            metadata: JSON.stringify({
-                path: '/tmp/repo',
-                host: 'test-host',
-                summary: { text: 'Renamed session', updatedAt: 123 },
-            }),
-            serverId: 'server_override',
+    it('refreshes the active Home metadata instead of serializing a same-ID row from another Home', async () => {
+        const sessionId = 'same-id-foreign-metadata';
+        const activeServer = upsertServerProfile({ serverUrl: 'https://metadata-active.example', name: 'Active' });
+        const otherServer = upsertServerProfile({ serverUrl: 'https://metadata-other.example', name: 'Other' });
+        setActiveServerId(activeServer.id, { scope: 'device' });
+        storage.getState().applySessions([{
+            ...createSession(sessionId), serverId: otherServer.id, encryptionMode: 'plain', metadataVersion: 2,
+            metadata: { path: '/foreign', host: 'other-host' },
+        } as Session]);
+        const metadata = { path: '/active', host: 'active-host' };
+        const summary = { text: 'My title', updatedAt: 123 };
+        requestMock.mockResolvedValueOnce(Response.json({ session: {
+            id: sessionId, seq: 1, createdAt: 1, updatedAt: 1, active: true, activeAt: 1,
+            encryptionMode: 'plain', dataEncryptionKey: null, metadataVersion: 6,
+            metadata: JSON.stringify(metadata), agentStateVersion: 1, agentState: null, share: null,
+        } }));
+        emitSessionMetadataUpdateWithServerScopeMock.mockImplementation(async ({ metadata }) => ({
+            result: 'success', version: 7, metadata,
+        }));
+        const { sync } = await import('./sync');
+        const internals = sync as unknown as SyncMetadataPatchTestAccess;
+        internals.credentials = { token: 'active-token', secret: 'active-secret' };
+        internals.encryption = Encryption.createWithoutKeyMaterial();
+
+        await sync.patchSessionMetadataWithRetry(
+            sessionId, (current) => ({ ...current, summary }), { serverId: activeServer.id },
+        );
+
+        expect(emitSessionMetadataUpdateWithServerScopeMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            expectedVersion: 6, metadata: JSON.stringify({ ...metadata, summary }),
+        }));
+        expect(storage.getState().sessions[sessionId]?.metadata).toEqual({ ...metadata, summary });
+    });
+
+    it('retries a metadata version conflict on the initiating explicit Home after a switch', async () => {
+        const sessionId = 'switched-title';
+        const origin = upsertServerProfile({ serverUrl: 'https://origin-title.example', name: 'Origin' });
+        const other = upsertServerProfile({ serverUrl: 'https://other-title.example', name: 'Other' });
+        setActiveServerId(origin.id, { scope: 'device' });
+        storage.setState({ profileScope: { serverId: origin.id, accountId: 'origin-account' } });
+        const metadata = { path: '/origin', host: 'origin' };
+        storage.getState().applySessions([{
+            ...createSession(sessionId), serverId: origin.id, encryptionMode: 'plain', metadataVersion: 2, metadata,
+        }]);
+        const concurrent = { ...metadata, host: 'updated' };
+        const summary = { text: 'Renamed', updatedAt: 123 };
+        const otherRow = {
+            ...createSession(sessionId), serverId: other.id, encryptionMode: 'plain' as const, metadataVersion: 8,
+            metadata: { path: '/other', host: 'other' },
+        };
+        getCredentialsForServerUrlMock.mockResolvedValue({ token: buildTokenWithSub('origin-account'), secret: 'origin' });
+        createEncryptionFromAuthCredentialsMock.mockResolvedValue(Encryption.createWithoutKeyMaterial());
+        const send = vi.fn(async (_event: string, payload: { expectedVersion: number; metadata: string }) => (
+            payload.expectedVersion === 2
+                ? { result: 'version-mismatch', version: 3, metadata: JSON.stringify(concurrent) }
+                : { result: 'success', version: 4, metadata: payload.metadata }
+        ));
+        createEphemeralMetadataSocketMock.mockResolvedValue({ timeout: () => ({ emitWithAck: send }), disconnect: vi.fn() });
+        const emitter = await vi.importActual<typeof import('@/sync/runtime/orchestration/serverScopedRpc/emitSessionMetadataUpdateWithServerScope')>(
+            '@/sync/runtime/orchestration/serverScopedRpc/emitSessionMetadataUpdateWithServerScope',
+        );
+        emitSessionMetadataUpdateWithServerScopeMock.mockImplementation(emitter.emitSessionMetadataUpdateWithServerScope);
+
+        const { sync } = await import('./sync');
+        const update = vi.fn((current: NonNullable<Session['metadata']>) => {
+            if (current.host === 'origin') {
+                setActiveServerId(other.id, { scope: 'device' });
+                storage.setState({ profileScope: { serverId: other.id, accountId: 'other-account' } });
+                storage.getState().applySessions([otherRow]);
+            }
+            return { ...current, summary };
         });
+        await sync.patchSessionMetadataWithRetry(sessionId, update, { serverId: origin.id });
+
+        expect(send).toHaveBeenLastCalledWith('update-metadata', {
+            sid: sessionId, expectedVersion: 3, metadata: JSON.stringify({ ...concurrent, summary }),
+        });
+        expect(storage.getState().sessions[sessionId]?.metadata).toEqual(otherRow.metadata);
+    });
+
+    it('opens and updates an encrypted Session on its own Home', async () => {
+        const sessionId = 'encrypted-metadata';
+        const activeServer = upsertServerProfile({ serverUrl: 'https://encrypted-active.example', name: 'Active' });
+        const targetServer = upsertServerProfile({ serverUrl: 'https://encrypted-target.example', name: 'Target' });
+        setActiveServerId(activeServer.id, { scope: 'device' });
+        const targetToken = buildTokenWithSub('encrypted-account');
+        const encryption = await Encryption.create(new Uint8Array(32).fill(5));
+        await encryption.initializeSessions(new Map([[sessionId, null]]));
+        const cipher = encryption.getSessionEncryption(sessionId)!;
+        const metadata = { path: '/target', host: 'target-host' };
+        const summary = { text: 'Renamed encrypted session', updatedAt: 123 };
+        const wireMetadata = await cipher.encryptMetadata(metadata);
+        getCredentialsForServerUrlMock.mockResolvedValue({ token: targetToken, secret: 'target-secret' });
+        createEncryptionFromAuthCredentialsMock.mockResolvedValue(encryption);
+        runtimeFetchMock.mockImplementation(createServerFetchWithReachabilityProbe(async (url) => {
+            if (getServerFetchUrl(url).pathname !== '/v2/sessions/' + sessionId) return new Response(null, { status: 404 });
+            return Response.json({ session: {
+                id: sessionId, seq: 1, createdAt: 1, updatedAt: 1, active: true, activeAt: 1,
+                encryptionMode: 'e2ee', dataEncryptionKey: null, metadataVersion: 6,
+                metadata: wireMetadata, agentStateVersion: 1, agentState: null, share: null,
+            } });
+        }));
+        emitSessionMetadataUpdateWithServerScopeMock.mockImplementation(async ({ metadata }) => ({
+            result: 'success', version: 7, metadata,
+        }));
+
+        const { sync } = await import('./sync');
+        await sync.patchSessionMetadataWithRetry(
+            sessionId, (current) => ({ ...current, summary }), { serverId: targetServer.id },
+        );
+
+        const sent = emitSessionMetadataUpdateWithServerScopeMock.mock.calls[0]?.[0];
+        expect(sent?.expectedVersion).toBe(6);
+        expect(await cipher.decryptMetadata(7, sent?.metadata)).toEqual({ ...metadata, summary });
     });
 
     it.each(['sendMessage', 'submitMessage'] as const)(
@@ -1236,6 +1408,7 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         );
         expect(emitSessionMetadataUpdateWithServerScopeMock).toHaveBeenCalledWith({
             sessionId,
+            context: expect.objectContaining({ scope: 'active' }),
             expectedVersion: 2,
             metadata: JSON.stringify({
                 path: '/tmp/repo',
@@ -2533,12 +2706,20 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         const sessionId = 'direct_session_push_ready_notification';
         storage.getState().applySessions([createDirectSession(sessionId)]);
 
+        const notifications: ActivityLocalNotificationEvent[] = [];
+        onTestFinished(subscribeActivityLocalNotifications((event) => {
+            if (event.sessionId === sessionId) notifications.push(event);
+        }));
         const { sync } = await import('./sync');
-        (sync as any).encryption = {
-            getSessionEncryption: () => null,
+        const syncAccess = sync as unknown as {
+            credentials: { token: string } | null;
+            handleEphemeralUpdate: (update: unknown) => void;
         };
+        const previousCredentials = syncAccess.credentials;
+        syncAccess.credentials = { token: 'direct-notification-test' };
+        onTestFinished(() => { syncAccess.credentials = previousCredentials; });
 
-        (sync as any).handleEphemeralUpdate({
+        syncAccess.handleEphemeralUpdate({
             type: 'direct-session-transcript-delta',
             sessionId,
             items: [
@@ -2559,21 +2740,29 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             nextCursor: 'ready-tail-cursor-1',
             truncated: false,
         });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-
-        expect(notifyActivityReadyMock).toHaveBeenCalledWith(sessionId, expect.any(Array));
+        await vi.waitFor(() => expect(notifications).toEqual([
+            expect.objectContaining({ kind: 'ready', sessionId }),
+        ]));
     });
 
-    it('emits activity notifications for pushed direct-session agent replies without requiring a ready event', async () => {
+    it('renders pushed direct-session agent text without treating it as Ready in a browser', async () => {
         const sessionId = 'direct_session_push_agent_reply_notification';
         storage.getState().applySessions([createDirectSession(sessionId)]);
 
+        const notifications: ActivityLocalNotificationEvent[] = [];
+        onTestFinished(subscribeActivityLocalNotifications((event) => {
+            if (event.sessionId === sessionId) notifications.push(event);
+        }));
         const { sync } = await import('./sync');
-        (sync as any).encryption = {
-            getSessionEncryption: () => null,
+        const syncAccess = sync as unknown as {
+            credentials: { token: string } | null;
+            handleEphemeralUpdate: (update: unknown) => void;
         };
+        const previousCredentials = syncAccess.credentials;
+        syncAccess.credentials = { token: 'direct-notification-test' };
+        onTestFinished(() => { syncAccess.credentials = previousCredentials; });
 
-        (sync as any).handleEphemeralUpdate({
+        syncAccess.handleEphemeralUpdate({
             type: 'direct-session-transcript-delta',
             sessionId,
             items: [
@@ -2596,14 +2785,14 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             nextCursor: 'agent-reply-tail-cursor-1',
             truncated: false,
         });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-
-        expect(notifyActivityReadyMock).toHaveBeenCalledWith(sessionId, [
-            expect.objectContaining({
+        await vi.waitFor(() => {
+            const messages = storage.getState().sessionMessages[sessionId]?.messagesById ?? {};
+            expect(Object.values(messages)).toContainEqual(expect.objectContaining({
                 kind: 'agent-text',
                 text: 'followed direct reply',
-            }),
-        ]);
+            }));
+        });
+        expect(notifications).toEqual([]);
     });
 
     it.each([
@@ -2716,12 +2905,8 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         savePendingAccountSettings(scope!, { viewInline: false });
 
         const { sync } = await import('./sync');
-        const credentials = {
-            token: buildTokenWithSub('account-settings-user'),
-            secret: encodeBase64(new Uint8Array(32).fill(3), 'base64url'),
-        };
-
-        (sync as any).activateAccountSettingsScopeForCredentials(credentials);
+        onTestFinished(() => sync.disconnectServer());
+        await restoreSettingsScope(sync, buildTokenWithSub('account-settings-user'));
 
         expect(storage.getState().settingsScope).toEqual(scope);
         expect(storage.getState().settingsVersion).toBe(7);
@@ -2735,11 +2920,8 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         setActiveServerId(server.id, { scope: 'device' });
 
         const { sync } = await import('./sync');
-
-        (sync as any).activateAccountSettingsScopeForCredentials({
-            token: buildTokenWithSub('account-a'),
-            secret: encodeBase64(new Uint8Array(32).fill(3), 'base64url'),
-        });
+        onTestFinished(() => sync.disconnectServer());
+        await restoreSettingsScope(sync, buildTokenWithSub('account-a'));
         storage.getState().upsertAccountPet({
             accountPetId: 'pet-a',
             packageFormat: 'codex-compatible-atlas-v1',
@@ -2763,10 +2945,7 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
         });
         expect(Object.keys(storage.getState().accountPetsById)).toEqual(['pet-a']);
 
-        (sync as any).activateAccountSettingsScopeForCredentials({
-            token: buildTokenWithSub('account-b'),
-            secret: encodeBase64(new Uint8Array(32).fill(4), 'base64url'),
-        });
+        await restoreSettingsScope(sync, buildTokenWithSub('account-b'));
 
         expect(storage.getState().accountPetsById).toEqual({});
     });
@@ -2784,16 +2963,11 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
 
         try {
             const { sync } = await import('./sync');
-            (sync as any).activateAccountSettingsScopeForCredentials({
-                token: buildTokenWithSub('account-settings-user'),
-                secret: encodeBase64(new Uint8Array(32).fill(3), 'base64url'),
-            });
+            onTestFinished(() => sync.disconnectServer());
+            await restoreSettingsScope(sync, buildTokenWithSub('account-settings-user'));
 
             process.env.EXPO_PUBLIC_HAPPIER_DEBUG_SETTINGS_SYNC = '1';
-            expect((sync as any).activateAccountSettingsScopeForCredentials({
-                token: 'not-a-token',
-                secret: encodeBase64(new Uint8Array(32).fill(4), 'base64url'),
-            })).toBeNull();
+            await expect(restoreSettingsScope(sync, 'not-a-token')).rejects.toThrow('Invalid auth token');
 
             expect(storage.getState().settingsScope).toBeNull();
             expect(storage.getState().settingsVersion).toBeNull();
@@ -2828,10 +3002,8 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
 
         try {
             const { sync } = await import('./sync');
-            (sync as any).activateAccountSettingsScopeForCredentials({
-                token: buildTokenWithSub('account-settings-user'),
-                secret: encodeBase64(new Uint8Array(32).fill(3), 'base64url'),
-            });
+            onTestFinished(() => sync.disconnectServer());
+            await restoreSettingsScope(sync, buildTokenWithSub('account-settings-user'));
             storage.getState().upsertAccountPet({
                 accountPetId: 'pet-a',
                 packageFormat: 'codex-compatible-atlas-v1',
@@ -2858,11 +3030,7 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             await expect(sync.create({
                 token: buildTokenWithSub(''),
                 secret: encodeBase64(new Uint8Array(32).fill(4), 'base64url'),
-            }, {
-                anonID: 'anon-empty-sub',
-                initializeSessions: async () => undefined,
-                getContentPrivateKey: () => new Uint8Array(32).fill(5),
-            } as any)).rejects.toThrow('Invalid auth token');
+            }, Encryption.createWithoutKeyMaterial())).rejects.toThrow('Invalid auth token');
 
             expect(storage.getState().settingsScope).toBeNull();
             expect(storage.getState().settingsVersion).toBeNull();

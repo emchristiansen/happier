@@ -67,7 +67,7 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
             socket: publisherSocket, binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
-        const trustedPublisherFence = { ...binding, committedFence: registered.committedFence };
+        const trustedPublisherFence = { ...binding, publisherGeneration: registered.publisherGeneration };
         const common = { actorUserId: account.id, sessionId: session.id };
         // The canonical socket testkit supplies only the transport; publisher authority stays real.
         const providerSocket = publisherSocket as unknown as Socket;

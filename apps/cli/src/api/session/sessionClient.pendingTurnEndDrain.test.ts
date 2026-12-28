@@ -201,6 +201,9 @@ const setServerContractMock = vi.fn(async (_result: unknown) => {});
 
 vi.mock('./mutations/createSessionMutationOutbox', () => ({
   createSessionMutationOutbox: (params: CreateSessionMutationOutboxParams): SessionMutationOutbox => ({
+    enqueueAcceptedPendingSettlement: async () => { throw new Error("Unexpected queued settlement"); },
+    enqueueLiveTranscriptMessages: async () => { throw new Error("Unexpected live transcript batch"); },
+    enqueueRecoveredTranscriptMessages: async () => { throw new Error("Unexpected recovered transcript batch"); },
     enqueueAgentStateRequestSettlement: async () => ({ persisted: true, delivered: true }),
     // Like the real outbox, report a session-turn mutation only after its durable delivery.
     enqueueSessionTurn: async (mutation: Parameters<SessionMutationOutbox['enqueueSessionTurn']>[0]) => {

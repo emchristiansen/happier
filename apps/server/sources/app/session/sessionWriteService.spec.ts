@@ -201,7 +201,10 @@ describe("sessionWriteService", () => {
             currentTx.session.findUnique.mockResolvedValue({
                 active: true,
                 archivedAt: null,
+                accountId: "u1",
                 lastActiveAt: new Date(2_000),
+                publisherGeneration: 2n,
+                publisherGenerationLastActiveAt: new Date(2_000),
             });
 
             const res = await createSessionMessage({
@@ -213,7 +216,7 @@ describe("sessionWriteService", () => {
                     accountId: "u1",
                     machineId: "machine-1",
                     sessionId: "s1",
-                    committedFence: new Date(1_000),
+                    publisherGeneration: 1n,
                 },
                 trustedSourceTimestamps: { createdAt: 100, updatedAt: 200 },
                 trustedTranscriptObservationProvenance: {
@@ -347,7 +350,7 @@ describe("sessionWriteService", () => {
             expect(currentTx.sessionMessage.update).not.toHaveBeenCalled();
         });
 
-        it("persists a newer trusted source watermark for identical content and rejects a later stale overwrite", async () => {
+        it("acknowledges a superseded observation without overwriting the newer stored revision", async () => {
             let stored = {
                 id: "m1",
                 seq: 4,
@@ -394,6 +397,14 @@ describe("sessionWriteService", () => {
                     source: "external",
                 },
             });
+            const conflictingProvenance = await createSessionMessage({
+                actorUserId: "u1",
+                sessionId: "s1",
+                ciphertext: "stale",
+                localId: "l1",
+                trustedSourceTimestamps: { createdAt: 100, updatedAt: 200 },
+                trustedTranscriptObservationProvenance: { kind: "non_dependent", source: "history" },
+            });
 
             expect(sameContent).toMatchObject({
                 ok: true,
@@ -406,7 +417,18 @@ describe("sessionWriteService", () => {
                 where: { id: "m1" },
                 data: { sourceUpdatedAt: new Date(300), rowRevision: { increment: 1 } },
             }));
-            expect(staleDifferentContent).toEqual({ ok: false, error: "invalid-params" });
+            expect(staleDifferentContent).toMatchObject({
+                ok: true,
+                didWrite: false,
+                didUpdate: false,
+                message: {
+                    id: "m1",
+                    content: { t: "encrypted", c: "same" },
+                    sourceUpdatedAt: new Date(300),
+                },
+                participantCursors: [],
+            });
+            expect(conflictingProvenance).toEqual({ ok: false, error: "invalid-params" });
             expect(markAccountChanged).not.toHaveBeenCalled();
         });
 
@@ -651,12 +673,12 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.update).toHaveBeenNthCalledWith(1, {
                 where: { id: "s1" },
                 select: { seq: true },
-                data: {
+                data: expect.objectContaining({
                     // The message auto-advances the read cursor, so the session stays read and the
                     // unread edge instant is cleared in the same statement that moves `seq`.
                     seq: { increment: 1 },
                     unreadSince: null,
-                },
+                }),
             });
             expect(currentTx.session.updateMany).toHaveBeenCalledWith({
                 where: {
@@ -1391,7 +1413,7 @@ describe("sessionWriteService", () => {
             });
         });
 
-        it("persists a newer winner watermark after P2002 and rejects a later stale race overwrite", async () => {
+        it("acknowledges a superseded observation against the newer row after P2002", async () => {
             let stored = {
                 id: "mExisting",
                 seq: 9,
@@ -1456,7 +1478,17 @@ describe("sessionWriteService", () => {
                 where: { id: "mExisting" },
                 data: { sourceUpdatedAt: new Date(300), rowRevision: { increment: 1 } },
             }));
-            expect(staleDifferentContent).toEqual({ ok: false, error: "invalid-params" });
+            expect(staleDifferentContent).toMatchObject({
+                ok: true,
+                didWrite: false,
+                didUpdate: false,
+                message: {
+                    id: "mExisting",
+                    content: { t: "encrypted", c: "same" },
+                    sourceUpdatedAt: new Date(300),
+                },
+                participantCursors: [],
+            });
             expect(currentTx.sessionMessage.create).toHaveBeenCalledTimes(2);
             expect(markAccountChanged).not.toHaveBeenCalled();
         });
@@ -1866,12 +1898,12 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.update).toHaveBeenCalledWith({
                 where: { id: "s1" },
                 select: { seq: true },
-                data: {
+                data: expect.objectContaining({
                     // A read session crossing into unread stamps the unread edge instant, taken as
                     // the statement is built so it can never post-date the message that causes it.
                     seq: { increment: 1 },
                     unreadSince: beforeLock,
-                },
+                }),
             });
             expect(currentTx.sessionMessage.create).toHaveBeenCalledWith(
                 expect.objectContaining({

@@ -68,7 +68,7 @@ describe('useMachineTerminalSession shared reader controls', () => {
     it('keeps the stable terminal key on a typed session-attach request', async () => {
         const params = options({ terminalKey: `session-attach-${++serial}`, cwd: null, launch: { kind: 'session_attach', sessionId: 'session-1' } });
         const hook = await mount(params);
-        expect(rpc.machineTerminalEnsure).toHaveBeenCalledWith('machine-1', expect.objectContaining({ terminalKey: params.terminalKey, launch: params.launch }));
+        expect(rpc.machineTerminalEnsure).toHaveBeenCalledWith('machine-1', expect.objectContaining({ terminalKey: params.terminalKey, launch: params.launch }), undefined);
         await hook.unmount();
         expect(rpc.machineTerminalClose).not.toHaveBeenCalled();
     });
@@ -123,7 +123,7 @@ describe('owned authentication terminal lifetime', () => {
         const unsubscribe = subscribeTerminalSurfaceState(params.terminalKey, (state) => published.push(state));
         await hook.unmount();
         await resolveEnsure(pending, fresh('late-owned'));
-        expect(rpc.machineTerminalClose).toHaveBeenCalledWith('machine-1', { terminalId: 'late-owned' });
+        expect(rpc.machineTerminalClose).toHaveBeenCalledWith('machine-1', { terminalId: 'late-owned' }, undefined);
         expect(rpc.machineTerminalClose.mock.calls.filter((call) => call[1].terminalId === 'late-owned')).toHaveLength(1);
         expect(rpc.machineTerminalStreamRead).toHaveBeenCalledTimes(reads);
         expect(published).toEqual([]);
@@ -156,7 +156,7 @@ describe('owned authentication terminal lifetime', () => {
         expect(rpc.machineTerminalClose).not.toHaveBeenCalled();
         expect(readTerminalSurfaceState(params.terminalKey)?.terminalId).toBe('terminal-1');
         await hook.unmount();
-        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'terminal-1' });
+        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'terminal-1' }, undefined);
     });
 
     it('settles fresh ownership after a reused response from an ordinary replacement and disposal', async () => {
@@ -170,7 +170,7 @@ describe('owned authentication terminal lifetime', () => {
         await hook.unmount();
         expect(rpc.machineTerminalClose).not.toHaveBeenCalled();
         await resolveEnsure(pending, fresh('same-private-terminal'));
-        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'same-private-terminal' });
+        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'same-private-terminal' }, undefined);
     });
 
     it.each(['refused', 'rejected'])('does not close a late %s acquisition', async (failure) => {
@@ -190,7 +190,7 @@ describe('owned authentication terminal lifetime', () => {
     it('closes a bound positively owned ID once on normal unmount', async () => {
         const hook = await mount(options({ closeOnUnmount: true }));
         await hook.unmount();
-        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'terminal-1' });
+        expect(rpc.machineTerminalClose).toHaveBeenCalledExactlyOnceWith('machine-1', { terminalId: 'terminal-1' }, undefined);
     });
 
     it('settles an old machine response against its captured lifetime without replacing the new cache', async () => {
@@ -201,9 +201,9 @@ describe('owned authentication terminal lifetime', () => {
         const hook = await mount(old);
         await hook.rerender(next);
         await resolveEnsure(pending, fresh('old-terminal'));
-        expect(rpc.machineTerminalClose).toHaveBeenCalledWith('machine-1', { terminalId: 'old-terminal' });
+        expect(rpc.machineTerminalClose).toHaveBeenCalledWith('machine-1', { terminalId: 'old-terminal' }, undefined);
         expect(readTerminalSurfaceState(next.terminalKey)?.terminalId).toBe('new-terminal');
-        expect(rpc.machineTerminalClose).not.toHaveBeenCalledWith('machine-2', expect.anything());
+        expect(rpc.machineTerminalClose.mock.calls.some(([machineId]) => machineId === 'machine-2')).toBe(false);
         await hook.unmount();
     });
 
@@ -295,7 +295,43 @@ async function ready(hook: { getCurrent: () => { onReady: (cols: number, rows: n
 
 describe('useMachineTerminalSession shared reader connection', () => {
     beforeEach(() => {
-        rpc.machineTerminalEnsure.mockResolvedValue({ ok: true, terminalId: 'terminal-1', reused: true });
+        vi.clearAllMocks();
+        rpc.machineTerminalEnsure.mockReset().mockResolvedValue({ ok: true, terminalId: 'terminal-1', reused: true });
+        rpc.machineTerminalRestart.mockReset().mockResolvedValue({ ok: true, terminalId: 'terminal-2', reused: false });
+        // A pending network long-poll keeps the real reader alive without artificial timers.
+        rpc.machineTerminalStreamRead.mockReset().mockImplementation(() => new Promise(() => {}));
+    });
+
+    it('keeps the stable terminal key on a typed session-attach request', async () => {
+        const args = terminalArgs();
+        const launch = { kind: 'session_attach', sessionId: 'session-1' } as const;
+        const hook = await renderHook(() => useMachineTerminalSession({ ...args, cwd: null, launch }));
+        await ready(hook);
+        expect(rpc.machineTerminalEnsure).toHaveBeenCalledWith('machine-1', expect.objectContaining({ terminalKey: args.terminalKey, launch }), undefined);
+        await hook.unmount();
+    });
+
+    it('keeps acquisition, output and cleanup on the selected server', async () => {
+        const args = { ...terminalArgs(), serverId: 'selected-server', closeOnUnmount: true };
+        rpc.machineTerminalEnsure.mockResolvedValueOnce(fresh('terminal-1'));
+        const hook = await renderHook(() => useMachineTerminalSession(args));
+        await ready(hook);
+        const scope = { serverId: args.serverId };
+        expect(rpc.machineTerminalEnsure).toHaveBeenCalledWith(args.machineId, expect.anything(), scope);
+        expect(rpc.machineTerminalStreamRead).toHaveBeenCalledWith(args.machineId, { terminalId: 'terminal-1', cursor: 0 }, scope);
+        await hook.unmount();
+        expect(rpc.machineTerminalClose).toHaveBeenCalledWith(args.machineId, { terminalId: 'terminal-1' }, scope);
+    });
+
+    it('closes a scoped terminal that is acquired after the user dismisses it', async () => {
+        const ensure = createDeferred<EnsureResult>();
+        rpc.machineTerminalEnsure.mockReturnValueOnce(ensure.promise);
+        const args = { ...terminalArgs(), serverId: 'selected-server', closeOnUnmount: true };
+        const hook = await renderHook(() => useMachineTerminalSession(args));
+        await ready(hook);
+        await hook.unmount();
+        await act(async () => ensure.resolve({ ok: true, terminalId: 'late-terminal', reused: false }));
+        expect(rpc.machineTerminalClose).toHaveBeenCalledWith(args.machineId, { terminalId: 'late-terminal' }, { serverId: args.serverId });
     });
 
     it('shares the live connection and failure state with every pane without duplicating the reader', async () => {

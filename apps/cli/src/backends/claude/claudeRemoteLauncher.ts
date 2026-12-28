@@ -637,19 +637,20 @@ export async function claudeRemoteLauncher(
 
     // Create outgoing message queue
     const messageQueue = new OutgoingMessageQueue(
-        async (logMessage, meta) => {
-            const commit = session.client.sendClaudeSessionMessageCommittedExact;
-            if (!commit) {
-                throw new Error('Claude transcript ordering requires exact session message commits');
+        async (observations) => {
+            const admit = session.client.enqueueClaudeTranscriptMessages;
+            if (!admit) {
+                throw new Error('Claude transcript journal admission is unavailable');
             }
-            await commit.call(session.client, logMessage, meta);
+            await admit.call(session.client, observations);
         },
     );
 
     const streamedTranscriptWriter: StreamedTranscriptWriter = createStreamedTranscriptWriter({
-        provider: 'claude' as any,
-        session: createClaudeRemoteStreamedTranscriptSession(session.client),
+        provider: 'claude',
+        session: createClaudeRemoteStreamedTranscriptSession(session.client, messageQueue),
     });
+    streamedTranscriptWriter.setCommitProvenance({ kind: 'non_dependent', source: 'external' });
 
     // Centralized Claude Dynamic Workflow ACTIVITY source (CWF2/CWF3/CWF4). Built at the launcher
     // (which owns credentials + stored-content encryption) and fed the SAME raw transcript channel as
@@ -1612,6 +1613,7 @@ export async function claudeRemoteLauncher(
                     // seed snapshot, then bind this exact prompt even when it carries no seed.
                     await replaySeedRetirement.drain();
                     const resolution = await resolveClaudeQueuedPromptForDispatch({
+                        sessionDirectory: session.path,
                         sessionClient: session.client,
                         batch: { message: batch.message, mode: batch.mode },
                         didBootstrap: didReplaySeedBootstrap,
@@ -1779,7 +1781,7 @@ export async function claudeRemoteLauncher(
                             unifiedTerminalLaunchOptionsHash = p.mode.claudeUnifiedTerminalEnabled === true
                                 ? hashClaudeUnifiedTerminalLaunchOptionsForQueue(p.mode)
                                 : null;
-                            permissionHandler.handleModeChange(p.mode.permissionMode);
+                            permissionHandler.admitPromptPermissionMode(p.mode.permissionMode);
                             const providerMessage = await resolveQueuedPromptForProvider(p);
                             if (p.pendingProviderAction !== 'steer') await captureClaudeRuntimeAuthRequestIdentity(session);
                             if (p.pendingProviderAction !== 'steer' && !shouldDeferTurnStartUntilTerminalInjection(p.mode)) {
@@ -1822,7 +1824,7 @@ export async function claudeRemoteLauncher(
                         const nextMode = msg.mode;
                         mode = nextMode;
                         unifiedTerminalLaunchOptionsHash = nextUnifiedTerminalLaunchOptionsHash;
-                        permissionHandler.handleModeChange(nextMode.permissionMode);
+                        permissionHandler.admitPromptPermissionMode(nextMode.permissionMode);
                         const providerMessage = await resolveQueuedPromptForProvider(msg);
                         if (msg.pendingProviderAction !== 'steer') await captureClaudeRuntimeAuthRequestIdentity(session);
                         if (msg.pendingProviderAction !== 'steer' && !shouldDeferTurnStartUntilTerminalInjection(nextMode)) {
@@ -2015,7 +2017,7 @@ export async function claudeRemoteLauncher(
                             await unifiedBinding.sessionOptions.onReady?.();
                             return;
                         }
-                        await unifiedBinding.recordPromptTurnCompleted();
+                        await session.client.sessionTurnLifecycle?.completeTurn({ provider: 'claude' });
                         readyHandler(readyTurnContext);
                     },
                     onSubagentFlush: async () => {

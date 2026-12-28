@@ -316,6 +316,7 @@ describe('transcript rollback actions across session-list refreshes', () => {
         markSessionVisible(sessionId);
         const hydrateSessionById = vi.fn();
         await handleUpdateContainer({
+            retireSession: vi.fn(),
             encryption: {
                 getSessionEncryption: () => null,
                 getMachineEncryption: () => null,

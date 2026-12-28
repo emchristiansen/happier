@@ -22,6 +22,7 @@ export type { SpawnSessionErrorCode, SpawnSessionErrorDetail } from '@happier-de
 export { resolveCanonicalCodexBackendMode } from './codexBackendMode';
 import { registerCapabilitiesHandlers } from './capabilities';
 import { registerPreviewEnvHandler } from './previewEnv';
+import { registerGithubStarHandlers } from './githubStar';
 import { registerBashHandler } from './bash';
 import { TransferSessionStore } from '@/transfers/core/transferSessionStore';
 import { resolveSessionRpcTransferMaxBytes } from '@/transfers/policy/sessionRpcTransferPolicy';
@@ -62,6 +63,8 @@ export interface SpawnSessionOptions {
     accountSettingsVersionHint?: number;
     /** Internal producer custody promoted to canonical Pending only after the real session exists. */
     pendingFirstInput?: PendingFirstInput;
+    /** Explicit title to seed when the request creates a new Session. */
+    initialTitle?: string;
     sessionId?: string;
     /**
      * Resume an existing agent session by id (vendor resume).
@@ -222,6 +225,7 @@ export type SpawnSessionResult =
         sessionIdStatus?: 'available' | 'pending';
         /** True only when this daemon accepted the request's pending first input. */
         pendingFirstInputAccepted?: boolean;
+        initialTitleAccepted?: true;
         /**
          * Canonical daemon disposition for callers that must distinguish a runner
          * accepted by this request from a live runner that merely predated it.
@@ -234,12 +238,12 @@ export type SpawnSessionResult =
     | { type: 'error'; errorCode: SpawnSessionErrorCode; errorMessage: string; errorDetail?: SpawnSessionErrorDetail };
 
 /**
- * In-process-only acceptance hook for handoff custody. The canonical daemon spawn
- * owner invokes it after ruling out adoption, while still inside spawn
- * serialization, and before any runner launch can become observable.
+ * In-process effects owned by the request. The daemon runs them under spawn
+ * serialization after deciding whether to launch or adopt a runner.
  */
 export type SpawnSessionRunnerAcceptanceHooks = Readonly<{
     onBeforeRunnerLaunchAccepted: () => Promise<void>;
+    onBeforeExistingRunnerAccepted?: () => Promise<void>;
 }>;
 
 export type SessionHandlersRegistration = Readonly<{
@@ -304,6 +308,7 @@ export function registerSessionHandlers(
         hasSessionAgentTransition: opts?.hasSessionAgentTransition,
     });
     registerPreviewEnvHandler(rpcHandlerManager);
+    registerGithubStarHandlers(rpcHandlerManager);
     registerSessionTransferRpcHandlers(rpcHandlerManager, {
         workingDirectory: effectiveWorkingDirectory,
         accessPolicy,

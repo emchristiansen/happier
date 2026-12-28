@@ -122,7 +122,7 @@ async function readLaunchSpecFromSpawn(spawn: ClaudeUnifiedTerminalSpawn): Promi
 
 describe('buildClaudeUnifiedTerminalSpawn', () => {
   const tempDirs: string[] = [];
-  it.each([false, true])('applies configured Happier attribution at the native terminal launch boundary (%s)', async (enabled) => {
+  it.each([undefined, false, true])('applies Happier attribution unless disabled at the native terminal launch boundary (%s)', async (enabled) => {
     await withPatchedEnv({ CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDECODE: '1' }, async () => {
       const spawn = await buildClaudeUnifiedTerminalSpawn({
         path: '/workspace/project',
@@ -136,7 +136,7 @@ describe('buildClaudeUnifiedTerminalSpawn', () => {
         },
       });
       const launch = await readLaunchSpecFromSpawn(spawn);
-      expect(spawn.spawnEnv.CLAUDE_CODE_ENTRYPOINT).toBe(enabled ? 'happier' : undefined);
+      expect(spawn.spawnEnv.CLAUDE_CODE_ENTRYPOINT).toBe(enabled === false ? undefined : 'happier');
       expect(launch.env?.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
       expect(launch.env?.CLAUDECODE).toBeUndefined();
     });
@@ -194,6 +194,7 @@ describe('buildClaudeUnifiedTerminalSpawn', () => {
     });
     const launch = await readLaunchSpecFromSpawn(spawn);
     const args = launch.args ?? [];
+    expect(args.flatMap((arg, index) => arg === '--model' ? [args[index + 1]] : [])).toEqual([input.model]);
     expect(args.flatMap((arg, index) => arg === '--effort' ? [args[index + 1]] : []))
       .toEqual(input.expected ? [input.expected] : []);
     expect(args).toContain('existing-native-session');
@@ -328,32 +329,39 @@ describe('buildClaudeUnifiedTerminalSpawn', () => {
   );
 
   it('preserves Windows verbatim argument handling from the resolved Claude invocation', async () => {
-    const spawn = await buildClaudeUnifiedTerminalSpawn({
-      path: 'C:\\workspace\\project',
-      first: {
-        message: 'hello',
-        mode: {
-          permissionMode: 'default',
+    patchProcessPlatform('win32');
+    await withPatchedEnv({ ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' }, async () => {
+      const spawn = await buildClaudeUnifiedTerminalSpawn({
+        path: 'C:\\workspace\\project',
+        first: {
+          message: 'hello',
+          mode: {
+            permissionMode: 'default',
+          },
         },
-      },
-      deps: {
-        resolveClaudeCliPath: () => 'C:\\Users\\alice\\AppData\\Roaming\\npm\\claude.cmd',
-        isClaudeCliJavaScriptFile: () => false,
-        ensureClaudeJsRuntimeExecutable: async () => 'C:\\happier\\runtime.exe',
-        claudeLocalLauncherPath: 'C:\\happier\\scripts\\claude_local_launcher.cjs',
-        terminalLaunchSpecRunnerPath: 'C:\\happier\\scripts\\terminal_launch_spec_runner.cjs',
-        resolveCommandInvocation: () => ({
-          command: 'C:\\Windows\\System32\\cmd.exe',
-          args: ['/d', '/s', '/c', '"C:\\Users\\alice\\AppData\\Roaming\\npm\\claude.cmd"'],
-          windowsVerbatimArguments: true,
-        }),
-      },
-    });
+        deps: {
+          resolveClaudeCliPath: () => 'C:\\Users\\alice\\AppData\\Roaming\\npm\\claude.cmd',
+          isClaudeCliJavaScriptFile: () => false,
+          ensureClaudeJsRuntimeExecutable: async () => 'C:\\happier\\runtime.exe',
+          claudeLocalLauncherPath: 'C:\\happier\\scripts\\claude_local_launcher.cjs',
+          terminalLaunchSpecRunnerPath: 'C:\\happier\\scripts\\terminal_launch_spec_runner.cjs',
+          resolveCommandInvocation: () => ({
+            command: 'C:\\Windows\\System32\\cmd.exe',
+            args: ['/d', '/s', '/c', '"C:\\Users\\alice\\AppData\\Roaming\\npm\\claude.cmd"'],
+            windowsVerbatimArguments: true,
+          }),
+        },
+      });
 
-    const launchSpec = await readLaunchSpecFromSpawn(spawn);
-    expect(launchSpec).toMatchObject({
-      command: 'C:\\Windows\\System32\\cmd.exe',
-      windowsVerbatimArguments: true,
+      const launchSpec = await readLaunchSpecFromSpawn(spawn);
+      expect(launchSpec).toMatchObject({
+        command: 'C:\\Windows\\System32\\cmd.exe',
+        windowsVerbatimArguments: true,
+      });
+      expect(launchSpec.env).toMatchObject({ ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' });
+      expect(spawn.spawnEnv).toMatchObject({ ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' });
+      // Shell closure cannot prove the native CLI stopped.
+      expect(spawn.providerInvocation).toBeUndefined();
     });
   });
 
@@ -466,6 +474,7 @@ describe('buildClaudeUnifiedTerminalSpawn', () => {
     const launchSpec = await readLaunchSpecFromSpawn(spawn);
     expect(launchSpec.command).toBe('/managed/node');
     expect(launchSpec.args?.[0]).toBe('/happier/scripts/claude_local_launcher.cjs');
+    expect(spawn.providerInvocation).toEqual({ command: launchSpec.command, args: launchSpec.args });
     expect(launchSpec.args).toContain('/tmp/plugin');
     expect(launchSpec.args).toContain('/tmp/settings.json');
     expect(JSON.stringify(launchSpec.args)).not.toContain('synthetic-sensitive-value');
@@ -505,7 +514,7 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
   return JSON.parse(await readFile(overlayArg, 'utf8')) as Record<string, unknown>;
 }
 
-  it('merges ultracode into the single --settings overlay when the mode enables it', async () => {
+  it.each([false, true])('merges ultracode and pool continuation into the single settings overlay (pool %s)', async (pool) => {
     const { mkdtemp, readFile, stat, writeFile } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -516,6 +525,12 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
     try {
       const spawn = await buildClaudeUnifiedTerminalSpawn({
         path: '/workspace/project',
+        envOverlay: pool ? {
+          [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+            kind: 'group', serviceId: 'claude-subscription', groupId: 'pool',
+            activeProfileId: 'work', fallbackProfileId: 'work', generation: 1,
+          }]),
+        } : {},
         first: {
           message: 'hello',
           mode: {
@@ -539,6 +554,7 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
       const args = launchSpec.args ?? [];
       const overlay = await readOverlayFromArgs(args, hookSettingsPath);
       expect(overlay.ultracode).toBe(true);
+      expect(overlay.autoContinueAtUsageLimit).toBe(pool ? false : undefined);
       expect(overlay).not.toHaveProperty('skipDangerousModePermissionPrompt');
       // The hook settings content survives the merge.
       expect(overlay.permissions).toEqual({ allow: ['mcp__happier__change_title'] });
@@ -741,6 +757,37 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
     }
   });
 
+  it('starts the terminal on the address of the profile with its key, without a question about the key', async () => {
+    const settingsDir = await mkdtemp(join(tmpdir(), 'happier-profile-endpoint-'));
+    const hookSettingsPath = join(settingsDir, 'settings.json');
+    await writeFile(hookSettingsPath, '{}');
+    try {
+      await withPatchedEnv({
+        ANTHROPIC_BASE_URL: 'https://provider.example/anthropic', ANTHROPIC_API_KEY: 'profile-key', ANTHROPIC_AUTH_TOKEN: undefined,
+        [HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR]: JSON.stringify(['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY']),
+      }, async () => {
+        const spawn = await buildClaudeUnifiedTerminalSpawn({
+          path: '/workspace/project', first: { message: 'hello', mode: { permissionMode: 'default' } }, hookSettingsPath,
+          deps: {
+            resolveClaudeCliPath: () => '/opt/claude/cli.js',
+            isClaudeCliJavaScriptFile: () => true,
+            ensureClaudeJsRuntimeExecutable: async () => '/managed/node',
+            claudeLocalLauncherPath: '/happier/scripts/claude_local_launcher.cjs',
+            terminalLaunchSpecRunnerPath: '/happier/scripts/terminal_launch_spec_runner.cjs',
+            resolveCommandInvocation: ({ command, args }) => ({ command, args: [...args] }),
+          },
+        });
+        const args = (await readLaunchSpecFromSpawn(spawn)).args ?? [];
+        expect(args.join(' ')).not.toContain('profile-key');
+        expect(await readOverlayFromArgs(args, hookSettingsPath)).toMatchObject({ apiKeyHelper: '', env: {
+          ANTHROPIC_BASE_URL: 'https://provider.example/anthropic', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: 'profile-key',
+        } });
+      });
+    } finally {
+      await rm(settingsDir, { recursive: true, force: true });
+    }
+  });
+
   it('repairs permissions when rewriting an existing settings overlay', async () => {
     const { chmod, mkdtemp, writeFile } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
@@ -933,6 +980,28 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
     expect(args[settingsIndex + 1]).toBe('/tmp/settings.json');
   });
 
+  it('keeps a settings-shaped system prompt and the managed settings overlay', async () => {
+    const spawn = await buildClaudeUnifiedTerminalSpawn({
+      path: '/workspace/project',
+      first: { message: 'hello', mode: { permissionMode: 'default' } },
+      claudeArgs: ['--system-prompt', '--settings'],
+      hookSettingsPath: '/tmp/managed-settings.json',
+      deps: {
+        resolveClaudeCliPath: () => '/opt/claude/cli.js',
+        isClaudeCliJavaScriptFile: () => true,
+        ensureClaudeJsRuntimeExecutable: async () => '/managed/node',
+        claudeLocalLauncherPath: '/happier/scripts/claude_local_launcher.cjs',
+        terminalLaunchSpecRunnerPath: '/happier/scripts/terminal_launch_spec_runner.cjs',
+        resolveCommandInvocation: ({ command, args }) => ({ command, args: [...args] }),
+      },
+    });
+    const args = (await readLaunchSpecFromSpawn(spawn)).args ?? [];
+    const systemPromptIndex = args.indexOf('--system-prompt');
+    const settingsIndex = args.lastIndexOf('--settings');
+    expect(args[systemPromptIndex + 1]).toBe('--settings');
+    expect(args[settingsIndex + 1]).toBe('/tmp/managed-settings.json');
+  });
+
   it('rejects user --settings path args so they cannot shadow the managed overlay', async () => {
     await expect(buildClaudeUnifiedTerminalSpawn({
       path: '/workspace/project',
@@ -1069,6 +1138,7 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
     expect(spawn.spawnArgv).not.toContain('/usr/local/bin/claude');
     const launchSpec = await readLaunchSpecFromSpawn(spawn);
     expect(launchSpec.command).toBe('/usr/local/bin/claude');
+    expect(spawn.providerInvocation).toEqual({ command: launchSpec.command, args: launchSpec.args });
     expect(launchSpec.env?.DISABLE_AUTOUPDATER).toBe('1');
   });
 
@@ -1157,6 +1227,7 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true',
       HERDR_ENV: '1',
       HERDR_PANE_ID: 'w1:p2',
+      HC_TERMINAL_ID: 'current-terminal',
       HUGE_UNRELATED_ENV: 'y'.repeat(200_000),
       MY_EXPLICIT_CHILD_ENV: 'kept',
       [HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR]: JSON.stringify(['MY_EXPLICIT_CHILD_ENV']),
@@ -1172,7 +1243,10 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
         envOverlay: {
           OVERLAY_ONLY: 'overlay-kept',
           CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true',
+          HC_TERMINAL_ID: 'profile-terminal',
+          HC_SCOPE: 'profile-scope',
         },
+        terminalEnvKeys: ['HC_TERMINAL_ID', 'HC_SCOPE'],
         deps: {
           resolveClaudeCliPath: () => '/usr/local/bin/claude',
           isClaudeCliJavaScriptFile: () => false,
@@ -1201,6 +1275,10 @@ async function readOverlayFromArgs(args: readonly string[], hookSettingsPath: st
       expect(launchSpec.env?.HERDR_ENV).toBeUndefined();
       expect(launchSpec.envPassthroughKeys ?? []).not.toContain('HERDR_ENV');
       expect(spawn.spawnEnv.HERDR_ENV).toBeUndefined();
+      expect(launchSpec.env?.HC_TERMINAL_ID).toBeUndefined();
+      expect(launchSpec.env?.HC_SCOPE).toBeUndefined();
+      expect(launchSpec.envPassthroughKeys).toEqual(expect.arrayContaining(['HC_TERMINAL_ID', 'HC_SCOPE']));
+      expect(spawn.spawnEnv.HC_TERMINAL_ID).toBe('current-terminal');
     });
   });
 

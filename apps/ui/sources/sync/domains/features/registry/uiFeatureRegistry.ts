@@ -254,6 +254,9 @@ export const UI_FEATURE_REGISTRY = {
     'auth.recovery.providerReset': {
         settingsToggle: undefined,
     },
+    'auth.signOutEverywhere': {
+        settingsToggle: undefined,
+    },
     'auth.pairing.desktopQrMobileScan': {
         settingsToggle: undefined,
     },
@@ -291,6 +294,13 @@ export const UI_FEATURE_REGISTRY = {
         settingsToggle: undefined,
     },
     bugReports: {
+        settingsToggle: undefined,
+    },
+    // Server-decided display gates for Plans & Supporter surfaces (no user toggle).
+    plans: {
+        settingsToggle: undefined,
+    },
+    supporter: {
         settingsToggle: undefined,
     },
     'attachments.uploads': {

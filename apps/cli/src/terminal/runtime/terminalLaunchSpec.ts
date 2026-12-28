@@ -11,6 +11,14 @@ import { isBun } from '@/utils/runtime';
 import { logger } from '@/ui/logger';
 import { delay, delayUnrefAbortable } from '@/utils/time';
 import { stripNestedSessionDetectionEnv } from '@/utils/processEnv/stripNestedSessionDetectionEnv';
+import type { OwnedTerminalProcessIdentity } from './ownedTerminalProcess';
+
+export const TERMINAL_ENV_PASSTHROUGH_KEYS = ['TERM', 'COLORTERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION'] as const;
+export const TERMINAL_LAUNCH_SPEC_RUNNER = 'terminal_launch_spec_runner.cjs';
+
+export function isTerminalLaunchSpecRunnerArgv(argv: readonly string[]): boolean {
+  return argv[1] !== undefined && basename(argv[1]) === TERMINAL_LAUNCH_SPEC_RUNNER;
+}
 
 export type TerminalSpawn = Readonly<{
   spawnArgv: readonly string[];
@@ -19,7 +27,12 @@ export type TerminalSpawn = Readonly<{
   cleanupUnreadArtifacts?: () => Promise<void>;
   /** One-shot native OS spawn proof for terminal-server launches without an IPC parent. */
   awaitNativeSpawnResult?: (deadline: number, pollIntervalMs?: number, signal?: AbortSignal) => Promise<'spawned' | 'failed' | 'unknown'>;
+  awaitNativeSpawnReceipt?: (deadline: number, pollIntervalMs?: number, signal?: AbortSignal) => Promise<TerminalNativeSpawnReceipt>;
 }>;
+
+type TerminalNativeSpawnReceipt =
+  | Readonly<{ status: 'spawned'; nativeClientProcess?: OwnedTerminalProcessIdentity }>
+  | Readonly<{ status: 'failed' | 'unknown' }>;
 
 export type PreparedTerminalSpawn = TerminalSpawn & Readonly<{
   launchSpecPath: string;
@@ -42,10 +55,38 @@ function nativeSpawnResultPath(launchSpecPath: string): string {
   return join(dirname(launchSpecPath), 'native-startup.json');
 }
 
-async function removeNativeSpawnResult(launchSpecPath: string): Promise<void> {
-  try { await unlink(nativeSpawnResultPath(launchSpecPath)); } catch (error) {
-    if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
-  }
+export async function removeNativeSpawnResult(launchSpecPath: string): Promise<void> {
+  const receiptPath = nativeSpawnResultPath(launchSpecPath);
+  await Promise.all([receiptPath, `${receiptPath}.tmp`].map(async path => {
+    try { await unlink(path); } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+  }));
+}
+
+export function createNativeSpawnReceiptReader(launchSpecPath: string): NonNullable<TerminalSpawn['awaitNativeSpawnReceipt']> {
+  return async (deadline, pollIntervalMs = 100, signal) => {
+    for (;;) {
+      if (signal?.aborted) return { status: 'unknown' };
+      let result: unknown;
+      try { result = JSON.parse(await readFile(nativeSpawnResultPath(launchSpecPath), 'utf8')); } catch { return { status: 'unknown' }; }
+      if (!result || typeof result !== 'object' || !('status' in result)) return { status: 'unknown' };
+      if (result.status === 'failed') return { status: 'failed' };
+      if (result.status === 'spawned') {
+        const client = 'nativeClientProcess' in result ? result.nativeClientProcess : undefined;
+        if (client && typeof client === 'object' && 'pid' in client && 'processInstanceFingerprint' in client
+          && typeof client.pid === 'number' && Number.isSafeInteger(client.pid) && client.pid > 1
+          && typeof client.processInstanceFingerprint === 'string' && client.processInstanceFingerprint.length > 0) {
+          return { status: 'spawned', nativeClientProcess: { pid: client.pid, processInstanceFingerprint: client.processInstanceFingerprint } };
+        }
+        return { status: 'spawned' };
+      }
+      if (result.status !== 'pending' || Date.now() >= deadline) return { status: 'unknown' };
+      const waitMs = Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()));
+      if (signal) await delayUnrefAbortable(waitMs, signal);
+      else await delay(waitMs);
+    }
+  };
 }
 
 export async function writeTerminalLaunchSpec(spec: TerminalLaunchSpec, options?: Readonly<{ reportNativeSpawn: true }>): Promise<string> {
@@ -108,12 +149,13 @@ export function createUnreadTerminalArtifactsCleanup(params: Readonly<{
   };
 }
 
-/** Keep the exact child environment in the process boundary, never in the one-shot file. */
+/** Shell-only hosts carry the child environment in the private one-shot file. */
 export async function prepareOwnedTerminalSpawn(params: Readonly<{
   command: string;
   args: readonly string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  launchSpecEnvironment?: Readonly<{ passthroughKeys: readonly string[] }>;
   diagnostics?: TerminalLaunchSpec['diagnostics'];
   reportNativeSpawn?: boolean;
 }>): Promise<PreparedTerminalSpawn> {
@@ -127,30 +169,24 @@ export async function prepareOwnedTerminalSpawn(params: Readonly<{
     args: invocation.args,
     ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     cwd: params.cwd,
-    env: {},
+    env: params.launchSpecEnvironment ? env : {},
     inheritStderr: true,
-    envPassthroughKeys: Object.keys(env),
+    envPassthroughKeys: params.launchSpecEnvironment?.passthroughKeys ?? Object.keys(env),
     ...(params.diagnostics ? { diagnostics: params.diagnostics } : {}),
   }, params.reportNativeSpawn ? { reportNativeSpawn: true } : undefined);
+  const awaitNativeSpawnReceipt = params.reportNativeSpawn ? createNativeSpawnReceiptReader(launchSpecPath) : undefined;
   return {
-    spawnArgv: [runtime, resolveCliRuntimeAssetPath('scripts', 'terminal_launch_spec_runner.cjs'), launchSpecPath],
+    spawnArgv: [runtime, resolveCliRuntimeAssetPath('scripts', TERMINAL_LAUNCH_SPEC_RUNNER), launchSpecPath],
     spawnEnv: env,
     launchSpecPath,
     cleanupUnreadArtifacts: createUnreadTerminalArtifactsCleanup({ launchSpecPath,
       ...(params.reportNativeSpawn ? { cleanup: () => removeNativeSpawnResult(launchSpecPath) } : {}),
     }),
-    ...(params.reportNativeSpawn ? { awaitNativeSpawnResult: async (deadline: number, pollIntervalMs = 100, signal?: AbortSignal) => {
-      for (;;) {
-        if (signal?.aborted) return 'unknown' as const;
-        let result: unknown;
-        try { result = JSON.parse(await readFile(nativeSpawnResultPath(launchSpecPath), 'utf8')); } catch { return 'unknown' as const; }
-        if (!result || typeof result !== 'object' || !('status' in result)) return 'unknown' as const;
-        if (result.status === 'spawned' || result.status === 'failed') return result.status;
-        if (result.status !== 'pending' || Date.now() >= deadline) return 'unknown' as const;
-        const waitMs = Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()));
-        if (signal) await delayUnrefAbortable(waitMs, signal);
-        else await delay(waitMs);
-      }
-    } } : {}),
+    ...(awaitNativeSpawnReceipt ? {
+      awaitNativeSpawnReceipt,
+      awaitNativeSpawnResult: async (deadline: number, pollIntervalMs?: number, signal?: AbortSignal) => (
+        await awaitNativeSpawnReceipt(deadline, pollIntervalMs, signal)
+      ).status,
+    } : {}),
   };
 }

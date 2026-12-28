@@ -29,12 +29,38 @@ describe('normalizeClaudeUnifiedPromptIdentityText', () => {
     expect(normalizeClaudeUnifiedPromptIdentityText(prompt)).toBe(prompt);
   });
 
+  it('correlates a wrapped paste with native image labels outside the prompt text', () => {
+    const injected = '[Image #7]\nDiscuss that literal label.';
+    const imageLabels = '[Image #1] [Image #2]';
+    const wrapped = `${PASTE_OPEN}\n${injected}\n${PASTE_CLOSE}`;
+
+    expect(normalizeClaudeUnifiedPromptIdentityText(`${imageLabels}\n\n${wrapped}`)).toBe(injected);
+    expect(normalizeClaudeUnifiedPromptIdentityText(`${imageLabels}\n${injected}`)).toBe(`${imageLabels}\n${injected}`);
+    expect(normalizeClaudeUnifiedPromptIdentityText(`${imageLabels}\n${wrapped.replace(PASTE_CLOSE, '</pasted_content id="a8f3">')}`))
+      .toBe(`${imageLabels}\n${injected}`);
+    expect(normalizeClaudeUnifiedPromptIdentityText(`${imageLabels}\n${wrapped}\nOther user text`))
+      .toBe(`${imageLabels}\n${injected}\nOther user text`);
+  });
+
   it('distinguishes two different pasted prompts', () => {
     const left = `${PASTE_OPEN}\nship the release\n${PASTE_CLOSE}`;
     const right = `${PASTE_OPEN}\nrevert the release\n${PASTE_CLOSE}`;
 
     expect(normalizeClaudeUnifiedPromptIdentityText(left))
       .not.toBe(normalizeClaudeUnifiedPromptIdentityText(right));
+  });
+
+  it('matches Claude native paste tab expansion without ignoring other indentation changes', () => {
+    // Claude Code 2.1.316's native editor expands every pasted tab to four spaces.
+    const injected = 'History:\n\tconst value = 1;\n\t\treturn value;\nReply only ok';
+    const recorded = `${PASTE_OPEN}\nHistory:\n    const value = 1;\n        return value;\nReply only ok\n${PASTE_CLOSE}`;
+
+    expect(normalizeClaudeUnifiedPromptIdentityText(recorded))
+      .toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
+    expect(normalizeClaudeUnifiedPromptIdentityText(recorded.replace('    const', '  const')))
+      .not.toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
+    expect(normalizeClaudeUnifiedPromptIdentityText(recorded.replace('value = 1', 'value = 2')))
+      .not.toBe(normalizeClaudeUnifiedPromptIdentityText(injected));
   });
 
   it('matches a pasted prompt against the composer rendering of the injected text', () => {
@@ -59,5 +85,14 @@ describe('normalizeClaudeUnifiedPromptIdentityText', () => {
       promptText: prompt,
       composerText: wrapped.replace('a'.repeat(40), 'b'.repeat(40)),
     })).toBe(false);
+  });
+
+  it.each([
+    ['sent decomposed, shown composed', 'Cafe\u0301 re\u0301sume\u0301. Reply with ok.', 'Caf\u00e9 r\u00e9sum\u00e9. Reply with ok.'],
+    ['sent composed, shown decomposed', 'Caf\u00e9 r\u00e9sum\u00e9. Reply with ok.', 'Cafe\u0301 re\u0301sume\u0301. Reply with ok.'],
+  ])('recognises accented text %s, in the composer and in the transcript', (_name, sent, shown) => {
+    expect(isClaudeUnifiedComposerTextMatch({ promptText: sent, composerText: shown })).toBe(true);
+    expect(normalizeClaudeUnifiedPromptIdentityText(shown)).toBe(normalizeClaudeUnifiedPromptIdentityText(sent));
+    expect(isClaudeUnifiedComposerTextMatch({ promptText: sent, composerText: shown.replace('ok', 'no') })).toBe(false);
   });
 });

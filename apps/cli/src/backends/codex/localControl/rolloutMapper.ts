@@ -3,6 +3,7 @@ import {
     normalizeCodexRolloutToolInput,
 } from './rolloutToolNameMapping';
 import { readCodexMessageContentText } from '../utils/readCodexMessageContentText';
+import { readCodexRolloutUserMessageContent } from '../utils/readCodexUserMessageContent';
 import { readCodexReasoningText } from '../utils/readCodexReasoningText';
 import type { LocalTurnLifecycleEvent } from '@/agent/localControl/turnLifecycle';
 
@@ -10,14 +11,14 @@ export type CodexRolloutAction =
     | { type: 'codex-session-id'; id: string }
     | { type: 'turn-lifecycle'; event: LocalTurnLifecycleEvent }
     | { type: 'context-compaction'; phase: 'completed'; lifecycleId: string; source: 'provider-event' | 'transcript-inference'; providerEventId?: string }
-    | { type: 'user-text'; text: string }
+    | { type: 'user-text'; text: string; clientId?: string; nativeContent?: readonly Record<string, unknown>[] }
     | { type: 'assistant-text'; text: string }
     | { type: 'thinking'; text: string }
     | { type: 'tool-call'; callId: string; name: string; input: unknown }
     | { type: 'tool-result'; callId: string; output: unknown }
     | { type: 'collaboration-tool-call'; callId: string; name: 'spawn_agent' | 'wait_agent' | 'close_agent'; prompt: string | null; nickname: string | null; role: string | null }
     | { type: 'collaboration-tool-result'; callId: string; threadId: string | null; nickname: string | null }
-    | { type: 'subagent-spawn'; threadId: string; prompt: string | null; nickname: string | null; role: string | null }
+    | { type: 'subagent-spawn'; threadId: string; prompt: string | null; nickname: string | null; role: string | null; model?: string }
     | { type: 'subagent-complete'; threadId: string; status: 'completed' | 'interrupted'; summaryText: string | null }
     | { type: 'debug'; message: string; value?: unknown };
 
@@ -220,12 +221,14 @@ export function mapCodexRolloutEventToActions(event: unknown, opts: { debug: boo
         if (payloadType === 'collab_agent_spawn_end') {
             const threadId = readStringField(payload, 'new_thread_id');
             if (!threadId) return [];
+            const model = readStringField(payload, 'model')?.trim();
             return [{
                 type: 'subagent-spawn',
                 threadId,
                 prompt: readStringField(payload, 'prompt'),
                 nickname: readStringField(payload, 'new_agent_nickname'),
                 role: readStringField(payload, 'new_agent_role'),
+                ...(model ? { model } : {}),
             }];
         }
 
@@ -268,19 +271,20 @@ export function mapCodexRolloutEventToActions(event: unknown, opts: { debug: boo
     }
 
     if (payloadType === 'message') {
-        const role = typeof (payload as any).role === 'string' ? String((payload as any).role) : '';
-        const content = readCodexMessageContentText((payload as any).content);
-        if (!content) return [];
-
-        if (role === 'developer') {
-            return opts.debug ? [{ type: 'debug', message: 'developer message', value: payload }] : [];
+        const role = payload.role;
+        if (role === 'user') {
+            const content = readCodexRolloutUserMessageContent(payload.content);
+            if (!content) return [];
+            const notification = parseSubagentNotification(content.text);
+            if (notification) return [notification];
+            if (shouldFilterHarnessBlob(content.text)) return [];
+            return [{ type: 'user-text', ...content }];
         }
 
-        if (role === 'user') {
-            const notification = parseSubagentNotification(content);
-            if (notification) return [notification];
-            if (shouldFilterHarnessBlob(content)) return [];
-            return [{ type: 'user-text', text: content }];
+        const content = readCodexMessageContentText(payload.content);
+        if (!content) return [];
+        if (role === 'developer') {
+            return opts.debug ? [{ type: 'debug', message: 'developer message', value: payload }] : [];
         }
 
         // Default: assistant/agent output.

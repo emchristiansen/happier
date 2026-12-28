@@ -23,9 +23,11 @@ import {
 } from "@/app/session/runtimeActivity/writeProjection";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { reofferInheritedProviderDeliveryClaims } from "@/app/session/pending/providerDeliveryClaimStaleness";
 import { applyLatestSessionTurnEndInTx, selectSessionActivityBadgeInputs } from "@/app/session/sessionWriteService";
 import { didSessionActivityBadgeContributionChange } from "@/app/activity/accountActivityBadge";
+import { readCurrentPublisherGeneration } from "./readCurrentPublisherGeneration";
 import { AsyncLock } from "@/utils/runtime/lock";
 import type { Tx } from "@/storage/inTx";
 import { readPendingActivationWakeInTx, type PendingActivationWake } from "./pendingActivationWake";
@@ -82,6 +84,7 @@ export type CurrentPublisherResult =
         status: "current";
         runtimeActivityProjectionRead: StoredSessionRuntimeActivityProjectionResult;
         committedFence: Date;
+        publisherGeneration: bigint;
         sessionUpdatedAt: Date;
       }
     | { status: "unregistered" }
@@ -157,7 +160,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     };
 
     const registerOnce = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date): Promise<RegisterPublisherResult> => {
-        return await inTx(async (tx): Promise<RegisterPublisherResult> => {
+        return await inSessionWriteTx(binding.sessionId, async (tx): Promise<RegisterPublisherResult> => {
             const session = await tx.session.findUnique({
                 where: { id: binding.sessionId },
                 select: { archivedAt: true, lastActiveAt: true, publisherGeneration: true },
@@ -199,7 +202,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             if (updated.count === 0) throw new RegistrationContentionError();
             const participantCursors = await markSessionParticipantsChanged({ tx, sessionId: binding.sessionId });
             return { status: "registered", committedFence, publisherGeneration, activeAt: committedFence, activity, participantCursors };
-        });
+        }, { postgresIsolationLevel: "ReadCommitted", publisherMachine: binding });
     };
 
     const registerWithRetry = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date): Promise<RegisterPublisherResult> => {
@@ -290,7 +293,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
          * presence timeout does, so the caller can wake the owner's machines for it.
          */
         wakeWaitingActivation: boolean;
-    }>): Promise<ClosePublisherResult> => await inTx(async (tx): Promise<ClosePublisherResult> => {
+    }>): Promise<ClosePublisherResult> => await inSessionWriteTx(params.binding.sessionId, async (tx): Promise<ClosePublisherResult> => {
         const session = await tx.session.findUnique({
             where: { id: params.binding.sessionId },
             select: {
@@ -319,7 +322,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             (
                 params.authority.kind !== "legacy-heartbeat"
                 && session.publisherGenerationLastActiveAt !== null
-                && session.publisherGenerationLastActiveAt.getTime() !== session.lastActiveAt.getTime()
+                && readCurrentPublisherGeneration(session) === null
             )
             || (
                 params.authority.kind !== "generation"
@@ -413,7 +416,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 }
                 : {}),
         };
-    });
+    }, { postgresIsolationLevel: "ReadCommitted", publisherMachine: params.binding });
 
     const captureExplicitMachineStop = async (params: Readonly<{
         binding: PublisherBinding;
@@ -435,11 +438,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         // Archive can follow a presence timeout while the old publisher fence survives.
         // Capture it so confirmed physical stop terminalizes that fence without unarchiving.
         if (!session.active && session.archivedAt === null) return { status: "already_inactive" };
-        const authority = session.publisherGeneration > 0n
-            && session.publisherGenerationLastActiveAt?.getTime() === session.lastActiveAt.getTime()
+        const publisherGeneration = readCurrentPublisherGeneration(session);
+        const authority = publisherGeneration !== null
             ? {
                 kind: "generation" as const,
-                publisherGeneration: session.publisherGeneration,
+                publisherGeneration,
             }
             : {
                 kind: "legacy-heartbeat" as const,
@@ -588,7 +591,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 };
             }
 
-            const result = await inTx(async (tx): Promise<TouchPublisherResult> => {
+            const result = await inSessionWriteTx(registration.binding.sessionId, async (tx): Promise<TouchPublisherResult> => {
                 const session = await tx.session.findUnique({
                     where: { id: registration.binding.sessionId },
                     select: {
@@ -605,9 +608,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 }
                 if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
                 if (
-                    session.publisherGeneration !== registration.publisherGeneration
+                    readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                     || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                    || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
                 ) {
                     return { status: "superseded" };
                 }
@@ -639,7 +641,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     activeAt: committedFence,
                     participantCursors,
                 };
-            });
+            }, { postgresIsolationLevel: "ReadCommitted", publisherMachine: registration.binding });
             if (result.status === "touched") {
                 registrations.set(params.socket, {
                     binding: registration.binding,
@@ -687,9 +689,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
             if (
                 !session.active
-                || session.publisherGeneration !== registration.publisherGeneration
+                || readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                 || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
             ) {
                 return { status: "superseded" };
             }
@@ -697,6 +698,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 status: "current",
                 runtimeActivityProjectionRead: readStoredSessionRuntimeActivityProjectionResult(session),
                 committedFence: new Date(registration.committedFence.getTime()),
+                publisherGeneration: registration.publisherGeneration,
                 sessionUpdatedAt: session.updatedAt,
             };
     };
@@ -737,7 +739,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             tx: Tx,
         ) => Promise<T>;
     }>): Promise<Exclude<CurrentPublisherResult, { status: "current" }> | { status: "current"; value: T }> => {
-        return await serialize(params.socket, async () => await inTx(async (tx) => {
+        return await serialize(params.socket, async () => await inSessionWriteTx(params.binding.sessionId, async (tx) => {
             const publisher = await resolveCurrentPublisherInTx({
                 socket: params.socket,
                 binding: params.binding,
@@ -745,7 +747,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             });
             if (publisher.status !== "current") return publisher;
             return { status: "current" as const, value: await params.action(publisher, tx) };
-        }, { deadlineAtMs: params.deadlineAtMs }), { deadlineAtMs: params.deadlineAtMs });
+        }, {
+            deadlineAtMs: params.deadlineAtMs,
+            postgresIsolationLevel: "ReadCommitted",
+            publisherMachine: params.binding,
+        }), { deadlineAtMs: params.deadlineAtMs });
     };
 
     const publishSnapshotOnce = async (params: Readonly<{
@@ -850,7 +856,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 const registration = registrations.get(params.socket);
                 if (!registration) return { status: "unregistered" } as const;
                 if (closeResults.has(params.socket)) return { status: "closed" } as const;
-                return await inTx(async (tx) => {
+                return await inSessionWriteTx(registration.binding.sessionId, async (tx) => {
                     const session = await tx.session.findUnique({
                         where: { id: registration.binding.sessionId },
                         select: {
@@ -867,9 +873,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     }
                     if (session.archivedAt !== null) return { status: "rejected", reason: "archived" } as const;
                     if (
-                        session.publisherGeneration !== registration.publisherGeneration
+                        readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                         || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                        || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
                     ) {
                         return { status: "rejected", reason: "superseded" } as const;
                     }
@@ -883,7 +888,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                         ? await markSessionParticipantsChanged({ tx, sessionId: registration.binding.sessionId })
                         : [];
                     return { ...activity, participantCursors };
-                });
+                }, { postgresIsolationLevel: "ReadCommitted", publisherMachine: registration.binding });
             } finally {
                 registrations.delete(params.socket);
                 registrationAttempts.delete(params.socket);

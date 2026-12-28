@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { parse } from 'yaml';
 
 const repoRoot = resolve(import.meta.dirname, '../../..');
 
@@ -28,8 +29,23 @@ test('PR lifecycle handoff runs trusted default-branch policy without executing 
   const workflow = await readFile(resolve(repoRoot, '.github/workflows/issue-needs-handoff.yml'), 'utf8');
   assert.match(workflow, /pull_request_target:\s*\n\s+types: \[opened, reopened, ready_for_review, synchronize, closed\]/);
   assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
-  assert.match(workflow, /pull-requests: read/);
+  assert.match(workflow, /pull-requests: write/);
+  assert.match(workflow, /persist-credentials: false/);
   assert.match(workflow, /group: .*github\.event\.issue\.number \|\| github\.event\.pull_request\.number/);
   assert.doesNotMatch(workflow, /pull_request\.head|pull_request\.merge|checkout.*--/);
   assert.doesNotMatch(workflow, /pull_request_review:|pull_request_review_comment:/);
+});
+
+test('automation comments skip the handoff job so they never take a runner', async () => {
+  const workflow = await readFile(resolve(repoRoot, '.github/workflows/issue-needs-handoff.yml'), 'utf8');
+  const condition = parse(workflow).jobs.reconcile.if;
+  assert.ok(condition, 'the reconcile job declares an if condition');
+  // Evaluate the GitHub expression for representative events.
+  const runs = (event) => new Function('github', `return ${condition.replaceAll("'", '"')};`)({ event_name: event.name, event });
+  const comment = (login, type) => ({ name: 'issue_comment', comment: { user: { login, type } } });
+  assert.equal(runs(comment('happier-bot', 'User')), false);
+  assert.equal(runs(comment('coderabbitai[bot]', 'Bot')), false);
+  assert.equal(runs(comment('reporter', 'User')), true);
+  assert.equal(runs({ name: 'issues' }), true);
+  assert.equal(runs({ name: 'pull_request_target' }), true);
 });

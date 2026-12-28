@@ -8,6 +8,7 @@ import type {
   ConnectedServiceCredentialRefreshResult,
   ConnectedServiceRuntimeAuthCredentialRefreshResult,
 } from '../refresh/ConnectedServiceRefreshCoordinator';
+import type { RefusedRuntimeCredential } from '../refresh/refreshTypes';
 import type { AcceptedConnectedServiceAccountVerificationByServiceId } from '../accountTransitions/acceptedConnectedServiceAccountVerification';
 
 import {
@@ -23,13 +24,17 @@ import {
   type ConnectedServiceSessionAuthSwitchReason,
   type ConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
+import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
+import { parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
 import { buildConnectedServiceSwitchContinuationAttemptId } from '../sessionAuthSwitch/buildConnectedServiceSwitchContinuationAttemptId';
 import {
   isGroupRuntimeRecoverySelection,
   resolveConnectedServiceRuntimeAuthRecoverySelection,
+  resolveRuntimeRecoverySelectionThroughBoundPool,
   type RuntimeRecoverySelection,
 } from './resolveConnectedServiceRuntimeAuthRecoverySelection';
 import type { ConnectedServiceRuntimeAuthApplyCapability } from '../credentials/lifecycleTypes';
+import { isReauthRequiredFailure } from '../refresh/refreshDiagnostics';
 import { resolveSwitchAttemptEventOutcomeForFailure } from '../sessionAuthSwitch/events/resolveSwitchAttemptEventOutcome';
 import {
   ConnectedServiceExactRuntimeSourceBindingUnavailableError,
@@ -54,6 +59,7 @@ type SwitchAttemptTrackerLike = Pick<
   | 'clearSession'
 > & Partial<Pick<
   ConnectedServiceRuntimeAuthSwitchAttemptTracker,
+  | 'getPendingCredentialRefreshAttempt'
   | 'hasFreshSuccessfulCredentialRefreshAttempt'
   | 'recordCredentialRefreshSuccess'
 >>;
@@ -63,6 +69,8 @@ type RuntimeCredentialRefreshService = Readonly<{
     serviceId: ConnectedServiceId;
     profileId: string;
     sessionId: string;
+    /** Lets the renewal owner tell a refused predecessor from a refused current credential. */
+    refusedCredential?: RefusedRuntimeCredential;
   }>): Promise<ConnectedServiceRuntimeAuthCredentialRefreshResult>;
 }>;
 
@@ -154,7 +162,7 @@ type ProviderQualifiedRuntimeAuthFailureSourceResolver = (input: Readonly<{
 type RuntimeAuthRestartFailureObserver = (input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
-  source: 'group_switch';
+  source: 'group_switch' | 'credential_refresh';
   error: unknown;
   groupSwitchResult?: ConnectedServiceAuthGroupSwitchResult;
 }>) => Promise<void> | void;
@@ -761,7 +769,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
 function requestRuntimeAuthRestart(input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
-  source: 'group_switch';
+  source: 'group_switch' | 'credential_refresh';
   restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
   groupSwitchResult?: ConnectedServiceAuthGroupSwitchResult;
@@ -836,16 +844,6 @@ function isRuntimeCredentialFailure(classification: ConnectedServiceRuntimeFailu
   return classification.kind === 'auth_expired'
     || classification.kind === 'refresh_failed'
     || classification.kind === 'permission_denied';
-}
-
-function isReconnectRequiredRefreshResult(result: ConnectedServiceCredentialRefreshResult): boolean {
-  const category = result.diagnostic.category;
-  return result.status === 'credential_missing'
-    || category === 'invalid_grant'
-    || category === 'invalid_client'
-    || category === 'provider_401'
-    || category === 'provider_403'
-    || category === 'missing_refresh_token';
 }
 
 function normalizeNullableProfileId(value: unknown): string | null {
@@ -924,6 +922,11 @@ async function runRuntimeGroupSwitchRecovery(input: Readonly<{
     groupId: input.selection.groupId,
     windowMs: SESSION_SWITCH_LIMIT_WINDOW_MS,
   });
+  const recoveryProfileId = resolveAuthoritativeRecoveryProfileId({
+    selection: input.selection,
+    classifiedProfileId: input.classification.profileId,
+    providerQualified: Boolean(input.classification.sourceProviderAccountId || input.classification.providerReportedOrganizationId),
+  });
 
   return await handleConnectedServiceRuntimeAuthFailure({
     sessionId: input.sessionId,
@@ -931,20 +934,12 @@ async function runRuntimeGroupSwitchRecovery(input: Readonly<{
       kind: 'group',
       serviceId: input.selection.serviceId,
       groupId: input.selection.groupId,
-      activeProfileId: resolveAuthoritativeRecoveryProfileId({
-        selection: input.selection,
-        classifiedProfileId: input.classification.profileId,
-        providerQualified: Boolean(input.classification.sourceProviderAccountId),
-      }),
+      activeProfileId: recoveryProfileId,
     },
     classification: {
       ...input.classification,
       groupId: input.classification.groupId ?? input.selection.groupId,
-      profileId: input.classification.profileId === null ? null : normalizeNullableProfileId(resolveAuthoritativeRecoveryProfileId({
-        selection: input.selection,
-        classifiedProfileId: input.classification.profileId,
-        providerQualified: Boolean(input.classification.sourceProviderAccountId),
-      })),
+      profileId: input.classification.profileId === null ? null : normalizeNullableProfileId(recoveryProfileId),
     },
     switchesThisTurn: effectiveSwitchesThisTurn,
     sessionSwitchesThisHour,
@@ -1006,6 +1001,15 @@ function emitRuntimeGroupSwitchApplyFailureEvent(input: Readonly<{
   });
 }
 
+// `spawn_next_turn` is this session's own application of the group generation: its runtime
+// cannot adopt the account live, so only the binding moved and the running predecessor still
+// holds the failed account. This holds whether this session committed the generation (`switched`)
+// or joined one a sibling committed (`observed_generation`).
+function doesRuntimeGroupSwitchRequirePredecessorRestart(result: ConnectedServiceAuthGroupSwitchResult): boolean {
+  return (result.status === 'switched' || result.status === 'observed_generation')
+    && result.mode === 'spawn_next_turn';
+}
+
 function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
@@ -1013,8 +1017,7 @@ function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
 }>): Promise<RuntimeAuthRestartCompletion> | null {
-  if (input.result.status !== 'switched') return null;
-  if (input.result.mode !== 'spawn_next_turn') return null;
+  if (!doesRuntimeGroupSwitchRequirePredecessorRestart(input.result)) return null;
   return requestRuntimeAuthRestart({
     sessionId: input.sessionId,
     tracked: input.tracked,
@@ -1070,8 +1073,12 @@ function resolveRuntimeGroupSwitchContinuationContext(
       failedCredentialRevision,
     )
   ) {
+    // A usable pool replacement is not this runtime's adoption: a joined generation that still
+    // needs a restart continues as a restart-delivered continuation, like a committed one.
     return {
-      action: 'hot_applied', activeProfileId: result.activeProfileId, generation: result.generation,
+      action: doesRuntimeGroupSwitchRequirePredecessorRestart(result) ? 'restart_requested' : 'hot_applied',
+      activeProfileId: result.activeProfileId,
+      generation: result.generation,
     };
   }
   if (result.status !== 'switched') return null;
@@ -1174,8 +1181,8 @@ async function continueRuntimeAuthRecoveryOnCurrentGroup(input: Readonly<{
   authorizedSource?: RuntimeAuthFailureSourceBinding | null;
   settleSupersedingRuntimeGroupGeneration?: RuntimeAuthSupersedingGenerationSettlement | null;
   continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
-}>): Promise<Readonly<{ status: 'switch_attempted'; result: ConnectedServiceAuthGroupSwitchResult }>> {
-  let result = await input.switchCoordinator?.observeCurrentGenerationForRecovery?.({
+}>): Promise<Readonly<{ status: 'switch_attempted'; result: ConnectedServiceAuthGroupSwitchResult }> | null> {
+  const observed = await input.switchCoordinator?.observeCurrentGenerationForRecovery?.({
     serviceId: input.selection.serviceId,
     groupId: input.selection.groupId,
     observedProfileId: normalizeNullableProfileId(input.classification.profileId),
@@ -1188,9 +1195,16 @@ async function continueRuntimeAuthRecoveryOnCurrentGroup(input: Readonly<{
         retryAfterMs: input.classification.retryAfterMs,
         resetsAtMs: input.classification.resetsAtMs,
         planType: input.classification.planType,
+        ...(input.classification.replayedFailureObservedAtMs === undefined
+          ? {}
+          : { replayedFailureObservedAtMs: input.classification.replayedFailureObservedAtMs }),
       },
     } : {}),
-  }) ?? {
+  });
+  // The pool can have changed since source authorization. Its owner decides whether
+  // this is a fresh replacement or the failed current member needing normal selection.
+  if (observed === null) return null;
+  let result = observed ?? {
     status: 'quota_proof_unavailable' as const, generation: 0,
     activeProfileId: input.selection.activeProfileId ?? null,
   };
@@ -1239,17 +1253,6 @@ function hasExitedChildProcess(tracked: TrackedSession): boolean {
   const childProcess = tracked.childProcess;
   if (!childProcess) return false;
   return childProcess.exitCode !== null || childProcess.signalCode !== null;
-}
-
-function requestCredentialRefreshRelaunch(input: Readonly<{
-  tracked: TrackedSession;
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
-}>): boolean {
-  if (!hasExitedChildProcess(input.tracked)) return false;
-  const restartSession = input.restartSession;
-  if (!restartSession) return false;
-  void Promise.resolve(restartSession(input.tracked)).catch(() => {});
-  return true;
 }
 
 async function maybeContinueAfterRuntimeAuthTargetAdoption(input: Readonly<{
@@ -1309,28 +1312,12 @@ async function maybeContinueAfterRuntimeAuthTargetAdoption(input: Readonly<{
   });
 }
 
-async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
+function resolveRuntimeCredentialRefreshAttempt(input: Readonly<{
   sessionId: string;
-  tracked: TrackedSession;
   classification: ConnectedServiceRuntimeFailureClassification;
   selection: RuntimeRecoverySelection;
-  recoveryInvocationSource: RuntimeAuthRecoveryInvocationSource;
-  switchAttemptTracker?: SwitchAttemptTrackerLike | null;
-  credentialRefreshService?: RuntimeCredentialRefreshService | null;
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
-  continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
-  onRuntimeAuthRecoverySuccess?: RuntimeAuthRecoverySuccessObserver | null;
-}>): Promise<
-  | null
-  | Readonly<{
-      status: 'credential_refreshed';
-      result: ConnectedServiceCredentialRefreshResult;
-      restartRequested: boolean;
-    }>
-  | RuntimeAuthRecoveryActionRequired
-  | RuntimeAuthCredentialRefreshProviderOutcomeWaiting
-> {
-  if (!input.credentialRefreshService || !isRuntimeCredentialFailure(input.classification)
+}>) {
+  if (!isRuntimeCredentialFailure(input.classification)
     || input.classification.profileId === null) return null;
   const profileId = resolveAuthoritativeRecoveryProfileId({
     selection: input.selection,
@@ -1340,15 +1327,49 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
   const serviceId = ConnectedServiceIdSchema.safeParse(input.selection.serviceId);
   if (!serviceId.success) return null;
 
-  const attempt = {
+  return {
     sessionId: input.sessionId,
     serviceId: serviceId.data,
     profileId,
     credentialRevision: input.classification.credentialRevision ?? null,
     reason: input.classification.kind,
   };
+}
+
+async function settleRuntimeCredentialRefresh(input: Readonly<{
+  sessionId: string;
+  tracked: TrackedSession;
+  retiredRunner: boolean;
+  classification: ConnectedServiceRuntimeFailureClassification;
+  selection: RuntimeRecoverySelection;
+  recoveryInvocationSource: RuntimeAuthRecoveryInvocationSource;
+  attempt: NonNullable<ReturnType<typeof resolveRuntimeCredentialRefreshAttempt>>;
+  result: ConnectedServiceRuntimeAuthCredentialRefreshResult | null;
+  joined: boolean;
+  switchAttemptTracker?: SwitchAttemptTrackerLike | null;
+  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
+  onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
+  continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
+  onRuntimeAuthRecoverySuccess?: RuntimeAuthRecoverySuccessObserver | null;
+}>): Promise<
+  | null
+  | Readonly<{
+      status: 'credential_refreshed';
+      result: ConnectedServiceCredentialRefreshResult;
+      restartRequested: false;
+    }>
+  | Readonly<{
+      status: 'credential_refresh_restart_pending';
+      result: ConnectedServiceCredentialRefreshResult;
+      completeRestart: () => Promise<void>;
+    }>
+  | RuntimeAuthRecoveryActionRequired
+  | RuntimeAuthCredentialRefreshProviderOutcomeWaiting
+> {
+  const { attempt, result } = input;
+  const { profileId } = attempt;
   if (input.switchAttemptTracker?.hasFreshSuccessfulCredentialRefreshAttempt?.(attempt)) {
-    if (input.recoveryInvocationSource === 'scheduler_retry') {
+    if (input.joined || input.recoveryInvocationSource === 'scheduler_retry') {
       return {
         status: 'credential_refreshed',
         restartRequested: false,
@@ -1364,38 +1385,41 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
       profileId,
     });
   }
-  if (input.switchAttemptTracker?.hasFreshCredentialRefreshAttempt(attempt)) return null;
-  input.switchAttemptTracker?.recordCredentialRefreshAttempt(attempt);
-
-  const result = await input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure({
-    serviceId: serviceId.data,
-    profileId,
-    sessionId: input.sessionId,
-  });
+  if (!result) return null;
   if (result.runtimeAuthDisposition === 'superseded_by_current_group') {
     return null;
   }
   if (result.status === 'refreshed') {
-    input.switchAttemptTracker?.recordCredentialRefreshSuccess?.(attempt);
-    await input.onRuntimeAuthRecoverySuccess?.({
-      sessionId: input.sessionId,
-      serviceId: input.selection.serviceId,
-      groupId: input.classification.groupId,
-      profileId,
-      status: 'credential_refreshed',
-      generation: null,
-    });
-    const restartRequested = requestCredentialRefreshRelaunch({
-      tracked: input.tracked,
-      restartSession: input.restartSession ?? null,
-    });
-    if (restartRequested) {
-      return {
+    const recordSuccess = async () => {
+      input.switchAttemptTracker?.recordCredentialRefreshSuccess?.(attempt);
+      await input.onRuntimeAuthRecoverySuccess?.({
+        sessionId: input.sessionId,
+        serviceId: input.selection.serviceId,
+        groupId: input.classification.groupId,
+        profileId,
         status: 'credential_refreshed',
+        generation: null,
+      });
+    };
+    if (input.restartSession && (input.retiredRunner || hasExitedChildProcess(input.tracked))) {
+      return {
+        status: 'credential_refresh_restart_pending',
         result,
-        restartRequested: true,
+        completeRestart: async () => {
+          const completion = await requestRuntimeAuthRestart({
+            sessionId: input.sessionId,
+            tracked: input.tracked,
+            source: 'credential_refresh',
+            restartSession: input.restartSession,
+            onRestartFailure: input.onRestartFailure,
+          });
+          if (!completion) throw new Error('connected_service_restart_unavailable');
+          if (!completion.ok) throw completion.error;
+          await recordSuccess();
+        },
       };
     }
+    await recordSuccess();
     await maybeContinueAfterRuntimeAuthTargetAdoption({
       tracked: input.tracked,
       sessionId: input.sessionId,
@@ -1410,7 +1434,7 @@ async function maybeRefreshCredentialBeforeRuntimeRecovery(input: Readonly<{
       restartRequested: false,
     };
   }
-  if (result.status === 'refresh_failed' && !isReconnectRequiredRefreshResult(result)) {
+  if (result.status === 'refresh_failed' && !isReauthRequiredFailure(result.diagnostic.category ?? 'unknown')) {
     return null;
   }
   return buildReconnectProfileAfterRepeatedCredentialRefresh({
@@ -1482,11 +1506,12 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       blocker: 'CLI has no connected-service auth-group load/commit API in this branch.';
     }>
 > {
-  const sourceAuthorization = input.sourceAuthorization ?? await authorizeConnectedServiceRuntimeAuthFailureSource(input);
+  let sourceAuthorization = input.sourceAuthorization ?? await authorizeConnectedServiceRuntimeAuthFailureSource(input);
+  let failedCurrentProfileId: string | null = null;
   if (sourceAuthorization.status === 'recovery_superseded' && 'adoptedTarget' in sourceAuthorization) {
     const sourceBinding = sourceAuthorization.adoptedTarget.sourceBinding;
     if (input.recoveryInvocationSource === 'scheduler_retry' && input.classification) {
-      return await continueRuntimeAuthRecoveryOnCurrentGroup({
+      const continued = await continueRuntimeAuthRecoveryOnCurrentGroup({
         tracked: sourceAuthorization.adoptedTarget.tracked,
         sessionId: input.sessionId,
         selection: {
@@ -1499,11 +1524,19 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         settleSupersedingRuntimeGroupGeneration: input.settleSupersedingRuntimeGroupGeneration,
         continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch,
       });
+      if (continued) return continued;
+      // Observation just proved the pool still runs the failing request's member.
+      // The adopted runtime tuple routes recovery, but must not rename that failure.
+      failedCurrentProfileId = normalizeNullableProfileId(input.classification.profileId);
+      sourceAuthorization = {
+        status: 'authorized', tracked: sourceAuthorization.adoptedTarget.tracked, sourceBinding,
+      };
+    } else {
+      // A late report has not established custody of an interrupted recovery.
+      // Only the durable scheduler path above may continue that stopped work.
+      const { adoptedTarget: _adoptedTarget, ...supersededResult } = sourceAuthorization;
+      return supersededResult;
     }
-    // A late report has not established custody of an interrupted recovery.
-    // Only the durable scheduler path above may continue that stopped work.
-    const { adoptedTarget: _adoptedTarget, ...supersededResult } = sourceAuthorization;
-    return supersededResult;
   }
   if (sourceAuthorization.status === 'current_credential_revision') {
     const sourceBinding = sourceAuthorization.sourceBinding;
@@ -1542,7 +1575,9 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   if (sourceAuthorization.status !== 'authorized') return sourceAuthorization;
   const tracked = sourceAuthorization.tracked;
   const classification = input.classification
-    ? applyAuthorizedRuntimeAuthFailureSourceBinding(input.classification, sourceAuthorization)
+    ? failedCurrentProfileId
+      ? input.classification
+      : applyAuthorizedRuntimeAuthFailureSourceBinding(input.classification, sourceAuthorization)
     : null;
   if (!tracked) {
     const { selection } = classification
@@ -1592,7 +1627,6 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       return result;
     }
     input.switchAttemptTracker?.clearSession(input.sessionId);
-    input.switchCore?.clearSession(input.sessionId);
     return { status: 'session_not_found' };
   }
   if (!classification) {
@@ -1614,7 +1648,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   // Exact source authorization is the single owner of a reattached runtime's current
   // binding. Do not let its stale launch descriptor win again while constructing the
   // recovery selection.
-  const selection: RuntimeRecoverySelection | null = sourceAuthorization.sourceBinding
+  let selection: RuntimeRecoverySelection | null = sourceAuthorization.sourceBinding
     ? sourceAuthorization.sourceBinding.groupId
       ? {
           kind: 'group',
@@ -1629,6 +1663,15 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
           profileId: sourceAuthorization.sourceBinding.profileId,
         }
     : resolvedRecoverySelection;
+  if (selection) {
+    selection = resolveRuntimeRecoverySelectionThroughBoundPool({
+      selection,
+      trackedConnectedServices: resolveTrackedConnectedServiceBindingsRaw(tracked),
+    });
+  }
+  if (failedCurrentProfileId && selection && isGroupRuntimeRecoverySelection(selection)) {
+    selection = { ...selection, activeProfileId: failedCurrentProfileId };
+  }
   if (!selection) {
     return await handleConnectedServiceRuntimeAuthFailure({
       sessionId: input.sessionId,
@@ -1652,13 +1695,39 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     && isGroupRuntimeRecoverySelection(selection)
     && isRuntimeFailureForInactiveProfile({ selection, classification })
   ) {
-    return await continueRuntimeAuthRecoveryOnCurrentGroup({
+    const continued = await continueRuntimeAuthRecoveryOnCurrentGroup({
       tracked, sessionId: input.sessionId, selection, classification,
       switchCoordinator: input.switchCoordinator,
       authorizedSource: sourceAuthorization.status === 'authorized' ? sourceAuthorization.sourceBinding : null,
       settleSupersedingRuntimeGroupGeneration: input.settleSupersedingRuntimeGroupGeneration,
       continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch,
     });
+    if (continued) return continued;
+    selection = { ...selection, activeProfileId: normalizeNullableProfileId(classification.profileId) ?? undefined };
+  }
+
+  // Credential application acquires each affected session lock, so wait for distribution
+  // before serializing recovery decisions for this session.
+  const attempt = input.credentialRefreshService
+    ? resolveRuntimeCredentialRefreshAttempt({ sessionId: input.sessionId, classification, selection })
+    : null;
+  const tracker = input.switchAttemptTracker;
+  const pending = attempt ? tracker?.getPendingCredentialRefreshAttempt?.(attempt) : undefined;
+  let refreshResult: ConnectedServiceRuntimeAuthCredentialRefreshResult | null = null;
+  if (pending) {
+    refreshResult = await pending;
+  } else if (attempt && input.credentialRefreshService && !tracker?.hasFreshCredentialRefreshAttempt(attempt)) {
+    const operation = input.credentialRefreshService.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      serviceId: attempt.serviceId,
+      profileId: attempt.profileId,
+      sessionId: attempt.sessionId,
+      refusedCredential: {
+        credentialRevision: classification.credentialRevision ?? null,
+        accessTokenFingerprint: classification.failingAccessTokenFingerprint ?? null,
+      },
+    });
+    tracker?.recordCredentialRefreshAttempt(attempt, operation);
+    refreshResult = await operation;
   }
 
   let groupRefreshReconnectAction: RuntimeAuthRecoveryActionRequired | null = null;
@@ -1667,18 +1736,114 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     sessionId: input.sessionId,
     reason: 'automatic_runtime_failure',
     execute: async () => {
-      const refreshed = await maybeRefreshCredentialBeforeRuntimeRecovery({
+      let recoveryTracked = tracked;
+      let retiredRunner = false;
+      const completedRefresh = refreshResult;
+      if (completedRefresh) {
+        const restartableAttempt = completedRefresh.status === 'refreshed'
+          && completedRefresh.runtimeAuthDisposition !== 'superseded_by_current_group'
+          && input.restartSession ? attempt : null;
+        const canResumeRetiredRunner = () => hasExitedChildProcess(tracked)
+          && !findTrackedSession(input.getChildren(), input.sessionId);
+        const authorizeCurrent = async () => {
+          const current = await authorizeConnectedServiceRuntimeAuthFailureSource(input);
+          if (current.status === 'recovery_superseded' && completedRefresh.status === 'refreshed'
+            && completedRefresh.credentialRevision && classification.credentialRevision) {
+            // The completed distribution may itself have installed a new revision on this member.
+            const distributed = await authorizeConnectedServiceRuntimeAuthFailureSource({
+              ...input, classification: { ...classification, credentialRevision: completedRefresh.credentialRevision },
+            });
+            if (distributed.status === 'authorized') return distributed;
+          }
+          return current;
+        };
+
+        let current: Awaited<ReturnType<typeof authorizeCurrent>> | undefined;
+        if (!restartableAttempt || !canResumeRetiredRunner()) {
+          try {
+            current = await authorizeCurrent();
+          } catch (error) {
+            // Exit cleanup can remove the registered source while authorization is in progress.
+            if (!restartableAttempt || !canResumeRetiredRunner()) throw error;
+          }
+        }
+        if (restartableAttempt && canResumeRetiredRunner()) {
+          // Read the current durable binding before resuming the authorized runner.
+          // If a successor appears during the read, authorize that runner afresh.
+          current = undefined;
+          const resumed = input.resolveDurableSessionForRuntimeAuthRecovery
+            ? await resolveRuntimeAuthRecoveryTrackedSession({
+                children: [],
+                sessionId: input.sessionId,
+                classification,
+                resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery,
+              })
+            : tracked;
+          retiredRunner = canResumeRetiredRunner();
+          if (retiredRunner) {
+            if (!resumed) return { status: 'session_not_found' } as const;
+            const matchesRecoveryBinding = (runner: TrackedSession) => {
+              const binding = parseConnectedServiceBindingSelections(resolveTrackedConnectedServiceBindingsRaw(runner))
+                .find((candidate) => candidate.serviceId === restartableAttempt.serviceId);
+              return selection.kind === 'group'
+                ? binding?.kind === 'group' && binding.groupId === selection.groupId
+                : binding?.kind === 'profile' && binding.profileId === restartableAttempt.profileId;
+            };
+            if (resumed !== tracked && !matchesRecoveryBinding(resumed)) {
+              return {
+                status: 'recovery_superseded', reason: 'source_tuple_mismatch',
+                serviceId: restartableAttempt.serviceId, groupId: classification.groupId, profileId: restartableAttempt.profileId,
+              } as const;
+            }
+            recoveryTracked = tracked.spawnOptions?.existingSessionId === input.sessionId && matchesRecoveryBinding(tracked)
+              ? tracked
+              : resumed;
+          }
+        }
+
+        if (!retiredRunner) {
+          current ??= await authorizeCurrent();
+          if (current.status !== 'authorized') {
+            return await handleConnectedServiceRuntimeAuthFailureForSession({
+              ...input, sourceAuthorization: current, credentialRefreshService: null,
+            });
+          }
+          if (!current.tracked) return { status: 'session_not_found' } as const;
+          const source = current.sourceBinding;
+          // The recovery pool can differ from the binding that authorized the failed turn.
+          const authorizedGroupId = sourceAuthorization.sourceBinding
+            ? sourceAuthorization.sourceBinding.groupId
+            : classification.groupId;
+          if (attempt && source
+            && (source.serviceId !== attempt.serviceId || source.profileId !== attempt.profileId
+              || source.groupId !== authorizedGroupId)) {
+            return {
+              status: 'recovery_superseded',
+              reason: 'source_tuple_mismatch',
+              serviceId: attempt.serviceId,
+              groupId: classification.groupId,
+              profileId: attempt.profileId,
+            } as const;
+          }
+          recoveryTracked = current.tracked;
+        }
+      }
+      const refreshed = attempt ? await settleRuntimeCredentialRefresh({
         sessionId: input.sessionId,
-        tracked,
+        tracked: recoveryTracked,
         classification,
+        retiredRunner,
         selection,
         recoveryInvocationSource: input.recoveryInvocationSource ?? 'daemon_report',
-        switchAttemptTracker: input.switchAttemptTracker ?? null,
-        credentialRefreshService: input.credentialRefreshService ?? null,
-        restartSession: input.restartSession ?? null,
-        continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch ?? null,
-        onRuntimeAuthRecoverySuccess: input.onRuntimeAuthRecoverySuccess ?? null,
-      });
+        attempt,
+        result: refreshResult,
+        joined: pending !== undefined,
+        switchAttemptTracker: tracker,
+        restartSession: input.restartSession,
+        onRestartFailure: input.onRuntimeAuthRestartFailure,
+        continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch,
+        onRuntimeAuthRecoverySuccess: input.onRuntimeAuthRecoverySuccess,
+      }) : null;
       if (refreshed) {
         if (
           refreshed.status === 'recovery_action_required'
@@ -1734,6 +1899,11 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       });
     },
   });
+  if (result.status === 'credential_refresh_restart_pending') {
+    // Replacement spawn and credential distribution use the session queue themselves.
+    await result.completeRestart();
+    return { status: 'credential_refreshed', result: result.result, restartRequested: true };
+  }
   if (
     groupRefreshReconnectAction
     && result.status === 'switch_attempted'
@@ -1781,8 +1951,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     });
     const runtimeFailureForInactiveProfile = isRuntimeFailureForInactiveProfile({ selection, classification });
     const restartRequired = !runtimeFailureForInactiveProfile
-      && result.result.status === 'switched'
-      && result.result.mode === 'spawn_next_turn';
+      && doesRuntimeGroupSwitchRequirePredecessorRestart(result.result);
     const restartCompletion = restartRequired
       ? maybeRestartAfterRuntimeGroupSwitch({
         sessionId: input.sessionId,

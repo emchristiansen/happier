@@ -198,6 +198,8 @@ export function useTranscriptItemRenderer(deps: TranscriptItemRendererDeps) {
                         pendingMessages={item.pendingMessages}
                         discardedMessages={item.discardedMessages}
                         onEditPendingMessage={onEditPendingMessage}
+                        canOpenFiles={transcriptInteraction.canOpenFiles === true}
+                        canPreviewMedia={transcriptInteraction.canPreviewMedia === true}
                         onPaintedUtteranceBubbleMeasured={recordPaintedUtteranceBubbleHeight}
                     />
                 </TranscriptEnterWrapper>
@@ -439,6 +441,7 @@ export function useTranscriptItemRenderer(deps: TranscriptItemRendererDeps) {
                         <ChatListMessageRow
                             sessionId={sessionId}
                             messageId={item.messageId}
+                            thinkingGroupMessageIds={item.thinkingGroupMessageIds}
                             messageOverride={item.originSessionId ? (messagesById[item.messageId] ?? null) : undefined}
                             originSessionId={item.originSessionId}
                             isReadOnlyContext={item.isReadOnlyContext}

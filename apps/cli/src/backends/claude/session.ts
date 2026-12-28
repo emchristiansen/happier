@@ -1,3 +1,4 @@
+import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
 import { createClaudeSessionModelsReconciler } from './sessionModels/reconcileClaudeSessionModelsState';
 import { MessageQueue2 } from "@/agent/runtime/modeMessageQueue";
 import type { EnhancedMode } from "./loop";
@@ -20,6 +21,7 @@ import type { PushNotificationClient } from '@/api/pushNotifications';
 import { createHappierMcpBridge } from '@/agent/runtime/createHappierMcpBridge';
 import { applyRunnerMcpSessionContext } from '@/mcp/runtime/applyRunnerMcpSessionContext';
 import type { McpServerConfig } from '@/agent';
+import { projectClaudeMcpServers, type ClaudeMcpServerConfig } from '@/backends/claude/utils/projectClaudeMcpServers';
 import {
     type AccountSettings,
     SessionConnectedServiceAuthCurrentGroupTruthV1Schema,
@@ -30,9 +32,24 @@ import { resolveConfiguredClaudeConfigDir } from './utils/resolveConfiguredClaud
 import type { TerminalRuntimeFlags } from '@/terminal/runtime/terminalRuntimeFlags';
 import { resolveSessionCriticalMetadataDrainTimeoutMs } from '@/session/transport/shared/sessionTimeouts';
 import { canPublishSessionResumeIdentity } from '@/session/metadata/sessionIdentityPublication';
-import { hasClaudeMaterializedSessionTranscript } from './utils/claudeCheckSession';
-import { getProjectPath } from './utils/path';
-import { readExplicitClaudeResumeSessionIdFromArgs } from './utils/claudeResumeArgs';
+import {
+    ClaudeResumeSessionUnavailableError,
+    hasClaudeMaterializedSessionTranscript,
+    resolveClaudeSessionTranscriptPath,
+} from './utils/claudeCheckSession';
+import {
+    CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV,
+    resolveRecordedClaudeResumeTranscript,
+    resolveProvenClaudeNativeTranscriptFile,
+} from './utils/resolveClaudeNativeSessionLogPath';
+import {
+    CLAUDE_CONTINUE_FLAGS,
+    CLAUDE_RESUME_FLAGS,
+    CLAUDE_SESSION_ID_FLAGS,
+    stripClaudeSessionOptions,
+    readExplicitClaudeResumeSessionIdFromArgs,
+} from './utils/claudeResumeArgs';
+import { extractClaudeTerminalInitialPrompt } from './cli/terminalInitialPrompt';
 import {
     createClaudeProviderActivityLedger,
 } from './providerActivity/createClaudeProviderActivityLedger';
@@ -45,7 +62,7 @@ import {
 } from './utils/sessionHookAttribution';
 import { ClaudeConnectedServiceAuthGroupRequestFence } from './connectedServices/claudeConnectedServiceAuthGroupRequestFence';
 import type { SessionProviderInputConsumer } from '@/agent/runtime/sessionInput/types';
-import { readJsonlFileForward } from '@/api/directSessions/filePaging/jsonlForwardReader';
+import { readSessionTranscriptStorage } from '@/agent/runtime/readSessionTranscriptStorage';
 
 export type SessionFoundInfo = {
     sessionId: string;
@@ -99,7 +116,7 @@ function buildClaudeDirectSessionMetadata(params: Readonly<{
     sessionId: string;
     transcriptPath: string | null;
 }>): Metadata {
-    if (process.env.HAPPIER_TRANSCRIPT_STORAGE !== 'direct') return params.metadata;
+    if (readSessionTranscriptStorage() !== 'direct') return params.metadata;
 
     const machineId = typeof params.metadata.machineId === 'string' ? params.metadata.machineId.trim() : '';
     if (!machineId) return params.metadata;
@@ -110,7 +127,7 @@ function buildClaudeDirectSessionMetadata(params: Readonly<{
         configDir,
     });
 
-    return {
+    const metadata: Metadata = {
         ...params.metadata,
         directSessionV1: {
             v: 1,
@@ -125,6 +142,8 @@ function buildClaudeDirectSessionMetadata(params: Readonly<{
             linkedAtMs: Date.now(),
         },
     };
+    delete metadata.directTranscriptPendingV1;
+    return metadata;
 }
 
 function clearClaudeLastAssistantUuid(metadata: Metadata): Metadata {
@@ -157,75 +176,18 @@ function readRecord(value: unknown): Record<string, unknown> | null {
         : null;
 }
 
-function readTrimmedString(value: unknown): string | null {
-    return typeof value === 'string' && value.trim().length > 0
-        ? value.trim()
-        : null;
-}
-
-function readClaudeTranscriptRecordSessionId(record: Record<string, unknown>): string | null {
-    if (record.type === 'system' && record.subtype === 'init') {
-        return readTrimmedString(record.session_id);
-    }
-
-    const sessionId = readTrimmedString(record.sessionId);
-    if (!sessionId) return null;
-
-    switch (record.type) {
-        case 'last-prompt':
-        case 'mode':
-        case 'permission-mode':
-        case 'system':
-        case 'user':
-        case 'assistant':
-            return sessionId;
-        default:
-            return null;
-    }
-}
-
-async function readClaudeTranscriptProofSessionId(path: string): Promise<string | null> {
-    let proofSessionId: string | null = null;
-    let offsetBytes = 0;
-    try {
-        while (true) {
-            const page = await readJsonlFileForward({
-                filePath: path,
-                offsetBytes,
-                maxBytes: 64 * 1024,
-                maxItems: Number.POSITIVE_INFINITY,
-                // A page budget must not make a valid first prompt ineligible for resume.
-                maxOversizeLineBytes: Number.POSITIVE_INFINITY,
-            });
-            for (const item of page.items) {
-                const record = readRecord(item.value);
-                if (!record) continue;
-                const rowSessionId = readClaudeTranscriptRecordSessionId(record);
-                if (!rowSessionId) continue;
-                if (proofSessionId && proofSessionId !== rowSessionId) return null;
-                proofSessionId = rowSessionId;
-            }
-            if (page.reachedEnd) return proofSessionId;
-            if (!page.hitPageLimit || page.nextOffsetBytes <= offsetBytes) return null;
-            offsetBytes = page.nextOffsetBytes;
-        }
-    } catch {
-        return null;
-    }
-}
-
 async function isProvenClaudeTranscriptPath(params: Readonly<{
     sessionId: string;
     transcriptPath: string | null;
 }>): Promise<boolean> {
     const transcriptPath = params.transcriptPath;
     if (!transcriptPath) return false;
-    if (readPathBasename(transcriptPath) !== `${params.sessionId}.jsonl`) {
-        return false;
-    }
-    return isClaudeNativeTranscriptPath(transcriptPath)
-        && isReachableClaudeTranscriptPath(transcriptPath)
-        && await readClaudeTranscriptProofSessionId(transcriptPath) === params.sessionId;
+    const nativePath = await resolveProvenClaudeNativeTranscriptFile({
+        candidate: transcriptPath,
+        sessionId: params.sessionId,
+        configDir: resolveConfiguredClaudeConfigDir({ env: process.env }),
+    });
+    return nativePath !== null;
 }
 
 function isClaudeNativeTranscriptPathCandidate(params: Readonly<{
@@ -242,7 +204,7 @@ function resolveNativeClaudeTranscriptPathCandidate(params: Readonly<{
     sessionId: string;
     workingDirectory: string;
 }>): string {
-    return join(getProjectPath(params.workingDirectory), `${params.sessionId}.jsonl`);
+    return resolveClaudeSessionTranscriptPath(params.sessionId, params.workingDirectory);
 }
 
 async function resolveProvenNativeClaudeTranscriptPath(params: Readonly<{
@@ -318,6 +280,7 @@ export class Session {
     accountSettingsSecretsReadKeys: readonly Uint8Array[];
     readonly queue: MessageQueue2<EnhancedMode>;
     claudeArgs?: string[];  // Made mutable to allow filtering
+    initialPrompt?: string;
     readonly _onModeChange: (mode: 'local' | 'remote') => void;
     /** Path to temporary settings file with non-hook config (required for session tracking) */
     readonly hookSettingsPath: string;
@@ -364,7 +327,7 @@ export class Session {
     private permissionRpcRouter: ClaudePermissionRpcRouter | null = null;
     private happierMcpBridge:
         | {
-              mcpServers: Record<string, McpServerConfig>;
+              mcpServers: Record<string, ClaudeMcpServerConfig>;
               mcpConfigJson: string;
               stop: () => void;
           }
@@ -383,7 +346,7 @@ export class Session {
      * Applied on the next Claude subprocess spawn (local + remote).
      */
     claudeCodeExperimentalAgentTeamsEnabled: boolean = false;
-    claudeCodeIncludeInNativeHistory: boolean = false;
+    claudeCodeIncludeInNativeHistory?: boolean;
 
     /**
      * Timestamp of the most recent user-initiated abort request (UI abort, Ctrl-C exit,
@@ -409,6 +372,7 @@ export class Session {
     private providerInputAdmissionClosed = false;
     private connectedServiceExactApplicationHandler: (() => Promise<void>) | null = null;
     private readonly reportSessionMetadataToDaemon: SessionMetadataDaemonReporter | null;
+    private readonly importedHandoffProjectId?: string;
     
     /** Keep alive interval reference for cleanup */
     private keepAliveTimer: NodeJS.Timeout | null = null;
@@ -424,6 +388,7 @@ export class Session {
         logPath: string,
         sessionId: string | null,
         claudeArgs?: string[],
+        initialPrompt?: string,
         messageQueue: MessageQueue2<EnhancedMode>,
         onModeChange: (mode: 'local' | 'remote') => void,
         /** Path to temporary settings file with non-hook config (required for session tracking) */
@@ -472,6 +437,7 @@ export class Session {
         this.sessionIdMustBeResumed = Boolean(opts.sessionId);
         this.queue = opts.messageQueue;
         this.claudeArgs = opts.claudeArgs;
+        this.initialPrompt = opts.initialPrompt;
         this.adoptExplicitResumeSessionIdFromArgs();
         this._onModeChange = opts.onModeChange;
         this.hookSettingsPath = opts.hookSettingsPath;
@@ -479,6 +445,10 @@ export class Session {
         this.claudeStatuslineForwarder = opts.claudeStatuslineForwarder ?? null;
         this.jsRuntime = opts.jsRuntime ?? 'node';
         this.startedBy = opts.startedBy ?? 'terminal';
+        if (this.startedBy === 'daemon') {
+            this.importedHandoffProjectId = process.env[CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV];
+            delete process.env[CLAUDE_HANDOFF_IMPORTED_PROJECT_ID_ENV];
+        }
         this.terminalRuntime = opts.terminalRuntime ?? null;
         this.defaultSystemPromptText =
             typeof opts.defaultSystemPromptText === 'string' && opts.defaultSystemPromptText.trim().length > 0
@@ -494,9 +464,12 @@ export class Session {
         this.scheduleNextKeepAlive();
 
         if (opts.precomputedMcpBridge) {
-            const mcpConfigJson = JSON.stringify({ mcpServers: opts.precomputedMcpBridge.mcpServers });
+            const mcpServers = projectClaudeMcpServers(opts.precomputedMcpBridge.mcpServers, {
+                preferDirectEndpoints: configuration.claudeMcpDirectHttpEnabled,
+            });
+            const mcpConfigJson = JSON.stringify({ mcpServers });
             const stored = {
-                mcpServers: opts.precomputedMcpBridge.mcpServers,
+                mcpServers,
                 mcpConfigJson,
                 stop: opts.precomputedMcpBridge.stop,
             };
@@ -528,6 +501,20 @@ export class Session {
         // closed when its transcript is unavailable.
         this.sessionIdMustBeResumed = true;
         logger.debug(`[Session] Adopted requested Claude resume session ID from args: ${resumeSessionId}`);
+    }
+
+    async prepareRecordedResumeTranscript(): Promise<void> {
+        const sessionId = this.sessionId;
+        if (!sessionId || !this.sessionIdMustBeResumed || this.transcriptPath) return;
+
+        const transcriptPath = await resolveRecordedClaudeResumeTranscript({
+            sessionId,
+            metadata: this.client.getMetadataSnapshot?.() ?? {},
+            configDir: resolveConfiguredClaudeConfigDir({ env: process.env }),
+            importedHandoffProjectId: this.importedHandoffProjectId,
+        });
+        if (transcriptPath === null) throw new ClaudeResumeSessionUnavailableError(sessionId);
+        if (transcriptPath) this.transcriptPath = transcriptPath;
     }
 
     /** Project the coherent resume identity for launch, replay, and startup observers. */
@@ -759,7 +746,7 @@ export class Session {
         }
     };
 
-    async getOrCreateHappierMcpBridge(): Promise<{ mcpServers: Record<string, McpServerConfig>; mcpConfigJson: string }> {
+    async getOrCreateHappierMcpBridge(): Promise<{ mcpServers: Record<string, ClaudeMcpServerConfig>; mcpConfigJson: string }> {
         if (this.happierMcpBridge) {
             return { mcpServers: this.happierMcpBridge.mcpServers, mcpConfigJson: this.happierMcpBridge.mcpConfigJson };
         }
@@ -786,10 +773,14 @@ export class Session {
                 });
                 const bridge = await createHappierMcpBridge(mcpSession, {
                     accountSettings: this.accountSettings,
+                    advertiseDirectEndpoint: configuration.claudeMcpDirectHttpEnabled,
                 });
-                const mcpConfigJson = JSON.stringify({ mcpServers: bridge.mcpServers });
+                const mcpServers = projectClaudeMcpServers(bridge.mcpServers, {
+                    preferDirectEndpoints: configuration.claudeMcpDirectHttpEnabled,
+                });
+                const mcpConfigJson = JSON.stringify({ mcpServers });
                 const stored = {
-                    mcpServers: bridge.mcpServers,
+                    mcpServers,
                     mcpConfigJson,
                     stop: bridge.happierMcpServer.stop,
                 };
@@ -904,6 +895,22 @@ export class Session {
     /** The task turn live now (null when none), to bind a deferred effect to the turn it concerns. */
     readCurrentTaskTurnId = (): string | null => this.currentTaskId;
 
+    failCurrentTaskTurn = async (error: Error): Promise<void> => {
+        const providerTurnId = this.currentTaskId;
+        this.currentTaskId = null;
+        if (!providerTurnId && !this.client.sessionTurnLifecycle) return;
+
+        await surfacePrimarySessionRuntimeIssue({
+            provider: 'claude',
+            providerTurnId,
+            cause: 'status_error',
+            error,
+            session: this.client,
+        }).catch((surfaceError) => {
+            logger.infoFile('[Session] Failed to record Claude turn failure', surfaceError);
+        });
+    }
+
     abortCurrentTaskTurn = () => {
         const id = this.currentTaskId ?? randomUUID();
         this.currentTaskId = null;
@@ -959,11 +966,10 @@ export class Session {
                     sessionId,
                     workingDirectory: this.path,
                 });
-        const observedTranscriptPath = nextTranscriptPath ?? nativeTranscriptPathCandidate;
-
         const prevSessionId = this.sessionId;
         const prevTranscriptPath = this.transcriptPath;
         const didSessionIdChange = prevSessionId !== sessionId;
+        const observedTranscriptPath = nextTranscriptPath ?? (didSessionIdChange ? null : prevTranscriptPath) ?? nativeTranscriptPathCandidate;
 
         this.sessionId = sessionId;
         if (didSessionIdChange) {
@@ -984,9 +990,9 @@ export class Session {
         // establish a native session that a later inactive resume can load.
         this.trackCriticalMetadataWrite(
             async () => {
-                const hookTranscriptPathIsProven = await isProvenClaudeTranscriptPath({ sessionId, transcriptPath: nextTranscriptPath });
-                const metadataTranscriptPath = hookTranscriptPathIsProven
-                    ? nextTranscriptPath
+                const observedTranscriptPathIsProven = await isProvenClaudeTranscriptPath({ sessionId, transcriptPath: observedTranscriptPath });
+                const metadataTranscriptPath = observedTranscriptPathIsProven
+                    ? observedTranscriptPath
                     : await resolveProvenNativeClaudeTranscriptPath({ sessionId, workingDirectory: this.path });
                 // A newer observation can arrive while complete-record proof is being read.
                 if (this.sessionId !== sessionId || this.transcriptPath !== observedTranscriptPath) return;
@@ -1207,52 +1213,23 @@ export class Session {
         return this.unconfirmedForkOrigin;
     }
 
+    consumeInitialPrompt = (): void => {
+        if (this.initialPrompt === undefined) return;
+        const { claudeArgs } = extractClaudeTerminalInitialPrompt(this.claudeArgs, this.initialPrompt, { keepPrintMode: true });
+        this.claudeArgs = claudeArgs.length > 0 ? claudeArgs : undefined;
+        this.initialPrompt = undefined;
+    }
+
     /**
      * Consume one-time Claude flags from claudeArgs after Claude spawn
      * Handles: --resume (with or without session ID), --continue
      */
     consumeOneTimeFlags = (): void => {
+        this.consumeInitialPrompt();
         if (!this.claudeArgs) return;
-        
-        const filteredArgs: string[] = [];
-        for (let i = 0; i < this.claudeArgs.length; i++) {
-            const arg = this.claudeArgs[i];
-            
-            if (arg === '--continue' || arg === '-c') {
-                logger.debug('[Session] Consumed --continue flag');
-                continue;
-            }
-
-            if (arg === '--session-id') {
-                if (i + 1 < this.claudeArgs.length) {
-                    const nextArg = this.claudeArgs[i + 1];
-                    if (!nextArg.startsWith('-')) {
-                        i++; // Skip the value
-                        logger.debug(`[Session] Consumed --session-id flag with value: ${nextArg}`);
-                    } else {
-                        logger.debug('[Session] Consumed --session-id flag (missing value)');
-                    }
-                } else {
-                    logger.debug('[Session] Consumed --session-id flag (missing value)');
-                }
-                continue;
-            }
-            
-            if (arg === '--resume' || arg === '-r') {
-                const nextArg = i + 1 < this.claudeArgs.length ? this.claudeArgs[i + 1] : undefined;
-                if (nextArg && !nextArg.startsWith('-')) {
-                    i++; // Skip the value
-                    logger.debug(`[Session] Consumed ${arg} flag with session ID: ${nextArg}`);
-                } else {
-                    logger.debug(`[Session] Consumed ${arg} flag (no session ID)`);
-                }
-                continue;
-            }
-            
-            filteredArgs.push(arg);
-        }
-        
+        const filteredArgs = stripClaudeSessionOptions(this.claudeArgs, [
+            ...CLAUDE_CONTINUE_FLAGS, ...CLAUDE_RESUME_FLAGS, ...CLAUDE_SESSION_ID_FLAGS,
+        ]);
         this.claudeArgs = filteredArgs.length > 0 ? filteredArgs : undefined;
-        logger.debug(`[Session] Consumed one-time flags, remaining args:`, this.claudeArgs);
     }
 }

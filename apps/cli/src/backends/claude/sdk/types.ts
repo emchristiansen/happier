@@ -129,6 +129,13 @@ export interface CanUseToolRequest extends ControlRequest {
     tool_use_id?: string
     agent_id?: string
     agentId?: string
+    permission_suggestions?: unknown
+    blocked_path?: string
+    decision_reason?: string
+    requires_user_interaction?: boolean
+    suppress_always_allow_rule?: boolean
+    decision_reason_type?: string
+    decision_reason_hook_event?: string
 }
 
 export interface CanUseToolControlRequest {
@@ -186,7 +193,15 @@ export interface CanCallToolCallback {
     (
         toolName: string,
         input: unknown,
-        options: { signal: AbortSignal; toolUseId?: string | null; agentId?: string | null },
+        options: {
+            signal: AbortSignal
+            toolUseId?: string | null
+            agentId?: string | null
+            suggestions?: unknown
+            blockedPath?: string
+            decisionReason?: string
+            requireExplicitApproval?: true
+        },
     ): Promise<PermissionResult>
 }
 
@@ -224,6 +239,8 @@ export interface QueryOptions {
     canCallTool?: CanCallToolCallback
     /** Path to a settings JSON file to pass to Claude via --settings */
     settingsPath?: string
+    /** Private file for launch settings that hold a key, when there is no `settingsPath`. */
+    settingsOverlayPath?: string
     /**
      * Callback for stderr output from the Claude Code process.
      * Useful for debugging and structured logging (stderr is always drained).

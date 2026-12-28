@@ -2,6 +2,8 @@ import type { SessionParticipantCursor } from "@/app/session/changeTracking/mark
 import { markSessionParticipantsChanged } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { inTx } from "@/storage/inTx";
 import { readPendingActivationWakeInTx, type PendingActivationWake } from "./pendingActivationWake";
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
+import { mapPendingActivationAuthorization } from "@/app/session/pending/pendingActivationAuthorization";
 
 export type TimeoutPublisherResult =
     | { status: "expired"; sessionId: string; activeAt: Date; participantCursors: readonly SessionParticipantCursor[]; activationHint?: PendingActivationWake }
@@ -14,7 +16,7 @@ export async function expireSessionPublisherCandidates(params: Readonly<{
 }>): Promise<TimeoutPublisherResult[]> {
     const results: TimeoutPublisherResult[] = [];
     for (const candidate of params.candidates) {
-        results.push(await inTx(async (tx): Promise<TimeoutPublisherResult> => {
+        results.push(await inSessionWriteTx(candidate.sessionId, async (tx): Promise<TimeoutPublisherResult> => {
             const updated = await tx.session.updateMany({
                 where: {
                     id: candidate.sessionId,
@@ -35,7 +37,7 @@ export async function expireSessionPublisherCandidates(params: Readonly<{
                 participantCursors,
                 ...(activationHint ? { activationHint } : {}),
             };
-        }));
+        }, { postgresIsolationLevel: "ReadCommitted" }));
     }
     return results;
 }

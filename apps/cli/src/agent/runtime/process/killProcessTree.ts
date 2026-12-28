@@ -1,14 +1,15 @@
+import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 import psList from 'ps-list';
 
 import {
   killProcessTree as terminateProcessTree,
   killProcessTreeGuarded as terminateProcessTreeGuarded,
   type ProcessTreeTerminationOptions,
+  type ProcessTreeRoot, type ProcessTreeOptions,
   type ProcessTreeTerminationResult,
 } from '../../../../scripts/process_tree.cjs';
 import { logger } from '@/ui/logger';
 
-type ProcessTreeRoot = Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>;
 
 /**
  * What a guard knows about the root pid right now: still the intended process instance, positively
@@ -63,8 +64,8 @@ export function processTreeTerminationProvesTreeStopped(result: ProcessTreeTermi
   return result.rootObservedAlive && result.coverage === 'process_group';
 }
 
-export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeTerminationOptions): Promise<ProcessTreeTerminationResult> {
-  return await withCleanupDiagnostic(() => terminateProcessTree(proc, opts, psList));
+export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeTerminationOptions & Omit<ProcessTreeOptions, 'readProcessInstanceFingerprint'>): Promise<ProcessTreeTerminationResult> {
+  return await withCleanupDiagnostic(() => terminateProcessTree(proc, { ...opts, readProcessInstanceFingerprint: readProcessInstanceFingerprintSync }, psList));
 }
 
 /**

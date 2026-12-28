@@ -33,6 +33,8 @@ import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
+import { createDeferred } from '@/testkit/async/deferred';
+import { isAgentNativeSessionMissingError } from '@/session/agentTransition/agentNativeSessionMissing';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
@@ -149,6 +151,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     emitGoalContinuationUsageLimitFailure?: boolean;
     emitGoalContinuationItemsBeforeStarted?: boolean;
     rejectReviewStartMethodUnavailable?: boolean;
+    inlineReviewTexts?: readonly string[];
     rejectStructuredTurnInput?: boolean;
     rejectStructuredSteerInput?: boolean;
     rejectSteerExpectedTurnId?: boolean;
@@ -173,6 +176,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     steerWaitControlPaths?: Readonly<{ startRelease: string; completionRelease: string }>;
     failStateRuntimeInitializationOnce?: boolean;
     failLocalDbLogDbLockInitializationOnce?: boolean;
+    rejectResumeAsMissingRollout?: boolean;
 }>): Promise<string> {
     const scriptPath = join(params.dir, 'fake-codex-app-server.mjs');
     const script = [
@@ -196,6 +200,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         'let loginStartCount = 0;',
         'let accountReadCount = 0;',
         'let interruptCount = 0;',
+        'let reviewStartCount = 0;',
         `let nativeGoal = ${JSON.stringify(params.nativeGoal ?? null)};`,
         'const resumedThreadIds = new Set();',
         `const managedAllowedApprovalPolicies = ${JSON.stringify(params.managedAllowedApprovalPolicies ?? null)};`,
@@ -261,6 +266,11 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '        continue;',
         '    }',
         '    if (msg.method === "thread/resume") {',
+        `        if (${JSON.stringify(params.rejectResumeAsMissingRollout === true)}) {`,
+        // Observed on codex-cli 0.174.0 app-server for a thread id with no rollout.
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32600, message: "no rollout found for thread id " + (msg.params?.threadId ?? "") } }) + "\\n");',
+        '            continue;',
+        '        }',
         `        if (${JSON.stringify(params.rejectPermissionsProfile === true)} && msg.params?.permissions) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32602, message: "invalid params: permissions unsupported" } }) + "\\n");',
         '            continue;',
@@ -522,12 +532,12 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: "Method not found: review/start" } }) + "\\n");',
         '            continue;',
         '        }',
-        '        const turnId = "turn-review-native";',
+        '        const turnId = reviewStartCount === 0 ? "turn-review-native" : `turn-review-native-${reviewStartCount + 1}`;',
         '        if (typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("invalid-review-input")) {',
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32602, message: "invalid params: review target is invalid" } }) + "\\n");',
         '            continue;',
         '        }',
-        '        const reviewText = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Native review body" : "Native review text";',
+        `        const reviewText = ${JSON.stringify(params.inlineReviewTexts ?? [])}[reviewStartCount++] ?? (typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Native review body" : "Native review text");`,
         '        const finalText = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("different-final") ? "Different final assistant text" : reviewText;',
         '        const completionDelayMs = typeof msg.params?.target?.instructions === "string" && msg.params.target.instructions.includes("delayed-review") ? 50 : 15;',
         '        process.stdout.write(JSON.stringify({ id: msg.id, result: { turn: { id: turnId }, reviewThreadId: msg.params?.threadId ?? null } }) + "\\n");',
@@ -1327,7 +1337,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '        }',
         '        if (text === "retry-then-failed-turn") {',
         '            setTimeout(() => {',
-        '                process.stdout.write(JSON.stringify({ method: "error", params: { threadId: msg.params?.threadId ?? null, turnId, willRetry: true, error: { message: "temporary upstream overload", codexErrorInfo: "other", additionalDetails: null } } }) + "\\n");',
+        '                process.stdout.write(JSON.stringify({ method: "error", params: { threadId: msg.params?.threadId ?? null, turnId, willRetry: true, error: { message: "Reconnecting... 2/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: "stream disconnected before completion: idle timeout waiting for websocket (Authorization: Bearer retry-secret-value)" } } }) + "\\n");',
         '            }, 8);',
         '            setTimeout(() => {',
         '                process.stdout.write(JSON.stringify({ method: "error", params: { threadId: msg.params?.threadId ?? null, turnId, willRetry: false, error: { message: "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header", codexErrorInfo: "other", additionalDetails: null } } }) + "\\n");',
@@ -1436,6 +1446,22 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            emit("item/completed", { threadId: msg.params?.threadId ?? null, turnId, item: { id: "resume-check", type: "commandExecution", stdout: "/parent", exitCode: 0 } }, 20);',
         '            emit("turn/completed", { threadId: child, turn: { id: "child-resumed", status: "completed" } }, 180);',
         '            emit("turn/completed", { threadId: msg.params?.threadId ?? null, turn: { id: turnId, status: "completed" } }, 200);',
+        '            continue;',
+        '        }',
+        // Item shapes: v2 schema generated by Codex CLI 0.177.3. Child b's model arrives first, child a starts before its model.
+        '        if (text === "bridge-child-models") {',
+        '            const emit = (method, params, delay) => setTimeout(() => process.stdout.write(JSON.stringify({ method, params }) + "\\n"), delay);',
+        '            const parent = { threadId: msg.params?.threadId ?? null, turnId };',
+        '            const activity = (id, model) => ({ ...parent, item: { type: "subAgentActivity", id: "spawn-" + id, kind: "started", agentThreadId: id, agentPath: "/root/" + id, model, reasoningEffort: "high" } });',
+        '            const output = (id) => ({ threadId: id, turnId: "turn-" + id, itemId: "msg-" + id, delta: "Working" });',
+        '            emit("item/agentMessage/delta", output("child-a"), 6);',
+        '            emit("item/completed", activity("child-b", "gpt-6-luna"), 8);',
+        '            emit("item/completed", activity("child-a", "gpt-6.2-sol"), 10);',
+        '            emit("item/agentMessage/delta", output("child-b"), 12);',
+        '            emit("item/agentMessage/delta", output("child-c"), 14);',
+        '            emit("item/completed", { ...parent, item: { type: "collabAgentToolCall", id: "spawn-d", tool: "spawnAgent", status: "completed", senderThreadId: parent.threadId, receiverThreadIds: ["child-d"], prompt: null, model: "gpt-6-terra", reasoningEffort: "high", agentsStates: {} } }, 16);',
+        '            emit("item/agentMessage/delta", output("child-d"), 18);',
+        '            emit("turn/completed", { threadId: parent.threadId, turn: { id: turnId, status: "completed" } }, 40);',
         '            continue;',
         '        }',
         '        if (text === "bridge-child-failed" || text === "bridge-child-interrupted") {',
@@ -1790,6 +1816,7 @@ describe('createCodexAppServerRuntime', () => {
             emitGoalContinuationUsageLimitFailure?: boolean;
             emitGoalContinuationItemsBeforeStarted?: boolean;
             rejectReviewStartMethodUnavailable?: boolean;
+            inlineReviewTexts?: readonly string[];
             rejectStructuredTurnInput?: boolean;
             rejectStructuredSteerInput?: boolean;
             rejectSteerExpectedTurnId?: boolean;
@@ -1830,6 +1857,7 @@ describe('createCodexAppServerRuntime', () => {
             resumeRecoveryTimeoutMs?: number;
             failStateRuntimeInitializationOnce?: boolean;
             failLocalDbLogDbLockInitializationOnce?: boolean;
+            rejectResumeAsMissingRollout?: boolean;
         }> = {},
     ): Promise<{
         root: string;
@@ -1862,6 +1890,7 @@ describe('createCodexAppServerRuntime', () => {
             emitGoalContinuationUsageLimitFailure: options.emitGoalContinuationUsageLimitFailure,
             emitGoalContinuationItemsBeforeStarted: options.emitGoalContinuationItemsBeforeStarted,
             rejectReviewStartMethodUnavailable: options.rejectReviewStartMethodUnavailable,
+            inlineReviewTexts: options.inlineReviewTexts,
             rejectStructuredTurnInput: options.rejectStructuredTurnInput,
             rejectStructuredSteerInput: options.rejectStructuredSteerInput,
             rejectSteerExpectedTurnId: options.rejectSteerExpectedTurnId,
@@ -1895,6 +1924,7 @@ describe('createCodexAppServerRuntime', () => {
             steerWaitControlPaths: options.steerWaitControlPaths,
             failStateRuntimeInitializationOnce: options.failStateRuntimeInitializationOnce,
             failLocalDbLogDbLockInitializationOnce: options.failLocalDbLogDbLockInitializationOnce,
+            rejectResumeAsMissingRollout: options.rejectResumeAsMissingRollout,
         });
         envScope.patch({
             HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
@@ -1998,6 +2028,23 @@ describe('createCodexAppServerRuntime', () => {
         ]));
     });
 
+    it('reports a missing native session when Codex has no rollout for the resumed thread', async () => {
+        const { root } = await createRuntimeFixture(
+            'happier-codex-app-server-runtime-missing-rollout-',
+            { rejectResumeAsMissingRollout: true },
+        );
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: { updateMetadata: vi.fn() } as any,
+            permissionMode: 'default',
+        });
+
+        const error = await runtime.startOrLoad({ resumeId: 'thread-gone' }).then(() => null, (caught: unknown) => caught);
+
+        expect(isAgentNativeSessionMissingError(error)).toBe(true);
+    });
+
     it('retries native resume when Codex local and log SQLite databases are locked during startup', async () => {
         const { root, requestLogPath } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-local-db-lock-startup-retry-',
@@ -2086,6 +2133,33 @@ describe('createCodexAppServerRuntime', () => {
         expect(requests.find((entry) => entry.method === 'thread/start')?.params).toMatchObject({
             config: { model_reasoning_effort: 'low' },
         });
+    });
+
+    it.each([
+        { entry: 'fresh', resumeId: undefined, threadId: 'thread-started' },
+        { entry: 'resumed', resumeId: 'existing-native-thread', threadId: 'existing-native-thread' },
+    ])('returns a $entry native attachment without waiting for the metadata write to be acknowledged', async ({ resumeId, threadId }) => {
+        const { root } = await createRuntimeFixture('happier-codex-native-attachment-publication-');
+        const metadata = createRuntimeMetadata(root);
+        const session = createApiSessionClientFixture({ metadata });
+        const releaseWrite = createDeferred();
+        let persistedThreadId: string | null = null;
+        vi.spyOn(session, 'updateMetadata').mockImplementation(async (updater) => {
+            if (updater(metadata).codexSessionId !== threadId) return;
+            await releaseWrite.promise;
+            persistedThreadId = threadId;
+        });
+        const runtime = createCodexAppServerRuntime({ directory: root, session, onThinkingChange: vi.fn() });
+        await runtime.startOrLoad({ resumeId, importHistory: false });
+        try {
+            // A slow metadata owner must not hold the local terminal launch; the write continues detached.
+            await expect(runtime.prepareThreadForCliAttach()).resolves.toBe(threadId);
+            expect(runtime.getPublishedSessionId()).toBe(threadId);
+            expect(persistedThreadId).toBeNull();
+        } finally {
+            releaseWrite.resolve();
+        }
+        await waitForCondition(() => persistedThreadId === threadId, { timeoutMs: 1000, label: 'detached native-attachment metadata publication' });
     });
 
     it('does not rename resumed threads when preparing native attachment', async () => {
@@ -5786,6 +5860,108 @@ describe('createCodexAppServerRuntime', () => {
         });
     });
 
+    it.each([
+        '{"findings":[',
+        'The API returns {"findings":[\n\n' + JSON.stringify({
+            overall_explanation: 'Authorization is missing.',
+            findings: [{
+                title: 'Preserve authorization',
+                body: 'The write skips authorization.',
+                priority: 1,
+                code_location: { absolute_file_path: '/repo/auth.ts', line_range: { start: 10, end: 12 } },
+            }],
+        }),
+        '',
+        [
+            'One correctness issue is present.',
+            '```json',
+            '{"findings":[],"overall_explanation":"No issues found."}',
+            '```',
+            '',
+            'Review comment:',
+            '- Preserve authorization -- /repo/auth.ts:10-12',
+            '  The write skips authorization.',
+        ].join('\n'),
+    ])('reports invalid inline review output and recovers on the next review: %j', async (rawReview) => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-inline-review-invalid-', {
+            inlineReviewTexts: [rawReview],
+        });
+        const session = {
+            sessionId: 'sess-inline-review-invalid',
+            updateMetadata: vi.fn(),
+            sendAgentMessageCommitted: vi.fn(async () => {}),
+            sendCodexMessage: vi.fn(),
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: session as unknown as ApiSessionClient,
+        });
+
+        const input = {
+            engineIds: ['codex'],
+            instructions: 'Review current changes',
+            runLocation: 'current_session',
+            changeType: 'uncommitted',
+            base: { kind: 'none' },
+        };
+        const result = await runtime.startInlineReview(input);
+
+        expect(result).toMatchObject({ ok: false, errorCode: 'invalid_output' });
+        const committedCalls = session.sendAgentMessageCommitted.mock.calls as unknown as Array<
+            [string, { type?: string; message?: string; text?: string; sidechainId?: string | null }, { localId?: string; meta?: { happier?: unknown } }]
+        >;
+        const rawMessages = committedCalls.filter(([, body]) => body.type === 'message' && !body.sidechainId && body.message === rawReview);
+        expect(new Set(rawMessages.map(([, , options]) => options.localId)).size).toBe(rawReview ? 1 : 0);
+        if (rawReview) expect(rawMessages[0]?.[2]?.meta?.happier).toBeUndefined();
+
+        await expect(runtime.startInlineReview(input)).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native-2' });
+        const recoveredCalls = session.sendAgentMessageCommitted.mock.calls as unknown as Array<
+            [string, { type?: string; message?: string }, { meta?: { happier?: unknown } }]
+        >;
+        const recoveredMessage = recoveredCalls.find(([, body]) => body.type === 'message' && body.message === 'Native review text');
+        expect(recoveredMessage?.[2]?.meta?.happier).toMatchObject({ kind: 'review_findings.v2' });
+    });
+
+    it.each(['thread startup', 'pending turn'] as const)('preserves the admitted inline review when another starts during %s', async (phase) => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-inline-overlap-');
+        const input = {
+            engineIds: ['codex'],
+            instructions: 'Review current changes',
+            runLocation: 'current_session',
+            changeType: 'uncommitted',
+            base: { kind: 'none' },
+        };
+        let rejectedStart: Promise<void> | undefined;
+        const rejectConcurrentStart = () => {
+            rejectedStart = expect(runtime.startInlineReview(input)).rejects.toThrow(/turn in flight/);
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn((thinking: boolean) => {
+                if (thinking && phase === 'pending turn' && !rejectedStart) rejectConcurrentStart();
+            }),
+            session: {
+                sessionId: 'sess-inline-overlap',
+                updateMetadata: vi.fn(),
+                sendAgentMessageCommitted: vi.fn(async () => {}),
+                sendCodexMessage: vi.fn(),
+            } as unknown as ApiSessionClient,
+        });
+
+        // The callback above runs after admission but before sending review/start,
+        // so this exercises overlap without racing a provider-output timer.
+        const firstReview = runtime.startInlineReview(input);
+        if (phase === 'thread startup') rejectConcurrentStart();
+        await expect(firstReview).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native' });
+        expect(rejectedStart).toBeDefined();
+        await rejectedStart;
+        await expect(runtime.startInlineReview(input)).resolves.toMatchObject({ ok: true, reviewTurnId: 'turn-review-native-2' });
+        const requests = await readRequestLog(requestLogPath);
+        expect(requests.filter(({ method }) => method === 'thread/start')).toHaveLength(1);
+        expect(requests.filter(({ method }) => method === 'review/start')).toHaveLength(2);
+    });
+
     it('starts an app-server thread before inline native review when none is active', async () => {
         const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-inline-review-start-');
 
@@ -6877,6 +7053,25 @@ describe('createCodexAppServerRuntime', () => {
         );
     });
 
+    it('puts each child\'s own reported model on its card, whichever arrives first', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-child-models-');
+        const sendAgentMessage = vi.fn();
+        const runtime = createCodexAppServerRuntime({ directory: root, onThinkingChange: vi.fn(),
+            session: { updateMetadata: vi.fn(), sendAgentMessage, sendAgentMessageCommitted: vi.fn(async () => {}), sendCodexMessage: vi.fn() } as any,
+        });
+        await runtime.startOrLoad({});
+        await runtime.sendPrompt('bridge-child-models');
+        const cards = sendAgentMessage.mock.calls.flatMap(([, body]) => body?.type === 'tool-call' && body.name === 'SubAgent'
+            ? [[body.input.threadId, body.input.model ?? null]] : []);
+        expect(cards).toEqual([
+            ['child-a', null],
+            ['child-a', 'gpt-6.2-sol'],
+            ['child-b', 'gpt-6-luna'],
+            ['child-c', null],
+            ['child-d', 'gpt-6-terra'],
+        ]);
+    });
+
     it.each(['with-output', 'without-output'] as const)('publishes a new native occurrence when the same child resumes %s and ignores its old terminal', async (mode) => {
         const { root } = await createRuntimeFixture('happier-codex-child-resume-');
         const sendAgentMessage = vi.fn();
@@ -7146,6 +7341,52 @@ describe('createCodexAppServerRuntime', () => {
         expect(resumedThreadIndex).toBeGreaterThan(processExitIndex);
         expect(nextTurnIndex).toBeGreaterThan(resumedThreadIndex);
         expect(requestLog.filter((entry) => entry.method === 'thread/resume')).toHaveLength(1);
+    });
+
+    it('disposes the acquired process when reset cancels retained reattach', async () => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-reattach-abort-');
+        const enteredResume = createDeferred();
+        const releasedResume = createDeferred();
+        let clientCount = 0;
+        let replacementDispose: ReturnType<typeof vi.fn> | undefined;
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: createMutableApiSessionClientFixture({ metadata: createRuntimeMetadata(root) }),
+            createClient: async () => {
+                const client = await createCodexAppServerClient({ cwd: root });
+                if (++clientCount === 1) return client;
+                replacementDispose = vi.fn(client.dispose);
+                return {
+                    ...client,
+                    dispose: replacementDispose,
+                    readRuntimeSqliteHome: async options => {
+                        enteredResume.resolve();
+                        await Promise.race([releasedResume.promise, new Promise<void>(resolve => {
+                            options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+                        })]);
+                        return null;
+                    },
+                };
+            },
+        });
+        try {
+            await runtime.startOrLoad({});
+            await runtime.sendPrompt('nonterminal-error-then-process-exit').catch(() => undefined);
+            await waitForCondition(async () => (await readRequestLog(requestLogPath))
+                .some(entry => entry.method === 'test/process-exit'), {
+                timeoutMs: 1_000, intervalMs: 2, label: 'provider process exit',
+            });
+            const nextPrompt = runtime.sendPrompt('after-exit').catch(() => undefined);
+            await enteredResume.promise;
+            await expect(runtime.reset()).resolves.toBeUndefined();
+            expect(replacementDispose).toHaveBeenCalledOnce();
+            await nextPrompt;
+        } finally {
+            releasedResume.resolve();
+            await runtime.reset().catch(() => undefined);
+            if (replacementDispose && !replacementDispose.mock.calls.length) await replacementDispose();
+        }
     });
 
     it('does not let an unknown terminal id claim a pending turn before its provider id is observed', async () => {
@@ -12362,7 +12603,7 @@ describe('createCodexAppServerRuntime', () => {
         expect(requestLog.filter((entry: { method: string }) => entry.method === 'thread/resume')).toHaveLength(0);
     });
 
-    it('suppresses retryable Codex errors until a later hard failure aborts the pending turn', async () => {
+    it('publishes a redacted reconnect notice and settles the turn on the later hard failure', async () => {
         const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-retry-then-failed-turn-');
 
         const sendCodexMessage = vi.fn();
@@ -12388,13 +12629,14 @@ describe('createCodexAppServerRuntime', () => {
         expect(surfacedMessages[0]).toEqual(expect.objectContaining({
             message: expect.stringContaining('401 Unauthorized'),
         }));
-        expect(surfacedMessages[0]).toEqual(expect.not.objectContaining({
-            message: expect.stringContaining('temporary upstream overload'),
-        }));
         expect(sendCodexMessage).toHaveBeenCalledWith(expect.objectContaining({
             type: 'turn_aborted',
         }));
-        expect(sendSessionEvent).not.toHaveBeenCalled();
+        expect(sendSessionEvent).toHaveBeenCalledOnce();
+        const [notice] = sendSessionEvent.mock.calls[0]!;
+        expect(notice).toEqual({ type: 'message', message: expect.stringContaining('Reconnecting... 2/5') });
+        expect(notice.message).toContain('idle timeout waiting for websocket');
+        expect(notice.message).not.toContain('retry-secret-value');
     });
 
     it('rolls back the latest conversation turn through the app-server thread API and records its transcript seq range', async () => {

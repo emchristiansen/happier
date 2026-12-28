@@ -2,11 +2,12 @@ import { Socket } from 'socket.io-client';
 import { TokenStorage } from '@/auth/storage/tokenStorage';
 import { Encryption } from '@/sync/encryption/encryption';
 import { observeServerTimestamp } from '@/sync/runtime/time';
-import { createRpcCallError } from '@/sync/runtime/rpcErrors';
+import { createRpcCallError, interpretRpcResult } from '@/sync/runtime/rpcErrors';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { serverFetch, StaleServerGenerationError, type ServerReadRequestInit } from '@/sync/http/client';
 import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { resolveSocketIoTransports } from '@/sync/runtime/socketIoTransports';
+import { createOpaqueTokenCacheKey } from '@/sync/runtime/opaqueTokenCacheKey';
 import { syncPerformanceTelemetry } from '@/sync/runtime/syncPerformanceTelemetry';
 import { storage } from '@/sync/domains/state/storage';
 import { canonicalizeServerUrl, createServerUrlComparableKey } from '@/sync/domains/server/url/serverUrlCanonical';
@@ -111,11 +112,7 @@ function getOrCreateTokenCacheKey(token: string): string {
         return key;
     }
 
-    const cryptoAny = (globalThis as any).crypto as { randomUUID?: () => string } | undefined;
-    key =
-        typeof cryptoAny?.randomUUID === 'function'
-            ? cryptoAny.randomUUID()
-            : `tk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+    key = createOpaqueTokenCacheKey();
     tokenCacheKeyByToken.set(token, key);
 
     while (tokenCacheKeyByToken.size > GLOBAL_TOKEN_CACHE_KEY_MAX_ENTRIES) {
@@ -384,7 +381,7 @@ class ApiSocket {
         }
 
         if (result.ok) {
-            if (usePlaintextParams) return result.result as R;
+            if (usePlaintextParams) return interpretRpcResult(result.result) as R;
             if (!sessionEncryption) throw new Error(`Session encryption not found for ${sessionId}`);
             const decrypted = await sessionEncryption.decryptRaw(result.result);
             if (scmDebug) {
@@ -401,7 +398,7 @@ class ApiSocket {
                     ),
                 });
             }
-            return decrypted as R;
+            return interpretRpcResult(decrypted) as R;
         }
         throw createRpcCallError({
             error: typeof result.error === 'string' ? result.error : 'RPC call failed',

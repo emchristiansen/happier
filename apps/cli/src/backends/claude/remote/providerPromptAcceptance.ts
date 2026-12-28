@@ -21,6 +21,11 @@ export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
     pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
 }>;
 
+/** A dequeued prompt still in launcher custody until the SDK admits its provider action. */
+export type ClaudeRemoteProviderInput = ClaudeRemoteProviderAcceptedPrompt & Readonly<{
+    prepareForProvider?: (signal: AbortSignal) => Promise<() => Promise<ClaudeRemoteProviderAcceptedPrompt | null>>;
+}>;
+
 export type ClaudeRemoteProviderPromptAttribution = Readonly<{
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
@@ -119,6 +124,7 @@ export type ClaudeRemoteResultAdmission = Readonly<{
  * provider-evidence owner and deliberately does not use this tracker.
  */
 export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
+    onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onAccepted?: ClaudeRemoteProviderPromptAcceptedHandler | null;
     onTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
 }>) {
@@ -174,6 +180,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
             unresolved.set(prompt, uuid);
             awaitingResultUuids.add(uuid);
             latestSubmittedUuid = uuid;
+            if (readClaudeRemoteProviderPromptAcceptance(prompt).userMessageLocalIds.length > 0) options.onHostPromptSubmitted?.(uuid);
             submittedUuids.push(uuid);
             if (submittedUuids.length > SUBMITTED_PROMPT_UUID_MEMORY) submittedUuids.shift();
             return uuid;

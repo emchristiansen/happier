@@ -2,11 +2,17 @@ import type { SessionUserMessageAdmissionBody } from '@/session/services/admitSe
 import { createHash } from 'node:crypto';
 
 import {
+  buildUsageLimitIssueFingerprint,
   readPendingLocalId,
+  resolvePendingPriorityInvocation,
   type SessionContinuationResumePromptModeV1,
 } from '@happier-dev/protocol';
+import { resolveSessionPendingQueueDeliveryTiming } from '@/agent/runtime/sessionInput/pendingQueueDrainPolicy';
+import { listQueuedPendingQueueV2RequestedActionsFromServer } from '@/api/session/pendingQueueV2Transport';
 import type { Credentials } from '@/persistence';
 import { sendSessionMessage } from '@/session/services/sendSessionMessage';
+import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
+import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { logger } from '@/ui/logger';
 
 import { buildContinuationResumePrompt } from './continuationResumePrompt';
@@ -28,6 +34,7 @@ type ConnectedServiceContinuationMessageDispatcherDeps = Readonly<{
 
 export type RuntimeAuthRecoveryContinuationAdmission = Readonly<{
   armedAtMs: number;
+  runtimeIssueFingerprint?: string | null;
   isCurrent: () => boolean;
   readActiveTurnId: () => string | null;
 }>;
@@ -87,10 +94,24 @@ function createContinuationLocalId(sessionId: string, attemptId: string, interru
   return validated;
 }
 
+/**
+ * Queued messages wait until the Session's background work is done, and it still runs: nothing in the queue
+ * goes out now, so nothing there would start the stopped turn again. The queue keeps waiting.
+ */
+async function queuedInputWaitsForRuntimeIdle(token: string, rawSession: RawSessionRecord): Promise<boolean> {
+  if (rawSession.active !== true || rawSession.runtimeActivityState !== 'active'
+    || resolveSessionPendingQueueDeliveryTiming(getActiveAccountSettingsSnapshot()?.settings) !== 'after_runtime_idle') return false;
+  const queued = await listQueuedPendingQueueV2RequestedActionsFromServer({ token, sessionId: rawSession.id });
+  return queued.length > 0
+    && !queued.some((action) => action !== null && resolvePendingPriorityInvocation(action.kind, 'ready', true) !== null);
+}
+
 export function createConnectedServiceContinuationMessageDispatcher(
   deps: ConnectedServiceContinuationMessageDispatcherDeps,
 ) {
   const sendMessage = deps.sendMessage ?? sendSessionMessage;
+  const admitBesideQueuedInput = async (rawSession: RawSessionRecord) =>
+    await queuedInputWaitsForRuntimeIdle(deps.credentials.token, rawSession);
 
   return {
     async sendContinuationPrompt(input: Readonly<{
@@ -108,12 +129,18 @@ export function createConnectedServiceContinuationMessageDispatcher(
         localId: input.localId,
         requestedAction: { v: 1, kind: 'send_now' },
         pendingAdmissionMode: 'continuation_if_no_queued_user_input',
+        admitBesideQueuedInput,
         ...(input.isCurrent ? { canAdmit: input.isCurrent } : {}),
         resumeInactiveSession: false,
         wait: false,
         timeoutMs: 1,
       });
       if (!sent.ok) {
+        if (sent.code === 'session_archived') {
+          throw Object.assign(new Error(`continuation_prompt_send_failed:${sent.code}`), {
+            code: 'connected_service_continuation_failure_superseded', retryable: false,
+          });
+        }
         throw new Error(`continuation_prompt_send_failed:${sent.code}`);
       }
       return { suppressed: sent.suppressed === true };
@@ -155,22 +182,44 @@ export function createConnectedServiceContinuationMessageDispatcher(
             const session = context.rawSession;
             const activeTurnId = recovery.readActiveTurnId();
             const failedAtMs = session.lastRuntimeIssue?.occurredAt ?? session.latestTurnStatusObservedAt;
+            const projectedFailureFingerprint = session.lastRuntimeIssue
+              ? buildUsageLimitIssueFingerprint(session.lastRuntimeIssue) : null;
             // The latest turn projection covers consumed messages too; queued-input
             // admission alone cannot protect a newer running/completed/failed turn.
-            if (session.archivedAt != null
-              || (activeTurnId && session.latestTurnId && activeTurnId !== session.latestTurnId)) return false;
-            if (session.latestTurnStatus === 'failed' && typeof failedAtMs === 'number'
-              && Number.isFinite(recovery.armedAtMs)) return failedAtMs <= recovery.armedAtMs;
-            if ((session.latestTurnStatus === 'completed' || session.latestTurnStatus === 'cancelled')
-              && typeof session.latestTurnStatusObservedAt === 'number'
-              && session.latestTurnStatusObservedAt > recovery.armedAtMs) return false;
-            // Local failure reporting deliberately does not await the durable turn
-            // projection. An unresolved original turn is neither admission nor proof
-            // of newer user work. Reject retryably so correlation retains custody and
-            // the existing recovery scheduler can retry after the projection arrives.
-            const code = 'connected_service_continuation_turn_projection_pending';
-            logger.infoFile('[ConnectedServices] Runtime-auth continuation awaiting turn projection', { sessionId: input.sessionId, code });
-            throw Object.assign(new Error(code), { code, retryable: true });
+            // Provider observers may enrich the same rejection with another occurrence
+            // timestamp or reset boundary. Fingerprint bytes are diagnostic evidence,
+            // not a shared failure identity: fence newer failures by recovery arming.
+            const supersededRecovery = session.archivedAt != null
+              || Boolean(activeTurnId && session.latestTurnId && activeTurnId !== session.latestTurnId)
+              || (session.latestTurnStatus === 'failed' && typeof failedAtMs === 'number'
+                && Number.isFinite(recovery.armedAtMs) && failedAtMs > recovery.armedAtMs);
+            if (!supersededRecovery && session.latestTurnStatus === 'failed'
+              && typeof failedAtMs === 'number' && Number.isFinite(recovery.armedAtMs)) {
+              return true;
+            }
+            // Local failure reporting does not await its durable turn projection.
+            // A local failed turn is cleared before its durable projection settles,
+            // and daemon replacement also loses that local witness. Keep the latest
+            // in-progress projection pending under the scheduler's existing budget.
+            const retryable = !supersededRecovery && session.latestTurnStatus === 'in_progress'
+              && Boolean(session.latestTurnId)
+              && (!activeTurnId || activeTurnId === session.latestTurnId);
+            const code = supersededRecovery
+              ? 'connected_service_continuation_failure_superseded'
+              : retryable ? 'connected_service_continuation_turn_projection_pending'
+                : 'connected_service_continuation_turn_projection_unavailable';
+            logger.infoFile(retryable
+              ? '[ConnectedServices] Runtime-auth continuation awaiting turn projection'
+              : '[ConnectedServices] Runtime-auth continuation cannot confirm failed turn', {
+              sessionId: input.sessionId, code, retryable, armedAtMs: recovery.armedAtMs, activeTurnId,
+              latestTurnId: session.latestTurnId ?? null,
+              latestTurnStatus: session.latestTurnStatus ?? null,
+              latestTurnStatusObservedAt: session.latestTurnStatusObservedAt ?? null,
+              runtimeIssueOccurredAt: session.lastRuntimeIssue?.occurredAt ?? null,
+              expectedRuntimeIssueFingerprint: recovery.runtimeIssueFingerprint ?? null,
+              projectedFailureFingerprint,
+            });
+            throw Object.assign(new Error(code), { code, retryable });
           }
         : input.isCurrent;
       const sent = await this.sendContinuationPrompt({ sessionId: input.sessionId, prompt, localId, isCurrent });

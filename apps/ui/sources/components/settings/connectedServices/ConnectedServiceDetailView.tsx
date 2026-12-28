@@ -64,6 +64,7 @@ import { invalidateConnectedServiceGroupsRefreshSignal } from '@/sync/domains/co
 import { resolveConnectedServiceProjectionSignature } from '@/sync/domains/connectedServices/resolveConnectedServiceProjectionSignature';
 import { useConnectedServiceAuthGroups } from './model/useConnectedServiceAuthGroups';
 import { Icon } from '@/components/ui/icons/Icon';
+import { ConnectedServiceAccountStatusSettings } from './consent/ConnectedServiceAccountStatusSettings';
 
 function asStringParam(value: unknown): string {
   if (Array.isArray(value)) return typeof value[0] === 'string' ? value[0] : '';
@@ -236,7 +237,7 @@ export const ConnectedServiceDetailView = React.memo(function ConnectedServiceDe
     const groupReferenceLabels = resolveProfileGroupReferenceLabels(profileId);
     const cleanupGroupReferences = groupReferenceLabels.length > 0;
     const ok = await Modal.confirm(
-      t('modals.disconnect'),
+      t('common.remove'),
       cleanupGroupReferences
         ? t('connectedServices.detail.disconnectGroupCleanupConfirmBody', {
           service: serviceLabel,
@@ -244,7 +245,7 @@ export const ConnectedServiceDetailView = React.memo(function ConnectedServiceDe
           groups: formatConnectedServiceProfileGroupReferenceLabels(groupReferenceLabels),
         })
         : t('connectedServices.detail.disconnectConfirmBody', { service: serviceLabel, profileId: profileConfirmationLabel }),
-      { confirmText: t('modals.disconnect'), cancelText: t('common.cancel') },
+      { confirmText: t('common.remove'), cancelText: t('common.cancel') },
     );
     if (!ok) return;
     try {
@@ -571,7 +572,6 @@ export const ConnectedServiceDetailView = React.memo(function ConnectedServiceDe
           const poolLabels = resolveProfileGroupReferenceLabels(profileId);
           const actions = buildConnectedServiceAccountRowActions({
             kind,
-            status,
             onOpen: () => handleOpenProfile(profileId),
             onEditLabel: () => void handleEditProfileLabel(profileId),
             onReplaceToken: () => void handleReplaceToken(profileId),
@@ -610,6 +610,7 @@ export const ConnectedServiceDetailView = React.memo(function ConnectedServiceDe
         onConnectToken={() => void handleConnectToken()}
         onOpenTokenSetupUrl={(url) => void handleOpenTokenSetupUrl(url)}
       />
+      <ConnectedServiceAccountStatusSettings serviceId={serviceId} />
     </>
   );
 

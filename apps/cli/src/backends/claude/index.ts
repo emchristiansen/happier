@@ -1,5 +1,7 @@
 import { AGENTS_CORE } from '@happier-dev/agents';
 
+import { countClaudeSessionOptionValues, countClaudeTerminalSessionOptionValues, isClaudeExplicitLaunchOption } from '@/backends/claude/cli/flagArity';
+
 import { createClaudeConnectedServiceRuntimeAuthAdapter } from '@/backends/claude/connectedServices/createClaudeConnectedServiceRuntimeAuthAdapter';
 import { createClaudeConnectedServicesMaterializer } from '@/backends/claude/connectedServices/createClaudeConnectedServicesMaterializer';
 import { claudeUsageLimitRecoveryControlAdapter } from '@/backends/claude/connectedServices/claudeUsageLimitRecoveryControlAdapter';
@@ -79,6 +81,11 @@ export const agent = {
   id: AGENTS_CORE.claude.id,
   cliSubcommand: AGENTS_CORE.claude.cliSubcommand,
   getCliCommandHandler: async () => (await import('@/backends/claude/cli/command')).handleClaudeCliCommand,
+  defaultSessionCli: {
+    optionValueCount: countClaudeSessionOptionValues,
+    terminalOptionValueCount: countClaudeTerminalSessionOptionValues,
+    isExplicitLaunchOption: isClaudeExplicitLaunchOption,
+  },
   getCliCapabilityOverride: async () => (await import('@/backends/claude/cli/capability')).cliCapability,
   getCliDetect: async () => (await import('@/backends/claude/cli/detect')).cliDetect,
   getCliAuthSpec: async () => (await import('@/backends/claude/cli/auth/claudeCliAuthSpec')).claudeCliAuthSpec,
@@ -108,6 +115,7 @@ export const agent = {
       targetStrict: input.targetStrict === true,
     }),
   getDirectSessionProviderOps: async () => (await import('@/backends/claude/directSessions/providerOps')).claudeDirectSessionProviderOps,
+  readLocalHistoryKeptDueAtMs: async () => (await import('@/backends/claude/directSessions/runClaudeLocalHistory')).readClaudeLocalHistoryKeptDueAtMs(),
   resolveAgentNativeSessionLogPath: async (input) =>
     await (await import('@/backends/claude/utils/resolveClaudeNativeSessionLogPath')).resolveClaudeNativeSessionLogPath(input),
   onTerminalAttachmentRetired: async ({ happyHomeDir, sessionId, attachmentInfo }) => {
@@ -129,6 +137,8 @@ export const agent = {
   resolveExistingSessionHandoffState: async (params) =>
     await (await import('./sessionHandoff/resolveExistingSessionHandoffState')).resolveExistingClaudeSessionHandoffState(params),
   needsAccountSettingsForProbes: true,
+  applyAccountSettings: async (params) =>
+    await (await import('./settings/applyClaudeSessionRetention')).applyClaudeAccountSettings(params),
   resolveModelsProbeVariant: ({ connectedServices }) => {
     const binding = connectedServices?.bindingsByServiceId?.['claude-subscription'];
     if (!binding || binding.source !== 'connected') return 'claude:native';

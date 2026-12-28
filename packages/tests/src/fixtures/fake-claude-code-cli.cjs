@@ -150,13 +150,10 @@ function inspectNativeOauthContract() {
   const hasCredentialFile = fs.existsSync(credentialsPath);
   const hasAccessToken = typeof claudeAiOauth?.accessToken === 'string' && claudeAiOauth.accessToken.length > 0;
   const hasRefreshToken = typeof claudeAiOauth?.refreshToken === 'string' && claudeAiOauth.refreshToken.length > 0;
-  // Agent SDK auth leases intentionally materialize access-only native credentials.
-  const allowAccessOnly = process.env.HAPPIER_E2E_FAKE_CLAUDE_ALLOW_ACCESS_ONLY_NATIVE_OAUTH === '1';
   const ok =
     hasClaudeConfigDirEnv &&
     hasCredentialFile &&
     hasAccessToken &&
-    (hasRefreshToken || allowAccessOnly) &&
     missingScopes.length === 0 &&
     !hasOauthEnvToken &&
     !hasSetupEnvToken;
@@ -477,7 +474,7 @@ function appendLocalStdinTurn(promptText, turn) {
     turn,
     userTextLength: promptText.length,
     userTextSha256: sha256Text(promptText),
-    userTextPreview: promptText.slice(0, 800),
+    userTextPreview: promptText.slice(0, 8000),
   });
 }
 
@@ -599,16 +596,13 @@ function emitHookEvent(hookEventName, payload = {}) {
   });
 }
 
-void emitHookEvent('SessionStart', {
-    session_id: sessionId,
-    // Match the real Claude transcript location expected by the CLI handoff export path.
-    transcript_path: transcriptPath,
+const sessionStartHook = emitHookEvent('SessionStart', {
+  source: resumeSessionId ? 'resume' : 'startup',
 });
 
 async function runSdkStreamUntilEof() {
   const rl = readline.createInterface({ input: process.stdin });
   let initialized = false;
-  let permissionRequestHookCallbackId = null;
   let turn = 0;
   let stagedRuntimeActivityTaskId = null;
   let stagedRuntimeActivityTerminalEmitted = false;
@@ -724,22 +718,15 @@ async function runSdkStreamUntilEof() {
     };
   }
 
-  function createPermissionHookControlRequest(callbackId, toolName, input, toolUseId) {
+  function createPermissionControlRequest(toolName, input, toolUseId) {
     return {
       type: 'control_request',
-      request_id: `hook_callback_${randomUUID()}`,
+      request_id: `permission_${randomUUID()}`,
       request: {
-        subtype: 'hook_callback',
-        callback_id: callbackId,
+        subtype: 'can_use_tool',
+        tool_name: toolName,
+        input,
         tool_use_id: toolUseId,
-        input: {
-          hook_event_name: 'PermissionRequest',
-          session_id: sessionId,
-          cwd: process.cwd(),
-          tool_name: toolName,
-          tool_input: input,
-          tool_use_id: toolUseId,
-        },
       },
     };
   }
@@ -844,21 +831,6 @@ async function runSdkStreamUntilEof() {
     // Respond to Agent SDK control requests (initialize, set_permission_mode, etc).
     if (msg && typeof msg === 'object' && msg.type === 'control_request') {
       const requestId = typeof msg.request_id === 'string' ? msg.request_id : null;
-      if (msg?.request?.subtype === 'initialize') {
-        const registrations = msg?.request?.hooks?.PermissionRequest;
-        if (Array.isArray(registrations)) {
-          for (const registration of registrations) {
-            const callbackIds = registration?.hookCallbackIds;
-            const callbackId = Array.isArray(callbackIds)
-              ? callbackIds.find((value) => typeof value === 'string' && value.length > 0)
-              : null;
-            if (callbackId) {
-              permissionRequestHookCallbackId = callbackId;
-              break;
-            }
-          }
-        }
-      }
       safeAppendJsonl(logPath, {
         type: 'sdk_stdin',
         invocationId,
@@ -884,7 +856,7 @@ async function runSdkStreamUntilEof() {
       hasUserText: Boolean(promptText),
       userTextLength: typeof promptText === 'string' ? promptText.length : null,
       userTextSha256: typeof promptText === 'string' ? sha256Text(promptText) : null,
-      userTextPreview: typeof promptText === 'string' ? promptText.slice(0, 800) : null,
+      userTextPreview: typeof promptText === 'string' ? promptText.slice(0, 8000) : null,
     });
     if (!promptText) continue;
 
@@ -1036,10 +1008,7 @@ async function runSdkStreamUntilEof() {
       ]);
 
       emitSdk(assistant);
-      if (!permissionRequestHookCallbackId) {
-        throw new Error('permission-prompt-write requires an initialized PermissionRequest hook callback');
-      }
-      emitSdk(createPermissionHookControlRequest(permissionRequestHookCallbackId, 'Write', writeInput, writeToolUseId));
+      emitSdk(createPermissionControlRequest('Write', writeInput, writeToolUseId));
       // Intentionally omit the result message: the agent SDK will pause the turn
       // until the client approves/denies the permission and provides a tool_result.
       continue;
@@ -1219,7 +1188,19 @@ async function runSdkStreamUntilEof() {
       emitSdk(createAssistantMessage([{ type: 'thinking', thinking: part1 }]));
       emitSdk(createAssistantMessage([{ type: 'thinking', thinking: part2 }]));
       emitSdk(createAssistantMessage([{ type: 'thinking', thinking: part3 }]));
-      emitSdk(createAssistantMessage([{ type: 'text', text: `FAKE_CLAUDE_OK_${turn}` }]));
+      emitSdk(createAssistantMessage([{
+        type: 'text',
+        text: [
+          `FAKE_CLAUDE_OK_${turn}`,
+          '',
+          '```mermaid',
+          'flowchart LR',
+          'A[Collect requirements] --> B[Compare approaches] --> C[Draft implementation]',
+          'C --> D[Review the proposal] --> E[Make the changes] --> F[Verify existing behavior]',
+          'F --> G[Run validation] --> H[Review the results] --> I[Ready for release]',
+          '```',
+        ].join('\n'),
+      }]));
       emitSdk(createResultSuccess());
       continue;
     }
@@ -1535,7 +1516,8 @@ if (isSdkStreamJson) {
   let localStdinTurn = 0;
   let localComposerBuffer = '';
   let skipNextLfAfterCr = false;
-  const renderLocalIdleComposer = () => {
+  let localTurnTail = sessionStartHook;
+  const renderLocalIdleComposer = (turn = localStdinTurn) => {
     // Keep the new composer on a distinct terminal row from the submitted prompt. The real Claude
     // TUI renders turn output between them; a single shared newline makes two composer-shaped rows
     // overlap in the screen parser's global matcher and falsely leaves the submitted prompt active.
@@ -1544,7 +1526,7 @@ if (isSdkStreamJson) {
       type: 'local_idle_composer_rendered',
       invocationId,
       ts: Date.now(),
-      turn: localStdinTurn,
+      turn,
     });
   };
 
@@ -1563,7 +1545,7 @@ if (isSdkStreamJson) {
         turn: localStdinTurn,
         userTextLength: promptText.length,
         userTextSha256: sha256Text(promptText),
-        userTextPreview: promptText.slice(0, 800),
+        userTextPreview: promptText.slice(0, 8000),
       });
       return;
     }
@@ -1576,14 +1558,19 @@ if (isSdkStreamJson) {
         turn: localStdinTurn,
         userTextLength: promptText.length,
         userTextSha256: sha256Text(promptText),
-        userTextPreview: promptText.slice(0, 800),
+        userTextPreview: promptText.slice(0, 8000),
       });
       return;
     }
-    void emitHookEvent('UserPromptSubmit');
-    appendLocalStdinTurn(promptText, localStdinTurn);
-    void emitHookEvent('Stop', { background_tasks: [] });
-    renderLocalIdleComposer();
+    const turn = localStdinTurn;
+    // Claude's command hooks block by default. Keep each turn behind its hooks so a slow
+    // UserPromptSubmit cannot arrive after Stop and leave the real CLI's lifecycle active.
+    localTurnTail = localTurnTail.then(async () => {
+      await emitHookEvent('UserPromptSubmit');
+      appendLocalStdinTurn(promptText, turn);
+      await emitHookEvent('Stop', { background_tasks: [] });
+      renderLocalIdleComposer(turn);
+    });
   }
 
   process.stdin.on('data', (chunk) => {

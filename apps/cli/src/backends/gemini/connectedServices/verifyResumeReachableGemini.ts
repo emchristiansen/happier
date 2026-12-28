@@ -1,10 +1,11 @@
-import { homedir } from 'node:os';
+import { CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS } from '@happier-dev/protocol';
 import { join } from 'node:path';
 
 import type {
   VerifyResumeReachableInput,
   VerifyResumeReachableResult,
 } from '@/backends/connectedServices/verifyResumeReachableTypes';
+import { resolveGeminiConfigPaths } from '@/backends/gemini/utils/resolveGeminiConfigPaths';
 
 import {
   findGeminiChatSessionFile,
@@ -22,18 +23,16 @@ function asNonEmptyString(value: unknown): string | null {
  * in the home Gemini CLI reads on ACP `loadSession` — or in a source the switch WILL import
  * before spawn (the candidate persisted file hint or the native `~/.gemini` home)?
  *
- * When `input.targetStrict` is set (the spawn-time §2 gate), reachability is proven ONLY from the
- * EXACT final home the materialized Gemini process reads (`GEMINI_CLI_HOME`/`HOME` of the target
- * materialized env), so a chat that exists only in a source/staging location cannot produce a
- * false-positive spawn gate. The non-strict (early continuity) probe keeps the broad source-proof
- * search, matching the Pi reference shape.
+ * The spawn-time `targetStrict` check requires the exact materialized Gemini home. The ACP
+ * backend imports the same conversation from that home into its private launch. The earlier
+ * continuity check can also accept a conversation the materializer can import into that home.
  */
 export async function verifyResumeReachableGemini(
   input: VerifyResumeReachableInput,
 ): Promise<VerifyResumeReachableResult> {
   const sessionId = asNonEmptyString(input.vendorResumeId);
   if (!sessionId) {
-    return { ok: false, reason: 'gemini_session_file_not_found' };
+    return { ok: false, reason: CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS.geminiSessionFileNotFound };
   }
   const targetStrict = input.targetStrict === true;
   const cwd = asNonEmptyString(input.cwd);
@@ -47,11 +46,12 @@ export async function verifyResumeReachableGemini(
     return { ok: true, resolvedPath: candidatePersistedSessionFile };
   }
 
-  const targetHome = asNonEmptyString(input.targetMaterializedEnv.GEMINI_CLI_HOME)
-    ?? asNonEmptyString(input.targetMaterializedEnv.HOME)
-    ?? join(input.targetMaterializedRoot, 'home');
+  const targetPaths = resolveGeminiConfigPaths({
+    ...input.targetMaterializedEnv,
+    HOME: asNonEmptyString(input.targetMaterializedEnv.HOME) ?? join(input.targetMaterializedRoot, 'home'),
+  });
   const targetMatch = await findGeminiChatSessionFile({
-    geminiDir: join(targetHome, '.gemini'),
+    geminiDir: targetPaths.geminiDir,
     sessionId,
     cwd,
   });
@@ -59,14 +59,14 @@ export async function verifyResumeReachableGemini(
     return { ok: true, resolvedPath: targetMatch.filePath };
   }
   if (targetStrict) {
-    return { ok: false, reason: 'gemini_session_file_not_found' };
+    return { ok: false, reason: CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS.geminiSessionFileNotFound };
   }
 
   // Native source proof: a native->connected switch imports the chat into the target home at
   // materialization time, so a chat present in the native home counts as reachable here. The
   // spawn path re-verifies against the real materialized home before launch (targetStrict).
   const nativeMatch = await findGeminiChatSessionFile({
-    geminiDir: join(homedir(), '.gemini'),
+    geminiDir: resolveGeminiConfigPaths(input.processEnv).geminiDir,
     sessionId,
     cwd,
   });
@@ -74,5 +74,5 @@ export async function verifyResumeReachableGemini(
     return { ok: true, resolvedPath: nativeMatch.filePath };
   }
 
-  return { ok: false, reason: 'gemini_session_file_not_found' };
+  return { ok: false, reason: CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS.geminiSessionFileNotFound };
 }

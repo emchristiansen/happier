@@ -12,6 +12,7 @@ import type { ExactTerminalAttachmentInfo } from '@/terminal/attachment/terminal
 import type { DirectSessionsProviderId } from '@happier-dev/protocol';
 import type {
   BackendTargetRefV1,
+  AccountSettings,
   ConnectedServiceBindingsV1,
   ConnectedServiceId,
   ConnectedServiceMaterializationIdentityV1,
@@ -275,6 +276,8 @@ export type CliDetectSpec = Readonly<{
    * When omitted/undefined, the snapshot returns null (unknown/unsupported).
    */
   loginStatusArgs?: ReadonlyArray<string> | null;
+  /** Environment added to every ambient probe of this CLI (for example, to keep a self-updater off). */
+  probeEnv?: Readonly<Record<string, string>>;
 }>;
 
 export type AgentCatalogEntry = Readonly<{
@@ -308,6 +311,12 @@ export type AgentCatalogEntry = Readonly<{
    * These are evaluated by the daemon before spawning a child process.
    */
   getDaemonSpawnHooks?: () => Promise<DaemonSpawnHooks>;
+  /** Apply account preferences to provider-owned local configuration and report confirmed facts. */
+  applyAccountSettings?: (params: Readonly<{
+    accountSettings: AccountSettings;
+    processEnv: NodeJS.ProcessEnv;
+    activeServerDir: string;
+  }>) => Promise<Readonly<Record<string, unknown>>>;
   /** Reconcile provider-owned resources during the daemon's serialized heartbeat. */
   reconcileDaemonResources?: () => Promise<void>;
   /**
@@ -317,6 +326,7 @@ export type AgentCatalogEntry = Readonly<{
    * and expose them through this catalog hook instead of side registries.
    */
   getDirectSessionProviderOps?: () => Promise<DirectSessionProviderOps>;
+  readLocalHistoryKeptDueAtMs?: () => Promise<number | null>;
   /**
    * Optional provider-owned attach operations for shared local-control backends.
    *
@@ -467,6 +477,12 @@ export type AgentCatalogEntry = Readonly<{
    * Used by the CLI `--tmux` launcher before it spawns a child `happy ...` process.
    */
   getHeadlessTmuxArgvTransform?: () => Promise<HeadlessTmuxArgvTransform>;
+  /** Root first-prompt support and option boundaries for default session admission. */
+  defaultSessionCli?: {
+    optionValueCount: import('@/cli/commands/shared/argvFlags').ArgvOptionValueCount;
+    terminalOptionValueCount?: import('@/cli/commands/shared/argvFlags').ArgvOptionValueCount;
+    isExplicitLaunchOption: (arg: string) => boolean;
+  };
   /**
    * Optional ACP backend factory for this agent.
    *
@@ -546,6 +562,13 @@ export type AgentCatalogEntry = Readonly<{
    * Keep provider-specific implementations in the backend folder and expose them via this catalog hook.
    */
   getPreflightSessionControlsProbeAdapter?: () => Promise<PreflightSessionControlsProbeAdapter | null>;
+  /** Whether an option can be offered with the current action draft. */
+  shouldOfferActionConfigOption?: (params: Readonly<{
+    optionId: string;
+    modelId?: string;
+    backendTarget?: BackendTargetRefV1;
+    accountSettings?: Readonly<Record<string, unknown>> | null;
+  }>) => boolean;
   /**
    * Optional capability checklist contributions for agent-specific UX.
    *

@@ -12,11 +12,18 @@ import {
     resolveAgentIdFromConnectedServiceId,
     resolveAgentIdFromFlavor,
     getAgentCore,
+    listLocalHistoryProviders,
     AGENT_IDS,
 } from './registryCore';
 import { buildAgentToolsUiConfig } from './buildAgentToolsUiConfig';
 
 describe('agents/registryCore', () => {
+    it('lists providers with a local history settings source', () => {
+        expect(listLocalHistoryProviders().map(({ id, localHistory }) => [id, localHistory.source])).toEqual([
+            ['claude', { kind: 'claudeConfig' }],
+        ]);
+    });
+
     it('exposes a stable list of agent ids', () => {
         expect(Array.isArray(AGENT_IDS)).toBe(true);
         expect(AGENT_IDS.length).toBeGreaterThan(0);
@@ -142,6 +149,19 @@ describe('agents/registryCore', () => {
             model: { dynamicProbe: 'auto', acpModelConfigOptionId: 'model' },
             resume: { vendorResumeIdField: resumeField, supportsVendorResume: true },
             tools: { delivery: 'native_mcp', support: 'supported' },
+        });
+    });
+
+    it('provides goose as an experimental resumable ACP agent whose modes are approval levels', () => {
+        expect(getAgentCore('goose')).toMatchObject({
+            id: 'goose',
+            availability: { experimental: true },
+            cli: { detectKey: 'goose', machineLoginKey: 'goose', spawnAgent: 'goose' },
+            sessionModes: { kind: 'acpAgentModes' },
+            model: { dynamicProbe: 'auto', acpModelConfigOptionId: 'model', acpModelSetMethod: 'config_option' },
+            resume: { vendorResumeIdField: 'gooseSessionId', supportsVendorResume: true },
+            sessionStorage: { direct: false, persisted: true },
+            tools: { delivery: 'native_mcp', support: 'experimental' },
         });
     });
 

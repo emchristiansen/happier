@@ -1,12 +1,10 @@
-import type { CustomerInfo } from '../../domains/purchases/types';
 import type { Machine, Session } from '../../domains/state/storageTypes';
 import type { SessionListViewItem } from '../../domains/session/listing/sessionListViewData';
 import type { SessionListRenderableSession } from '../../domains/session/listing/sessionListRenderable';
 import type { MachineDisplayRenderable } from '../../domains/machines/machineDisplayRenderable';
-import { applyLocalSettings, type LocalSettings } from '../../domains/settings/localSettings';
-import { customerInfoToPurchases, purchasesDefaults, type Purchases } from '../../domains/purchases/purchases';
 import { applySettings, settingsDefaults, settingsParse, type Settings } from '../../domains/settings/settings';
 import { reconcileSettingsReferences } from '../../domains/settings/reconcileSettingsReferences';
+import { LOCAL_NOTIFICATION_SETTING_KEYS } from '../../domains/settings/registry/local/localSettingDefinitions';
 import {
     loadAccountSettings,
     loadActiveAccountSettingsScope,
@@ -18,19 +16,28 @@ import {
     areAccountSettingsScopesEqual,
     type AccountSettingsScope,
 } from '../../domains/settings/scope/accountSettingsScope';
+import { prepareAccountProfileScopeForActivation } from '../../domains/state/accountProfilePersistence';
 import {
-    loadAccountPurchases,
-    prepareAccountProfileScopeForActivation,
-    saveAccountPurchases,
-} from '../../domains/state/accountProfilePersistence';
-import { loadLocalSettings, loadPurchases, loadSettings, saveLocalSettings, savePurchases, saveSettings } from '../../domains/state/persistence';
-import { buildSessionListViewDataWithServerScope } from '../buildSessionListViewDataWithServerScope';
-import { setActiveServerSessionListCache } from '../sessionListCache';
+    loadLocalSettings,
+    loadSettings,
+    saveLocalSettings,
+    saveSettings,
+    subscribeToBrowserLocalSettingsChanges,
+} from '../../domains/state/persistence';
+import { buildSessionListViewDataForCachedServer, buildSessionListViewDataForRenderableState } from './sessionListRenderableCommit';
+import {
+    getActiveServerIdForSessionListCache,
+    setActiveServerSessionListCache,
+    setServerSessionListCache,
+} from '../sessionListCache';
+import { areServerProfileIdentifiersEquivalent } from '../../domains/server/serverProfiles';
 import { emitLocalSettingChangedEvents } from '@/track/settingsAnalytics/emitSettingChangedEvent';
-import type { SettingsAnalyticsSource } from '@/track/settingsAnalytics/types';
 import { setPreferredLanguageFromSettings } from '@/text/i18n';
+import { isTauriDesktop } from '@/utils/platform/tauri';
+import { fireAndForget } from '@/utils/system/fireAndForget';
 
 import type { StoreGet, StoreSet } from './_shared';
+import type { SettingsDomainSlice } from '../types';
 
 function safeSetPreferredLanguageFromSettings(preferredLanguage: unknown): void {
     try {
@@ -41,28 +48,14 @@ function safeSetPreferredLanguageFromSettings(preferredLanguage: unknown): void 
     }
 }
 
-export type SettingsDomain = {
-    settings: Settings;
-    settingsVersion: number | null;
-    settingsScope: AccountSettingsScope | null;
-    localSettings: LocalSettings;
-    purchases: Purchases;
-    applySettingsLocal: (delta: Partial<Settings>) => void;
-    applySettings: (settings: Settings, version: number) => void;
-    replaceSettings: (settings: Settings, version: number) => void;
-    activateSettingsScope: (scope: AccountSettingsScope, legacyScopes?: readonly AccountSettingsScope[]) => void;
-    clearSettingsScope: () => void;
-    applySettingsForScope: (scope: AccountSettingsScope, settings: Settings, version: number) => void;
-    replaceSettingsForScope: (scope: AccountSettingsScope, settings: Settings, version: number) => void;
-    applyLocalSettings: (delta: Partial<LocalSettings>, options?: { source?: SettingsAnalyticsSource }) => void;
-    applyPurchases: (customerInfo: CustomerInfo) => void;
-};
+export type SettingsDomain = SettingsDomainSlice;
 
 type SettingsDomainDependencies = Readonly<{
     sessions: Record<string, Session>;
     sessionListRenderables: Record<string, SessionListRenderableSession>;
     machines: Record<string, Machine>;
     machineDisplayById: Record<string, MachineDisplayRenderable>;
+    machineListByServerId?: Record<string, Machine[] | null>;
     getProjectForSession?: (sessionId: string) => { key?: { machineId?: string | null; path?: string | null } | null } | null;
     sessionListViewData: SessionListViewItem[] | null;
     sessionListViewDataByServerId: Record<string, SessionListViewItem[] | null>;
@@ -70,6 +63,7 @@ type SettingsDomainDependencies = Readonly<{
 
 function shouldRebuildSessionListViewData(previous: Settings, next: Settings): boolean {
     return next.groupInactiveSessionsByProject !== previous.groupInactiveSessionsByProject ||
+        next.sessionListGroupGitWorktreesV1 !== previous.sessionListGroupGitWorktreesV1 ||
         next.sessionListActiveGroupingV1 !== previous.sessionListActiveGroupingV1 ||
         next.sessionListInactiveGroupingV1 !== previous.sessionListInactiveGroupingV1 ||
         next.sessionListSectionModeV1 !== previous.sessionListSectionModeV1 ||
@@ -94,20 +88,23 @@ function buildSettingsProjectionState<S extends SettingsDomain & SettingsDomainD
     safeSetPreferredLanguageFromSettings(nextSettings.preferredLanguage);
 
     const shouldRebuildSessionListViewDataValue = shouldRebuildSessionListViewData(state.settings, nextSettings);
+    const nextState = { ...state, settings: nextSettings };
     const sessionListViewData = shouldRebuildSessionListViewDataValue
-        ? buildSessionListViewDataWithServerScope({
-            sessions: state.sessionListRenderables,
-            sessionRecords: state.sessions,
-            machines: state.machineDisplayById,
-            machineRecords: state.machines,
-            groupInactiveSessionsByProject: nextSettings.groupInactiveSessionsByProject,
-            activeGroupingV1: nextSettings.sessionListActiveGroupingV1,
-            inactiveGroupingV1: nextSettings.sessionListInactiveGroupingV1,
-            sectionModeV1: nextSettings.sessionListSectionModeV1,
-            workspacePathDisplayModeV1: nextSettings.workspacePathDisplayModeV1,
-            getProjectForSession: state.getProjectForSession,
-        })
+        ? buildSessionListViewDataForRenderableState(nextState)
         : state.sessionListViewData;
+
+    let sessionListViewDataByServerId = state.sessionListViewDataByServerId;
+    if (shouldRebuildSessionListViewDataValue) {
+        const activeServerId = getActiveServerIdForSessionListCache();
+        sessionListViewDataByServerId = setActiveServerSessionListCache(sessionListViewDataByServerId, sessionListViewData);
+        for (const [serverId, cachedRows] of Object.entries(state.sessionListViewDataByServerId)) {
+            if (!cachedRows || areServerProfileIdentifiersEquivalent(serverId, activeServerId)) continue;
+            // Warm inactive Home rows retain the session facts needed to regroup locally.
+            // Reuse those facts so a preference change does not wait for another network snapshot.
+            const rows = buildSessionListViewDataForCachedServer(nextState, serverId);
+            sessionListViewDataByServerId = setServerSessionListCache(sessionListViewDataByServerId, serverId, rows);
+        }
+    }
 
     return {
         ...state,
@@ -115,9 +112,7 @@ function buildSettingsProjectionState<S extends SettingsDomain & SettingsDomainD
         settingsVersion: nextVersion,
         settingsScope: nextScope,
         sessionListViewData,
-        sessionListViewDataByServerId: shouldRebuildSessionListViewDataValue
-            ? setActiveServerSessionListCache(state.sessionListViewDataByServerId, sessionListViewData)
-            : state.sessionListViewDataByServerId,
+        sessionListViewDataByServerId,
     };
 }
 
@@ -136,6 +131,7 @@ function shouldAcceptScopedSettings(scope: AccountSettingsScope, nextVersion: nu
 
 export function createSettingsDomain<S extends SettingsDomain & SettingsDomainDependencies>({
     set,
+    get,
 }: {
     set: StoreSet<S>;
     get: StoreGet<S>;
@@ -145,14 +141,27 @@ export function createSettingsDomain<S extends SettingsDomain & SettingsDomainDe
     const settings = settingsParse(rawSettings);
     safeSetPreferredLanguageFromSettings(settings.preferredLanguage);
     const localSettings = loadLocalSettings();
-    const purchases = loadPurchases();
+    subscribeToBrowserLocalSettingsChanges(() => {
+        if (isTauriDesktop()) return;
+        const saved = loadLocalSettings();
+        set((state) => {
+            const previous = state.localSettings;
+            const changedKeys = LOCAL_NOTIFICATION_SETTING_KEYS.filter((key) => previous[key] !== saved[key]);
+            if (changedKeys.length === 0) return state;
+
+            const localSettings = { ...previous };
+            for (const key of changedKeys) {
+                Object.assign(localSettings, { [key]: saved[key] });
+            }
+            return { ...state, localSettings };
+        });
+    });
 
     return {
         settings,
         settingsVersion: version,
         settingsScope,
         localSettings,
-        purchases,
         applySettingsLocal: (delta) =>
             set((state) => {
                 const newSettings = applySettings(state.settings, delta);
@@ -188,28 +197,30 @@ export function createSettingsDomain<S extends SettingsDomain & SettingsDomainDe
                 saveSettings(nextSettings, nextVersion);
                 return buildSettingsProjectionState(state, nextSettings, nextVersion, null);
             }),
-        activateSettingsScope: (scope, legacyScopes = []) =>
+        activateSettingsScope: (scope, legacyScopes = []) => {
             set((state) => {
                 prepareAccountSettingsScopeForActivation(scope, legacyScopes);
                 prepareAccountProfileScopeForActivation(scope, legacyScopes);
                 const loaded = loadParsedAccountSettings(scope);
-                const localSettings = legacyScopes.some((legacyScope) => areAccountSettingsScopesEqual(
-                    state.localSettings.themeProfileLegacyAccountScope, legacyScope,
-                )) ? applyLocalSettings(state.localSettings, { themeProfileLegacyAccountScope: scope }) : state.localSettings;
-                if (localSettings !== state.localSettings) saveLocalSettings(localSettings);
                 saveActiveAccountSettingsScope(scope);
-                return {
-                    ...buildSettingsProjectionState(state, loaded.settings, loaded.version, scope),
-                    localSettings,
-                    purchases: loadAccountPurchases(scope),
-                };
-            }),
+                return buildSettingsProjectionState(state, loaded.settings, loaded.version, scope);
+            });
+            if (legacyScopes.length === 0) return;
+            try {
+                const write = get().applyLocalSettings(current => (
+                    areAccountSettingsScopesEqual(get().settingsScope, scope)
+                        && legacyScopes.some(legacyScope => areAccountSettingsScopesEqual(current.themeProfileLegacyAccountScope, legacyScope))
+                        ? { themeProfileLegacyAccountScope: scope } : null
+                ));
+                // Async storage failures are reported by applyLocalSettings. The backup can be rebound on a later activation.
+                return write?.catch(() => undefined);
+            } catch (error) {
+                console.warn('Could not move the legacy theme backup to the current Home.', error);
+            }
+        },
         clearSettingsScope: () => {
             saveActiveAccountSettingsScope(null);
-            set((state) => ({
-                ...buildSettingsProjectionState(state, { ...settingsDefaults }, null, null),
-                purchases: { ...purchasesDefaults },
-            }));
+            set((state) => buildSettingsProjectionState(state, { ...settingsDefaults }, null, null));
         },
         applySettingsForScope: (scope, nextSettings, nextVersion) =>
             set((state) => {
@@ -230,33 +241,20 @@ export function createSettingsDomain<S extends SettingsDomain & SettingsDomainDe
                 }
                 return buildSettingsProjectionState(state, nextSettings, nextVersion, scope);
             }),
-        applyLocalSettings: (delta, options) =>
-            set((state) => {
-                const previousLocalSettings = state.localSettings;
-                const updatedLocalSettings = applyLocalSettings(state.localSettings, delta);
-                saveLocalSettings(updatedLocalSettings);
+        applyLocalSettings: (edit, options) => {
+            const write = saveLocalSettings(edit, (previousLocalSettings, updatedLocalSettings) => {
                 emitLocalSettingChangedEvents({
                     previousSettings: previousLocalSettings,
                     nextSettings: updatedLocalSettings,
                     source: options?.source,
                 });
-                return {
-                    ...state,
-                    localSettings: updatedLocalSettings,
-                };
-            }),
-        applyPurchases: (customerInfo) =>
-            set((state) => {
-                const nextPurchases = customerInfoToPurchases(customerInfo);
-                if (state.settingsScope) {
-                    saveAccountPurchases(state.settingsScope, nextPurchases);
-                } else {
-                    savePurchases(nextPurchases);
-                }
-                return {
-                    ...state,
-                    purchases: nextPurchases,
-                };
-            }),
+                set((state) => {
+                    const localSettings = reconcileSettingsReferences(state.localSettings, updatedLocalSettings);
+                    return localSettings === state.localSettings ? state : { ...state, localSettings };
+                });
+            });
+            if (write) fireAndForget(write, { tag: 'localSettings.apply' });
+            return write;
+        },
     };
 }

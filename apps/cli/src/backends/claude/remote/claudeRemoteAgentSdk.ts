@@ -1,6 +1,9 @@
+import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
+import type { ClaudeRemoteProviderInput } from './providerPromptAcceptance';
 import {
     query as agentSdkQuery,
     AbortError as AgentSdkAbortError,
+    type CanUseTool,
     type Query as AgentSdkQueryType,
     type SpawnOptions as AgentSdkSpawnOptions,
     type SpawnedProcess as AgentSdkSpawnedProcess,
@@ -168,13 +171,18 @@ export async function claudeRemoteAgentSdk(opts: {
             suggestions?: unknown;
             blockedPath?: string | null;
             decisionReason?: string | null;
+            nativePrompt?: boolean;
         },
     ) => Promise<PermissionResult>;
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
     jsRuntime?: JsRuntime;
 
     // Dynamic parameters
-    nextMessage: () => Promise<ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null>;
+    nextMessage: (selection?: PendingInputSelection) => Promise<ClaudeRemoteProviderInput | null>;
+    onBeforeProviderPrompt?: () => void | Promise<void>;
+    onMainStreamEvent?: (event: unknown) => void;
+    hookSettingsPath?: string;
+    onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onReady: () => void | Promise<void>;
     onSubagentFlush?: () => void | Promise<void>;
     isAborted: (toolCallId: string) => boolean;
@@ -373,6 +381,7 @@ export async function claudeRemoteAgentSdk(opts: {
     if (!initial) return;
 
     const promptSettlements = createClaudeRemotePromptSettlementTracker({
+        onHostPromptSubmitted: opts.onHostPromptSubmitted,
         onAccepted: opts.onPromptAcceptedByProvider,
         onTransportFailure: opts.onPromptTransportFailure,
     });
@@ -612,6 +621,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             suggestions?: unknown;
             blockedPath?: string | null;
             decisionReason?: string | null;
+            nativePrompt?: boolean;
         },
     ): Promise<PermissionResult> => {
         if (!isSidechainSessionHook({ agentId: options.agentId })) opts.onProviderEvent?.();
@@ -645,32 +655,32 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         return result;
     };
 
-	    const builtHooks = buildClaudeAgentSdkHooks({
-	        cwd: opts.path,
-	        claudeConfigDir,
-	        getMode: () => mode,
-	        onSessionFound: (sessionId, data) => recordSessionFound(sessionId, data as any),
-	        onSessionHook: (data) => {
-	            if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();
-	            opts.onSessionHook?.(data);
-	            const activity = readClaudeSessionHookProviderTaskActivity(data);
-	            if (!activity) return;
-	            publishClaudeProviderTaskRuntimeActivity({
-	                ...runtimeActivityEffectParams,
-	                activity,
-	            });
-	        },
-	        canCallTool: (toolName, input, resolvedMode, options) =>
-	            canCallToolWithModeTransitions(toolName, input, resolvedMode, {
-	                signal: options.signal,
-	                toolUseId: options.toolUseId ?? null,
-                agentId: options.agentId ?? null,
-                suggestions: options.suggestions,
-                blockedPath: options.blockedPath ?? null,
-                decisionReason: options.decisionReason ?? null,
-            }),
+    const canUseTool = (
+        toolName: string,
+        input: Record<string, unknown>,
+        options: Parameters<CanUseTool>[2],
+    ): Promise<PermissionResult> => canCallToolWithModeTransitions(toolName, input, mode, {
+        signal: options.signal,
+        toolUseId: options.toolUseID,
+        agentId: options.agentID,
+        suggestions: options.suggestions,
+        blockedPath: options.blockedPath,
+        decisionReason: options.decisionReason,
+        nativePrompt: true,
     });
-    const hooks = builtHooks.hooks as any;
+    const { hooks } = buildClaudeAgentSdkHooks({
+        onSessionFound: recordSessionFound,
+        onSessionHook: (data) => {
+            if (isLivePrimaryClaudeProviderHook(data, latestClaudeSessionId)) opts.onProviderEvent?.();
+            opts.onSessionHook?.(data);
+            const activity = readClaudeSessionHookProviderTaskActivity(data);
+            if (!activity) return;
+            publishClaudeProviderTaskRuntimeActivity({
+                ...runtimeActivityEffectParams,
+                activity,
+            });
+        },
+    });
 
     let syntheticUuidCounter = 0;
     const createSyntheticUuid = () => `happier_synth_${process.pid}_${++syntheticUuidCounter}`;
@@ -814,6 +824,10 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             maxThinkingTokens:
                 typeof mode.claudeRemoteMaxThinkingTokens === 'number' ? mode.claudeRemoteMaxThinkingTokens : undefined,
             hooks,
+            ...(typeof advancedOptions?.permissionPromptToolName === 'string'
+                && advancedOptions.permissionPromptToolName.trim().length > 0
+                ? { permissionPromptToolName: advancedOptions.permissionPromptToolName }
+                : { canUseTool }),
             ...(claudeSubscriptionRefreshSelection ? {
                 getOAuthToken: createClaudeSubscriptionAccessTokenRefreshCallback({
                     sessionId: daemonRefreshSessionId,
@@ -1119,6 +1133,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             messages.end();
             return;
         }
+        if (initial.pendingProviderAction !== 'steer') await opts.onBeforeProviderPrompt?.();
         opts.setUserMessageSender?.((message: SDKUserMessage) => messages.push(message));
         messages.push({
             type: 'user',
@@ -1752,6 +1767,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         }
 
                         if (pendingProviderAction !== 'steer') {
+                            await opts.onBeforeProviderPrompt?.();
                             resetForegroundTurn();
                         }
                         foregroundTurnInterruptActive = true;
@@ -1972,6 +1988,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             }
 
             if (message && typeof message === 'object' && (message as any).type === 'stream_event') {
+                if (!isReplaySdkMessage(message) && message.parent_tool_use_id === null && message.session_id && providerActivityLedger.isOwnedSessionId(message.session_id)) opts.onMainStreamEvent?.(message.event);
                 // Resume can emit an earlier result before processing the supplied prompt.
                 // A new live root message proves foreground work restarted; late deltas and
                 // child output alone must not reopen an already completed turn.

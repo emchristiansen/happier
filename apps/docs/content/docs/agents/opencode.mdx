@@ -37,24 +37,24 @@ If you use Happier's provider installer, you can install OpenCode from the CLI:
 
 ```bash
 happier install provider opencode
-opencode --version
 ```
 
-Or install manually:
+In current development source, this installs OpenCode 2 from `@opencode/cli`
+and approves that package's required platform-binary postinstall script.
+Happier CLI 0.2.17 still targets the OpenCode 1 package, `opencode-ai`.
+Until the installer correction reaches your channel, use the manual installation
+below to install OpenCode 2.
+
+Or install manually using the [official OpenCode 2 instructions](https://dev.opencode.ai/v2/docs/):
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash
+npm install -g @opencode/cli
 opencode --version
 ```
 
-On Windows, OpenCode also supports native installs such as:
-
-```bash
-npm install -g opencode-ai
-opencode --version
-```
-
-If Happier offers to run OpenCode’s vendor install recipe for you, it requires explicit confirmation before executing vendor install commands.
+Follow OpenCode's platform guidance in the linked instructions. An npm installation stays
+owned by npm: Happier shows its update command rather than running a managed
+update against it. Happier-managed installations update through Happier.
 
 ## Local authentication in Happier
 
@@ -88,6 +88,10 @@ For most users, the important part is:
 By default, Happier uses a **managed local OpenCode server** on the machine and reuses it across sessions. Advanced users can set an explicit OpenCode server URL in settings; when you do that, Happier will keep using that explicit server for the session.
 
 The server-native backend negotiates the installed server's V1 or V2 API over the same authenticated connection. Current development source adapts prompts, permissions, questions, transcript events, session diff, and manual compaction to the selected API. OpenCode 2.0.15 exposes different routes and message shapes from V1; selecting a V2 executable alone is not enough for an older Happier CLI to support it.
+
+Current development builds can steer an active OpenCode V2 server session. Happier submits the message to OpenCode while the agent works. OpenCode can process it as a follow-up if the current turn finishes first.
+
+In current development builds, the parent tool card shows **Submitted** when OpenCode acknowledges a background subagent request. Open the child transcript to see its work and recorded outcome. After reconnecting, Happier shows **Unknown** when it loses track of an observed child run. For legacy OpenCode, Happier can record a new run once it sees the child go idle and start work again.
 
 Happier registers its MCP tools with both V1 and released V2 server-native sessions. V2 registration
 uses OpenCode's experimental MCP API; it is not the removed V1 registration route. ACP sessions

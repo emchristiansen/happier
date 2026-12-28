@@ -164,6 +164,7 @@ export function createConnectedServicesAuthUpdatedRestartHandler(params: Readonl
   affectedTargets: ReadonlyArray<ConnectedServiceSpawnTargetRef>;
   requiredRestarts?: ReadonlyMap<number, RequiredAuthRestart>;
   mutation?: 'replaced' | 'deleted';
+  adapterRestartRequiredPids?: ReadonlySet<number>;
   trigger?: Extract<ConnectedServiceDaemonRestartTrigger, 'refresh_triggered_restart' | 'reconnect_propagation'>;
 }>) => Promise<void> {
   return async (event) => {

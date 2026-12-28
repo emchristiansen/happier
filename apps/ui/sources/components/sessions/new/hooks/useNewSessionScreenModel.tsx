@@ -67,6 +67,7 @@ import { useNewSessionConnectedServices } from '@/components/sessions/new/module
 import {
     buildNewSessionAuthoringDraftFromPersistedDraft,
     buildNewSessionAuthoringDraftFromTempData,
+    readSessionAuthoringBackendOptionState,
 } from '@/components/sessions/authoring/draft/sessionAuthoringDraftAdapters';
 import {
     readNonBlankSessionControlIdentifier,
@@ -75,7 +76,9 @@ import {
 import { useNewSessionServerTargetState } from '@/components/sessions/new/hooks/serverTarget/useNewSessionServerTargetState';
 import { useNewSessionActiveServerSource } from '@/components/sessions/new/hooks/serverTarget/useNewSessionActiveServerSource';
 import { useNewSessionBackendTargetState } from '@/components/sessions/new/hooks/screenModel/useNewSessionBackendTargetState';
+import { readNonBlankPath } from '@/utils/path/pathUtils';
 import { useNewSessionMachinePathState } from '@/components/sessions/new/hooks/screenModel/useNewSessionMachinePathState';
+import { AGENTS_UI_BEHAVIOR } from '@/agents/registry/registryUiBehavior';
 import { useNewSessionPreflightModelsState } from '@/components/sessions/new/hooks/screenModel/useNewSessionPreflightModelsState';
 import { useNewSessionPreflightConfigOptionsState } from '@/components/sessions/new/hooks/screenModel/useNewSessionPreflightConfigOptionsState';
 import { useNewSessionPreflightSessionModesState } from '@/components/sessions/new/hooks/screenModel/useNewSessionPreflightSessionModesState';
@@ -134,8 +137,10 @@ import { resolveNewSessionDraftAttachmentFlowId } from '@/components/sessions/ne
 
 
 import { useStableValueBySignature } from '@/hooks/ui/useStableValueBySignature';
+import { isActionOperationInFlight } from '@/sync/domains/actionOperations/actionOperationSelectors';
 import { useActionOperation, useAllActionOperations } from '@/sync/domains/actionOperations/useActionOperations';
 import { resolvePersistedNewSessionOperationIdentity } from '@/sync/domains/actionOperations/actionOperationReentry';
+import { buildNewSessionTargetFolder, readNewSessionTargetFolder } from '@/sync/domains/session/folders/newSessionTargetFolder';
 import {
     flushSessionDraft,
     writeNewSessionDraft,
@@ -189,7 +194,7 @@ function setNavigationParams(navigation: unknown, params: Record<string, unknown
     return true;
 }
 
-export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; onDraftRemoved?: () => void }>): NewSessionScreenModel {
+export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; onDraftRemoved?: () => void; onStartAnother?: () => void }>): NewSessionScreenModel {
     const { theme, rt } = useUnistyles();
     const router = useRouter();
     const navigation = useNavigation();
@@ -236,6 +241,10 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         backendTarget: backendTargetParam,
         backendTargetKey: backendTargetKeyParam,
         actionOperationId: actionOperationIdParam,
+        targetFolderId: targetFolderIdParam,
+        targetFolderMachineId: targetFolderMachineIdParam,
+        targetFolderRootPath: targetFolderRootPathParam,
+        targetFolderServerId: targetFolderServerIdParam,
     } = useLocalSearchParams<{
         prompt?: string;
         draftId?: string | string[];
@@ -263,6 +272,10 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         backendTarget?: string;
         backendTargetKey?: string;
         actionOperationId?: string | string[];
+        targetFolderId?: string;
+        targetFolderMachineId?: string;
+        targetFolderRootPath?: string;
+        targetFolderServerId?: string;
     }>();
     const generatedDraftIdRef = React.useRef<string | null>(null);
     const draftId = React.useMemo(() => {
@@ -316,6 +329,19 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         [scopedDraftSnapshot],
     );
     const persistedDraft = shouldReplacePersistedDraftSelections ? null : scopedPersistedDraft;
+    const routeTargetFolder = React.useMemo(() => buildNewSessionTargetFolder({
+        folderId: typeof targetFolderIdParam === 'string' ? targetFolderIdParam : null,
+        serverId: typeof targetFolderServerIdParam === 'string' ? targetFolderServerIdParam : null,
+        machineId: typeof targetFolderMachineIdParam === 'string' ? targetFolderMachineIdParam : null,
+        rootPath: typeof targetFolderRootPathParam === 'string' ? targetFolderRootPathParam : null,
+    }), [targetFolderIdParam, targetFolderMachineIdParam, targetFolderRootPathParam, targetFolderServerIdParam]);
+    // Continuing a draft from the sidebar opens `/new` with only the draft id; the folder staged
+    // with the draft is what keeps that continuation folder-scoped.
+    const persistedTargetFolder = React.useMemo(
+        () => readNewSessionTargetFolder(scopedDraftSnapshot?.localSupplement.newSessionLocalState?.targetFolder),
+        [scopedDraftSnapshot],
+    );
+    const targetFolder = routeTargetFolder ?? persistedTargetFolder;
     const [launchUserAttemptId, setLaunchUserAttemptId] = React.useState<string | null>(() => (
         typeof persistedDraft?.launchUserAttemptId === 'string'
             ? persistedDraft.launchUserAttemptId
@@ -556,16 +582,9 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
     }, [machineIdParam, tempSessionData?.machineId]);
 
     const effectivePathParam = React.useMemo(() => {
-        const normalizedDirectoryParam = normalizeOptionalParam(directoryParam);
-        const directory = typeof normalizedDirectoryParam === 'string' ? normalizedDirectoryParam.trim() : '';
-        if (directory) return directory;
-
-        const normalizedPathParam = normalizeOptionalParam(pathParam);
-        const raw = typeof normalizedPathParam === 'string' ? normalizedPathParam.trim() : '';
-        if (raw) return raw;
-        const temp = typeof hydratedTempAuthoringDraft?.directory === 'string' ? hydratedTempAuthoringDraft.directory.trim() : '';
-        if (temp) return temp;
-        return null;
+        return readNonBlankPath(normalizeOptionalParam(directoryParam))
+            ?? readNonBlankPath(normalizeOptionalParam(pathParam))
+            ?? readNonBlankPath(hydratedTempAuthoringDraft?.directory);
     }, [directoryParam, hydratedTempAuthoringDraft?.directory, pathParam]);
 
     const effectiveWorktreeRouteMode = React.useMemo(() => {
@@ -763,6 +782,27 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
     const composerWorkspace = React.useMemo(() => resolveNewSessionFileSuggestionScope({
         targetServerId, selectedMachineId, selectedMachineHomeDir, selectedPath,
     }), [selectedMachineId, selectedMachineHomeDir, selectedPath, targetServerId]);
+    const agentOptionState = readSessionAuthoringBackendOptionState(backendTarget, agentNewSessionOptionStateByAgentId);
+    const agentCore = React.useMemo(() => getAgentCore(agentType), [agentType]);
+
+    const setAgentOptionStateForCurrentAgent = React.useCallback((key: string, value: unknown) => {
+        setAgentNewSessionOptionStateByAgentId((prev) => {
+            const current = readSessionAuthoringBackendOptionState(backendTarget, prev);
+            const nextForTarget = { ...current, [key]: value };
+            return { ...prev, [selectedBackendTargetKey]: nextForTarget };
+        });
+    }, [backendTarget, selectedBackendTargetKey]);
+
+    const { connectedServicesBindingsPayload, connectedServicesAuthChip } = useNewSessionConnectedServices({
+        agentCore,
+        agentOptionState,
+        settings,
+        targetServerId,
+        targetMachineId: selectedMachineId,
+        router,
+        setAgentOptionStateForCurrentAgent,
+    });
+
     const {
         cliAvailability,
         selectedMachineCapabilities,
@@ -827,27 +867,6 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         setSelectedProfileId(nextProfileId);
     }, [initialImplicitProfileId, selectedProfileId, useProfiles]);
 
-    const agentOptionState = agentNewSessionOptionStateByAgentId[selectedBackendTargetKey] ?? null;
-    const agentCore = React.useMemo(() => getAgentCore(agentType), [agentType]);
-
-    const setAgentOptionStateForCurrentAgent = React.useCallback((key: string, value: unknown) => {
-        setAgentNewSessionOptionStateByAgentId((prev) => {
-            const current = prev[selectedBackendTargetKey] ?? {};
-            const nextForTarget = { ...current, [key]: value };
-            return { ...prev, [selectedBackendTargetKey]: nextForTarget };
-        });
-    }, [selectedBackendTargetKey]);
-
-    const { connectedServicesBindingsPayload, connectedServicesAuthChip } = useNewSessionConnectedServices({
-        agentCore,
-        agentOptionState,
-        settings,
-        targetServerId,
-        targetMachineId: selectedMachineId,
-        router,
-        setAgentOptionStateForCurrentAgent,
-    });
-
     const agentNewSessionOptions = React.useMemo(() => {
         const base = buildNewSessionOptionsFromUiState({ agentId: agentType, agentOptionState }) ?? {};
         const merged: Record<string, unknown> = { ...base };
@@ -857,7 +876,8 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         return Object.keys(merged).length > 0 ? merged : null;
     }, [agentOptionState, agentType, connectedServicesBindingsPayload]);
 
-    const { preflightModels, preflightModelsTargetKey, modelOptions, probe: modelOptionsProbeState } = useNewSessionPreflightModelsState({
+    const { preflightModels, preflightModelsTargetKey, readMissingConfiguredModel, modelOptions, probe: modelOptionsProbeState } = useNewSessionPreflightModelsState({
+        observeConfiguredModel: AGENTS_UI_BEHAVIOR[agentType].newSession?.observeConfiguredModel,
         backendTarget,
         selectedMachineId,
         capabilityServerId,
@@ -947,7 +967,7 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
     const reentryOperation = explicitReentryOperation ?? persistedOperationReentry?.operation ?? null;
     const isCreating = isCreatingLocally || (
         reentryOperation?.actionId === 'session.spawn_new'
-        && (reentryOperation.state === 'accepted' || reentryOperation.state === 'running')
+        && isActionOperationInFlight(reentryOperation)
     );
     const [isResumeSupportChecking, setIsResumeSupportChecking] = React.useState(false);
 
@@ -1695,6 +1715,7 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         checkoutCreationDraft,
         checkoutSelectionExplicit,
         promptStore,
+        targetFolder,
         agentType,
         backendTarget,
         transcriptStorage,
@@ -1820,6 +1841,8 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
 
     const { handleCreateSession, resumePersistedLaunchKey } = useCreateNewSession({
         router,
+        onStartAnother: params?.onStartAnother,
+        targetFolder,
         selectedMachineId,
         selectedPath,
         getRequestedPath,
@@ -1866,6 +1889,7 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         persistedOperationReentry,
         sourceContext: sourceContextState.sourceContext,
         preflightModels,
+        readMissingConfiguredModel,
     });
 
     const {
@@ -2141,7 +2165,7 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         resumePersistedLaunchKey,
     });
 
-    return buildNewSessionScreenVariantModel({
+    const variantModel = buildNewSessionScreenVariantModel({
         useEnhancedSessionWizard,
         popoverBoundaryRef,
         simplePanelProps,
@@ -2150,4 +2174,9 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         wizardProfilesProps,
         wizardSections,
     });
+    return {
+        ...variantModel,
+        // An automation draft creates an automation, not a Session that could keep starting behind a new draft.
+        newSessionAfterSendMode: currentAuthoringDraft?.automation?.enabled === true ? undefined : settings.newSessionAfterSendV1,
+    };
 }

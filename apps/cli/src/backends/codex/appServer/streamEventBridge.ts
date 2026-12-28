@@ -1,13 +1,14 @@
 import { readCodexReasoningText } from '../utils/readCodexReasoningText';
 import { extractMcpToolCallResultOutput } from '../runtime/sessionTurnLifecycle';
 import { readCodexMessageContentText } from '../utils/readCodexMessageContentText';
+import { readCodexUserMessageContent } from '../utils/readCodexUserMessageContent';
 import { canonicalizeCodexMcpToolName } from '../utils/canonicalizeCodexMcpToolName';
 import { extractCodexGeneratedMedia } from '../media/extractCodexGeneratedMedia';
 import type { SessionMediaSource } from '@/agent/core/AgentMessage';
 
 type RecordLike = Record<string, unknown>;
 
-type ToolKind = 'command' | 'mcp' | 'file-change' | 'web-search' | 'image-view' | 'sleep';
+type ToolKind = 'command' | 'mcp' | 'file-change' | 'web-search' | 'image-view' | 'sleep' | 'native-agent' | 'dynamic';
 type PermissionRequestToolName = 'request_permissions';
 
 type NotificationEnvelope = Readonly<{
@@ -27,7 +28,7 @@ type ToolContext = Readonly<{
 }>;
 
 export type CodexAppServerStreamUpdate =
-    | Readonly<{ type: 'provider-user-text'; itemId: string; clientId: string | null; text: string }>
+    | Readonly<{ type: 'provider-user-text'; itemId: string; clientId: string | null; text: string; nativeContent?: readonly Record<string, unknown>[] }>
     | Readonly<{ type: 'assistant-text-delta'; itemId: string; text: string }>
     | Readonly<{ type: 'assistant-text-final'; itemId: string; text: string }>
     | Readonly<{ type: 'async-user-input-request'; itemId: string; text: string; questions: unknown[] }>
@@ -39,6 +40,7 @@ export type CodexAppServerStreamUpdate =
     | Readonly<{ type: 'review-mode-completed'; itemId: string; review: string }>
     | Readonly<{ type: 'context-compaction'; phase: 'started' | 'completed'; itemId: string }>
     | Readonly<{ type: 'turn-diff-updated'; turnId: string | null; unifiedDiff: string }>
+    | Readonly<{ type: 'native-child-model'; threadIds: readonly string[]; model: string }>
     | Readonly<{ type: 'tool-call'; toolKind: ToolKind; callId: string; name: string; input: unknown }>
     | Readonly<{ type: 'tool-result'; toolKind: ToolKind; callId: string; name?: string; input?: unknown; output: unknown }>
     | Readonly<{
@@ -108,6 +110,21 @@ function readItemType(value: RecordLike): string | null {
     return normalizeType(readString(value.type) ?? readString(value.itemType));
 }
 
+function readNativeChildModel(
+    item: RecordLike,
+    itemType: string,
+): Extract<CodexAppServerStreamUpdate, { type: 'native-child-model' }> | null {
+    const model = readString(item.model)?.trim();
+    if (!model) return null;
+    const named = itemType === 'subagentactivity' && item.kind === 'started'
+        ? [item.agentThreadId]
+        : itemType === 'collabagenttoolcall' && item.tool === 'spawnAgent' && item.status === 'completed' && Array.isArray(item.receiverThreadIds)
+            ? item.receiverThreadIds
+            : [];
+    const threadIds = named.flatMap((value) => readString(value) ?? []);
+    return threadIds.length > 0 ? { type: 'native-child-model', threadIds, model } : null;
+}
+
 function readContextCompactionItemId(item: RecordLike): string | null {
     return readItemType(item) === 'contextcompaction' ? readItemId(item) : null;
 }
@@ -140,6 +157,17 @@ function omitKeys(value: RecordLike, keys: readonly string[]): RecordLike {
 
 function readToolContextFromItem(item: RecordLike): ToolContext | null {
     const itemType = readItemType(item);
+    // These native records describe an activity/tool occurrence, not completion
+    // of the child agent itself. Keep its identity and reported state intact.
+    if (itemType === 'subagentactivity' || itemType === 'collabagenttoolcall' || itemType === 'dynamictoolcall') {
+        const name = itemType === 'subagentactivity' ? 'subAgentActivity' : readString(item.tool);
+        if (!name) return null;
+        return {
+            toolKind: itemType === 'dynamictoolcall' ? 'dynamic' : 'native-agent',
+            name,
+            input: omitKeys(item, ['id', 'itemId', 'type', 'itemType', 'status', 'agentsStates', 'contentItems', 'success', 'durationMs', 'completedAtMs', 'error']),
+        };
+    }
     if (itemType === 'commandexecution') {
         const command = readString(item.command);
         const cwd = readString(item.cwd);
@@ -269,13 +297,13 @@ export function createCodexAppServerStreamEventBridge(): Readonly<{
                 if (item) {
                     if (readItemType(item) === 'usermessage') {
                         const itemId = readItemId(item);
-                        const text = readCodexMessageContentText(item.content);
-                        if (itemId && text) {
+                        const content = readCodexUserMessageContent(item.content);
+                        if (itemId && content) {
                             return [{
                                 type: 'provider-user-text',
                                 itemId,
                                 clientId: readString(item.clientId) ?? readString(item.client_id),
-                                text,
+                                ...content,
                             }];
                         }
                     }
@@ -342,12 +370,15 @@ export function createCodexAppServerStreamEventBridge(): Readonly<{
                 return text ? [{ type: 'reasoning-final', itemId, text }] : [];
             }
 
+            // A successful spawn completion carries the resolved model. The start can carry the requested model.
+            const childModel = readNativeChildModel(item, itemType);
+            const childModelUpdates = childModel ? [childModel] : [];
             const rememberedToolContext = toolContextByCallId.get(itemId) ?? null;
             const synthesizedToolContext = rememberedToolContext ?? readToolContextFromItem(item);
-            if (!synthesizedToolContext) return [];
+            if (!synthesizedToolContext) return childModelUpdates;
             toolContextByCallId.delete(itemId);
             if (rememberedToolContext) {
-                return [{
+                return [...childModelUpdates, {
                     type: 'tool-result',
                     toolKind: rememberedToolContext.toolKind,
                     callId: itemId,
@@ -357,6 +388,7 @@ export function createCodexAppServerStreamEventBridge(): Readonly<{
                 }];
             }
             return [
+                ...childModelUpdates,
                 {
                     type: 'tool-call',
                     toolKind: synthesizedToolContext.toolKind,

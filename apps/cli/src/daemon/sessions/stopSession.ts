@@ -1,3 +1,4 @@
+import type { StopSessionRequestSource } from '@happier-dev/protocol';
 import type { ChildProcess } from 'node:child_process';
 import { logger } from '@/ui/logger';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
@@ -275,7 +276,7 @@ export type ExactStopRunner = Readonly<{
    */
   ownedProcessGroupLeader: ChildProcess;
 }>;
-export type StopSessionOptions = Readonly<{ exactRunner?: ExactStopRunner }>;
+export type StopSessionOptions = Readonly<{ source?: StopSessionRequestSource; transport?: 'machine_rpc' | 'local_http' | 'internal' | 'marker_fallback' }>;
 
 function selectTrackedRunnersForStop(
   pidToTrackedSession: ReadonlyMap<number, TrackedSession>,
@@ -356,7 +357,7 @@ export function createStopSession(params: Readonly<{
   readProcessInstanceFingerprint?: (pid: number) => string | null;
   /** Liveness check for exact-runner Stop; `process.kill(pid, 0)` by default. */
   isProcessAlive?: (pid: number) => boolean;
-}>): (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult> {
+}>): (sessionId: string, options?: StopSessionOptions & Readonly<{ exactRunner?: ExactStopRunner }>) => Promise<StopSessionResult> {
   const { pidToTrackedSession } = params;
   const readProcessInstanceFingerprint = params.readProcessInstanceFingerprint ?? readProcessInstanceFingerprintSync;
   const isProcessAlive = params.isProcessAlive ?? isProcessAliveDefault;
@@ -364,7 +365,7 @@ export function createStopSession(params: Readonly<{
   const logWarning = params.logWarning ?? ((message: string, ...args: unknown[]): void => logger.warn(message, ...args));
 
   // Stop a session by sessionId or PID fallback
-  return async (sessionId: string, options?: StopSessionOptions): Promise<StopSessionResult> => {
+  return async (sessionId: string, options?: StopSessionOptions & Readonly<{ exactRunner?: ExactStopRunner }>): Promise<StopSessionResult> => {
     const stopStartedAtMs = Date.now();
     logger.debug(`[DAEMON RUN] Attempting to stop session ${sessionId}`);
 

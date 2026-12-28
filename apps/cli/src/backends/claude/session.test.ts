@@ -20,6 +20,9 @@ import { createClaudeSettingsGuard } from './unifiedTerminal/tuiControls/setting
 import { ClaudeUnifiedDialogChoiceBroker } from './unifiedTerminal/dialogChoice/claudeUnifiedDialogChoiceBroker';
 import { DEFAULT_CLAUDE_TUI_CONTROL_TIMINGS } from './unifiedTerminal/tuiControls/types';
 import { claudeRemoteAgentSdk } from './remote/claudeRemoteAgentSdk';
+import { claudeRemoteLauncher } from './claudeRemoteLauncher';
+import { createSessionTurnLifecycle } from '@/agent/runtime/session/turn/lifecycle';
+import type { SessionTurnMutationV1 } from '@/api/session/mutations/sessionMutationTypes';
 import { buildInactiveSessionResumeSpawnOptions } from '@/daemon/sessions/runtimeSnapshot/buildInactiveSessionResumeSpawnOptions';
 import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 import { z } from 'zod';
@@ -956,6 +959,95 @@ describe('Session', () => {
     }
   });
 
+  it('keeps a linked transcript after workspace selection and a pathless resume hook', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'happier-claude-resume-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    const sessionId = 'sess_linked';
+    const projectId = 'C--Users-me';
+    const transcriptDir = join(configDir, 'projects', projectId);
+    const transcriptPath = join(transcriptDir, `${sessionId}.jsonl`);
+    const metadata = createMetadataStub({
+      claudeSessionId: sessionId,
+      externalHistoryImportV1: {
+        v: 1, providerId: 'claude', remoteSessionId: sessionId, importedAtMs: 1,
+        source: { kind: 'claudeConfig', projectId },
+      },
+    });
+    const session = createSession(createSessionClientStub({ getMetadataSnapshot: () => metadata }), ['--resume', sessionId]);
+
+    try {
+      mkdirSync(transcriptDir, { recursive: true });
+      writeClaudeTranscriptInit(transcriptPath, sessionId);
+      const nativePath = fs.realpathSync(transcriptPath);
+      await session.prepareRecordedResumeTranscript();
+      expect(session.getResumableSessionIdentity()).toEqual({ sessionId, transcriptPath: nativePath });
+
+      session.onSessionFound(sessionId, { source: 'resume', hook_event_name: 'SessionStart' });
+      await session.drainCriticalMetadataWrites();
+      expect(session.getResumableSessionIdentity()).toEqual({ sessionId, transcriptPath: nativePath });
+    } finally {
+      session.cleanup();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a recorded transcript whose native records belong to another session', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'happier-claude-resume-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    const sessionId = 'sess_linked';
+    const transcriptDir = join(configDir, 'projects', 'recorded-project');
+    const transcriptPath = join(transcriptDir, `${sessionId}.jsonl`);
+    const metadata = createMetadataStub({ claudeSessionId: sessionId, claudeTranscriptPath: transcriptPath });
+    const session = createSession(createSessionClientStub({ getMetadataSnapshot: () => metadata }), ['--resume', sessionId]);
+
+    try {
+      mkdirSync(transcriptDir, { recursive: true });
+      writeClaudeTranscriptInit(transcriptPath, 'sess_unrelated');
+
+      await expect(session.prepareRecordedResumeTranscript()).rejects.toMatchObject({
+        code: 'claude_resume_session_unavailable',
+        providerSessionId: sessionId,
+      });
+      expect(session.getResumableSessionIdentity()).toEqual({ sessionId, transcriptPath: null });
+    } finally {
+      session.cleanup();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])('accepts earlier native session rows only when the resumed history is linked: %s', async (linked) => {
+    const configDir = mkdtempSync(join(tmpdir(), 'happier-claude-resume-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    const sessionId = '789e105f-ae33-486d-9271-0696266f072d';
+    const transcriptDir = join(configDir, 'projects', 'recorded-project');
+    const transcriptPath = join(transcriptDir, `${sessionId}.jsonl`);
+    const metadata = createMetadataStub({ claudeSessionId: sessionId, claudeTranscriptPath: transcriptPath });
+    const session = createSession(createSessionClientStub({ getMetadataSnapshot: () => metadata }), ['--resume', sessionId]);
+
+    try {
+      const fixture = fs.readFileSync(new URL('./utils/__fixtures__/1-continue-run-ls-tool.jsonl', import.meta.url), 'utf8');
+      const rows = fixture.trimEnd().split('\n');
+      if (!linked) {
+        const firstResumedRow = JSON.parse(rows[2]);
+        rows[2] = JSON.stringify({ ...firstResumedRow, parentUuid: null });
+      }
+      mkdirSync(transcriptDir, { recursive: true });
+      writeFileSync(transcriptPath, `${rows.join('\n')}\n`);
+
+      if (linked) {
+        await session.prepareRecordedResumeTranscript();
+        expect(session.getResumableSessionIdentity()).toEqual({ sessionId, transcriptPath: fs.realpathSync(transcriptPath) });
+      } else {
+        await expect(session.prepareRecordedResumeTranscript()).rejects.toMatchObject({
+          code: 'claude_resume_session_unavailable', providerSessionId: sessionId,
+        });
+      }
+    } finally {
+      session.cleanup();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps a hook-observed session id provisional for remote resume until its transcript materializes', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'happier-claude-session-'));
     vi.stubEnv('CLAUDE_CONFIG_DIR', tempDir);
@@ -1667,6 +1759,78 @@ describe('Session', () => {
     }
   });
 
+  it.runIf(Boolean(process.env.HAPPIER_TEST_NATIVE_CLAUDE_PATH))('fails a turn when native Claude reports a tool-call error with a success subtype', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'happier-native-tool-call-failure-'));
+    let malformedToolCall = true;
+    const boundary = await startAnthropicSseBoundary({ toolUseStopWithoutToolCall: () => malformedToolCall });
+    vi.stubEnv('CLAUDE_CONFIG_DIR', root);
+    vi.stubEnv('CLAUDECODE', undefined);
+    vi.stubEnv('HAPPIER_CLAUDE_PATH', process.env.HAPPIER_TEST_NATIVE_CLAUDE_PATH);
+    vi.stubEnv('ANTHROPIC_BASE_URL', boundary.url);
+    vi.stubEnv('ANTHROPIC_API_KEY', 'local-test-key');
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined);
+    vi.stubEnv('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1');
+    const mutations: SessionTurnMutationV1[] = [];
+    const lifecycle = createSessionTurnLifecycle({
+      sessionId: 'session-test',
+      enqueueSessionTurn: async (mutation) => { mutations.push(mutation); },
+    });
+    const client = createSessionClientStub({
+      sessionTurnLifecycle: lifecycle,
+      enqueueClaudeTranscriptMessages: vi.fn(async () => {}),
+      enqueueSessionEvent: vi.fn(async () => {}),
+      sendAgentMessage: vi.fn((provider, body) => {
+        void lifecycle.observeAcpLifecycleMarker({ provider, body }).pendingWrite;
+      }),
+    });
+    const hookSettingsPath = join(root, 'hooks.json');
+    writeFileSync(hookSettingsPath, '{}');
+    const session = new Session({
+      client,
+      path: root,
+      logPath: join(root, 'happier.log'),
+      sessionId: null,
+      messageQueue: new MessageQueue2<EnhancedMode>(() => 'mode'),
+      onModeChange: () => {},
+      hookSettingsPath,
+      precomputedMcpBridge: { mcpServers: {}, stop: () => {} },
+    });
+    const model = 'nvidia/nemotron-3.5-super-vl:free';
+    const mode: EnhancedMode = {
+      permissionMode: 'default',
+      model,
+      claudeRemoteAgentSdkEnabled: true,
+      claudeUnifiedTerminalEnabled: false,
+      claudeRemoteSettingSourcesV2: [],
+    };
+    session.queue.push('Read the sample file using a tool.', mode, { userMessageLocalId: 'tool-call-input' });
+    const controller = new AbortController();
+    const launcher = claudeRemoteLauncher(session, { signal: controller.signal });
+    try {
+      const readTerminalMutations = () => mutations.filter(({ action }) => action === 'complete' || action === 'fail');
+      await vi.waitFor(() => expect(client.sendSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'message', message: expect.stringContaining("The model's tool call could not be parsed"),
+      })), { timeout: 10_000 });
+      expect(boundary.requestedModels).toContain(model);
+      expect(readTerminalMutations()).toEqual([expect.objectContaining({ action: 'fail' })]);
+      expect(lifecycle.hasActiveTurn()).toBe(false);
+      expect(client.sendAgentMessage).not.toHaveBeenCalledWith('claude', expect.objectContaining({ type: 'task_complete' }));
+
+      malformedToolCall = false;
+      session.queue.push('Reply with a short message.', mode, { userMessageLocalId: 'follow-up-input' });
+      await vi.waitFor(() => expect(readTerminalMutations().map(({ action }) => action)).toEqual([
+        'fail', 'complete',
+      ]), { timeout: 10_000 });
+      expect(lifecycle.hasActiveTurn()).toBe(false);
+    } finally {
+      controller.abort();
+      await launcher;
+      session.cleanup();
+      await boundary.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('does not let earlier paged proof overwrite a newer Claude session observation', async () => {
     const transcript = createTempClaudeTranscript('older');
     const newerPath = join(transcript.configDir, 'projects', 'project-a', 'newer.jsonl');
@@ -1753,11 +1917,11 @@ describe('Session', () => {
     }
   });
 
-  it('publishes direct-session metadata when transcript storage is direct', async () => {
+  it('replaces the Direct startup marker with the proven transcript link', async () => {
     const transcript = createTempClaudeTranscript('sess_1', { projectId: 'proj-a' });
     vi.stubEnv('HAPPIER_TRANSCRIPT_STORAGE', 'direct');
     vi.stubEnv('CLAUDE_CONFIG_DIR', transcript.configDir);
-    let metadata: Metadata = createMetadataStub({ machineId: 'machine-1' } as Partial<Metadata>);
+    let metadata: Metadata = { ...createMetadataStub({ machineId: 'machine-1' }), directTranscriptPendingV1: true };
 
     const client = createSessionClientStub({
       updateMetadata: (updater) => {
@@ -1777,6 +1941,7 @@ describe('Session', () => {
         remoteSessionId: 'sess_1',
         source: { kind: 'claudeConfig', configDir: transcript.tempDir, projectId: 'proj-a' },
       });
+      expect(metadata).not.toHaveProperty('directTranscriptPendingV1');
     } finally {
       session.cleanup();
       vi.unstubAllEnvs();

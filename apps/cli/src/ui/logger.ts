@@ -16,7 +16,8 @@ import { basename, join } from 'node:path'
 import { inspect } from 'node:util'
 import { redactBugReportSensitiveText } from '@happier-dev/protocol'
 import { writeConsoleErrorBestEffort, writeConsoleLogBestEffort } from '@/utils/writeConsoleBestEffort'
-import { DAEMON_LOG_SUFFIX, LOG_FILE_SUFFIX } from '@/utils/logs/logRetention'
+import { createTimestampForFilename } from '@/utils/logs/logFileName'
+import { LOG_FILE_TAIL_WINDOW_BYTES, DAEMON_LOG_SUFFIX, LOG_FILE_SUFFIX } from '@/utils/logs/logRetention'
 import { BufferedFileAppender } from './logFileAppender'
 import { isFileLogLevelEnabled, resolveFileLogLevel, type FileLogLevel } from './logFileLevel'
 // Note: readDaemonState is imported lazily inside listDaemonLogFiles() to avoid
@@ -118,21 +119,6 @@ function formatFatalErrorForLog(error: unknown): string {
   }
 }
 
-/**
- * Consistent date/time formatting functions
- */
-function createTimestampForFilename(date: Date = new Date()): string {
-  return date.toLocaleString('sv-SE', {
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).replace(/[: ]/g, '-').replace(/,/g, '') + '-pid-' + process.pid
-}
-
 function createTimestampForLogEntry(date: Date = new Date()): string {
   return date.toLocaleTimeString('en-US', {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -198,6 +184,9 @@ class Logger {
   private readonly infoFileEnabled: boolean
   private readonly warnFileEnabled: boolean
   private readonly fileAppender: BufferedFileAppender
+  // Holders that currently own the terminal screen (a provider TUI). While any is held, console
+  // output is suppressed; file logging is unaffected.
+  private readonly consoleMuteHolders = new Set<symbol>()
 
   constructor(
     public readonly logFilePath = getSessionLogPath()
@@ -211,6 +200,7 @@ class Logger {
     this.warnFileEnabled = isFileLogLevelEnabled(this.fileLogLevel, 'warn')
     this.fileAppender = new BufferedFileAppender({
       filePath: this.logFilePath,
+      tailWindowBytes: LOG_FILE_TAIL_WINDOW_BYTES,
       onWriteError: (error) => this.handleFileWriteError(error),
     })
 
@@ -372,6 +362,30 @@ class Logger {
   }
 
   /**
+   * Suppresses console output while another program (a provider's native TUI) owns this
+   * terminal; a stray line would corrupt its screen. File logging continues. Returns an
+   * idempotent release; the console resumes once every holder released.
+   */
+  muteConsole(owner: string): () => void {
+    const holder = Symbol(owner)
+    this.consoleMuteHolders.add(holder)
+    this.infoFile(`[logger] Console output muted while ${owner} owns the terminal`)
+    return () => {
+      if (!this.consoleMuteHolders.delete(holder)) return
+      this.infoFile(`[logger] Console output restored after ${owner} released the terminal`)
+    }
+  }
+
+  /** Show a command warning, or retain it locally while the provider owns the console. */
+  commandWarning(message: string): void {
+    if (this.consoleMuteHolders.size === 0) {
+      writeConsoleLogBestEffort(message)
+      return
+    }
+    if (this.warnFileEnabled) this.appendFileLogLine(`[${this.localTimezoneTimestamp()}]`, `[WARN] ${message}`, [])
+  }
+
+  /**
    * Synchronously drain buffered log lines to disk. Wired to exit/fatal handlers;
    * also useful in tests and right before intentional hard exits. Never throws.
    */
@@ -380,6 +394,7 @@ class Logger {
   }
 
   private logToConsole(level: 'debug' | 'error' | 'info' | 'warn', prefix: string, message: string, ...args: unknown[]): void {
+    if (this.consoleMuteHolders.size > 0) return
     switch (level) {
       case 'debug': {
         writeConsoleLogBestEffort(chalk.gray(prefix), message, ...args)
@@ -437,7 +452,7 @@ class Logger {
     }
   }
 
-  private logToFile(prefix: string, message: string, ...args: unknown[]): void {
+  private appendFileLogLine(prefix: string, message: string, args: readonly unknown[]): void {
     const logLine = `${prefix} ${message} ${args.map(arg => {
       if (typeof arg === 'string') return arg
       if (arg instanceof Error) return arg.stack || arg.message
@@ -450,6 +465,10 @@ class Logger {
       }
     }).join(' ')}\n`
 
+    this.fileAppender.append(logLine)
+  }
+
+  private logToFile(prefix: string, message: string, ...args: unknown[]): void {
     // Send to remote server if configured
     if (this.dangerouslyUnencryptedServerLoggingUrl) {
       // Determine log level from prefix
@@ -464,13 +483,13 @@ class Logger {
     }
 
     // Buffered async append; flushed on a short interval and synchronously on exit.
-    this.fileAppender.append(logLine)
+    this.appendFileLogLine(prefix, message, args)
   }
 
   private handleFileWriteError(error: unknown): void {
     // Never throw from logging: log files are best-effort and should not break the CLI.
     // When DEBUG is set, surface the first write failure for easier debugging.
-    if (process.env.DEBUG && !this.hasLoggedFileWriteError) {
+    if (process.env.DEBUG && !this.hasLoggedFileWriteError && this.consoleMuteHolders.size === 0) {
       writeConsoleErrorBestEffort('[DEV MODE ONLY] Failed to append to log file:', error)
       this.hasLoggedFileWriteError = true
     }

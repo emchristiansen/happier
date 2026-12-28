@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { registerPermissionModeMessageQueueBinding } from './bindPermissionModeQueue';
+import { describeProviderAccountSlashCommand } from '@/agent/runtime/providerAccountSlashCommands';
 import type { PermissionModeQueuedPrompt } from '@/agent/runtime/permission/permissionModeQueuedPrompt';
 
 function createSessionHarness() {
@@ -139,7 +140,32 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     });
     await emitUserMessage({ content: { text: 'Use $removed' }, localId: 'unresolved-steer', meta });
     expect(delivered).toEqual([]);
-    expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({ message: { text: 'Use $removed', meta } });
+    expect(await queue.waitForMessagesAndGetAsString()).toMatchObject({ message: { text: 'Use $removed' }, providerPromptMeta: meta });
+  });
+
+  it("queues the agent's own sign-in command for the prompt loop instead of steering it", async () => {
+    const { session, emitUserMessage } = createSessionHarness();
+    const { queue, spyPush } = createQueue();
+    const steerText = vi.fn(async () => {});
+
+    registerPermissionModeMessageQueueBinding({
+      session,
+      queue,
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode: () => {},
+      inFlightSteer: {
+        isTurnInFlight: () => true,
+        supportsInFlightSteer: () => true,
+        isLocallyAnsweredCommand: (text) => describeProviderAccountSlashCommand('agy', text, 'Antigravity') !== null,
+        steerText,
+      },
+    });
+
+    await emitUserMessage({ content: { text: '/logout' }, localId: 'logout', meta: {} });
+    await waitForSteerWork();
+
+    expect(steerText).not.toHaveBeenCalled();
+    expect(spyPush).toHaveBeenCalledWith(expect.objectContaining({ text: '/logout' }), { permissionMode: 'default' }, expect.anything());
   });
 
   it('executes a claimed send action by queueing without steering an active turn', async () => {
@@ -175,6 +201,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
         userMessageLocalIds: ['pending-send'],
         providerAcceptancePending: true,
         pendingProviderAction: 'send',
+        providerPromptMeta: {},
       },
     );
   });
@@ -248,6 +275,62 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(session.blockPendingMessageDelivery).toHaveBeenCalledWith({
       localIds: ['pending-steer'],
       reason: 'steering_unavailable',
+    });
+  });
+
+  it('applies a prompt-bound permission mode only when the deferred input is delivered', async () => {
+    const { session, emitUserMessage } = createSessionHarness();
+    const { queue } = createQueue();
+    const steerText = vi.fn(async () => {});
+    const setCurrentPermissionMode = vi.fn();
+    registerPermissionModeMessageQueueBinding({
+      session,
+      queue,
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode,
+      inFlightSteer: { isTurnInFlight: () => true, supportsInFlightSteer: () => true, steerText },
+    });
+    const message = { content: { text: 'Change mode for this message' }, localId: 'pending-mode', meta: { permissionMode: 'yolo' } };
+    const delivery = { seq: 12, providerAcceptancePending: true, pendingRequestedAction: { v: 1, kind: 'steer_if_active' } };
+    await emitUserMessage(message, { ...delivery, pendingProviderAction: 'steer' });
+    expect(session.blockPendingMessageDelivery).toHaveBeenCalledWith({
+      localIds: ['pending-mode'], reason: 'steering_unavailable', providerEffect: 'none',
+    });
+    expect(steerText).not.toHaveBeenCalled();
+    expect(setCurrentPermissionMode).not.toHaveBeenCalled();
+    expect(session.updateMetadata).not.toHaveBeenCalled();
+
+    await emitUserMessage(message, { ...delivery, pendingProviderAction: 'send' });
+    await expect(queue.waitForMessagesAndGetAsString()).resolves.toMatchObject({ mode: { permissionMode: 'yolo' } });
+    expect(setCurrentPermissionMode).toHaveBeenCalledWith('yolo');
+    expect(session.getMetadataSnapshot()).toMatchObject({ permissionMode: 'yolo' });
+  });
+
+  it('releases a conditional steer claim when prompt preparation fails before dispatch', async () => {
+    const { session, emitUserMessage } = createSessionHarness();
+    const { queue } = createQueue();
+    registerPermissionModeMessageQueueBinding({
+      session,
+      queue,
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode: () => {},
+      inFlightSteer: {
+        isTurnInFlight: () => true,
+        supportsInFlightSteer: () => true,
+        isProviderNativeCommand: async () => { throw new Error('catalog unavailable'); },
+        steerText: async () => { throw new Error('must not dispatch without preparation'); },
+      },
+    });
+
+    await emitUserMessage(
+      { content: { text: '/project' }, localId: 'pending-unprepared', meta: {} },
+      { seq: 12, providerAcceptancePending: true, pendingProviderAction: 'steer',
+        pendingRequestedAction: { v: 1, kind: 'steer_if_active' } },
+    );
+
+    expect(queue.size()).toBe(0);
+    expect(session.blockPendingMessageDelivery).toHaveBeenCalledWith({
+      localIds: ['pending-unprepared'], reason: 'steering_unavailable', providerEffect: 'none',
     });
   });
 
@@ -402,7 +485,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'hello', localId: null }),
       { permissionMode: 'default' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: {} },
     );
   });
 
@@ -433,7 +516,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     void delivery.then(() => { deliverySettled = true; });
     await waitForSteerWork();
 
-    expect(steerText).toHaveBeenCalledWith('steer me');
+    expect(steerText).toHaveBeenCalledWith('steer me', undefined, { onProviderPromptRejected: expect.any(Function) });
     expect(deliverySettled).toBe(false);
     expect(spyPush).not.toHaveBeenCalled();
 
@@ -537,7 +620,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
       localIds: [' local-42\n'],
       userMessageSeq: 42,
       userMessageSeqs: [42],
-    });
+    }, { onProviderPromptRejected: expect.any(Function) });
     expect(spyPush).not.toHaveBeenCalled();
   });
 
@@ -704,7 +787,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     });
   });
 
-  it('carries the session-reference block on the steered text, not only on send (D-21)', async () => {
+  it('carries session references and sender provenance on steered text, not only on send', async () => {
     // The seam, not the block: this path hands `message.meta` to the prompt-finalization owner.
     // Without that, `@session` would work on send and silently vanish on an in-flight steer —
     // the exact asymmetry D-21's "identically on send and steer" exists to forbid.
@@ -728,6 +811,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
       content: { text: 'compare with @session:peer-abc123' },
       localId: 'local-1',
       meta: {
+        happierProvenanceV1: { v: 1, kind: 'happierSession', sourceSessionId: 'sess-sender', via: 'mcp' },
         happierStructuredInputV1: {
           v: 1,
           mentions: [{
@@ -747,6 +831,8 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(steered).toContain('compare with @session:peer-abc123');
     expect(steered).toContain('<happier_session_reference>');
     expect(steered).toContain('sess-referenced');
+    expect(steered).toContain('source_session_id="sess-sender"');
+    expect(steered).toContain('source_via="mcp"');
     expect(spyPush).not.toHaveBeenCalled();
   });
 
@@ -777,7 +863,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'queue me', localId: null }),
       { permissionMode: 'default' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: {} },
     );
   });
 
@@ -810,7 +896,34 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'queue with identity', localId: 'local-43' }),
       { permissionMode: 'default' },
-      { userMessageSeq: 43, userMessageLocalId: 'local-43', userMessageLocalIds: ['local-43'] },
+      { userMessageSeq: 43, userMessageLocalId: 'local-43', userMessageLocalIds: ['local-43'], providerPromptMeta: {} },
+    );
+  });
+
+  it('returns an unclaimed input to the local queue after a delayed definite rejection', async () => {
+    const { session, emitUserMessage } = createSessionHarness();
+    const { queue, spyPush } = createQueue();
+    let rejectDelivery: (() => void) | undefined;
+    registerPermissionModeMessageQueueBinding({
+      session,
+      queue,
+      getCurrentPermissionMode: () => 'default',
+      setCurrentPermissionMode: () => {},
+      inFlightSteer: {
+        isTurnInFlight: () => true,
+        supportsInFlightSteer: () => true,
+        steerText: async (_text, _options, callbacks?: { onProviderPromptRejected?: () => void }) => {
+          rejectDelivery = callbacks?.onProviderPromptRejected;
+        },
+      },
+    });
+    await emitUserMessage({ content: { text: 'retry on the next turn' }, localId: 'legacy-steer', meta: {} });
+    expect(spyPush).not.toHaveBeenCalled();
+    rejectDelivery?.();
+    expect(spyPush).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'retry on the next turn', localId: 'legacy-steer' }),
+      { permissionMode: 'default' },
+      expect.anything(),
     );
   });
 
@@ -965,7 +1078,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     await waitForSteerWork();
 
     expect(steerText).toHaveBeenCalledTimes(1);
-    expect(steerText).toHaveBeenCalledWith('first');
+    expect(steerText).toHaveBeenCalledWith('first', undefined, { onProviderPromptRejected: expect.any(Function) });
     expect(spyPush).not.toHaveBeenCalled();
     expect(agentState.capabilities?.inFlightSteerUnavailableReason).toBeUndefined();
   });
@@ -996,10 +1109,9 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
       {
         text: 'mode change',
         localId: null,
-        meta: { permissionMode: 'read-only' },
       },
       { permissionMode: 'read-only' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: { permissionMode: 'read-only' } },
     );
   });
 
@@ -1029,7 +1141,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(spyIsolate).toHaveBeenCalledWith(
       expect.objectContaining({ text: '/clear', localId: null }),
       { permissionMode: 'default' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: {} },
     );
   });
 
@@ -1059,7 +1171,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: '/compact', localId: null }),
       { permissionMode: 'default' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: {} },
     );
   });
 
@@ -1084,7 +1196,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     emitUserMessage({ content: { text: '/model' }, meta: {} });
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(steerText).toHaveBeenCalledWith('/model');
+    expect(steerText).toHaveBeenCalledWith('/model', undefined, { onProviderPromptRejected: expect.any(Function) });
     expect(spyPush).not.toHaveBeenCalled();
   });
 });
@@ -1121,7 +1233,11 @@ describe('registerPermissionModeMessageQueueBinding (in-flight config-delta appl
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(calls).toEqual(['applyConfig:read-only', 'steerText']);
-    expect(steerText).toHaveBeenCalledWith('mode change steer', { metadata: { permissionMode: 'read-only' } });
+    expect(steerText).toHaveBeenCalledWith(
+      'mode change steer',
+      { metadata: { permissionMode: 'read-only' } },
+      { onProviderPromptRejected: expect.any(Function) },
+    );
     expect(spyPush).not.toHaveBeenCalled();
   });
 
@@ -1148,7 +1264,11 @@ describe('registerPermissionModeMessageQueueBinding (in-flight config-delta appl
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(steerText).toHaveBeenCalledWith('scheduled mode steer', { metadata: { permissionMode: 'read-only' } });
+    expect(steerText).toHaveBeenCalledWith(
+      'scheduled mode steer',
+      { metadata: { permissionMode: 'read-only' } },
+      { onProviderPromptRejected: expect.any(Function) },
+    );
     expect(spyPush).not.toHaveBeenCalled();
   });
 
@@ -1183,7 +1303,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight config-delta appl
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'mode change' }),
       { permissionMode: 'read-only' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: { permissionMode: 'read-only' } },
     );
     // Not a bounce: the steer was never accepted, so no unsafe_window corrective publish.
     expect(agentState.capabilities?.inFlightSteerUnavailableReason).toBeUndefined();
@@ -1275,7 +1395,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight config-delta appl
     expect(spyPush).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'mode change' }),
       { permissionMode: 'read-only' },
-      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null },
+      { userMessageSeq: null, userMessageLocalId: null, userMessageLocalIds: null, providerPromptMeta: { permissionMode: 'read-only' } },
     );
   });
 
@@ -1331,7 +1451,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight config-delta appl
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(applyConfigDeltaInFlight).not.toHaveBeenCalled();
-    expect(steerText).toHaveBeenCalledWith('plain steer');
+    expect(steerText).toHaveBeenCalledWith('plain steer', undefined, { onProviderPromptRejected: expect.any(Function) });
     expect(spyPush).not.toHaveBeenCalled();
   });
 });

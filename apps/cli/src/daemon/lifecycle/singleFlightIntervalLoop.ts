@@ -27,6 +27,8 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
   let stopped = false;
   let inFlight = false;
   let paused = false;
+  // A trigger during a tick asks for state the running tick may already have read.
+  let triggeredDuringRun = false;
   let failureCount = 0;
   let nextAutomaticRunAtMs = 0;
   let startedAtMs: number | null = null;
@@ -85,6 +87,9 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
         inFlight = false;
         observe('completed', { outcome });
         startedAtMs = null;
+        if (!triggeredDuringRun) return;
+        triggeredDuringRun = false;
+        runOnce({ force: true });
       });
   };
 

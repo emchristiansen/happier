@@ -12,6 +12,7 @@ import { agent as codex } from '@/backends/codex';
 import { agent as copilot } from '@/backends/copilot';
 import { agent as cursor } from '@/backends/cursor';
 import { agent as devin } from '@/backends/devin';
+import { agent as goose } from '@/backends/goose';
 import { agent as gemini } from '@/backends/gemini';
 import { agent as grok } from '@/backends/grok';
 import { agent as kimi } from '@/backends/kimi';
@@ -74,6 +75,7 @@ export const AGENTS: Partial<Record<CatalogAgentId, AgentCatalogEntry>> = {
   copilot,
   cursor,
   devin,
+  goose,
   agy,
 };
 
@@ -209,6 +211,12 @@ export async function getDirectSessionProviderOps(providerId: DirectSessionsProv
     providerId,
     entry.getDirectSessionProviderOps,
   );
+}
+
+export async function readLocalHistoryKeptDueAtMsThroughCatalog(): Promise<number | null> {
+  const providers = Object.values(AGENTS).flatMap((entry) => entry?.readLocalHistoryKeptDueAtMs ? [entry.readLocalHistoryKeptDueAtMs] : []);
+  const dueDates = await Promise.all(providers.map((read) => read()));
+  return dueDates.reduce<number | null>((earliest, value) => value === null ? earliest : Math.min(earliest ?? value, value), null);
 }
 
 export async function getProviderAttachOps(agentId?: AgentId | null): Promise<ProviderAttachOps | null> {

@@ -2,9 +2,11 @@ import Constants from 'expo-constants';
 import { parsePermissionIntentAlias, resolvePermissionIntentFromSessionMetadata } from '@happier-dev/agents';
 import { apiSocket } from '@/sync/api/session/apiSocket';
 import { StaleServerGenerationError } from '@/sync/http/client';
+import { fetchSessionTranscriptLocalIdPresence } from '@/sync/api/session/sessionMessagesApi';
 import { ensureSessionRuntimeForPendingInput } from '@/sync/ops';
 import { needsRollbackEligibilityRead } from '@/sync/domains/sessionRollback/rollbackUiSupport';
 import { didRollbackEligibilityBecomeStale } from '@/sync/domains/sessionRollback/rollbackEligibilityFreshness';
+import { isThemeProfileCleanupCheckpoint } from '@/theme/profiles/themeProfileMigrationEdits';
 import { shouldDelegatePendingActivationToDaemon } from '@/sync/domains/session/input/pendingActivationWakeDecision';
 import { isMachineOnline } from '@/utils/sessions/machineUtils';
 import { type AuthCredentials } from '@/auth/storage/tokenStorage';
@@ -15,6 +17,7 @@ import {
     isRecoveredHistoryTranscriptObservationProvenance,
     projectSessionMetadataForWire,
     readPendingLocalId,
+    readServerEnabledBit,
     type DirectTranscriptRawMessageV1,
     type DirectTranscriptTruncationReason,
     resolveDirectTranscriptContinuation,
@@ -34,6 +37,7 @@ import {
 } from '@/sync/domains/session/activeViewingSession';
 import { resolveSessionActionDefaultBackend } from '@/sync/domains/session/resolveSessionActionDefaultBackend';
 import { storage } from './domains/state/storage';
+import { whenStorageStateSubscriberRegistered } from './domains/state/storageStateReaderBridge';
 import { ApiMessage } from './api/types/apiTypes';
 import type { ApiEphemeralActivityUpdate } from './api/types/apiTypes';
 import { Session, Machine, MetadataSchema, type Metadata } from './domains/state/storageTypes';
@@ -104,6 +108,8 @@ import {
 } from '@/sync/domains/session/organization';
 import { fetchAndApplySessionOrganizationSnapshot } from '@/sync/ops/sessionOrganization';
 import { createSessionListOrganizationSnapshotRequest } from '@/sync/engine/sessions/sessionListOrganizationSnapshotRequest';
+import { socketApplyFrame } from '@/sync/engine/sessions/socketApplyFrame';
+import { settleReceivedSessionMessages } from '@/sync/engine/sessions/sessionMessageMaterializationBarrier';
 import { ActivityUpdateAccumulator, type ActivityUpdateAccumulatorFlushOptions } from './reducer/activityUpdateAccumulator';
 import { MachineActivityAccumulator, type MachineActivityUpdate } from './reducer/machineActivityAccumulator';
 import { randomUUID } from '@/platform/randomUUID';
@@ -118,6 +124,8 @@ import {
 } from './domains/settings/clientEncryptionRequirement';
 import { Profile, profileDefaults } from './domains/profiles/profile';
 import {
+    isBrowserLocalSettingsRuntime,
+    loadLocalSettings,
     loadSessionMaterializedMaxSeqById,
     saveSessionMaterializedMaxSeqById,
     loadChangesCursor,
@@ -130,6 +138,7 @@ import {
 import {
     loadPendingAccountSettings,
     savePendingAccountSettings,
+    savePendingAccountSettingsPreservingTheme,
 } from './domains/state/accountSettingsPersistence';
 import {
     assertSafePendingIdPathSegment,
@@ -149,6 +158,7 @@ import {
     type ServerAccountScope,
 } from './domains/scope/serverAccountScope';
 import { getPendingQueueWakeResumeOptions } from './domains/pending/pendingQueueWake';
+import { hasUncommittedLocalOutboundProjection } from './store/domains/pending';
 import {
     areAccountSettingsScopesEqual,
     createAccountSettingsScope,
@@ -161,33 +171,14 @@ type LoadOlderMessagesOptions = Readonly<{
 
 class PendingOutboxSessionNotHydratedError extends Error {}
 
-type PendingQueueRequestBinding =
-    | Readonly<{ scope: 'active'; serverGeneration: number; request: typeof apiSocket.request }>
-    | Readonly<{ scope: 'scoped'; serverUrl: string; token: string }>;
-
-function arePendingQueueRequestBindingsEqual(left: PendingQueueRequestBinding, right: PendingQueueRequestBinding): boolean {
-    if (left.scope === 'active') {
-        return right.scope === 'active'
-            && left.serverGeneration === right.serverGeneration
-            && left.request === right.request;
-    }
-    return right.scope === 'scoped' && left.serverUrl === right.serverUrl && left.token === right.token;
-}
-
 type ResolvedPendingQueueOwnerContext = Readonly<{
     outboxScope: ServerAccountScope;
     request: (path: string, init?: RequestInit) => Promise<Response>;
-    requestBinding: PendingQueueRequestBinding;
+
+    isCurrent: () => Promise<boolean>;
     enqueueEncryption: PendingQueueEncryption;
     readEncryption: PendingQueueReadEncryption;
 }>;
-
-type PendingQueueRefreshOwner = {
-    readonly generation: number;
-    readonly context: ResolvedPendingQueueOwnerContext;
-    readonly isOutboxScopeCurrent: () => Promise<boolean>;
-    users: number;
-};
 
 export type LoadTargetWindowMessagesTarget =
     | Readonly<{ kind: 'seq'; seq: number }>
@@ -243,14 +234,12 @@ import {
     isTerminalTaskLifecycleEventType,
     type TaskLifecycleEvent,
 } from '@/sync/engine/sessions/taskLifecycle';
-import { initializeTracking, tracking, trackLogout } from '@/track';
-import { applyCrashReportsOptOut } from '@/utils/system/sentry';
+import { initializeTracking, trackLogout } from '@/track';
 import { parseToken } from '@/utils/auth/parseToken';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { isTauriDesktop } from '@/utils/platform/tauri';
+import { isWebMobileHost } from '@/utils/platform/webMobileHeuristics';
 import { RevenueCat } from './domains/purchases';
-import { purchasesDefaults } from './domains/purchases/purchases';
-import { trackPaywallPresented, trackPaywallPurchased, trackPaywallCancelled, trackPaywallRestored, trackPaywallError } from '@/track';
 import { getActiveServerSnapshot } from './domains/server/serverRuntime';
 import {
     areServerProfileIdentifiersEquivalent,
@@ -262,7 +251,7 @@ import { migratePendingTerminalConnectScopes } from './domains/pending/pendingTe
 import { migratePendingNotificationActionScopes } from './domains/pending/pendingNotificationAction';
 import { migratePendingNotificationNavScopes } from './domains/pending/pendingNotificationNav';
 import type { SettingsAnalyticsSource } from '@/track/settingsAnalytics/types';
-import { setActiveServerSessionListCache } from './store/sessionListCache';
+import { clearServerScopedEntries, setActiveServerSessionListCache } from './store/sessionListCache';
 import { config } from '@/config';
 import { log } from '@/log';
 import { t } from '@/text';
@@ -271,6 +260,10 @@ import { ingestWorkspaceMutationMessages } from '@/scm/refresh/workspaceMutation
 import { projectManager } from './runtime/orchestration/projectManager';
 import { clearMountedSessionRealtimeScmConsumerScopes } from './runtime/sessionRealtimeScmConsumers';
 import { voiceHooks } from '@/voice/context/voiceHooks';
+import {
+    readBrowserNotificationPermission,
+    subscribeBrowserNotificationPermissionChange,
+} from '@/activity/notifications/channels/sendWebLocalNotification';
 import { notifyActivityReady } from '@/activity/notifications/runtime/activityLocalNotificationBus';
 import { Message } from './domains/messages/messageTypes';
 import { EncryptionCache } from './encryption/encryptionCache';
@@ -332,6 +325,7 @@ import { getPermissionModeOverrideForSpawn } from './domains/permissions/permiss
 import { scheduleDebouncedPendingSettingsFlush } from './engine/pending/pendingSettings';
 import {
     applySettingsLocalDelta,
+    applyStartupConsentSettings,
     syncSettings as syncSettingsEngine,
     type SyncSettingsParams,
 } from './engine/settings/syncSettings';
@@ -341,7 +335,7 @@ import {
     type PreparedAccountSettingsForDaemonSpawn,
 } from './engine/settings/prepareAccountSettingsForDaemonSpawn';
 import { registerAccountSettingsDaemonSpawnPreparation } from './ops/accountSettingsDaemonSpawnPreparation';
-import { getOfferings as getOfferingsEngine, presentPaywall as presentPaywallEngine, purchaseProduct as purchaseProductEngine, syncPurchases as syncPurchasesEngine } from './engine/purchases/syncPurchases';
+import { ensurePurchasesConfiguredAtLaunch, hasNativeStoreOffers, supportsNativeStorePurchases } from './engine/purchases/syncPurchases';
 import { fetchChanges, fetchCurrentChangesCursor } from './api/session/apiChanges';
 import {
     resolveWebSyncClientIdentity,
@@ -372,6 +366,7 @@ import {
 import { decideMessageCatchUpPolicy } from '@/sync/runtime/orchestration/messageCatchUpPolicy';
 import { installSessionRealtimeTranscriptSuppressionGlobal } from '@/sync/runtime/sessionRealtimeTranscriptSuppression';
 import { resolveSessionLiveConsumption } from '@/sync/runtime/sessionLiveConsumption';
+import { publishSessionSupporterAskSignal } from '@/sync/domains/session/realtime/sessionSupporterAskSignal';
 import {
     readMountedSessionTranscriptConsumerSessionIdsForRetention,
     subscribeSessionTranscriptConsumerReleases,
@@ -385,6 +380,8 @@ import {
     MINIMUM_CLI_SESSION_USER_MESSAGE_RPC_VERSION,
 } from '@/utils/system/versionUtils';
 import { applyMessageCatchUpDecision } from '@/sync/runtime/orchestration/applyMessageCatchUpDecision';
+import { resolveRuntimeFeatureDecisionFromSnapshot } from '@/sync/domains/features/featureDecisionRuntime';
+import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 import { readDirectSessionLink, type DirectSessionLink } from '@/sync/domains/session/directSessions/readDirectSessionLink';
 import { stableJsonStringify } from '@/utils/json/stableJsonStringify';
 import { normalizeDirectTranscriptMessages } from '@/sync/runtime/directSessions/normalizeDirectTranscriptMessages';
@@ -403,8 +400,8 @@ import {
     createSessionRequestWithServerScope,
     resolveSessionRequestForServerAccountScope,
 } from '@/sync/runtime/orchestration/serverScopedRpc/createSessionRequestWithServerScope';
-import { resolveServerScopedSessionContext } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
-import { resolveScopedPendingSessionEncryption } from '@/sync/runtime/orchestration/serverScopedRpc/resolveScopedPendingSessionEncryption';
+import { resolveServerScopedSessionContext, type ResolvedServerSessionRpcContext } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
+import { prepareScopedPendingSessionEncryption } from '@/sync/runtime/orchestration/serverScopedRpc/resolveScopedPendingSessionEncryption';
 import { getServerFeaturesSnapshot } from '@/sync/api/capabilities/serverFeaturesClient';
 import { sessionRpcWithPreferredSessionScope } from '@/sync/runtime/orchestration/serverScopedRpc/sessionRpcWithPreferredSessionScope';
 import { sessionRpcWithServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/serverScopedSessionRpc';
@@ -486,6 +483,7 @@ import {
     type SessionListFetchHydrationTelemetrySource,
 } from './engine/sessions/sessionListHydrationTelemetry';
 import { normalizeSessionListHydrationSessionIds } from './engine/sessions/sessionListHydrationPriority';
+import { isSessionListViewportRowDemanded, registerSessionListViewportDemand } from './domains/session/listing/sessionListViewportDemand';
 import {
     fetchUserMessageHistoryPage,
     USER_MESSAGE_HISTORY_REMOTE_PAGE_SIZE,
@@ -499,6 +497,7 @@ import {
     resolveNextForkedTranscriptLoadOlderRequest,
 } from './domains/sessionFork/forkedTranscriptPaging';
 import {
+    recordRuntimePendingAdmission,
     blockPendingDeliveryV2,
     deleteDiscardedPendingMessageV2,
     deletePendingMessageV2,
@@ -535,9 +534,12 @@ import {
     handleSocketUpdate,
     parseUpdateContainer,
     resetSocketSessionProjectionStateForServerScope,
+    retireSessionSocketState,
 } from './engine/socket/socket';
 import { actionOperationStore } from './domains/actionOperations/actionOperationStore';
 import { openActionOperationRevisionEphemeral } from './domains/actionOperations/actionOperationEphemeral';
+import { getAccountPlanEntry, invalidateAccountPlan, refreshAccountPlan, retireAccountPlan } from './domains/plans/accountPlanResource';
+import { retireLeavingSessions } from './domains/session/retention/leavingSessionsResource';
 
 const SESSION_LIST_BACKGROUND_HYDRATION_SCROLL_SETTLE_MS = 180;
 const WEB_INITIAL_SESSION_MESSAGES_PAGE_SIZE = 12;
@@ -624,8 +626,10 @@ export type SyncMessageTransport = Readonly<{
 }>;
 
 type ReadyNotificationProgress = Readonly<{
+    // Transcript materialization can move ahead of delivery of the live socket occurrence.
     seq: number;
     transcriptNotified: boolean;
+    activity: Readonly<{ seq: number; pending: boolean }> | null;
 }>;
 
 function createDefaultMessageTransport(): SyncMessageTransport {
@@ -795,6 +799,8 @@ function createSessionRouteHydrationInFlightKey(sessionId: string, serverId?: st
     return `${serverId ?? ''}\n${sessionId}`;
 }
 
+type SessionRouteHydrationListener = (result: EnsureSessionVisibleForRouteResult) => void;
+
 function canUseSessionUserMessageRuntimeRpc(session: Readonly<{
     metadata?: { version?: unknown } | null;
 }> | null | undefined): boolean {
@@ -910,6 +916,7 @@ type FetchSessionsOptions = Readonly<{
     hydrationTelemetrySource?: SessionListFetchHydrationTelemetrySource;
     sessionListScope?: 'account' | 'required';
     mode?: 'replace' | 'append';
+    signal?: AbortSignal;
 }>;
 
 type FetchArchivedSessionsOptions = Readonly<{
@@ -918,6 +925,7 @@ type FetchArchivedSessionsOptions = Readonly<{
 
 function canShareFetchSessionsInFlight(options?: FetchSessionsOptions): boolean {
     return options?.awaitSessionListHydration !== true
+        && !options?.signal
         && (options?.requiredHydrationSessionIds?.length ?? 0) === 0
         && (options?.prioritizeSessionIds?.length ?? 0) === 0
         && options?.sessionListScope !== 'required'
@@ -1015,13 +1023,14 @@ class Sync {
       private resumeInFlight: Promise<void> | null = null;
       private changesCatchUpQueuedAfterResume = false;
       private pendingOutboxRearmInFlightByScope = new Map<string, Promise<void>>();
-      private pendingQueueRefreshOwners = new Map<string, PendingQueueRefreshOwner>();
       private readonly usesPersistentDesktopSync = isTauriDesktop();
       private isForeground = this.usesPersistentDesktopSync || AppState.currentState === 'active';
       public encryptionCache = new EncryptionCache();
     private sessionsSync: InvalidateSync;
-    private fetchSessionsInFlight: { generation: number; promise: Promise<void> } | null = null;
+    private fetchSessionsInFlight: { generation: number; promise: Promise<ReadonlySet<string> | undefined> } | null = null;
+    private lastQueuedSessionListIds: ReadonlySet<string> | undefined;
     private fetchMoreSessionsInFlight: Promise<void> | null = null;
+    private sessionListViewportHydrationInFlight = new Set<string>();
     private sessionListNextCursor: string | null = null;
     private sessionListHasMore = false;
     private sessionListScrollActive = false;
@@ -1035,9 +1044,26 @@ class Sync {
     private activeServerSessionIds = new Set<string>();
     private hasFetchedSessionsSnapshotForActiveServer = false;
     private serverScopeGeneration = 0;
+    /** Which Account the store's retained per-Home data came from; see `admitAccountToActiveHome`. */
+    private retainedAccountIdByHomeId = new Map<string, string>();
+    private activePendingQueueOwnerContextBySession = new Map<string, {
+        snapshot: ReturnType<typeof getActiveServerSnapshot>;
+        credentials: AuthCredentials;
+        writeTimeoutMs: number;
+        context: ResolvedPendingQueueOwnerContext;
+    }>();
+    private scopedPendingQueueOwnerContextBySession = new Map<string, {
+        serverUrl: string;
+        credentialScopeKey: string;
+        writeTimeoutMs: number;
+        cryptoContext: Awaited<ReturnType<typeof prepareScopedPendingSessionEncryption>>['cryptoContext'] | null;
+        outboxScope: ServerAccountScope;
+        context: Promise<ResolvedPendingQueueOwnerContext>;
+    }>();
       private sessionByIdHydrationInFlight = new Map<string, Promise<EnsureSessionVisibleForRouteResult>>();
       /** Sessions whose stale rollback starts a completed exact read already answered; see `refreshVisibleStaleRollbackEligibility`. */
       private rollbackEligibilityStaleReadSettledSessionIds = new Set<string>();
+      private sessionRouteHydrationListeners = new Map<string, Set<SessionRouteHydrationListener>>();
       private sessionReceivedMessages = new Map<string, Map<string, number>>();
       private sessionMessagesBeforeSeqByKey = new Map<string, number>();
       private sessionMessagesHasMoreOlderByKey = new Map<string, boolean>();
@@ -1079,7 +1105,6 @@ class Sync {
     private readStateV1RepairInFlight = new Set<string>();
     private settingsSync: InvalidateSync;
     private profileSync: InvalidateSync;
-    private purchasesSync: InvalidateSync;
     private machinesSync: InvalidateSync;
     private pushTokenSync: InvalidateSync;
     private nativeUpdateSync: InvalidateSync;
@@ -1111,8 +1136,6 @@ class Sync {
         private safeCursorLagState: SafeCursorLagTripwireState | null = null;
         private webSyncClientIdentity: WebSyncClientIdentity | null = null;
         private webSyncClientIdentityHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
-        private webLifecycleHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
-        private webLifecycleHeartbeatLastNowMs: number | null = null;
         private userRequestLeases = new Set<symbol>();
         private deferredWebVisibilityTeardown: (() => void) | null = null;
 		      private lastSocketDisconnectedAtMs: number | null = null;
@@ -1120,7 +1143,6 @@ class Sync {
               private socketOfflineCatchUpConsumedSessionIds = new Set<string>();
               private socketStatus: 'disconnected' | 'connecting' | 'connected' | 'error' = 'disconnected';
               private postSubscriptionChangesCatchUpPending = false;
-	      revenueCatInitialized = false;
 	    private settingsSecretsKey: Uint8Array | null = null;
 	    private settingsSecretsReadKeys: readonly Uint8Array[] = [];
 	    private messageTransport: SyncMessageTransport = createDefaultMessageTransport();
@@ -1245,6 +1267,15 @@ class Sync {
         dbgSettings('Sync.constructor: loaded pendingSettings', {
             pendingKeys: Object.keys(this.pendingSettings).sort(),
         });
+        const browserDocument = Platform.OS === 'web' && !this.usesPersistentDesktopSync
+            && typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+            ? document
+            : null;
+        const supportsBackgroundNotifications = browserDocument !== null && !isWebMobileHost();
+        if (browserDocument) {
+            this.isForeground = browserDocument.visibilityState === 'visible'
+                || this.shouldKeepWebBackgroundSyncConnected(supportsBackgroundNotifications);
+        }
         applyInitialAppStateConnectivityGate({
             isForeground: this.isForeground,
             pauseController: this.pauseController,
@@ -1331,7 +1362,10 @@ class Sync {
             // first request is still running. Backoff sleeps occur outside the
             // permit because InvalidateSync invokes this wrapper per attempt.
             const limitSnapshotSyncAttempt = (command: () => Promise<void>) => (
-                () => this.snapshotSyncAttemptLimiter.run(command)
+                () => this.snapshotSyncAttemptLimiter.run(async () => {
+                    // Signed out: a queued refresh has no Account to read for.
+                    if (this.credentials) await command();
+                })
             );
 
             this.sessionsSync = new InvalidateSync(limitSnapshotSyncAttempt(async () => {
@@ -1340,7 +1374,7 @@ class Sync {
                 // fresh snapshot rather than adopting the direct read's older basis.
                 const inFlight = this.fetchSessionsInFlight;
                 if (inFlight?.generation === this.serverScopeGeneration) await inFlight.promise;
-                await this.fetchSessions();
+                this.lastQueuedSessionListIds = await this.fetchSessions();
             }), { onError, onSuccess, onRetry, pause, backoff });
             this.settingsSync = new InvalidateSync(limitSnapshotSyncAttempt(this.syncSettings), {
                 onError: onSettingsError,
@@ -1351,7 +1385,6 @@ class Sync {
                 backoff,
             });
             this.profileSync = new InvalidateSync(limitSnapshotSyncAttempt(this.fetchProfile), { onError, onSuccess, onRetry, pause, backoff });
-            this.purchasesSync = new InvalidateSync(limitSnapshotSyncAttempt(this.syncPurchases), { onError, onSuccess, onRetry, pause, backoff });
             this.machinesSync = new InvalidateSync(limitSnapshotSyncAttempt(this.fetchMachines), { onError, onSuccess, onRetry, pause, backoff });
             this.nativeUpdateSync = new InvalidateSync(limitSnapshotSyncAttempt(this.fetchNativeUpdate), { pause, backoff });
             this.artifactsSync = new InvalidateSync(limitSnapshotSyncAttempt(this.fetchArtifactsList), { pause, backoff });
@@ -1374,170 +1407,163 @@ class Sync {
             );
             this.machineActivityAccumulator = new MachineActivityAccumulator(this.flushMachineActivityUpdates.bind(this), 300);
 
-          // Listen for app state changes to pause sync + run a single centralized resume pipeline.
-          AppState.addEventListener('change', (nextAppState) => {
-              if (this.usesPersistentDesktopSync && nextAppState !== 'active') {
-                  this.clearNativeInactiveCheckpointTimer();
-                  this.isForeground = true;
-                  setServerReachabilityNetworkAllowed(true);
-                  this.pauseController.resume();
-                  return;
-              }
-              if (nextAppState === 'active') {
-                  this.clearNativeInactiveCheckpointTimer();
-                  this.isForeground = true;
-                  this.resumeNativeCryptoWorkerDispatchAfterForeground('Sync.nativeCryptoWorkerQueue.active.appState');
-                  setServerReachabilityNetworkAllowed(true);
-                  log.log('📱 App became active');
-                  this.pauseController.resume();
-                  fireAndForget(invalidateAllServerReachabilitySupervisors(), { tag: 'Sync.invalidateAllServerReachabilitySupervisors' });
-                  this.resumeAfterForegroundTransition('Sync.resumeSync.app-foreground');
-              } else {
-                  this.isForeground = false;
-                  this.markNativeCryptoWorkerBackgroundQuiescent();
-                  setServerReachabilityNetworkAllowed(false);
-                  log.log(`📱 App state changed to: ${nextAppState}`);
-                  this.pauseController.pause();
-                  try {
-                      this.disconnectSocketIntentionally();
-                  } catch {
-                      // ignore
-                  }
-                  fireAndForget(stopServerReachabilitySupervisors(), { tag: 'Sync.stopServerReachabilitySupervisors' });
-                  if (nextAppState === 'inactive') {
-                      this.scheduleNativeInactiveCheckpoint();
-                  } else {
+          // React Native Web AppState reports the same visibility event as the document.
+          if (browserDocument) {
+              this.bindBrowserLifecycle(browserDocument, supportsBackgroundNotifications);
+          } else {
+              AppState.addEventListener('change', (nextAppState) => {
+                  if (nextAppState !== 'active' && this.usesPersistentDesktopSync) {
                       this.clearNativeInactiveCheckpointTimer();
-                      this.flushBackgroundSyncCheckpointsNow();
+                      this.isForeground = true;
+                      setServerReachabilityNetworkAllowed(true);
+                      this.pauseController.resume();
+                      return;
                   }
-              }
-          });
-
-          // Web: AppState events are not always reliable when tabs are backgrounded. Mirror the
-          // pause/resume behavior using document visibility.
-          if (Platform.OS === 'web' && !this.usesPersistentDesktopSync) {
-              const doc = (globalThis as unknown as { document?: any }).document;
-              if (doc && typeof doc.addEventListener === 'function' && typeof doc.removeEventListener === 'function') {
-                  const pauseForWebBackground = (tag: string, hardBoundary = false) => {
-                      if (hardBoundary) {
-                          this.userRequestLeases.clear();
-                          this.deferredWebVisibilityTeardown = null;
-                      } else if (this.userRequestLeases.size > 0) {
-                          this.deferredWebVisibilityTeardown = () => pauseForWebBackground(tag);
-                          return;
-                      }
+                  if (nextAppState === 'active') {
+                      this.clearNativeInactiveCheckpointTimer();
+                      this.isForeground = true;
+                      this.resumeNativeCryptoWorkerDispatchAfterForeground('Sync.nativeCryptoWorkerQueue.active.appState');
+                      setServerReachabilityNetworkAllowed(true);
+                      log.log('📱 App became active');
+                      this.pauseController.resume();
+                      fireAndForget(invalidateAllServerReachabilitySupervisors(), { tag: 'Sync.invalidateAllServerReachabilitySupervisors' });
+                      this.resumeAfterForegroundTransition('Sync.resumeSync.app-foreground');
+                  } else {
                       this.isForeground = false;
                       this.markNativeCryptoWorkerBackgroundQuiescent();
                       setServerReachabilityNetworkAllowed(false);
+                      log.log(`📱 App state changed to: ${nextAppState}`);
                       this.pauseController.pause();
                       try {
                           this.disconnectSocketIntentionally();
                       } catch {
                           // ignore
                       }
-                      fireAndForget(stopServerReachabilitySupervisors(), { tag });
-                      this.flushBackgroundSyncCheckpointsNow();
-                  };
-                  const resumeForWebForeground = (tag: string) => {
-                      this.deferredWebVisibilityTeardown = null;
-                      this.isForeground = true;
-                      this.resumeNativeCryptoWorkerDispatchAfterForeground(`${tag}.nativeCryptoWorkerQueue`);
-                      setServerReachabilityNetworkAllowed(true);
-                      this.pauseController.resume();
-                      fireAndForget(invalidateAllServerReachabilitySupervisors(), { tag: `${tag}.reachability` });
-                      this.resumeAfterForegroundTransition(tag);
-                  };
-                  const onVisibilityChange = () => {
-                      const state = String(doc.visibilityState ?? '').trim().toLowerCase();
-                      if (state === 'visible') {
-                          this.deferredWebVisibilityTeardown = null;
-                      }
-                      if (state === 'hidden' || state === 'visible') {
-                          const nextIsForeground = state === 'visible';
-                          if (this.isForeground === nextIsForeground) {
-                              return;
-                          }
-                      }
-                      if (state === 'hidden') {
-                          pauseForWebBackground('Sync.stopServerReachabilitySupervisors.visibility');
-                          return;
-                      }
-                      if (state === 'visible') {
-                          resumeForWebForeground('Sync.resumeSync.visibility');
-                      }
-                  };
-                  const onPageHide = () => {
-                      pauseForWebBackground('Sync.stopServerReachabilitySupervisors.pagehide', true);
-                  };
-                  const onPageShow = (event?: { persisted?: boolean }) => {
-                      const state = String(doc.visibilityState ?? '').trim().toLowerCase();
-                      if (event?.persisted === true || state === 'visible') {
-                          resumeForWebForeground('Sync.resumeSync.pageshow');
-                      }
-                  };
-                  const onFreeze = () => {
-                      pauseForWebBackground('Sync.stopServerReachabilitySupervisors.freeze', true);
-                  };
-                  const onResume = () => {
-                      resumeForWebForeground('Sync.resumeSync.page-lifecycle-resume');
-                  };
-                  const startWebLifecycleHeartbeat = () => {
-                      if (this.webLifecycleHeartbeatTimer) return;
-                      this.webLifecycleHeartbeatLastNowMs = Date.now();
-                      this.webLifecycleHeartbeatTimer = setInterval(() => {
-                          const previous = this.webLifecycleHeartbeatLastNowMs ?? Date.now();
-                          const now = Date.now();
-                          this.webLifecycleHeartbeatLastNowMs = now;
-                          this.evaluateSafeCursorLagTripwireNow(now);
-                          const elapsedMs = now - previous;
-                          if (elapsedMs < this.syncTuning.webLifecycleHeartbeatDriftMs) {
-                              return;
-                          }
-                          const state = String(doc.visibilityState ?? '').trim().toLowerCase();
-                          if (state === 'visible') {
-                              resumeForWebForeground('Sync.resumeSync.lifecycle-heartbeat');
-                          }
-                      }, this.syncTuning.webLifecycleHeartbeatTickMs);
-                      try {
-                          (this.webLifecycleHeartbeatTimer as unknown as { unref?: () => void }).unref?.();
-                      } catch {
-                          // ignore
-                      }
-                  };
-                  try {
-                      doc.addEventListener('visibilitychange', onVisibilityChange);
-                  } catch {
-                      // ignore
-                  }
-                  const eventTarget = globalThis as unknown as {
-                      addEventListener?: (event: string, listener: (event?: { persisted?: boolean }) => void) => void;
-                  };
-                  try {
-                      eventTarget.addEventListener?.('pagehide', onPageHide);
-                      eventTarget.addEventListener?.('pageshow', onPageShow);
-                      eventTarget.addEventListener?.('freeze', onFreeze);
-                      eventTarget.addEventListener?.('resume', onResume);
-                  } catch {
-                      // ignore
-                  }
-                  startWebLifecycleHeartbeat();
-                  if (doc.wasDiscarded === true) {
-                      syncReliabilityTelemetry.recordCritical('sync.webPage.wasDiscarded', {
-                          visibilityState: String(doc.visibilityState ?? ''),
-                      });
-                      const state = String(doc.visibilityState ?? '').trim().toLowerCase();
-                      if (state !== 'hidden') {
-                          resumeForWebForeground('Sync.resumeSync.document-was-discarded');
+                      fireAndForget(stopServerReachabilitySupervisors(), { tag: 'Sync.stopServerReachabilitySupervisors' });
+                      if (nextAppState === 'inactive') {
+                          this.scheduleNativeInactiveCheckpoint();
+                      } else {
+                          this.clearNativeInactiveCheckpointTimer();
+                          this.flushBackgroundSyncCheckpointsNow();
                       }
                   }
-                  // Seed initial visibility state so a tab that starts hidden is treated as backgrounded immediately.
-                  try {
-                      onVisibilityChange();
-                  } catch {
-                      // ignore
-                  }
-              }
+              });
           }
+      }
+
+      private bindBrowserLifecycle(doc: Document, supportsBackgroundNotifications: boolean): void {
+          let phase: 'visible' | 'hidden-connected' | 'paused' | null = null;
+          let suspended = false;
+          const isHidden = () => doc.visibilityState !== 'visible';
+
+          const reconcile = (reason: string, recoverVisible = false) => {
+              const hidden = isHidden();
+              if (suspended || (hidden && !this.shouldKeepWebBackgroundSyncConnected(supportsBackgroundNotifications))) {
+                  if (!suspended && this.userRequestLeases.size > 0) {
+                      this.deferredWebVisibilityTeardown = () => reconcile(reason);
+                      return;
+                  }
+                  this.deferredWebVisibilityTeardown = null;
+                  if (phase === 'paused') return;
+                  phase = 'paused';
+                  this.isForeground = false;
+                  this.markNativeCryptoWorkerBackgroundQuiescent();
+                  setServerReachabilityNetworkAllowed(false);
+                  this.pauseController.pause();
+                  try {
+                      this.disconnectSocketIntentionally();
+                  } catch (error) {
+                      log.log(`Web lifecycle could not disconnect the sync socket: ${error instanceof Error ? error.message : String(error)}`);
+                  }
+                  fireAndForget(stopServerReachabilitySupervisors(), { tag: `Sync.stopServerReachabilitySupervisors.${reason}` });
+                  this.flushBackgroundSyncCheckpointsNow();
+                  return;
+              }
+
+              this.deferredWebVisibilityTeardown = null;
+              const previous = phase;
+              phase = hidden ? 'hidden-connected' : 'visible';
+              if (previous === phase && !recoverVisible) return;
+
+              const tag = `Sync.resumeSync.${reason}`;
+              if (previous === 'paused' || recoverVisible) {
+                  this.isForeground = true;
+                  this.resumeNativeCryptoWorkerDispatchAfterForeground(`${tag}.nativeCryptoWorkerQueue`);
+                  setServerReachabilityNetworkAllowed(true);
+                  this.pauseController.resume();
+              }
+              if (hidden) {
+                  this.flushBackgroundSyncCheckpointsNow();
+                  if (previous === 'paused') {
+                      try {
+                          // Use the normal post-subscription catch-up without starting a foreground refresh.
+                          this.connectSocketWithPostSubscriptionCatchUp();
+                      } catch (error) {
+                          log.log(`Web lifecycle could not reconnect the notification socket: ${error instanceof Error ? error.message : String(error)}`);
+                      }
+                  }
+              } else if (previous !== null || recoverVisible) {
+                  fireAndForget(invalidateAllServerReachabilitySupervisors(), { tag: `${tag}.reachability` });
+                  this.resumeAfterForegroundTransition(tag);
+              }
+          };
+
+          const suspend = (reason: string) => {
+              if (suspended) return;
+              suspended = true;
+              this.userRequestLeases.clear();
+              if (phase === 'paused') this.flushBackgroundSyncCheckpointsNow();
+              reconcile(reason);
+          };
+          const restore = (reason: string) => {
+              suspended = false;
+              reconcile(reason);
+          };
+
+          doc.addEventListener('visibilitychange', () => reconcile('visibility'));
+          doc.addEventListener('freeze', () => suspend('freeze'));
+          doc.addEventListener('resume', () => restore('page-lifecycle-resume'));
+          globalThis.addEventListener?.('pagehide', () => suspend('pagehide'));
+          globalThis.addEventListener?.('pageshow', () => restore('pageshow'));
+
+          let observingPermissionChanges = false;
+          if (supportsBackgroundNotifications) {
+              subscribeBrowserNotificationPermissionChange(
+                  () => { if (isHidden()) reconcile('notification-permission'); },
+                  { onWatchingChanges: () => { observingPermissionChanges = true; } },
+              );
+              whenStorageStateSubscriberRegistered((subscribe) => {
+                  subscribe((state, previous) => {
+                      if (state.localSettings.localNotificationsEnabled !== previous.localSettings.localNotificationsEnabled && isHidden()) {
+                          reconcile('notification-settings');
+                      }
+                  });
+                  if (isHidden()) reconcile('notification-settings');
+              });
+          }
+
+          let previousHeartbeatAt = Date.now();
+          const timer = setInterval(() => {
+              const now = Date.now();
+              const elapsedMs = now - previousHeartbeatAt;
+              previousHeartbeatAt = now;
+              this.evaluateSafeCursorLagTripwireNow(now);
+              if (suspended) return;
+              if (isHidden()) {
+                  if (supportsBackgroundNotifications && !observingPermissionChanges && this.readLocalNotificationsEnabled()) {
+                      reconcile('notification-permission-heartbeat');
+                  }
+              } else if (elapsedMs >= this.syncTuning.webLifecycleHeartbeatDriftMs) {
+                  reconcile('lifecycle-heartbeat', true);
+              }
+          }, this.syncTuning.webLifecycleHeartbeatTickMs);
+          (timer as unknown as { unref?: () => void }).unref?.();
+
+          const wasDiscarded = 'wasDiscarded' in doc && doc.wasDiscarded === true;
+          if (wasDiscarded) {
+              syncReliabilityTelemetry.recordCritical('sync.webPage.wasDiscarded', { visibilityState: doc.visibilityState });
+          }
+          reconcile(wasDiscarded ? 'document-was-discarded' : 'visibility', wasDiscarded && !isHidden());
       }
 
       public getSyncTuning(): SyncTuning {
@@ -1894,12 +1920,12 @@ class Sync {
         storage.getState().resetAccountSettingsSyncStatus();
     }
 
-    private activateAccountSettingsScope(accountId: string): AccountSettingsScope | null {
+    private activateAccountSettingsScope(accountId: string): void | Promise<void> {
         const serverId = String(getActiveServerSnapshot().serverId ?? '').trim();
         const scope = createAccountSettingsScope(serverId, accountId);
         if (!scope) {
             this.clearActiveAccountSettingsScope();
-            return null;
+            return;
         }
 
         if (!areAccountSettingsScopesEqual(this.pendingSettingsScope, scope)) {
@@ -1916,7 +1942,7 @@ class Sync {
         migratePendingNotificationActionScopes(scope, legacyScopes);
         migratePendingNotificationNavScopes(scope, legacyScopes);
         actionOperationStore.activateScope(scope);
-        storage.getState().activateSettingsScope(scope, legacyScopes);
+        const activation = storage.getState().activateSettingsScope(scope, legacyScopes);
         storage.getState().activateProfileScope(scope, legacyScopes);
         storage.getState().activatePetsScope(scope, legacyScopes);
         storage.getState().activateSessionLocalStateScope(scope, legacyScopes);
@@ -1931,7 +1957,7 @@ class Sync {
             scope,
             pendingKeys: Object.keys(this.pendingSettings).sort(),
         });
-        return scope;
+        return activation;
     }
 
     private parseAccountIdForSettingsScope(
@@ -1950,11 +1976,6 @@ class Sync {
         }
     }
 
-    private activateAccountSettingsScopeForCredentials(credentials: AuthCredentials): AccountSettingsScope | null {
-        const accountId = this.parseAccountIdForSettingsScope(credentials, 'activate');
-        return accountId ? this.activateAccountSettingsScope(accountId) : null;
-    }
-
     private flushPendingSettingsForCurrentScopeNow(): void {
         if (this.pendingSettingsFlushTimer) {
             clearTimeout(this.pendingSettingsFlushTimer);
@@ -1962,7 +1983,7 @@ class Sync {
         }
         this.pendingSettingsDirty = false;
         if (!this.pendingSettingsScope) return;
-        savePendingAccountSettings(this.pendingSettingsScope, this.pendingSettings);
+        savePendingAccountSettingsPreservingTheme(this.pendingSettingsScope, this.pendingSettings);
     }
 
     private schedulePendingSettingsFlush = () => {
@@ -1984,7 +2005,7 @@ class Sync {
             flush: () => {
                 // Persist pending settings for crash/restart safety.
                 if (this.pendingSettingsScope) {
-                    savePendingAccountSettings(this.pendingSettingsScope, this.pendingSettings);
+                    savePendingAccountSettingsPreservingTheme(this.pendingSettingsScope, this.pendingSettings);
                 }
                 // Trigger server sync (can be retried later).
                 this.settingsSync.invalidate();
@@ -2001,8 +2022,10 @@ class Sync {
         this.encryption = encryption;
         this.anonID = encryption.anonID;
         this.serverID = accountId;
+        this.admitAccountToActiveHome(accountId);
         setWarmCacheAccountScope(this.serverID);
-        this.activateAccountSettingsScope(accountId);
+        const activation = this.activateAccountSettingsScope(accountId);
+        if (activation) await activation;
         this.changesCursor = loadChangesCursor(this.getChangesCursorScope());
         // Derive a stable per-account key for field-level secret settings.
         // This is separate from the outer settings blob encryption.
@@ -2024,22 +2047,21 @@ class Sync {
         await Promise.all([
             this.settingsSync.awaitQueue({ timeoutMs: initialAwaitTimeoutMs }),
             this.profileSync.awaitQueue({ timeoutMs: initialAwaitTimeoutMs }),
-            this.purchasesSync.awaitQueue({ timeoutMs: initialAwaitTimeoutMs }),
         ]);
     }
 
     async restore(credentials: AuthCredentials, encryption: Encryption) {
         const accountId = this.parseAccountIdForSettingsScope(credentials, 'restore');
         if (!accountId) throw new Error('Invalid auth token');
-        // NOTE: No awaiting anything here, we're restoring from a disk (ie app restarted)
-        // Purchases sync is invalidated in #init() and will complete asynchronously
         this.configureEncryptionRuntime(encryption, accountId);
         this.credentials = credentials;
         this.encryption = encryption;
         this.anonID = encryption.anonID;
         this.serverID = accountId;
+        this.admitAccountToActiveHome(accountId);
         setWarmCacheAccountScope(this.serverID);
-        this.activateAccountSettingsScope(accountId);
+        const activation = this.activateAccountSettingsScope(accountId);
+        if (activation) await activation;
         this.changesCursor = loadChangesCursor(this.getChangesCursorScope());
         try {
             const keySet = deriveSettingsSecretsKeySet(resolveAccountScopedCryptoMaterialFromCredentials(credentials));
@@ -2052,6 +2074,60 @@ class Sync {
         this.hydrateWarmCachesForActiveServer();
         this.syncJsThreadLagTelemetryRuntime();
         await this.#init();
+    }
+
+    /**
+     * Session rows, Machine lists and Session Organization stay in the store across a Home switch so
+     * that returning repaints at once, and their keys name the Home. Their content, and the
+     * organization version the snapshot guard compares, belong to one Account, so a different Account
+     * on that Home must not inherit them. A Home this process has not admitted yet counts as different:
+     * whatever it holds came from an unverified Account, and the warm cache repaints right after.
+     */
+    private admitAccountToActiveHome(accountId: string): void {
+        const homeId = String(getActiveServerSnapshot().serverId ?? '').trim();
+        if (!homeId) return;
+        let retainedAccountId: string | undefined;
+        for (const [knownHomeId, knownAccountId] of this.retainedAccountIdByHomeId) {
+            if (!areServerProfileIdentifiersEquivalent(knownHomeId, homeId)) continue;
+            retainedAccountId = knownAccountId;
+            this.retainedAccountIdByHomeId.delete(knownHomeId);
+        }
+        this.retainedAccountIdByHomeId.set(homeId, accountId);
+        if (retainedAccountId === accountId) return;
+
+        retireAccountPlan(homeId);
+        retireLeavingSessions(homeId);
+        invalidateAccountPlan();
+        const state = storage.getState();
+        state.clearSessionOrganizationForServer(homeId);
+        for (const knownHomeId of Object.keys(state.sessionOrganizationSnapshotVersionByServerId)) {
+            if (knownHomeId !== homeId && areServerProfileIdentifiersEquivalent(knownHomeId, homeId)) {
+                state.clearSessionOrganizationForServer(knownHomeId);
+            }
+        }
+        storage.setState((current) => {
+            const sessionListViewDataByServerId = clearServerScopedEntries(current.sessionListViewDataByServerId, homeId);
+            const machineListByServerId = clearServerScopedEntries(current.machineListByServerId, homeId);
+            const machineListStatusByServerId = clearServerScopedEntries(current.machineListStatusByServerId, homeId);
+            if (sessionListViewDataByServerId === current.sessionListViewDataByServerId
+                && machineListByServerId === current.machineListByServerId
+                && machineListStatusByServerId === current.machineListStatusByServerId) return current;
+            return { ...current, sessionListViewDataByServerId, machineListByServerId, machineListStatusByServerId };
+        });
+    }
+
+    /** Logout removes every Home's credentials, so nothing retained for any Home has an owner left. */
+    public retireAccountDataForEveryHome(): void {
+        this.retainedAccountIdByHomeId.clear();
+        retireAccountPlan();
+        retireLeavingSessions();
+        storage.getState().clearSessionOrganizationForAllServers();
+        storage.setState((current) => ({
+            ...current,
+            sessionListViewDataByServerId: {},
+            machineListByServerId: {},
+            machineListStatusByServerId: {},
+        }));
     }
 
     private hydrateWarmCachesForActiveServer(): void {
@@ -2098,7 +2174,9 @@ class Sync {
         this.deferredWebVisibilityTeardown = null;
         this.stopJsThreadLagTelemetryRuntime();
         this.serverScopeGeneration += 1;
-        this.pendingQueueRefreshOwners.clear();
+        this.sessionListViewportHydrationInFlight = new Set();
+        this.activePendingQueueOwnerContextBySession.clear();
+        this.scopedPendingQueueOwnerContextBySession.clear();
         this.flushPendingSettingsForCurrentScopeNow();
         this.flushSessionMaterializedMaxSeq();
         this.clearActiveAccountSettingsScope();
@@ -2150,6 +2228,7 @@ class Sync {
         this.deferredForwardLoadingSessions.clear();
         this.explicitSessionTailProbeIds.clear();
         this.activeServerSessionIds.clear();
+        this.lastQueuedSessionListIds = undefined;
         this.hasFetchedSessionsSnapshotForActiveServer = false;
         this.fetchMoreSessionsInFlight = null;
         this.sessionListNextCursor = null;
@@ -2225,9 +2304,7 @@ class Sync {
             syncError: null,
             accountSettingsSyncStatus: createAccountSettingsIdleStatus(),
             lastSyncAt: null,
-            purchases: { ...purchasesDefaults },
         }));
-        this.revenueCatInitialized = false;
     };
 
     public async switchServer(credentials: AuthCredentials): Promise<void> {
@@ -2240,6 +2317,10 @@ class Sync {
 
     public disconnectServer(): void {
         this.resetServerScopedRuntimeState();
+        // Back to the state before the first sign-in. Kept, a refresh still queued here would read
+        // as the Account that just left, under a generation the next sign-in does not bump.
+        // @ts-expect-error `credentials` is declared definite because 76 readers run signed in only.
+        this.credentials = undefined;
         clearWarmCacheAccountScope();
     }
 
@@ -2270,23 +2351,19 @@ class Sync {
             this.updatesSubscribed = true;
         }
 
-        // Sync initial PostHog opt-out state with stored settings
-        if (tracking) {
-            const currentSettings = storage.getState().settings;
-            if (currentSettings.analyticsOptOut) {
-                tracking.optOut();
-            } else {
-                tracking.optIn();
-            }
-        }
-        applyCrashReportsOptOut(storage.getState().settings.crashReportsOptOut);
+        applyStartupConsentSettings();
 
         // Initial bootstrap sync is orchestrated to avoid request storms.
         fireAndForget(this.bootstrapSync(), { tag: 'Sync.bootstrapSync' });
+        if (supportsNativeStorePurchases()) {
+            fireAndForget(this.configureStoreObserver(), { tag: 'Sync.configureStoreObserver' });
+        }
     }
 
 
         onSessionVisible = (sessionId: string) => {
+            // Entering a Session presents its current state, not the state one frame behind.
+            socketApplyFrame.flushNow();
             this.ensureSessionViewportHydrated();
             // Opening a session grows the hydrated working set; bound it (coalesced sweep).
             this.sessionTranscriptRetention.scheduleSweep();
@@ -2365,6 +2442,40 @@ class Sync {
             });
             return storage.getState().sessions[normalized] ?? null;
         }
+
+        retireLocalSession(sessionId: string, serverId?: string | null): void {
+            const targetServerId = serverId ?? getActiveServerSnapshot().serverId;
+            const isActiveServer = areServerProfileIdentifiersEquivalent(targetServerId, getActiveServerSnapshot().serverId);
+            const retireSession = isActiveServer ? retireSessionSocketState : handleDeleteSessionSocketUpdate;
+            retireSession({
+                sessionId,
+                deleteSession: (id) => storage.getState().deleteSession(id, targetServerId),
+                removeSessionEncryption: (id) => { if (isActiveServer) this.encryption?.removeSessionEncryption(id); },
+                removeProjectManagerSession: (id) => { if (isActiveServer) projectManager.removeSession(id); },
+                clearScmStatusForSession: (id) => { if (isActiveServer) scmStatusSync.clearForSession(id); },
+                log,
+            });
+            if (isActiveServer) {
+                this.sessionDataKeys.delete(sessionId);
+                this.sessionDataKeyEnvelopes.delete(sessionId);
+                this.activeServerSessionIds.delete(sessionId);
+            }
+        }
+
+        subscribeToSessionRouteHydration = (
+            sessionId: string,
+            serverId: string | null,
+            listener: SessionRouteHydrationListener,
+        ): (() => void) => {
+            const key = createSessionRouteHydrationInFlightKey(sessionId, resolveMessageRouteHydrationServerId(sessionId, serverId));
+            const listeners = this.sessionRouteHydrationListeners.get(key) ?? new Set<SessionRouteHydrationListener>();
+            listeners.add(listener);
+            this.sessionRouteHydrationListeners.set(key, listeners);
+            return () => {
+                listeners.delete(listener);
+                if (listeners.size === 0) this.sessionRouteHydrationListeners.delete(key);
+            };
+        };
 
         /**
          * Hydrate a visible session by id for deep links / hard refreshes.
@@ -2481,6 +2592,7 @@ class Sync {
                         const code = typeof result.errorCode === 'string' ? result.errorCode : '';
                         const missingCause = mapSessionByIdTerminalCodeToMissingCause(code);
                         if (missingCause) {
+                            if (missingCause === 'not_found') this.retireLocalSession(normalized, scopedServerId);
                             if (missingCause === 'unauthorized') {
                                 recordTerminalAuthSyncError(new Error('Authentication required'), { serverId: scopedServerId });
                             }
@@ -2558,8 +2670,11 @@ class Sync {
             });
 
             const result = await inFlight;
-            if (result.kind !== 'available' && hadDeferredSessionState && isRouteHydrationScopeCurrent()) {
-                this.markSessionStateHydrationDeferred(normalized);
+            if (isRouteHydrationScopeCurrent()) {
+                if (result.kind !== 'available' && hadDeferredSessionState) this.markSessionStateHydrationDeferred(normalized);
+                for (const listener of this.sessionRouteHydrationListeners.get(inFlightKey) ?? []) {
+                    listener(result);
+                }
             }
             if (result.kind === 'available') {
                 // A message invalidation may have observed the session before this route
@@ -2603,6 +2718,9 @@ class Sync {
             onLocalPendingProjectionCreated?: (event: Readonly<{ localId: string }>) => void;
         }>
     ) {
+        // The send reads the Session from the store: publish socket updates still waiting for
+        // their frame first, so it never builds on a frame-old snapshot.
+        socketApplyFrame.flushNow();
         let session = storage.getState().sessions[sessionId] ?? null;
         if (!session) {
             let hydration: EnsureSessionVisibleForRouteResult;
@@ -2634,8 +2752,8 @@ class Sync {
         });
 
         try {
-            const permissionPublicationScope = getActiveServerAccountScope();
-            const isPermissionPublicationScopeCurrent = this.createServerScopeGuard();
+            const sendScope = getActiveServerAccountScope();
+            const isSendScopeCurrent = this.createServerScopeGuard();
 
             // Read permission mode from session state
             const permissionMode = session.permissionMode || 'default';
@@ -2677,8 +2795,8 @@ class Sync {
             const publishNextPromptPermissionModeIfNeeded = () => this.publishNextPromptPermissionModeAfterAdmission({
                 sessionId,
                 admittedPermissionMode: content.meta?.permissionMode,
-                expectedAccountScope: permissionPublicationScope,
-                isCurrent: isPermissionPublicationScopeCurrent,
+                expectedAccountScope: sendScope,
+                isCurrent: isSendScopeCurrent,
             });
 
             const messagePayload =
@@ -2777,24 +2895,34 @@ class Sync {
                             'Message send rejected',
                         );
                     }
-                    storage.getState().upsertPendingMessage(sessionId, {
-                        id: localId,
-                        localId,
-                        createdAt,
-                        updatedAt: nowServerMs(),
-                        source: 'local_outbound',
-                        deliveryStatus: 'accepted',
-                        text,
-                        displayText,
-                        rawRecord: content,
-                    });
+                    const providerAcceptancePending = rpcAck.providerAcceptancePending === true;
+                    if (providerAcceptancePending) {
+                        if (sendScope && isSendScopeCurrent()
+                            && areServerAccountScopesEqual(sendScope, getActiveServerAccountScope())
+                            && recordRuntimePendingAdmission(sessionId, localId, sendScope)) {
+                            // The server may have already published retirement while RPC was in flight.
+                            fireAndForget(this.fetchPendingMessages(sessionId, sendScope), {
+                                tag: 'Sync.sendMessage.admittedPendingRefresh',
+                            });
+                        }
+                    } else {
+                        storage.getState().upsertPendingMessage(sessionId, {
+                            id: localId,
+                            localId,
+                            createdAt,
+                            updatedAt: nowServerMs(),
+                            source: 'local_outbound',
+                            deliveryStatus: 'accepted',
+                            text,
+                            displayText,
+                            rawRecord: content,
+                        });
+                    }
                     await publishNextPromptPermissionModeIfNeeded();
                     return {
                         localId,
                         persistence: 'provider_direct' as const,
-                        ...(rpcAck.providerAcceptancePending === true
-                            ? { providerAcceptancePending: true }
-                            : {}),
+                        ...(providerAcceptancePending ? { providerAcceptancePending: true } : {}),
                     };
                 }
             }
@@ -2909,14 +3037,14 @@ class Sync {
         rawRecord: unknown;
         text: string;
         displayText?: string;
-        deliveryIntent?: SendPendingMessageNowDeliveryIntent;
+        deliveryIntent: SendPendingMessageNowDeliveryIntent;
     }): Promise<SendPendingMessageNowResult> {
         const session = storage.getState().sessions[sessionId];
         if (!session) {
             throw new Error(`Session ${sessionId} not found in storage`);
         }
 
-        const deliveryIntent = pending.deliveryIntent ?? 'interrupt_and_send';
+        const { deliveryIntent } = pending;
         this.markSessionLiveTailIntent(sessionId);
         try {
             const state = storage.getState();
@@ -3240,6 +3368,16 @@ class Sync {
         });
     }
 
+    async hasCommittedPendingMessage(sessionId: string, localId: string): Promise<boolean> {
+        try {
+            const { request, isCurrent } = await this.resolvePendingQueueOwnerContext(sessionId);
+            return await fetchSessionTranscriptLocalIdPresence({ request, sessionId, localId }) && await isCurrent();
+        } catch (error) {
+            log.log('Failed to verify a retired Pending message in the transcript: ' + String(error));
+            return false;
+        }
+    }
+
     async updatePendingRequestedAction(
         sessionId: string,
         localId: string,
@@ -3379,36 +3517,59 @@ class Sync {
     private async updateSessionMetadataWithRetry(
         sessionId: string,
         updater: (metadata: Metadata) => Metadata,
-        options?: Readonly<{ serverId?: string | null; shouldContinue?: () => boolean }>,
+        options?: Readonly<{ serverId?: string | null; shouldContinue?: () => boolean; skipUnchanged?: boolean; context?: ResolvedServerSessionRpcContext }>,
     ): Promise<void> {
-        const resolvedServerIdOverride =
-            typeof options?.serverId === 'string' && options.serverId.trim().length > 0
-                ? options.serverId.trim()
-                : null;
-
+        const preferredServerId = options?.serverId?.trim() || resolvePreferredServerIdForSessionId(sessionId);
+        let context = options?.context ?? await resolveServerScopedSessionContext({ serverId: preferredServerId });
+        const serverId = context.scope === 'scoped' ? context.targetServerId : getActiveServerSnapshot().serverId;
+        const getActiveSession = (id: string) => {
+            const session = storage.getState().sessions[id];
+            if (session?.serverId && !areServerProfileIdentifiersEquivalent(session.serverId, serverId)) return null;
+            return session ?? null;
+        };
+        let scopedSession: Pick<Session, 'metadata' | 'metadataVersion' | 'encryptionMode'> | null = null;
         const fetchLatestSession = async () => {
-            if (!this.credentials) {
-                throw new Error('Sync credentials not available');
-            }
+            const currentContext = context;
+            const scoped = currentContext.scope === 'scoped' ? currentContext : null;
+            const credentials = this.credentials;
+            const fetchCredentials = scoped ? { token: scoped.token, secret: '' } : credentials;
+            if (!fetchCredentials) throw new Error('Sync credentials not available');
+            if (currentContext.scope === 'active' && !currentContext.isCurrent()) throw new StaleServerGenerationError();
             const hydrationResult = await fetchSessionByIdWithServerScope({
                 sessionId,
-                serverId: resolvedServerIdOverride ?? resolvePreferredServerIdForSessionId(sessionId),
-                activeCredentials: this.credentials,
+                serverId,
+                context: currentContext,
+                includeTurnsProjection: false,
+                activeCredentials: fetchCredentials,
                 activeEncryption: this.encryption,
-                sessionDataKeys: this.sessionDataKeys,
-                sessionDataKeyEnvelopes: this.sessionDataKeyEnvelopes,
+                sessionDataKeys: scoped ? new Map() : this.sessionDataKeys,
+                sessionDataKeyEnvelopes: scoped ? undefined : this.sessionDataKeyEnvelopes,
                 activeRequest: (path, init) => apiSocket.request(path, init),
-                applySessions: (sessions) => this.applySessions(sessions),
-                getExistingSession: (targetSessionId) => storage.getState().sessions[targetSessionId] ?? null,
+                applySessions: currentContext.scope === 'active' ? (sessions) => {
+                    if (!currentContext.isCurrent()) throw new StaleServerGenerationError();
+                    this.applySessions(sessions);
+                } : undefined,
+                getExistingSession: scoped ? undefined : getActiveSession,
                 log,
             });
+            if (!scoped && !hydrationResult.ok && hydrationResult.errorCode === 'not_found'
+                && this.credentials === credentials && options?.shouldContinue?.() !== false) {
+                this.retireLocalSession(sessionId, serverId);
+            }
             throwForFailedSessionHydration(hydrationResult);
+            if (scoped) scopedSession = hydrationResult.session;
         };
 
+        const getSession = () => {
+            if (context.scope === 'scoped') return scopedSession;
+            if (!context.isCurrent()) throw new StaleServerGenerationError();
+            return getActiveSession(sessionId);
+        };
         const resolvePatchContext = () => {
-            const session = storage.getState().sessions[sessionId] ?? null;
-            const sessionEncryptionMode: 'e2ee' | 'plain' = session?.encryptionMode === 'plain' ? 'plain' : 'e2ee';
-            const encryption = sessionEncryptionMode === 'plain' ? null : this.encryption.getSessionEncryption(sessionId);
+            const session = getSession();
+            const sessionEncryptionMode = session?.encryptionMode === 'plain' ? 'plain' : 'e2ee';
+            const encryption = sessionEncryptionMode === 'plain' ? null
+                : context.scope === 'scoped' ? context.encryption.getSessionEncryption(sessionId) : this.encryption.getSessionEncryption(sessionId);
             return { session, sessionEncryptionMode, encryption };
         };
 
@@ -3425,7 +3586,7 @@ class Sync {
         await updateSessionMetadataWithRetryRpc<Metadata>({
             sessionId,
             getSession: () => {
-                const s = storage.getState().sessions[sessionId];
+                const s = getSession();
                 if (!s?.metadata) return null;
                 return { metadataVersion: s.metadataVersion, metadata: s.metadata };
             },
@@ -3459,21 +3620,33 @@ class Sync {
             },
             emitUpdateMetadata: async (payload) => await emitSessionMetadataUpdateWithServerScope({
                 sessionId,
+                context,
+                serverId: options?.serverId,
+                ...(context.scope === 'active' && options?.serverId?.trim() ? {
+                    onScopedFallback: (scopedContext) => {
+                        scopedSession = patchContext.session;
+                        context = scopedContext;
+                    },
+                } : {}),
                 expectedVersion: payload.expectedVersion,
                 metadata: payload.metadata,
-                ...(resolvedServerIdOverride ? { serverId: resolvedServerIdOverride } : {}),
             }),
             applySessionMetadata: ({ metadataVersion, metadata }) => {
-                const currentSession = storage.getState().sessions[sessionId];
-                if (!currentSession) return;
-                this.applySessions([{
-                    ...currentSession,
-                    metadata,
-                    metadataVersion,
-                }]);
+                const state = storage.getState();
+                const currentSession = state.sessions[sessionId];
+                if (context.scope === 'scoped') {
+                    if (scopedSession) scopedSession = { ...scopedSession, metadataVersion, metadata };
+                    if (!currentSession?.serverId
+                        || !areServerProfileIdentifiersEquivalent(currentSession.serverId, context.targetServerId)) return;
+                    state.applySessions([{ ...currentSession, metadataVersion, metadata }]);
+                } else if (context.scope === 'active' && context.isCurrent()) {
+                    const activeSession = getActiveSession(sessionId);
+                    if (activeSession) this.applySessions([{ ...activeSession, metadataVersion, metadata }]);
+                }
             },
             updater,
             maxAttempts: 8,
+            skipUnchanged: options?.skipUnchanged,
             shouldContinue: options?.shouldContinue,
         });
     }
@@ -3717,54 +3890,25 @@ class Sync {
         for (const localId of replayLocalIds) {
             this.schedulePendingOutboxOperationRetry({ sessionId, localId, outboxScope });
         }
-        if (generation !== this.serverScopeGeneration) return;
-        const refreshOwner = this.acquirePendingQueueRefreshOwner(sessionId, ownerContext, generation);
-        try {
-            await fetchAndApplyPendingMessagesV2({
-                sessionId,
-                encryption: ownerContext.readEncryption,
-                request: refreshOwner.context.request,
-                outboxScope,
-                isOutboxScopeCurrent: refreshOwner.isOutboxScopeCurrent,
-            });
-        } finally {
-            refreshOwner.users -= 1;
-            if (refreshOwner.users === 0 && this.pendingQueueRefreshOwners.get(sessionId) === refreshOwner) {
-                this.pendingQueueRefreshOwners.delete(sessionId);
-            }
-        }
+        await fetchAndApplyPendingMessagesV2({
+            sessionId,
+            encryption: ownerContext.readEncryption,
+            request: ownerContext.request,
+            outboxScope,
+            isOutboxScopeCurrent: ownerContext.isCurrent,
+        });
+        this.requestTranscriptReconciliationForUncommittedLocalOutbound(sessionId, 'pending_snapshot');
     }
 
-    private acquirePendingQueueRefreshOwner(
+    private requestTranscriptReconciliationForUncommittedLocalOutbound(
         sessionId: string,
-        context: ResolvedPendingQueueOwnerContext,
-        generation: number,
-    ): PendingQueueRefreshOwner {
-        const existing = this.pendingQueueRefreshOwners.get(sessionId);
-        if (existing && existing.generation === generation
-            && areServerAccountScopesEqual(existing.context.outboxScope, context.outboxScope)
-            && arePendingQueueRequestBindingsEqual(existing.context.requestBinding, context.requestBinding)) {
-            existing.users += 1;
-            return existing;
-        }
-        // Retain callbacks only for overlapping reads of this transport/scope lifetime. The
-        // Pending owner still decides whether version, transcript, encryption or local writes
-        // demand a separate read. A newly allocated wrapper alone is not a new transport.
-        const isCurrent = (): boolean => this.pendingQueueRefreshOwners.get(sessionId) === owner
-            && this.serverScopeGeneration === generation
-            && (context.requestBinding.scope !== 'active'
-                || (getActiveServerSnapshot().generation === context.requestBinding.serverGeneration
-                    && apiSocket.request === context.requestBinding.request));
-        const owner: PendingQueueRefreshOwner = {
-            generation,
-            context,
-            users: 1,
-            isOutboxScopeCurrent: async () => isCurrent()
-                && await this.isPendingQueueOwnerScopeCurrent(sessionId, context.outboxScope)
-                && isCurrent(),
-        };
-        this.pendingQueueRefreshOwners.set(sessionId, owner);
-        return owner;
+        source: 'pending_snapshot' | 'socket_pending_changed',
+    ): void {
+        if (!hasUncommittedLocalOutboundProjection(storage.getState(), sessionId)) return;
+        syncReliabilityTelemetry.record('sync.pending.localOutboundTranscriptReconciliationRequested', {
+            source,
+        });
+        this.getOrCreateMessagesSync(sessionId).invalidateCoalesced();
     }
 
     private rearmPendingOutboxForActiveScope = (): Promise<void> => {
@@ -3886,12 +4030,13 @@ class Sync {
         }
     }
 
-    async updatePendingMessage(sessionId: string, pendingId: string, text: string): Promise<void> {
+    async updatePendingMessage(sessionId: string, pendingId: string, text: string, metaOverrides?: Record<string, unknown>): Promise<void> {
         const ownerContext = await this.resolvePendingQueueOwnerContext(sessionId);
         await updatePendingMessageV2({
             sessionId,
             pendingId,
             text,
+            metaOverrides,
             encryption: ownerContext.enqueueEncryption,
             fetchArtifactWithBody: (artifactId) => this.fetchArtifactWithBody(artifactId),
             updateArtifact: (artifact) => storage.getState().updateArtifact(artifact),
@@ -3923,7 +4068,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -3935,7 +4080,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -3952,10 +4097,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(
-                sessionId,
-                ownerContext.outboxScope,
-            ),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -3967,7 +4109,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -3979,7 +4121,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -3991,7 +4133,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -4003,7 +4145,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -4024,7 +4166,7 @@ class Sync {
             encryption: ownerContext.readEncryption,
             request: ownerContext.request,
             outboxScope: ownerContext.outboxScope,
-            isOutboxScopeCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, ownerContext.outboxScope),
+            isOutboxScopeCurrent: ownerContext.isCurrent,
         });
     }
 
@@ -4044,10 +4186,6 @@ class Sync {
         });
     }
 
-    refreshPurchases = () => {
-        this.purchasesSync.invalidate();
-    }
-
     /**
      * Registration only consumes an already-granted OS permission, so a newly granted permission
      * must re-run it immediately instead of waiting for the next bootstrap or resume.
@@ -4058,42 +4196,6 @@ class Sync {
 
     refreshProfile = async () => {
         await this.profileSync.invalidateAndAwait();
-    }
-
-    purchaseProduct = async (productId: string): Promise<{ success: boolean; error?: string }> => {
-        const generation = this.serverScopeGeneration;
-        const { shouldContinue } = createSyncGenerationGuard({
-            capturedGeneration: generation,
-            getCurrentGeneration: () => this.serverScopeGeneration,
-        });
-        return await purchaseProductEngine({
-            revenueCatInitialized: this.revenueCatInitialized,
-            productId,
-            shouldContinue,
-            applyPurchases: (customerInfo) => storage.getState().applyPurchases(customerInfo),
-        });
-    }
-
-    getOfferings = async (): Promise<{ success: boolean; offerings?: any; error?: string }> => {
-        return await getOfferingsEngine({ revenueCatInitialized: this.revenueCatInitialized });
-    }
-
-    presentPaywall = async (): Promise<{ success: boolean; purchased?: boolean; error?: string }> => {
-        const generation = this.serverScopeGeneration;
-        const { shouldContinue } = createSyncGenerationGuard({
-            capturedGeneration: generation,
-            getCurrentGeneration: () => this.serverScopeGeneration,
-        });
-        return await presentPaywallEngine({
-            revenueCatInitialized: this.revenueCatInitialized,
-            shouldContinue,
-            trackPaywallPresented,
-            trackPaywallPurchased,
-            trackPaywallCancelled,
-            trackPaywallRestored,
-            trackPaywallError,
-            syncPurchases: () => shouldContinue() ? this.syncPurchases() : Promise.resolve(),
-        });
     }
 
     async assumeUsers(userIds: string[]): Promise<void> {
@@ -4186,7 +4288,8 @@ class Sync {
     }
 
     private fetchSessionsOnce = async (options: FetchSessionsOptions | undefined, generation: number) => {
-        const shouldContinue = () => this.serverScopeGeneration === generation;
+        const signal = options?.signal;
+        const shouldContinue = () => this.serverScopeGeneration === generation && !signal?.aborted;
         const initialState = storage.getState();
         const activeServerSnapshot = getActiveServerSnapshot();
         const activeServerId = String(activeServerSnapshot.serverId ?? '').trim() || null;
@@ -4252,6 +4355,8 @@ class Sync {
                     .catch(() => undefined);
             } else {
                 await organizationSnapshotRefresh;
+                // The key below was captured for this run's Account; the store may hold the next one's.
+                if (!shouldContinue()) return;
             }
         }
         const organizationProjection = isAppend || isRequiredScope
@@ -4291,11 +4396,13 @@ class Sync {
                 }),
             );
         }
+        let publishedOrdinaryPage = false;
         const result = await fetchAndApplySessions({
             clientEncryptionRequirement: resolveUiClientEncryptionRequirement({
                 syncedSettings: storage.getState().settings,
                 localSettings: storage.getState().settings,
             }),
+            request: signal ? (path, init) => serverFetch(path, { ...init, signal }, { includeAuth: false }) : undefined,
             serverId: activeServerId,
             serverUrl: activeServerSnapshot.serverUrl,
             sessionListCursor: isAppend ? this.sessionListNextCursor : null,
@@ -4312,13 +4419,16 @@ class Sync {
             getCurrentSessionListRenderable: (sessionId) => storage.getState().sessionListRenderables[sessionId] ?? null,
             cachedSessionListEntries,
             shouldContinue,
-            applySessionListRenderables: (sessions) => {
+            applySessionListRenderables: (sessions, applyOptions) => {
                 if (!shouldContinue()) return;
                 if (isAppend || isRequiredScope) {
                     storage.getState().mergeSessionListRenderables(sessions);
                     return;
                 }
-                storage.getState().replaceSessionListRenderables(sessions);
+                storage.getState().replaceSessionListRenderables(sessions, {
+                    coversWholeList: applyOptions?.coversWholeList === true,
+                });
+                publishedOrdinaryPage = true;
             },
             applySessionListRenderablePatches: (patches) => {
                 if (!shouldContinue()) return;
@@ -4354,6 +4464,10 @@ class Sync {
             log,
         });
         if (!shouldContinue()) return;
+        if (!result.current) {
+            if (isRequiredScope) throw new Error('Required session list hydration was superseded');
+            return;
+        }
         // Warm organization hydration may overlap first paint, but it is part of the
         // completed snapshot: fresh pins/standings must not be skipped by its checkpoint.
         await organizationSnapshotRefresh;
@@ -4377,6 +4491,7 @@ class Sync {
                 sessionListScope: 'required',
                 requiredHydrationSessionIds: newlyRequiredHydrationSessionIds,
                 awaitSessionListHydration: true,
+                signal,
             }, generation);
             if (!shouldContinue()) return;
         }
@@ -4397,7 +4512,7 @@ class Sync {
                     activeEncryption,
                     sessionDataKeys: stagedSessionDataKeys,
                     sessionDataKeyEnvelopes: stagedSessionDataKeyEnvelopes,
-                    activeRequest: (path, init) => apiSocket.request(path, init),
+                    activeRequest: (path, init) => apiSocket.request(path, signal ? { ...init, signal } : init),
                     getExistingSession: (targetSessionId) => storage.getState().sessions[targetSessionId] ?? null,
                     applySessions: (sessions) => {
                         if (!shouldContinue()) return;
@@ -4414,21 +4529,7 @@ class Sync {
                 if (!shouldContinue()) return;
                 if (!exactResult.ok) {
                     if (exactResult.errorCode === 'not_found') {
-                        stagedSessionDataKeys.delete(sessionId);
-                        stagedSessionDataKeyEnvelopes.delete(sessionId);
-                        handleDeleteSessionSocketUpdate({
-                            sessionId,
-                            deleteSession: (targetSessionId) => storage.getState().deleteSession(targetSessionId),
-                            removeSessionEncryption: (targetSessionId) => activeEncryption.removeSessionEncryption(targetSessionId),
-                            removeProjectManagerSession: (targetSessionId) => projectManager.removeSession(targetSessionId),
-                            clearScmStatusForSession: (targetSessionId) => scmStatusSync.clearForSession(targetSessionId),
-                            log,
-                        });
-                        this.commitSessionDataKeyCacheEntry(
-                            sessionId,
-                            stagedSessionDataKeys,
-                            stagedSessionDataKeyEnvelopes,
-                        );
+                        this.retireLocalSession(sessionId, activeServerId);
                         return;
                     }
                     throw new Error(
@@ -4443,17 +4544,53 @@ class Sync {
             }),
             this.syncTuning.sessionListHydrationConcurrencyLimit,
         );
-        if (!shouldContinue()) return;
+        if (!result.current || !shouldContinue()) return;
         if (!isRequiredScope) {
             this.sessionListNextCursor = result.hasNext ? result.nextCursor : null;
             this.sessionListHasMore = result.hasNext;
+            if (publishedOrdinaryPage) return fetchedSessionIdSet;
+        }
+    }
+
+    public registerSessionListViewportRows = (rows: readonly { serverId: string | null; sessionId: string }[]): (() => void) => {
+        const release = registerSessionListViewportDemand(rows);
+        fireAndForget(this.hydrateColdSessionListViewportRows(rows), { tag: 'Sync.hydrateColdSessionListViewportRows' });
+        return release;
+    };
+
+    private async hydrateColdSessionListViewportRows(rows: readonly { serverId: string | null; sessionId: string }[]): Promise<void> {
+        const { serverId } = getActiveServerSnapshot();
+        const generation = this.serverScopeGeneration;
+        if (!this.credentials || !rows.some((row) => row.serverId === serverId)) return;
+        const snapshot = this.fetchSessionsInFlight;
+        if (snapshot?.generation === generation) await snapshot.promise;
+        if (generation !== this.serverScopeGeneration) return;
+
+        const pending = this.sessionListViewportHydrationInFlight;
+        const renderables = storage.getState().sessionListRenderables;
+        const ids: string[] = [];
+        for (const row of rows) {
+            const { sessionId } = row;
+            if (row.serverId !== serverId || pending.has(sessionId) || !isSessionListViewportRowDemanded(serverId, sessionId)) continue;
+            const renderable = renderables[sessionId];
+            if (!renderable || renderable.metadata != null || renderable.metadataUnavailable === true) continue;
+            pending.add(sessionId);
+            ids.push(sessionId);
+        }
+        if (ids.length === 0) return;
+        try {
+            // A viewport can be reported after the ordinary snapshot has scheduled its fixed budget.
+            // Ask the existing required-row path for just those now-visible cold rows.
+            await this.fetchSessions({ sessionListScope: 'required', requiredHydrationSessionIds: ids });
+        } finally {
+            for (const id of ids) pending.delete(id);
         }
     }
 
     public fetchMoreSessions = async (): Promise<void> => {
         if (!this.credentials || !this.sessionListHasMore || !this.sessionListNextCursor) return;
         if (this.fetchMoreSessionsInFlight) return this.fetchMoreSessionsInFlight;
-        const promise = this.fetchSessions({ mode: 'append' }).finally(() => {
+        const promise = this.fetchSessions({ mode: 'append' }).then(() => undefined).finally(() => {
             if (this.fetchMoreSessionsInFlight === promise) {
                 this.fetchMoreSessionsInFlight = null;
             }
@@ -4489,7 +4626,7 @@ class Sync {
             repairInvalidReadStateV1: (params) => this.repairInvalidReadStateV1(params),
             log,
         });
-        if (!shouldContinue()) return;
+        if (!result.current || !shouldContinue()) return;
         this.archivedSessionListNextCursor = result.hasNext ? result.nextCursor : null;
         this.archivedSessionListHasMore = result.hasNext;
     }
@@ -4564,78 +4701,128 @@ class Sync {
         return { context, outboxScope } as const;
     }
 
+    private resolveActivePendingQueueOwnerContext(
+        sessionId: string,
+        outboxScope: ServerAccountScope,
+    ): ResolvedPendingQueueOwnerContext {
+        const snapshot = getActiveServerSnapshot();
+        const writeTimeoutMs = readServerFetchWriteTimeoutMs();
+        const existing = this.activePendingQueueOwnerContextBySession.get(sessionId);
+        if (existing
+            && existing.snapshot === snapshot
+            && existing.credentials === this.credentials
+            && existing.writeTimeoutMs === writeTimeoutMs
+            && existing.context.readEncryption === this.encryption
+            && areServerAccountScopesEqual(existing.context.outboxScope, outboxScope)) {
+            return existing.context;
+        }
+
+        const generation = this.serverScopeGeneration;
+        const credentials = this.credentials;
+        const encryption = this.encryption;
+        const isActiveScopeCurrent = () =>
+            this.serverScopeGeneration === generation
+            && getActiveServerSnapshot().generation === snapshot.generation
+            && this.credentials === credentials
+            && this.encryption === encryption
+            && areServerAccountScopesEqual(getActiveServerAccountScope(), outboxScope);
+        const assertActiveScopeCurrent = () => {
+            if (!isActiveScopeCurrent()) throw new Error('Pending queue owner scope changed');
+        };
+        // The snapshot owner compares these callbacks by identity. Keep them stable for one
+        // active authority, while leaving versions, transcript changes, and local writes to it.
+        const context: ResolvedPendingQueueOwnerContext = {
+            outboxScope,
+            request: createPendingQueueRequest({
+                writeTimeoutMs,
+                request: async (path, init) => {
+                    assertActiveScopeCurrent();
+                    const response = await apiSocket.request(path, init);
+                    assertActiveScopeCurrent();
+                    return response;
+                },
+            }),
+            isCurrent: async () => isActiveScopeCurrent()
+                && await this.isPendingQueueOwnerScopeCurrent(sessionId, outboxScope)
+                && isActiveScopeCurrent(),
+            enqueueEncryption: encryption,
+            readEncryption: encryption,
+        };
+        this.activePendingQueueOwnerContextBySession.set(sessionId, {
+            snapshot, credentials, writeTimeoutMs, context,
+        });
+        return context;
+    }
+
     private async resolvePendingQueueOwnerContext(
         sessionId: string,
         expectedActiveScope?: ServerAccountScope,
     ): Promise<ResolvedPendingQueueOwnerContext> {
-        const ownPendingRequest = (
-            request: (path: string, init?: RequestInit) => Promise<Response>,
-        ) => createPendingQueueRequest({
-            request,
-            writeTimeoutMs: readServerFetchWriteTimeoutMs(),
-        });
         if (expectedActiveScope) {
-            const assertCapturedActiveScope = (): void => {
-                if (!areServerAccountScopesEqual(getActiveServerAccountScope(), expectedActiveScope)) {
-                    throw new Error('Pending queue owner scope changed');
-                }
-            };
-            return {
-                outboxScope: expectedActiveScope,
-                requestBinding: { scope: 'active', serverGeneration: getActiveServerSnapshot().generation, request: apiSocket.request },
-                request: ownPendingRequest(async (path, init) => {
-                    assertCapturedActiveScope();
-                    const response = await apiSocket.request(path, init);
-                    assertCapturedActiveScope();
-                    return response;
-                }),
-                enqueueEncryption: this.encryption,
-                readEncryption: this.encryption,
-            };
+            return this.resolveActivePendingQueueOwnerContext(sessionId, expectedActiveScope);
         }
         const route = await this.resolvePendingQueueOwnerRoute(sessionId);
         if (route.context.scope === 'active') {
-            const assertCapturedActiveScope = (): void => {
-                if (!areServerAccountScopesEqual(getActiveServerAccountScope(), route.outboxScope)) {
-                    throw new Error('Pending queue owner scope changed');
-                }
-            };
-            return {
-                outboxScope: route.outboxScope,
-                requestBinding: { scope: 'active', serverGeneration: getActiveServerSnapshot().generation, request: apiSocket.request },
-                request: ownPendingRequest(async (path, init) => {
-                    // apiSocket is dynamically bound to the active account. Fence immediately
-                    // before entering it, then fence again before any caller applies completion.
-                    assertCapturedActiveScope();
-                    const response = await apiSocket.request(path, init);
-                    assertCapturedActiveScope();
-                    return response;
-                }),
-                enqueueEncryption: this.encryption,
-                readEncryption: this.encryption,
-            };
+            return this.resolveActivePendingQueueOwnerContext(sessionId, route.outboxScope);
         }
 
-        const session = storage.getState().sessions[sessionId] ?? null;
-        const sessionEncryption = session?.encryptionMode === 'plain'
+        const context = route.context;
+        const preparedEncryption = storage.getState().sessions[sessionId]?.encryptionMode === 'plain'
             ? null
-            : await resolveScopedPendingSessionEncryption({ context: route.context, sessionId });
-        const ownerEncryption = {
-            getSessionEncryption: (candidateSessionId: string) =>
-                candidateSessionId === sessionId ? sessionEncryption : null,
-        } satisfies PendingQueueEncryption & PendingQueueReadEncryption;
-        return {
+            : await prepareScopedPendingSessionEncryption({ context, sessionId });
+        const cryptoContext = preparedEncryption?.cryptoContext ?? null;
+        const writeTimeoutMs = readServerFetchWriteTimeoutMs();
+        const existing = this.scopedPendingQueueOwnerContextBySession.get(sessionId);
+        if (existing
+            && existing.serverUrl === context.targetServerUrl
+            && existing.credentialScopeKey === context.credentialScopeKey
+            && existing.writeTimeoutMs === writeTimeoutMs
+            && existing.cryptoContext === cryptoContext
+            && areServerAccountScopesEqual(existing.outboxScope, route.outboxScope)) {
+            return await existing.context;
+        }
+
+        // Resolve credentials and crypto on every call; only equivalent captured owners
+        // share initialization. pendingQueueV2 remains the sole snapshot freshness owner.
+        const owner = Promise.resolve().then(async (): Promise<ResolvedPendingQueueOwnerContext> => {
+            const sessionEncryption = preparedEncryption ? await preparedEncryption.initialize() : null;
+            const ownerEncryption = {
+                getSessionEncryption: (candidateSessionId: string) =>
+                    candidateSessionId === sessionId ? sessionEncryption : null,
+            } satisfies PendingQueueEncryption & PendingQueueReadEncryption;
+            return {
+                outboxScope: route.outboxScope,
+                isCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, route.outboxScope),
+                request: createPendingQueueRequest({
+                    writeTimeoutMs,
+                    request: createSessionRequestForResolvedServerScope({
+                        context,
+                        activeRequest: async () => {
+                            throw new Error('Pending queue owner unexpectedly resolved through the active request');
+                        },
+                    }),
+                }),
+                enqueueEncryption: ownerEncryption,
+                readEncryption: ownerEncryption,
+            };
+        });
+        const entry = {
+            serverUrl: context.targetServerUrl,
+            credentialScopeKey: context.credentialScopeKey,
+            writeTimeoutMs,
+            cryptoContext,
             outboxScope: route.outboxScope,
-            requestBinding: { scope: 'scoped', serverUrl: route.context.targetServerUrl, token: route.context.token },
-            request: ownPendingRequest(createSessionRequestForResolvedServerScope({
-                context: route.context,
-                activeRequest: async () => {
-                    throw new Error('Pending queue owner unexpectedly resolved through the active request');
-                },
-            })),
-            enqueueEncryption: ownerEncryption,
-            readEncryption: ownerEncryption,
+            context: owner,
         };
+        this.scopedPendingQueueOwnerContextBySession.set(sessionId, entry);
+        try {
+            return await owner;
+        } catch (error) {
+            if (this.scopedPendingQueueOwnerContextBySession.get(sessionId) === entry) {
+                this.scopedPendingQueueOwnerContextBySession.delete(sessionId);
+            }
+            throw error;
+        }
     }
 
     private async isPendingQueueOwnerScopeCurrent(
@@ -4658,11 +4845,99 @@ class Sync {
             );
     }
 
-    private createSessionMessagesRequest = (sessionId: string): ((path: string) => Promise<Response>) => {
+    public async listLeavingSessions(assertScope: () => void, signal?: AbortSignal) {
+        const encryption = this.encryption;
+        const { serverId } = getActiveServerSnapshot();
+        const [{ listLeavingSessions }, { readListedSessionMetadata }, { getSessionName }] = await Promise.all([
+            import('./api/session/apiSessionLeaving'),
+            import('./api/session/readListedSessionMetadata'),
+            import('@/utils/sessions/sessionUtils'),
+        ]);
+        return listLeavingSessions({
+            assertScope,
+            signal,
+            readTitle: async (row) => {
+                const { metadata } = await readListedSessionMetadata(row, encryption, serverId);
+                return metadata ? getSessionName({ id: row.id, metadata }) : null;
+            },
+        });
+    }
+
+    public async exportAccountTranscripts(params: Readonly<{
+        format: import('./api/session/serializeTranscript').TranscriptExportFormat;
+        includeSubagents: boolean;
+        write: (bytes: Uint8Array) => Promise<void>;
+        retrySessionIds?: readonly string[];
+        onProgress?: (progress: Readonly<{ done: number; failed: number }>) => void;
+        signal?: AbortSignal;
+    }>) {
+        const credentials = this.credentials;
+        if (!credentials) throw new Error('Sync credentials not available');
+        const serverId = getActiveServerSnapshot().serverId;
+        const guard = this.createServerScopeGuard();
+        const shouldContinue = () => guard() && this.credentials === credentials && params.signal?.aborted !== true;
+        const { exportAccountTranscripts } = await import('./api/session/exportAccountTranscripts');
+        return exportAccountTranscripts({
+            format: params.format,
+            includeSubagents: params.includeSubagents,
+            token: credentials.token,
+            encryption: this.encryption,
+            serverId: serverId ?? '',
+            retrySessionIds: params.retrySessionIds,
+            shouldContinue,
+            write: params.write,
+            onProgress: params.onProgress,
+            request: (path, init) => {
+                if (!shouldContinue()) throw new Error('Transcript export canceled');
+                return apiSocket.request(path, { ...init, signal: params.signal });
+            },
+        });
+    }
+
+    public async exportSessionTranscript(
+        sessionId: string,
+        format: import('./api/session/serializeTranscript').TranscriptExportFormat,
+        options: Readonly<{
+            includeSubagents?: boolean;
+            signal?: AbortSignal;
+            seqs?: readonly number[];
+            onReadProgress?: (loaded: number, total: number | null) => void;
+            onFormatting?: () => void | Promise<void>;
+        }> = {},
+    ): Promise<string> {
+        const state = storage.getState();
+        const session = state.sessions[sessionId];
+        const storageKind = getSessionStorageKind(session);
+        if (!session || (!options.seqs && storageKind !== 'persisted')) throw new Error('Hosted transcript unavailable');
+        const guard = this.createSessionTranscriptSourceGuard(sessionId);
+        const [{ exportTranscript }, { readStoredSessionMessages }] = await Promise.all([
+            import('./api/session/sessionMessagesApi'),
+            import('./domains/messages/readStoredSessionMessages'),
+        ]);
+        return exportTranscript({
+            sessionId,
+            format,
+            includeSubagents: options.includeSubagents,
+            seqs: options.seqs,
+            onReadProgress: options.onReadProgress,
+            onFormatting: options.onFormatting,
+            loadedMessages: options.seqs ? readStoredSessionMessages(state, sessionId) : undefined,
+            encryptionMode: session.encryptionMode === 'plain' ? 'plain' : 'e2ee',
+            request: storageKind === 'persisted'
+                ? this.createSessionMessagesRequest(sessionId, options.signal)
+                : async () => { throw new Error('Selected transcript messages are unavailable'); },
+            getSessionEncryption: (id) => this.encryption.getSessionEncryption(id),
+            shouldContinue: () => guard()
+                && options.signal?.aborted !== true
+                && getSessionStorageKind(storage.getState().sessions[sessionId]) === storageKind,
+        });
+    }
+
+    private createSessionMessagesRequest = (sessionId: string, signal?: AbortSignal): ((path: string) => Promise<Response>) => {
         const request = this.createSessionRequest(sessionId);
         // The messages route enforces limit <= 500 (default 150). Unlike unpaged session
         // metadata, these pages may use a native pre-resolution inactivity window.
-        return (path: string) => request(path, { method: 'GET', responseSizeBounded: true });
+        return (path: string) => request(path, { method: 'GET', responseSizeBounded: true, signal });
     }
 
     /**
@@ -4781,7 +5056,7 @@ class Sync {
                           if (!shouldContinue()) {
                               return;
                           }
-                          await this.snapshotRefreshOnResume({ mode: 'fallback', reason: 'missing-profile', shouldContinue, signal });
+                          await this.snapshotRefreshOnResume({ mode: 'fallback', shouldContinue, signal });
                           return;
                       }
 
@@ -4812,7 +5087,7 @@ class Sync {
                           if (!shouldContinue()) {
                               return;
                           }
-                          await this.snapshotRefreshOnResume({ mode: 'fallback', reason: 'changes-fallback', shouldContinue, signal });
+                          await this.snapshotRefreshOnResume({ mode: 'fallback', shouldContinue, signal });
                           return;
                       }
 
@@ -4867,7 +5142,6 @@ class Sync {
 
                         await runTasksWithLimit(
                             [
-                                () => invalidateBounded(this.purchasesSync, this.syncTuning.resumeQuickInvalidateTimeoutMs),
                                 () => invalidateBounded(this.pushTokenSync, this.syncTuning.resumeQuickInvalidateTimeoutMs),
                                 () => invalidateBounded(this.nativeUpdateSync, this.syncTuning.resumeQuickInvalidateTimeoutMs),
                             ],
@@ -4913,7 +5187,6 @@ class Sync {
                       () => invalidateBounded(this.sessionsSync, this.syncTuning.invalidateSyncAwaitTimeoutMs),
                       () => invalidateBounded(this.machinesSync, this.syncTuning.invalidateSyncAwaitTimeoutMs),
                       () => invalidateBounded(this.artifactsSync, this.syncTuning.invalidateSyncAwaitTimeoutMs),
-                      () => invalidateBounded(this.purchasesSync, this.syncTuning.invalidateSyncAwaitTimeoutMs),
                   ],
                   bootstrapConcurrencyLimit
               );
@@ -4958,12 +5231,12 @@ class Sync {
         };
 
       private snapshotRefreshOnResume = async (opts: {
-          mode: 'fallback' | 'long-offline';
-          reason: string;
+          mode: 'fallback' | 'cursor-repair';
           shouldContinue?: () => boolean;
           signal?: AbortSignal;
       }): Promise<{ status: 'complete' | 'error' }> => {
-          const shouldContinue = opts.shouldContinue ?? this.createServerScopeGuard();
+          const scopeIsCurrent = this.createServerScopeGuard();
+          const shouldContinue = () => scopeIsCurrent() && !opts.signal?.aborted && (opts.shouldContinue?.() ?? true);
           if (!shouldContinue() || this.pauseController.isPaused()) {
               return { status: 'error' };
           }
@@ -4993,6 +5266,33 @@ class Sync {
               concurrencyLimit
           );
           if (!shouldContinue() || core.some((outcome) => outcome.status !== 'completed')) return { status: 'error' };
+
+          if (opts.mode === 'cursor-repair') {
+              // The fresh queued page can leave previously paged rows in the store. A
+              // snapshot checkpoint would skip any earlier changes to those rows.
+              const fetchedIds = this.lastQueuedSessionListIds;
+              if (!fetchedIds) return { status: 'error' };
+              const retainedIds = Object.values(storage.getState().sessionListRenderables)
+                  .filter((row) => row.archivedAt == null && !fetchedIds.has(row.id))
+                  .map((row) => row.id);
+              if (retainedIds.length > 0) {
+                  try {
+                      await this.fetchSessions({
+                          sessionListScope: 'required',
+                          requiredHydrationSessionIds: retainedIds,
+                          signal: opts.signal,
+                      });
+                  } catch (error) {
+                      if (shouldContinue()) {
+                          syncReliabilityTelemetry.recordCritical('sync.cursor.snapshotRetainedSessionsFailed', {
+                              error: error instanceof Error ? error.message : String(error),
+                          });
+                      }
+                      return { status: 'error' };
+                  }
+                  if (!shouldContinue()) return { status: 'error' };
+              }
+          }
 
           await this.refreshSessionDraftRepositoryForSync({ forceSnapshotHydration: true });
           if (!shouldContinue()) return { status: 'error' };
@@ -5070,7 +5370,8 @@ class Sync {
 
     public refreshSessions = async (options?: Readonly<{ awaitSessionListHydration?: boolean }>) => {
         if (options?.awaitSessionListHydration === true) {
-            return await this.fetchSessions({ awaitSessionListHydration: true });
+            await this.fetchSessions({ awaitSessionListHydration: true });
+            return;
         }
         return this.sessionsSync.invalidateAndAwait();
     }
@@ -5082,7 +5383,7 @@ class Sync {
     public patchSessionMetadataWithRetry = async (
         sessionId: string,
         updater: (metadata: Metadata) => Metadata,
-        options?: Readonly<{ serverId?: string | null }>,
+        options?: Readonly<{ serverId?: string | null; skipUnchanged?: boolean; context?: ResolvedServerSessionRpcContext }>,
     ): Promise<void> => {
         await this.updateSessionMetadataWithRetry(sessionId, updater, options);
     }
@@ -5416,15 +5717,14 @@ class Sync {
                 ? this.pendingSettings : null,
             settingsSecretsKey: this.settingsSecretsKey,
             settingsSecretsReadKeys: this.settingsSecretsReadKeys,
-            clearPendingSettings: (nextPendingSettings) => {
-                if (settingsScope) {
-                    savePendingAccountSettings(settingsScope, nextPendingSettings);
-                    if (areAccountSettingsScopesEqual(this.pendingSettingsScope, settingsScope)) {
-                        this.pendingSettings = nextPendingSettings;
-                    }
-                    return;
-                }
-                this.pendingSettings = nextPendingSettings;
+            clearPendingSettings: (nextPendingSettings, themeIntent) => {
+                if (settingsScope) savePendingAccountSettings(settingsScope, nextPendingSettings, themeIntent);
+                if (this.pendingSettingsScope !== settingsScope
+                    && !areAccountSettingsScopesEqual(this.pendingSettingsScope, settingsScope)) return;
+                // The durable checkpoint can outlive this run or be retired by another tab.
+                const { themeProfiles: _themeProfiles, ...ordinaryPending } = nextPendingSettings;
+                this.pendingSettings = isThemeProfileCleanupCheckpoint(themeIntent)
+                    ? ordinaryPending : nextPendingSettings;
             },
             onLegacySessionOrganizationImported: ({ pinnedSessionIds }) => {
                 this.handleLegacySessionOrganizationImported({
@@ -5477,9 +5777,10 @@ class Sync {
 
     public prepareAccountSettingsForDaemonSpawn = async (): Promise<PreparedAccountSettingsForDaemonSpawn> => {
         this.flushPendingSettingsForCurrentScopeNow();
+        const capturedScope = this.pendingSettingsScope;
         return await prepareAccountSettingsForDaemonSpawnEngine({
-            settingsScope: this.pendingSettingsScope,
-            pendingSettings: { ...this.pendingSettings },
+            settingsScope: capturedScope,
+            pendingSettings: capturedScope ? loadPendingAccountSettings(capturedScope) : { ...this.pendingSettings },
             getActiveSettingsScope: () => storage.getState().settingsScope,
             getCurrentSettingsVersion: () => storage.getState().settingsVersion,
             flushPendingServerSettings: async () => {
@@ -5489,7 +5790,7 @@ class Sync {
                 const settingsScope = this.pendingSettingsScope;
                 const nextPendingSettings = removeCommittedPendingSettings(this.pendingSettings, submittedPendingSettings);
                 if (settingsScope) {
-                    savePendingAccountSettings(settingsScope, nextPendingSettings);
+                    savePendingAccountSettingsPreservingTheme(settingsScope, nextPendingSettings);
                 }
                 this.pendingSettings = nextPendingSettings;
             },
@@ -5589,21 +5890,24 @@ class Sync {
         }
     }
 
-    private syncPurchases = async () => {
+    private configureStoreObserver = async () => {
         const generation = this.serverScopeGeneration;
         const { shouldContinue } = createSyncGenerationGuard({
             capturedGeneration: generation,
             getCurrentGeneration: () => this.serverScopeGeneration,
         });
-        await syncPurchasesEngine({
-            serverID: this.serverID,
-            revenueCatInitialized: this.revenueCatInitialized,
+        const accountId = this.serverID;
+        const snapshot = await getServerFeaturesSnapshot();
+        if (!shouldContinue() || snapshot.status !== 'ready') return;
+        if (readServerEnabledBit(snapshot.features, 'plans') !== true && readServerEnabledBit(snapshot.features, 'supporter') !== true) return;
+        await refreshAccountPlan();
+        if (!shouldContinue()) return;
+        const { status, data } = getAccountPlanEntry();
+        const storePlansOffered = status === 'ready' && hasNativeStoreOffers(data);
+        await ensurePurchasesConfiguredAtLaunch({
+            accountId,
+            storePlansOffered,
             shouldContinue,
-            setRevenueCatInitialized: (next) => {
-                if (!shouldContinue()) return;
-                this.revenueCatInitialized = next;
-            },
-            applyPurchases: (customerInfo) => storage.getState().applyPurchases(customerInfo),
         });
     }
 
@@ -5683,6 +5987,10 @@ class Sync {
     }
 
     private fetchMessages = async (sessionId: string) => {
+        // Decide what to fetch from the transcript this client has already received: live rows
+        // still waiting for their frame are applied first, so a gap fetch starts at the covered prefix.
+        const settling = settleReceivedSessionMessages(sessionId);
+        if (settling) await settling;
         if (this.hasFetchedSessionsSnapshotForActiveServer && !this.isSessionKnownOnResolvedOwnerServer(sessionId)) {
             // Do not fetch messages when we cannot resolve the session to either the active server
             // or a locally known owner server. This avoids cross-server message fetches. The owner
@@ -5704,6 +6012,17 @@ class Sync {
 
           const session = storage.getState().sessions[sessionId] ?? null;
           const directSessionLink = readDirectSessionLink(session?.metadata);
+          if (session?.cloudCopyLeftAt != null) {
+              const decision = resolveRuntimeFeatureDecisionFromSnapshot({
+                  featureId: 'sessions.direct',
+                  snapshot: { status: 'loading' },
+                  settings: storage.getState().settings,
+              });
+              if (!directSessionLink || decision?.state !== 'enabled') {
+                  storage.getState().applyMessagesLoaded(sessionId);
+                  return;
+              }
+          }
           const replacesDirectTranscript = !directSessionLink && (
               this.directSessionTailStateBySessionId.has(sessionId)
               || this.sessionMessagesTailDiscontinuityBySessionId.get(sessionId)?.kind === 'opaque'
@@ -5780,7 +6099,7 @@ class Sync {
                           this.resetSessionTranscriptState(sid);
                           this.sessionReceivedMessages.set(sid, receivedMessages.get(sid) ?? new Map());
                       }
-                      this.applyMessages(sid, messages);
+                      this.applyMessages(sid, messages, { notifyActivity: false });
                   },
                   onTaskLifecycleEvent: (event) => this.applySessionThinkingFromTaskLifecycle(sessionId, event),
                   markMessagesLoaded: (sid) => {
@@ -5864,7 +6183,7 @@ class Sync {
                       isSessionKnown: (id) => this.isSessionKnownOnResolvedOwnerServer(id),
                       request: requestMessages,
                       sessionReceivedMessages: this.sessionReceivedMessages,
-                      applyMessages: (sid, messages) => this.applyMessages(sid, messages),
+                      applyMessages: (sid, messages) => this.applyMessages(sid, messages, { notifyActivity: false }),
                       onNormalizedMessages: (messages) => ingestWorkspaceMutationMessages(sessionId, messages),
                       onTaskLifecycleEvent: (event) => this.applySessionThinkingFromTaskLifecycle(sessionId, event),
                       onMessagesPage: (page) => {
@@ -5901,7 +6220,7 @@ class Sync {
                       isSessionKnown: (id) => this.isSessionKnownOnResolvedOwnerServer(id),
                       request: requestMessages,
                       sessionReceivedMessages: this.sessionReceivedMessages,
-                      applyMessages: (sid, messages) => this.applyMessages(sid, messages),
+                      applyMessages: (sid, messages) => this.applyMessages(sid, messages, { notifyActivity: false }),
                       onTaskLifecycleEvent: (event) => this.applySessionThinkingFromTaskLifecycle(sessionId, event),
                       markMessagesLoaded: (sid) => {
                           this.publishSessionMessagesHistoryStartCoverage(sid);
@@ -6429,7 +6748,8 @@ class Sync {
           const normalizedMessages = normalizeDirectTranscriptMessages(items);
           if (normalizedMessages.length > 0) {
               const applied = this.applyMessages(sessionId, normalizedMessages, { notifyVoice: false, notifyActivity: true });
-              if (!applied.hasReadyEvent) {
+              // Keep the legacy Direct text fallback for the native and desktop apps.
+              if (!applied.hasReadyEvent && (Platform.OS !== 'web' || this.usesPersistentDesktopSync)) {
                   const sessionMessages = storage.getState().sessionMessages[sessionId];
                   const changedMessages = applied.changed
                       .map((messageId) => sessionMessages?.messagesMap[messageId] ?? null)
@@ -7799,6 +8119,8 @@ class Sync {
               refreshedByCatchUp: { ...refreshedByCatchUp },
           });
 
+          if (!this.credentials) return finish('aborted');
+
           const canWriteCursor = (): boolean => {
               if (shouldContinue()) {
                   return true;
@@ -7911,7 +8233,7 @@ class Sync {
                         aborted = true;
                         return { status: 'error' };
                     }
-                    const snapshot = await this.snapshotRefreshOnResume({ mode: 'long-offline', reason: 'snapshot-refresh', shouldContinue, signal: opts.signal });
+                    const snapshot = await this.snapshotRefreshOnResume({ mode: 'cursor-repair', shouldContinue, signal: opts.signal });
                     if (!shouldContinue()) {
                         aborted = true;
                         return { status: 'error' };
@@ -7947,6 +8269,7 @@ class Sync {
                             friendRequests: () => invalidateForResume(this.friendRequestsSync),
                             feed: () => invalidateForResume(this.feedSync),
                             automations: () => invalidateForResume(this.automationsSync),
+                            accountPlan: async () => invalidateAccountPlan(),
                             pets: () => fetchAndApplyAccountPets({
                                 credentials: this.credentials,
                                 readScope: () => storage.getState().petsScope,
@@ -7978,12 +8301,14 @@ class Sync {
                                 });
                                 if (!shouldContinue()) return;
                                 if (reconcileList || membershipChanged) {
-                                    await this.fetchSessions({
+                                    const sessionIds = await this.fetchSessions({
                                         awaitSessionListHydration: true,
                                         requiredHydrationSessionIds,
                                         prioritizeSessionIds,
                                         hydrationTelemetrySource: 'changesCatchUp',
                                     });
+                                    if (!shouldContinue()) return;
+                                    if (!sessionIds) throw new Error('Session list catch-up was superseded');
                                     refreshedByCatchUp.sessions = true;
                                 }
                             },
@@ -8019,6 +8344,7 @@ class Sync {
                             if (!serverId) {
                                 throw new Error('Cannot refresh session organization without an active server');
                             }
+                            const refreshGeneration = this.serverScopeGeneration;
                             await fetchAndApplySessionOrganizationSnapshot({
                                 credentials: this.credentials,
                                 serverId,
@@ -8035,6 +8361,7 @@ class Sync {
                                     tagIds: plan.tagIds,
                                     orderScopes: plan.orderScopes,
                                 },
+                                shouldContinue: () => this.serverScopeGeneration === refreshGeneration,
                             });
                         },
                         convergePendingForSession: (sessionId) => this.fetchPendingMessages(sessionId),
@@ -8118,6 +8445,10 @@ class Sync {
             });
             if (!shouldContinue()) return;
             if (!result.ok) {
+                if (result.errorCode === 'not_found') {
+                    this.retireLocalSession(normalized, scopedServerId);
+                    return;
+                }
                 log.log(`[Sync.socketHydrateSession] ${reason} failed for ${normalized}: ${result.errorCode ?? 'unknown'}`);
                 this.sessionsSync.invalidate();
                 return;
@@ -8144,6 +8475,8 @@ class Sync {
     }
 
     private handleUpdate = async (update: unknown) => {
+          // Signed out: this update belongs to the Account that left.
+          if (!this.credentials) return;
           const sourceServerId = String(getActiveServerSnapshot().serverId ?? '').trim() || null;
           const { shouldContinue } = createSyncGenerationGuard({
               getCurrentGeneration: () => this.serverScopeGeneration,
@@ -8158,7 +8491,10 @@ class Sync {
               sourceServerId,
               shouldContinue,
               artifactDataKeys: this.artifactDataKeys,
-              applySessions: (sessions) => this.applySessions(sessions),
+              retireSession: ({ sessionId }) => this.retireLocalSession(sessionId, sourceServerId),
+              // Stable identity: the socket session coalescer flushes everything queued when its
+              // apply handler changes, so a per-update closure would publish every arrival alone.
+              applySessions: this.applySessions,
               fetchSessions: () => {
                   fireAndForget(this.fetchSessions(), {
                       tag: 'Sync.handleUpdate.fetchSessions',
@@ -8174,6 +8510,10 @@ class Sync {
               },
               applyMessages: (sessionId, messages) => this.applyMessages(sessionId, messages),
                 onSessionVisible: (sessionId) => this.onSessionVisible(sessionId),
+              onPendingQueueSettled: (sessionId) => this.requestTranscriptReconciliationForUncommittedLocalOutbound(
+                  sessionId,
+                  'socket_pending_changed',
+              ),
                 isSessionMessagesLoaded: (sessionId) => storage.getState().sessionMessages[sessionId]?.isLoaded === true,
                 getSessionMaterializedMaxSeq: (sessionId) => this.sessionMaterializedMaxSeqById[sessionId] ?? 0,
               markSessionMaterializedMaxSeq: (sessionId, seq) => this.markSessionMaterializedMaxSeq(sessionId, seq),
@@ -8182,7 +8522,9 @@ class Sync {
               markSessionTranscriptDeferred: (sessionId, marker) => this.markSessionTranscriptDeferred(sessionId, marker),
               markSessionTranscriptStale: (sessionId, marker) => this.markSessionTranscriptStale(sessionId, marker),
               markSessionStateHydrationDeferred: (sessionId) => this.markSessionStateHydrationDeferred(sessionId),
-              onReadyProjectionAdvance: (sessionId, seq) => this.notifyReadyProjectionAdvance(sessionId, seq),
+              onReadyProjection: (sessionId, { seq, advancesUnreadProjection }) => {
+                  this.notifyReadyFromSocketProjection(sessionId, seq, advancesUnreadProjection, sourceServerId);
+              },
               assumeUsers: (userIds) => this.assumeUsers(userIds),
               applyTodoSocketUpdates: (changes) => this.applyTodoSocketUpdates(changes),
               invalidateMachines: () => this.machinesSync.invalidate(),
@@ -8194,7 +8536,10 @@ class Sync {
             invalidateAutomations: () => this.automationsSync.invalidate(),
             invalidateAutomationsCoalesced: () => this.automationsSync.invalidateCoalesced(),
             invalidateTodos: () => this.todosSync.invalidate(),
-            onTaskLifecycleEvent: (sessionId, event) => this.applySessionThinkingFromTaskLifecycle(sessionId, event),
+            onTaskLifecycleEvent: (sessionId, event) => {
+                this.applySessionThinkingFromTaskLifecycle(sessionId, event);
+                publishSessionSupporterAskSignal(sessionId, event.type);
+            },
             log,
         });
     }
@@ -8203,7 +8548,7 @@ class Sync {
         flushActivityUpdatesEngine({
             updates,
             sourceServerId: options?.sourceServerId,
-            applySessions: (sessions) => this.applySessions(sessions),
+            applySessions: this.applySessions,
         });
     }
 
@@ -8216,6 +8561,7 @@ class Sync {
     }
 
     private handleEphemeralUpdate = (update: unknown) => {
+        if (!this.credentials) return;
         if (parseSessionDraftSocketWake(update)) {
             const capturedScope = getActiveServerAccountScope();
             if (!capturedScope) return;
@@ -8293,53 +8639,134 @@ class Sync {
         );
     }
 
-    private shouldNotifyReadyProjectionSeq(sessionId: string, seq: number | null): boolean {
-        if (seq === null) return true;
-        if (!Number.isFinite(seq)) return true;
-        const normalizedSeq = Math.trunc(seq);
-        const previous = this.readyNotificationProgressBySessionId[sessionId];
-        if (previous && previous.seq >= normalizedSeq) return false;
+    private readLocalNotificationsEnabled(): boolean {
+        if (isBrowserLocalSettingsRuntime()) return loadLocalSettings().localNotificationsEnabled !== false;
+        try {
+            if (typeof storage !== 'undefined' && typeof storage.getState === 'function') {
+                return storage.getState().localSettings.localNotificationsEnabled !== false;
+            }
+        } catch {
+            // `storage` can still be in module initialization when `new Sync()` runs via a cycle.
+        }
+        return loadLocalSettings().localNotificationsEnabled !== false;
+    }
+
+    private shouldKeepWebBackgroundSyncConnected(supportsBackgroundNotifications: boolean): boolean {
+        return supportsBackgroundNotifications
+            && this.readLocalNotificationsEnabled()
+            && readBrowserNotificationPermission() === 'granted';
+    }
+
+    private canApplyLiveTranscriptReadyForSession(
+        sessionId: string,
+        sourceServerId?: string | null,
+        readySeq?: number | null,
+    ): boolean {
+        const session = storage.getState().sessions[sessionId];
+        if (!session) return false;
+        const canDecrypt = session.encryptionMode === 'plain'
+            || Boolean(this.encryption?.getSessionEncryption(sessionId));
+        if (!canDecrypt) return false;
+        const deferredSeq = readDeferredTranscriptDurableSeq(this.deferredTranscriptState, sessionId);
+        if (typeof readySeq === 'number' && Number.isFinite(readySeq) && deferredSeq !== null && deferredSeq >= Math.trunc(readySeq)) {
+            return false;
+        }
+        if (this.syncTuning.sessionRealtimeProjectionMode !== 'enabled') {
+            return true;
+        }
+        const consumption = resolveSessionLiveConsumption(sessionId, sourceServerId);
+        return consumption.isVisible || consumption.isFullContentConsumer;
+    }
+
+    private setReadyNotificationProgress(sessionId: string, progress: ReadyNotificationProgress): void {
+        const previousActivity = this.readyNotificationProgressBySessionId[sessionId]?.activity;
         this.readyNotificationProgressBySessionId = {
             ...this.readyNotificationProgressBySessionId,
-            [sessionId]: {
-                seq: normalizedSeq,
-                transcriptNotified: false,
-            },
+            [sessionId]: progress,
         };
-        return true;
+        // A newer occurrence can replace a pending one before its transcript arrives.
+        if (previousActivity?.pending && progress.activity && progress.activity.seq > previousActivity.seq) {
+            notifyActivityReady(sessionId, [], previousActivity.seq);
+        }
     }
 
-    private shouldNotifyReadyFromMessages(sessionId: string, seq: number | null): boolean {
-        if (seq === null) return true;
-        if (!Number.isFinite(seq)) return true;
+    private advanceReadyProjectionProgress(
+        sessionId: string,
+        seq: number | null,
+        wantActivity: boolean,
+    ): Readonly<{ notifyVoice: boolean; notifyActivity: boolean }> {
+        if (seq === null || !Number.isFinite(seq)) {
+            return { notifyVoice: true, notifyActivity: wantActivity };
+        }
         const normalizedSeq = Math.trunc(seq);
         const previous = this.readyNotificationProgressBySessionId[sessionId];
-        if (!previous || previous.seq < normalizedSeq) {
-            this.readyNotificationProgressBySessionId = {
-                ...this.readyNotificationProgressBySessionId,
-                [sessionId]: {
-                    seq: normalizedSeq,
-                    transcriptNotified: true,
-                },
-            };
-            return true;
+        const notifyVoice = !previous || normalizedSeq > previous.seq;
+        const activity = previous?.activity;
+        const hasNewActivity = !activity || normalizedSeq > activity.seq;
+        const hasPendingActivity = activity?.seq === normalizedSeq && activity.pending;
+        const notifyActivity = hasNewActivity ? wantActivity || !notifyVoice : wantActivity && hasPendingActivity;
+        if (!notifyVoice && !hasNewActivity && !notifyActivity) {
+            return { notifyVoice: false, notifyActivity: false };
         }
-        if (previous.seq === normalizedSeq && previous.transcriptNotified === false) {
-            this.readyNotificationProgressBySessionId = {
-                ...this.readyNotificationProgressBySessionId,
-                [sessionId]: {
-                    seq: normalizedSeq,
-                    transcriptNotified: true,
-                },
-            };
-            return true;
-        }
-        return false;
+        this.setReadyNotificationProgress(sessionId, {
+            seq: Math.max(normalizedSeq, previous?.seq ?? normalizedSeq),
+            transcriptNotified: !notifyVoice && previous?.transcriptNotified === true,
+            activity: hasNewActivity || notifyActivity ? { seq: normalizedSeq, pending: !notifyActivity } : activity ?? null,
+        });
+        return { notifyVoice, notifyActivity };
     }
 
-    private notifyReadyProjectionAdvance(sessionId: string, seq: number): void {
-        if (!this.shouldNotifyReadyProjectionSeq(sessionId, seq)) return;
-        voiceHooks.onReady(sessionId, []);
+    private advanceReadyFromMessagesProgress(
+        sessionId: string,
+        seq: number | null,
+        options: Readonly<{ notifyVoice: boolean; notifyActivity: boolean }>,
+    ): Readonly<{ notifyVoice: boolean; notifyActivity: boolean }> {
+        if (seq === null || !Number.isFinite(seq)) {
+            return {
+                notifyVoice: options.notifyVoice,
+                notifyActivity: options.notifyActivity,
+            };
+        }
+        const normalizedSeq = Math.trunc(seq);
+        const previous = this.readyNotificationProgressBySessionId[sessionId];
+        const advancesTranscript = !previous || previous.seq < normalizedSeq;
+        const matchesTranscript = previous?.seq === normalizedSeq;
+        const shouldNotifyVoice = options.notifyVoice
+            && (advancesTranscript || (matchesTranscript && !previous?.transcriptNotified));
+        const previousActivity = previous?.activity ?? null;
+        const shouldNotifyActivity = previousActivity?.seq === normalizedSeq
+            ? previousActivity.pending
+            : options.notifyActivity && advancesTranscript && (!previousActivity || normalizedSeq > previousActivity.seq);
+        if (
+            advancesTranscript || shouldNotifyVoice || shouldNotifyActivity
+        ) {
+            this.setReadyNotificationProgress(sessionId, {
+                seq: Math.max(normalizedSeq, previous?.seq ?? normalizedSeq),
+                transcriptNotified: shouldNotifyVoice || (!advancesTranscript && previous?.transcriptNotified === true),
+                activity: shouldNotifyActivity ? { seq: normalizedSeq, pending: false } : previousActivity,
+            });
+        }
+        return {
+            notifyVoice: shouldNotifyVoice,
+            notifyActivity: shouldNotifyActivity,
+        };
+    }
+
+    private notifyReadyFromSocketProjection(
+        sessionId: string,
+        seq: number,
+        advancesUnreadProjection: boolean,
+        sourceServerId?: string | null,
+    ): void {
+        if (!advancesUnreadProjection && (Platform.OS !== 'web' || this.usesPersistentDesktopSync)) return;
+        const wantActivity = !this.canApplyLiveTranscriptReadyForSession(sessionId, sourceServerId, seq);
+        const decision = this.advanceReadyProjectionProgress(sessionId, seq, wantActivity);
+        if (advancesUnreadProjection && decision.notifyVoice) {
+            voiceHooks.onReady(sessionId, []);
+        }
+        if (decision.notifyActivity) {
+            notifyActivityReady(sessionId, [], seq);
+        }
     }
 
     private applyMessages = (
@@ -8382,7 +8809,26 @@ class Sync {
         }
         const notifyVoice = options?.notifyVoice !== false;
         const notifyActivity = options?.notifyActivity ?? notifyVoice;
-        if (notifyVoice || notifyActivity) {
+        const pending = this.readyNotificationProgressBySessionId[sessionId]?.activity;
+        const completedPendingSeq = pending?.pending
+            && pending.seq !== result.latestReadyEventSeq
+            && result.readyEventSeqs?.includes(pending.seq)
+            && this.advanceReadyFromMessagesProgress(sessionId, pending.seq, {
+                notifyVoice: false,
+                notifyActivity: false,
+            }).notifyActivity
+            ? pending.seq : null;
+        const readyDecision = result.hasReadyEvent
+            ? this.advanceReadyFromMessagesProgress(sessionId, result.latestReadyEventSeq, {
+                notifyVoice,
+                notifyActivity,
+            })
+            : { notifyVoice: false, notifyActivity: false };
+        if (completedPendingSeq !== null) {
+            // This page also contains a later Ready, so its message preview can belong to a newer turn.
+            notifyActivityReady(sessionId, [], completedPendingSeq);
+        }
+        if (notifyVoice || notifyActivity || readyDecision.notifyActivity) {
             let m: Message[] = [];
             for (let messageId of result.changed) {
                 const message = storage.getState().sessionMessages[sessionId].messagesMap[messageId];
@@ -8396,13 +8842,11 @@ class Sync {
             if (notifyVoice && liveEffectMessages.length > 0) {
                 voiceHooks.onMessages(sessionId, liveEffectMessages);
             }
-            if (result.hasReadyEvent && this.shouldNotifyReadyFromMessages(sessionId, result.latestReadyEventSeq)) {
-                if (notifyVoice) {
-                    voiceHooks.onReady(sessionId, liveEffectMessages);
-                }
-                if (notifyActivity) {
-                    notifyActivityReady(sessionId, liveEffectMessages);
-                }
+            if (readyDecision.notifyVoice) {
+                voiceHooks.onReady(sessionId, liveEffectMessages);
+            }
+            if (readyDecision.notifyActivity) {
+                notifyActivityReady(sessionId, liveEffectMessages, result.latestReadyEventSeq);
             }
         }
         return result;
@@ -8749,6 +9193,11 @@ export async function syncSwitchServer(credentials: AuthCredentials | null): Pro
     }
 
     await sync.switchServer(credentials);
+}
+
+export async function syncLogout(): Promise<void> {
+    await syncSwitchServer(null);
+    sync.retireAccountDataForEveryHome();
 }
 
 async function syncInit(credentials: AuthCredentials, restore: boolean) {
