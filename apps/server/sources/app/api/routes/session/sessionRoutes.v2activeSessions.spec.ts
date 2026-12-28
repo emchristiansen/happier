@@ -90,10 +90,7 @@ describe("sessionRoutes v2 active sessions listing", () => {
                     active: true,
                     lastActiveAt: { gt: expect.any(Date) },
                 }),
-                orderBy: [
-                    { lastActiveAt: "desc" },
-                    { id: "desc" },
-                ],
+                orderBy: { id: "desc" },
                 take: 3,
                 select: expect.objectContaining({
                     accountId: true,
@@ -143,7 +140,7 @@ describe("sessionRoutes v2 active sessions listing", () => {
         });
     });
 
-    it("pages all active sessions across tied heartbeats without skipping or repeating rows", async () => {
+    it.each(["static", "refreshed"])("pages every active session once with %s heartbeats", async (heartbeats) => {
         const now = Date.now();
         const rows = Array.from({ length: 508 }, (_, index) => ({
             id: `session-${String(508 - index).padStart(3, "0")}`,
@@ -157,24 +154,27 @@ describe("sessionRoutes v2 active sessions listing", () => {
             metadataVersion: 1,
             agentStateVersion: 0,
             archivedAt: null,
-            lastActiveAt: new Date(now - Math.floor(index / 18)),
+            lastActiveAt: new Date(now - 31_000 - Math.floor(index / 18)),
             updatedAt: new Date(now),
             createdAt: new Date(now),
             content: { metadata: "m", agentState: null },
             shares: [],
         }));
         sessionFindMany.mockImplementation(async ({ where, take }) => {
-            const boundary = where.AND?.[0].OR;
-            return rows.filter((row) => row.active === where.active && (
-                !boundary || row.lastActiveAt < boundary[0].lastActiveAt.lt
-                || (row.lastActiveAt.getTime() === boundary[1].lastActiveAt.getTime() && row.id < boundary[1].id.lt)
-            )).slice(0, take);
+            return rows.filter((row) => row.active === where.active
+                && row.lastActiveAt > where.lastActiveAt.gt
+                && (!where.id || row.id < where.id.lt)).slice(0, take);
         });
 
         const route = await createSessionRouteTestBuilder("GET", "/v2/sessions/active");
         const first = V2SessionListResponseSchema.parse((await route.invoke({ query: { limit: 200 } })).response);
         expect(first).toMatchObject({ hasNext: true, nextCursor: expect.any(String) });
         expect(first.sessions).toHaveLength(200);
+        if (heartbeats === "refreshed") {
+            for (const row of rows) {
+                if (row.active) row.lastActiveAt = new Date(now);
+            }
+        }
         const last = V2SessionListResponseSchema.parse((await route.invoke({
             query: { limit: 200, cursor: first.nextCursor },
         })).response);

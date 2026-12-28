@@ -264,29 +264,6 @@ export function createV2ActiveSessionListRowsWhere(
     };
 }
 
-// Active pages follow the heartbeat order, independent of the ordinary list's meaningful activity.
-export function encodeV2ActiveSessionCursor(row: V2SessionListRowCompat): string {
-    return `active_v1_${row.lastActiveAt.getTime()}_${row.id}`;
-}
-
-export function createV2ActiveSessionCursorWhere(cursor: string | undefined): Prisma.SessionWhereInput | null {
-    if (cursor === undefined) return {};
-    const match = /^active_v1_(\d{1,16})_(.+)$/s.exec(cursor);
-    if (!match) return null;
-    const lastActiveAt = new Date(Number(match[1]));
-    if (!Number.isFinite(lastActiveAt.getTime())) return null;
-
-    // Keep this OR nested so it cannot replace the viewer's visibility OR.
-    return {
-        AND: [{
-            OR: [
-                { lastActiveAt: { lt: lastActiveAt } },
-                { lastActiveAt, id: { lt: match[2] } },
-            ],
-        }],
-    };
-}
-
 function resolveActiveSessionHeartbeatFloor(now: Date): Date {
     return new Date(now.getTime() - ACTIVE_SESSION_WINDOW_MS);
 }

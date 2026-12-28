@@ -6,6 +6,8 @@ import {
   V2SessionByIdNotFoundSchema,
   V2SessionByIdResponseSchema,
   V2SessionListResponseSchema,
+  decodeV2SessionListCursorV1,
+  encodeV2SessionListCursorV1,
   CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY,
   readConnectedServiceReaderSupport,
 } from "@happier-dev/protocol";
@@ -25,8 +27,6 @@ import {
 import { mapPendingActivationAuthorization } from "@/app/session/pending/pendingActivationAuthorization";
 import {
     createV2ActiveSessionListRowsWhere,
-    createV2ActiveSessionCursorWhere,
-    encodeV2ActiveSessionCursor,
     createV2SessionListCursorWhere,
     createV2SessionListPage,
     createV2SessionListVisibilityArmsReader,
@@ -35,7 +35,6 @@ import {
     mapV2SessionListRows,
     resolveV2SessionListCursorForVisibleRows,
     runWithSessionListProjectionFallback,
-    V2_ACTIVE_SESSION_LIST_ORDER_BY,
     V2_ACTIVE_SESSION_LIST_ROW_LIMIT,
     V2_SESSION_LIST_ORDER_BY,
 } from "./v2SessionListPage";
@@ -287,13 +286,15 @@ export function registerSessionListingRoutes(app: Fastify) {
         const userId = request.userId;
         const limit = request.query?.limit || V2_ACTIVE_SESSION_LIST_ROW_LIMIT;
         const timing = createV2SessionListServerTiming(request);
-        const cursorWhere = createV2ActiveSessionCursorWhere(request.query?.cursor);
-        if (!cursorWhere) return reply.code(400).send({ error: 'Invalid cursor format' });
+        const cursor = request.query?.cursor;
+        const afterId = cursor === undefined ? undefined : decodeV2SessionListCursorV1(cursor);
+        if (afterId === null) return reply.code(400).send({ error: 'Invalid cursor format' });
 
         const sessions = await timing.measureAsync("query", async () => findV2SessionListRows({
             userId,
-            where: { ...createV2ActiveSessionListRowsWhere(), ...cursorWhere },
-            orderBy: V2_ACTIVE_SESSION_LIST_ORDER_BY,
+            where: { ...createV2ActiveSessionListRowsWhere(), ...(afterId ? { id: { lt: afterId } } : {}) },
+            // Heartbeats change eligibility but must never move a session across the cursor.
+            orderBy: { id: 'desc' },
             take: limit + 1,
         }));
 
@@ -301,7 +302,7 @@ export function registerSessionListingRoutes(app: Fastify) {
             rows: sessions,
             userId,
             limit,
-            encodeCursor: encodeV2ActiveSessionCursor,
+            encodeCursor: (row) => encodeV2SessionListCursorV1(row.id),
             supportedConnectedServiceIds: readConnectedServiceReaderSupport(request.query?.[CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY]),
         }));
         timing.apply(reply);
