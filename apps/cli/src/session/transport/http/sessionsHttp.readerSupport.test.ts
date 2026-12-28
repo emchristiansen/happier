@@ -13,7 +13,7 @@ describe('session HTTP connected-service reader support', () => {
     const { fetchSessionById, fetchSessionsPage, fetchSessionTurnsProjection } = await import('./sessionsHttp');
     await fetchSessionById({ token: 'token', sessionId: 'session-1' });
     await fetchSessionsPage({ token: 'token', cursor: 'next', limit: 10 });
-    await fetchSessionsPage({ token: 'token', activeOnly: true });
+    await fetchSessionsPage({ token: 'token', activeOnly: true, cursor: 'active-next', limit: 200 });
     await fetchSessionsPage({ token: 'token', archivedOnly: true });
     await fetchSessionTurnsProjection({ token: 'token', sessionId: 'session-1' });
     for (const [rawUrl] of get.mock.calls) {
@@ -21,5 +21,6 @@ describe('session HTTP connected-service reader support', () => {
       expect(JSON.parse(url.searchParams.get('happierConnectedServices') ?? 'null')).toEqual(ConnectedServiceIdSchema.options);
     }
     expect(get.mock.calls[1]?.[1]?.params).toEqual({ cursor: 'next', limit: 10 });
+    expect(get.mock.calls[2]?.[1]?.params).toEqual({ cursor: 'active-next', limit: 200 });
   });
 });

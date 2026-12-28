@@ -264,6 +264,29 @@ export function createV2ActiveSessionListRowsWhere(
     };
 }
 
+// Active pages follow the heartbeat order, independent of the ordinary list's meaningful activity.
+export function encodeV2ActiveSessionCursor(row: V2SessionListRowCompat): string {
+    return `active_v1_${row.lastActiveAt.getTime()}_${row.id}`;
+}
+
+export function createV2ActiveSessionCursorWhere(cursor: string | undefined): Prisma.SessionWhereInput | null {
+    if (cursor === undefined) return {};
+    const match = /^active_v1_(\d{1,16})_(.+)$/s.exec(cursor);
+    if (!match) return null;
+    const lastActiveAt = new Date(Number(match[1]));
+    if (!Number.isFinite(lastActiveAt.getTime())) return null;
+
+    // Keep this OR nested so it cannot replace the viewer's visibility OR.
+    return {
+        AND: [{
+            OR: [
+                { lastActiveAt: { lt: lastActiveAt } },
+                { lastActiveAt, id: { lt: match[2] } },
+            ],
+        }],
+    };
+}
+
 function resolveActiveSessionHeartbeatFloor(now: Date): Date {
     return new Date(now.getTime() - ACTIVE_SESSION_WINDOW_MS);
 }
@@ -313,6 +336,7 @@ export function compareV2ActiveSessionListRows(
 export function resolveV2SessionListPageBounds(params: Readonly<{
     rows: ReadonlyArray<V2SessionListRowCompat>;
     limit: number;
+    encodeCursor?: (row: V2SessionListRowCompat) => string;
 }>): Readonly<{
     resultRows: ReadonlyArray<V2SessionListRowCompat>;
     nextCursor: string | null;
@@ -322,23 +346,29 @@ export function resolveV2SessionListPageBounds(params: Readonly<{
     const hasNext = rows.length > limit;
     const resultRows = hasNext ? rows.slice(0, limit) : rows;
     const lastRow = resultRows[resultRows.length - 1] ?? null;
-    const meaningfulActivityAt = lastRow
-        ? getV2SessionListEffectiveActivityAt(lastRow).getTime()
-        : 0;
+    const encodeCursor = params.encodeCursor ?? encodeActivityCursor;
 
     return {
         resultRows,
         nextCursor: hasNext && lastRow
-            ? encodeV2SessionListCursorV2({ sessionId: lastRow.id, meaningfulActivityAt })
+            ? encodeCursor(lastRow)
             : null,
         hasNext,
     };
+}
+
+function encodeActivityCursor(row: V2SessionListRowCompat): string {
+    return encodeV2SessionListCursorV2({
+        sessionId: row.id,
+        meaningfulActivityAt: getV2SessionListEffectiveActivityAt(row).getTime(),
+    });
 }
 
 export function createV2SessionListPage(params: Readonly<{
     rows: ReadonlyArray<V2SessionListRowCompat>;
     userId: string;
     limit: number;
+    encodeCursor?: (row: V2SessionListRowCompat) => string;
     supportedConnectedServiceIds?: readonly ConnectedServiceId[];
 }>) {
     const { resultRows, nextCursor, hasNext } = resolveV2SessionListPageBounds(params);

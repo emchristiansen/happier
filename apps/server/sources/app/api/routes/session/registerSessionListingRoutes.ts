@@ -25,6 +25,8 @@ import {
 import { mapPendingActivationAuthorization } from "@/app/session/pending/pendingActivationAuthorization";
 import {
     createV2ActiveSessionListRowsWhere,
+    createV2ActiveSessionCursorWhere,
+    encodeV2ActiveSessionCursor,
     createV2SessionListCursorWhere,
     createV2SessionListPage,
     createV2SessionListVisibilityArmsReader,
@@ -41,6 +43,7 @@ import { createV2SessionListInitialPage } from "./v2SessionListInitialPage";
 import { createV2SessionListServerTiming } from "./v2SessionListServerTiming";
 
 const V2_ACTIVE_SESSION_LIST_QUERYSTRING_SCHEMA = z.object({
+    cursor: z.string().optional(),
     [CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY]: z.unknown().optional(),
     limit: z.coerce.number().int().min(1)
         .max(V2_ACTIVE_SESSION_LIST_ROW_LIMIT)
@@ -276,6 +279,7 @@ export function registerSessionListingRoutes(app: Fastify) {
         schema: {
             response: {
                 200: V2SessionListResponseSchema,
+                400: z.object({ error: z.literal('Invalid cursor format') }),
             },
             querystring: V2_ACTIVE_SESSION_LIST_QUERYSTRING_SCHEMA,
         },
@@ -283,17 +287,22 @@ export function registerSessionListingRoutes(app: Fastify) {
         const userId = request.userId;
         const limit = request.query?.limit || V2_ACTIVE_SESSION_LIST_ROW_LIMIT;
         const timing = createV2SessionListServerTiming(request);
+        const cursorWhere = createV2ActiveSessionCursorWhere(request.query?.cursor);
+        if (!cursorWhere) return reply.code(400).send({ error: 'Invalid cursor format' });
 
         const sessions = await timing.measureAsync("query", async () => findV2SessionListRows({
             userId,
-            where: createV2ActiveSessionListRowsWhere(),
+            where: { ...createV2ActiveSessionListRowsWhere(), ...cursorWhere },
             orderBy: V2_ACTIVE_SESSION_LIST_ORDER_BY,
-            take: limit,
+            take: limit + 1,
         }));
 
-        const payload = timing.measure("page", () => ({
-            sessions: projectSessionRowsForReader(mapV2SessionListRows({ rows: sessions, userId }),
-                readConnectedServiceReaderSupport(request.query?.[CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY])),
+        const payload = timing.measure("page", () => createV2SessionListPage({
+            rows: sessions,
+            userId,
+            limit,
+            encodeCursor: encodeV2ActiveSessionCursor,
+            supportedConnectedServiceIds: readConnectedServiceReaderSupport(request.query?.[CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY]),
         }));
         timing.apply(reply);
         return reply.send(payload);
