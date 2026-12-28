@@ -61,6 +61,31 @@ function registerFullTarget(registry: ConnectedServiceRuntimeRegistry) {
 }
 
 describe('ConnectedServiceRuntimeRegistry', () => {
+  it('tracks shared group homes across session moves, run replacement and runner exit', () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    const home = { serviceId: 'openai-codex', groupId: 'team', agentId: 'codex' } as const;
+    const target = { pid: 42, agentId: home.agentId, connectedServicesBindingsRaw };
+    registry.registerTarget(target);
+    const run = { ...target, runKey: 'run' };
+    registry.registerRunTarget(run);
+    registry.registerRunTarget(run);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    expect(registry.hasGroupHomeTarget({ ...home, serviceId: 'claude-subscription' })).toBe(false);
+    expect(registry.hasGroupHomeTarget({ ...home, agentId: 'claude' })).toBe(false);
+    expect(registry.hasGroupHomeTarget({ ...home, groupId: 'other' })).toBe(false);
+
+    registry.unregisterSessionTargetByPid(42);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    registry.registerRunTarget({ ...run, agentId: 'claude' });
+    expect(registry.hasGroupHomeTarget(home)).toBe(false);
+    registry.registerTarget(target);
+    registry.transferPid(42, 43);
+    expect(registry.hasGroupHomeTarget({ ...home, agentId: 'claude' })).toBe(false);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    registry.unregisterPid(43);
+    expect(registry.hasGroupHomeTarget(home)).toBe(false);
+  });
+
   it('publishes current registrations from both keyspaces and fences replaced registrations', () => {
     const registry = new ConnectedServiceRuntimeRegistry();
     const registrations: Array<{

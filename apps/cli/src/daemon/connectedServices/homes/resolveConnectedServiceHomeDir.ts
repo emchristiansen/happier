@@ -55,6 +55,16 @@ export function resolveConnectedServiceHomeDir(params: Readonly<{
   return pathJoin(base, normalizeMaterializationKeyForPath(providerScopedKey));
 }
 
+export type GroupHomeTarget = Readonly<{
+  serviceId: ConnectedServiceId;
+  groupId: string;
+  agentId: CatalogAgentId;
+}>;
+
+export function groupHomeKey(input: GroupHomeTarget): string {
+  return `${input.serviceId}\0${input.groupId}\0${input.agentId}`;
+}
+
 export function resolveConnectedServiceGroupHomeDir(params: Readonly<{
   activeServerDir: string;
   serviceId: ConnectedServiceId;

@@ -12,7 +12,7 @@ import {
   createPendingPathCleanupQueue,
   type PendingPathCleanupRetryExhaustedEvent,
 } from '../cleanup/PendingPathCleanupQueue';
-import { resolveConnectedServiceGroupHomeDir } from './resolveConnectedServiceHomeDir';
+import { groupHomeKey, type GroupHomeTarget, resolveConnectedServiceGroupHomeDir } from './resolveConnectedServiceHomeDir';
 
 export const CONNECTED_SERVICE_GROUP_HOME_QUARANTINE_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -29,12 +29,6 @@ type DeletedGroupCleanupResult = Readonly<{
   cleaned: boolean;
   pending?: boolean;
   path: string;
-}>;
-
-type GroupHomeTarget = Readonly<{
-  serviceId: ConnectedServiceId;
-  groupId: string;
-  agentId: CatalogAgentId;
 }>;
 
 type GroupExists = (target: Readonly<{
@@ -65,14 +59,6 @@ function parseQuarantineAgentId(entryName: string): CatalogAgentId | null {
     if (suffix.startsWith(`${agentId}-`) && /^\d+$/.test(attemptSuffix)) return agentId;
   }
   return null;
-}
-
-function targetKey(input: Readonly<{
-  serviceId: ConnectedServiceId;
-  groupId: string;
-  agentId: CatalogAgentId;
-}>): string {
-  return `${input.serviceId}\0${input.groupId}\0${input.agentId}`;
 }
 
 async function readDirectoryNames(path: string): Promise<ReadonlyArray<string>> {
@@ -214,12 +200,7 @@ export class ConnectedServiceGroupHomeCleanupScheduler {
   }
 
   private hasLiveTarget(target: GroupHomeTarget): boolean {
-    return this.deps.runtimeRegistry?.listTargets().some((runtimeTarget) => (
-      runtimeTarget.agentId === target.agentId
-      && runtimeTarget.activeBindings.some((binding) => (
-        binding.serviceId === target.serviceId && binding.groupId === target.groupId
-      ))
-    )) === true || this.deps.hasLiveTarget(target);
+    return this.deps.runtimeRegistry?.hasGroupHomeTarget(target) || this.deps.hasLiveTarget(target);
   }
 
   async scheduleDeletedGroupCleanup(input: Readonly<{
@@ -234,10 +215,10 @@ export class ConnectedServiceGroupHomeCleanupScheduler {
       agentId: input.agentId,
     });
     if (this.hasLiveTarget(input)) {
-      this.cleanupQueue.setPending(targetKey(input), { ...input, path });
+      this.cleanupQueue.setPending(groupHomeKey(input), { ...input, path });
       return { cleaned: false, pending: true, path };
     }
-    await this.cleanupQueue.removeNow(targetKey(input), { ...input, path });
+    await this.cleanupQueue.removeNow(groupHomeKey(input), { ...input, path });
     return { cleaned: true, path };
   }
 

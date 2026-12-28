@@ -7,6 +7,7 @@ import {
   HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY,
   serializeConnectedServiceChildSelections,
 } from '../connectedServiceChildEnvironment';
+import { groupHomeKey, type GroupHomeTarget } from '../homes/resolveConnectedServiceHomeDir';
 import { readConnectedServiceMaterializationIdentityV1 } from '../materialize/createConnectedServiceMaterializationIdentity';
 import { parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
 import { RuntimeAccountIdentityIndex } from '../quotas/identity/RuntimeAccountIdentityIndex';
@@ -176,6 +177,8 @@ function buildExactGroupApplicationSelectionEnv(
 export class ConnectedServiceRuntimeRegistry {
   private readonly nowMs: () => number;
   private readonly providerObservationTimes = new WeakMap<ConnectedServiceRuntimeTarget, ReadonlyMap<string, number>>();
+  // Sessions and execution runs can independently hold the same home, even on one PID.
+  private readonly groupHomeCounts = new Map<string, number>();
   private readonly targetsByPid = new Map<number, IndexedTarget>();
   // Exact application changes the snapshot, not the recipient's registration lineage.
   // Other updates/replacements deliberately do not inherit this lineage.
@@ -227,11 +230,11 @@ export class ConnectedServiceRuntimeRegistry {
     const previousEntry = this.runTargetsByRunKey.get(runKey) ?? null;
     const candidate = this.buildStandaloneTarget(targetInput, previousEntry?.target ?? null);
     const entry = previousEntry?.fingerprint === candidate.fingerprint ? previousEntry : candidate;
-    if (previousEntry && entry !== previousEntry) {
-      this.deleteRunBrokerSelectionIdentityIndex(runKey, previousEntry.target);
+    if (entry !== previousEntry) {
+      if (previousEntry) this.deleteRunBrokerSelectionIdentityIndex(runKey, previousEntry.target);
+      this.writeRunTarget(runKey, entry);
+      this.indexRunBrokerSelectionIdentity(runKey, entry.target);
     }
-    this.runTargetsByRunKey.set(runKey, entry);
-    if (entry !== previousEntry) this.indexRunBrokerSelectionIdentity(runKey, entry.target);
     this.emitTargetRegistration({ key: { kind: 'execution_run', runKey }, target: entry.target });
     return entry.target;
   }
@@ -287,6 +290,7 @@ export class ConnectedServiceRuntimeRegistry {
     const existing = this.runTargetsByRunKey.get(runKey);
     if (!existing) return null;
     this.runTargetsByRunKey.delete(runKey);
+    this.adjustGroupHomeCounts(existing.target, -1);
     this.deleteRunBrokerSelectionIdentityIndex(runKey, existing.target);
     return existing.target;
   }
@@ -418,7 +422,7 @@ export class ConnectedServiceRuntimeRegistry {
         pid: entry.target.pid,
         connectedServiceSelectionsEnv,
       }, entry.target);
-      this.runTargetsByRunKey.set(runKey, next);
+      this.writeRunTarget(runKey, next);
       updatedTargetCount += 1;
     }
     return updatedTargetCount;
@@ -521,6 +525,21 @@ export class ConnectedServiceRuntimeRegistry {
     return resolved;
   }
 
+  public hasGroupHomeTarget(home: GroupHomeTarget): boolean {
+    return this.groupHomeCounts.has(groupHomeKey(home));
+  }
+
+  private adjustGroupHomeCounts(target: ConnectedServiceRuntimeTarget, delta: 1 | -1): void {
+    if (target.agentId === null) return;
+    for (const { serviceId, groupId } of target.activeBindings) {
+      if (groupId === null) continue;
+      const key = groupHomeKey({ serviceId, groupId, agentId: target.agentId });
+      const count = (this.groupHomeCounts.get(key) ?? 0) + delta;
+      if (count > 0) this.groupHomeCounts.set(key, count);
+      else this.groupHomeCounts.delete(key);
+    }
+  }
+
   /** Membership checks do not need a sorted copy of both registries. */
   public someTarget(matches: (target: ConnectedServiceRuntimeTarget) => boolean): boolean {
     for (const { target } of this.targetsByPid.values()) if (matches(target)) return true;
@@ -608,10 +627,16 @@ export class ConnectedServiceRuntimeRegistry {
   private dropRunTargetsForPid(pid: number): void {
     for (const [runKey, entry] of this.runTargetsByRunKey) {
       if (entry.target.pid === pid) {
-        this.runTargetsByRunKey.delete(runKey);
-        this.deleteRunBrokerSelectionIdentityIndex(runKey, entry.target);
+        this.unregisterRunKey(runKey);
       }
     }
+  }
+
+  private writeRunTarget(runKey: string, entry: IndexedTarget): void {
+    const previous = this.runTargetsByRunKey.get(runKey);
+    if (previous) this.adjustGroupHomeCounts(previous.target, -1);
+    this.runTargetsByRunKey.set(runKey, entry);
+    this.adjustGroupHomeCounts(entry.target, 1);
   }
 
   private indexRunBrokerSelectionIdentity(runKey: string, target: ConnectedServiceRuntimeTarget): void {
@@ -776,6 +801,7 @@ export class ConnectedServiceRuntimeRegistry {
   }
 
   private deleteSessionIndex(target: ConnectedServiceRuntimeTarget): void {
+    this.adjustGroupHomeCounts(target, -1);
     this.deleteBrokerSelectionIdentityIndex(target);
     if (!target.sessionId) return;
     if (this.pidBySessionId.get(target.sessionId) === target.pid) {
@@ -785,6 +811,7 @@ export class ConnectedServiceRuntimeRegistry {
   }
 
   private indexSession(target: ConnectedServiceRuntimeTarget): void {
+    this.adjustGroupHomeCounts(target, 1);
     this.indexBrokerSelectionIdentity(target);
     if (!target.sessionId) return;
     this.pidBySessionId.set(target.sessionId, target.pid);
