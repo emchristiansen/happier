@@ -6,6 +6,8 @@ import {
   V2SessionByIdNotFoundSchema,
   V2SessionByIdResponseSchema,
   V2SessionListResponseSchema,
+  decodeV2SessionListCursorV1,
+  encodeV2SessionListCursorV1,
   CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY,
   readConnectedServiceReaderSupport,
 } from "@happier-dev/protocol";
@@ -33,7 +35,6 @@ import {
     mapV2SessionListRows,
     resolveV2SessionListCursorForVisibleRows,
     runWithSessionListProjectionFallback,
-    V2_ACTIVE_SESSION_LIST_ORDER_BY,
     V2_ACTIVE_SESSION_LIST_ROW_LIMIT,
     V2_SESSION_LIST_ORDER_BY,
 } from "./v2SessionListPage";
@@ -41,6 +42,7 @@ import { createV2SessionListInitialPage } from "./v2SessionListInitialPage";
 import { createV2SessionListServerTiming } from "./v2SessionListServerTiming";
 
 const V2_ACTIVE_SESSION_LIST_QUERYSTRING_SCHEMA = z.object({
+    cursor: z.string().optional(),
     [CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY]: z.unknown().optional(),
     limit: z.coerce.number().int().min(1)
         .max(V2_ACTIVE_SESSION_LIST_ROW_LIMIT)
@@ -276,6 +278,7 @@ export function registerSessionListingRoutes(app: Fastify) {
         schema: {
             response: {
                 200: V2SessionListResponseSchema,
+                400: z.object({ error: z.literal('Invalid cursor format') }),
             },
             querystring: V2_ACTIVE_SESSION_LIST_QUERYSTRING_SCHEMA,
         },
@@ -283,17 +286,24 @@ export function registerSessionListingRoutes(app: Fastify) {
         const userId = request.userId;
         const limit = request.query?.limit || V2_ACTIVE_SESSION_LIST_ROW_LIMIT;
         const timing = createV2SessionListServerTiming(request);
+        const cursor = request.query?.cursor;
+        const afterId = cursor === undefined ? undefined : decodeV2SessionListCursorV1(cursor);
+        if (afterId === null) return reply.code(400).send({ error: 'Invalid cursor format' });
 
         const sessions = await timing.measureAsync("query", async () => findV2SessionListRows({
             userId,
-            where: createV2ActiveSessionListRowsWhere(),
-            orderBy: V2_ACTIVE_SESSION_LIST_ORDER_BY,
-            take: limit,
+            where: { ...createV2ActiveSessionListRowsWhere(), ...(afterId ? { id: { lt: afterId } } : {}) },
+            // Heartbeats change eligibility but must never move a session across the cursor.
+            orderBy: { id: 'desc' },
+            take: limit + 1,
         }));
 
-        const payload = timing.measure("page", () => ({
-            sessions: projectSessionRowsForReader(mapV2SessionListRows({ rows: sessions, userId }),
-                readConnectedServiceReaderSupport(request.query?.[CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY])),
+        const payload = timing.measure("page", () => createV2SessionListPage({
+            rows: sessions,
+            userId,
+            limit,
+            encodeCursor: (row) => encodeV2SessionListCursorV1(row.id),
+            supportedConnectedServiceIds: readConnectedServiceReaderSupport(request.query?.[CONNECTED_SERVICE_READER_SUPPORT_QUERY_KEY]),
         }));
         timing.apply(reply);
         return reply.send(payload);

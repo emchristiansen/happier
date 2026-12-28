@@ -39,8 +39,10 @@ export async function cmdSessionList(
   const includeSystem = hasFlag(argv, '--include-system');
   const plain = hasFlag(argv, '--plain');
   const resumableOnly = hasFlag(argv, '--resumable');
-  const limitRaw = readIntFlagValue(argv, '--limit', { min: 1 });
-  const limit = limitRaw !== null ? Math.min(limitRaw, 200) : undefined;
+  const limit = readIntFlagValue(argv, '--limit', { min: 1 }) ?? undefined;
+  if (limit !== undefined && limit > 200) {
+    throw Object.assign(new Error('--limit cannot exceed 200. Use --cursor with nextCursor to continue.'), { code: 'invalid_arguments' });
+  }
   const cursor = (readFlagValue(argv, '--cursor') ?? '').trim();
 
   if (hasFlag(argv, '--cursor') && !cursor) {

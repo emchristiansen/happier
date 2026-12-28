@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { V2SessionListResponseSchema } from "@happier-dev/protocol";
 
 import {
     createSessionRouteTestBuilder,
@@ -89,11 +90,8 @@ describe("sessionRoutes v2 active sessions listing", () => {
                     active: true,
                     lastActiveAt: { gt: expect.any(Date) },
                 }),
-                orderBy: [
-                    { lastActiveAt: "desc" },
-                    { id: "desc" },
-                ],
-                take: 2,
+                orderBy: { id: "desc" },
+                take: 3,
                 select: expect.objectContaining({
                     accountId: true,
                     pendingCount: true,
@@ -111,6 +109,8 @@ describe("sessionRoutes v2 active sessions listing", () => {
         );
 
         expect(res).toEqual({
+            hasNext: false,
+            nextCursor: null,
             sessions: [
                 expect.objectContaining({
                     id: "owned-active",
@@ -140,6 +140,58 @@ describe("sessionRoutes v2 active sessions listing", () => {
         });
     });
 
+    it.each(["static", "refreshed"])("pages every active session once with %s heartbeats", async (heartbeats) => {
+        const now = Date.now();
+        const rows = Array.from({ length: 508 }, (_, index) => ({
+            id: `session-${String(508 - index).padStart(3, "0")}`,
+            accountId: "u1",
+            active: index % 2 === 0,
+            runtimeActivityState: "unknown",
+            runtimeActivityActiveCount: 0,
+            runtimeActivityObservedAt: null,
+            runtimeActivityRevision: 0,
+            seq: 1,
+            metadataVersion: 1,
+            agentStateVersion: 0,
+            archivedAt: null,
+            lastActiveAt: new Date(now - 31_000 - Math.floor(index / 18)),
+            updatedAt: new Date(now),
+            createdAt: new Date(now),
+            content: { metadata: "m", agentState: null },
+            shares: [],
+        }));
+        sessionFindMany.mockImplementation(async ({ where, take }) => {
+            return rows.filter((row) => row.active === where.active
+                && row.lastActiveAt > where.lastActiveAt.gt
+                && (!where.id || row.id < where.id.lt)).slice(0, take);
+        });
+
+        const route = await createSessionRouteTestBuilder("GET", "/v2/sessions/active");
+        const first = V2SessionListResponseSchema.parse((await route.invoke({ query: { limit: 200 } })).response);
+        expect(first).toMatchObject({ hasNext: true, nextCursor: expect.any(String) });
+        expect(first.sessions).toHaveLength(200);
+        if (heartbeats === "refreshed") {
+            for (const row of rows) {
+                if (row.active) row.lastActiveAt = new Date(now);
+            }
+        }
+        const last = V2SessionListResponseSchema.parse((await route.invoke({
+            query: { limit: 200, cursor: first.nextCursor },
+        })).response);
+        expect(last).toMatchObject({ hasNext: false, nextCursor: null });
+        expect([...first.sessions, ...last.sessions].map((row) => row.id))
+            .toEqual(rows.filter((row) => row.active).map((row) => row.id));
+    });
+
+    it("rejects a malformed active cursor before reading sessions", async () => {
+        sessionFindMany.mockResolvedValue([]);
+        const route = await createSessionRouteTestBuilder("GET", "/v2/sessions/active");
+        const { response, reply } = await route.invoke({ query: { cursor: "bad-cursor" } });
+        expect(reply.statusCode).toBe(400);
+        expect(response).toEqual({ error: "Invalid cursor format" });
+        expect(sessionFindMany).not.toHaveBeenCalled();
+    });
+
     it("keeps archived sessions out of the active family", async () => {
         sessionFindMany.mockResolvedValue([]);
 
@@ -161,14 +213,6 @@ describe("sessionRoutes v2 active sessions listing", () => {
      * list page — and they must be bounded identically. They were not: the merged branch took
      * `V2_ACTIVE_SESSION_LIST_ROW_LIMIT` rows while this endpoint silently truncated an unqualified
      * request at 150.
-     *
-     * Truncation here has no recovery, because this response carries no cursor: unlike `/v2/sessions`
-     * it returns `{ sessions }` alone, so a caller that hits the default has no way to ask for the
-     * rest and cannot even tell it was cut. And the rows are not spare capacity — the client renders
-     * every active session in the list's top "Active" section, with no client-side cap and no path
-     * that backfills a row this family omitted (the cursor page is ordered by `meaningfulActivityAt`,
-     * and a session can be live on a machine with its last meaningful activity weeks old). So the
-     * smaller default was not a cheaper answer; it was a live session missing from the list.
      */
     it("bounds an unqualified request by the same limit the merged initial page uses", async () => {
         sessionFindMany.mockResolvedValue([]);
@@ -177,7 +221,7 @@ describe("sessionRoutes v2 active sessions listing", () => {
         await route.invoke({});
 
         expect(sessionFindMany).toHaveBeenCalledWith(
-            expect.objectContaining({ take: V2_ACTIVE_SESSION_LIST_ROW_LIMIT }),
+            expect.objectContaining({ take: V2_ACTIVE_SESSION_LIST_ROW_LIMIT + 1 }),
         );
     });
 
@@ -187,7 +231,7 @@ describe("sessionRoutes v2 active sessions listing", () => {
         const route = await createSessionRouteTestBuilder("GET", "/v2/sessions/active");
         await route.invoke({ query: { limit: 2 } });
 
-        expect(sessionFindMany).toHaveBeenCalledWith(expect.objectContaining({ take: 2 }));
+        expect(sessionFindMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3 }));
     });
 
     it("exposes diagnostic route timing headers only when explicitly requested", async () => {

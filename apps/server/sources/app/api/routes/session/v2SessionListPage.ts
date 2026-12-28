@@ -313,6 +313,7 @@ export function compareV2ActiveSessionListRows(
 export function resolveV2SessionListPageBounds(params: Readonly<{
     rows: ReadonlyArray<V2SessionListRowCompat>;
     limit: number;
+    encodeCursor?: (row: V2SessionListRowCompat) => string;
 }>): Readonly<{
     resultRows: ReadonlyArray<V2SessionListRowCompat>;
     nextCursor: string | null;
@@ -322,23 +323,29 @@ export function resolveV2SessionListPageBounds(params: Readonly<{
     const hasNext = rows.length > limit;
     const resultRows = hasNext ? rows.slice(0, limit) : rows;
     const lastRow = resultRows[resultRows.length - 1] ?? null;
-    const meaningfulActivityAt = lastRow
-        ? getV2SessionListEffectiveActivityAt(lastRow).getTime()
-        : 0;
+    const encodeCursor = params.encodeCursor ?? encodeActivityCursor;
 
     return {
         resultRows,
         nextCursor: hasNext && lastRow
-            ? encodeV2SessionListCursorV2({ sessionId: lastRow.id, meaningfulActivityAt })
+            ? encodeCursor(lastRow)
             : null,
         hasNext,
     };
+}
+
+function encodeActivityCursor(row: V2SessionListRowCompat): string {
+    return encodeV2SessionListCursorV2({
+        sessionId: row.id,
+        meaningfulActivityAt: getV2SessionListEffectiveActivityAt(row).getTime(),
+    });
 }
 
 export function createV2SessionListPage(params: Readonly<{
     rows: ReadonlyArray<V2SessionListRowCompat>;
     userId: string;
     limit: number;
+    encodeCursor?: (row: V2SessionListRowCompat) => string;
     supportedConnectedServiceIds?: readonly ConnectedServiceId[];
 }>) {
     const { resultRows, nextCursor, hasNext } = resolveV2SessionListPageBounds(params);

@@ -309,9 +309,7 @@ export async function fetchSessionsPage(params: Readonly<{
       Authorization: `Bearer ${params.token}`,
       'Content-Type': 'application/json',
     },
-    params: params.activeOnly
-      ? { ...(limit ? { limit } : {}) }
-      : { ...(params.cursor ? { cursor: params.cursor } : {}), ...(limit ? { limit } : {}) },
+    params: { ...(params.cursor ? { cursor: params.cursor } : {}), ...(limit ? { limit } : {}) },
     timeout: configuration.sessionControlHttpTimeoutMs,
     validateStatus: () => true,
     ...(params.signal ? { signal: params.signal } : {}),

@@ -84,30 +84,12 @@ describe('happier session list (action executor)', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('clamps the requested limit to the supported maximum', async () => {
-    execute.mockResolvedValueOnce({
-      ok: true,
-      result: { sessions: [], nextCursor: null, hasNext: false },
-    });
+  it.each([{ flags: [] }, { flags: ['--active'] }])('rejects limits above the page maximum', async ({ flags }) => {
     const { cmdSessionList } = await import('./list');
-
-    const output = captureConsoleJsonOutput();
-    try {
-      await cmdSessionList(['list', '--limit', '999', '--json'], {
-        readCredentialsFn: async () => ({
-          token: 'token_test',
-          encryption: { type: 'legacy', secret: new Uint8Array(32).fill(1) },
-        }),
-      });
-
-      expect(execute).toHaveBeenLastCalledWith(
-        'session.list',
-        { limit: 200 },
-        { surface: 'cli', defaultSessionId: null },
-      );
-    } finally {
-      output.restore();
-    }
+    const readCredentialsFn = vi.fn(async () => null);
+    await expect(cmdSessionList(['list', ...flags, '--limit', '400', '--json'], { readCredentialsFn }))
+      .rejects.toThrow(/--limit.*200.*--cursor/);
+    expect(readCredentialsFn).not.toHaveBeenCalled();
   });
 
   it('requests terminal rows for human-readable output', async () => {
