@@ -1649,11 +1649,13 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
 
   it('does not return a dequeued batch when admission closes during metadata reconciliation', async () => {
     const messageQueue = new MessageQueue2<TestMode>(() => 'hash');
+    const blockPendingMessageDelivery = vi.fn(async () => true);
     const metadataStarted = createDeferred<void>();
     const metadataFinished = createDeferred<void>();
     const consumer = createSessionProviderInputConsumer({
       messageQueue,
       session: {
+        blockPendingMessageDelivery,
         waitForProviderInputAdmission: async (signal) => !signal.aborted,
         materializeNextPendingMessageSafely: async () => ({ type: 'no_pending' }),
         waitForPendingEligibilityUpdate: async () => false,
@@ -1663,12 +1665,13 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
         await metadataFinished.promise;
       },
     });
-    messageQueue.push('must not reach a closed runtime', { id: 'mode' });
+    messageQueue.push('must not reach a closed runtime', { id: 'mode' }, { userMessageLocalId: 'closing', pendingProviderAction: 'send', providerAcceptancePending: true });
     const waiting = consumer.waitForNextInput({ abortSignal: new AbortController().signal });
     await metadataStarted.promise;
     await consumer.closeProviderInputAdmissionAndWaitForDispatches();
     metadataFinished.resolve();
     await expect(waiting).resolves.toBeNull();
+    expect(blockPendingMessageDelivery).toHaveBeenCalledWith({ localIds: ['closing'], reason: 'unknown' });
     await expect(consumer.waitForNextInput({ abortSignal: new AbortController().signal })).resolves.toBeNull();
   });
 

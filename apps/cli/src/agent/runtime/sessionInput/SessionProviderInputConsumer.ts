@@ -394,6 +394,14 @@ export function createSessionProviderInputConsumer<Mode, Message>(
   const retainedBatches: MessageBatch<Mode, Message>[] = [];
   const reservesPendingDelivery = (batch: MessageBatch<Mode, Message>): boolean =>
     batch.pendingProviderAction !== undefined && batch.userMessageLocalIds?.length === 1;
+  const releaseRetainedClaims = async (): Promise<void> => {
+    // Selection cancellation can retain a dequeued batch for another waiter. Once
+    // admission closes there is no successor in this consumer, including during metadata sync.
+    const localIds = retainedBatches.splice(0)
+      .filter((batch) => batch.providerAcceptancePending || reservesPendingDelivery(batch))
+      .flatMap((batch) => batch.userMessageLocalIds ?? []);
+    if (localIds.length) await opts.session.blockPendingMessageDelivery?.({ localIds, reason: 'unknown' });
+  };
   const activeProviderInputAdmissionWorkDrainWaiters = new Set<() => void>();
 
   const notifyProviderInputAdmissionWorkDrained = (): void => {
@@ -578,6 +586,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
     async closeProviderInputAdmissionAndWaitForDispatches() {
       providerInputAdmissionOpen = false;
       archiveAdmissionAbort.abort();
+      await releaseRetainedClaims();
       await waitForActiveProviderInputAdmissionWork();
     },
     async waitForNextInput(waitOpts) {
@@ -635,6 +644,10 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           // Keep the dequeued batch, including isolation and Pending attribution, until a
           // compatible live waiter receives it. Only the serialized wait can move this custody.
           index = retainedBatches.push(batch) - 1;
+          if (!providerInputAdmissionOpen) {
+            await releaseRetainedClaims();
+            return null;
+          }
         }
         await callMetadataUpdate(onMetadataUpdate, waitSignal);
         if (waitSignal.aborted || !providerInputAdmissionOpen) return null;

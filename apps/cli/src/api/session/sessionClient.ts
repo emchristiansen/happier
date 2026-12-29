@@ -788,6 +788,7 @@ export class ApiSessionClient extends EventEmitter {
         state: PendingMaterializationDeliveryState;
         /** The provider-input producer generation bound when the row was claimed. */
         producerGeneration: number;
+        custodyObserved?: boolean;
         requestedAction?: PendingRequestedActionV1;
         providerAction?: import('@happier-dev/protocol').PendingProviderAction;
         /** The row's send time (ms since epoch, server clock), when the claim reported one. */
@@ -2762,8 +2763,9 @@ export class ApiSessionClient extends EventEmitter {
     private isClaimWithCurrentProvider(localId: string): boolean {
         const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
         return claim !== undefined
-            && claim.producerGeneration === this.providerInputOutcomeProducerGeneration
-            && this.isPendingDiscoveryProducerCurrent();
+            // Discovery can stop independently of the bound outcome observer.
+            && claim.producerGeneration !== 0
+            && claim.producerGeneration === this.providerInputOutcomeProducerGeneration;
     }
 
     private recheckHeldProviderClaims(): void {
@@ -3079,13 +3081,11 @@ export class ApiSessionClient extends EventEmitter {
             });
             if (!result.retryable) {
                 this.pendingDiscoveryProducer = null;
-                this.recheckHeldProviderClaims();
             }
             return;
         }
         if (result.archived) {
             this.pendingDiscoveryArchived = true;
-            this.recheckHeldProviderClaims();
             this.clearPendingDiscoveryTimer();
             this.clearPendingReofferTimer();
             this.pendingReofferDue = false;
@@ -3311,7 +3311,6 @@ export class ApiSessionClient extends EventEmitter {
                 if (!isCurrent()) return { status: 'obsolete' };
                 if (update.archivedAt !== null && update.archivedAt !== undefined) {
                     this.pendingDiscoveryArchived = true;
-                    this.recheckHeldProviderClaims();
                     this.clearPendingDiscoveryTimer();
                     return { status: 'readable', elapsedMs: Date.now() - startedAtMs, pendingQueueState: null, archived: true };
                 }
@@ -4607,6 +4606,31 @@ export class ApiSessionClient extends EventEmitter {
         return parsed.data;
     }
 
+    /** A blocked original can still receive evidence, but cannot enter a new dispatch. */
+    canDispatchPendingProviderInput(localId: string, requireCustody = false): boolean {
+        if (requireCustody && (!this.isClaimWithCurrentProvider(localId)
+            || !this.canonicalPendingDeliveryByLocalId.get(localId)?.custodyObserved)) return false;
+        return this.canonicalPendingDeliveryByLocalId.has(localId)
+            && !this.canonicalPendingDeliveryBlocks.has(localId)
+            && !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId)
+            && !this.providerInputTerminalOutcomeByLocalId.has(localId)
+            && !this.runtimeTerminationStarted && !this.closeStarted && !this.closed;
+    }
+
+    private async handOffPendingInput(localId: string | null, deliver: () => unknown): Promise<void> {
+        if (localId && !this.canDispatchPendingProviderInput(localId)) return;
+        const claim = localId ? this.canonicalPendingDeliveryByLocalId.get(localId) : undefined;
+        try {
+            await deliver();
+        } catch (error) {
+            if (!localId || !claim) throw error;
+            // A callback may fail after the consumer already took custody or settled.
+            if (this.canonicalPendingDeliveryByLocalId.get(localId) !== claim
+                || !this.canDispatchPendingProviderInput(localId)) return;
+            await this.blockPendingMessageDelivery({ localIds: [localId], reason: 'delivery_outcome_uncertain' });
+        }
+    }
+
     private async deliverPendingQueueMessage(
         message: PendingQueueMaterializedMessage | null | undefined,
         opts: Readonly<{ providerAcceptancePending: boolean }>,
@@ -4635,16 +4659,17 @@ export class ApiSessionClient extends EventEmitter {
                 // Handled as refusal; never enter the ordinary callback or its buffer.
                 return true;
             }
-            await boundHandler(userMessage, {
+            const requestedAction = message.requestedAction;
+            await this.handOffPendingInput(localId, () => boundHandler(userMessage, {
                 localId,
-                requestedAction: message.requestedAction,
+                requestedAction,
                 providerAction: 'steer',
                 providerAcceptancePending: true,
                 seq: message.seq,
                 isCurrentRegistration: () => this.pendingMessageRegistration === registration
                     && !this.closed && !this.runtimeTerminationStarted
                     && this.canonicalPendingDeliveryByLocalId.get(localId)?.requestedAction === message.requestedAction,
-            });
+            }));
             return true;
         }
         if (localId) {
@@ -4661,7 +4686,8 @@ export class ApiSessionClient extends EventEmitter {
             ...(message?.requestedAction ? { pendingRequestedAction: message.requestedAction } : {}),
         };
         if (this.pendingMessageRegistration) {
-            await this.pendingMessageRegistration.ordinary(userMessage, deliveryInfo);
+            const { ordinary } = this.pendingMessageRegistration;
+            await this.handOffPendingInput(opts.providerAcceptancePending ? localId : null, () => ordinary(userMessage, deliveryInfo));
         } else {
             if (localId) this.bufferedPendingMessageDeliveryInfoByLocalId.set(localId, deliveryInfo);
             this.pendingMessages.push(userMessage);
@@ -4697,7 +4723,8 @@ export class ApiSessionClient extends EventEmitter {
                 ? this.bufferedPendingMessageDeliveryInfoByLocalId.get(localId)
                 : undefined;
             if (localId) this.bufferedPendingMessageDeliveryInfoByLocalId.delete(localId);
-            void Promise.resolve(callback(message, deliveryInfo ?? { seq: null })).catch((error) => {
+            void this.handOffPendingInput(deliveryInfo?.providerAcceptancePending ? localId : null,
+                () => callback(message, deliveryInfo ?? { seq: null })).catch((error) => {
                 logger.debug('[pendingQueue] buffered provider-input callback failed', {
                     sessionId: this.sessionId,
                     localId,
@@ -6874,8 +6901,8 @@ export class ApiSessionClient extends EventEmitter {
         // observation transfers a queued claim across generations, never a bind alone.
         if (outcome.kind === 'custody_observed') {
             const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
-            if (claim && claim.producerGeneration !== producerGeneration) {
-                this.canonicalPendingDeliveryByLocalId.set(localId, { ...claim, producerGeneration });
+            if (claim && this.canDispatchPendingProviderInput(localId)) {
+                this.canonicalPendingDeliveryByLocalId.set(localId, { ...claim, producerGeneration, custodyObserved: true });
             }
             return;
         }
@@ -8221,6 +8248,9 @@ export class ApiSessionClient extends EventEmitter {
         const isProviderDeliveryHandoff =
             unresolvedProviderDeliveryState?.unresolved === true;
         if (!isServerContractCurrent()) {
+            if (isProviderDeliveryHandoff && materializedLocalId) {
+                await this.blockPendingMessageDelivery({ localIds: [materializedLocalId], reason: 'runtime_disposed_before_delivery' });
+            }
             return {
                 didMaterialize: false,
                 result: {
