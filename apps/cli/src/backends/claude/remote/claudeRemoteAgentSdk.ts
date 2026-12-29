@@ -229,6 +229,7 @@ export async function claudeRemoteAgentSdk(opts: {
     onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onPromptTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
     /** Exact availability of the SDK streaming-input boundary for the active foreground turn. */
+    onPendingInputRecoveryAvailabilityChange?: (available: boolean) => void;
     onInFlightSteerAvailabilityChange?: ((available: boolean) => void) | null;
     /**
      * Registers a best-effort interrupt handler that can stop the current turn without
@@ -1690,7 +1691,32 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
         };
 
+        // The transcript writer can lag behind Claude. Revoke recovery at ingress
+        // so an older terminal frame cannot advertise a running root tool as idle.
+        const rootTools = { toolUseIds: new Set<string>(), toolResultIds: new Set<string>() };
+        const refreshPendingRecovery = () => {
+            opts.onPendingInputRecoveryAvailabilityChange?.(
+                didReleaseTurnForResult && !foregroundTurn && !abortSignal.aborted && rootTools.toolUseIds.size === 0,
+            );
+        };
+        const observeRootTools = (message: unknown) => {
+            if (!isRecordObject(message) || !isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) return;
+            const wasBusy = rootTools.toolUseIds.size > 0;
+            if (message.type === 'stream_event') {
+                const start = extractToolUseStartFromStreamEvent(message);
+                if (start) rootTools.toolUseIds.add(start.id);
+                const result = extractToolResultStartFromStreamEvent(message);
+                if (result) rootTools.toolUseIds.delete(result.toolUseId);
+            } else if (message.type === 'assistant' || message.type === 'user') {
+                recordSeenToolBlocks(message as SDKMessage, rootTools);
+                for (const id of rootTools.toolResultIds) rootTools.toolUseIds.delete(id);
+                rootTools.toolResultIds.clear();
+            }
+            if (wasBusy !== (rootTools.toolUseIds.size > 0)) refreshPendingRecovery();
+        };
+
         const startForegroundTurn = () => {
+            opts.onPendingInputRecoveryAvailabilityChange?.(false);
             idleInput.abort();
             awaitingNextTurnStart = false;
             didFinalizeTurn = false;
@@ -1743,7 +1769,9 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         if (finalize === ABORTED || abortSignal.aborted) return;
                         if (finalize === PREPARATION_REJECTED) continue;
 
-                        if (action === 'interrupt_and_send' && activeTurn && foregroundTurn === activeTurn
+                        // Recovery was admitted at an idle boundary. A new turn can win
+                        // during dequeue or preparation. Wait for it like an ordinary send.
+                        if (action === 'interrupt_and_send' && !selected.pendingIdleRecovery && activeTurn && foregroundTurn === activeTurn
                             && (!waitingForTurn || waitingForTurn === activeTurn)) {
                             const release = waitForForegroundRelease(activeTurn);
                             const requested = await Promise.race([
@@ -1955,6 +1983,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             await reconcileRuntimeActivityForResult(params.interruptedReason);
             params.publishResultFallback?.();
             await finishForegroundSettlement(settledTurn, params.interruptedReason ? 'interrupted' : undefined);
+            refreshPendingRecovery();
         };
 
         const finalizeSubagentTurn = async () => {
@@ -2037,6 +2066,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
                     acceptedPromptEchoes.add(message);
                 }
+                observeRootTools(message);
             } catch (error) {
                 // One failed observation must not drop the provider message from the ordered loop.
                 logger.debug('[claudeRemoteAgentSdk] Prompt acknowledgment observation failed (non-fatal)', { error });
@@ -2128,7 +2158,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
                 );
                 const streamEventType = message.event?.type;
-                if (isLiveOwnedRootStreamEvent && !foregroundTurn && streamEventType === 'message_start') {
+                if (isLiveOwnedRootStreamEvent && !foregroundTurn
+                    && (streamEventType === 'message_start' || extractToolUseStartFromStreamEvent(message))) {
                     await reopenForegroundTurn();
                 }
                 const clearFinalizeGuardForNextTurnStart = () => {
@@ -2742,6 +2773,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         abortController.abort();
         disposeProviderMessageObservation?.();
         await opts.setPermissionModeApplier?.(null);
+        opts.onPendingInputRecoveryAvailabilityChange?.(false);
         opts.onInFlightSteerAvailabilityChange?.(false);
         opts.setUserMessageSender?.(null);
         opts.setTurnInterrupt?.(null);

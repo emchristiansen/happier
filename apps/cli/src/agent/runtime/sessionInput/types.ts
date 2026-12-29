@@ -14,6 +14,7 @@ export type MessageBatch<Mode, Message> = {
   userMessageLocalIds?: readonly string[];
   /** Claimed rows carried in this batch's text besides its carrier; their outcomes follow the carrier's. */
   riderLocalIds?: readonly string[];
+  pendingIdleRecovery?: boolean;
   /** Exact current-vs-old custody marker; not a selectable materialization policy. */
   providerAcceptancePending?: boolean;
   providerPromptMeta?: unknown;

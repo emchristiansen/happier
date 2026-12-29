@@ -142,11 +142,13 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         const hasQueuedUserTurns = hasClaudeQueuedUserTurns(message);
         const answeredUuids = readClaudeResultUserMessageUuids(message);
         if (answeredUuids.length === 0) {
-            // Preserve the legacy queue boundary without forgetting submission order. An
-            // earlier unattributed result can reach the ordered consumer after a steer.
-            // When its stream opens, the steer's own result must still own the turn.
-            if (!hasQueuedUserTurns) awaitingResultUuids.clear();
-            return hasQueuedUserTurns;
+            // An empty native queue says nothing about a steer already handed to Claude.
+            // Consume only the oldest outstanding boundary, never infer delivery from it.
+            const oldest = awaitingResultUuids.values().next();
+            if (!oldest.done && (!hasQueuedUserTurns || awaitingResultUuids.size > 1)) {
+                awaitingResultUuids.delete(oldest.value);
+            }
+            return hasQueuedUserTurns || awaitingResultUuids.size > 0;
         }
         if (awaitingResultUuids.size === 0) return hasQueuedUserTurns;
         for (const uuid of answeredUuids) awaitingResultUuids.delete(uuid);
@@ -280,5 +282,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
     };
 }
 export type ClaudeRemoteProviderInput = ClaudeRemoteProviderAcceptedPrompt & Readonly<{
+    /** A promoted idle send can wake the pump but cannot interrupt subsequent work. */
+    pendingIdleRecovery?: boolean;
     prepareForProvider?: (signal: AbortSignal) => Promise<() => Promise<ClaudeRemoteProviderAcceptedPrompt | null>>;
 }>;

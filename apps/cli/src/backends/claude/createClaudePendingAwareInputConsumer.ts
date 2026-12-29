@@ -133,7 +133,7 @@ export function createClaudeSdkPendingInputControl(opts: Readonly<{
             if (!opts.isAvailable()) return { ...identity, ok: false, status: 'not_safe' };
             const admitted = opts.queue.interruptAndRunClaimedHead(localId);
             refresh();
-            // The SDK pump prepares and validates the prompt before requesting interruption.
+            // A promoted send still waits for any new foreground work to finish.
             // Admission alone cannot establish that Claude took it.
             return admitted
                 ? { ...identity, ok: true, status: 'admitted_delivery_unobserved' }

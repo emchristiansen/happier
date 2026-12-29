@@ -1309,6 +1309,7 @@ export async function claudeRemoteLauncher(
     const disposeAgentSdkInFlightSteerCapabilityPublisher = (
         publisher: ReturnType<typeof createClaudeInFlightSteerCapabilityPublisher> | null,
     ) => publisher?.dispose();
+    let sdkPendingRecoveryAvailable = false;
     let sdkPendingControl: ReturnType<typeof createClaudeSdkPendingInputControl> | undefined;
     let unregisterSdkInterruptAndRun: (() => void) | undefined;
     let refreshInFlightSteerAvailability: (() => Promise<ClaudeInFlightSteerAvailabilitySnapshot>) | null = null;
@@ -1885,6 +1886,7 @@ export async function claudeRemoteLauncher(
                             message: msg.message,
                             mode: msg.mode,
                             ...takeBatchDeliveryAttributionForProvider(msg),
+                            ...(msg.pendingIdleRecovery ? { pendingIdleRecovery: true } : {}),
                             prepareForProvider,
                         };
                     },
@@ -2112,6 +2114,10 @@ export async function claudeRemoteLauncher(
                             userMessageLocalIds: failure.userMessageLocalIds,
                         });
                     },
+                    onPendingInputRecoveryAvailabilityChange: (available: boolean) => {
+                        sdkPendingRecoveryAvailable = available;
+                        sdkPendingControl?.refresh();
+                    },
                     onInFlightSteerAvailabilityChange: (available: boolean) => {
                         if (activeRemoteRunnerKind !== 'agentSdk') return;
                         const snapshot: ClaudeInFlightSteerAvailabilitySnapshot = {
@@ -2120,7 +2126,6 @@ export async function claudeRemoteLauncher(
                         };
                         inFlightSteerAvailabilitySnapshot = snapshot;
                         agentSdkInFlightSteerCapabilityPublisher?.publish(snapshot);
-                        if (!available) sdkPendingControl?.refresh();
                     },
                     onProviderPromptStarted: (promptMode?: EnhancedMode, localIds: readonly string[] = []) => {
                         if (isUnifiedTerminalTranscriptActive()) {
@@ -2140,6 +2145,7 @@ export async function claudeRemoteLauncher(
                         unregisterSdkInterruptAndRun?.();
                         unregisterSdkInterruptAndRun = undefined;
                         sdkPendingControl = undefined;
+                        sdkPendingRecoveryAvailable = false;
                         activeRemoteRunnerKind = runner;
                         disposeAgentSdkInFlightSteerCapabilityPublisher(agentSdkInFlightSteerCapabilityPublisher);
                         agentSdkInFlightSteerCapabilityPublisher = null;
@@ -2155,7 +2161,7 @@ export async function claudeRemoteLauncher(
                                 queue: session.queue,
                                 sessionId: session.client.sessionId,
                                 isAvailable: () => !controller.signal.aborted && activeRemoteRunnerKind === 'agentSdk'
-                                    && inFlightSteerAvailabilitySnapshot.available,
+                                    && sdkPendingRecoveryAvailable,
                                 publish: agentSdkInFlightSteerCapabilityPublisher.publishPendingInputInterruptAndRunLocalId,
                                 readPublishedStateAt: localId => {
                                     const caps = session.client.getAgentStateSnapshot?.()?.capabilities;

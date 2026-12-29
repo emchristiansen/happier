@@ -11,6 +11,7 @@ import { applyTrackedSessionTurnLifecycle } from '@/daemon/sessions/applyTracked
 import type { TrackedSession } from '@/daemon/types';
 
 import type { EnhancedMode } from '../loop';
+import { createClaudeSdkPendingInputControl } from '../createClaudePendingAwareInputConsumer';
 import { Session } from '../session';
 import { claudeRemoteAgentSdk } from './claudeRemoteAgentSdk';
 import { makeMode } from './claudeRemoteAgentSdk.testkit';
@@ -304,11 +305,12 @@ describe('claudeRemoteAgentSdk result turn ownership (composed through daemon ad
     });
 });
 
-function createInputQueue() {
+function createInputQueue(bindPendingBatchRiders?: () => void) {
     const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
     const consumer = createSessionProviderInputConsumer({
         messageQueue: queue,
         session: {
+            ...(bindPendingBatchRiders ? { bindPendingBatchRiders } : {}),
             waitForProviderInputAdmission: async signal => !signal.aborted,
             waitForPendingEligibilityUpdate: signal => new Promise<boolean>(resolve => {
                 signal?.addEventListener('abort', () => resolve(false), { once: true });
@@ -329,6 +331,8 @@ describe('queued input after the main Claude result', () => {
         const controller = new AbortController();
         const ready = vi.fn();
         const delivered = vi.fn();
+        const boundary = createDeferred<void>();
+        const resume = createDeferred<void>();
         let reads = 0;
         const { queue, consumer } = createInputQueue();
         const stop = createDeferred<void>();
@@ -344,6 +348,8 @@ describe('queued input after the main Claude result', () => {
                 if (scenario !== 'background agent') {
                     // An unattributed boundary reaches the ordered loop after a steer was submitted.
                     yield result;
+                    yield { type: 'system', subtype: 'status', session_id, status: null };
+                    await resume.promise;
                     yield start;
                     if (scenario === 'tool turn') {
                         yield { ...root, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tool', name: 'Read', input: {} }] } };
@@ -355,7 +361,6 @@ describe('queued input after the main Claude result', () => {
                     yield { ...start, isSidechain: true };
                     yield { ...root, isSidechain: true, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'child-tool', name: 'Read', input: {} }] } };
                 }
-                yield { type: 'system', subtype: 'status', session_id, status: null };
                 const next = await Promise.race([input.next(), stop.promise]);
                 if (next && !next.done) delivered(next.value.message.content);
             },
@@ -368,22 +373,33 @@ describe('queued input after the main Claude result', () => {
             onSessionFound() {}, onReady: ready,
             onMessage(message) {
                 if (message.type === 'system' && String(message.subtype) === 'status') {
-                    queue.pushClaimed('ordinary', makeMode(), {
-                        userMessageLocalId: 'ordinary', providerAcceptancePending: true, pendingProviderAction: 'send',
-                        pendingRequestedAction: { v: 1, kind: 'enqueue' },
-                    });
+                    boundary.resolve();
                 }
             },
             nextMessage: async (selection) => {
                 if (++reads === 1) return { message: 'initial', mode: makeMode() };
                 if (reads === 2 && scenario !== 'background agent') return { message: 'follow-up', mode: makeMode(), pendingProviderAction: 'steer' };
+                if (reads === (scenario === 'background agent' ? 2 : 3)) {
+                    queue.pushClaimed('ordinary', makeMode(), {
+                        userMessageLocalId: 'ordinary', providerAcceptancePending: true, pendingProviderAction: 'send',
+                        pendingRequestedAction: { v: 1, kind: 'enqueue' },
+                    });
+                }
                 return consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
             },
         });
         try {
+            if (scenario !== 'background agent') {
+                await boundary.promise;
+                expect(ready).not.toHaveBeenCalled();
+                expect(queue.claimedRowLocalIds()).toEqual(['ordinary']);
+                resume.resolve();
+            }
             await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith([{ type: 'text', text: 'ordinary' }]));
-            expect(ready).toHaveBeenCalledTimes(scenario === 'background agent' ? 1 : 2);
+            expect(ready).toHaveBeenCalledTimes(1);
+            expect(delivered).toHaveBeenCalledTimes(1);
         } finally {
+            resume.resolve();
             controller.abort();
             stop.resolve();
             await runner;
@@ -438,6 +454,179 @@ it('feeds both conditional sends claimed at idle into a live SDK turn before its
         expect(queue.size()).toBe(0);
     } finally {
         controller.abort();
+        stop.resolve();
+        await runner;
+    }
+});
+
+const root = { session_id: 'native', parent_tool_use_id: null };
+const terminal = { ...root, type: 'result', subtype: 'success', stop_reason: 'end_turn', queued_turn_count: 0 };
+const readTool = { ...root, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: {} }] } };
+
+it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a root turn cancels metadata reconciliation with a %s rider', async kind => {
+    const bind = vi.fn();
+    const { queue, consumer } = createInputQueue(bind);
+    const controller = new AbortController();
+    const reconciling = createDeferred<void>();
+    const finishTool = createDeferred<void>();
+    const stop = createDeferred<void>();
+    const accepted: string[] = [];
+    const received: unknown[] = [];
+    const mode = makeMode();
+    const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+        async *[Symbol.asyncIterator]() {
+            const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+            await input.next();
+            yield { type: 'system', subtype: 'init', session_id: root.session_id };
+            yield terminal;
+            await Promise.race([reconciling.promise, stop.promise]);
+            yield readTool;
+            for (let i = 0; i < 2; i++) {
+                if (i === 1 && kind === 'enqueue') {
+                    await finishTool.promise;
+                    yield terminal;
+                }
+                const step = await Promise.race([input.next(), stop.promise]);
+                if (!step || step.done) return;
+                received.push(step.value.message.content);
+                yield step.value;
+            }
+            await stop.promise;
+        },
+        close() {},
+    })) as unknown as CreateQuery;
+    let initial = true;
+    const ready = vi.fn();
+    const runner = claudeRemoteAgentSdk({
+        sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+        signal: controller.signal, createQuery, onReady: ready, onMessage() {}, onSessionFound() {},
+        canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+        onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
+        nextMessage: async selection => {
+            if (initial) { initial = false; return { message: 'initial', mode }; }
+            const idle = selection?.accepts('send') && ready.mock.calls.length === 1;
+            if (idle) {
+                for (const id of ['first', 'second']) {
+                    queue.pushClaimed(id, mode, {
+                        userMessageLocalId: id, providerAcceptancePending: true, pendingProviderAction: 'send',
+                        pendingRequestedAction: { v: 1, kind: id === 'first' ? 'steer_if_active' : kind },
+                    });
+                }
+            }
+            return consumer.waitForNextInput({
+                abortSignal: controller.signal, ...(selection ? { selection } : {}),
+                onMetadataUpdate: idle ? () => { reconciling.resolve(); return stop.promise; } : null,
+            });
+        },
+    });
+    try {
+        if (kind === 'enqueue') {
+            await vi.waitFor(() => expect(accepted).toEqual(['first']));
+            expect(queue.claimedRowLocalIds()).toEqual(['second']);
+            finishTool.resolve();
+        }
+        await vi.waitFor(() => expect(accepted).toEqual(['first', 'second']));
+        expect(ready).toHaveBeenCalledTimes(kind === 'enqueue' ? 2 : 1);
+        expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
+        expect(bind).not.toHaveBeenCalled();
+        expect(queue.size()).toBe(0);
+    } finally {
+        controller.abort();
+        finishTool.resolve();
+        stop.resolve();
+        await runner;
+    }
+});
+
+it.each(['before admission', 'before terminal', 'before dequeue', 'during preparation'])('protects a Read starting %s from SDK pending recovery', async timing => {
+    const { queue, consumer } = createInputQueue();
+    const controller = new AbortController();
+    const stop = createDeferred<void>();
+    const prepare = createDeferred<void>();
+    const toolStarted = createDeferred<void>();
+    const finishTool = createDeferred<void>();
+    const interrupt = vi.fn(async () => {});
+    const accepted: string[] = [];
+    const mode = makeMode();
+    const recoverFirst = timing === 'during preparation' || timing === 'before dequeue';
+    const checkedTerminal = createDeferred<void>();
+    let available = false;
+    const control = createClaudeSdkPendingInputControl({
+        queue, sessionId: 'session', isAvailable: () => available, publish() {}, readPublishedStateAt: () => 42,
+    });
+    const request = { sessionId: 'session', localId: 'waiting', expectedStateAtMs: 42 };
+    const admit = () => control.interruptPendingInputAndRun(request);
+    const enqueue = () => queue.pushClaimed('waiting', mode, {
+        userMessageLocalId: 'waiting', providerAcceptancePending: true, pendingProviderAction: 'send',
+    });
+    const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+        async *[Symbol.asyncIterator]() {
+            const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+            await input.next();
+            yield { type: 'system', subtype: 'init', session_id: root.session_id };
+            if (timing === 'before terminal') yield readTool;
+            yield terminal;
+            yield { ...root, type: 'system', subtype: 'status', status: null };
+            if (recoverFirst) await Promise.race([prepare.promise, stop.promise]);
+            if (timing !== 'before terminal') yield readTool;
+            await finishTool.promise;
+            yield { ...root, type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read', content: 'ok' }] } };
+            if (timing !== 'before terminal') yield terminal;
+            const step = await Promise.race([input.next(), stop.promise]);
+            if (step && !step.done) yield step.value;
+            await stop.promise;
+        },
+        interrupt, close() {},
+    })) as unknown as CreateQuery;
+    let initial = true;
+    let admitted = false;
+    const runner = claudeRemoteAgentSdk({
+        sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+        signal: controller.signal, createQuery, onReady() {}, onSessionFound() {},
+        onMessage(message) {
+            if (message.type === 'assistant') toolStarted.resolve();
+            if (message.type === 'system' && String(message.subtype) === 'status') checkedTerminal.resolve();
+        },
+        onPendingInputRecoveryAvailabilityChange(value: boolean) { available = value; },
+        canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+        onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
+        nextMessage: async selection => {
+            if (initial) { initial = false; return { message: 'initial', mode }; }
+            if (recoverFirst && selection?.accepts('send') && !admitted) {
+                enqueue();
+                admitted = admit().ok;
+                if (timing === 'before dequeue') {
+                    prepare.resolve();
+                    await toolStarted.promise;
+                }
+            }
+            const batch = await consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
+            if (!batch) return null;
+            return { ...batch, prepareForProvider: async () => {
+                prepare.resolve();
+                await toolStarted.promise;
+                return async () => batch;
+            } };
+        },
+    });
+    try {
+        await checkedTerminal.promise;
+        if (recoverFirst) await vi.waitFor(() => expect(admitted).toBe(true));
+        await toolStarted.promise;
+        if (!recoverFirst) {
+            enqueue();
+            expect(admit()).toMatchObject({ ok: false, status: 'not_safe' });
+        }
+        expect(available).toBe(false);
+        expect(accepted).toEqual([]);
+        finishTool.resolve();
+        await vi.waitFor(() => expect(accepted).toEqual(['waiting']));
+        expect(interrupt).not.toHaveBeenCalled();
+        expect(queue.size()).toBe(0);
+    } finally {
+        controller.abort();
+        toolStarted.resolve();
+        finishTool.resolve();
         stop.resolve();
         await runner;
     }

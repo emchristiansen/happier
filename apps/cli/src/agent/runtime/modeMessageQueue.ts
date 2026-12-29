@@ -36,6 +36,7 @@ export type MessageQueueBatch<Mode, Message> = {
    * carrier's in the session client (`bindPendingBatchRiders`). Absent for every other batch.
    */
   riderLocalIds?: string[];
+  pendingIdleRecovery?: boolean;
   providerAcceptancePending?: boolean;
   pendingProviderAction?: PendingProviderAction;
   pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
@@ -59,6 +60,7 @@ type QueueItem<Mode, Message> = {
   message: Message;
   mode: Mode;
   modeHash: string;
+  pendingIdleRecovery?: boolean;
   isolate: boolean;
   userMessageSeq: number | null;
   userMessageLocalIds: string[];
@@ -453,6 +455,7 @@ export class MessageQueue2<Mode, Message = string> {
   interruptAndRunClaimedHead(localId: string): boolean {
     if (this.interruptibleClaimedHead() !== localId) return false;
     this.queue[0].pendingProviderAction = 'interrupt_and_send';
+    this.queue[0].pendingIdleRecovery = true;
     if (this.waiter && this.hasEligibleMessages(this.waiter.accepts)) this.settleWaiter(true);
     return true;
   }
@@ -485,6 +488,10 @@ export class MessageQueue2<Mode, Message = string> {
       if (
         next.modeHash !== carrier.modeHash
         || next.pendingProviderAction !== carrier.pendingProviderAction
+        // A cancellable selector may have to choose again after metadata reconciliation.
+        // Keep conditional sends independently selectable until the provider takes them.
+        || (accepts && carrier.pendingProviderAction === 'send'
+          && (carrier.pendingRequestedAction?.kind === 'steer_if_active' || next.pendingRequestedAction?.kind === 'steer_if_active'))
         || (accepts && !accepts(next.pendingProviderAction, next.pendingRequestedAction))
         || !this.isBatchableClaimedRow(next)
       ) break;
@@ -576,6 +583,7 @@ export class MessageQueue2<Mode, Message = string> {
       providerAcceptancePending,
       ...(firstItem.providerPromptMeta == null ? {} : { providerPromptMeta: firstItem.providerPromptMeta }),
       ...(pendingProviderAction ? { pendingProviderAction } : {}),
+      ...(firstItem.pendingIdleRecovery ? { pendingIdleRecovery: true } : {}),
       ...(firstItem.pendingRequestedAction ? { pendingRequestedAction: firstItem.pendingRequestedAction } : {}),
     };
   }
