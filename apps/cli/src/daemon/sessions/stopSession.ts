@@ -1,6 +1,9 @@
-import type { StopSessionRequestSource } from '@happier-dev/protocol';
 import type { ChildProcess } from 'node:child_process';
+import { processInstanceFingerprintMatches, readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
+import { processInstanceFingerprintsProveDifferentInstances } from '../processInstanceFingerprintEvidence';
+import { readDaemonOwnedRunnerProcessGroupLeader, waitForOwnedRunnerProcessGroupEmpty } from './daemonOwnedRunnerProcessGroup';
 import { logger } from '@/ui/logger';
+import type { StopSessionRequestSource } from '@happier-dev/protocol';
 import { spawnBackgroundSync } from '@happier-dev/cli-common/process';
 import type { TerminalHostAdapter } from '@/integrations/terminalHost/_types';
 import type { TerminalHostRegistry } from '@/integrations/terminalHost/registry';
@@ -9,6 +12,7 @@ import {
   readTerminalAttachmentState,
   removeTerminalAttachmentInfo,
   type BoundTerminalAttachmentInfo,
+  type BorrowedTerminalAttachmentInfo,
   type ExactTerminalAttachmentInfo,
   type LegacyTerminalAttachmentInfo,
   type TerminalAttachmentReadState,
@@ -18,32 +22,37 @@ import {
   executeTerminalHostDisposition,
 } from '@/terminal/attachment/terminalHostDisposition';
 import { buildLegacyTerminalAttachmentHostHandle } from '@/terminal/attachment/legacyTerminalAttachmentHandle';
+import { isTerminalMode } from '@/terminal/runtime/terminalConfig';
 import { evaluateTerminalHostLivenessForRecovery } from '@/integrations/terminalHost/livenessPolicy';
 import { configuration } from '@/configuration';
-import {
-  killProcessTree,
-  killProcessTreeGuarded,
-  type ProcessTreeRootIdentity,
-} from '@/agent/runtime/process/killProcessTree';
+import { isProcessTreeTerminationIncomplete, killProcessTree, killProcessTreeGuarded, type ProcessTreeRootIdentity } from '@/agent/runtime/process/killProcessTree';
 
-import {
-  processInstanceFingerprintMatches,
-  readProcessInstanceFingerprintSync,
-} from '@happier-dev/cli-common/processInstance';
-import { processInstanceFingerprintsProveDifferentInstances } from '../processInstanceFingerprintEvidence';
 import { isPidSafeHappySessionProcess } from '../pidSafety';
+import { isPidAliveBySignal } from '../processRunState';
+import { listSessionMarkers } from '../sessionRegistry';
+import {
+  isTrackedSessionRunnerCurrent,
+  readTrackedSessionRunner,
+  resolveTrackedSessionRunnerSignalTarget,
+} from '../sessionRunnerProcessIdentity';
 import { resolveTrackedSessionTerminalPresentation } from './resolveTrackedSessionTerminalPresentation';
 import type { TrackedSession } from '../types';
-import { readDaemonOwnedRunnerProcessGroupLeader, waitForOwnedRunnerProcessGroupEmpty } from './daemonOwnedRunnerProcessGroup';
 import { recordTerminalHostKillAudit } from '@/daemon/sessionKillAudit';
 import {
   incompleteStopSession,
   type StopSessionIncompleteReason,
   type StopSessionResult,
 } from './stopSessionContract';
+import type { StrandedTerminalAttachment } from './recoverStrandedTerminalControlServiceability';
 import {
   type ExactTerminalControlServiceabilityRetirement,
 } from './retireTerminalControlServiceability';
+
+export type StopSessionOptions = Readonly<{
+  exactRunner?: ExactStopRunner;
+  source?: StopSessionRequestSource;
+  transport?: 'machine_rpc' | 'local_http' | 'internal' | 'marker_fallback';
+}>;
 
 function mapDispositionFailureReason(
   reason: 'legacy_attachment' | 'attachment_mismatch' | 'missing_topology_proof' | 'disposition_in_progress' | 'destroy_failed' | 'retirement_failed' | 'descriptor_retirement_failed',
@@ -105,8 +114,9 @@ async function taskkillWindowsDaemonChild(params: Readonly<{
   pid: number;
   session: TrackedSession;
   normalizedSessionId: string;
+  isCurrent: () => boolean;
   logPidReuseRefusal: (message: string) => void;
-  readExactRunnerIdentity?: ExactRunnerIdentityReader;
+  recordKillAudit: typeof recordTerminalHostKillAudit;
 }>): Promise<boolean> {
   if (!isTrackedChildStillLiveForPid(params.session, params.pid)) {
     params.logPidReuseRefusal(`[DAEMON RUN] Refusing to taskkill PID ${params.pid} for session ${params.normalizedSessionId} (tracked child is no longer live)`);
@@ -118,17 +128,12 @@ async function taskkillWindowsDaemonChild(params: Readonly<{
     expectedProcessCommandHash: params.session.processCommandHash,
     expectedProcessInstanceFingerprint: params.session.processInstanceFingerprint,
   });
-  if (!safe) {
+  if (!safe || !params.isCurrent() || !isTrackedChildStillLiveForPid(params.session, params.pid)) {
     params.logPidReuseRefusal(`[DAEMON RUN] Refusing to taskkill PID ${params.pid} for session ${params.normalizedSessionId} (PID reuse safety)`);
     return false;
   }
-  // The safety check above awaited; an exact runner must still hold immediately before taskkill.
-  if (params.readExactRunnerIdentity && params.readExactRunnerIdentity(params.pid) !== 'same') {
-    params.logPidReuseRefusal(`[DAEMON RUN] Refusing to taskkill PID ${params.pid} for session ${params.normalizedSessionId} (exact runner instance changed)`);
-    return false;
-  }
 
-  recordTerminalHostKillAudit({
+  params.recordKillAudit({
     actor: 'daemon.stop-session',
     reason: 'stop-session',
     sessionId: params.normalizedSessionId,
@@ -149,119 +154,108 @@ async function taskkillWindowsDaemonChild(params: Readonly<{
 }
 
 async function forceKillTrackedRunner(params: Readonly<{
-  pid: number;
+  exactRunner?: ExactStopRunner;
+  readExactRunnerIdentity?: ExactRunnerIdentityReader;
+  logWarning: (message: string) => void;
+  trackingPid: number;
   expectedSession: TrackedSession;
+  expectedRunner: ReturnType<typeof readTrackedSessionRunner>;
   pidToTrackedSession: ReadonlyMap<number, TrackedSession>;
   normalizedSessionId: string;
   logPidReuseRefusal: (message: string) => void;
-  logWarning: (message: string, ...args: unknown[]) => void;
-  exactRunner?: ExactStopRunner;
-  readExactRunnerIdentity?: ExactRunnerIdentityReader;
-}>): Promise<ForcedRunnerKillResult> {
-  const currentSession = params.pidToTrackedSession.get(params.pid);
-  if (currentSession !== params.expectedSession) {
+  recordKillAudit: typeof recordTerminalHostKillAudit;
+}>): Promise<'requested' | 'refused' | 'incomplete'> {
+  const isCurrent = () => params.pidToTrackedSession.get(params.trackingPid) === params.expectedSession
+    && isTrackedSessionRunnerCurrent(params.expectedSession, params.expectedRunner);
+  const runner = resolveTrackedSessionRunnerSignalTarget(params.expectedSession);
+  if (!runner || !isCurrent()) {
     params.logPidReuseRefusal(
-      `[DAEMON RUN] Refusing to SIGKILL PID ${params.pid} for session ${params.normalizedSessionId} (tracked runner identity changed)`,
+      `[DAEMON RUN] Refusing to SIGKILL PID ${params.expectedRunner.pid} for session ${params.normalizedSessionId} (tracked runner identity changed)`,
     );
-    return 'not_signaled';
+    return 'refused';
   }
 
-  const safe = await isPidSafeHappySessionProcess(params.exactRunner
-    ? { pid: params.pid, expectedProcessInstanceFingerprint: params.exactRunner.processInstanceFingerprint }
-    : {
-        pid: params.pid,
-        expectedProcessCommandHash: params.expectedSession.processCommandHash,
-        expectedProcessInstanceFingerprint: params.expectedSession.processInstanceFingerprint,
-      });
-  if (!safe || params.pidToTrackedSession.get(params.pid) !== params.expectedSession) {
+  const safe = await isPidSafeHappySessionProcess({
+    pid: runner.pid,
+    expectedProcessCommandHash: runner.processCommandHash,
+    expectedProcessInstanceFingerprint: params.exactRunner?.processInstanceFingerprint ?? runner.processInstanceFingerprint,
+  });
+  if (!safe || !isCurrent() || (params.exactRunner && (
+    runner.pid !== params.exactRunner.pid || !holdsOwnedProcessGroupLeader(params.expectedSession, params.exactRunner)
+  ))) {
     params.logPidReuseRefusal(
-      `[DAEMON RUN] Refusing to SIGKILL PID ${params.pid} for session ${params.normalizedSessionId} (PID reuse safety)`,
+      `[DAEMON RUN] Refusing to SIGKILL PID ${runner.pid} for session ${params.normalizedSessionId} (PID reuse safety)`,
     );
-    return 'not_signaled';
+    return 'refused';
   }
 
-  recordTerminalHostKillAudit({
+  params.recordKillAudit({
     actor: 'daemon.stop-session',
     reason: 'stop-session-timeout',
     sessionId: params.normalizedSessionId,
-    runnerPid: params.pid,
+    runnerPid: runner.pid,
     zellijName: null,
     signal: 'SIGKILL',
     callSite: 'daemon.sessions.stopSession.pid',
   });
 
-  const readExactRunnerIdentity = params.readExactRunnerIdentity;
   if (process.platform === 'win32') {
-    if (readExactRunnerIdentity && readExactRunnerIdentity(params.pid) !== 'same') return 'exact_runner_incomplete';
-    const result = spawnBackgroundSync('taskkill', ['/F', '/T', '/PID', String(params.pid)], { stdio: 'ignore' });
+    if (params.readExactRunnerIdentity && params.readExactRunnerIdentity(runner.pid) !== 'same') return 'incomplete';
+    const result = spawnBackgroundSync('taskkill', ['/F', '/T', '/PID', String(runner.pid)], { stdio: 'ignore' });
     if ((result.status ?? 1) !== 0) {
       logger.debug(
-        `[DAEMON RUN] Forced taskkill failed for session ${params.normalizedSessionId} (pid=${params.pid})`,
+        `[DAEMON RUN] Forced taskkill failed for session ${params.normalizedSessionId} (pid=${runner.pid})`,
       );
-      return 'not_signaled';
+      return 'refused';
     }
     logger.debug(
-      `[DAEMON RUN] Forced taskkill requested for session process tree ${params.normalizedSessionId} (pid=${params.pid})`,
+      `[DAEMON RUN] Forced taskkill requested for session process tree ${params.normalizedSessionId} (pid=${runner.pid})`,
     );
-    return 'signaled';
+    return 'requested';
   }
 
-  const root = params.expectedSession.startedBy === 'daemon' && params.expectedSession.childProcess
-    ? params.expectedSession.childProcess
-    : null;
-  if (root && !isTrackedChildStillLiveForPid(params.expectedSession, params.pid)) {
-    return 'not_signaled';
-  }
-  // Only the daemon's own runner spawn (`detached: true`) makes the runner lead its own process
-  // group; a reattached, tmux, hosted-terminal or terminal-started runner is a bare PID here.
-  const processGroup = root ? 'owned' as const : undefined;
   try {
-    if (!readExactRunnerIdentity) {
-      // An ordinary Stop keeps best-effort cleanup; `snapshot` coverage guarantees no whole tree.
-      const { coverage } = await killProcessTree(root ?? { pid: params.pid }, { graceMs: 1, processGroup });
-      logger.debug(
-        `[DAEMON RUN] Forced process-tree termination of session ${params.normalizedSessionId} (pid=${params.pid}) reached ${coverage} coverage`,
-      );
-    } else {
-      // An exact runner's root is signalled only while it is still that incarnation: the helper awaits
-      // between signals, and a reused pid must never receive the escalation.
-      const outcome = await killProcessTreeGuarded(root ?? { pid: params.pid }, {
-        graceMs: 1,
-        processGroup,
-        readRootIdentity: () => readExactRunnerIdentity(params.pid),
-      });
-      if (outcome !== 'completed') {
-        params.logWarning(
-          `[DAEMON RUN] Exact-runner forced Stop for session ${params.normalizedSessionId} stopped signalling PID ${params.pid} (${outcome}); Stop is incomplete`,
-        );
-        return 'exact_runner_incomplete';
+    if (params.expectedSession.startedBy === 'daemon' && params.expectedSession.childProcess?.pid === runner.pid) {
+      if (!isTrackedChildStillLiveForPid(params.expectedSession, runner.pid)) {
+        return 'refused';
       }
+      const readIdentity = params.readExactRunnerIdentity;
+      if (readIdentity) {
+        const outcome = await killProcessTreeGuarded(params.expectedSession.childProcess, {
+          graceMs: 1,
+          processGroup: 'owned',
+          readRootIdentity: () => readIdentity(runner.pid),
+        });
+        if (outcome !== 'completed') {
+          params.logWarning(
+            `[DAEMON RUN] Exact-runner forced Stop for session ${params.normalizedSessionId} stopped signalling PID ${runner.pid} (${outcome}) and remains incomplete`,
+          );
+          return 'incomplete';
+        }
+      } else {
+        await killProcessTree(params.expectedSession.childProcess, { graceMs: 1, processGroup: 'owned' });
+      }
+    } else {
+      await killProcessTree(runner.processInstanceFingerprint
+        ? { pid: runner.pid, processInstanceFingerprint: runner.processInstanceFingerprint }
+        : { pid: runner.pid }, { graceMs: 1 });
     }
     logger.debug(
-      `[DAEMON RUN] Requested forced process-tree termination for session ${params.normalizedSessionId} (pid=${params.pid})`,
+      `[DAEMON RUN] Requested forced process-tree termination for session ${params.normalizedSessionId} (pid=${runner.pid})`,
     );
-    return 'signaled';
+    return 'requested';
   } catch (error) {
     logger.debug(
-      `[DAEMON RUN] Failed to force-kill session ${params.normalizedSessionId} (pid=${params.pid}):`,
+      `[DAEMON RUN] Failed to force-kill session ${params.normalizedSessionId} (pid=${runner.pid}):`,
       error,
     );
-    // An exact runner's cleanup that could not be verified (for example, members of its group outlived
-    // its root) is incomplete; a later exit probe of the root PID alone must not count it as stopped.
-    return readExactRunnerIdentity ? 'exact_runner_incomplete' : 'not_signaled';
+    return params.exactRunner || isProcessTreeTerminationIncomplete(error) ? 'incomplete' : 'refused';
   }
 }
 
-/**
- * `exact_runner_incomplete`: the exact runner's root stopped being identifiable or became another
- * process during forced escalation, or its owned process group could no longer be validated, so it
- * was sent nothing further; or its termination could not be verified. That is never completed cleanup.
- */
 // After the root exits, its process-group members normally finish their own SIGTERM handling shortly.
 const EXACT_RUNNER_GROUP_EXIT_TIMEOUT_MS = 3_000;
 const EXACT_RUNNER_GROUP_EXIT_POLL_MS = 25;
-
-type ForcedRunnerKillResult = 'signaled' | 'not_signaled' | 'exact_runner_incomplete';
 
 /**
  * The one runner incarnation a replacement Stop may signal. Stop refuses, signalling nothing, unless
@@ -276,32 +270,30 @@ export type ExactStopRunner = Readonly<{
    */
   ownedProcessGroupLeader: ChildProcess;
 }>;
-export type StopSessionOptions = Readonly<{ source?: StopSessionRequestSource; transport?: 'machine_rpc' | 'local_http' | 'internal' | 'marker_fallback' }>;
-
-function selectTrackedRunnersForStop(
-  pidToTrackedSession: ReadonlyMap<number, TrackedSession>,
-  normalizedSessionId: string,
-): Readonly<{ pidsToStop: number[]; expectedTrackedSessionsByPid: Map<number, TrackedSession> }> {
+function selectTrackedRunnersForStop(pidToTrackedSession: ReadonlyMap<number, TrackedSession>, normalizedSessionId: string) {
   const isPidFallback = normalizedSessionId.startsWith('PID-');
   const fallbackPid = isPidFallback ? Number.parseInt(normalizedSessionId.replace('PID-', ''), 10) : NaN;
-  const pidsToStop: number[] = [];
-  const expectedTrackedSessionsByPid = new Map<number, TrackedSession>();
-  for (const [pid, session] of pidToTrackedSession.entries()) {
+
+  const matchesTrackedSession = (pid: number, session: TrackedSession): boolean => {
     const happySessionId = typeof session.happySessionId === 'string' ? session.happySessionId : '';
-    const existingSessionId =
-      session.spawnOptions && typeof (session.spawnOptions as any).existingSessionId === 'string'
-        ? String((session.spawnOptions as any).existingSessionId).trim()
-        : '';
-    const matches =
+    const existingSessionId = typeof session.spawnOptions?.existingSessionId === 'string'
+      ? session.spawnOptions.existingSessionId.trim()
+      : '';
+    return (
       happySessionId === normalizedSessionId ||
       existingSessionId === normalizedSessionId ||
-      (isPidFallback && Number.isFinite(fallbackPid) && pid === fallbackPid);
-    if (matches) {
+      (isPidFallback && Number.isFinite(fallbackPid) && pid === fallbackPid)
+    );
+  };
+  const pidsToStop: number[] = [];
+  const expectedByTrackingPid = new Map<number, { session: TrackedSession; runner: ReturnType<typeof readTrackedSessionRunner> }>();
+  for (const [pid, session] of pidToTrackedSession.entries()) {
+    if (matchesTrackedSession(pid, session)) {
       pidsToStop.push(pid);
-      expectedTrackedSessionsByPid.set(pid, session);
+      expectedByTrackingPid.set(pid, { session, runner: readTrackedSessionRunner(session) });
     }
   }
-  return { pidsToStop, expectedTrackedSessionsByPid };
+  return { isPidFallback, matchesTrackedSession, expectedByTrackingPid, pidsToStop };
 }
 
 /** Whether a Stop of this session would signal exactly the named runner and no other process. */
@@ -346,18 +338,16 @@ export function createStopSession(params: Readonly<{
   }>) => Promise<ExactTerminalControlServiceabilityRetirement | void>;
   recoverStrandedTerminalControlServiceability?: (input: Readonly<{
     sessionId: string;
-    expectedAttachmentId?: string;
+    expectedAttachment?: StrandedTerminalAttachment;
   }>) => Promise<StopSessionResult | null>;
   expectedTerminalAttachmentId?: string;
   /** Marker fallback must positively prove plain topology when no attachment descriptor exists. */
   requireTerminalTopologyProof?: boolean;
   /** Exact persisted topology for reconstructed dead-runner candidates not represented by spawn options. */
-  provenTerminalHostKindsByPid?: ReadonlyMap<number, TerminalHostAdapter['kind']>;
-  /** Process-instance reader for exact-runner Stop; the daemon's own reader by default. */
   readProcessInstanceFingerprint?: (pid: number) => string | null;
-  /** Liveness check for exact-runner Stop; `process.kill(pid, 0)` by default. */
   isProcessAlive?: (pid: number) => boolean;
-}>): (sessionId: string, options?: StopSessionOptions & Readonly<{ exactRunner?: ExactStopRunner }>) => Promise<StopSessionResult> {
+  provenTerminalHostKindsByPid?: ReadonlyMap<number, TerminalHostAdapter['kind']>;
+}>): (sessionId: string, options?: StopSessionOptions) => Promise<StopSessionResult> {
   const { pidToTrackedSession } = params;
   const readProcessInstanceFingerprint = params.readProcessInstanceFingerprint ?? readProcessInstanceFingerprintSync;
   const isProcessAlive = params.isProcessAlive ?? isProcessAliveDefault;
@@ -365,13 +355,22 @@ export function createStopSession(params: Readonly<{
   const logWarning = params.logWarning ?? ((message: string, ...args: unknown[]): void => logger.warn(message, ...args));
 
   // Stop a session by sessionId or PID fallback
-  return async (sessionId: string, options?: StopSessionOptions & Readonly<{ exactRunner?: ExactStopRunner }>): Promise<StopSessionResult> => {
+  return async (sessionId: string, options: StopSessionOptions = {}): Promise<StopSessionResult> => {
     const stopStartedAtMs = Date.now();
+    const requestContext = {
+      requestSource: options.source ?? null,
+      requestTransport: options.transport ?? 'internal',
+    };
+    logger.infoFile('[DAEMON STOP] Attempting Stop', { event: 'session_stop_attempt', sessionId, ...requestContext });
+    const recordKillAudit: typeof recordTerminalHostKillAudit = (record) => {
+      recordTerminalHostKillAudit({ ...record, ...requestContext });
+    };
     logger.debug(`[DAEMON RUN] Attempting to stop session ${sessionId}`);
 
     const normalizedSessionId = String(sessionId ?? '').trim();
     if (!normalizedSessionId) return incompleteStopSession('invalid_session_id');
-    const isPidFallback = normalizedSessionId.startsWith('PID-');
+    const { isPidFallback, matchesTrackedSession, expectedByTrackingPid, pidsToStop } =
+      selectTrackedRunnersForStop(pidToTrackedSession, normalizedSessionId);
     const exactRunner = options?.exactRunner;
     const readExactRunnerIdentity = exactRunner
       ? createExactRunnerIdentityReader({ exactRunner, readProcessInstanceFingerprint, isProcessAlive })
@@ -386,8 +385,6 @@ export function createStopSession(params: Readonly<{
       logWarning(`[DAEMON RUN] Refusing exact-runner Stop for session ${normalizedSessionId}: PID ${exactRunner.pid} is not the daemon's own live process-group-leader spawn`);
       return incompleteStopSession('runner_signal_incomplete');
     }
-
-    const { pidsToStop, expectedTrackedSessionsByPid } = selectTrackedRunnersForStop(pidToTrackedSession, normalizedSessionId);
 
     const readAttachmentInfo = params.readAttachmentInfo ?? readTerminalAttachmentInfo;
     const readAttachmentState = params.readAttachmentState
@@ -446,12 +443,7 @@ export function createStopSession(params: Readonly<{
         logWarning(`[DAEMON RUN] Refusing to stop marker-derived session ${normalizedSessionId} without explicit terminal topology provenance`);
         return incompleteStopSession('missing_topology_proof');
       }
-      const matchedTerminalHost = terminalModes.some((mode) =>
-        mode === 'tmux'
-        || mode === 'zellij'
-        || mode === 'herdr'
-        || mode === 'windows_terminal'
-        || mode === 'windows_console');
+      const matchedTerminalHost = terminalModes.some((mode) => isTerminalMode(mode) && mode !== 'plain');
       if (!attachmentInfo && matchedTerminalHost) {
         logWarning(`[DAEMON RUN] Refusing to destroy terminal host without committed attachment identity for session ${normalizedSessionId}`);
         return incompleteStopSession('missing_attachment_identity');
@@ -467,9 +459,23 @@ export function createStopSession(params: Readonly<{
       }) ?? Promise.resolve(null);
       return await terminalHostAdaptersPromise;
     };
+    const readExitedMarkerRunnerPids = async (): Promise<readonly number[]> => {
+      try {
+        const markers = (await listSessionMarkers({ requireComplete: true }))
+          .filter((marker) => marker.happySessionId.trim() === normalizedSessionId);
+        for (const [pid, session] of pidToTrackedSession) {
+          if (matchesTrackedSession(pid, session)) return [];
+        }
+        if (markers.some((marker) => isPidAliveBySignal(marker.pid))) return [];
+        return markers.filter((marker) => marker.startedBy === 'daemon').map((marker) => marker.pid);
+      } catch (error) {
+        logWarning(`[DAEMON RUN] Could not verify persisted runner exit for session ${normalizedSessionId}`, error);
+        return [];
+      }
+    };
     const retireLegacyAttachmentAfterPositiveDeath = async (
       legacyAttachment: LegacyTerminalAttachmentInfo,
-      options: Readonly<{ runnerExitProven: boolean; trackedPids: readonly number[] }>,
+      trackedExitedRunnerPids?: readonly number[],
     ): Promise<StopSessionResult> => {
       const handle = buildLegacyTerminalAttachmentHostHandle(
         legacyAttachment,
@@ -480,15 +486,17 @@ export function createStopSession(params: Readonly<{
           || legacyAttachment.terminal.mode === 'windows_console'
           ? legacyAttachment.terminal.windows?.pid
           : undefined;
-        const exactWindowsRunnerExited = options.runnerExitProven
-          && typeof persistedWindowsPid === 'number'
-          && Number.isSafeInteger(persistedWindowsPid)
-          && persistedWindowsPid > 0
-          && options.trackedPids.includes(persistedWindowsPid);
-        if (
-          !exactWindowsRunnerExited
-          && (legacyAttachment.terminal.mode !== 'plain' || !options.runnerExitProven)
-        ) {
+        const isPlain = legacyAttachment.terminal.mode === 'plain';
+        if (!isPlain && (
+          typeof persistedWindowsPid !== 'number' || !Number.isSafeInteger(persistedWindowsPid) || persistedWindowsPid <= 0
+        )) {
+          return incompleteStopSession('legacy_attachment');
+        }
+        const exitedRunnerPids = trackedExitedRunnerPids ?? await readExitedMarkerRunnerPids();
+        const runnerExitProven = isPlain
+          ? exitedRunnerPids.length > 0
+          : exitedRunnerPids.some((pid) => pid === persistedWindowsPid);
+        if (!runnerExitProven) {
           return incompleteStopSession('legacy_attachment');
         }
       } else {
@@ -516,21 +524,69 @@ export function createStopSession(params: Readonly<{
           );
     };
 
+    const releaseBorrowedAttachment = async (
+      attachmentInfo: BorrowedTerminalAttachmentInfo,
+      options?: { requireMatchingProjection: boolean },
+    ): Promise<StopSessionResult> => {
+      const retirementStartedAtMs = Date.now();
+      const needsStrandedProof = options?.requireMatchingProjection === true;
+      const runnerTracked = () => [...pidToTrackedSession].some(([pid, session]) => matchesTrackedSession(pid, session));
+      if (needsStrandedProof && runnerTracked()) return incompleteStopSession('tracked_runner_absent');
+      let blockedRetirement: StopSessionIncompleteReason | undefined;
+      const disposition = await executeTerminalHostDisposition({
+        happyHomeDir: configuration.happyHomeDir,
+        sessionId: normalizedSessionId,
+        expectedAttachmentId: attachmentInfo.attachmentId,
+        expectedAttachmentInfo: attachmentInfo,
+        intent: { kind: 'release_borrowed_host', reason: 'explicit_user_stop' },
+        readAttachmentInfo,
+        readAttachmentState,
+        removeAttachmentInfo: params.removeAttachmentInfo ?? removeTerminalAttachmentInfo,
+        beforeDescriptorRetirement: async ({ attachmentInfo: currentAttachmentInfo }) => {
+          if (needsStrandedProof && runnerTracked()) {
+            blockedRetirement = 'tracked_runner_absent';
+            throw new Error('terminal_control_serviceability_runner_replaced');
+          }
+          const retirement = await params.retireExactTerminalControlServiceability?.({
+            happyHomeDir: configuration.happyHomeDir,
+            sessionId: normalizedSessionId,
+            attachmentInfo: currentAttachmentInfo,
+          });
+          if (needsStrandedProof && retirement === 'superseded') {
+            blockedRetirement = 'attachment_mismatch';
+            throw new Error('terminal_control_serviceability_retirement_superseded');
+          }
+        },
+      });
+      if (disposition.status !== 'retired') {
+        return incompleteStopSession(
+          blockedRetirement ?? (disposition.status === 'parked'
+            ? mapDispositionFailureReason(disposition.reason)
+            : 'terminal_attachment_descriptor_retirement_failed'),
+        );
+      }
+      await notifyExactTerminalAttachmentRetired(attachmentInfo);
+      logger.infoFile('[DAEMON STOP] Borrowed attachment retirement completed', {
+        sessionId: normalizedSessionId,
+        elapsedMs: Date.now() - retirementStartedAtMs,
+        totalElapsedMs: Date.now() - stopStartedAtMs,
+      });
+      return { status: 'stopped' };
+    };
+
     if (pidsToStop.length === 0) {
       if (attachmentInfo?.version === 1) {
-        return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo, {
-          runnerExitProven: false,
-          trackedPids: [],
-        });
+        return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo);
       }
       if (!isPidFallback && params.recoverStrandedTerminalControlServiceability) {
         try {
           const recovered = await params.recoverStrandedTerminalControlServiceability({
             sessionId: normalizedSessionId,
-            ...(attachmentInfo?.version === 2
-              ? { expectedAttachmentId: attachmentInfo.attachmentId }
-              : {}),
+            ...(attachmentInfo ? { expectedAttachment: attachmentInfo } : {}),
           });
+          if (recovered?.status === 'stopped' && attachmentInfo?.version === 3) {
+            return await releaseBorrowedAttachment(attachmentInfo, { requireMatchingProjection: true });
+          }
           if (recovered?.status === 'stopped' && attachmentInfo?.version === 2) {
             const removed = await (params.removeAttachmentInfo ?? removeTerminalAttachmentInfo)({
               happyHomeDir: configuration.happyHomeDir,
@@ -565,19 +621,27 @@ export function createStopSession(params: Readonly<{
         return incompleteStopSession('terminal_host_adapter_unavailable');
       }
     }
-    const runnersAlreadyExited = params.areTrackedRunnersExited
-      ? await params.areTrackedRunnersExited({
+    const isTrackedCandidateCurrent = (trackingPid: number): boolean => {
+      const expected = expectedByTrackingPid.get(trackingPid);
+      const current = pidToTrackedSession.get(trackingPid);
+      return Boolean(expected && current === expected.session && isTrackedSessionRunnerCurrent(current, expected.runner));
+    };
+    const observeRunnersAlreadyExited = async (trackedPids: readonly number[]) => Boolean(
+      params.areTrackedRunnersExited && trackedPids.every(isTrackedCandidateCurrent)
+      && await params.areTrackedRunnersExited({
           sessionId: normalizedSessionId,
-          trackedPids: pidsToStop,
-        }).catch(() => false)
-      : false;
+          trackedPids,
+        }).catch(() => false),
+    );
+    const runnersAlreadyExited = await observeRunnersAlreadyExited(pidsToStop);
     let stoppedAny = false;
     const signaledPids: number[] = runnersAlreadyExited ? [...pidsToStop] : [];
     const confirmedExitedPids: number[] = runnersAlreadyExited ? [...pidsToStop] : [];
     for (const pid of runnersAlreadyExited ? [] : pidsToStop) {
       const session = pidToTrackedSession.get(pid);
-      if (!session) continue;
-
+      if (!session || !isTrackedCandidateCurrent(pid)) continue;
+      const runner = resolveTrackedSessionRunnerSignalTarget(session);
+      if (!runner || (exactRunner && runner.pid !== exactRunner.pid)) continue;
       if (exactRunner && !await isPidSafeHappySessionProcess({
         pid,
         expectedProcessInstanceFingerprint: exactRunner.processInstanceFingerprint,
@@ -589,7 +653,7 @@ export function createStopSession(params: Readonly<{
       // lifecycle retires the record and its group stops being this runner's. Re-establish custody
       // synchronously at the signal itself; stale custody sends nothing, by group or by handle.
       if (exactRunner && (
-        pidToTrackedSession.get(pid) !== session
+        !isTrackedCandidateCurrent(pid)
         || !holdsOwnedProcessGroupLeader(session, exactRunner)
         || readExactRunnerIdentity?.(pid) !== 'same'
       )) {
@@ -597,14 +661,12 @@ export function createStopSession(params: Readonly<{
         continue;
       }
 
-      if (session.startedBy === 'daemon' && session.childProcess) {
+      if (session.startedBy === 'daemon' && session.childProcess?.pid === runner.pid && runner.pid === pid) {
         if (process.platform === 'win32') {
           if (await taskkillWindowsDaemonChild({
-            pid,
-            session,
-            normalizedSessionId,
-            logPidReuseRefusal,
-            ...(readExactRunnerIdentity ? { readExactRunnerIdentity } : {}),
+            pid, session, normalizedSessionId, isCurrent: () => isTrackedCandidateCurrent(pid)
+              && (!exactRunner || (holdsOwnedProcessGroupLeader(session, exactRunner) && readExactRunnerIdentity?.(pid) === 'same')),
+            logPidReuseRefusal, recordKillAudit,
           })) {
             stoppedAny = true;
             signaledPids.push(pid);
@@ -615,7 +677,7 @@ export function createStopSession(params: Readonly<{
         try {
           try {
             // Prefer killing the full process group when the daemon spawned a detached session runner.
-            recordTerminalHostKillAudit({
+            recordKillAudit({
               actor: 'daemon.stop-session',
               reason: 'stop-session',
               sessionId: normalizedSessionId,
@@ -636,7 +698,7 @@ export function createStopSession(params: Readonly<{
             // fall through
           }
 
-          recordTerminalHostKillAudit({
+          recordKillAudit({
             actor: 'daemon.stop-session',
             reason: 'stop-session',
             sessionId: normalizedSessionId,
@@ -656,46 +718,41 @@ export function createStopSession(params: Readonly<{
         continue;
       }
 
-      // PID reuse safety: verify the PID is still a Happy runner and matches the strongest persisted
-      // identity. An exact runner's instance was already verified above.
-      const safe = exactRunner !== undefined || await isPidSafeHappySessionProcess({
-        pid,
-        expectedProcessCommandHash: session.processCommandHash,
-        expectedProcessInstanceFingerprint: session.processInstanceFingerprint,
+      // PID reuse safety: verify the PID is still a Happy runner and matches the strongest persisted identity.
+      const safe = await isPidSafeHappySessionProcess({
+        pid: runner.pid,
+        expectedProcessCommandHash: runner.processCommandHash,
+        expectedProcessInstanceFingerprint: runner.processInstanceFingerprint,
       });
-      if (!safe) {
-        logPidReuseRefusal(`[DAEMON RUN] Refusing to SIGTERM PID ${pid} for session ${normalizedSessionId} (PID reuse safety)`);
+      if (!safe || !isTrackedCandidateCurrent(pid)) {
+        logPidReuseRefusal(`[DAEMON RUN] Refusing to SIGTERM PID ${runner.pid} for session ${normalizedSessionId} (PID reuse safety)`);
         continue;
       }
 
       try {
-        recordTerminalHostKillAudit({
+        recordKillAudit({
           actor: 'daemon.stop-session',
           reason: 'stop-session',
           sessionId: normalizedSessionId,
-          runnerPid: pid,
+          runnerPid: runner.pid,
           zellijName: null,
           signal: 'SIGTERM',
           callSite: 'daemon.sessions.stopSession.pid',
         });
-        process.kill(pid, 'SIGTERM');
+        process.kill(runner.pid, 'SIGTERM');
         session.stopRequestedAtMs = Date.now();
-        logger.debug(`[DAEMON RUN] Sent SIGTERM to external session PID ${pid} (${normalizedSessionId})`);
+        logger.debug(`[DAEMON RUN] Sent SIGTERM to session runner PID ${runner.pid} (${normalizedSessionId})`);
         stoppedAny = true;
         signaledPids.push(pid);
       } catch (error) {
-        logger.debug(`[DAEMON RUN] Failed to kill external session PID ${pid}:`, error);
+        logger.debug(`[DAEMON RUN] Failed to kill session runner PID ${runner.pid}:`, error);
       }
     }
 
     const unsignaledPids = pidsToStop.filter((pid) => !signaledPids.includes(pid));
     if (
       unsignaledPids.length > 0
-      && params.areTrackedRunnersExited
-      && await params.areTrackedRunnersExited({
-        sessionId: normalizedSessionId,
-        trackedPids: unsignaledPids,
-      }).catch(() => false)
+      && await observeRunnersAlreadyExited(unsignaledPids)
     ) {
       confirmedExitedPids.push(...unsignaledPids);
     }
@@ -722,34 +779,31 @@ export function createStopSession(params: Readonly<{
         `[DAEMON RUN] Timed out waiting for tracked runner exit; escalating to forced termination for session ${normalizedSessionId}`,
       );
       let forceSignaledAny = false;
+      let forceCleanupIncomplete = false;
       const exitedBeforeForcePids = new Set<number>();
       for (const pid of pidsToStop) {
-        if (
-          params.areTrackedRunnersExited
-          && await params.areTrackedRunnersExited({
-            sessionId: normalizedSessionId,
-            trackedPids: [pid],
-          }).catch(() => false)
-        ) {
+        if (await observeRunnersAlreadyExited([pid])) {
           exitedBeforeForcePids.add(pid);
           continue;
         }
-        const expectedSession = expectedTrackedSessionsByPid.get(pid);
-        if (!expectedSession) continue;
+        const expected = expectedByTrackingPid.get(pid);
+        if (!expected) continue;
         const forced = await forceKillTrackedRunner({
-          pid,
-          expectedSession,
+          logWarning,
+          trackingPid: pid,
+          ...(exactRunner && readExactRunnerIdentity ? { exactRunner, readExactRunnerIdentity } : {}),
+          expectedSession: expected.session,
+          expectedRunner: expected.runner,
           pidToTrackedSession,
           normalizedSessionId,
           logPidReuseRefusal,
-          logWarning,
-          ...(exactRunner && readExactRunnerIdentity ? { exactRunner, readExactRunnerIdentity } : {}),
+          recordKillAudit,
         });
-        // An exact runner that could not be signalled to completion is never counted as stopped,
-        // whatever a later exit wait or presence probe would conclude.
-        if (forced === 'exact_runner_incomplete') return incompleteStopSession('runner_signal_incomplete');
-        forceSignaledAny = forced === 'signaled' || forceSignaledAny;
+        forceSignaledAny ||= forced === 'requested';
+        forceCleanupIncomplete ||= forced === 'incomplete';
       }
+
+      if (forceCleanupIncomplete) return incompleteStopSession('runner_signal_incomplete');
 
       if (exitedBeforeForcePids.size === pidsToStop.length) {
         runnersExited = true;
@@ -761,10 +815,7 @@ export function createStopSession(params: Readonly<{
       } else if (params.areTrackedRunnersExited) {
         // Identity inspection may await OS discovery while the runner exits. Refusal to
         // signal remains fail-closed, but it is not a physical liveness observation.
-        runnersExited = await params.areTrackedRunnersExited({
-          sessionId: normalizedSessionId,
-          trackedPids: pidsToStop,
-        }).catch(() => false);
+        runnersExited = await observeRunnersAlreadyExited(pidsToStop);
       }
       if (!runnersExited) {
         logWarning(
@@ -788,52 +839,24 @@ export function createStopSession(params: Readonly<{
       return incompleteStopSession('runner_exit_timeout');
     }
 
+    // A reported runner can be promoted to its own tracking key while Stop is waiting.
+    // A newly tracked or promoted runner needs its own positive exit observation before host retirement.
+    if ([...pidToTrackedSession].some(([pid, session]) =>
+      !isTrackedCandidateCurrent(pid)
+      && (session.happySessionId === normalizedSessionId
+        || session.spawnOptions?.existingSessionId === normalizedSessionId
+        || pidsToStop.some((trackingPid) => expectedByTrackingPid.get(trackingPid)?.runner.pid === pid)),
+    )) {
+      return incompleteStopSession('runner_signal_incomplete');
+    }
+
     logger.infoFile('[DAEMON STOP] Runner exit proven', {
       sessionId: normalizedSessionId,
       elapsedMs: Date.now() - stopStartedAtMs,
       trackedRunnerCount: pidsToStop.length,
     });
     const retirementStartedAtMs = Date.now();
-    if (attachmentInfo?.version === 3) {
-      if (params.retireExactTerminalControlServiceability) {
-        const retirement = await params.retireExactTerminalControlServiceability({
-          happyHomeDir: configuration.happyHomeDir,
-          sessionId: normalizedSessionId,
-          attachmentInfo,
-        }).catch(() => null);
-        if (retirement === null) {
-          return incompleteStopSession('terminal_control_serviceability_retirement_failed');
-        }
-      }
-      logger.infoFile('[DAEMON STOP] Borrowed control serviceability retirement completed', {
-        sessionId: normalizedSessionId,
-        elapsedMs: Date.now() - retirementStartedAtMs,
-      });
-      const disposition = await executeTerminalHostDisposition({
-        happyHomeDir: configuration.happyHomeDir,
-        sessionId: normalizedSessionId,
-        expectedAttachmentId: attachmentInfo.attachmentId,
-        expectedAttachmentInfo: attachmentInfo,
-        intent: { kind: 'release_borrowed_host', reason: 'explicit_user_stop' },
-        readAttachmentInfo,
-        readAttachmentState,
-        removeAttachmentInfo: params.removeAttachmentInfo ?? removeTerminalAttachmentInfo,
-      });
-      if (disposition.status !== 'retired') {
-        return incompleteStopSession(
-          disposition.status === 'parked'
-            ? mapDispositionFailureReason(disposition.reason)
-            : 'terminal_attachment_descriptor_retirement_failed',
-        );
-      }
-      await notifyExactTerminalAttachmentRetired(attachmentInfo);
-      logger.infoFile('[DAEMON STOP] Borrowed attachment retirement completed', {
-        sessionId: normalizedSessionId,
-        elapsedMs: Date.now() - retirementStartedAtMs,
-        totalElapsedMs: Date.now() - stopStartedAtMs,
-      });
-      return { status: 'stopped' };
-    }
+    if (attachmentInfo?.version === 3) return await releaseBorrowedAttachment(attachmentInfo);
 
     if (attachmentInfo?.version === 2) {
       if (!terminalHostAdapterForDisposition) {
@@ -893,10 +916,10 @@ export function createStopSession(params: Readonly<{
         : incompleteStopSession('destroy_failed');
     }
     if (attachmentInfo?.version === 1) {
-      return await retireLegacyAttachmentAfterPositiveDeath(attachmentInfo, {
-        runnerExitProven: true,
-        trackedPids: pidsToStop,
-      });
+      return await retireLegacyAttachmentAfterPositiveDeath(
+        attachmentInfo,
+        Array.from(expectedByTrackingPid.values(), ({ runner }) => runner.pid),
+      );
     }
     return { status: 'stopped' };
   };

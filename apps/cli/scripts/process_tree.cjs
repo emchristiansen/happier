@@ -207,6 +207,7 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
   const known = new Set();
   const descendants = [];
   let discoveryFailed = false;
+  let discoveryErrorCode;
   try {
     for (let round = 0; round < MAX_DISCOVERY_ROUNDS; round += 1) {
       const found = await discoverNewDescendants(pid, enumerate, known);
@@ -214,12 +215,13 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
       if (round > 0 && found.length === 0) break;
       if (rootHasExited()) break;
     }
-  } catch {
+  } catch (error) {
     // Process enumeration is an external best-effort boundary. The known root must still be
     // terminated when the OS denies or transiently exhausts that boundary; making every caller
     // fail before that attempt leaves the known root alive. Afterward, missing discovery
     // remains an unverified cleanup, not successful completion.
     discoveryFailed = true;
+    discoveryErrorCode = readDiscoveryErrorCode(error);
   }
   // Discovery yields to the OS: an externally killed root may have lost its descendants.
   // Retain discovered descendants, but never signal an exited root by its stale PID.
@@ -250,8 +252,9 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
           descendants.push(...found);
           all.unshift(...found);
         }
-      } catch {
+      } catch (error) {
         discoveryFailed = true;
+        discoveryErrorCode = readDiscoveryErrorCode(error);
       }
     }
     await new Promise((r) => setTimeout(r, 25));
@@ -276,6 +279,7 @@ async function terminateProcessTree(proc, opts, enumerate, guard) {
       code: 'process_tree_termination_incomplete',
       // Keep only failure categories: native errors can contain private paths or command lines.
       discoveryFailed,
+      discoveryErrorCode,
       probeFailed,
       signallingFailed,
       groupMembersRemained,
