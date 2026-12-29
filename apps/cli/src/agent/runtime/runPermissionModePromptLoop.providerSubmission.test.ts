@@ -27,10 +27,15 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
   it('settles a terminal handoff and refuses /clear without emitting readiness for the active provider turn', async () => {
     const queue = createModeQueue();
     const mode = { permissionMode: 'default' } as const;
+    queue.push({ text: 'blocked', localId: 'blocked' }, mode, {
+      userMessageLocalId: 'blocked', providerAcceptancePending: true, pendingProviderAction: 'send',
+    });
     queue.push({ text: 'hello', localId: 'terminal-input' }, mode, { userMessageLocalId: 'terminal-input' });
     const events: string[] = [];
     const stop = new AbortController();
     const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+      waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+      canDispatchPendingProviderInput: (id: string) => id !== 'blocked',
       sendAgentMessage: vi.fn(),
       waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
     });
@@ -53,6 +58,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
         startOrLoad: async () => {},
         sendPrompt: async () => {},
         sendPromptWithMeta: async (prompt) => {
+          if (prompt.localId === 'blocked') events.push('blocked');
           prompt.onProviderPromptHandedOff?.();
           queue.push({ text: '/clear', localId: 'clear-input' }, mode, { userMessageLocalId: 'clear-input' });
         },
@@ -74,6 +80,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       formatPromptErrorMessage: String,
     });
 
+    expect(events).not.toContain('blocked');
     expect(events).toEqual(['terminal_handoff', 'command']);
     expect(session.sendAgentMessage).toHaveBeenCalledWith('pi', { type: 'message', message: 'Pi is open in the terminal' });
   });

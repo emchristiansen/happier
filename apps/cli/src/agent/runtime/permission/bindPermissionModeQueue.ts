@@ -1,3 +1,6 @@
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import type { AgentState, Metadata, PermissionMode, UserMessage } from '@/api/types';
 
 import { pushMessageToQueueWithSpecialCommands, type SpecialCommandQueue } from '@/agent/runtime/queueSpecialCommands';
@@ -106,6 +109,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   let didReplaySeedBootstrapForSteer = false;
   let currentSession = opts.session;
   let bindingGeneration = 0;
+  let bindingOwner = new PendingInputOwner();
 
   const isCurrentBinding = (session: PermissionModeQueueSessionBinding, generation: number): boolean =>
     currentSession === session && bindingGeneration === generation;
@@ -243,6 +247,11 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         await fallBackEachBeforeEffect();
         return;
       }
+      if (!admitPendingBatch(session, {
+        providerAcceptancePending: carrier.isClaimedSteer,
+        userMessageLocalIds: carrier.localId ? [carrier.localId] : [],
+        riderLocalIds,
+      })) return;
       steerReplaySeedRetirement.register(
         carrier.localId,
         settleReplaySeedOnProviderAcceptance,
@@ -290,6 +299,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         logger.infoFile('[permissionMode] In-flight provider input was rejected', {
           error, localId: carrier.localId, riderLocalIds,
         });
+        if (error instanceof ResolvedMentionContextTooLargeError) {
+          await carrier.blockPendingDelivery('payload_too_large', 'none');
+          return;
+        }
         await carrier.blockPendingDelivery('steering_unavailable');
         if (!isCurrentBinding(session, generation)) return;
         publishSteerBounceUnavailable(session);
@@ -326,6 +339,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       try {
         await sendSteer(members, batch.message.text, batch.providerPromptMeta);
       } catch (error) {
+        for (const member of members) {
+          member.custody?.dispose();
+        }
         logger.infoFile('[permissionMode] Held steer batch failed before a fallback', { error, localIds });
       }
     }
@@ -384,6 +400,8 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     const text = message.content.text;
     const didChangePermissionMode = previousPermissionMode !== resolvedMode.currentPermissionMode;
     const deliveryIdentity = resolveInFlightSteerDeliveryIdentity(session, message, deliveryInfo);
+    const custody = deliveryIdentity.localId ? session.pendingInputCustody?.(deliveryIdentity.localId) : undefined;
+    custody?.bindUntilTransfer(bindingOwner);
     const queueMode = {
       permissionMode: resolvedMode.queuePermissionMode,
       ...resolveAppendSystemPromptModeOverride(message.meta),
@@ -414,6 +432,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       try {
         pushToQueue(pendingProviderAction);
       } catch (error) {
+        if (deliveryInfo?.providerAcceptancePending) {
+          void blockPendingDelivery('runtime_disposed_before_delivery', 'none');
+        }
         logger.infoFile('[permissionMode] Failed to queue non-interrupting provider input', {
           error, localId: deliveryIdentity.localId,
         });
@@ -490,6 +511,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     }
 
     const member: SteerMember = {
+      custody,
       session,
       generation: messageBindingGeneration,
       localId: deliveryIdentity.localId,
@@ -536,8 +558,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   const bindSession = (session: PermissionModeQueueSessionBinding) => {
     bindingGeneration += 1;
     currentSession = session;
-    // Steers held for the previous Session are stale, as its other in-flight input is: they are
-    // dropped here, never batched with the new Session's rows (which may reuse their localIds).
+    // Includes the batch already dequeued for asynchronous configuration or transport.
+    bindingOwner[Symbol.dispose]();
+    bindingOwner = new PendingInputOwner();
     heldSteers.reset();
     heldSteerMembers.clear();
     session.onUserMessage((message, deliveryInfo) => handleMessage(session, message, deliveryInfo));
@@ -568,6 +591,8 @@ function publishSteerBounceUnavailable(session: PermissionModeQueueSessionBindin
 }
 
 type PermissionModeQueueSessionBinding = {
+  pendingInputCustody?: import('@/api/session/sessionClientPort').SessionClientPort['pendingInputCustody'];
+  canDispatchPendingProviderInput?: (localId: string, requireCustody?: boolean) => boolean;
   onUserMessage: (handler: (message: UserMessage, info?: SessionUserMessageDeliveryInfo) => void | Promise<void>) => void;
   updateMetadata: (updater: (current: Metadata) => Metadata) => Promise<void> | void;
   updateAgentState?: (updater: (current: AgentState) => AgentState) => Promise<void> | void;
@@ -600,6 +625,7 @@ type HeldSteer = Readonly<{ text: string }>;
 
 /** One claimed or live message on its way into the running turn, with its own fallbacks. */
 type SteerMember = Readonly<{
+  custody: import('@/agent/runtime/sessionInput/pendingInputCustody').PendingInputCustody | undefined;
   session: PermissionModeQueueSessionBinding;
   generation: number;
   localId: string | null;

@@ -1,3 +1,4 @@
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -114,6 +115,15 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
 const allLocalIds = (count: number) => Array.from({ length: count }, (_, index) => `l${index}`);
 
 describe('registerPermissionModeMessageQueueBinding (batched steers)', () => {
+  it('releases a claimed steer when its rider was already recovered', async () => {
+    const runner = steerRunner([{ text: 'first' }, { text: 'recovered' }]);
+    Object.assign(runner.session, { canDispatchPendingProviderInput: (id: string) => id !== 'l1' });
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    await vi.waitFor(() => expect(runner.blocked.length + runner.sent.length).toBeGreaterThan(0));
+    expect(runner.sent).toEqual([]);
+    expect(runner.blocked.map(row => row.localId)).toEqual(['l0']);
+  });
+
   it('sends the steers one drain pass claims as one steer, with one carrier and the rest as riders', async () => {
     const runner = steerRunner([{ text: 'first' }, { text: 'second' }, { text: 'third' }]);
     await runner.consumer.drainPending({ reason: 'active-turn' });
@@ -231,14 +241,17 @@ describe('registerPermissionModeMessageQueueBinding (batched steers)', () => {
     await runner.consumer.drainPending({ reason: 'active-turn' });
     await vi.waitFor(() => expect(runner.sent).toHaveLength(1));
     expect(runner.sent[0]).toEqual({ text: 'a', localId: 'l0', localIds: ['l0'] });
-    expect(runner.blocked).toEqual([{ localId: 'l1', reason: 'unknown' }]);
+    expect(runner.blocked).toEqual([{ localId: 'l1', reason: 'runtime_disposed_before_delivery' }]);
   });
 });
 
 describe('registerPermissionModeMessageQueueBinding (batched steers across a rebind)', () => {
   it('drops the previous Session\'s held steers and sends the new Session\'s alone, even under a reused localId', async () => {
+    const released = vi.fn();
+    const claim = new PendingInputCustody('l0', released);
     const handlers = new Map<string, (message: any, info?: any) => void | Promise<void>>();
     const makeSession = (name: string) => ({
+      pendingInputCustody: () => name === 'A' ? claim : undefined,
       onUserMessage: (fn: (message: any, info?: any) => void | Promise<void>) => { handlers.set(name, fn); },
       updateMetadata: vi.fn(async () => {}),
       blockPendingMessageDelivery: vi.fn(async () => true),
@@ -262,6 +275,7 @@ describe('registerPermissionModeMessageQueueBinding (batched steers across a reb
     binding.steerClaimPass.begin();
     await handlers.get('A')!({ role: 'user', content: { type: 'text', text: 'from A' }, localId: 'l0', meta: {} }, claimedSteer);
     binding.bindSession(sessionB);
+    expect(released).toHaveBeenCalledExactlyOnceWith('runtime_disposed_before_delivery');
     await handlers.get('B')!({ role: 'user', content: { type: 'text', text: 'from B' }, localId: 'l0', meta: {} }, claimedSteer);
     binding.steerClaimPass.end();
     await vi.waitFor(() => expect(sent).toHaveLength(1));

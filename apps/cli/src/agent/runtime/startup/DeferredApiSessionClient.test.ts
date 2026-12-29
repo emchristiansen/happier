@@ -21,6 +21,24 @@ function createMetadataStub(overrides?: Partial<Metadata>): Metadata {
 }
 
 describe('DeferredApiSessionClient', () => {
+  it('guards pending dispatch through attachment and requires observed custody when requested', async () => {
+    const deferred = new DeferredApiSessionClient({
+      placeholderSessionId: 'PID-dispatch', limits: { maxEntries: 10, maxBytes: 10_000 },
+    });
+    const client: Pick<import('@/api/session/sessionClientPort').SessionClientPort, 'canDispatchPendingProviderInput'> = deferred;
+    await deferred.attach({
+      sessionId: 'session-dispatch',
+      rpcHandlerManager: { registerHandler: vi.fn(), invokeLocal: vi.fn(async () => ({})) },
+      canDispatchPendingProviderInput: (id: string, requireCustody?: boolean) =>
+        id !== 'blocked' && (!requireCustody || id === 'owned'),
+    } as unknown as DeferredApiSessionTarget);
+    const admits = (id: string, strict = false) => client.canDispatchPendingProviderInput?.(id, strict) !== false;
+    expect(admits('blocked')).toBe(false);
+    expect(admits('waiting')).toBe(true);
+    expect(admits('waiting', true)).toBe(false);
+    expect(admits('owned', true)).toBe(true);
+  });
+
   it('admits request settlement only through its attached durable owner and rejects startup cancellation', async () => {
     const deferred = new DeferredApiSessionClient({
       placeholderSessionId: 'PID-request-settlement', limits: { maxEntries: 10, maxBytes: 10_000 },

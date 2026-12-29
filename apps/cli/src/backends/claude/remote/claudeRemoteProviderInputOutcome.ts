@@ -35,6 +35,10 @@ export function createClaudeRemoteProviderInputOutcomeBridge(client: object) {
     return readPendingLocalId(localIds[0]);
   };
   return Object.freeze({
+    observeCustody: (localIds: readonly string[]): void => {
+      const localId = readExactLocalId(localIds);
+      if (localId !== null) observe?.({ kind: 'custody_observed', localId });
+    },
     observeAccepted: (
       localIds: readonly string[] | null | undefined,
       appliedModelId?: string | null,

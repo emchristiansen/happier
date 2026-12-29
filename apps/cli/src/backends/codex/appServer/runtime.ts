@@ -424,11 +424,8 @@ type CodexAppServerPendingProviderPromptPhase =
     | Readonly<{ kind: 'submitting' }>
     /** `turn/steer` succeeded; Codex has not echoed the correlated user message yet. */
     | Readonly<{ kind: 'awaiting_echo'; steeredTurn: CodexAppServerSteeredTurn }>
-    /**
-     * The steered turn ended without the echo and the prompt was reported as
-     * effect-may-have-occurred. An exact echo for that same turn still accepts it.
-     */
-    | Readonly<{ kind: 'outcome_uncertain'; steeredTurn: CodexAppServerSteeredTurn }>
+    /** The turn ended. Only an exact echo from this producer can still settle it. */
+    | Readonly<{ kind: 'awaiting_late_echo'; steeredTurn: CodexAppServerSteeredTurn }>
     | Readonly<{ kind: 'accepted' }>;
 
 type CodexAppServerPendingProviderPrompt = CodexAppServerUndeliverablePrompt & {
@@ -458,8 +455,8 @@ function resolveAbandonedProviderPromptOutcome(
         case 'submitting':
             return 'undeliverable';
         case 'awaiting_echo':
+        case 'awaiting_late_echo':
             return 'effect_may_have_occurred';
-        case 'outcome_uncertain':
         case 'accepted':
             return 'already_reported';
         default: {
@@ -1667,10 +1664,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // decision; the committed transcript sequence may arrive later.
         const clientUserMessageId = readProviderUserMessageClientId(notificationParams);
         if (!clientUserMessageId) return null;
-        // Uncertain late steers require the exact generation/thread/turn proof
-        // in acceptLateEchoOfUncertainSteer, not this local-ID-only lookup.
+        // Late steers require the exact generation/thread/turn proof
+        // in acceptLateSteerEcho, not this local-ID-only lookup.
         const pending = findPendingProviderPromptByClientId(clientUserMessageId);
-        if (pending?.phase.kind === 'outcome_uncertain') return null;
+        if (pending?.phase.kind === 'awaiting_late_echo') return null;
         markPendingProviderPromptAccepted(pending, rawProviderTurnId, {
             retainUntilProviderUserMessageProjection: true,
         });
@@ -1679,12 +1676,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
 
     /**
      * Once a steered turn is over, the history boundary treats the turn as consumed and drops its
-     * notifications. A late user-message echo can still settle a steer already reported as
-     * uncertain, but only on its own client generation, with its exact local ID and its exact
+     * notifications. A late user-message echo can still settle a steer retained as
+     * awaiting a late echo, but only on its own client generation, with its exact local ID and its exact
      * thread and turn. The echo is used only as acceptance evidence; it is never replayed into
      * the transcript.
      */
-    const acceptLateEchoOfUncertainSteer = (
+    const acceptLateSteerEcho = (
         notificationParams: unknown,
         clientGeneration: number,
     ): void => {
@@ -1693,7 +1690,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const turnIdFromEcho = readProviderEventTurnId(notificationParams);
         if (!clientUserMessageId || !threadIdFromEcho || !turnIdFromEcho) return;
         for (const pending of pendingProviderPrompts) {
-            if (pending.phase.kind !== 'outcome_uncertain') continue;
+            if (pending.phase.kind !== 'awaiting_late_echo') continue;
             const { steeredTurn } = pending.phase;
             if (
                 steeredTurn.clientGeneration !== clientGeneration
@@ -1724,18 +1721,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
         })));
     };
 
-    /**
-     * Codex has an answered steer it never echoed, and the turn it was steered into has ended.
-     * Its effect is unknown: report it, and keep it tracked so a late echo can still accept it.
-     */
-    const reportUnechoedSteers = (prompts: Iterable<CodexAppServerPendingProviderPrompt>): void => {
-        const unechoed: CodexAppServerPendingProviderPrompt[] = [];
+    // A turn boundary closes history, but the same client can still echo the steer.
+    const retainUnechoedSteers = (prompts: Iterable<CodexAppServerPendingProviderPrompt>): void => {
         for (const pending of prompts) {
             if (pending.phase.kind !== 'awaiting_echo' || !pendingProviderPrompts.has(pending)) continue;
-            pending.phase = { kind: 'outcome_uncertain', steeredTurn: pending.phase.steeredTurn };
-            unechoed.push(pending);
+            pending.phase = { kind: 'awaiting_late_echo', steeredTurn: pending.phase.steeredTurn };
         }
-        reportPromptsEffectMayHaveOccurred(unechoed);
     };
 
     const markSteerAwaitingEcho = (
@@ -1747,7 +1738,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         pending.phase = { kind: 'awaiting_echo', steeredTurn };
         if (pendingTurn?.promise !== activeTurnAtSteer.promise) {
             // The steered turn ended while `turn/steer` was in flight; no turn end will sweep it.
-            reportUnechoedSteers([pending]);
+            retainUnechoedSteers([pending]);
         }
     };
 
@@ -3385,18 +3376,16 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         latestPendingTurnId = null;
         setThinking(false);
-        // Turn completion makes an unanswered steer uncertain, not rejected. Keep
-        // its exact generation/thread/turn correlation for a possible late echo.
-        reportUnechoedSteers(pendingProviderPrompts);
+        // Only client loss ends custody of a submitted steer without an echo.
+        retainUnechoedSteers(pendingProviderPrompts);
         if (!activeTurn) return;
+        const finished = Array.from(pendingProviderPrompts).filter(
+            pending => pending.phase.kind !== 'awaiting_late_echo',
+        );
         if (options?.error && options.emitUndeliverablePrompt === false) {
-            pendingProviderPrompts.clear();
-        } else if (options?.flushReason === 'turn-end' && !options.error) {
-            abandonPendingProviderPrompts(Array.from(pendingProviderPrompts).filter(
-                (pending) => pending.phase.kind !== 'outcome_uncertain',
-            ));
+            for (const pending of finished) pendingProviderPrompts.delete(pending);
         } else {
-            abandonAllPendingProviderPrompts();
+            abandonPendingProviderPrompts(finished);
         }
         if (options?.error) {
             // This runtime has terminalized the session turn for this failure (failed or
@@ -4007,7 +3996,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         client.registerNotificationHandler(method, (notificationParams) => {
             if (attachedClientGeneration !== clientLifecycleGeneration) return;
             if (method === 'item/started' || method === 'item/completed') {
-                acceptLateEchoOfUncertainSteer(notificationParams, attachedClientGeneration);
+                acceptLateSteerEcho(notificationParams, attachedClientGeneration);
             }
             const historyIdentityParams = (() => {
                 const record = readRecord(notificationParams);
@@ -4124,6 +4113,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         // queued, and the turn it adopts must be settled too.
                         void runBridgeWork({ operation: 'provider-exit' }, async () => {
                             if (attachedClientGeneration !== clientLifecycleGeneration) return;
+                            // Drain echoes already queued before process death. This also covers idle exits.
+                            abandonAllPendingProviderPrompts();
                             if (!pendingTurn) return;
                             // Settle the turn the provider was running, never a later one. When it was idle,
                             // settle the turn its queued notifications adopted; as before this change, that
@@ -5343,13 +5334,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
             await waitForNativeTurnHandoff();
             const activeTurn = pendingTurn;
             if (!activeTurn) {
-                abandonAllPendingProviderPrompts();
                 turnInFlight = false;
                 clearActiveTurnSteerability();
                 setThinking(false);
                 return;
             }
-            abandonAllPendingProviderPrompts();
             markActiveTurnNonSteerable();
             if (providerExited) {
                 // Nothing is left to interrupt, and interrupting would start another provider.

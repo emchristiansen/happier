@@ -409,10 +409,15 @@ export async function claudeRemote(opts: {
     };
     // No turn interrupt is installed yet while the first prompt is checked, so it is never cancelled.
     if (await qualifyPromptEffort(initial) !== 'send') return;
+    const initialUuid = promptSettlements.submit(initial);
+    if (!initialUuid) {
+        messages.end();
+        return;
+    }
     opts.setUserMessageSender?.((message: SDKUserMessage) => messages.push(message));
     messages.push({
         type: 'user',
-        uuid: promptSettlements.submit(initial),
+        uuid: initialUuid,
         message: {
             role: 'user',
             content: initial.message,
@@ -495,7 +500,9 @@ export async function claudeRemote(opts: {
                     if (qualified === 'failed') return;
                     if (qualified === 'cancelled') continue;
                     if (next.pendingProviderAction !== 'steer' && opts.onBeforeProviderPrompt) await opts.onBeforeProviderPrompt();
-                    messages.push({ type: 'user', uuid: promptSettlements.submit(next), message: { role: 'user', content: next.message } });
+                    const nextUuid = promptSettlements.submit(next);
+                    if (!nextUuid) continue;
+                    messages.push({ type: 'user', uuid: nextUuid, message: { role: 'user', content: next.message } });
                     break;
                 }
             }

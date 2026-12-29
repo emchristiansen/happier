@@ -1,3 +1,5 @@
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import type { ApiSessionClient, SessionProviderInputOutcomeObserver } from '@/api/session/sessionClient';
 import type { PermissionMode } from '@/api/types';
 import { parseSpecialCommand } from '@/cli/parsers/specialCommands';
@@ -62,11 +64,14 @@ export type ProviderStartupControls = Readonly<{
 }>;
 
 type QueuedPermissionModeMessage = {
+  custody?: readonly import('./sessionInput/pendingInputCustody').PendingInputCustody[];
   message: PermissionModeQueuedPrompt;
   mode: { permissionMode: PermissionMode; appendSystemPrompt?: string | null };
   hash: string;
   maxUserMessageSeq: number | null;
   userMessageLocalIds: readonly string[];
+  providerAcceptancePending?: boolean | undefined;
+  riderLocalIds?: readonly string[] | undefined;
   providerPromptMeta?: unknown;
 };
 
@@ -447,6 +452,7 @@ export async function runPermissionModePromptLoop(opts: {
     pendingFreshSessionSystemPrompt = eagerStart.startedFreshSessionForTurn;
   }
 
+  using parked = new PendingInputOwner();
   while (!opts.shouldExit()) {
     // The runner owns replacement of the input signal after provider cancellation.
     // Join that operation before another input wait instead of retrying an aborted signal.
@@ -456,10 +462,13 @@ export async function runPermissionModePromptLoop(opts: {
       if (opts.shouldExit()) break;
     }
     let message: QueuedPermissionModeMessage | null = pending;
+    using owner = new PendingInputOwner();
+    if (message) parked.transfer([...(message.userMessageLocalIds ?? []), ...(message.riderLocalIds ?? [])], owner);
     pending = null;
 
     if (!message) {
       const next = await waitForNextPermissionModeMessage({
+        owner,
         messageQueue: opts.messageQueue,
         abortSignal: opts.getAbortSignal(),
         session: opts.session,
@@ -480,10 +489,13 @@ export async function runPermissionModePromptLoop(opts: {
         hash: next.hash,
         maxUserMessageSeq: next.maxUserMessageSeq ?? null,
         userMessageLocalIds: next.userMessageLocalIds ?? [],
+        providerAcceptancePending: next.providerAcceptancePending,
+        custody: next.custody,
+        riderLocalIds: next.riderLocalIds,
         providerPromptMeta: next.providerPromptMeta,
       };
     }
-    if (!message) continue;
+    if (!message || !admitPendingBatch(opts.session, message)) continue;
 
     await liveModeApply;
     if (opts.shouldExit()) break;
@@ -533,6 +545,7 @@ export async function runPermissionModePromptLoop(opts: {
       opts.setThinking(false);
       opts.keepAlive();
 
+      owner.transfer([...(message.userMessageLocalIds ?? []), ...(message.riderLocalIds ?? [])], parked);
       pending = message;
       continue;
     }
@@ -647,6 +660,7 @@ export async function runPermissionModePromptLoop(opts: {
       const special = parseSpecialCommand(message.message.text);
       if (special.type === 'compact' && typeof opts.runtime.compactContext === 'function') {
         const compact = async () => {
+          owner.submitted(message.userMessageLocalIds);
           await opts.runtime.compactContext!(special.originalMessage ?? message.message.text.trim());
         };
         if (opts.inputConsumer) {
@@ -722,6 +736,7 @@ export async function runPermissionModePromptLoop(opts: {
           : seedResolution.providerPrompt;
 
       const dispatchProviderPrompt = async () => {
+        if (!admitPendingBatch(opts.session, message)) return;
         const modelState = readNewestSessionModelsMetadataStateV1(opts.session.getMetadataSnapshot());
         appliedModelIdForPrompt = (
           !opts.providerId
@@ -731,6 +746,7 @@ export async function runPermissionModePromptLoop(opts: {
           : null;
         if (typeof opts.runtime.sendPromptWithMeta === 'function') {
           didAttemptProviderSend = true;
+          owner.submitted(message.userMessageLocalIds);
           await opts.runtime.sendPromptWithMeta({
             text: providerPrompt,
             localId,
@@ -743,6 +759,7 @@ export async function runPermissionModePromptLoop(opts: {
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         } else {
           didAttemptProviderSend = true;
+          owner.submitted(message.userMessageLocalIds);
           await opts.runtime.sendPrompt(providerPrompt);
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         }

@@ -35,6 +35,20 @@ describe('readClaudeRemoteProviderPromptAcceptance', () => {
 });
 
 describe('createClaudeRemotePromptSettlementTracker', () => {
+  it('fences a blocked prompt after asynchronous qualification and before UUID submission', () => {
+    const onHostPromptSubmitted = vi.fn();
+    const tracker = createClaudeRemotePromptSettlementTracker({ onHostPromptSubmitted });
+    let eligible = true;
+    const prompt = {
+      message: 'recovered', mode: { permissionMode: 'default' as const },
+      userMessageLocalIds: ['original'], providerAcceptancePending: true, canSubmit: () => eligible,
+    };
+    tracker.track(prompt);
+    eligible = false;
+    expect(tracker.submit(prompt)).toBeNull();
+    expect(onHostPromptSubmitted).not.toHaveBeenCalled();
+  });
+
   it('keeps a later steer echo out of an earlier legacy result during read-ahead', () => {
     const onAccepted = vi.fn();
     const tracker = createClaudeRemotePromptSettlementTracker({ onAccepted });

@@ -2331,6 +2331,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
           if (batch.mode === undefined) return undefined;
           endStartupHostLivenessGrace();
           return opts.onTerminalPromptInjected?.({
+            userMessageLocalIds: batch.userMessageLocalIds,
             message: batch.message,
             mode: batch.mode,
             acceptedAs: acceptance.acceptedAs,

@@ -1,3 +1,6 @@
+import { steerSubmissionCallbacks } from '@/agent/runtime/providerPromptSubmission';
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { nativeProviderSourceFromMetadata } from '@/daemon/connectedServices/connectedServiceTurnLifecycleContract';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission';
@@ -1104,6 +1107,8 @@ export async function runCodex(opts: {
             };
 
         return {
+            pendingInputCustody: id => session.pendingInputCustody?.(id),
+            blockPendingMessageDelivery: params => session.blockPendingMessageDelivery?.(params) ?? Promise.resolve(false),
             waitForProviderInputAdmission: (signal) => session.waitForProviderInputAdmission(signal),
             materializeNextPendingMessageSafely,
             shouldAttemptPendingMaterialization: (attemptOpts) => session.shouldAttemptPendingMaterialization?.(attemptOpts) ?? true,
@@ -1348,6 +1353,8 @@ export async function runCodex(opts: {
                 };
                 const exactSteerLocalId = boundSteer ? message.localId ?? undefined : undefined;
                 const exactSteerBinding = boundSteer?.binding;
+                const custody = message.localId ? session.pendingInputCustody?.(message.localId) : undefined;
+                let attempted = false;
                 try {
                     const inputConsumer = providerInputConsumer;
                     if (!inputConsumer) {
@@ -1392,16 +1399,25 @@ export async function runCodex(opts: {
                         ? () => liveSteerReplaySeedRetirement.confirmProviderAccepted(localIds)
                         : null;
                     await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, {
+                            userMessageLocalIds: localIds, providerAcceptancePending: info?.providerAcceptancePending,
+                        })) return;
                         const steerOptions = {
                             ...providerPromptIdentityOption(localIds),
                             metadata: providerPromptMetadata,
                             userMessageSeq,
-                            ...(onProviderPromptAccepted ? { onProviderPromptAccepted } : {}),
+                            ...(useCodexAcp
+                                ? steerSubmissionCallbacks(codexAcpProviderInputOutcomes?.observeSteer ?? null, localIds, onProviderPromptAccepted)
+                                : onProviderPromptAccepted ? { onProviderPromptAccepted } : {}),
                         };
                         if (boundSteer) {
                             if (!runtime.steerPromptBound || !boundSteer.context.isCurrentBinding()) throw new CodexBoundSteerUnavailableError('none');
+                            attempted = true;
+                            custody?.markSubmitted();
                             await runtime.steerPromptBound(providerPromptText, steerOptions, boundSteer.context);
                         } else {
+                            attempted = true;
+                            custody?.markSubmitted();
                             await runtime.steerPrompt(providerPromptText, steerOptions);
                         }
                     });
@@ -1426,7 +1442,7 @@ export async function runCodex(opts: {
                             userMessageSeq,
                             ...(beforeEffect
                                 ? { reason: 'steering_unavailable' as const, providerEffect: 'none' as const }
-                                : { reason: resolveProviderPromptFailureDeliveryReason(error, true) }),
+                                : { reason: resolveProviderPromptFailureDeliveryReason(error, attempted) }),
                         });
                         if (beforeEffect && exactSteerLocalId && pendingExactSteerTurnIdByLocalId.get(exactSteerLocalId) === exactSteerBinding) {
                             pendingExactSteerTurnIdByLocalId.delete(exactSteerLocalId);
@@ -1436,7 +1452,7 @@ export async function runCodex(opts: {
                     if (!isCodexAppServerSteerRejectedBeforeEffectError(error)) {
                         await blockProviderPromptDeliveryBeforeAcceptance({
                             localIds,
-                            reason: resolveProviderPromptFailureDeliveryReason(error, true),
+                            reason: resolveProviderPromptFailureDeliveryReason(error, attempted),
                             userMessageSeq,
                         });
                         return;
@@ -2788,12 +2804,13 @@ export async function runCodex(opts: {
         while (!shouldExit && !requestedSwitchToLocal) {
             logActiveHandles('loop-top');
             // Get next batch; respect mode boundaries like Claude
+            using owner = new PendingInputOwner();
             let message: MessageBatch<EnhancedMode, string> | null = pending;
                 pending = null;
                 if (!message) {
                     // Capture the current signal to distinguish idle-abort from queue close
                     const waitSignal = abortController.signal;
-                        const batch = await inputConsumer.waitForNextInput({ abortSignal: waitSignal });
+                        const batch = await inputConsumer.waitForNextInput({ owner, abortSignal: waitSignal });
                     if (!batch) {
                         // If wait was aborted (e.g., remote abort with no active inference), ignore and continue
                         if (waitSignal.aborted && !shouldExit) {
@@ -2814,6 +2831,7 @@ export async function runCodex(opts: {
                 break;
             }
 
+                if (!admitPendingBatch(session, message)) continue;
                 if (!message.mode.suppressUserEcho) {
                     messageBuffer.addMessage(message.message, 'user');
                 }
@@ -2850,6 +2868,7 @@ export async function runCodex(opts: {
             }
 
 	            let readyTurnContext: ReadyNotificationTurnContext | undefined;
+                const retiredPendingInput = Symbol('retired pending input');
                 let shouldBlockProviderDeliveryOnTurnFailure = false;
                 let didAttemptProviderSend = false;
                 let providerTurnSettledBeforeRuntimeAuthRecovery = false;
@@ -2882,6 +2901,7 @@ export async function runCodex(opts: {
                     confirmProviderAcceptedPrompt(message, appliedModelId);
                 };
                 providerDeliveryLocalIds = localIds;
+                shouldBlockProviderDeliveryOnTurnFailure = localIds.length > 0;
                 const startSeqExclusive = session.getLastObservedMessageSeq();
                 const turnToken = session.beginTurnAssistantTextSnapshot({ startSeqExclusive });
                 readyTurnContext = { turnToken, startSeqExclusive };
@@ -2914,7 +2934,6 @@ export async function runCodex(opts: {
                 const resolveProviderPromptText = async (): Promise<string> => (await resolveProviderDispatch()).text;
 
                 if (useCodexAcp || useCodexAppServer) {
-                    shouldBlockProviderDeliveryOnTurnFailure = localIds.length > 0;
                     const codexRuntime = getCodexRemoteRuntime();
                     if (!codexRuntime) {
                         throw new Error('Codex remote runtime was not initialized');
@@ -2939,8 +2958,10 @@ export async function runCodex(opts: {
                         }
                         const providerDispatch = await resolveProviderDispatch();
                         try {
-                            didAttemptProviderSend = true;
                             await dispatchProviderInputOrThrow(async () => {
+                                if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                                didAttemptProviderSend = true;
+                        owner.submitted(message.userMessageLocalIds);
                                 await codexRuntime.steerPrompt(providerDispatch.text, {
                                     ...providerPromptIdentityOption(localIds),
                                     metadata: providerDispatch.metadata,
@@ -3108,6 +3129,9 @@ export async function runCodex(opts: {
                         if (shouldLogAcpDebug) {
                             logger.debug('[CodexACP] compactContext begin');
                         }
+                        if (!admitPendingBatch(session, message)) continue;
+                        owner.submitted(message.userMessageLocalIds);
+                        didAttemptProviderSend = true;
                         await codexRuntime.compactContext(specialCommand.originalMessage ?? message.message.trim());
                         if (shouldLogAcpDebug) {
                             logger.debug('[CodexACP] compactContext complete');
@@ -3150,7 +3174,6 @@ export async function runCodex(opts: {
                         startedFreshSession: needsSystemPrompt,
                         systemPromptText,
                     });
-                    didAttemptProviderSend = true;
                     const sessionModelState = readNewestSessionModelsMetadataStateV1(
                         session.getMetadataSnapshot(),
                     );
@@ -3174,6 +3197,9 @@ export async function runCodex(opts: {
                         };
                     }
                     await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
+                        owner.submitted(message.userMessageLocalIds);
                         if (useCodexAcp) {
                             if (codexRuntime.sendPromptWithMeta) {
                                 await codexRuntime.sendPromptWithMeta({
@@ -3243,14 +3269,16 @@ export async function runCodex(opts: {
 
                     thinking = true;
                     session.keepAlive(thinking, codexSharedLocalControl?.resolveKeepAliveMode() ?? 'remote');
-                    didAttemptProviderSend = true;
-                    const startResponse = await dispatchProviderInputOrThrow(async () => await mcpClient.startSession(
-                        startConfig,
-                        { signal: abortController.signal },
-                    ));
+                    const startResponse = await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
+                        owner.submitted(message.userMessageLocalIds);
+                        return await mcpClient.startSession(startConfig, { signal: abortController.signal });
+                    });
                     const startError = extractCodexToolErrorText(startResponse);
                     if (startError) {
                         forwardCodexErrorToUi(startError);
+                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3262,15 +3290,17 @@ export async function runCodex(opts: {
                 } else {
                     thinking = true;
                     session.keepAlive(thinking, codexSharedLocalControl?.resolveKeepAliveMode() ?? 'remote');
-                    didAttemptProviderSend = true;
-                    const response = await dispatchProviderInputOrThrow(async () => await mcpClient.continueSession(
-                        providerPromptText,
-                        { signal: abortController.signal },
-                    ));
+                    const response = await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
+                        owner.submitted(message.userMessageLocalIds);
+                        return await mcpClient.continueSession(providerPromptText, { signal: abortController.signal });
+                    });
                     logger.debug('[Codex] continueSession response:', response);
                     const continueError = extractCodexToolErrorText(response);
                     if (continueError) {
                         forwardCodexErrorToUi(continueError);
+                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3296,6 +3326,7 @@ export async function runCodex(opts: {
                 await awaitReplaySeedSettlement();
                 }
             } catch (error) {
+                if (error === retiredPendingInput) continue;
                 if (shouldBlockProviderDeliveryOnTurnFailure) {
                     await blockProviderPromptDeliveryBeforeAcceptance({
                         localIds: providerDeliveryLocalIds,

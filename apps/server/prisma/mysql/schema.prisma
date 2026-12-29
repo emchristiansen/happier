@@ -426,6 +426,7 @@ model Session {
     pendingActivationRequestedAt DateTime?
     pendingActivationStatus String?
     pendingActivationFailureCode String?
+    pendingPublisherIncarnationId   String?
     publisherGeneration             BigInt            @default(0)
     publisherGenerationLastActiveAt DateTime?
     createdAt         DateTime            @default(now())
@@ -789,6 +790,8 @@ model SessionPendingMessage {
     authorAccount    Account?                   @relation(fields: [authorAccountId], references: [id], onDelete: SetNull)
 
     localId          String
+    /// The original localId for an automatic recovery. A replay cannot generate another replay.
+    originalLocalId  String?
     messageRole      String?
     /// [SessionPendingMessageContent]
     content          Json

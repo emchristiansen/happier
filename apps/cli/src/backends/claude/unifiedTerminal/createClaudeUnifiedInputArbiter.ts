@@ -833,6 +833,13 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     clearRetryDrainTimer();
     await reconcileCanonicalPendingDeliveryHolders();
     while (!disposed && queue.length > 0) {
+      const head = queue[0];
+      if (!pendingProviderAcceptance && readPromptDeliveryState(head) === 'retired') {
+        queue.shift();
+        forgetRetiredBatchDelivery(head);
+        headInputState = null;
+        continue;
+      }
       const knownProviderDeliveryAcceptance = resolveQueueHeadKnownProviderDeliveryAcceptance();
       if (knownProviderDeliveryAcceptance) {
         const acceptedHead = queue.shift();
@@ -986,6 +993,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         if (await failExactDelivery(next) === 'dropped') continue;
         return;
       }
+      // Eligibility may change during asynchronous readiness and steering checks.
+      if (readPromptDeliveryState(next) !== 'pending') continue;
       const acceptance = resolvePromptAcceptance(injectionTurnState);
       const injectionAcceptance: PendingProviderAcceptance<Mode> = { batch: next, acceptance };
       providerAcceptanceByBatch.set(next, acceptance);

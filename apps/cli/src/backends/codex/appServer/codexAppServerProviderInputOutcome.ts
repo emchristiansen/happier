@@ -49,6 +49,7 @@ export type CodexAppServerProviderInputOutcomeBridge = Readonly<{
 }>;
 
 export type CodexAcpProviderInputOutcomeBridge = Readonly<{
+    observeSteer: SessionProviderInputOutcomeObserver | null;
     observeAccepted: (input: Readonly<{
         localIds?: readonly string[] | null;
         appliedModelId?: string | null;
@@ -130,6 +131,7 @@ export function createCodexAcpProviderInputOutcomeBridge(
         createCodexAppServerProviderInputProducer(() => true, mode),
     ) ?? null;
     return Object.freeze({
+        observeSteer: observe,
         observeAccepted: ({ localIds, appliedModelId, delivery }) => {
             if (!observe) return false;
             const localId = readExactLocalInput(localIds);

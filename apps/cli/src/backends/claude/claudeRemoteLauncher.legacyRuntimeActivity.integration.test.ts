@@ -1,3 +1,4 @@
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -82,7 +83,7 @@ vi.mock('./unifiedTerminal/runClaudeUnifiedTerminalSession', async (importOrigin
 });
 
 vi.mock('@/runtime/js/ensureJavaScriptRuntimeExecutable', () => ({
-  ensureJavaScriptRuntimeExecutable: vi.fn(async () => '/managed/js-runtime'),
+  ensureJavaScriptRuntimeExecutable: vi.fn(async () => process.execPath),
 }));
 
 vi.mock('./utils/resolveClaudeCliPath', () => ({
@@ -1014,6 +1015,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       await expect(launcher).resolves.toBe('exit');
       expect(infoFile).toHaveBeenCalledWith('[process-tree] Owned process cleanup could not be verified', {
         code: 'process_tree_termination_incomplete', discoveryFailed: true, probeFailed: false, signallingFailed: false,
+        discoveryErrorCode: undefined, groupMembersRemained: false,
       });
       expect(mutations.find(mutation => mutation.action === 'fail')).toMatchObject({
         provider: 'claude', issue: { scope: 'primary_session', status: 'failed', source: 'provider_session_error' },
@@ -1261,8 +1263,8 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
   });
 
   it.each(['claude-current', null])('keeps daemon registration under the Happier identity (provider ID: %s)', async (providerSessionId) => {
-    const { session, switchHandlerReady } = createHarness();
-    session.sessionId = providerSessionId;
+    const { session } = createHarness(undefined, { providerSessionId });
+    const termination = new AbortController();
     const transcriptDir = await mkdtemp(join(tmpdir(), 'claude-daemon-identity-'));
     session.transcriptPath = join(transcriptDir, 'claude-current.jsonl');
     await writeFile(session.transcriptPath, `${JSON.stringify({
@@ -1285,8 +1287,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       claudeUnifiedTerminalEnabled: false,
     }, { userMessageLocalId: 'local-daemon-identity' });
 
-    const launcher = claudeRemoteLauncher(session);
-    const switchHandler = await switchHandlerReady;
+    const launcher = claudeRemoteLauncher(session, { signal: termination.signal });
     try {
       await providerEntered.promise;
       expect(notifyDaemonSessionStarted).toHaveBeenCalledWith(
@@ -1297,9 +1298,9 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
         expect.anything(),
       );
     } finally {
-      const switching = Promise.resolve(switchHandler({ to: 'local' }));
+      termination.abort('test-finished');
       finishProvider.resolve(undefined);
-      await Promise.all([switching, session.cleanup(), launcher]);
+      await Promise.all([session.cleanup(), launcher]);
       await rm(transcriptDir, { recursive: true, force: true });
     }
   });
@@ -1454,6 +1455,156 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
     for (const session of createdSessions.splice(0)) {
       session.client.sessionTurnLifecycle?.dispose();
       session.cleanup();
+    }
+  });
+
+  it('protects first prompt custody throughout SDK startup before the provider pulls input', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const pull = createDeferred<void>();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await pull.promise;
+      await opts.nextMessage();
+    });
+    session.queue.push('first', {
+      permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false,
+    }, { userMessageLocalId: 'starting' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(mockClaudeRemoteAgentSdk).toHaveBeenCalledOnce());
+      expect(observe).toHaveBeenCalledWith({ kind: 'custody_observed', localId: 'starting' });
+    } finally {
+      pull.resolve(undefined);
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
+  it('recovers a pulled prompt when the runner exits without an outcome and ignores its late callback', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    let lateAcceptance: (() => void) | undefined;
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      const first = await opts.nextMessage();
+      if (!first) throw new Error('missing prompt');
+      lateAcceptance = () => { void opts.onPromptAcceptedByProvider?.({ userMessageLocalIds: first.userMessageLocalIds ?? [], maxUserMessageSeq: null }); };
+    });
+    session.queue.push('initial', {
+      permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false,
+    }, { userMessageLocalId: 'unsettled' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledWith({
+        kind: 'effect_may_have_occurred', localId: 'unsettled',
+      }));
+      lateAcceptance?.();
+      expect(observe).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'accepted' }));
+    } finally {
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
+  it('reports failed later legacy prompt preparation before runner handoff', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const mode = { permissionMode: 'default', claudeRemoteAgentSdkEnabled: false, claudeUnifiedTerminalEnabled: false } as const;
+    const failed = vi.fn();
+    mockClaudeRemote.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemote.claudeRemote>[0]) => {
+      await opts.nextMessage();
+      session.queue.push('broken', mode, {
+        userMessageLocalId: 'never-submitted',
+        providerPromptMeta: {
+          get happierAttachments(): never {
+            failed();
+            throw new Error('unreadable attachment metadata');
+          },
+        },
+      });
+      await opts.nextMessage();
+    });
+    session.queue.push('first', mode, { userMessageLocalId: 'initial' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'never-submitted', reason: 'provider_unavailable_before_acceptance',
+      });
+      expect(mockClaudeRemote).toHaveBeenCalledOnce();
+    } finally {
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
+  it.each([false, true])('reports failed first prompt preparation after the prior SDK launch exits (oversized %s)', async (oversized) => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const mode = { permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false } as const;
+    const failed = vi.fn();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await opts.nextMessage();
+      session.queue.push('broken', mode, {
+        userMessageLocalId: 'never-submitted',
+        providerPromptMeta: {
+          get happierAttachments(): never {
+            failed();
+            if (oversized) throw new ResolvedMentionContextTooLargeError(101, 100);
+            throw new Error('unreadable attachment metadata');
+          },
+        },
+      });
+    });
+    session.queue.push('first', mode, { userMessageLocalId: 'initial' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'never-submitted', reason: oversized ? 'payload_too_large' : 'provider_unavailable_before_acceptance',
+      });
+      expect(mockClaudeRemoteAgentSdk).toHaveBeenCalledOnce();
+    } finally {
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
+  it('preserves SDK pre-effect reasons when a steer loses its target', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const finish = createDeferred<void>();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await opts.nextMessage();
+      await opts.onPromptTransportFailure?.({
+        kind: 'rejected_before_effect', reason: 'steering_unavailable',
+        userMessageLocalIds: ['lost-target'], maxUserMessageSeq: null,
+      });
+      await finish.promise;
+    });
+    session.queue.push('steer', {
+      permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false,
+    }, { userMessageLocalId: 'lost-target' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
+      expect(observe).toHaveBeenNthCalledWith(1, { kind: 'custody_observed', localId: 'lost-target' });
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'lost-target', reason: 'steering_unavailable',
+      });
+    } finally {
+      finish.resolve(undefined);
+      await switchHandler({ to: 'local' });
+      await launcher;
     }
   });
 
@@ -1706,8 +1857,9 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
         let firstMessage: string | null = null;
         let processesStopped = false;
         try {
-          await run(fixture, async () => {
-            const next = await opts.nextMessage();
+          await run(fixture, async (selection) => {
+            const next = await opts.nextMessage(selection);
+            if (!next && selection?.signal.aborted) return null;
             if (!readFirst) {
               readFirst = true;
               firstMessage = next?.message ?? null;

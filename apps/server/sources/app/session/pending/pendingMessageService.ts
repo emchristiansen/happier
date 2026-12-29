@@ -42,7 +42,7 @@ import { resolveEncryptionWriteRejectionCode, type EncryptionPolicyRejectionCode
 import { reserveNextPendingQueuePosition } from "@/app/session/pending/reserveNextPendingQueuePosition";
 import { parseSessionMessageRole, resolveSessionMessageRole } from "@/app/session/messageRole/resolveSessionMessageRole";
 import { isDeepStrictEqual } from "node:util";
-import { derivePendingSendAsNewLocalId, reofferPendingRowAsNewInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
+import { releasePendingRowInTx, derivePendingSendAsNewLocalId, reofferPendingRowAsNewInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { markSessionParticipantsChanged } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import {
     createSessionMessageFromPending,
@@ -1550,12 +1550,19 @@ export async function blockPendingDelivery(params: {
             if (existing.status !== "queued") {
                 return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false };
             }
-            if (PENDING_DELIVERY_REOFFER_TIER[reason] === "immediate") {
-                const state = await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date());
+            if (reason === "runtime_disposed_before_delivery" || reason === "attempt_expired_before_write" || reason === "steering_unavailable") {
+                if (existing.deliveryState === null) {
+                    return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false } as const;
+                }
+                const state = await releasePendingRowInTx(tx, sessionId, localId, existing.updatedAt, existing.deliveryState === "blocked");
                 return { ok: true, ...state, didUpdate: true } as const;
             }
             if (existing.deliveryState === "blocked" && existing.deliveryBlockedReason === reason) {
-                return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false };
+                return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false } as const;
+            }
+            if (PENDING_DELIVERY_REOFFER_TIER[reason] === "immediate") {
+                const state = await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date());
+                return { ok: true, ...state, didUpdate: true } as const;
             }
 
             const pendingBlockedCountDelta = await markPendingDeliveryRowBlocked(tx, {
@@ -1745,10 +1752,13 @@ export async function sendPendingDeliveryAsNew(params: {
                 where: { sessionId_localId: { sessionId, localId } },
                 select: {
                     status: true,
+                    originalLocalId: true,
+                    sentAt: true,
                     deliveryState: true,
                     deliveryBlockedReason: true,
                     discardedReason: true,
                     messageRole: true,
+                    requestedAction: true,
                     content: true,
                 },
             });
@@ -1767,13 +1777,14 @@ export async function sendPendingDeliveryAsNew(params: {
                     || replacement.messageRole !== existing.messageRole
                     || !isDeepStrictEqual(replacement.content, existing.content)
                     || !action?.success
-                    || action.data.kind !== "enqueue"
+                    || !isDeepStrictEqual(action.data, existing.requestedAction)
                 ) {
                     return { ok: false, error: "identity-conflict" } as const;
                 }
                 return { ok: true, didWrite: false, ...(await readCurrentPendingMutationState(tx, sessionId)) } as const;
             }
-            if (!isPendingDeliveryProviderEffectPossibleV1(normalizePendingDeliveryStatusV1(existing))) {
+            if (existing.deliveryState !== "blocked" || existing.originalLocalId !== null || existing.sentAt !== null
+                || !isPendingDeliveryProviderEffectPossibleV1(normalizePendingDeliveryStatusV1(existing))) {
                 return { ok: false, error: "delivery-settlement-conflict" } as const;
             }
             if (replacement) return { ok: false, error: "identity-conflict" } as const;

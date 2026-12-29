@@ -29,7 +29,7 @@ export const PendingDeliveryBlockedReasonSchema = lazySchema(() => z.enum(PENDIN
 
 export type PendingDeliveryBlockedReason = z.infer<typeof PendingDeliveryBlockedReasonSchema>;
 
-/** Automatic recovery never repeats an interrupt or waits for proof of non-delivery. */
+/** Recovery timing. The server retains the requested action and distinguishes release from replay. */
 export const PENDING_DELIVERY_REOFFER_TIER = {
   delivery_outcome_uncertain: 'immediate',
   ambiguous_terminal_delivery: 'immediate',
