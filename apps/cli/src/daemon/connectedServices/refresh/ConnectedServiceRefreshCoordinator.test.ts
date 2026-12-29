@@ -2126,6 +2126,8 @@ afterEach(() => {
       coordinator,
       onAuthUpdated,
       groupConfigDir,
+      activeServerDir,
+      sourceHomeDir,
       runtimeRegistry,
       now,
       api,
@@ -2292,8 +2294,8 @@ afterEach(() => {
     })) as unknown as typeof fetch);
     const scheduling = vi.spyOn(logger, 'infoFile').mockImplementation(() => {});
     let outcome: unknown;
-    const refresh = harness.coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
-      serviceId: 'claude-subscription', profileId: 'workA', force: true,
+    const refresh = harness.coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      serviceId: 'claude-subscription', profileId: 'workA', sessionId: 'session-group-owner-a',
     }).catch((error: unknown) => { outcome = error; });
     let tick: Promise<void> | undefined;
     let tickOutcome: unknown;
@@ -2328,7 +2330,7 @@ afterEach(() => {
       await expect(harness.coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
         serviceId: 'claude-subscription', profileId: 'workA', force: true,
       })).resolves.toMatchObject({ status: 'refreshed' });
-      expect(applied).toContain('session-group-owner-a');
+      await vi.waitFor(() => expect(applied).toContain('session-group-owner-a'));
       expect(harness.onAuthUpdated.mock.calls.length).toBeGreaterThan(1);
     } finally {
       releaseApplication();
@@ -2383,10 +2385,10 @@ afterEach(() => {
       await expect(harness.coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
         serviceId: 'claude-subscription', profileId: 'workA', force: true,
       })).resolves.toMatchObject({ status: 'refreshed' });
-      expect(info).toHaveBeenCalledWith(
+      await vi.waitFor(() => expect(info).toHaveBeenCalledWith(
         '[ConnectedServiceRefresh] Refreshed credential application deferred: session auth lock is held',
         expect.objectContaining({ sessionId, profileId: 'workA' }),
-      );
+      ));
       expect(harness.api.registerConnectedServiceCredentialSealed).toHaveBeenCalledTimes(1);
 
       core.clearSession(sessionId);
@@ -2414,7 +2416,7 @@ afterEach(() => {
         serviceId: 'claude-subscription', profileId: 'workA', force: true,
       })).resolves.toMatchObject({ status: 'refreshed' });
       // Only the later refresh applied, at once on the now free lock.
-      expect(applied).toEqual([sessionId]);
+      await vi.waitFor(() => expect(applied).toEqual([sessionId]));
     } finally {
       releaseOwner();
       await Promise.allSettled([owner]);
@@ -2747,8 +2749,8 @@ afterEach(() => {
     });
 
     const outcomes = new Map<string, Readonly<{ status: string; applied: boolean }>>();
-    for (const sessionId of sessionIds) {
-      void handleConnectedServiceRuntimeAuthFailureForSession({
+    await Promise.all(sessionIds.map((sessionId) =>
+      handleConnectedServiceRuntimeAuthFailureForSession({
         getChildren: () => sessionIds.map((happySessionId, index) => ({
           startedBy: 'daemon',
           happySessionId,
@@ -2774,10 +2776,10 @@ afterEach(() => {
       }).then(
         ({ status }) => outcomes.set(sessionId, { status, applied: appliedSessionIds.has(sessionId) }),
         (error: unknown) => outcomes.set(sessionId, { status: String(error), applied: false }),
-      );
-    }
+      )
+    ));
 
-    await expect.poll(() => Object.fromEntries(outcomes), { timeout: 2_000 }).toEqual({
+    expect(Object.fromEntries(outcomes)).toEqual({
       'session-group-owner-a': { status: 'credential_refreshed', applied: true },
       'session-group-owner-c': { status: 'credential_refreshed', applied: true },
     });
@@ -2792,6 +2794,7 @@ afterEach(() => {
       { sessionId: 'session-profile-b', pid: 131, profileId: 'workB', candidateProfileId: 'workA' },
     ] as const;
     for (const { sessionId, pid, profileId } of sessions) {
+      await seedAdmittedClaudeHomeSource(resolveClaudeProfileConfigDir(harness.activeServerDir, profileId), { HOME: harness.sourceHomeDir });
       harness.coordinator.registerSpawnTarget({
         pid,
         agentId: 'claude',
@@ -2839,8 +2842,8 @@ afterEach(() => {
       observeBothHeld = resolve;
     });
     const outcomes = new Map<string, string>();
-    for (const { sessionId, candidateProfileId } of sessions) {
-      void switchCore.run({
+    await Promise.all(sessions.map(({ sessionId, candidateProfileId }) =>
+      switchCore.run({
         sessionId,
         reason: 'automatic_runtime_failure',
         execute: async () => {
@@ -2857,10 +2860,10 @@ afterEach(() => {
       }).then(
         ({ status }) => outcomes.set(sessionId, status),
         (error: unknown) => outcomes.set(sessionId, String(error)),
-      );
-    }
+      )
+    ));
 
-    await expect.poll(() => Object.fromEntries(outcomes), { timeout: 2_000 }).toEqual({
+    expect(Object.fromEntries(outcomes)).toEqual({
       'session-profile-a': 'ready',
       'session-profile-b': 'ready',
     });
@@ -6475,6 +6478,7 @@ afterEach(() => {
 
     const updateConnectedServiceCredentialHealth = vi.fn(async () => {});
     const api = {
+      ...readConnectedCredentialHealth(),
       getConnectedServiceCredentialSealed: vi.fn(async () => ({
         sealed: { format: 'account_scoped_v1', ciphertext: sealedCiphertext },
         metadata: { kind: 'oauth', providerEmail: null, providerAccountId: 'acct', expiresAt: now + 6 * 60 * 60_000 },
@@ -7948,6 +7952,7 @@ afterEach(() => {
     const credentialRevision = 'csr_abcdefghijklmnopqrstuv';
     // The API persistence/lease transport and the provider HTTP endpoint are the genuine boundaries.
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: async () => 'plain' as const,
       getConnectedServiceCredentialPlain: async () => ({
         revisionSemantics: 'revisioned' as const, credentialRevision,
@@ -8207,6 +8212,7 @@ afterEach(() => {
     });
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async ({ profileId }: { profileId: string }) => {
         const v = profileId === 'backup-healthy'
@@ -8328,6 +8334,7 @@ afterEach(() => {
     };
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8501,6 +8508,7 @@ afterEach(() => {
     });
 
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8583,6 +8591,7 @@ afterEach(() => {
       .mockResolvedValue({ success: true });
     const onCredentialHealth = vi.fn();
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8745,6 +8754,7 @@ afterEach(() => {
     const getConnectedServiceAuthGroup = vi.fn(async () => null);
     const updateConnectedServiceCredentialHealth = vi.fn(async () => {});
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8859,6 +8869,7 @@ afterEach(() => {
       },
     });
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -8899,6 +8910,7 @@ afterEach(() => {
       now: () => now,
       onAuthUpdated,
     });
+    await seedAdmittedCodexHomeSource(activeServerDir);
     coordinator.registerSpawnTarget({
       pid: 998,
       agentId: 'codex',
@@ -8992,6 +9004,7 @@ afterEach(() => {
       .mockResolvedValue({ success: true });
     const onCredentialHealth = vi.fn();
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,
@@ -9076,6 +9089,7 @@ afterEach(() => {
       credentialRevision: currentRevision,
     }));
     const api = {
+      ...readConnectedCredentialHealth(),
       getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
       getConnectedServiceCredentialPlain: vi.fn(async () => ({
         revisionSemantics: 'revisioned' as const,

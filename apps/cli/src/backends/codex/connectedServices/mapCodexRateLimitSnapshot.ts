@@ -7,6 +7,7 @@ import {
 } from '@happier-dev/protocol';
 
 import { mapCodexRateLimitResetCreditsToQuotaRecoveryCredits } from '../quota/codexQuotaRecoveryCredits';
+import { normalizeCodexQuotaWindows } from './codexQuotaWindows';
 import { unwrapCodexRateLimitSnapshot } from '../appServer/rateLimitSnapshot';
 import { parseProviderTimestampMs } from '@/daemon/connectedServices/quotas/normalization';
 
@@ -272,15 +273,18 @@ function buildCodexCreditMeter(rawSnapshot: unknown): ConnectedServiceQuotaMeter
 export function mapCodexRateLimitPayloadToQuotaMeters(
   rawSnapshot: unknown,
   nowMs: number,
-  options: Readonly<{
-    legacyPrimary?: Readonly<{ meterId: string; label: string }>;
-    legacySecondary?: Readonly<{ meterId: string; label: string }>;
-  }> = {},
+  options: Readonly<{ reportedWindows?: boolean }> = {},
 ): readonly ConnectedServiceQuotaMeterV1[] {
-  const primary = options.legacyPrimary ?? { meterId: 'primary', label: 'Primary' };
-  const secondary = options.legacySecondary ?? { meterId: 'secondary', label: 'Secondary' };
+  const primary = { meterId: 'primary', label: 'Primary' };
+  const secondary = { meterId: 'secondary', label: 'Secondary' };
   const allowanceMeters = collectAllowanceEntries(rawSnapshot).flatMap((allowance) => {
     const raw = allowance.snapshot;
+    // HTTP account windows have no provider id and may arrive in either order.
+    // Additional named allowances and in-band snapshots keep their provider identities.
+    if (options.reportedWindows && !allowance.providerLimitId) {
+      return normalizeCodexQuotaWindows(raw, nowMs, readUtilizationPct, (window, now) =>
+        readAbsoluteResetAtMs(window, now) ?? readRelativeResetAtMs(window, now));
+    }
     return [
       buildMeter('primary', raw.primary ?? raw.primary_window ?? raw.primaryWindow, nowMs, allowance, primary),
       buildMeter('secondary', raw.secondary ?? raw.secondary_window ?? raw.secondaryWindow, nowMs, allowance, secondary),

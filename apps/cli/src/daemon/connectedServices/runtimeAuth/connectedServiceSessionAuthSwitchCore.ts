@@ -44,6 +44,11 @@ type ActiveSessionLockOwner = Readonly<{
 
 const activeSessionLockOwners = new AsyncLocalStorage<ReadonlyArray<ActiveSessionLockOwner>>();
 
+export function ownsSessionAuthSwitchLock(sessionId: string): boolean {
+  return activeSessionLockOwners.getStore()?.some(owner =>
+    owner.sessionId === sessionId && owner.registry.hasActiveOwner(sessionId)) ?? false;
+}
+
 /** Distribution runs independently of the session operation that triggered credential rotation. */
 export function runOutsideActiveSessionAuthSwitchLocks<T>(operation: () => T): T {
   return activeSessionLockOwners.exit(operation);
@@ -168,7 +173,7 @@ export class ConnectedServiceSessionAuthSwitchLockRegistry {
     return this.locksBySessionId.has(sessionId) && !this.hasActiveOwner(sessionId);
   }
 
-  private hasActiveOwner(sessionId: string): boolean {
+  hasActiveOwner(sessionId: string): boolean {
     const owners = activeSessionLockOwners.getStore();
     const ownerId = this.locksBySessionId.get(sessionId)?.ownerId;
     return ownerId != null && (owners?.some((owner) => (

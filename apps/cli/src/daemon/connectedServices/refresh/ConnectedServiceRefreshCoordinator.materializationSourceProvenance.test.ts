@@ -393,7 +393,7 @@ describe('connected-service materialization source provenance through the daemon
     const tick = await settle(fixture.coordinator.tickOnce());
     expect(tick).toMatchObject({ kind: 'applied' });
     expect(fixture.api.registerConnectedServiceCredentialPlain).toHaveBeenCalledTimes(1);
-    expect(await fixture.readAuthAccessToken()).toBe('synthetic-rotated');
+    await vi.waitFor(async () => expect(await fixture.readAuthAccessToken()).toBe('synthetic-rotated'));
     expectAllLinkedUnder(await snapshotStateLinks(fixture.codexHome), fixture.callerSource);
     expect(await fixture.sentinelEntries()).toEqual(fixture.sentinelEntriesBefore);
     await fixture.dispose();
@@ -430,6 +430,7 @@ describe('connected-service materialization source provenance through the daemon
     if (via === 'bridge') expect(outcome).toMatchObject({ result: { accessToken: 'synthetic-rotated' } });
     expect(fixture.api.registerConnectedServiceCredentialPlain).toHaveBeenCalledTimes(1);
     expect((fixture.server.record as { oauth: { accessToken: string } }).oauth.accessToken).toBe('synthetic-rotated');
+    await vi.waitFor(() => expect(fixture.api.updateConnectedServiceCredentialHealth).toHaveBeenCalled());
     const healthWrites = (fixture.api.updateConnectedServiceCredentialHealth as ReturnType<typeof vi.fn>).mock.calls
       .map(([input]) => (input as { health: { status: string } }).health.status);
     expect(healthWrites).toEqual(['connected']);
@@ -460,7 +461,7 @@ describe('connected-service materialization source provenance through the daemon
       sessionId: 'session-bridge-recorded', chatgptPlanType: null, forceRefresh: true,
     }));
     expect(bridged).toMatchObject({ kind: 'applied', result: { accessToken: 'synthetic-rotated' } });
-    expect(await fixture.readAuthAccessToken()).toBe('synthetic-rotated');
+    await vi.waitFor(async () => expect(await fixture.readAuthAccessToken()).toBe('synthetic-rotated'));
     expect(fixture.onAuthUpdated).toHaveBeenCalled();
     expectAllLinkedUnder(await snapshotStateLinks(fixture.codexHome), fixture.callerSource);
     expect(await fixture.sentinelEntries()).toEqual(fixture.sentinelEntriesBefore);
