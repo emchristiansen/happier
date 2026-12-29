@@ -2,7 +2,8 @@ import { normalizeSessionMessageContentForStorage } from "@/app/session/normaliz
 import { markSessionParticipantsChanged, type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { db } from "@/storage/db";
 import { inTx, isTransactionAcquisitionUnavailableError, type Tx } from "@/storage/inTx";
-import { isPrismaErrorCode } from "@/storage/prisma";
+import { enqueueMessage, type MessageBatch } from "./sqliteMessageBatch";
+import { getDbProviderFromEnv, isPrismaErrorCode } from "@/storage/prisma";
 import { log } from "@/utils/logging/log";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import type { Prisma } from "@prisma/client";
@@ -1106,6 +1107,7 @@ export async function createSessionMessage(
     };
 
     const reconcileExistingLocalId = async (args: Readonly<{
+        batch?: MessageBatch;
         tx: Tx;
         existing: Parameters<typeof toSessionMessageWriteRow>[0];
         resolvedRole: SessionMessageRole | null;
@@ -1206,11 +1208,10 @@ export async function createSessionMessage(
             },
             select: SESSION_MESSAGE_WRITE_SELECT,
         });
-        const participantCursors = await markSessionParticipantsChanged({
-            tx,
-            sessionId,
-            hint: { updatedMessageSeq: updated.seq, updatedMessageId: updated.id },
-        });
+        const hint = { updatedMessageSeq: updated.seq, updatedMessageId: updated.id };
+        const participantCursors = args.batch
+            ? args.batch.changed(sessionId, hint)
+            : await markSessionParticipantsChanged({ tx, sessionId, hint });
         return {
             ok: true,
             didWrite: false,
@@ -1222,152 +1223,175 @@ export async function createSessionMessage(
         };
     };
 
-    try {
-        return await inTx(async (tx) => {
-            const access = await readSessionForMessage(tx);
-            if (!access.ok) {
-                return { ok: false, error: access.error };
-            }
-            const resolvedRole = resolveRoleForStorageMode(access.sessionEncryptionMode);
-            const trustedLocalIdAttentionImpact = access.sessionOwnerId === actorUserId && resolvedRole === "event"
-                ? agentEventLocalIdAttentionImpact(localId)
-                : null;
-            const attentionImpact = resolveMessageAttentionImpact({
-                content,
-                localId,
-                explicitAttentionImpact: params.trustedAttentionImpact ?? trustedLocalIdAttentionImpact ?? undefined,
-            });
+    type Access = Awaited<ReturnType<typeof readSessionForMessage>>;
+    const write = async (tx: Tx, access: Access, batch?: MessageBatch): Promise<CreateSessionMessageResult> => {
+        if (!access.ok) {
+            return { ok: false, error: access.error };
+        }
+        const resolvedRole = resolveRoleForStorageMode(access.sessionEncryptionMode);
+        const trustedLocalIdAttentionImpact = access.sessionOwnerId === actorUserId && resolvedRole === "event"
+            ? agentEventLocalIdAttentionImpact(localId)
+            : null;
+        const attentionImpact = resolveMessageAttentionImpact({
+            content,
+            localId,
+            explicitAttentionImpact: params.trustedAttentionImpact ?? trustedLocalIdAttentionImpact ?? undefined,
+        });
 
-            const encryptionPolicy = readEncryptionFeatureEnv(process.env);
-            const writeKind: SessionStoredContentKind = content.t === "plain" ? "plain" : "encrypted";
-            if (
-                !isStoredContentKindAllowedForSessionByStoragePolicy(encryptionPolicy.storagePolicy, access.sessionEncryptionMode, writeKind)
-            ) {
-                return {
-                    ok: false,
-                    error: "invalid-params",
-                    code: resolveEncryptionWriteRejectionCode({
-                        storagePolicy: encryptionPolicy.storagePolicy,
-                        sessionEncryptionMode: access.sessionEncryptionMode,
-                        writeKind,
-                    }),
-                };
-            }
-
-            if (localId) {
-                const existing = await tx.sessionMessage.findUnique({
-                    where: { sessionId_localId: { sessionId, localId } },
-                    select: SESSION_MESSAGE_WRITE_SELECT,
-                });
-                if (existing) {
-                    return await reconcileExistingLocalId({
-                        tx,
-                        existing,
-                        resolvedRole,
-                        attentionImpact,
-                    });
-                }
-            }
-
-            const beforeBadgeInputs = access.session;
-            const normalizedBeforeBadgeInputs = toSessionActivityBadgeInputs(beforeBadgeInputs);
-
-            // One Session update per message. Every Session column the message moves is decided here from
-            // the row read above: this transaction holds SQLite's write lock from that read to its commit,
-            // so the row cannot change in between. A Session row carries its metadata (24 KB on average on
-            // the relay, 2026-12-10), and each statement that updates it rewrites the whole row.
-            //
-            // The unread fact moves with `seq`. `shouldAdvanceReadCursorForNonUnreadMessage` depends only on
-            // the pre-write badge inputs, so the post-write cursor is known before the write.
-            const willAdvanceReadCursor = !attentionImpact.affectsUnread
-                && shouldAdvanceReadCursorForNonUnreadMessage(normalizedBeforeBadgeInputs);
-            const nextSeq = (normalizedBeforeBadgeInputs.seq ?? 0) + 1;
-            const storedLastViewedSessionSeq = normalizedBeforeBadgeInputs.lastViewedSessionSeq ?? null;
-            const nextLastViewedSessionSeq = willAdvanceReadCursor
-                && (storedLastViewedSessionSeq === null || storedLastViewedSessionSeq < nextSeq)
-                ? nextSeq
-                : storedLastViewedSessionSeq;
-            const messageCreatedAt = new Date();
-            const activityProjection = resolveSessionMessageActivityProjection({
-                stored: { latestReadyEventSeq: beforeBadgeInputs?.latestReadyEventSeq ?? null },
-                created: { seq: nextSeq, createdAt: messageCreatedAt },
-                affectsMeaningfulActivity: attentionImpact.affectsMeaningfulActivity,
-                trustedSessionEventType: resolveReadyProjectionEventType({
-                    actorUserId,
-                    sessionOwnerId: access.sessionOwnerId,
-                    content,
-                    requestedSessionEventType: params.trustedSessionEventType,
+        const encryptionPolicy = readEncryptionFeatureEnv(process.env);
+        const writeKind: SessionStoredContentKind = content.t === "plain" ? "plain" : "encrypted";
+        if (
+            !isStoredContentKindAllowedForSessionByStoragePolicy(encryptionPolicy.storagePolicy, access.sessionEncryptionMode, writeKind)
+        ) {
+            return {
+                ok: false,
+                error: "invalid-params",
+                code: resolveEncryptionWriteRejectionCode({
+                    storagePolicy: encryptionPolicy.storagePolicy,
+                    sessionEncryptionMode: access.sessionEncryptionMode,
+                    writeKind,
                 }),
-            });
+            };
+        }
 
-            const next = await tx.session.update({
-                where: { id: sessionId },
-                select: { seq: true },
-                data: {
-                    seq: { increment: 1 },
-                    cloudCopyLeftAt: null,
-                    ...resolveSessionUnreadSinceWrite({
-                        stored: { unreadSince: beforeBadgeInputs?.unreadSince ?? null },
-                        after: toSessionUnreadInputs(normalizedBeforeBadgeInputs, {
-                            seq: nextSeq,
-                            lastViewedSessionSeq: willAdvanceReadCursor
-                                ? nextSeq
-                                : normalizedBeforeBadgeInputs.lastViewedSessionSeq,
-                        }),
-                        now: new Date(),
-                    }),
-                    ...activityProjection.data,
-                    ...(nextLastViewedSessionSeq !== storedLastViewedSessionSeq
-                        ? { lastViewedSessionSeq: nextLastViewedSessionSeq }
-                        : {}),
-                },
-            });
-
-            const created = await tx.sessionMessage.create({
-                data: {
-                    sessionId,
-                    seq: next.seq,
-                    content,
-                    localId,
-                    sidechainId,
-                    messageRole: resolvedRole,
-                    createdAt: messageCreatedAt,
-                    ...(sourceCreatedAt ? { sourceCreatedAt } : {}),
-                    ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
-                    ...(params.trustedTranscriptObservationProvenance
-                        ? { transcriptObservationProvenance: params.trustedTranscriptObservationProvenance }
-                        : {}),
-                },
+        const { publisherGeneration, publisherGenerationLastActiveAt, ...snapshot } = access.session;
+        const fence = params.trustedPublisherFence;
+        const state = batch?.guard(sessionId, {
+            ...snapshot,
+            ...(actorUserId !== access.sessionOwnerId ? {
+                shares: { some: { sharedWithUserId: actorUserId, accessLevel: { not: "view" } } },
+            } : {}),
+            ...(fence ? {
+                publisherGeneration: fence.publisherGeneration,
+                publisherGenerationLastActiveAt: { not: null },
+                accessKeys: { some: {
+                    accountId: actorUserId, machineId: fence.machineId,
+                    machine: { revokedAt: null, replacedByMachineId: null },
+                } },
+            } : {}),
+        });
+        if (localId) {
+            const existing = await tx.sessionMessage.findUnique({
+                where: { sessionId_localId: { sessionId, localId } },
                 select: SESSION_MESSAGE_WRITE_SELECT,
             });
-            const readyProjection = activityProjection.readyProjection;
+            if (existing) {
+                return await reconcileExistingLocalId({
+                    tx,
+                    batch,
+                    existing,
+                    resolvedRole,
+                    attentionImpact,
+                });
+            }
+        }
 
-            const participantCursors = await markSessionParticipantsChanged({
-                tx,
-                sessionId,
-                hint: { lastMessageSeq: created.seq, lastMessageId: created.id },
-            });
+        const beforeBadgeInputs = { ...access.session, ...state?.projection };
+        const normalizedBeforeBadgeInputs = toSessionActivityBadgeInputs(beforeBadgeInputs);
 
-            const badgeAttentionChanged = didSessionActivityBadgeContributionChange(
-                normalizedBeforeBadgeInputs,
-                {
-                    ...normalizedBeforeBadgeInputs,
-                    seq: created.seq,
-                    lastViewedSessionSeq: nextLastViewedSessionSeq,
-                },
-            );
-
-            return {
-                ok: true,
-                didWrite: true,
-                didUpdate: false,
-                badgeAttentionChanged,
-                attentionImpact,
-                message: toSessionMessageWriteRow(created),
-                participantCursors,
-                ...(readyProjection ? { readyProjection } : {}),
-            };
+        // Fold each message against the preceding projection, including unread edges.
+        const willAdvanceReadCursor = !attentionImpact.affectsUnread
+            && shouldAdvanceReadCursorForNonUnreadMessage(normalizedBeforeBadgeInputs);
+        const nextSeq = (normalizedBeforeBadgeInputs.seq ?? 0) + 1;
+        const storedLastViewedSessionSeq = normalizedBeforeBadgeInputs.lastViewedSessionSeq ?? null;
+        const nextLastViewedSessionSeq = willAdvanceReadCursor
+            && (storedLastViewedSessionSeq === null || storedLastViewedSessionSeq < nextSeq)
+            ? nextSeq
+            : storedLastViewedSessionSeq;
+        const messageCreatedAt = new Date();
+        const activityProjection = resolveSessionMessageActivityProjection({
+            stored: { latestReadyEventSeq: beforeBadgeInputs?.latestReadyEventSeq ?? null },
+            created: { seq: nextSeq, createdAt: messageCreatedAt },
+            affectsMeaningfulActivity: attentionImpact.affectsMeaningfulActivity,
+            trustedSessionEventType: resolveReadyProjectionEventType({
+                actorUserId,
+                sessionOwnerId: access.sessionOwnerId,
+                content,
+                requestedSessionEventType: params.trustedSessionEventType,
+            }),
         });
+
+        const data = {
+            cloudCopyLeftAt: null,
+            ...resolveSessionUnreadSinceWrite({
+                stored: { unreadSince: beforeBadgeInputs?.unreadSince ?? null },
+                after: toSessionUnreadInputs(normalizedBeforeBadgeInputs, {
+                    seq: nextSeq,
+                    lastViewedSessionSeq: willAdvanceReadCursor
+                        ? nextSeq
+                        : normalizedBeforeBadgeInputs.lastViewedSessionSeq,
+                }),
+                now: new Date(),
+            }),
+            ...activityProjection.data,
+            ...(nextLastViewedSessionSeq !== storedLastViewedSessionSeq
+                ? { lastViewedSessionSeq: nextLastViewedSessionSeq }
+                : {}),
+        };
+        if (state) state.projection = { ...state.projection, ...data, seq: nextSeq };
+        const next = state ? { seq: nextSeq } : await tx.session.update({
+            where: { id: sessionId },
+            select: { seq: true },
+            data: { ...data, seq: { increment: 1 } },
+        });
+
+        const created = await tx.sessionMessage.create({
+            data: {
+                sessionId,
+                seq: next.seq,
+                content,
+                localId,
+                sidechainId,
+                messageRole: resolvedRole,
+                createdAt: messageCreatedAt,
+                ...(sourceCreatedAt ? { sourceCreatedAt } : {}),
+                ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
+                ...(params.trustedTranscriptObservationProvenance
+                    ? { transcriptObservationProvenance: params.trustedTranscriptObservationProvenance }
+                    : {}),
+            },
+            select: SESSION_MESSAGE_WRITE_SELECT,
+        });
+        const readyProjection = activityProjection.readyProjection;
+
+        const hint = { lastMessageSeq: created.seq, lastMessageId: created.id };
+        const participantCursors = batch
+            ? batch.changed(sessionId, hint)
+            : await markSessionParticipantsChanged({ tx, sessionId, hint });
+
+        const badgeAttentionChanged = didSessionActivityBadgeContributionChange(
+            normalizedBeforeBadgeInputs,
+            {
+                ...normalizedBeforeBadgeInputs,
+                seq: created.seq,
+                lastViewedSessionSeq: nextLastViewedSessionSeq,
+            },
+        );
+
+        return {
+            ok: true,
+            didWrite: true,
+            didUpdate: false,
+            badgeAttentionChanged,
+            attentionImpact,
+            message: toSessionMessageWriteRow(created),
+            participantCursors,
+            ...(readyProjection ? { readyProjection } : {}),
+        };
+    };
+
+    try {
+        if (getDbProviderFromEnv(process.env, "postgres") === "sqlite") {
+            return await enqueueMessage({
+                sessionId,
+                bytes: Buffer.byteLength(JSON.stringify(content)),
+                prepare: async () => {
+                    const access = await readSessionForMessage(db);
+                    return (tx, batch) => write(tx, access, batch);
+                },
+            });
+        }
+        return await inTx(async tx => write(tx, await readSessionForMessage(tx)));
     } catch (e) {
         if (isTransactionAcquisitionUnavailableError(e)) {
             log(
@@ -1376,7 +1400,7 @@ export async function createSessionMessage(
             );
             return { ok: false, error: "transaction-unavailable" };
         }
-        if (localId && isPrismaErrorCode(e, "P2002")) {
+        if (localId && getDbProviderFromEnv(process.env, "postgres") !== "sqlite" && isPrismaErrorCode(e, "P2002")) {
             const target = (e as any)?.meta?.target;
             const isLocalIdConstraint =
                 Array.isArray(target)

@@ -1,4 +1,3 @@
-import { materializeNextPendingMessage } from "./pending/materializeNextPendingMessage";
 import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createSessionPublisherPresence } from "@/app/presence/sessionPublisherPresence";
 import { createSessionMessage } from "@/app/session/sessionWriteService";
 import { db } from "@/storage/db";
+import { materializeNextPendingMessage } from "./pending/materializeNextPendingMessage";
+import { inTx } from "@/storage/inTx";
 import { sqliteWriteTurns } from "@/storage/sqliteWriteTurns";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 
@@ -42,7 +43,7 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         return { account, session, presence, binding, socket, current };
     }
 
-    it.each([false, true])("reads the session once before appending a message (publisher fence: %s)", async (fenced) => {
+    it.each([false, true])("keeps session and key reads outside the writer when appending a message (publisher fence: %s)", async (fenced) => {
         const { account, session, binding, current } = await registeredPublisher();
         const statements = vi.spyOn(sqliteWriteTurns, "timeStatement");
         try {
@@ -58,7 +59,8 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
             );
             const update = sessionOperations.indexOf("update");
             expect(update).toBeGreaterThanOrEqual(0);
-            expect(sessionOperations.slice(0, update)).toEqual(["findUnique"]);
+            expect(sessionOperations.slice(0, update)).toEqual([]);
+            expect(statements.mock.calls.some(([name]) => name.kind === "model" && name.model === "accessKey")).toBe(false);
         } finally {
             statements.mockRestore();
         }
@@ -197,5 +199,52 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         } finally {
             statements.mockRestore();
         }
+    });
+
+    it("rechecks a revoked key after preflight and retries the unaffected append in order", async () => {
+        const { account, session, binding, current } = await registeredPublisher();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const turns = vi.spyOn(sqliteWriteTurns, "run");
+        const revoke = inTx(async tx => {
+            await gate;
+            await tx.accessKey.deleteMany({ where: { sessionId: session.id } });
+        });
+        const common = { actorUserId: account.id, sessionId: session.id, ciphertext: "ciphertext" };
+        const fenced = createSessionMessage({
+            ...common, localId: "fenced",
+            trustedPublisherFence: { ...binding, publisherGeneration: current.publisherGeneration },
+        });
+        const owner = createSessionMessage({ ...common, localId: "owner" });
+        try {
+            await vi.waitFor(() => {
+                expect(turns.mock.calls.filter(([turn]) => turn.bound.kind === "transaction-start")).toHaveLength(2);
+            });
+        } finally {
+            release();
+            turns.mockRestore();
+        }
+        await revoke;
+        expect(await fenced).toEqual({ ok: false, error: "forbidden" });
+        expect(await owner).toMatchObject({ ok: true, didWrite: true, message: { seq: 1 } });
+        expect(await db.sessionMessage.count({ where: { sessionId: session.id } })).toBe(1);
+    });
+
+    it("folds read, unread and ready edges in sequence within one session", async () => {
+        const { account, session } = await registeredPublisher();
+        const common = { actorUserId: account.id, sessionId: session.id, ciphertext: "ciphertext" };
+        const quiet = { affectsUnread: false, affectsMeaningfulActivity: false };
+        const results = await Promise.all([
+            createSessionMessage({ ...common, trustedAttentionImpact: quiet }),
+            createSessionMessage({ ...common, trustedSessionEventType: "ready",
+                trustedAttentionImpact: { affectsUnread: true, affectsMeaningfulActivity: true } }),
+            createSessionMessage({ ...common, trustedAttentionImpact: quiet }),
+        ]);
+        expect(results.map(row => row.ok && row.message.seq)).toEqual([1, 2, 3]);
+        const stored = await db.session.findUniqueOrThrow({ where: { id: session.id } });
+        expect(stored).toMatchObject({
+            seq: 3, lastViewedSessionSeq: 1, latestReadyEventSeq: 2, unreadSince: expect.any(Date),
+        });
+        expect(stored.latestReadyEventAt).toEqual(stored.meaningfulActivityAt);
     });
 });

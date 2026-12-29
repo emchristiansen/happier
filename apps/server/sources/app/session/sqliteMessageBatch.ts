@@ -1,0 +1,151 @@
+import type { Prisma } from "@prisma/client";
+
+import { markAccountChanged, reserveAccountCursors } from "@/app/changes/markAccountChanged";
+import { participantIds } from "@/app/share/sessionParticipants";
+import { inTx, type Tx } from "@/storage/inTx";
+import { isPrismaErrorCode } from "@/storage/prisma";
+import type { SessionParticipantCursor } from "./changeTracking/markSessionParticipantsChanged";
+import type { CreateSessionMessageResult } from "./sessionWriteService";
+
+// Cap the work a claim can wait behind even if every request targets a different session.
+// One event-loop tick coalesces a burst without a timer or a minimum batch size.
+const MAX_MESSAGES_PER_TURN = 16;
+const MAX_BATCH_BYTES = 1024 * 1024; // Avoid combining large transcripts. A larger single message runs alone.
+
+type Projection = {
+    seq: number;
+    unreadSince?: Date | null;
+    lastViewedSessionSeq?: number | null;
+    latestReadyEventSeq?: number;
+    latestReadyEventAt?: Date;
+    meaningfulActivityAt?: Date;
+    cloudCopyLeftAt: null;
+};
+type SessionState = {
+    guards: Prisma.SessionWhereInput[];
+    projection?: Projection;
+};
+type Change = { sessionId: string; hint: unknown; cursors: SessionParticipantCursor[] };
+class StaleSnapshot extends Error {}
+
+function createMessageBatch() {
+    const sessions = new Map<string, SessionState>();
+    const changes: Change[] = [];
+
+    function guard(sessionId: string, where: Prisma.SessionWhereInput): SessionState {
+        let state = sessions.get(sessionId);
+        if (!state) {
+            state = { guards: [] };
+            sessions.set(sessionId, state);
+        }
+        state.guards.push(where);
+        return state;
+    }
+
+    function changed(sessionId: string, hint: unknown): SessionParticipantCursor[] {
+        const cursors: SessionParticipantCursor[] = [];
+        changes.push({ sessionId, hint, cursors });
+        return cursors;
+    }
+
+    async function flush(tx: Tx) {
+        const participants = new Map<string, string[]>();
+        const select = { accountId: true, shares: { select: { sharedWithUserId: true } } } as const;
+        for (const [id, state] of sessions) {
+            const where = { id, AND: state.guards };
+            // Validate every publisher and badge input at the write boundary. Replays and
+            // corrections may have no Session update, but still require the same authority.
+            try {
+                const row = state.projection
+                    ? await tx.session.update({ where, data: state.projection, select })
+                    : await tx.session.findFirstOrThrow({ where, select });
+                participants.set(id, participantIds(row));
+            } catch (error) {
+                if (isPrismaErrorCode(error, "P2025")) throw new StaleSnapshot();
+                throw error;
+            }
+        }
+
+        const accounts = new Map<string, { change: Change; slot: SessionParticipantCursor }[]>();
+        for (const change of changes) {
+            for (const accountId of participants.get(change.sessionId)!) {
+                const list = accounts.get(accountId) ?? [];
+                const slot = { accountId, cursor: 0 };
+                change.cursors.push(slot);
+                list.push({ change, slot });
+                accounts.set(accountId, list);
+            }
+        }
+        for (const [accountId, list] of accounts) {
+            let cursor = await reserveAccountCursors(tx, accountId, list.length) - list.length;
+            const last = new Map<string, { hint: unknown; reservedCursor: number }>();
+            for (const { change, slot } of list) {
+                slot.cursor = ++cursor;
+                last.set(change.sessionId, { hint: change.hint, reservedCursor: cursor });
+            }
+            for (const [entityId, change] of last) {
+                await markAccountChanged(tx, { accountId, kind: "session", entityId, ...change });
+            }
+        }
+    }
+    return { guard, changed, flush };
+}
+
+export type MessageBatch = ReturnType<typeof createMessageBatch>;
+type Write = (tx: Tx, batch: MessageBatch) => Promise<CreateSessionMessageResult>;
+type Request = {
+    sessionId: string;
+    bytes: number;
+    prepare: () => Promise<Write>;
+};
+type Entry = Request & {
+    queuedAtMs: number;
+    resolve: (result: CreateSessionMessageResult) => void;
+    reject: (error: unknown) => void;
+};
+
+const queue: Entry[] = [];
+let draining = false;
+
+export function enqueueMessage(request: Request): Promise<CreateSessionMessageResult> {
+    return new Promise((resolve, reject) => {
+        queue.push({ ...request, queuedAtMs: Date.now(), resolve, reject });
+        if (!draining) {
+            draining = true;
+            setImmediate(() => void drain());
+        }
+    });
+}
+
+async function drain() {
+    // Never put a second batch in sqliteWriteTurns. Any other writer already waiting
+    // gets the connection first, including when we have to refresh stale reads.
+    while (queue.length) {
+        let size = 1;
+        let bytes = queue[0].bytes;
+        while (size < queue.length && size < MAX_MESSAGES_PER_TURN && bytes + queue[size].bytes <= MAX_BATCH_BYTES) {
+            bytes += queue[size++].bytes;
+        }
+        const entries = queue.splice(0, size);
+        try {
+            const writes = await Promise.all(entries.map(entry => entry.prepare()));
+            const results = await inTx(async tx => {
+                // inTx may replay its body. Nothing mutable survives a rolled back attempt.
+                const batch = createMessageBatch();
+                const results = [];
+                for (const write of writes) results.push(await write(tx, batch));
+                await batch.flush(tx);
+                return results;
+            }, {
+                sessionId: [...new Set(entries.map(entry => entry.sessionId))],
+                requestKind: "message-create",
+                queuedAtMs: entries[0].queuedAtMs,
+            });
+            entries.forEach((entry, index) => entry.resolve(results[index]));
+        } catch (error) {
+            if (error instanceof StaleSnapshot) queue.unshift(...entries);
+            else entries.forEach(entry => entry.reject(error));
+        }
+    }
+    draining = false;
+}

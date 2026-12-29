@@ -917,7 +917,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     outcome: { status: "current" as const, value: await params.action(publisher, tx) },
                     reachability: resolved.reachability,
                 };
-            });
+            }, { sessionId: params.binding.sessionId, requestKind: "pending-claim" });
             await publishReachability(params.binding.sessionId, committed.reachability);
             return committed.outcome;
         });

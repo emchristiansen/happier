@@ -255,7 +255,8 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     expectedRuntimeActivityRevision?: number;
 }>): Promise<MaterializeNextPendingMessageResult> {
     try {
-        return await inTx(async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }));
+        return await inTx(async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }),
+            { sessionId: params.sessionId, requestKind: "pending-claim" });
     } catch (error) {
         return mapPendingMaterializationError(error);
     }
