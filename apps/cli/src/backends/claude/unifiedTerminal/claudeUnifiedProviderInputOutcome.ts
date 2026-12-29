@@ -35,6 +35,7 @@ type ClaudeUnifiedProviderInputIdentity = Readonly<{
 }>;
 
 export type ClaudeUnifiedProviderInputOutcomeBridge = Readonly<{
+  observeCustody: (localIds: readonly string[]) => boolean;
   observeAccepted: (input: ClaudeUnifiedProviderInputIdentity) => boolean;
   observeEffectMayHaveOccurred: (input: ClaudeUnifiedProviderInputIdentity) => boolean;
   observeRejectedBeforeEffect: (
@@ -69,6 +70,9 @@ export function createClaudeUnifiedProviderInputOutcomeBridge(
   };
 
   return Object.freeze({
+    observeCustody: (userMessageLocalIds) => observeExact({ userMessageLocalIds }, (observer, identity) => {
+      observer({ kind: 'custody_observed', ...identity });
+    }),
     observeAccepted: (input) => observeExact(input, (observer, identity) => {
       const appliedModelId = readNonBlankOpaqueIdentifier(input.appliedModelId);
       observer({

@@ -2740,9 +2740,9 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private pendingCustodyOutcomeTimeoutMs(): number {
-        return Math.min(PENDING_DISCOVERY_MAX_TIMER_DELAY_MS, readPositiveIntEnv(
+        return Math.max(TIMEOUT_FLOOR_MS, Math.min(PENDING_DISCOVERY_MAX_TIMER_DELAY_MS, readPositiveIntEnv(
             'HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', PENDING_CUSTODY_OUTCOME_TIMEOUT_MS,
-        ));
+        )));
     }
 
     private pendingOutcomeWriteRetryDelayMs(): number {
@@ -2766,14 +2766,22 @@ export class ApiSessionClient extends EventEmitter {
             && this.isPendingDiscoveryProducerCurrent();
     }
 
-    private schedulePendingCustodyOutcomeTimeout(localId: string): void {
+    private recheckHeldProviderClaims(): void {
+        // A producer change must wake even claims whose quiet-period checks have finished.
+        for (const localId of this.heldProviderClaimLocalIds) {
+            this.clearPendingCustodyOutcomeTimer(localId);
+            this.schedulePendingCustodyOutcomeTimeout(localId);
+        }
+    }
+
+    private schedulePendingCustodyOutcomeTimeout(localId: string, heldChecks = 0): void {
         if (this.closed || this.closeStarted || this.runtimeTerminationStarted
             || !this.needsPendingCustodyOutcomeWrite(localId)
             || this.canonicalPendingDeliveryBlockWritesByLocalId.has(localId)
             || this.pendingCustodyOutcomeTimers.has(localId)) return;
         const timeoutMs = this.canonicalPendingDeliveryBlocks.has(localId)
             ? this.pendingOutcomeWriteRetryDelayMs()
-            : this.pendingCustodyOutcomeTimeoutMs();
+            : Math.min(PENDING_DISCOVERY_MAX_TIMER_DELAY_MS, this.pendingCustodyOutcomeTimeoutMs() * 2 ** heldChecks);
         const timer = setTimeout(() => {
             this.pendingCustodyOutcomeTimers.delete(localId);
             if (this.closed || this.closeStarted || this.runtimeTerminationStarted
@@ -2784,7 +2792,7 @@ export class ApiSessionClient extends EventEmitter {
                 // claim until an outcome, producer replacement or shutdown, but let later input pass.
                 const newlyHeld = !this.heldProviderClaimLocalIds.has(localId);
                 this.heldProviderClaimLocalIds.add(localId);
-                this.schedulePendingCustodyOutcomeTimeout(localId);
+                if (heldChecks < 2) this.schedulePendingCustodyOutcomeTimeout(localId, heldChecks + 1);
                 if (newlyHeld) this.publishPendingEligibilityWake();
                 return;
             }
@@ -3069,11 +3077,15 @@ export class ApiSessionClient extends EventEmitter {
                 nextDelayBaseMs: this.pendingDiscoveryDelayMs,
                 ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
             });
-            if (!result.retryable) this.pendingDiscoveryProducer = null;
+            if (!result.retryable) {
+                this.pendingDiscoveryProducer = null;
+                this.recheckHeldProviderClaims();
+            }
             return;
         }
         if (result.archived) {
             this.pendingDiscoveryArchived = true;
+            this.recheckHeldProviderClaims();
             this.clearPendingDiscoveryTimer();
             this.clearPendingReofferTimer();
             this.pendingReofferDue = false;
@@ -3299,6 +3311,7 @@ export class ApiSessionClient extends EventEmitter {
                 if (!isCurrent()) return { status: 'obsolete' };
                 if (update.archivedAt !== null && update.archivedAt !== undefined) {
                     this.pendingDiscoveryArchived = true;
+                    this.recheckHeldProviderClaims();
                     this.clearPendingDiscoveryTimer();
                     return { status: 'readable', elapsedMs: Date.now() - startedAtMs, pendingQueueState: null, archived: true };
                 }
@@ -6769,6 +6782,7 @@ export class ApiSessionClient extends EventEmitter {
         const generation = ++this.providerInputOutcomeProducerGeneration;
         this.clearPendingDiscoveryTimer();
         this.pendingDiscoveryProducer = { generation, producer };
+        this.recheckHeldProviderClaims();
         this.clearPendingReofferTimer();
         this.schedulePendingReoffer();
         this.pendingDiscoveryReadFailed = false;

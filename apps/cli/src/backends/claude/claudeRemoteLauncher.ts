@@ -1461,6 +1461,32 @@ export async function claudeRemoteLauncher(
             didUserAbortThisLaunch = false;
             let mode: EnhancedMode | null = null;
             let remoteProviderInputOutcomes: ReturnType<typeof createClaudeRemoteProviderInputOutcomeBridge> | null = null;
+            let unifiedProviderInputOutcomes: ReturnType<typeof createClaudeRemoteUnifiedProviderInputOutcomeGeneration> | null = null;
+            // One binding per launch, including dispatcher retries. Own the selected row before
+            // transcript reads or preparation can suspend, even on the first launch.
+            const startup: { localIds: readonly string[] | null } = { localIds: null };
+            const takePromptCustody = (batch: MessageBatch<EnhancedMode, string>) => {
+                const localIds = batch.userMessageLocalIds ?? [];
+                if (normalizeClaudeRemoteMode(batch.mode).kind === 'unifiedTerminal') {
+                    unifiedProviderInputOutcomes ??= createClaudeRemoteUnifiedProviderInputOutcomeGeneration(
+                        session.client,
+                        { isCurrentRuntimeMode: () => activeRuntimeModeKind === 'unifiedTerminal' },
+                    );
+                    unifiedProviderInputOutcomes.observeCustody(localIds);
+                } else {
+                    remoteProviderInputOutcomes ??= createClaudeRemoteProviderInputOutcomeBridge(session.client);
+                    remoteProviderInputOutcomes.observeCustody(localIds);
+                }
+                if (!launchDeliveredPrompt) startup.localIds = localIds;
+            };
+            const rejectUnpulledPrompt = () => {
+                if (!startup.localIds || pending?.batch.userMessageLocalIds === startup.localIds) return;
+                (remoteProviderInputOutcomes ?? unifiedProviderInputOutcomes)?.observeRejectedBeforeEffect({
+                    userMessageLocalIds: startup.localIds,
+                    reason: 'provider_unavailable_before_acceptance',
+                });
+                settleClaudeRemotePromptTurnRejectedBeforeEffect(startup.localIds);
+            };
             let applyUnifiedTerminalMetadataMode: ((mode: EnhancedMode) => Promise<ClaudeUnifiedRuntimeControlApplyResult>) | null = null;
             const dialogChoiceBroker = new ClaudeUnifiedDialogChoiceBroker(session);
             const applyUnifiedTerminalPermissionMetadata = createClaudeUnifiedTerminalMetadataModeApplier({
@@ -1567,6 +1593,7 @@ export async function claudeRemoteLauncher(
                         throw new Error('Canonical Pending provider input requires exactly one nonblank localId');
                     }
                     const pinnedBatch = pinBatchToActiveRuntime({ ...batch, userMessageLocalIds: [localId] });
+                    takePromptCustody(pinnedBatch);
                     // SDK resume does not replay historical Agent launches and acknowledgements.
                     // Runtime selection is now known; observe aliases before returning its first
                     // input to the dispatcher, which can then construct the SDK query and hooks.
@@ -1821,7 +1848,10 @@ export async function claudeRemoteLauncher(
                         const saved = pending;
                         const msg = saved?.batch ?? await waitForNextBatchOrIdleExit(selection);
                         if (!msg) return null;
-                        if (saved) pending = null;
+                        if (saved) {
+                            pending = null;
+                            if (!startup.localIds) takePromptCustody(msg);
+                        }
 
                         const finalizeForProvider = async (
                             finalize: Awaited<ReturnType<typeof prepareClaudeQueuedPromptForDispatch>>,
@@ -2087,7 +2117,7 @@ export async function claudeRemoteLauncher(
                     onHostPromptSubmitted: (uuid: string) => {
                         session.client.recordClaudeJsonlMessageConsumed?.({ type: 'user', uuid });
                     },
-                    onPromptCustody: (localIds: readonly string[]) => remoteProviderInputOutcomes?.observeCustody(localIds),
+                    onPromptPulled: () => { startup.localIds = null; },
                     onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
                         maxUserMessageSeq: number | null;
                         userMessageLocalIds: readonly string[];
@@ -2176,7 +2206,6 @@ export async function claudeRemoteLauncher(
                             publishClaudeInFlightSteerBackendUnsupported({ session: session.client });
                         }
                         if (runner === null) return;
-                        remoteProviderInputOutcomes = createClaudeRemoteProviderInputOutcomeBridge(session.client);
                         reportClaudeSubscriptionAccessTokenRefreshCapability();
                         // Resume sessions know the transcript path up front; new sessions learn it via
                         // onSessionFound (which also starts the tail). Idempotent for the same path.
@@ -2188,10 +2217,8 @@ export async function claudeRemoteLauncher(
                         const unifiedDispatchOpts = dispatchOpts as ClaudeUnifiedTerminalSessionOptions & Readonly<{
                             startupLifecycleIntent?: ClaudeUnifiedStartupLifecycleIntent | undefined;
                         }>;
-                        const providerInputOutcomes = createClaudeRemoteUnifiedProviderInputOutcomeGeneration(
-                            session.client,
-                            { isCurrentRuntimeMode: () => mode?.claudeUnifiedTerminalEnabled === true },
-                        );
+                        const providerInputOutcomes = unifiedProviderInputOutcomes;
+                        if (!providerInputOutcomes) throw new Error('Missing unified prompt custody');
                         const surfaceGenerationUnifiedTerminalRuntimeIssue = async (
                             error: unknown,
                         ): Promise<
@@ -2527,6 +2554,7 @@ export async function claudeRemoteLauncher(
                 }
             } finally {
                 logger.debug('[remote]: launch finally');
+                rejectUnpulledPrompt();
 
                 // Claude confirmed delivery and the launch then ended — aborted, errored, or
                 // relaunched. Retirement is already in flight; drain it here so the next launch

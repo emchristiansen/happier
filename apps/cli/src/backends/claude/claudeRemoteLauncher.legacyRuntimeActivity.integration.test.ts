@@ -1457,6 +1457,63 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
     }
   });
 
+  it('protects first prompt custody throughout SDK startup before the provider pulls input', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const pull = createDeferred<void>();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await pull.promise;
+      await opts.nextMessage();
+    });
+    session.queue.push('first', {
+      permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false,
+    }, { userMessageLocalId: 'starting' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(mockClaudeRemoteAgentSdk).toHaveBeenCalledOnce());
+      expect(observe).toHaveBeenCalledWith({ kind: 'custody_observed', localId: 'starting' });
+    } finally {
+      pull.resolve(undefined);
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
+  it('reports failed first prompt preparation after the prior SDK launch exits', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const mode = { permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false } as const;
+    const failed = vi.fn();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await opts.nextMessage();
+      session.queue.push('broken', mode, {
+        userMessageLocalId: 'never-submitted',
+        providerPromptMeta: {
+          get happierAttachments(): never {
+            failed();
+            throw new Error('unreadable attachment metadata');
+          },
+        },
+      });
+    });
+    session.queue.push('first', mode, { userMessageLocalId: 'initial' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'never-submitted', reason: 'provider_unavailable_before_acceptance',
+      });
+      expect(mockClaudeRemoteAgentSdk).toHaveBeenCalledOnce();
+    } finally {
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
   it('preserves SDK pre-effect reasons when a steer loses its target', async () => {
     const { session, switchHandlerReady } = createHarness();
     const observe = vi.fn();

@@ -2,7 +2,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountSettingsParse } from '@happier-dev/protocol';
+import { accountSettingsParse, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 import { resolveProviderPromptFailureDeliveryReason } from '@/agent/runtime/providerPromptSubmission';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
@@ -420,6 +420,22 @@ function blockReasonsFor(localId: string): unknown[] {
     .map((request) => request.reason);
 }
 
+// The scripted relay never commits a transcript sequence. Observe the real wait
+// before advancing its deadline so the child process still gets to answer the RPC.
+async function steerWithoutCommittedSeq(client: ApiSessionClient, steer: () => Promise<unknown>): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const wait = vi.spyOn(client, 'waitForCommittedUserMessageSeq');
+  try {
+    const submission = steer();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalled(), { timeout: TIMEOUT_FLOOR_MS });
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
+    await submission;
+  } finally {
+    wait.mockRestore();
+    vi.useRealTimers();
+  }
+}
+
 describe('Codex app-server provider-input outcomes reach Queue custody', () => {
   beforeAll(async () => {
     sessionClientModulePromise ??= import('@/api/session/sessionClient');
@@ -479,7 +495,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     const { runtime, activeTurn } = await startCodexRuntimeOnSession(client, root);
     const steered = vi.fn();
     client.onUserMessage(async (message) => {
-      await runtime.steerPrompt(message.content.text, { localId: message.localId });
+      await steerWithoutCommittedSeq(client, () => runtime.steerPrompt(message.content.text, { localId: message.localId }));
       steered();
     });
     materializeNextMock.mockResolvedValueOnce(providerDeliveryMaterializeResult(localId, 'steer-without-echo'));
@@ -506,7 +522,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     const { root, endActiveTurn } = await startScriptedCodexAppServer();
     const { runtime, activeTurn } = await startCodexRuntimeOnSession(client, root);
     client.onUserMessage(async (message) => {
-      await runtime.steerPrompt(message.content.text, { localId: message.localId });
+      await steerWithoutCommittedSeq(client, () => runtime.steerPrompt(message.content.text, { localId: message.localId }));
     });
     materializeNextMock.mockResolvedValueOnce(providerDeliveryMaterializeResult(localId, 'steer-with-echo'));
 
@@ -559,7 +575,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     const { root, endActiveTurn } = await startScriptedCodexAppServer();
     const { runtime, activeTurn } = await startCodexRuntimeOnSession(client, root);
     client.onUserMessage(async (message) => {
-      await runtime.steerPrompt(message.content.text, { localId: message.localId });
+      await steerWithoutCommittedSeq(client, () => runtime.steerPrompt(message.content.text, { localId: message.localId }));
     });
     materializeNextMock.mockResolvedValueOnce(providerDeliveryMaterializeResult(localId, 'steer-without-echo'));
     let releaseFirstBlockResponse!: () => void;
@@ -584,15 +600,19 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
       await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' }))
         .resolves.toMatchObject({ type: 'materialized', localId });
       await waitUntil(() => client.hasCanonicalPendingProviderInputDelivery(localId));
+      // Turn completion reports the unmatched steer as uncertain.
+      await endActiveTurn();
+      await activeTurn;
       // The first response is still held, so its serialized retry cannot pass this observation.
       await waitUntil(() => blockReasonsFor(localId).length === 1);
       expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+      vi.useFakeTimers();
       releaseFirstBlockResponse();
       await expect(blockPendingDeliveryMock.mock.results[0]!.value).rejects.toThrow('socket hang up');
-      // Let the canonical owner retry before turn-end observation can join the pending write.
-      await waitUntil(() => blockReasonsFor(localId).length === 2, 5_000);
-      await endActiveTurn();
-      await activeTurn;
+      // Let the canonical owner retry without another turn or a client restart.
+      await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
+      vi.useRealTimers();
+      expect(blockReasonsFor(localId)).toHaveLength(2);
 
       // The failed-write obligation releases the queue while any later retry acknowledgment is held.
       materializeNextMock.mockResolvedValueOnce(emptyQueueMaterializeResult());
@@ -622,7 +642,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     const { runtime, activeTurn } = await startCodexRuntimeOnSession(client, root);
     const steered = vi.fn();
     client.onUserMessage(async (message) => {
-      await runtime.steerPrompt(message.content.text, { localId: message.localId });
+      await steerWithoutCommittedSeq(client, () => runtime.steerPrompt(message.content.text, { localId: message.localId }));
       steered();
     });
     materializeNextMock.mockResolvedValueOnce(providerDeliveryMaterializeResult(localId, 'steer-without-echo'));
@@ -653,7 +673,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     const composed = await startCodexRuntimeOnSession(client, fake.root);
     const steered = vi.fn();
     client.onUserMessage(async (message) => {
-      await composed.runtime.steerPrompt(message.content.text, { localId: message.localId });
+      await steerWithoutCommittedSeq(client, () => composed.runtime.steerPrompt(message.content.text, { localId: message.localId }));
       steered();
     });
     materializeNextMock.mockResolvedValueOnce(providerDeliveryMaterializeResult(localId, 'steer-without-echo'));

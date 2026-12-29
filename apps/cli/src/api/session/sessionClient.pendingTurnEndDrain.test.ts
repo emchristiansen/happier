@@ -4900,9 +4900,33 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(client.hasPendingProviderInputAcceptance(original)).toBe(true);
   });
 
+  it('backs off held custody checks and stops until producer replacement', async () => {
+    vi.stubEnv('HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', '61000');
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    vi.useFakeTimers();
+    const matchesCurrentSession = vi.fn(() => true);
+    client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession });
+    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult('quiet'));
+    await client.materializeNextPendingMessageSafely();
+    await client.sessionTurnLifecycle.beginTurn({ provider: 'claude' });
+    await vi.advanceTimersByTimeAsync(61_000);
+    matchesCurrentSession.mockClear();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(matchesCurrentSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(matchesCurrentSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(20 * 61_000);
+    expect(client.hasCanonicalPendingProviderInputDelivery('quiet')).toBe(true);
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+    providerInputOutcomeObserver(client);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({ localId: 'quiet' }));
+  });
+
   it.each([
     { configured: undefined, timeoutMs: 120_000 },
-    { configured: '1000', timeoutMs: 1_000 },
+    { configured: '1000', timeoutMs: 60_000 },
   ])('expires unbound custody after $timeoutMs ms and permits a later claim', async ({ configured, timeoutMs }) => {
     vi.stubEnv('HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', configured);
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 2, pendingVersion: 1 });
@@ -6385,7 +6409,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         pendingQueueState: { known: true, pendingCount: 2, pendingBlockedCount: 1, pendingVersion: 4 },
       });
     await client.materializeNextPendingMessageSafely();
-    if (source === 'watchdog') await vi.advanceTimersByTimeAsync(1_000);
+    if (source === 'watchdog') await vi.advanceTimersByTimeAsync(60_000);
     else await client.blockPendingMessageDelivery({ localIds: [localId], reason, providerEffect: 'none' });
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
     await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({
@@ -6394,7 +6418,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     confirmProviderInputAccepted(client, 'later-after-failed-block');
     expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(true);
     expect(blockPendingDeliveryMock).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(blockPendingDeliveryMock).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(blockPendingDeliveryMock.mock.calls.map(([request]) => request)).toEqual([
@@ -6523,7 +6547,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
     await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({ type: 'materialized', localId: 'later-after-rejection' });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     const originalWrites = blockPendingDeliveryMock.mock.calls.map(([request]) => request).filter((request) => request.localId === 'rejected-block-not-found');
     expect(originalWrites).toEqual([
       { token: 'tok', sessionId: 's1', localId: 'rejected-block-not-found', reason: 'provider_rejected_before_acceptance' },

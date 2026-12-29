@@ -110,7 +110,7 @@ export async function claudeRemoteDispatch<T extends { nextMessage: NextMessage 
     opts: T & {
         onResumeSessionAtRejected?: ResumeSessionAtRejectedHandler | null;
         onRunnerSelected?: ((runner: ClaudeRemoteRunnerKind | null) => void) | null;
-        onPromptCustody?: (localIds: readonly string[]) => void;
+        onPromptPulled?: () => void;
         onPromptAcceptedByProvider?: ClaudeRemoteProviderPromptAcceptedHandler | null;
         onPromptTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
         resumeSessionAt?: string | null;
@@ -163,14 +163,12 @@ export async function claudeRemoteDispatch<T extends { nextMessage: NextMessage 
         let usedFirst = false;
         return async (selection) => {
             if (!usedFirst) {
-                opts.onPromptCustody?.(first.userMessageLocalIds ?? []);
+                opts.onPromptPulled?.();
                 usedFirst = true;
                 return first;
             }
             consumedBeyondFirst = true;
-            const next = await opts.nextMessage(selection);
-            if (next) opts.onPromptCustody?.(next.userMessageLocalIds ?? []);
-            return next;
+            return await opts.nextMessage(selection);
         };
     };
 
