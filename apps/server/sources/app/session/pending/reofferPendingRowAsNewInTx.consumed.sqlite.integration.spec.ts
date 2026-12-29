@@ -376,7 +376,7 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
             where: { sessionId: session.id, status: "queued" },
             select: { localId: true, deliveryState: true },
         });
-        expect(queued).toEqual([{ localId: replacementId, deliveryState: "external_handoff" }]);
+        expect(queued).toEqual([{ localId: replacementId, deliveryState: "blocked" }]);
         await expect(db.sessionPendingMessage.findUnique({
             where: { sessionId_localId: { sessionId: session.id, localId: derivePendingSendAsNewLocalId(session.id, replacementId) } },
         })).resolves.toBeNull();

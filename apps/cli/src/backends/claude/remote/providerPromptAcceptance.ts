@@ -20,6 +20,7 @@ export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
     providerAcceptancePending?: boolean;
     /** Recheck the exact batch after asynchronous provider qualification. */
     canSubmit?: () => boolean;
+    onSubmitted?: () => void;
     pendingProviderAction?: PendingProviderAction;
     pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
 }>;
@@ -207,6 +208,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
                 options.onHostPromptSubmitted(uuid);
             }
             unresolved.set(prompt, uuid);
+            prompt.onSubmitted?.();
             awaitingResultUuids.add(uuid);
             latestSubmittedUuid = uuid;
             submittedUuids.push(uuid);

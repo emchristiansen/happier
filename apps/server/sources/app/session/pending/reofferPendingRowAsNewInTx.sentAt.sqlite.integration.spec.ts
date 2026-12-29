@@ -50,33 +50,24 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
         expect(first.createdAt).toEqual(firstReofferAt);
         expect(first.sentAt).toEqual(original.createdAt);
 
-        // A second re-offer keeps the first send time, not the first re-offer's.
-        const secondReofferAt = new Date(original.createdAt.getTime() + 20 * 60_000);
-        await inTx(async (tx) => { await reofferPendingRowAsNewInTx(tx, session.id, first.localId, secondReofferAt); });
-        const second = await db.sessionPendingMessage.findFirstOrThrow({
-            where: { sessionId: session.id, status: "queued" },
-        });
-        expect(second.createdAt).toEqual(secondReofferAt);
-        expect(second.sentAt).toEqual(original.createdAt);
-
         const claimed = await materializeNextPendingMessageForCurrentPublisher({
             actorUserId: account.id, sessionId: session.id,
             trustedPublisherFence: { ...binding, committedFence: registered.committedFence },
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         });
-        expect(claimed).toMatchObject({ ok: true, didMaterialize: true, message: { localId: second.localId } });
+        expect(claimed).toMatchObject({ ok: true, didMaterialize: true, message: { localId: first.localId } });
         if (!claimed.ok || !claimed.didMaterialize) throw new Error("expected a claim");
         expect(claimed.message.createdAt).toEqual(original.createdAt);
         // The claim records and reports its own time.
         const claimedRow = await db.sessionPendingMessage.findUniqueOrThrow({
-            where: { sessionId_localId: { sessionId: session.id, localId: second.localId } },
+            where: { sessionId_localId: { sessionId: session.id, localId: first.localId } },
         });
         expect(claimedRow.claimedAt).not.toBeNull();
         expect(claimed.message.claimedAt).toEqual(claimedRow.claimedAt);
 
         // A later write to the row (here a role backfill) does not move the claim time a rejoin reports.
         await db.sessionPendingMessage.update({
-            where: { sessionId_localId: { sessionId: session.id, localId: second.localId } },
+            where: { sessionId_localId: { sessionId: session.id, localId: first.localId } },
             data: { messageRole: "user", updatedAt: new Date(claimedRow.claimedAt!.getTime() + 60 * 60_000) },
         });
         const rejoined = await materializeNextPendingMessageForCurrentPublisher({
@@ -84,10 +75,14 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
             trustedPublisherFence: { ...binding, committedFence: registered.committedFence },
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         });
-        expect(rejoined).toMatchObject({ ok: true, didMaterialize: true, message: { localId: second.localId } });
+        expect(rejoined).toMatchObject({ ok: true, didMaterialize: true, message: { localId: first.localId } });
         if (!rejoined.ok || !rejoined.didMaterialize) throw new Error("expected a rejoin");
         expect(rejoined.message.claimedAt).toEqual(claimedRow.claimedAt);
         expect(rejoined.message.createdAt).toEqual(original.createdAt);
+        await inTx(async tx => { await reofferPendingRowAsNewInTx(tx, session.id, first.localId, new Date()); });
+        expect(await db.sessionPendingMessage.findFirstOrThrow({
+            where: { sessionId: session.id, status: "queued" },
+        })).toMatchObject({ localId: first.localId, originalLocalId: "original", deliveryState: "blocked" });
     });
 
     it("reports a claim time twelve minutes after the send time of a row left untouched", async () => {

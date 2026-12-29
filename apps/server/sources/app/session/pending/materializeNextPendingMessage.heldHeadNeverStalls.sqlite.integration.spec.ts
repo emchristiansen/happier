@@ -23,7 +23,7 @@ describe("materialization never holds later input behind a held head (SQLite)", 
     beforeEach(() => { harness.resetEnv(); });
     afterAll(async () => { await harness.close(); });
 
-    async function fixture() {
+    async function fixture(incarnation?: string) {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
             data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
@@ -33,8 +33,10 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         await db.accessKey.create({ data: { accountId: account.id, machineId, sessionId: session.id, data: "encrypted" } });
         const presence = createSessionPublisherPresence();
         const binding = { accountId: account.id, machineId, sessionId: session.id };
+        const socket = {};
+        if (incarnation) presence.bindPublisherIncarnation({ socket, publisherIncarnationId: incarnation });
         const registered = await presence.registerPublisher({
-            socket: {}, binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+            socket, binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
         const common = { actorUserId: account.id, sessionId: session.id };
@@ -54,6 +56,31 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         };
         return { session, common, binding, trustedPublisherFence, enqueue, materialize };
     }
+    it("preserves a live claim across socket and relay replacement and recovers on runner turnover", async () => {
+        const incarnation = randomUUID();
+        const f = await fixture(incarnation);
+        await f.enqueue("live");
+        await expect(f.materialize()).resolves.toMatchObject({ didMaterialize: true });
+        const register = async (publisherIncarnationId: string) => {
+            const presence = createSessionPublisherPresence();
+            const socket = {};
+            presence.bindPublisherIncarnation({ socket, publisherIncarnationId });
+            await expect(presence.registerPublisher({
+                socket, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+            })).resolves.toMatchObject({ status: "registered" });
+        };
+        const queued = () => db.sessionPendingMessage.findMany({
+            where: { sessionId: f.session.id, status: "queued" },
+            select: { localId: true, originalLocalId: true, deliveryState: true },
+        });
+        await register(incarnation);
+        expect(await queued()).toEqual([{ localId: "live", originalLocalId: null, deliveryState: "delivering" }]);
+        await register(randomUUID());
+        expect(await queued()).toEqual([{
+            localId: derivePendingSendAsNewLocalId(f.session.id, "live"), originalLocalId: "live", deliveryState: null,
+        }]);
+    });
+
 
     it.each(PENDING_DELIVERY_BLOCKED_REASONS)("claims later enqueue input with a persisted %s head", async (reason) => {
         const f = await fixture();
@@ -162,12 +189,8 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             } });
         }
         await f.enqueue("later");
-        await expect(blockPendingDelivery({ ...f.common, localId: "original", reason: "runtime_config_blocked" }))
+        await expect(blockPendingDelivery({ ...f.common, localId: "original", reason: "delivery_outcome_uncertain" }))
             .resolves.toMatchObject({ ok: true });
-        await db.sessionPendingMessage.update({
-            where: { sessionId_localId: { sessionId: f.session.id, localId: "original" } },
-            data: { updatedAt: new Date(Date.now() - 60_001) },
-        });
         let fence = f.trustedPublisherFence;
         if (recovery === "turnover") {
             const registered = await createSessionPublisherPresence().registerPublisher({

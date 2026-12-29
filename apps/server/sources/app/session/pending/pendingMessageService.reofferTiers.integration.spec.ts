@@ -20,7 +20,6 @@ import { derivePendingSendAsNewLocalId } from "./reofferPendingRowAsNewInTx";
 
 const immediateReasons = [
     "delivery_outcome_uncertain", "ambiguous_terminal_delivery", "unknown",
-    "runtime_disposed_before_delivery", "attempt_expired_before_write", "steering_unavailable",
 ] as const satisfies readonly PendingDeliveryBlockedReason[];
 const delayedReasons = [
     "provider_rejected_before_acceptance", "provider_unavailable_before_acceptance",
@@ -97,7 +96,7 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
                 ...(resumeWhenAvailable === undefined ? {} : { resumeWhenAvailable }),
             })).resolves.toMatchObject({ ok: true });
         };
-        const materialize = (foregroundState: "ready" | "active_unsteerable" = "ready") => materializeNextPendingMessageForCurrentPublisher({
+        const materialize = (foregroundState: "ready" | "active_steerable" | "active_unsteerable" = "ready") => materializeNextPendingMessageForCurrentPublisher({
             ...common, trustedPublisherFence, foregroundState, deliveryTiming: "after_foreground_ready",
         });
         const block = async (localId: string, reason: PendingDeliveryBlockedReason) => {
@@ -121,6 +120,22 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         });
         return { account, session, common, trustedPublisherFence, updates, enqueue, materialize, materializeThroughSocket, block, row, state, replacement, age };
     }
+
+    it.each(["runtime_disposed_before_delivery", "attempt_expired_before_write", "steering_unavailable"] as const)(
+        "releases %s without spending the replay", async (reason) => {
+            const f = await fixture();
+            await f.enqueue("original", { v: 1, kind: "steer_now" });
+            await f.materialize();
+            await f.block("original", reason);
+            await expect(f.row("original")).resolves.toMatchObject({
+                status: "queued", deliveryState: null, providerAction: null,
+                requestedAction: { v: 1, kind: "steer_now" },
+            });
+            await expect(f.materialize("active_steerable")).resolves.toMatchObject({
+                didMaterialize: true, message: { localId: "original", providerAction: "steer" },
+            });
+        },
+    );
 
     it.each(immediateReasons)("immediately reoffers %s at the tail and publishes committed counters", async (reason) => {
         const f = await fixture();
@@ -162,12 +177,10 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         const claim = await f.materializeThroughSocket();
         expect(claim).toMatchObject({ ok: true, didMaterialize: true, pendingCount: 1, pendingBlockedCount: 0,
             message: { content: { t: "encrypted", c: "cipher-original" }, requestedAction: { v: 1, kind: "enqueue" }, providerAction: "send" } });
-        const replacement = await f.replacement();
-        expect(replacement.localId).not.toBe("original");
-        expect(replacement.deliveryState).toBe("delivering");
+        expect(claim).toMatchObject({ message: { localId: "original" } });
         const after = await f.state();
         expect(after.pendingVersion).toBeGreaterThan(before.pendingVersion);
-        await expect(f.row("original")).resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
+        await expect(f.row("original")).resolves.toMatchObject({ status: "queued", deliveryState: "delivering" });
         expect(after).toMatchObject({ pendingCount: 1, pendingBlockedCount: 0 });
         await expect(db.accountChange.findUniqueOrThrow({ where: {
             accountId_kind_entityId: { accountId: f.account.id, kind: "session", entityId: f.session.id },
@@ -202,18 +215,26 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         await expect(f.row("original")).resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
     });
 
-    it("never repeats send_now's interrupt when its replacement meets an active foreground turn", async () => {
+    it.each([
+        ["steer_now", "steer"], ["send_now", "interrupt_and_send"], ["steer_if_active", "steer"],
+    ] as const)("preserves %s on the only automatic replay", async (kind, providerAction) => {
         const f = await fixture();
-        await f.enqueue("original", { v: 1, kind: "send_now" });
+        const requestedAction = { v: 1, kind } as const;
+        await f.enqueue("original", requestedAction);
+        await f.block("original", "delivery_outcome_uncertain");
         await f.block("original", "delivery_outcome_uncertain");
         const replacement = await f.replacement();
-        expect(replacement.requestedAction).toEqual({ v: 1, kind: "enqueue" });
-        await expect(f.materialize("active_unsteerable")).resolves.toMatchObject({
-            ok: true, didMaterialize: false, deferredReason: "waiting_for_foreground_turn",
+        expect(replacement.requestedAction).toEqual(requestedAction);
+        expect(replacement).toMatchObject({ originalLocalId: "original" });
+        await expect(f.materialize("active_steerable")).resolves.toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: replacement.localId, requestedAction, providerAction },
         });
-        await expect(f.row(replacement.localId)).resolves.toMatchObject({ deliveryState: null, providerAction: null });
-        await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true,
-            message: { localId: replacement.localId, providerAction: "send" } });
+        await f.block(replacement.localId, "delivery_outcome_uncertain");
+        await expect(sendPendingDeliveryAsNew({ ...f.common, localId: replacement.localId }))
+            .resolves.toMatchObject({ ok: false, error: "delivery-settlement-conflict" });
+        await f.materialize();
+        expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id } })).toBe(2);
+        expect(await f.row(replacement.localId)).toMatchObject({ status: "queued", deliveryState: "blocked" });
     });
 
     it("settles late acceptance of an automatic tombstone while preserving its replacement", async () => {
@@ -235,7 +256,7 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         await f.enqueue("original", { v: 1, kind: "enqueue" }, true);
         const before = await f.state();
         expect(before.pendingActivationRequestId).toBe("original");
-        await f.block("original", "runtime_disposed_before_delivery");
+        await f.block("original", "delivery_outcome_uncertain");
         const replacement = await f.replacement();
         const after = await f.state();
         expect(after).toMatchObject({ active: false, pendingActivationRequestId: replacement.localId, pendingActivationStatus: "waiting", pendingActivationFailureCode: null });
@@ -252,6 +273,10 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         const f = await fixture();
         await f.enqueue("original");
         await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true });
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: f.session.id, localId: "original" } },
+            data: { deliveryState: "blocked", deliveryBlockedReason: "delivery_outcome_uncertain" },
+        });
         const replacementLocalId = derivePendingSendAsNewLocalId(f.session.id, "original");
         await db.session.update({ where: { id: f.session.id }, data: { seq: 1 } });
         await db.sessionMessage.create({ data: {
@@ -272,6 +297,11 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         await f.enqueue("original");
         await expect(sendPendingDeliveryAsNew({ ...f.common, localId: "original" })).resolves.toEqual({ ok: false, error: "delivery-settlement-conflict" });
         await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true });
+        await expect(sendPendingDeliveryAsNew({ ...f.common, localId: "original" })).resolves.toEqual({ ok: false, error: "delivery-settlement-conflict" });
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: f.session.id, localId: "original" } },
+            data: { deliveryState: "blocked", deliveryBlockedReason: "delivery_outcome_uncertain" },
+        });
         await expect(sendPendingDeliveryAsNew({ ...f.common, localId: "original" })).resolves.toMatchObject({ ok: true, didWrite: true, pendingCount: 1 });
         await expect(sendPendingDeliveryAsNew({ ...f.common, localId: "original" })).resolves.toMatchObject({ ok: true, didWrite: false, pendingCount: 1 });
         await expect(db.sessionPendingMessage.count({ where: { sessionId: f.session.id, status: "queued" } })).resolves.toBe(1);

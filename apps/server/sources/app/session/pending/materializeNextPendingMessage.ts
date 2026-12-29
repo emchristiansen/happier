@@ -147,6 +147,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    originalLocalId: true,
                     sentAt: true,
                     claimedAt: true,
                     updatedAt: true,
@@ -161,6 +162,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 content: claimed.content,
                 messageRole: claimed.messageRole,
                 deliveryState: "delivering",
+                originalLocalId: claimed.originalLocalId,
                 sentAt: claimed.sentAt,
                 createdAt: claimed.createdAt,
             });
@@ -520,6 +522,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    originalLocalId: true,
                     sentAt: true,
                     updatedAt: true,
                 },
@@ -751,6 +754,7 @@ async function materializeNextPendingMessageInTx(
                             content,
                             messageRole,
                             deliveryState: null,
+                            originalLocalId: nextPending.originalLocalId,
                             sentAt: nextPending.sentAt,
                             createdAt: nextPending.createdAt,
                         });
@@ -766,6 +770,7 @@ async function materializeNextPendingMessageInTx(
                         content,
                         messageRole,
                         deliveryState: null,
+                        originalLocalId: nextPending.originalLocalId,
                         sentAt: nextPending.sentAt,
                         createdAt: nextPending.createdAt,
                     });

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { normalizePendingDeliveryBlockedReason, PENDING_DELIVERY_REOFFER_TIER } from "@happier-dev/protocol";
+import { PendingRequestedActionV1Schema, normalizePendingDeliveryBlockedReason, PENDING_DELIVERY_REOFFER_TIER } from "@happier-dev/protocol";
 import { parseSessionMessageRole } from "@/app/session/messageRole/resolveSessionMessageRole";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
 import {
@@ -41,6 +41,7 @@ export async function retireConsumedPendingRowIfCommittedInTx(
         messageRole: unknown;
         deliveryState: string | null;
         sentAt?: Date | null;
+        originalLocalId?: string | null;
         createdAt?: Date;
     }>,
 ) {
@@ -56,6 +57,15 @@ export async function retireConsumedPendingRowIfCommittedInTx(
             pending: { content: pendingContent, messageRole: pendingRole },
         });
         if (!compatibility.ok) return null;
+    } else if (row.originalLocalId) {
+        // A late receipt can be arbitrarily far back. New replays know their exact source.
+        committed = await tx.sessionMessage.findFirst({
+            where: { sessionId, localId: row.originalLocalId },
+            select: { id: true, content: true, messageRole: true },
+        });
+        if (!committed || !resolvePendingTranscriptCompatibility({
+            existing: committed, pending: { content: pendingContent, messageRole: pendingRole },
+        }).ok) return null;
     } else if (row.localId.startsWith("send-as-new-")) {
         const since = row.sentAt ?? row.createdAt;
         // Scan through the (sessionId, messageRole, seq) index rather than all roles: a busy turn can
@@ -138,8 +148,18 @@ export async function reofferPendingRowAsNewInTx(
         const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, existing);
         if (retired) return retired;
     }
-    // Reserving a position locks the Session row before the identity check, as enqueue and
-    // transcript writers do. No concurrent ingress can occupy the checked ID before creation.
+    if (!manualIdentity && (existing.originalLocalId !== null || existing.sentAt !== null)) {
+        // sentAt also identifies copies written before originalLocalId was introduced.
+        // Retain an exhausted replay for explicit resolution without stalling later rows.
+        await tx.sessionPendingMessage.update({
+            where: { id: existing.id },
+            data: { deliveryState: "blocked", deliveryBlockedReason: "delivery_outcome_uncertain" },
+        });
+        return await applyPendingSessionStateChange({
+            tx, sessionId, pendingBlockedCountDelta: existing.deliveryState === "blocked" ? 0 : 1,
+        });
+    }
+    // Serialize position and identity allocation with enqueue and transcript writers.
     const position = await reserveNextPendingQueuePosition(tx, sessionId);
     let replacementLocalId = manualIdentity?.replacementLocalId ?? derivePendingSendAsNewLocalId(sessionId, localId);
     if (!manualIdentity) {
@@ -154,13 +174,21 @@ export async function reofferPendingRowAsNewInTx(
             replacementLocalId = `send-as-new-${randomUUID()}`;
         }
     }
+    // Only the transaction that retires this exact live row may publish a replacement.
+    const retired = await tx.sessionPendingMessage.updateMany({
+        where: { id: existing.id, status: "queued", updatedAt: existing.updatedAt },
+        data: { status: "discarded", deliveryState: null, deliveryBlockedReason: null,
+            discardedAt: now, discardedReason: "resent_as_new" },
+    });
+    if (retired.count !== 1) throw new Error("pending reoffer lost custody");
     await tx.sessionPendingMessage.create({
         data: {
             sessionId,
             localId: replacementLocalId,
             messageRole: existing.messageRole,
             content: existing.content as PrismaJson.SessionPendingMessageContent,
-            requestedAction: { v: 1, kind: "enqueue" },
+            requestedAction: PendingRequestedActionV1Schema.parse(existing.requestedAction),
+            originalLocalId: existing.originalLocalId ?? existing.localId,
             status: "queued",
             deliveryState: null,
             providerAction: null,
@@ -170,16 +198,6 @@ export async function reofferPendingRowAsNewInTx(
             sentAt: existing.sentAt ?? existing.createdAt,
             createdAt: now,
             updatedAt: now,
-        },
-    });
-    await tx.sessionPendingMessage.update({
-        where: { sessionId_localId: { sessionId, localId } },
-        data: {
-            status: "discarded",
-            deliveryState: null,
-            deliveryBlockedReason: null,
-            discardedAt: now,
-            discardedReason: "resent_as_new",
         },
     });
     const authorization = await tx.session.findUniqueOrThrow({
@@ -203,7 +221,6 @@ export async function reofferPendingRowAsNewInTx(
         pendingBlockedCountDelta: existing.deliveryState === "blocked" ? -1 : 0,
         activationTarget,
     });
-    // At-least-once re-offer, intended (Eric, 2026-11-30); see the block above reofferRecoverablePendingRowsInTx and docs/pending-delivery.md.
     afterTx(tx, () => logger.info({ module: "session-pending", sessionId, localId, replacementLocalId }, "session.pending.reoffer"));
     return { ...state, ...(activationTarget ? { activationTarget } : {}) };
 }
@@ -215,16 +232,6 @@ function pendingReofferDelayMs(): number {
     return Number.isSafeInteger(value) && value >= 0 ? value : 60_000;
 }
 
-// DELIVERY IS AT LEAST ONCE, BY INTENT (Eric, 2026-11-30).
-// "The rule is every message delivered at least once ... ensuring exactly once delivery has been
-// extremely difficult and always results in deadlocks. And so instead, the semantics are at least once."
-// A message may therefore be delivered more than once: when the first copy did land, a re-offered copy
-// arrives about 60-130 s later. That is intended, not a bug. The re-offer exists so that no message whose
-// outcome is unknown is lost (runner death, relay or daemon restart, account hop, unechoed steer, refused
-// provider). Receivers must tolerate copies. Do NOT "fix" duplicates here by consuming, dropping or
-// skipping a re-offer. Exactly-once was tried (attempt_v1; strict custody, fork PRs 9, 19, 24, 25) and
-// deadlocked (fork PR 32); at-least-once was chosen in fork PRs 59 and 60 (2026-10-24).
-// Full reasoning: docs/pending-delivery.md, "Delivery is at least once, by intent".
 /** Turnover also recovers inherited claims. Ordinary materialization never steals live custody. */
 export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
     tx: Tx;
@@ -246,6 +253,7 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
             deliveryState: true,
             deliveryBlockedReason: true,
             sentAt: true,
+            originalLocalId: true,
             createdAt: true,
             updatedAt: true,
         },
@@ -265,12 +273,25 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
             changes.push(retired);
             continue;
         }
-        // A delayed-tier send-as-new- row was already re-offered once automatically; do not mint a
-        // replacement's replacement on turn boundaries so automatic delayed re-offer provably terminates.
-        if (tier === "delayed" && row.localId.startsWith("send-as-new-")) {
-            continue;
+        if (tier === "delayed" && row.deliveryState === "blocked") {
+            changes.push(await releasePendingRowInTx(params.tx, params.sessionId, row.localId, row.updatedAt, true));
+        } else if (row.deliveryState !== "blocked" || (row.originalLocalId === null && row.sentAt === null)) {
+            changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
         }
-        changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
     }
     return changes;
+}
+
+/** An unwritten input keeps its identity, action and replay allowance. */
+export async function releasePendingRowInTx(tx: Tx, sessionId: string, localId: string, updatedAt: Date, blocked: boolean) {
+    // Serialize position and identity allocation with enqueue and transcript writers.
+    const position = await reserveNextPendingQueuePosition(tx, sessionId);
+    const released = await tx.sessionPendingMessage.updateMany({
+        where: { sessionId, localId, status: "queued", updatedAt },
+        data: {
+            position, deliveryState: null, deliveryBlockedReason: null, providerAction: null, claimedAt: null,
+        },
+    });
+    if (released.count !== 1) throw new Error("pending release lost custody");
+    return await applyPendingSessionStateChange({ tx, sessionId, pendingBlockedCountDelta: blocked ? -1 : 0 });
 }

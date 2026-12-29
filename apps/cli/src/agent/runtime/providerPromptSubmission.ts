@@ -68,3 +68,24 @@ export type ProviderPromptTurnOwner = 'host' | 'provider';
 export type ProviderTurnCompletionResult = Readonly<{
   assistantText: string | null;
 }>;
+
+/** A steer can return at transport custody. Capture the original observer before awaiting the RPC. */
+export function steerSubmissionCallbacks(
+  observe: import('@/api/session/sessionClient').SessionProviderInputOutcomeObserver | null,
+  localIds: readonly string[],
+  accepted?: (() => void) | null,
+) {
+  const localId = localIds.length === 1 ? localIds[0] : null;
+  return {
+    onProviderPromptAccepted() {
+      if (localId) observe?.({ kind: 'accepted', localId });
+      accepted?.();
+    },
+    onProviderPromptRejected() {
+      if (localId) observe?.({ kind: 'rejected_before_effect', localId, reason: 'steering_unavailable' });
+    },
+    onProviderPromptUncertain() {
+      if (localId) observe?.({ kind: 'effect_may_have_occurred', localId });
+    },
+  };
+}

@@ -581,7 +581,7 @@ describe('SessionProviderInputConsumer drainPending', () => {
     await close;
     expect(blockPendingMessageDelivery).toHaveBeenCalledWith({
       localIds: ['replacement-claim'],
-      reason: 'unknown',
+      reason: 'runtime_disposed_before_delivery',
     });
     expect(closed).toHaveBeenCalledTimes(1);
   });
@@ -1627,6 +1627,7 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
 
     await expect(consumer.waitForNextInput({ abortSignal: new AbortController().signal })).resolves.toEqual({
       message: 'first input',
+      custody: [expect.objectContaining({ localId: 'first-local-id', held: true })],
       mode,
       hash: 'first-mode',
       isolate: true,
@@ -1671,7 +1672,7 @@ describe('SessionProviderInputConsumer waitForNextInput', () => {
     await consumer.closeProviderInputAdmissionAndWaitForDispatches();
     metadataFinished.resolve();
     await expect(waiting).resolves.toBeNull();
-    expect(blockPendingMessageDelivery).toHaveBeenCalledWith({ localIds: ['closing'], reason: 'unknown' });
+    expect(blockPendingMessageDelivery).toHaveBeenCalledWith({ localIds: ['closing'], reason: 'runtime_disposed_before_delivery' });
     await expect(consumer.waitForNextInput({ abortSignal: new AbortController().signal })).resolves.toBeNull();
   });
 

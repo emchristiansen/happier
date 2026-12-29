@@ -1,9 +1,11 @@
+import type { PendingInputCustody, PendingInputOwner } from './pendingInputCustody';
 import type { MaterializeNextPendingResult } from '@/api/session/sessionClientPort';
 import type { PendingForegroundSteerability } from '@/api/session/pendingForegroundSteerability';
 import type { PendingQueueReconcileWhenEmpty } from '@/api/session/pendingQueueReadPolicy';
 import type { SessionPendingQueueDeliveryTiming } from '@happier-dev/protocol';
 
 export type MessageBatch<Mode, Message> = {
+  custody?: readonly PendingInputCustody[];
   message: Message;
   mode: Mode;
   isolate: boolean;
@@ -71,6 +73,7 @@ export type PendingInputSelection = Readonly<{
 
 export interface SessionProviderInputConsumer<Mode, Message> {
   waitForNextInput(opts: {
+    owner?: PendingInputOwner;
     abortSignal: AbortSignal;
     selection?: PendingInputSelection;
     /** A supplied wait callback overrides the construction callback; null disables it for this wait. */

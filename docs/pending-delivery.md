@@ -1,52 +1,36 @@
 # Pending delivery architecture
 
-## Delivery is at least once, by intent
+## Live custody and recovery
 
-Eric, 2026-11-30: "The rule is every message delivered at least once ... ensuring
-exactly once delivery has been extremely difficult and always results in
-deadlocks. And so instead, the semantics are at least once." And: this should be
-written in the code "as something which is absolutely intended. It's not a
-mistake. It is the intent."
+A claim belongs to one producer. The input consumer hands the launcher a
+custody handle with the batch. The handle follows the carrier and its riders
+through preparation, parking and submission. A producer that accepts input
+settles it by local ID. A refusal before effect carries the provider's typed
+reason. If the owner exits before writing, it releases the input to Pending.
+A cancelled dispatch and a terminal that dies before the pump starts are both
+unwritten releases.
 
-- **The rule.** Every message is delivered at least once. A message may be
-  delivered more than once. When the first copy did land (a late acceptance, a
-  busy provider that queued it, a handoff that went through), the re-offered copy
-  lands too, about 60-130 s later. Receivers must tolerate copies; the relay is
-  never the deduper.
-- **What the re-offer is for.** No message whose delivery outcome is unknown is
-  lost: a runner dying mid-claim, a publisher replaced, an account hop, a relay or
-  daemon restart, an unechoed steer, a refused or unavailable provider. Without it
-  such a row holds custody forever and blocks every message queued behind it.
-- **How it works.** Held rows are skipped. A retryable row is re-offered as a
-  fresh `enqueue` row (`send-as-new-<hash>`, placed at the queue tail) and the old
-  row becomes a hidden `resent_as_new` tombstone. Failures after an attempt are
-  re-offered immediately; pre-acceptance refusals and `external_handoff` rows
-  after 60 s. A late acceptance of the tombstone is settled and the replacement is
-  kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
-  releases its holds and re-wakes every 60 s while rows remain.
-- **Bounds on the runner's uncertainty report** (2026-12-10).
-  The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
-  While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.
-  A turn without visible progress still counts, because one long tool call shows none for many minutes.
-  A re-offered copy (`send-as-new-…`) is never reported uncertain while the provider it went to is still bound: one message gets at most one re-offer per live provider.
-  The claim records the producer generation it was made under, and only that generation holds the copy.
-  A held copy stays in custody but holds back no later row, so later messages keep flowing.
-  A replaced or stopped provider still releases both: the next timeout under a new generation reports the copy uncertain, and turnover re-offers what a stopped runner held.
-- **Why not exactly once.** It was tried twice and deadlocked. Upstream's
-  `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
-  was never switched on and was retired in July 2026. Queue V2 strict custody,
-  which this fork reinforced in October (fork PRs 9, 19, 24 and 25: an uncertain
-  input blocks every later materialization), stranded 24 messages behind one held
-  message (fork PR 32); upstream issues #589, #346, #318, #758 and #1049 are the
-  same shape.
-- **The choice.** At least once was chosen on 2026-10-24 in fork PRs 59 (server,
-  "keep held messages from stalling delivery") and 60 (CLI, "release local custody
-  holds").
-- **Do not "fix" duplicates here.** Do not consume, drop or skip a re-offer (for
-  example by marking due rows `already_delivered`, or by skipping `external_handoff`
-  re-offers while the session looks active) to avoid a duplicate. That trades a
-  visible copy for the deadlock above, and a runner activity state is not reset when
-  a runner dies. Tolerate copies at the receiver instead.
+A quiet producer can still write or acknowledge the input. The watchdog lets
+later rows pass, checks again at twice and four times the initial interval,
+then waits for an event. Neither elapsed time, a failed discovery read nor a
+turn boundary proves the producer died. The relay remembers the runner's
+publisher incarnation across socket reconnects and relay restarts. Only a
+successor runner inherits claims. A Codex steer can still
+receive an exact echo on its original client, thread and turn.
+
+If a producer dies or the transport fails after a write without an echo, the
+outcome is uncertain. Pending automatically replays the original once. The relay
+records the original local ID, carries the requested action unchanged and
+computes the provider operation from the current foreground state. A replayed
+`steer_now` can steer the active turn. A second uncertain outcome stays visible
+as blocked and cannot create another automatic copy. Later input can proceed.
+Manual send-as-new also requires an uncertain blocked original. It cannot
+replace a live claim or spend the same replay allowance again.
+
+Recovery can repeat an effect if the provider applied the input but its receipt
+was lost before recording. Use the provider's client message ID where supported.
+Once acceptance is known, retry only durable settlement. Never infer acceptance
+from a timeout or hold the rest of the queue behind a quiet claim.
 
 ## Batched delivery (development)
 
@@ -298,8 +282,8 @@ with the exact submitted Pending prompt. Native results that identify an answere
 prompt through `user_message_uuids` (or the older `user_message_uuid`) also settle
 that prompt; their result output remains visible. Local enqueue, SDK iterable
 consumption, and stdin writes do not settle Pending or retire its replay handoff.
-A submitted prompt without acknowledgment has an uncertain delivery outcome; its handoff
-remains available and Pending does not automatically resend it. Inputs rejected
+A submitted prompt awaiting acknowledgment stays with its live producer. Its handoff
+remains available until acceptance or failure. Inputs rejected
 before submission remain retryable. Matching acknowledgment echoes carry
 provider-only context and are excluded from the visible transcript. Locally
 handled commands retain their explicit local settlement.
@@ -405,7 +389,7 @@ A Pending claim that conflicts with the transcript at the same `localId` is
 re-offered as new (`reofferPendingRowAsNewInTx`), and the claim then selects
 again, so delivery continues without a manual dismissal. The server preserves the
 transcript row unchanged and leaves the original Pending row as a `resent_as_new`
-tombstone. This follows "Delivery is at least once, by intent" above: upstream
+tombstone. Upstream
 moves such a claim to blocked delivery, which this fork does not do.
 
 Accepted settlement retries transient server `internal` errors, transaction

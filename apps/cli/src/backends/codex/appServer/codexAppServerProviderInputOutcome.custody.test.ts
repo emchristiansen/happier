@@ -291,6 +291,7 @@ type ScriptedUserMessageEcho = Readonly<{
  */
 async function startScriptedCodexAppServer(): Promise<Readonly<{
   root: string;
+  exitProvider: () => Promise<void>;
   endTurn: (turnId: string) => Promise<void>;
   endActiveTurn: () => Promise<void>;
   echoUserMessage: (echo: ScriptedUserMessageEcho) => Promise<void>;
@@ -323,6 +324,7 @@ async function startScriptedCodexAppServer(): Promise<Readonly<{
       '      const path = injectDir + "/" + name;',
       '      const text = await readFile(path, "utf8");',
       '      await unlink(path);',
+      '      if (JSON.parse(text).exitProvider) process.exit(1);',
       '      process.stdout.write(text + "\\n");',
       '    }',
       '  } finally { draining = false; }',
@@ -374,6 +376,7 @@ async function startScriptedCodexAppServer(): Promise<Readonly<{
   return {
     root,
     endTurn,
+    exitProvider: () => inject({ exitProvider: true }),
     endActiveTurn: async () => {
       await endTurn('turn-1');
     },
@@ -488,7 +491,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     vi.unstubAllGlobals();
   });
 
-  it('blocks a steer Codex never echoed as uncertain when its turn ends, releasing the Queue', async () => {
+  it('blocks a steer Codex never echoed as uncertain only when its producer exits, releasing the Queue', async () => {
     const localId = 'steer-without-echo-local';
     const client = await createCodexSessionClient();
     const { root, endActiveTurn } = await startScriptedCodexAppServer();
@@ -507,6 +510,8 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
 
     await endActiveTurn();
     await activeTurn;
+    expect(blockReasonsFor(localId)).toEqual([]);
+    await runtime.reset();
 
     await waitUntil(() => blockReasonsFor(localId).length > 0);
     expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
@@ -600,10 +605,11 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
       await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' }))
         .resolves.toMatchObject({ type: 'materialized', localId });
       await waitUntil(() => client.hasCanonicalPendingProviderInputDelivery(localId));
-      // Turn completion reports the unmatched steer as uncertain.
+      // Producer exit reports the unmatched steer as uncertain.
       await endActiveTurn();
       await activeTurn;
       // The first response is still held, so its serialized retry cannot pass this observation.
+      await runtime.reset();
       await waitUntil(() => blockReasonsFor(localId).length === 1);
       expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
       vi.useFakeTimers();
@@ -635,7 +641,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     }
   });
 
-  it('settles an uncertain steer as accepted when Codex echoes it exactly after its turn ended', async () => {
+  it('settles a held steer as accepted when Codex echoes it exactly after its turn ended', async () => {
     const localId = 'steer-late-echo-local';
     const client = await createCodexSessionClient();
     const { root, endActiveTurn, echoUserMessage } = await startScriptedCodexAppServer();
@@ -653,8 +659,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     await waitUntil(() => steered.mock.calls.length === 1);
     await endActiveTurn();
     await activeTurn;
-    await waitUntil(() => blockReasonsFor(localId).length > 0);
-    expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+    expect(blockReasonsFor(localId)).toEqual([]);
     expect(resolveAcceptedPendingDeliveryMock).not.toHaveBeenCalled();
 
     // The echo names the same thread and the ended turn, which the history boundary has consumed.
@@ -663,11 +668,11 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({ localId }));
     await waitUntil(() => !client.hasCanonicalPendingProviderInputDelivery(localId));
     expect(client.hasPendingProviderInputAcceptance(localId)).toBe(true);
-    expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+    expect(blockReasonsFor(localId)).toEqual([]);
   });
 
-  /** Steer L into turn-1 without an echo, end turn-1, and wait until L is blocked as uncertain. */
-  async function leaveSteerUncertainAfterItsTurn(localId: string) {
+  /** Steer L into turn-1 without an echo, end turn-1, and check that L remains held. */
+  async function leaveSteerAwaitingLateEcho(localId: string) {
     const client = await createCodexSessionClient();
     const fake = await startScriptedCodexAppServer();
     const composed = await startCodexRuntimeOnSession(client, fake.root);
@@ -682,26 +687,35 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     await waitUntil(() => steered.mock.calls.length === 1);
     await fake.endTurn('turn-1');
     await composed.activeTurn;
-    await waitUntil(() => blockReasonsFor(localId).length > 0);
-    expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+    expect(blockReasonsFor(localId)).toEqual([]);
     return { client, fake, ...composed };
   }
 
-  function expectStillUncertain(
+  function expectNoAcceptance(
     client: ApiSessionClient,
     localId: string,
     providerAcceptances: ReadonlyArray<Readonly<{ localIds?: readonly string[] | null }>>,
+    producerExited = false,
   ): void {
     expect(providerAcceptances.filter((acceptance) => acceptance.localIds?.includes(localId))).toEqual([]);
     expect(resolveAcceptedPendingDeliveryMock).not.toHaveBeenCalled();
     expect(client.hasPendingProviderInputAcceptance(localId)).toBe(false);
     expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(true);
-    expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+    expect(blockReasonsFor(localId)).toEqual(producerExited ? ['delivery_outcome_uncertain'] : []);
   }
 
-  it('does not accept an uncertain steer from an echo that names the successor turn', async () => {
+  it('releases an unechoed steer exactly once on idle producer death', async () => {
+    const localId = 'idle-death';
+    const { fake, runtime } = await leaveSteerAwaitingLateEcho(localId);
+    await fake.exitProvider();
+    await waitUntil(() => blockReasonsFor(localId).length > 0);
+    await runtime.reset();
+    expect(blockReasonsFor(localId)).toEqual(['delivery_outcome_uncertain']);
+  });
+
+  it('does not accept a held steer from an echo that names the successor turn', async () => {
     const localId = 'uncertain-successor-turn-echo-local';
-    const { client, fake, runtime, providerAcceptances } = await leaveSteerUncertainAfterItsTurn(localId);
+    const { client, fake, runtime, providerAcceptances } = await leaveSteerAwaitingLateEcho(localId);
     const successorTurn = runtime.sendPrompt('successor prompt');
     await waitUntil(() => runtime.canSteerPrompt());
 
@@ -710,12 +724,12 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     await successorTurn;
     await new Promise((resolve) => setTimeout(resolve, 300));
 
-    expectStillUncertain(client, localId, providerAcceptances);
+    expectNoAcceptance(client, localId, providerAcceptances);
   });
 
-  it('does not accept an uncertain steer from an echo without thread or turn while a successor turn runs', async () => {
+  it('does not accept a held steer from an echo without thread or turn while a successor turn runs', async () => {
     const localId = 'uncertain-identityless-echo-local';
-    const { client, fake, runtime, providerAcceptances } = await leaveSteerUncertainAfterItsTurn(localId);
+    const { client, fake, runtime, providerAcceptances } = await leaveSteerAwaitingLateEcho(localId);
     const successorTurn = runtime.sendPrompt('successor prompt');
     await waitUntil(() => runtime.canSteerPrompt());
 
@@ -724,12 +738,12 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     await successorTurn;
     await new Promise((resolve) => setTimeout(resolve, 300));
 
-    expectStillUncertain(client, localId, providerAcceptances);
+    expectNoAcceptance(client, localId, providerAcceptances);
   });
 
-  it('does not accept an uncertain steer from an exact echo delivered on a later client generation', async () => {
+  it('does not accept a held steer from an exact echo delivered on a later client generation', async () => {
     const localId = 'uncertain-later-generation-echo-local';
-    const { client, fake, runtime, providerAcceptances } = await leaveSteerUncertainAfterItsTurn(localId);
+    const { client, fake, runtime, providerAcceptances } = await leaveSteerAwaitingLateEcho(localId);
     // A new app-server client: its first turn reuses the identities thread-1 and turn-1.
     await runtime.reset();
     await runtime.startOrLoad({});
@@ -741,7 +755,7 @@ describe('Codex app-server provider-input outcomes reach Queue custody', () => {
     await laterTurn;
     await new Promise((resolve) => setTimeout(resolve, 300));
 
-    expectStillUncertain(client, localId, providerAcceptances);
+    expectNoAcceptance(client, localId, providerAcceptances, true);
   });
 });
 
@@ -785,7 +799,7 @@ describe('Queue canonical custody watchdog', () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([false, true])('blocks missing outcomes at the existing 120s timeout (active=%s)', async (active) => {
+  it.each([false, true])('blocks an abandoned write without an observer at the existing 120s timeout (active=%s)', async (active) => {
     const localId = 'held-without-outcome-local';
     const client = await createCodexSessionClient();
     const handedToProvider = vi.fn();
@@ -796,6 +810,7 @@ describe('Queue canonical custody watchdog', () => {
     await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force', activeTurnSteerability: 'steerable' }))
       .resolves.toMatchObject({ type: 'materialized', localId });
     expect(handedToProvider).toHaveBeenCalledTimes(1);
+    client.pendingInputCustody(localId)!.markSubmitted();
     await vi.advanceTimersByTimeAsync(119_999);
     expect(blockReasonsFor(localId)).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);

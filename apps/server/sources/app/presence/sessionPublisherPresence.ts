@@ -213,11 +213,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         return await lock.inLock(operation);
     };
 
-    const registerOnce = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date): Promise<RegisterPublisherResult> => {
+    const registerOnce = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date, incarnation?: string): Promise<RegisterPublisherResult> => {
         return await inTx(async (tx): Promise<RegisterPublisherResult> => {
             const session = await tx.session.findUnique({
                 where: { id: binding.sessionId },
-                select: { archivedAt: true, lastActiveAt: true, publisherGeneration: true },
+                select: { archivedAt: true, lastActiveAt: true, publisherGeneration: true, pendingPublisherIncarnationId: true },
             });
             if (!session) return { status: "rejected", reason: "not_found" };
             if (!await hasCurrentSessionScopedMachineAccessInTx({ tx, ...binding })) {
@@ -228,7 +228,10 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 return { status: "rejected", reason: "revision_overflow" };
             }
 
-            await reofferInheritedProviderDeliveryClaims({ tx, sessionId: binding.sessionId, now: now() });
+            // A new socket fence can belong to the same live runner, even after relay restart.
+            if (!incarnation || incarnation !== session.pendingPublisherIncarnationId) {
+                await reofferInheritedProviderDeliveryClaims({ tx, sessionId: binding.sessionId, now: now() });
+            }
 
             const activity = await writeSessionRuntimeActivityProjectionInTx({
                 tx,
@@ -248,6 +251,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 },
                 data: {
                     active: true,
+                    pendingPublisherIncarnationId: incarnation ?? null,
                     lastActiveAt: committedFence,
                     publisherGeneration,
                     publisherGenerationLastActiveAt: committedFence,
@@ -259,10 +263,10 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         });
     };
 
-    const registerWithRetry = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date): Promise<RegisterPublisherResult> => {
+    const registerWithRetry = async (binding: PublisherBinding, completeSnapshot: SessionRuntimeActivitySnapshot, observedAt?: Date, incarnation?: string): Promise<RegisterPublisherResult> => {
         for (let attempt = 0; attempt < 2; attempt += 1) {
             try {
-                return await registerOnce(binding, completeSnapshot, observedAt);
+                return await registerOnce(binding, completeSnapshot, observedAt, incarnation);
             } catch (error) {
                 if (!(error instanceof RegistrationContentionError)) throw error;
             }
@@ -276,7 +280,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         completeSnapshot: SessionRuntimeActivitySnapshot;
         observedAt?: Date;
     }>): Promise<RegisterPublisherResult> => {
-        const result = await registerWithRetry(params.binding, params.completeSnapshot, params.observedAt);
+        const result = await registerWithRetry(params.binding, params.completeSnapshot, params.observedAt, incarnationsBySocket.get(params.socket));
         if (result.status === "registered") {
             const previous = registrations.get(params.socket);
             if (

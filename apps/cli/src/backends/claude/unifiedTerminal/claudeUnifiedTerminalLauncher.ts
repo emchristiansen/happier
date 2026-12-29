@@ -1,3 +1,4 @@
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { admitPendingBatch, releasePendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import {
   CLAUDE_CONTINUE_FLAGS,
@@ -101,6 +102,7 @@ const CLAUDE_UNIFIED_TERMINAL_AUTH_FAILURE_HOST_DEATH_WINDOW_MS = 5_000;
 const CLAUDE_UNIFIED_PARK_EMPTY_WAKE_RETRY_MS = 250;
 
 type ParkedUnifiedTerminalMessage = Readonly<{
+  custody?: readonly import('@/agent/runtime/sessionInput/pendingInputCustody').PendingInputCustody[];
   message: string;
   mode: EnhancedMode;
   maxUserMessageSeq: number | null;
@@ -597,9 +599,10 @@ export async function claudeUnifiedTerminalLauncher(
     },
   });
   const dialogChoiceBroker = new ClaudeUnifiedDialogChoiceBroker(session);
-  const waitForNextSessionInputBatch = async (): Promise<ParkedUnifiedTerminalMessage | null> => {
+  using parkedOwner = new PendingInputOwner();
+  const waitForNextSessionInputBatch = async (owner = parkedOwner): Promise<ParkedUnifiedTerminalMessage | null> => {
     try {
-      const batch = await sessionInputConsumer.waitForNextInput({ abortSignal: abortController.signal });
+      const batch = await sessionInputConsumer.waitForNextInput({ owner, abortSignal: abortController.signal });
       if (!batch) return null;
       const localId = readSinglePendingDeliveryLocalId(batch.userMessageLocalIds);
       if (!localId) {
@@ -610,6 +613,7 @@ export async function claudeUnifiedTerminalLauncher(
         mode: batch.mode,
         maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
         userMessageLocalIds: [localId],
+        custody: batch.custody,
         providerPromptMeta: batch.providerPromptMeta,
         ...(batch.riderLocalIds ? { riderLocalIds: batch.riderLocalIds } : {}),
         ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
@@ -875,6 +879,7 @@ export async function claudeUnifiedTerminalLauncher(
     return objective ?? undefined;
   };
   const runUnifiedTerminalSessionOnce = async (): Promise<void> => {
+    using owner = new PendingInputOwner();
     // Each terminal-host generation gets its own observer. A relaunch binds a newer generation,
     // fencing any late acceptance/rejection callback from the replaced host.
     // This launcher always runs unified, including before the first batch supplies a mode.
@@ -1156,7 +1161,8 @@ export async function claudeUnifiedTerminalLauncher(
         initialPromptPending = false;
         while (!launchAttemptSettled && !abortController.signal.aborted) {
           const source = parkedMessage ? 'parked' : 'queue';
-          const batch = parkedMessage ?? await waitForNextSessionInputBatch();
+          const batch = parkedMessage ?? await waitForNextSessionInputBatch(owner);
+          if (batch) parkedOwner.transfer([...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])], owner);
           if (!batch) return null;
           parkedMessage = null;
           const ids = batch.userMessageLocalIds;
@@ -1230,6 +1236,10 @@ export async function claudeUnifiedTerminalLauncher(
         session.client.sendSessionEvent(createTerminalComposerDraftBlockedEvent('in_flight_steer'));
       },
       ...sharedTerminalCallbacks,
+      onTerminalPromptInjected: async input => {
+        owner.submitted(input.userMessageLocalIds);
+        await binding.sessionOptions.onTerminalPromptInjected?.(input);
+      },
       onSessionFound: (sessionId, data) => {
         session.onSessionFound(sessionId, data);
       },
@@ -1279,6 +1289,12 @@ export async function claudeUnifiedTerminalLauncher(
       }),
     }).catch((error: unknown) => {
       launchAttemptSettled = true;
+      if (isClaudeUnifiedTerminalReadinessTimeoutError(error)
+        || (isClaudeUnifiedTerminalRuntimeIssueError(error) && isTerminalHostStartupError(error))
+        || (isClaudeUnifiedTerminalProviderRefusedStartError(error) && error.refusal.retryable)) {
+        const batch = inFlightStartupMessage?.batch;
+        if (batch) owner.transfer([...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])], parkedOwner);
+      }
       if (
         returnedExactInFlightMessage
         && !isClaudeUnifiedTerminalReadinessTimeoutError(error)
