@@ -726,3 +726,99 @@ it.each(['before admission', 'with ingress ahead', 'before terminal', 'before de
         await runner;
     }
 });
+
+it.each(['autonomous turn during flush', 'interrupted tool without result'])('delivers queued input once after a Read in an %s', async scenario => {
+    const interrupted = scenario === 'interrupted tool without result';
+    const { queue, consumer } = createInputQueue();
+    const controller = new AbortController();
+    const stop = createDeferred<void>();
+    const flushing = createDeferred<void>();
+    const resumeFlush = createDeferred<void>();
+    const afterRead = createDeferred<void>();
+    const finish = createDeferred<void>();
+    const ready = vi.fn();
+    const received: unknown[] = [];
+    const accepted: string[] = [];
+    const mode = makeMode();
+    let interruptTurn: (() => Promise<void>) | null = null;
+    let available = false;
+    const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+        async *[Symbol.asyncIterator]() {
+            const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+            const first = await input.next();
+            yield { type: 'system', subtype: 'init', session_id: root.session_id };
+            const read = watchPrompts(input, stop.promise, received);
+            queue.pushClaimed('C', mode, {
+                userMessageLocalId: 'C', providerAcceptancePending: true, pendingProviderAction: 'send',
+            });
+            if (!interrupted) {
+                yield terminal;
+                await flushing.promise;
+                yield { ...root, type: 'stream_event', event: {
+                    type: 'message_start', message: { role: 'assistant', content: [] },
+                } };
+            }
+            yield readTool;
+            resumeFlush.resolve();
+            if (!interrupted) yield readResult;
+            yield { ...root, type: 'system', subtype: 'status', status: null };
+            await finish.promise;
+            yield interrupted
+                ? { ...root, type: 'result', subtype: 'error_during_execution', errors: ['interrupted'], user_message_uuid: first.value.uuid }
+                : { ...terminal };
+            const step = await read();
+            if (!step) return;
+            yield step;
+            yield { ...terminal, user_message_uuid: step.uuid };
+            await stop.promise;
+        },
+        interrupt: async () => {}, close() {},
+    })) as unknown as CreateQuery;
+    let initial = true;
+    const runner = claudeRemoteAgentSdk({
+        sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+        signal: controller.signal, createQuery, onReady: ready, onSessionFound() {},
+        setTurnInterrupt(handler) { interruptTurn = handler; },
+        streamedTranscriptWriter: {
+            flushAll: async ({ reason }: { reason: string }) => {
+                if (reason === 'turn-end') {
+                    flushing.resolve();
+                    await resumeFlush.promise;
+                }
+                return null;
+            },
+        } as never,
+        onMessage(message) {
+            if (message.type === 'system' && String(message.subtype) === 'status') afterRead.resolve();
+        },
+        onPendingInputRecoveryAvailabilityChange(value) { available = value; },
+        canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+        onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
+        nextMessage: async selection => {
+            if (initial) { initial = false; return { message: 'A', mode }; }
+            return consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
+        },
+    });
+    try {
+        await afterRead.promise;
+        if (interrupted) await interruptTurn!();
+        // Let a wrongly awakened input pump reach the independent reader.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect.soft(ready).not.toHaveBeenCalled();
+        expect.soft(available).toBe(false);
+        expect.soft(received).toEqual([]);
+        finish.resolve();
+        await vi.waitFor(() => expect(received).toEqual([[{ type: 'text', text: 'C' }]]));
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(2));
+        if (interrupted) expect(ready).toHaveBeenNthCalledWith(1, 'interrupted');
+        expect(accepted).toEqual(['C']);
+        expect(received).toHaveLength(1);
+    } finally {
+        controller.abort();
+        flushing.resolve();
+        resumeFlush.resolve();
+        finish.resolve();
+        stop.resolve();
+        await runner;
+    }
+});
