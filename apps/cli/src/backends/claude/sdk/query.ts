@@ -426,13 +426,6 @@ export async function query(config: {
         })
 	    if (settingsOverlay) args.push('--settings', settingsOverlay)
 
-	    // Handle prompt input
-	    if (typeof prompt === 'string') {
-	        args.push('--print', prompt.trim())
-	    } else {
-        args.push('--input-format', 'stream-json')
-    }
-
     // Determine how to spawn Claude Code
     // - If it's a .js/.cjs file → spawn the resolved JS runtime with [path, ...args]
     // - If it's just 'claude' command → resolve + wrap on Windows (PATHEXT .cmd/.bat)

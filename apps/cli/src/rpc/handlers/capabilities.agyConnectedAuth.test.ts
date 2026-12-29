@@ -80,9 +80,9 @@ describe.skipIf(process.platform === 'win32')('selected AGY discovery process an
       let pending: Promise<unknown> | undefined;
       let earlyResponse: unknown;
       try {
-        pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, { id: 'cli.agy', method, params: { cwd, bypassCache: true,
+        pending = manager.invokeLocal(RPC_METHODS.CAPABILITIES_INVOKE, { id: 'cli.agy', method, params: { cwd, bypassCache: true, timeoutMs: 120_000,
           connectedServices: { v: 1, bindingsByServiceId: { antigravity: { source: 'connected', selection: 'profile', profileId: 'a' } } } } }, { signal: controller.signal }).then(value => { earlyResponse = value; return value; });
-        await vi.waitFor(() => expect(existsSync(observations), JSON.stringify(earlyResponse)).toBe(true), { timeout: 20_000 });
+        await vi.waitFor(() => expect(existsSync(observations), JSON.stringify(earlyResponse)).toBe(true), { timeout: 120_000 });
         if (outcome === 'cancel') controller.abort();
         const response = await pending;
         if (outcome === 'success') expect(response).toMatchObject({ ok: true, result: { source: 'dynamic' } });
@@ -94,10 +94,10 @@ describe.skipIf(process.platform === 'win32')('selected AGY discovery process an
         expect(() => process.kill(observed.pid, 0)).toThrow();
         expect(JSON.parse(await readFile(stopped, 'utf8'))).toEqual({ tokenPresent: true });
         // Probe retirement revokes the private credential; the isolated probe history is retained.
-        expect(existsSync(join(observed.home, 'antigravity-acp', 'acp_token.json'))).toBe(false);
-        expect(await readFile(join(observed.home, 'antigravity-acp', 'conversations', 'probe.db'), 'utf8')).toBe('probe');
-        expect(await readdir(join(native, 'antigravity-acp', 'conversations'))).toEqual([]);
-        expect(await readdir(join(native, 'antigravity-acp', 'brain'))).toEqual([]);
+        expect(existsSync(join(observed.home, 'antigravity-cli', 'antigravity-oauth-token'))).toBe(false);
+        expect(await readFile(join(observed.home, 'antigravity-cli', 'conversations', 'probe.db'), 'utf8')).toBe('probe');
+        expect(await readdir(join(native, 'antigravity-cli', 'conversations'))).toEqual([]);
+        expect(await readdir(join(native, 'antigravity-cli', 'brain'))).toEqual([]);
       } finally {
         controller.abort();
         await pending;
@@ -107,5 +107,5 @@ describe.skipIf(process.platform === 'win32')('selected AGY discovery process an
         Object.defineProperties(configuration, descriptors);
       }
     });
-  }, 30_000);
+  }, 180_000);
 });

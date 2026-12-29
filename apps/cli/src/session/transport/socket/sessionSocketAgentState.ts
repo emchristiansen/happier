@@ -347,6 +347,8 @@ export async function waitForIdleViaSocket(params: Readonly<{
     const observePendingInputCount = (body: unknown) => {
       const count = readSessionProjectedPendingInputCount(body);
       if (count === null) return;
+      // Only a silent socket needs exponential fallback. Fresh queue evidence starts a new check.
+      projectionRecheckDelayMs = resolveSessionControlWaitIdleConfirmMs();
       observationRevision += 1;
       // A queue retirement alone does not say whether the materialized input's turn has ended.
       // A complete projection or the existing fresh activity recheck owns that decision.

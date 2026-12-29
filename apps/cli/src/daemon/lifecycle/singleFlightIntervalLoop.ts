@@ -58,7 +58,11 @@ export function startSingleFlightIntervalLoop(args: Readonly<{
   const runOnce = (options: Readonly<{ force?: boolean }> = {}) => {
     if (stopped) { observe('skipped', { reason: 'stopped' }); return; }
     if (paused) { observe('skipped', { reason: 'paused' }); return; }
-    if (inFlight) { observe('skipped', { reason: 'in_flight' }); return; }
+    if (inFlight) {
+      if (options.force) triggeredDuringRun = true;
+      observe('skipped', { reason: 'in_flight' });
+      return;
+    }
     if (!options.force && failureBackoffMs > 0 && Date.now() < nextAutomaticRunAtMs) {
       observe('skipped', { reason: 'failure_backoff' }); return;
     }

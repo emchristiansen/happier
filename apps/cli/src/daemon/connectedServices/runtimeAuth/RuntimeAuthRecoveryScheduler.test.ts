@@ -354,7 +354,9 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, strategy: 'priority', autoSwitch: true,
         preTurnProbeMode: 'always_for_group' },
       members: ['primary', 'backup'].map((profileId, priority) => ({ profileId, priority, enabled: true, createdAtMs: 1 })),
-      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, memberStatesByProfileId: new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>(),
+      memberHolds: NO_CONNECTED_SERVICE_MEMBER_HOLDS, memberStatesByProfileId: new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>([['backup', {
+        quotaSnapshot: { capturedAtMs: 1, effectiveRemainingPercent: 0, exhausted: true },
+      }]]),
     };
     const coordinator = new ConnectedServiceAuthGroupSwitchCoordinator({
       leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(), nowMs: () => nowMs,
@@ -4249,7 +4251,8 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       releaseRecovery.resolve();
       await oldWake;
       first.dispose(); second.dispose();
-      await rm(directory, { recursive: true, force: true });
+      // A final journal rename can race removal of the disposable store.
+      await rm(directory, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 

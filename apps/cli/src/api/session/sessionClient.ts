@@ -1686,8 +1686,14 @@ export class ApiSessionClient extends EventEmitter {
         );
         const completeConnectedSessionSetup = async (setup: ConnectedSessionSetup): Promise<void> => {
             // On publisher-fenced servers, converged readiness includes this connection's settled publisher claim.
+            const recoveringPublisher = this.pendingPublisherRecovery.state === 'reconnect_requested'
+                || this.pendingPublisherRecovery.state === 'publisher_lost';
             this.observePendingPublisherClaim(setup.epoch);
-            this.reofferAcceptedCanonicalPendingDeliveries();
+            if (recoveringPublisher) {
+                void this.sessionMutationOutbox.flush('connect').catch((error) => {
+                    logger.debug('[pendingQueue] Publisher recovery flush failed', { error });
+                });
+            }
             this.clearPendingDiscoveryTimer();
             this.schedulePendingDiscovery();
 
@@ -1853,35 +1859,6 @@ export class ApiSessionClient extends EventEmitter {
                 this.sessionConnectionEpoch += 1;
                 this.acceptedPendingSettlementConnectionAbortController.abort();
                 this.acceptedPendingSettlementConnectionAbortController = new AbortController();
-                if (!await this.convergePendingInputReadiness?.(() => {
-                    if (this.shouldKeepUserSocketConnected()) {
-                        this.kickUserSocketConnect();
-                    }
-                    if (isReconnect) {
-                        this.reassertSessionPresenceAfterReconnect();
-                    }
-                })) return;
-
-                await this.syncChangesOnConnect({ reason: isReconnect ? 'reconnect' : 'connect' }).catch((error) => {
-                    logger.debug('[API] Session changes sync on connect failed (non-fatal)', {
-                        error: serializeAxiosErrorForLog(error),
-                    });
-                });
-                if (shouldSyncSessionSnapshotOnConnect({ metadataVersion: this.metadataVersion, agentStateVersion: this.agentStateVersion })) {
-                    void this.syncSessionSnapshotFromServer({ reason: 'connect' });
-                }
-
-                await this.flushQueuedSessionMessagesOnReconnect().catch((error) => {
-                    logger.debug('[API] Failed to replay queued session messages on reconnect', {
-                        error: serializeAxiosErrorForLog(error),
-                    });
-                });
-
-                // A reconnect can restore the negotiated materialization contract without
-                // changing the pending projection. Publish the canonical eligibility wake so
-                // a consumer that previously observed retryable transport re-runs against the
-                // healthy session generation instead of waiting for another queue mutation.
-                this.publishPendingEligibilityWake();
                 const connectionEpoch = this.sessionConnectionEpoch;
                 this.resetAccountSettingsRetryForEvent();
                 connectedSessionSetup?.lifetime.abort();
@@ -2382,185 +2359,197 @@ export class ApiSessionClient extends EventEmitter {
             producerGeneration,
             sessionConnectionEpoch: this.sessionConnectionEpoch,
             socket: this.socket,
-            abortSignal: this.acceptedCanonicalPendingDeliveryOperationAbortController.signal,
+            abortSignal: AbortSignal.any([
+                this.acceptedCanonicalPendingDeliveryOperationAbortController.signal,
+                this.acceptedPendingSettlementConnectionAbortController.signal,
+            ]),
         };
         return this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority) ? authority : null;
     }
 
-    private async resolveAcceptedCanonicalPendingDelivery(
+    private scheduleAcceptedCanonicalPendingDeliveryResolution(
         localId: string,
-        authority: AcceptedCanonicalPendingDeliveryOperationAuthority,
-    ): Promise<void> {
+        order?: SessionTranscriptCommitOrder,
+    ): void {
         if (this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.has(localId)) return;
         this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.add(localId);
-        let attempt = 0;
-        let previousRetryDelayMs = 0;
-        try {
-            const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
-            if (!claim) return;
-            if (claim.acceptedDeliveryKind === 'primary_turn') {
-                const publication = this.ensureCanonicalPendingTurnPublication(localId);
-                if (!publication) return;
-                if (publication.turnId === null) {
-                    try {
-                        logger.infoFile('[pendingQueue] accepted input awaits canonical turn correlation', {
-                            sessionId: this.sessionId, localId,
-                        });
-                    } catch {
-                        // Diagnostic sink failure must not change accepted settlement custody or retries.
-                    }
-                }
-                while (!publication.published) {
-                    if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)
-                        || !this.canonicalPendingDeliveryByLocalId.has(localId)) return;
-                    if (!await this.waitForPendingEligibilityUpdate(authority.abortSignal)) return;
-                }
-            }
-            // Settlement retries never invoke provider input again and end with existing authority.
-            while (true) {
-                if (
-                    !this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)
-                    || !this.canonicalPendingDeliveryByLocalId.has(localId)
-                    || this.providerInputTerminalOutcomeByLocalId.get(localId) !== 'accepted'
-                ) {
-                    return;
-                }
-                try {
-                    attempt += 1;
-                    const result = await resolveAcceptedPendingQueueV2Delivery({
-                        socket: authority.socket,
-                        sessionId: this.sessionId,
-                        localId,
-                    });
-                    if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) return;
-                    if (!this.canonicalPendingDeliveryByLocalId.has(localId)) continue;
-                    if (result.pendingQueueState) {
-                        this.applyPendingQueueState(result.pendingQueueState, { emit: true });
-                    } else if (!this.closed) {
-                        this.pendingWakeSeq += 1;
-                        this.emit('metadata-updated');
-                        this.emitPendingEligibilityUpdated();
-                    }
-                    const hasExactCommittedReplay = result.didResolve === false
-                        && result.message?.localId === localId
-                        && typeof result.message.seq === 'number';
-                    if (result.didResolve !== true && !hasExactCommittedReplay) {
-                        logger.warn('[pendingQueue] accepted settlement lacks exact committed proof; retrying', {
-                            sessionId: this.sessionId, localId, retryAfterMs: this.pendingOutcomeWriteRetryDelayMs(),
-                        });
-                        await delayUnrefAbortable(this.pendingOutcomeWriteRetryDelayMs(), authority.abortSignal);
-                        continue;
-                    }
-                    // This mutation targets one exact localId. A successful server settlement is the
-                    // authoritative sequence result; the provider callback sequence was only a hint
-                    // available before the durable mutation completed.
-                    const resolvedSeq = typeof result.message?.seq === 'number' ? result.message.seq : null;
-                    this.acceptedProviderInputLocalIds.add(localId);
-                    this.clearCanonicalPendingDeliveryLocalState(localId);
-                    this.recordCommittedUserMessageSeq(localId, resolvedSeq);
-                    return;
-                } catch (error) {
-                    logger.debug('[pendingQueue] accepted provider delivery resolution failed', {
-                        sessionId: this.sessionId,
-                        localId,
-                        error: serializeAcceptedPendingSettlementErrorForLog(error),
-                    });
-                    if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) return;
-                    await this.retireStaleCanonicalPendingDeliveryAfterTerminalMiss(localId, 'accepted', error);
-                    if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) return;
-                    if (this.canonicalPendingDeliveryByLocalId.has(localId)) {
-                        const retryDirective = readAcceptedPendingQueueV2DeliveryRetryDirective(error);
-                        const retryAfterMs = retryDirective || isAcceptedPendingQueueV2DeliveryRetryableError(error)
-                            ? Math.min(60_000, Math.max(
-                                retryDirective ? Math.max(250, retryDirective.retryAfterMs) : 1_000,
-                                previousRetryDelayMs * 2,
-                            ))
-                            : this.pendingOutcomeWriteRetryDelayMs();
-                        // The server refuses settlement as `forbidden` only when this connection no
-                        // longer publishes the session (its session binding or publisher fence), so no
-                        // retry on it can succeed. A connection that reclaims publisher status re-offers it.
-                        const isPublisherLost = error instanceof PendingQueueAcceptedSettlementError
-                            && error.settlementError === 'forbidden';
-                        try {
-                            logger.warn('[pendingQueue] accepted provider settlement remains unresolved', {
-                                sessionId: this.sessionId,
-                                localId,
-                                attempt,
-                                retryAfterMs: isPublisherLost ? null : retryAfterMs,
-                                willRetry: !isPublisherLost,
-                                retryDisposition: isPublisherLost ? 'retained_for_publisher_recovery' : 'same_operation_after_backoff',
-                                failure: readAcceptedPendingSettlementFailureDiagnostic(error),
-                                producerGeneration: authority.producerGeneration,
-                                sessionConnectionEpoch: authority.sessionConnectionEpoch,
-                                errorValuesOmitted: true,
-                            });
-                        } catch {
-                            // Diagnostic sink failure must not change accepted settlement custody or retries.
-                        }
-                        if (isPublisherLost) {
-                            // This publisher cannot write; its reconnect owner re-offers the retained outcome.
-                            this.observePendingPublisherLost(authority.sessionConnectionEpoch);
-                            return;
-                        }
-                        previousRetryDelayMs = retryAfterMs;
-                        await delayUnrefAbortable(retryAfterMs, authority.abortSignal);
-                    } else {
-                        return;
-                    }
-                }
-            }
-        } finally {
-            this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.delete(localId);
+        const signal = this.acceptedCanonicalPendingDeliveryOperationAbortController.signal;
+        const retry = { attempt: 0, previousRetryDelayMs: 0 };
+        let refusedEpoch: number | null = null;
+        if (this.canonicalPendingDeliveryByLocalId.get(localId)?.acceptedDeliveryKind === 'primary_turn') {
+            this.ensureCanonicalPendingTurnPublication(localId);
         }
-    }
-
-    private trackAcceptedCanonicalPendingDeliveryResolution(
-        localId: string,
-        resolution: Promise<void>,
-    ): void {
-        const tracked = resolution.catch((error) => {
-            logger.infoFile('[pendingQueue] accepted provider delivery resolution crashed', {
+        let terminalMiss = false;
+        const finish = () => {
+            this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.delete(localId);
+            if (terminalMiss && !this.closed) this.publishPendingEligibilityWake();
+        };
+        const admit = () => this.sessionMutationOutbox.enqueueAcceptedPendingSettlement({
+            localId,
+            signal,
+            readPrerequisite: () => {
+                const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
+                if (!claim) return null;
+                // The reconnect flush must finish before that connection can reclaim publication.
+                // Waiting on the refused settlement there would deadlock both operations.
+                if (refusedEpoch !== null && (refusedEpoch === this.sessionConnectionEpoch
+                    || this.pendingPublisherRecovery.state === 'reconnect_requested'
+                    || this.pendingPublisherRecovery.state === 'publisher_lost')) return 'connection';
+                if (!this.socket.connected || this.acceptedPendingSettlementConnectionAbortController.signal.aborted) return 'connection';
+                if (claim.acceptedDeliveryKind === 'primary_turn' && !claim.turnPublication?.published) {
+                    return { turnId: claim.turnPublication?.turnId ?? null };
+                }
+                return null;
+            },
+            deliver: async () => {
+                const authority = this.captureAcceptedCanonicalPendingDeliveryOperationAuthority();
+                if (!authority) {
+                    return signal.aborted
+                        ? { status: 'finished' }
+                        : { status: 'retryable', reason: 'settlement_connection_changed' };
+                }
+                // A stale socket can leave the old ACK pending while setup of its successor
+                // flushes this outbox. Detach the wait and fence any late reply by authority.
+                let onAbort: () => void;
+                const interrupted = new Promise<AcceptedPendingSettlementDeliveryOutcome>((resolve) => {
+                    onAbort = () => resolve(signal.aborted
+                        ? { status: 'finished' }
+                        : { status: 'retryable', reason: 'settlement_connection_changed' });
+                    authority.abortSignal.addEventListener('abort', onAbort, { once: true });
+                });
+                const attempt = Promise.race([
+                    interrupted,
+                    this.deliverAcceptedCanonicalPendingDelivery(localId, authority, retry, () => {
+                        refusedEpoch = authority.sessionConnectionEpoch;
+                    }, () => {
+                        terminalMiss = true;
+                    }),
+                ]).finally(() => authority.abortSignal.removeEventListener('abort', onAbort));
+                const tracked = attempt.then(() => undefined, () => undefined);
+                this.acceptedCanonicalPendingDeliveryResolutionWrites.add(tracked);
+                try {
+                    return await attempt;
+                } catch (error) {
+                    if (!signal.aborted) {
+                        logger.infoFile('[pendingQueue] accepted provider delivery resolution crashed', {
+                            sessionId: this.sessionId,
+                            localId,
+                            error: serializeAxiosErrorForLog(error),
+                        });
+                    }
+                    return { status: 'finished' };
+                } finally {
+                    this.acceptedCanonicalPendingDeliveryResolutionWrites.delete(tracked);
+                }
+            },
+            finish,
+        });
+        // The provider orders observations and local preparation. The outbox owns all
+        // relay attempts, including those that settle Pending and append the user row.
+        const admission = order ? order.runInOrder(admit) : admit();
+        void admission.catch((error) => {
+            finish();
+            if (signal.aborted) return;
+            logger.infoFile('[pendingQueue] accepted provider delivery admission failed', {
                 sessionId: this.sessionId,
                 localId,
                 error: serializeAxiosErrorForLog(error),
             });
         });
-        this.acceptedCanonicalPendingDeliveryResolutionWrites.add(tracked);
-        void tracked.finally(() => {
-            this.acceptedCanonicalPendingDeliveryResolutionWrites.delete(tracked);
-        });
     }
 
-    private reofferAcceptedCanonicalPendingDeliveries(): void {
-        const producerGeneration = this.providerInputOutcomeProducerGeneration;
-        const sessionConnectionEpoch = this.sessionConnectionEpoch;
-        const precedingResolutions = [...this.acceptedCanonicalPendingDeliveryResolutionWrites];
-        const reoffer = async () => {
-            await Promise.all(precedingResolutions);
-            if (
-                this.closed
-                || this.runtimeTerminationStarted
-                || producerGeneration !== this.providerInputOutcomeProducerGeneration
-                || sessionConnectionEpoch !== this.sessionConnectionEpoch
-            ) {
-                return;
-            }
-            const authority = this.captureAcceptedCanonicalPendingDeliveryOperationAuthority(producerGeneration);
-            if (!authority) return;
-            for (const localId of this.canonicalPendingDeliveryByLocalId.keys()) {
-                if (this.providerInputTerminalOutcomeByLocalId.get(localId) !== 'accepted') continue;
-                this.trackAcceptedCanonicalPendingDeliveryResolution(
-                    localId,
-                    this.resolveAcceptedCanonicalPendingDelivery(localId, authority),
-                );
-            }
-        };
-        void reoffer().catch((error) => {
-            logger.debug('[pendingQueue] accepted provider delivery reoffer after connection crashed', {
+    private async deliverAcceptedCanonicalPendingDelivery(
+        localId: string,
+        authority: AcceptedCanonicalPendingDeliveryOperationAuthority,
+        retry: { attempt: number; previousRetryDelayMs: number },
+        onRefused: () => void,
+        onTerminalMiss: () => void,
+    ): Promise<AcceptedPendingSettlementDeliveryOutcome> {
+        const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
+        if (!claim) return { status: 'finished' };
+        const terminalHandoff = claim.acceptedDeliveryKind === 'terminal_handoff';
+        try {
+            retry.attempt += 1;
+            const result = await resolveAcceptedPendingQueueV2Delivery({
+                socket: authority.socket,
                 sessionId: this.sessionId,
-                error: serializeAxiosErrorForLog(error),
+                localId,
+                ...(terminalHandoff ? { delivery: 'terminal_handoff' } : {}),
             });
-        });
+            if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) {
+                return { status: 'retryable', reason: 'settlement_connection_changed' };
+            }
+            if (!this.canonicalPendingDeliveryByLocalId.has(localId)) return { status: 'finished' };
+            if (result.pendingQueueState) {
+                this.applyPendingQueueState(result.pendingQueueState, { emit: true });
+            } else if (!this.closed) {
+                this.pendingWakeSeq += 1;
+                this.emit('metadata-updated');
+                this.emitPendingEligibilityUpdated();
+            }
+            const hasExactCommittedReplay = result.didResolve === false
+                && result.message?.localId === localId
+                && typeof result.message.seq === 'number';
+            if (!terminalHandoff && result.didResolve !== true && !hasExactCommittedReplay) {
+                logger.warn('[pendingQueue] accepted settlement lacks exact committed proof; retrying', {
+                    sessionId: this.sessionId, localId, retryAfterMs: this.pendingOutcomeWriteRetryDelayMs(),
+                });
+                return { status: 'retryable', reason: 'settlement_noop_without_exact_commit', retryAfterMs: this.pendingOutcomeWriteRetryDelayMs() };
+            }
+            const resolvedSeq = typeof result.message?.seq === 'number' ? result.message.seq : null;
+            this.acceptedProviderInputLocalIds.add(localId);
+            this.clearCanonicalPendingDeliveryLocalState(localId);
+            if (!terminalHandoff) this.recordCommittedUserMessageSeq(localId, resolvedSeq);
+            return { status: 'finished' };
+        } catch (error) {
+            if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) {
+                return { status: 'retryable', reason: 'settlement_connection_changed' };
+            }
+            logger.debug('[pendingQueue] accepted provider delivery resolution failed', {
+                sessionId: this.sessionId,
+                localId,
+                error: serializeAcceptedPendingSettlementErrorForLog(error),
+            });
+            if (await this.retireStaleCanonicalPendingDeliveryAfterTerminalMiss(localId, 'accepted', error)) {
+                onTerminalMiss();
+            }
+            if (!this.canonicalPendingDeliveryByLocalId.has(localId)) return { status: 'finished' };
+            const retryDirective = readAcceptedPendingQueueV2DeliveryRetryDirective(error);
+            const retryAfterMs = retryDirective || isAcceptedPendingQueueV2DeliveryRetryableError(error)
+                ? Math.min(60_000, Math.max(
+                    retryDirective ? Math.max(250, retryDirective.retryAfterMs) : 1_000,
+                    retry.previousRetryDelayMs * 2,
+                ))
+                : this.pendingOutcomeWriteRetryDelayMs();
+            // The server refuses settlement as `forbidden` only when this connection no
+            // longer publishes the session (its session binding or publisher fence), so no
+            // retry on it can succeed. A connection that reclaims publisher status re-offers it.
+            const isPublisherLost = error instanceof PendingQueueAcceptedSettlementError
+                && error.settlementError === 'forbidden';
+            try {
+                logger.warn('[pendingQueue] accepted provider settlement remains unresolved', {
+                    sessionId: this.sessionId,
+                    localId,
+                    attempt: retry.attempt,
+                    retryAfterMs: isPublisherLost ? null : retryAfterMs,
+                    willRetry: !isPublisherLost,
+                    retryDisposition: isPublisherLost ? 'retained_for_publisher_recovery' : 'same_operation_after_backoff',
+                    failure: readAcceptedPendingSettlementFailureDiagnostic(error),
+                    producerGeneration: authority.producerGeneration,
+                    sessionConnectionEpoch: authority.sessionConnectionEpoch,
+                    errorValuesOmitted: true,
+                });
+            } catch {
+                // Diagnostic sink failure must not change accepted settlement custody or retries.
+            }
+            if (isPublisherLost) {
+                onRefused();
+                this.observePendingPublisherLost(authority.sessionConnectionEpoch);
+                return { status: 'retryable', reason: 'settlement_connection_changed', retryAfterMs: 0 };
+            }
+            retry.previousRetryDelayMs = retryAfterMs;
+            return { status: 'retryable', reason: 'accepted_pending_settlement_retry', retryAfterMs };
+        }
     }
 
     private async drainAcceptedCanonicalPendingDeliveryResolutionsBeforeClose(): Promise<void> {
@@ -2876,7 +2865,7 @@ export class ApiSessionClient extends EventEmitter {
                 token: this.token,
                 sessionId: this.sessionId,
             });
-            this.reconcileCanonicalPendingDeliveryStatuses(claimedLocalIds, new Map(statuses.map(entry => [entry.localId, entry.status])));
+            this.reconcileCanonicalPendingDeliveryStatuses(claimedLocalIds, new Map(statuses.map(entry => [entry.localId, entry])));
         } catch (error) {
             logger.debug('[pendingQueue] exact local provider custody reconciliation failed closed', {
                 sessionId: this.sessionId,
@@ -2888,10 +2877,13 @@ export class ApiSessionClient extends EventEmitter {
 
     private reconcileCanonicalPendingDeliveryStatuses(
         localIds: readonly string[],
-        statusByLocalId: ReadonlyMap<string, string>,
+        statusByLocalId: ReadonlyMap<string, { status: string; discardedReason?: string | null }>,
     ): void {
         for (const localId of localIds) {
-            const status = statusByLocalId.get(localId);
+            const entry = statusByLocalId.get(localId);
+            const status = entry?.status;
+            if (status === 'discarded' && UNCERTAIN_PENDING_DELIVERY_TOMBSTONE_REASONS.has(entry?.discardedReason ?? '')) continue;
+            if (this.providerInputTerminalOutcomeByLocalId.get(localId) === 'accepted') continue;
             // An in-flight exact settlement retains custody until its own reply determines its outcome.
             if (this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.has(localId)) continue;
             if (status !== 'discarded') continue;
@@ -4995,112 +4987,8 @@ export class ApiSessionClient extends EventEmitter {
         const retryToken = previousRetryToken ?? this.sessionMessageCommitRetry.beginIntent(localId, payload);
         const isDirectTranscript = this.transcriptStorage === 'direct';
         const storageLabel = isDirectTranscript ? 'Direct' : 'Persisted';
-        if (this.transcriptStorage === 'direct') {
-
-            if (!params.requireCommit) {
-                this.pendingMaterializedLocalIds.add(localId);
-            }
-
-            const ack = await (async () => {
-                try {
-                    const raw = await emitSocketWithAck({
-                        socket: this.socket as any,
-                        event: 'message',
-                        payload: {
-                            sid: this.sessionId,
-                            message: params.message,
-                            localId,
-                            echoToSender: true,
-                            sidechainId: params.sidechainId,
-                            ...(params.messageRole ? { messageRole: params.messageRole } : {}),
-                            ...(params.sessionEventType ? { sessionEventType: params.sessionEventType } : {}),
-                        },
-                    });
-
-                    const parsed = MessageAckResponseSchema.safeParse(raw);
-                    return parsed.success ? parsed.data : null;
-                } catch (error) {
-                    logger.debug('[SOCKET] Direct transcript commit ack failed', {
-                        localId,
-                        sidechainId: params.sidechainId,
-                        requireCommit: params.requireCommit,
-                        error: serializeAxiosErrorForLog(error),
-                    });
-                    return null;
-                }
-            })();
-
-            if (ack && ack.ok === true) {
-                if (params.requireWriteDisposition === true) {
-                    if (ack.localId !== localId) {
-                        this.sessionMessageCommitRetry.complete(retryToken);
-                        throw new Error(`Exact message commit ACK localId mismatch for ${localId}`);
-                    }
-                    if (typeof ack.didWrite !== 'boolean') {
-                        this.sessionMessageCommitRetry.complete(retryToken);
-                        throw new Error(`Exact message commit ACK for ${localId} omitted didWrite`);
-                    }
-                }
-                if (this.sessionMessageCommitRetry.complete(retryToken)) {
-                    if (params.markAsUserMessage === true) {
-                        this.markAgentQueueEchoSuppressedLocalId(ack.localId ?? localId);
-                        this.markAgentQueueDeliveredLocalId(ack.localId ?? localId);
-                    }
-                    this.markCommittedLocalIdAwaitingEcho(localId);
-                    this.lastObservedMessageSeq = Math.max(this.lastObservedMessageSeq, ack.seq);
-                    if (params.markAsUserMessage === true) {
-                        this.lastObservedUserMessageSeq = Math.max(this.lastObservedUserMessageSeq, ack.seq);
-                        this.recordCommittedUserMessageSeq(ack.localId ?? localId, ack.seq);
-                    }
-                }
-                return {
-                    localId: ack.localId ?? localId,
-                    messageId: ack.id,
-                    seq: ack.seq,
-                    didWrite: ack.didWrite ?? null,
-                };
-            }
-            if (ack && ack.ok === false) {
-                if (ack.error === 'transaction-unavailable') {
-                    if (!this.sessionMessageCommitRetry.readCurrent(retryToken)) {
-                        if (params.requireCommit) {
-                            throw new Error('transaction-unavailable: message commit unconfirmed; retry intent no longer current');
-                        }
-                        return null;
-                    }
-                    this.pendingMaterializedLocalIds.add(localId);
-                    const willRetry = this.scheduleCommitRetry(retryToken);
-                    logger.infoFile('[SOCKET] Transcript transaction admission unavailable', {
-                        localId, requireCommit: params.requireCommit, willRetry,
-                    });
-                    if (params.requireCommit) {
-                        throw new Error(`transaction-unavailable: message commit unconfirmed; ${willRetry ? 'same intent queued for retry' : 'retry budget exhausted'}`);
-                    }
-                    return null;
-                }
-                if (this.sessionMessageCommitRetry.complete(retryToken) && !params.requireCommit) {
-                    this.deleteMaterializedLocalId(localId);
-                }
-                logger.debug('[SOCKET] Direct transcript commit rejected', {
-                    localId,
-                    sidechainId: params.sidechainId,
-                    requireCommit: params.requireCommit,
-                    error: ack.error,
-                });
-                throw new Error(ack.error);
-            }
-            if (!this.sessionMessageCommitRetry.readCurrent(retryToken)) return null;
-            if (!params.requireCommit) {
-                this.scheduleCommitRetry(retryToken);
-                return null;
-            }
-            logger.debug('[SOCKET] Direct transcript commit was not confirmed', {
-                localId,
-                sidechainId: params.sidechainId,
-                requireCommit: params.requireCommit,
-            });
-            this.sessionMessageCommitRetry.complete(retryToken);
-            throw new Error('Message send not confirmed');
+        if (!isDirectTranscript || !params.requireCommit) {
+            this.pendingMaterializedLocalIds.add(localId);
         }
         const ack = await (async () => {
             try {
@@ -5181,7 +5069,7 @@ export class ApiSessionClient extends EventEmitter {
                 }
                 return null;
             }
-            if (this.sessionMessageCommitRetry.complete(retryToken)) {
+            if (this.sessionMessageCommitRetry.complete(retryToken) && (!isDirectTranscript || !params.requireCommit)) {
                 this.deleteMaterializedLocalId(localId);
             }
             logger.warnFile(`[SOCKET] ${storageLabel} transcript commit rejected`, {
@@ -6894,7 +6782,6 @@ export class ApiSessionClient extends EventEmitter {
         this.pendingDiscoveryReadFailed = false;
         this.pendingDiscoveryDelayMs = PENDING_DISCOVERY_BASE_DELAY_MS;
         this.schedulePendingDiscovery();
-        this.reofferAcceptedCanonicalPendingDeliveries();
 
         return (outcome) => {
             if (
@@ -7073,16 +6960,9 @@ export class ApiSessionClient extends EventEmitter {
             // that failed and was parked for retry. A late failure must not resurrect that block.
             this.acceptedProviderInputLocalIds.add(localId);
             this.publishPendingEligibilityWake();
-            const authority = this.captureAcceptedCanonicalPendingDeliveryOperationAuthority(producerGeneration);
-            if (!authority) {
-                reportAcceptedHandoff('authority_unavailable');
-                return;
-            }
-            reportAcceptedHandoff('settlement_admitted');
-            this.trackAcceptedCanonicalPendingDeliveryResolution(
-                localId,
-                this.resolveAcceptedCanonicalPendingDelivery(localId, authority),
-            );
+            const canDeliver = this.captureAcceptedCanonicalPendingDeliveryOperationAuthority(producerGeneration);
+            this.scheduleAcceptedCanonicalPendingDeliveryResolution(localId, producer.transcriptCommitOrder);
+            reportAcceptedHandoff(canDeliver ? 'settlement_admitted' : 'authority_unavailable');
             return;
         }
 
@@ -8139,7 +8019,10 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (materializeResult.custodyDeliveryStatuses) {
             this.reconcileCanonicalPendingDeliveryStatuses(custodyLocalIds, new Map(
-                materializeResult.custodyDeliveryStatuses.map(({ localId, deliveryStatus }) => [localId, deliveryStatus.status]),
+                materializeResult.custodyDeliveryStatuses.map(({ localId, deliveryStatus }) => [localId, {
+                    status: deliveryStatus.status,
+                    discardedReason: deliveryStatus.status === 'discarded' ? deliveryStatus.reason : null,
+                }]),
             ));
         } else if (custodyLocalIds.length > 0) {
             // Earlier relays ignore the optional custody fields. Their rejoined row still owns

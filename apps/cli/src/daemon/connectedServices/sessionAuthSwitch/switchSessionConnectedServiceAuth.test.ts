@@ -734,13 +734,13 @@ describe('switchSessionConnectedServiceAuth', () => {
         connectedServices: bindings('Claude-2'),
         connectedServiceMaterializationIdentityV1: materializationIdentity,
       }),
-      api: {
-        listConnectedServiceProfiles: async () => ({
+      api: exactProfileHealthApi({
+        profiles: async () => ({
           serviceId: 'anthropic',
           profiles: [{ profileId: 'Claude2', status: 'connected' }],
         }),
         getConnectedServiceAuthGroup: async () => null,
-      },
+      }),
       resolveContinuity,
       restartSession: vi.fn(),
       hotApply: async () => {
@@ -795,13 +795,13 @@ describe('switchSessionConnectedServiceAuth', () => {
         connectedServiceMaterializationIdentityV1: materializationIdentity,
       }),
       settleRacingSessionSpawns,
-      api: {
-        listConnectedServiceProfiles: async () => ({
+      api: exactProfileHealthApi({
+        profiles: async () => ({
           serviceId: 'anthropic',
           profiles: [{ profileId: 'new-profile', status: 'connected' }],
         }),
         getConnectedServiceAuthGroup: async () => null,
-      },
+      }),
       resolveContinuity: async () => ({ mode: 'restart_rematerialize' as const }),
       restartSession,
       hotApply: async () => ({ ok: true }),

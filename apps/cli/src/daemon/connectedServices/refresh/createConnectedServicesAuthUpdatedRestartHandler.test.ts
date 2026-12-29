@@ -215,7 +215,13 @@ describe('createConnectedServicesAuthUpdatedRestartHandler', () => {
     await handler({
       binding: { serviceId: 'claude-subscription', profileId: 'work' },
       affectedTargets: [{ pid: 1, agentId: 'claude' }],
-      adapterRestartRequiredPids: new Set([1]),
+      requiredRestarts: new Map([[1, {
+        tracked, sessionId: 's1', runtimeIdentityKey: 'runtime-1', isCurrent: async () => true,
+        requirement: {
+          kind: 'restart_resume', source: 'failed_adapter_hot_apply', serviceId: 'claude-subscription',
+          profileId: 'work', groupId: null, generation: null, credentialRevision: 'csr_abcdefghijklmnopqrstuv',
+        },
+      }]]),
     });
 
     expect(restartRequestedPids).toEqual(new Set([1]));

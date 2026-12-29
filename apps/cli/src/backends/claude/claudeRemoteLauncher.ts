@@ -2011,7 +2011,16 @@ export async function claudeRemoteLauncher(
                         forceNewSession = true;
                         session.clearSessionId();
                     },
-                    onReady: async () => {
+                    onReady: async (outcome?: 'interrupted') => {
+                        if (outcome === 'interrupted') {
+                            session.abortCurrentTaskTurn();
+                            // Send Now can release the SDK's next prompt while its transcript
+                            // rows continue through the same ordered queue.
+                            void messageQueue.flush().catch((error) => {
+                                logger.infoFile('[remote] Failed to drain Claude transcript after interrupt', { error });
+                            });
+                            return;
+                        }
                         await messageQueue.flush();
                         if (isUnifiedTerminalTranscriptActive()) {
                             await unifiedBinding.sessionOptions.onReady?.();
@@ -2061,11 +2070,12 @@ export async function claudeRemoteLauncher(
                         inFlightSteerAvailabilitySnapshot = snapshot;
                         agentSdkInFlightSteerCapabilityPublisher?.publish(snapshot);
                     },
-                    onProviderPromptStarted: () => {
+                    onProviderPromptStarted: (promptMode?: EnhancedMode) => {
                         if (isUnifiedTerminalTranscriptActive()) {
                             return unifiedBinding.sessionOptions.onProviderPromptStarted?.();
                         }
                         if (activeRemoteRunnerKind === 'agentSdk') {
+                            if (promptMode) permissionHandler.admitPromptPermissionMode(promptMode.permissionMode);
                             return beginPromptTurn();
                         }
                         beginReadyNotificationTurn();
@@ -2091,7 +2101,9 @@ export async function claudeRemoteLauncher(
                             publishClaudeInFlightSteerBackendUnsupported({ session: session.client });
                         }
                         if (runner === null) return;
-                        remoteProviderInputOutcomes = createClaudeRemoteProviderInputOutcomeBridge(session.client);
+                        remoteProviderInputOutcomes = createClaudeRemoteProviderInputOutcomeBridge(session.client, {
+                            transcriptCommitOrder: messageQueue,
+                        });
                         reportClaudeSubscriptionAccessTokenRefreshCapability();
                         // Resume sessions know the transcript path up front; new sessions learn it via
                         // onSessionFound (which also starts the tail). Idempotent for the same path.
@@ -2105,7 +2117,10 @@ export async function claudeRemoteLauncher(
                         }>;
                         const providerInputOutcomes = createClaudeRemoteUnifiedProviderInputOutcomeGeneration(
                             session.client,
-                            { isCurrentRuntimeMode: () => mode?.claudeUnifiedTerminalEnabled === true },
+                            {
+                                isCurrentRuntimeMode: () => mode?.claudeUnifiedTerminalEnabled === true,
+                                transcriptCommitOrder: messageQueue,
+                            },
                         );
                         const surfaceGenerationUnifiedTerminalRuntimeIssue = async (
                             error: unknown,

@@ -1931,7 +1931,7 @@ describe('pendingQueueV2Transport', () => {
             { localId: 'typed-only', status: 'queued' },
             { localId: 'delivering-1', status: 'delivering' },
             { localId: 'blocked-1', status: 'blocked' },
-            { localId: 'discarded-1', status: 'discarded' },
+            { localId: 'discarded-1', status: 'discarded', discardedReason: 'manual' },
         ]);
 
         expect(mockGet).toHaveBeenCalledWith(

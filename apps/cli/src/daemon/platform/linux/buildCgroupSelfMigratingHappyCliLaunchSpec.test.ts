@@ -188,7 +188,8 @@ describe('buildCgroupSelfMigratingHappyCliLaunchSpec', () => {
         launchId: LAUNCH_ID,
         unitName: `happier-launch-${LAUNCH_ID}.scope`,
       });
-      expect(result?.args.join(' ')).not.toMatch(/MemoryMax|MemoryHigh|MemoryLimit|OOM/u);
+      expect(result?.args.filter((arg) => arg.includes('OOM'))).toEqual(['--property=OOMPolicy=continue']);
+      expect(result?.args.join(' ')).not.toMatch(/MemoryMax|MemoryHigh|MemoryLimit/u);
       expect(result?.env?.HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP).toBe('');
       expect(mocks.systemdResourceGovernorExecFile).toHaveBeenCalledWith(
         'systemctl',

@@ -331,20 +331,12 @@ describe('continueSessionAfterUsageLimitReset', () => {
           replacement.hydratePassive();
         }
         if (immediateRefresh) {
-          // Fork contract: an untargeted refresh proof wait is observed, never replayed. The
-          // second wake must keep the interrupted recovery's identity without a second
-          // recovery pass, refresh or Pending send.
-          const retained = first.readForSession(sessionId)[0]!;
-          const sendsBefore = sends.length;
-          await expect(first.wake({ sessionId, reason: 'manual' })).resolves.toEqual({ status: 'waiting' });
-          expect(origins).toEqual([origins[0]]);
-          expect(retained.attemptId).toBe(origins[0]);
-          expect(sends.length).toBe(sendsBefore);
-          expect(consumed.size).toBe(1);
-          expect(refreshes).toBe(1);
-          expect(applications).toBe(0);
-          expect(first.readForSession(sessionId)[0]).toMatchObject({ status: 'resumed_awaiting_proof', attemptId: origins[0] });
-          return;
+          // The refreshed member is an explicit proof target, so the bounded retry
+          // must retain both its generation and the original interrupted recovery.
+          expect(first.readForSession(sessionId)[0]).toMatchObject({
+            status: 'resumed_awaiting_proof', attemptId: origins[0],
+            pendingTargetProfileId: 'B', pendingTargetGeneration: 2,
+          });
         }
         await (replacement ?? first).wake({ sessionId, reason: 'manual' });
         expect(origins[1]).toBe(origins[0]);

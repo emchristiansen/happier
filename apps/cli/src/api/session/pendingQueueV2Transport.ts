@@ -964,14 +964,19 @@ export async function listPendingQueueV2DeliveryStatusesFromServer(params: {
         const legacy = missing.size > 0 ? await fetchPendingQueueV2Projection(params) : [];
         return [
             ...exact.filter((entry): entry is PendingQueueV2DeliveryStatusEntry => entry !== null),
-            ...legacy.filter((entry) => missing.has(entry.localId)).map((entry) => ({ localId: entry.localId, status: entry.deliveryStatus.status })),
+            ...legacy.filter((entry) => missing.has(entry.localId)).map(projectPendingDeliveryStatus),
         ];
     }
     const pending = await fetchPendingQueueV2Projection(params);
-    return pending.map((entry) => ({
+    return pending.map(projectPendingDeliveryStatus);
+}
+
+function projectPendingDeliveryStatus(entry: { localId: string; deliveryStatus: PendingDeliveryStatusV1 }): PendingQueueV2DeliveryStatusEntry {
+    return {
         localId: entry.localId,
         status: entry.deliveryStatus.status,
-    }));
+        ...(entry.deliveryStatus.status === 'discarded' ? { discardedReason: entry.deliveryStatus.reason } : {}),
+    };
 }
 
 /** What each queued row asks for; null when the row names no readable action. */

@@ -31,6 +31,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
     const events: string[] = [];
     const stop = new AbortController();
     const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+      waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
       sendAgentMessage: vi.fn(),
       waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
     });

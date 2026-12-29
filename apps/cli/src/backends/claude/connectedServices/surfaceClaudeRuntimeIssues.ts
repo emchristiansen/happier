@@ -574,7 +574,8 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
     providerCapturedAtMs?: number | null;
 }>): ConnectedServiceQuotaSnapshotV1 {
     const [primaryWindow] = params.windows;
-    const observedAtMs = primaryWindow.providerObservedAtMs ?? params.receivedAtMs;
+    const observedAtMs = primaryWindow.providerObservedAtMs ?? params.providerCapturedAtMs;
+    const fetchedAtMs = Math.min(primaryWindow.providerObservedAtMs ?? params.receivedAtMs, params.receivedAtMs);
     const source = params.source ?? 'runtime_event';
     const evidenceKind = params.evidenceKind ?? 'claude_runtime_usage_limit';
     const exact = params.windows.every((window) => window.utilization !== null);
@@ -586,10 +587,10 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
         providerId: 'claude',
         ...(primaryWindow.sourceProviderAccountId ? { activeAccountId: primaryWindow.sourceProviderAccountId } : {}),
         ...(primaryWindow.sourceProviderOrganizationId ? { providerOrganizationId: primaryWindow.sourceProviderOrganizationId } : {}),
-        fetchedAt: params.receivedAtMs,
-        fetchedAtMs: params.receivedAtMs,
+        fetchedAt: fetchedAtMs,
+        fetchedAtMs,
         staleAfterMs: CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
-        staleAtMs: params.receivedAtMs + CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
+        staleAtMs: fetchedAtMs + CLAUDE_RUNTIME_QUOTA_STALE_AFTER_MS,
         planLabel: primaryWindow.planType,
         accountLabel: null,
         source,
@@ -597,9 +598,8 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
         evidence: {
             kind: evidenceKind,
             providerLimitId: resolveClaudeQuotaProviderLimitId(primaryWindow),
-            // Provider capture time only when the provider stated it. `fetchedAt` is receipt time and
-            // stays the freshness clock; it is never relabelled as capture (readers fall back to it).
-            ...(typeof params.providerCapturedAtMs === 'number' ? { observedAtMs: params.providerCapturedAtMs } : {}),
+            // Only report a timestamp supplied by the provider.
+            ...(typeof observedAtMs === 'number' ? { observedAtMs } : {}),
         },
         meters: [
             ...params.windows.map((window) => buildClaudeRuntimeQuotaMeter(window, source)),
@@ -680,12 +680,9 @@ export async function recordClaudeRateLimitQuotaEvidence(
     const target = resolveClaudeQuotaSnapshotTarget(session, {});
     if (!target.profileId) return;
     // All windows come from one provider response, so one account identity covers them.
-    const receivedAt = Date.now();
-    if (capture?.replayed && !isReplayedClaudeQuotaCaptureCurrent(capture.providerCapturedAtMs, receivedAt)) return;
+    if (capture?.replayed && !isReplayedClaudeQuotaCaptureCurrent(capture.providerCapturedAtMs, receivedAtMs)) return;
     const enrichedPrimaryWindow = await enrichClaudeRuntimeEvidenceWithAccountIdentity(session, primaryWindow);
-    // A live row's freshness runs from receipt; a replayed row's from the capture it states, so it can
-    // never present history as fresher than it is or displace newer state.
-    const observedAt = capture?.replayed && typeof capture.providerCapturedAtMs === 'number' ? capture.providerCapturedAtMs : receivedAt;
+    const observedAt = capture?.replayed && typeof capture.providerCapturedAtMs === 'number' ? capture.providerCapturedAtMs : receivedAtMs;
     void claudeQuotaSnapshotDeliveryOutbox.enqueueAndFlush({
         sessionId: session.client.sessionId,
         serviceId: target.serviceId,
@@ -701,7 +698,6 @@ export async function recordClaudeRateLimitQuotaEvidence(
             profileId: target.profileId,
             source: 'in_band_provider_snapshot',
             evidenceKind: 'claude_runtime_quota_utilization',
-            // Receipt time stays the freshness clock; capture time is only what the provider stated.
             providerCapturedAtMs: capture?.providerCapturedAtMs ?? null,
         }),
     }).catch(() => undefined);

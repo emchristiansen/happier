@@ -593,6 +593,9 @@ async function pumpPendingWhileActive(
   }>,
 ): Promise<void> {
   const retryEpisode = opts.retryEpisode;
+  // An explicit delay requests one rejoin of the same ambiguous claim per wake.
+  // Ordinary connection failures still share the consumer's bounded retry episode.
+  let timedRejoinConsumed = false;
   while (!opts.abortSignal.aborted && (opts.shouldContinue?.() ?? true)) {
     const wakeController = new AbortController();
     const onAbort = () => wakeController.abort(opts.abortSignal.reason);
@@ -615,11 +618,13 @@ async function pumpPendingWhileActive(
         || result.stoppedReason === 'aborted' || result.stoppedReason === 'auth_failure'
       ) return;
       if (passDirty) {
+        timedRejoinConsumed = false;
         retryEpisode.freshEvent();
         continue;
       }
       const state = retryEpisode.state;
-      if (state.status === 'retrying') {
+      const timedRejoin = result.stoppedReason === 'retryable_transport' && result.retryAfterMs !== undefined;
+      if (state.status === 'retrying' && !(timedRejoin && timedRejoinConsumed)) {
         const winner = await Promise.race([
           armedWake.then((updated) => ({ kind: 'wake' as const, updated })),
           waitForSessionMetadataRetryBackoff({
@@ -629,11 +634,15 @@ async function pumpPendingWhileActive(
         ]);
         if (winner.kind === 'wake') {
           if (!winner.updated) return;
+          timedRejoinConsumed = false;
           retryEpisode.freshEvent();
+        } else if (timedRejoin) {
+          timedRejoinConsumed = true;
         }
         continue;
       }
       if (!await armedWake) return;
+      timedRejoinConsumed = false;
       retryEpisode.freshEvent();
     } finally {
       opts.abortSignal.removeEventListener('abort', onAbort);

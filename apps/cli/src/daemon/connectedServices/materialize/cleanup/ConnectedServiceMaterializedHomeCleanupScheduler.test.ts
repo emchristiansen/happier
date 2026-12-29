@@ -18,7 +18,7 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
     ['codex', 'codex-home/sessions/2020/01/01/session.jsonl', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/tmp/project/chats/session.json', 'home/.gemini/oauth_creds.json'],
     ['pi', 'pi-agent-dir/sessions/project/session.jsonl', 'pi-agent-dir/auth.json'],
-    ['agy', 'gemini-home/antigravity-acp/conversations/session.json', 'gemini-home/antigravity-acp/acp_token.json'],
+    ['agy', 'gemini-home/antigravity-cli/conversations/session.json', 'gemini-home/antigravity-cli/antigravity-oauth-token'],
   ] as const)('retains ancient unreferenced %s history while revoking its file credentials', async (agentId, historyEntry, credentialEntry) => {
     const baseDir = await createTempDir('happier-retained-provider-history-');
     try {
@@ -53,7 +53,7 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
   it.each([
     ['codex', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/oauth_creds.json'],
-    ['agy', 'gemini-home/antigravity-acp/settings.json'],
+    ['agy', 'gemini-home/antigravity-cli/antigravity-oauth-token'],
     ['claude', 'claude-config/accounts'],
   ] as const)('refuses a directory at the %s credential leaf without deleting its history', async (agentId, credentialEntry) => {
     const baseDir = await createTempDir('happier-wrong-type-credential-');
@@ -278,8 +278,10 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
       await mkdir(staleOrphanHome, { recursive: true });
       await touchOld(staleRetainedHome, nowMs, 60_000);
       await touchOld(staleOrphanHome, nowMs, 60_000);
+      // Credential retirement preserves the attempt directory and its history.
       await expect(scheduler.reconcileMaterializedHomes()).resolves.toEqual([
         expect.objectContaining({ cleaned: true, path: staleOrphanHome }),
+        expect.objectContaining({ cleaned: true, path: staleAttempt }),
       ]);
       expect(listings).toBe(1);
       await expect(stat(staleRetainedHome)).resolves.toBeTruthy();

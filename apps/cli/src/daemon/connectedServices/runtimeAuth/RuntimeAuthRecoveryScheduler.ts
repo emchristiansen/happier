@@ -1667,7 +1667,8 @@ export class RuntimeAuthRecoveryScheduler {
               intent: { ...intent, limitResetTrial: undefined, status: 'resumed_awaiting_proof', pendingTargetProfileId: null, pendingTargetGeneration: null },
             };
           }
-          const dueProfileLimit = canContinueProfileLimit(intent);
+          const dueProfileLimit = canContinueProfileLimit(intent)
+            || (intent.classification.kind === 'usage_limit' && intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR);
           const awaitingContinuation = dueProfileLimit && Boolean(deps.continueAfterUsageLimitReset)
             && intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR;
           // An elapsed profile limit needs a provider retry, not another evaluation
@@ -1690,6 +1691,15 @@ export class RuntimeAuthRecoveryScheduler {
               interruptedOriginId: intent.attemptId ?? buildRecoveryKeyForIntent(intent),
             });
           const continuationResult = readSwitchAttemptResult(result);
+          if (probeBeforeReset && continuationResult?.status === 'not_ready') {
+            return {
+              status: 'wait',
+              nextRetryAtMs: intent.nextRetryAtMs ?? intent.classification.resetsAtMs ?? undefined,
+              lastError: intent.lastError,
+              intent: { ...intent, attemptCount: Math.max(0, intent.attemptCount - 1) },
+              exhaustOnMaxAttempt: false,
+            };
+          }
           if (continuationResult?.status === 'continuation_cancelled') {
             const reason = readString(continuationResult.reason) ?? 'usage_limit_continuation_cancelled';
             return { status: 'terminal', lastError: reason,

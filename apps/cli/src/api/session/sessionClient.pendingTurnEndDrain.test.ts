@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
@@ -23,7 +26,7 @@ import {
   getActiveAccountSettingsSnapshot,
   setActiveAccountSettingsSnapshot,
 } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
-import type { CreateSessionMutationOutboxParams, SessionMutationOutbox } from './mutations/createSessionMutationOutbox';
+import type { SessionMutationOutbox } from './mutations/createSessionMutationOutbox';
 import { logger } from '@/ui/logger';
 import type { SessionProviderInputOutcomeObserver } from './sessionClient';
 import { createCodexAppServerProviderInputOutcomeBridge } from '@/backends/codex/appServer/codexAppServerProviderInputOutcome';
@@ -195,25 +198,40 @@ vi.mock('./connection/createSessionSocketTransport', () => ({
 
 const enqueueSessionTurnMock = vi.fn(async (_mutation: unknown) => {});
 const enqueueTranscriptMessageMock = vi.fn(async (_mutation: unknown) => ({ persisted: true, delivered: true }));
-const flushOutboxMock = vi.fn(async (_reason: unknown) => {});
-const closeOutboxMock = vi.fn(async () => {});
 const setServerContractMock = vi.fn(async (_result: unknown) => {});
+const testOutboxes = new Set<SessionMutationOutbox>();
+let testServerDir: string;
 
-vi.mock('./mutations/createSessionMutationOutbox', () => ({
-  createSessionMutationOutbox: (params: CreateSessionMutationOutboxParams): SessionMutationOutbox => ({
-    enqueueAcceptedPendingSettlement: async () => { throw new Error("Unexpected queued settlement"); },
-    enqueueLiveTranscriptMessages: async () => { throw new Error("Unexpected live transcript batch"); },
-    enqueueRecoveredTranscriptMessages: async () => { throw new Error("Unexpected recovered transcript batch"); },
-    enqueueAgentStateRequestSettlement: async () => ({ persisted: true, delivered: true }),
-    // Like the real outbox, report a session-turn mutation only after its durable delivery.
-    enqueueSessionTurn: async (mutation: Parameters<SessionMutationOutbox['enqueueSessionTurn']>[0]) => {
-      await enqueueSessionTurnMock(mutation);
-      params.onSessionTurnDelivered?.(mutation);
-    },
-    enqueueTranscriptMessage: (mutation: unknown) => enqueueTranscriptMessageMock(mutation),
-    enqueueRuntimeActivitySnapshot: async () => ({ persisted: true, delivered: true }),
-    setSessionSyncPendingInputServerContract: (result: unknown) => setServerContractMock(result),
-    readRuntimeActivitySnapshotTail: () => ({
+vi.mock('./mutations/sessionMutationPersistence', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./mutations/sessionMutationPersistence')>();
+  return {
+    ...actual,
+    resolveSessionMutationJournalPaths: (input: Parameters<typeof actual.resolveSessionMutationJournalPaths>[0]) => (
+      actual.resolveSessionMutationJournalPaths({ ...input, activeServerDir: testServerDir })
+    ),
+  };
+});
+
+vi.mock('./mutations/createSessionMutationOutbox', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./mutations/createSessionMutationOutbox')>();
+  return { ...actual, createSessionMutationOutbox: (params: Parameters<typeof actual.createSessionMutationOutbox>[0]): SessionMutationOutbox => {
+    const outbox = actual.createSessionMutationOutbox(params);
+    testOutboxes.add(outbox);
+    return {
+      ...outbox,
+      enqueueSessionTurn: async (mutation) => {
+        await enqueueSessionTurnMock(mutation);
+        await outbox.enqueueSessionTurn(mutation);
+      },
+      enqueueTranscriptMessage: async (mutation, options) => {
+        await enqueueTranscriptMessageMock(mutation);
+        return await outbox.enqueueTranscriptMessage(mutation, options);
+      },
+      setSessionSyncPendingInputServerContract: async (result) => {
+        await setServerContractMock(result);
+        await outbox.setSessionSyncPendingInputServerContract(result);
+      },
+      readRuntimeActivitySnapshotTail: () => ({
       sequence: 1,
       custody: null,
       settlement: {
@@ -223,13 +241,11 @@ vi.mock('./mutations/createSessionMutationOutbox', () => ({
         committedProjection: { state: 'idle', activeCount: 0, observedAt: 1, revision: 1 },
         committedRevision: 1,
       },
-    }),
-    waitForRuntimeActivitySnapshotTailChange: async () => false,
-    awaitReady: async () => {},
-    flush: (reason: unknown) => flushOutboxMock(reason),
-    close: () => closeOutboxMock(),
-  }),
-}));
+      }),
+      waitForRuntimeActivitySnapshotTailChange: async () => false,
+    };
+  } };
+});
 
 let supervisorPhase = 'online';
 let supervisorOnConnected: (() => Promise<void> | void) | null = null;
@@ -335,6 +351,7 @@ async function createClient(
   } as any);
   clients.push(client);
   (client as unknown as { accountIdPromise: Promise<string> }).accountIdPromise = Promise.resolve('account-1');
+  await Promise.all([...testOutboxes].map(outbox => outbox.awaitReady()));
   await supervisorConnectedPromise;
   return client;
 }
@@ -472,7 +489,8 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await sessionClientModulePromise;
   }, 120_000);
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    testServerDir = await mkdtemp(join(tmpdir(), 'happier-pending-turn-drain-'));
     useRealSupervisorAndPendingTransport = false;
     offlineBoundary.denyNetwork.mockClear();
     j100ProcessBoundary.denyChild.mockClear();
@@ -503,8 +521,6 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     listDeliveryStatusesMock.mockResolvedValue([]);
     enqueueSessionTurnMock.mockClear();
     enqueueTranscriptMessageMock.mockClear();
-    flushOutboxMock.mockClear();
-    closeOutboxMock.mockClear();
     setServerContractMock.mockClear();
     readCredentialsMock.mockReset();
     readCredentialsMock.mockResolvedValue({
@@ -543,6 +559,9 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       expect(j100ProcessBoundary.fingerprint.mock.calls.every(([pid]) => pid === process.pid)).toBe(true);
     } finally {
       vi.useRealTimers();
+      await Promise.all([...testOutboxes].map(outbox => outbox.close()));
+      testOutboxes.clear();
+      await rm(testServerDir, { recursive: true, force: true });
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
@@ -2601,6 +2620,11 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       const held = await holdJ100ReclaimedMaterialization();
       const previousContract = held.owner.sessionSyncPendingInputServerContract;
       const observation = held.owner.pendingPublisherRecovery;
+      // The new connection can retry independently. Do not let a default success from
+      // that separate attempt settle custody while testing the late ACK.
+      resolveAcceptedPendingDeliveryMock.mockRejectedValueOnce(
+        Object.assign(new Error('new socket still awaiting proof'), { code: 'socket_ack_timeout', retryable: true }),
+      );
       // The actual connection setup replaces the contract/epoch while the old ACK is held.
       await reconnect();
       expect(held.owner.sessionSyncPendingInputServerContract).not.toBe(previousContract);
@@ -2641,7 +2665,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       await waitForNewPublisher(client, epoch);
       expect(sessionSocketStub?.disconnect).toHaveBeenCalledTimes(1);
       expect(sessionSocketStub?.connect).toHaveBeenCalledTimes(2);
-      await expect(readWakeCapability(client)).resolves.toEqual(servableCapability);
+      await vi.waitFor(async () => expect(await readWakeCapability(client)).toEqual(servableCapability));
     });
 
     it('keeps a newer real supervised generation when an old publisher refusal arrives late', async () => {

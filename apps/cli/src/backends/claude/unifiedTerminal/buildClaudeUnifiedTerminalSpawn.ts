@@ -596,7 +596,7 @@ export async function buildClaudeUnifiedTerminalSpawn<Mode extends EnhancedMode 
         launchSpecPath: specPath,
         cleanup: async () => {
           const results = await Promise.allSettled([
-            materializedMcpConfig.cleanup(),
+            cleanupArtifacts(),
             ...(input.reportNativeSpawn ? [removeNativeSpawnResult(specPath)] : []),
           ]);
           const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
