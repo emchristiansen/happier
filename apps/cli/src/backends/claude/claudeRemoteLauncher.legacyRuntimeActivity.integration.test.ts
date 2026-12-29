@@ -1457,6 +1457,37 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
     }
   });
 
+  it('preserves SDK pre-effect reasons when a steer loses its target', async () => {
+    const { session, switchHandlerReady } = createHarness();
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const finish = createDeferred<void>();
+    mockClaudeRemoteAgentSdk.mockImplementationOnce(async (opts: Parameters<typeof actualClaudeRemoteAgentSdk.claudeRemoteAgentSdk>[0]) => {
+      await opts.nextMessage();
+      await opts.onPromptTransportFailure?.({
+        kind: 'rejected_before_effect', reason: 'steering_unavailable',
+        userMessageLocalIds: ['lost-target'], maxUserMessageSeq: null,
+      });
+      await finish.promise;
+    });
+    session.queue.push('steer', {
+      permissionMode: 'default', claudeRemoteAgentSdkEnabled: true, claudeUnifiedTerminalEnabled: false,
+    }, { userMessageLocalId: 'lost-target' });
+    const launcher = claudeRemoteLauncher(session);
+    const switchHandler = await switchHandlerReady;
+    try {
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
+      expect(observe).toHaveBeenNthCalledWith(1, { kind: 'custody_observed', localId: 'lost-target' });
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'lost-target', reason: 'steering_unavailable',
+      });
+    } finally {
+      finish.resolve(undefined);
+      await switchHandler({ to: 'local' });
+      await launcher;
+    }
+  });
+
   it('releases the previous Agent SDK input wait before a provider relaunch', async () => {
     const awaitPhase = async <T>(label: string, promise: Promise<T>): Promise<T> => {
       let timeout: ReturnType<typeof setTimeout> | null = null;

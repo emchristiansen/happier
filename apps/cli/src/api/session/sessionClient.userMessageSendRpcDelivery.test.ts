@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { configuration } from '@/configuration';
 import { initializeBackendRunSession } from '@/agent/runtime/initializeBackendRunSession';
 import { HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY, createPendingFirstInputCommitter } from '@/daemon/spawn/pendingFirstInput';
 import {
@@ -1054,7 +1055,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       localId: 'request-stalled-recovery',
       meta: { source: 'ui' },
     });
-    await vi.advanceTimersByTimeAsync(7_500);
+    await vi.advanceTimersByTimeAsync(configuration.transcriptRecoveryMaxWaitMs);
     await expect(delivery).resolves.toEqual({
       recoveryBlocked: {
         status: 'unavailable',

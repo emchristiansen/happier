@@ -159,7 +159,7 @@ import { filterWorkflowOwnedWorkStateItems } from './workflows/claudeWorkflowOwn
 import { routeClaudeSdkMessageToWorkflowSource } from './workflows/routeClaudeSdkMessageToWorkflowSource';
 import { createClaudeGoalStatusTranscriptTail } from './workState/createClaudeGoalStatusTranscriptTail';
 import { createClaudeReadyHandler } from './ready/createClaudeReadyHandler';
-import { readClaudeRemoteProviderPromptAttribution } from './remote/providerPromptAcceptance';
+import { type ClaudeRemoteProviderPromptTransportFailure, readClaudeRemoteProviderPromptAttribution } from './remote/providerPromptAcceptance';
 import {
     recordClaudeRateLimitQuotaEvidence,
     surfaceClaudeRuntimeAuthFailure,
@@ -2087,6 +2087,7 @@ export async function claudeRemoteLauncher(
                     onHostPromptSubmitted: (uuid: string) => {
                         session.client.recordClaudeJsonlMessageConsumed?.({ type: 'user', uuid });
                     },
+                    onPromptCustody: (localIds: readonly string[]) => remoteProviderInputOutcomes?.observeCustody(localIds),
                     onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
                         maxUserMessageSeq: number | null;
                         userMessageLocalIds: readonly string[];
@@ -2097,14 +2098,11 @@ export async function claudeRemoteLauncher(
                         replaySeedRetirement.confirmProviderAccepted(userMessageLocalIds);
                         resetUnifiedParkRelaunchBudget();
                     },
-                    onPromptTransportFailure: (failure: Readonly<{
-                        kind: 'rejected_before_effect' | 'effect_may_have_occurred';
-                        userMessageLocalIds: readonly string[];
-                    }>) => {
+                    onPromptTransportFailure: (failure: ClaudeRemoteProviderPromptTransportFailure) => {
                         if (failure.kind === 'rejected_before_effect') {
                             remoteProviderInputOutcomes?.observeRejectedBeforeEffect({
                                 userMessageLocalIds: failure.userMessageLocalIds,
-                                reason: 'provider_unavailable_before_acceptance',
+                                reason: failure.reason ?? 'provider_unavailable_before_acceptance',
                             });
                             settleClaudeRemotePromptTurnRejectedBeforeEffect(failure.userMessageLocalIds);
                             return;
