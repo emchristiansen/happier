@@ -42,7 +42,7 @@ import { resolveEncryptionWriteRejectionCode, type EncryptionPolicyRejectionCode
 import { reserveNextPendingQueuePosition } from "@/app/session/pending/reserveNextPendingQueuePosition";
 import { parseSessionMessageRole, resolveSessionMessageRole } from "@/app/session/messageRole/resolveSessionMessageRole";
 import { isDeepStrictEqual } from "node:util";
-import { releasePendingRowInTx, derivePendingSendAsNewLocalId, reofferPendingRowAsNewInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
+import { isUnwrittenPendingRelease, releasePendingRowInTx, derivePendingSendAsNewLocalId, reofferPendingRowAsNewInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { markSessionParticipantsChanged } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import {
     createSessionMessageFromPending,
@@ -81,6 +81,7 @@ function pendingRequestedActionReplacementData(
     return {
         requestedAction,
         providerAction: null,
+        claimedAt: null,
         deliveryState: null,
         deliveryBlockedReason: null,
         updatedAt,
@@ -1303,6 +1304,7 @@ export async function resolveAcceptedPendingDelivery(params: {
     sessionId: string;
     localId: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
+    attemptId?: number;
     outcome?: AcceptedPendingSettlementRequestV2["outcome"];
     diagnosticCorrelationId?: string;
 }): Promise<ResolveAcceptedPendingDeliveryResult> {
@@ -1326,8 +1328,11 @@ export async function resolveAcceptedPendingDelivery(params: {
             }
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
-                select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true, messageRole: true, content: true, requestedAction: true, position: true, providerAction: true },
+                select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true, messageRole: true, content: true, requestedAction: true, position: true, providerAction: true, claimedAt: true },
             });
+            if (existing && params.attemptId !== undefined && existing.claimedAt?.getTime() !== params.attemptId) {
+                return { ok: false, error: "not-materialized" } as const;
+            }
 
             if (params.outcome === "handed_off") {
                 if (!existing) {
@@ -1467,6 +1472,7 @@ export type BlockPendingDeliveryResult =
     | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "not-found" | "delivery-settlement-conflict" | "internal" };
 
 export async function blockPendingDelivery(params: {
+    attemptId?: number;
     actorUserId: string;
     sessionId: string;
     localId: string;
@@ -1493,10 +1499,14 @@ export async function blockPendingDelivery(params: {
                     discardedReason: true,
                     requestedAction: true,
                     providerAction: true,
+                    claimedAt: true,
                     updatedAt: true,
                 },
             });
             if (!existing) return { ok: false, error: "not-found" } as const;
+            if (params.attemptId !== undefined && existing.claimedAt?.getTime() !== params.attemptId) {
+                return { ok: false, error: "delivery-settlement-conflict" } as const;
+            }
 
             if (reason === "conditional_steer_unavailable") {
                 const requestedAction = PendingRequestedActionV1Schema.safeParse(existing.requestedAction);
@@ -1550,7 +1560,7 @@ export async function blockPendingDelivery(params: {
             if (existing.status !== "queued") {
                 return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false };
             }
-            if (reason === "runtime_disposed_before_delivery" || reason === "attempt_expired_before_write" || reason === "steering_unavailable") {
+            if (isUnwrittenPendingRelease(reason)) {
                 if (existing.deliveryState === null) {
                     return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false } as const;
                 }
@@ -1561,7 +1571,7 @@ export async function blockPendingDelivery(params: {
                 return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false } as const;
             }
             if (PENDING_DELIVERY_REOFFER_TIER[reason] === "immediate") {
-                const state = await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date());
+                const state = await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date(), undefined, existing.updatedAt);
                 return { ok: true, ...state, didUpdate: true } as const;
             }
 
@@ -1573,6 +1583,7 @@ export async function blockPendingDelivery(params: {
                     deliveryState: existing.deliveryState,
                     deliveryBlockedReason: existing.deliveryBlockedReason,
                     discardedReason: existing.discardedReason,
+                    updatedAt: existing.updatedAt,
                 },
                 reason,
             });
@@ -1752,10 +1763,6 @@ export async function sendPendingDeliveryAsNew(params: {
                 where: { sessionId_localId: { sessionId, localId } },
                 select: {
                     status: true,
-                    originalLocalId: true,
-                    sentAt: true,
-                    deliveryState: true,
-                    deliveryBlockedReason: true,
                     discardedReason: true,
                     messageRole: true,
                     requestedAction: true,
@@ -1783,8 +1790,8 @@ export async function sendPendingDeliveryAsNew(params: {
                 }
                 return { ok: true, didWrite: false, ...(await readCurrentPendingMutationState(tx, sessionId)) } as const;
             }
-            if (existing.deliveryState !== "blocked" || existing.originalLocalId !== null || existing.sentAt !== null
-                || !isPendingDeliveryProviderEffectPossibleV1(normalizePendingDeliveryStatusV1(existing))) {
+            // Explicit user intent is independent of automated recovery and prior lineage.
+            if (existing.status !== "queued") {
                 return { ok: false, error: "delivery-settlement-conflict" } as const;
             }
             if (replacement) return { ok: false, error: "identity-conflict" } as const;

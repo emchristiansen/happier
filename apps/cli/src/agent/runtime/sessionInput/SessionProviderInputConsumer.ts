@@ -668,6 +668,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           const ids = [...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])];
           batch.custody = ids.map(id => {
             const claim = opts.session.pendingInputCustody?.(id) ?? new PendingInputCustody(id, reason => {
+              if (opts.session.pendingInputCustody?.(id)) return;
               void opts.session.blockPendingMessageDelivery?.({ localIds: [id], reason });
             });
             claim.transfer(owner);

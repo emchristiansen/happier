@@ -13,6 +13,7 @@ export class PendingInputCustody {
     readonly localId: string,
     private readonly release: (reason: Release) => void,
     private readonly onSubmission?: () => void,
+    readonly attemptId?: number,
   ) {}
 
   get canonical(): boolean { return !!this.onSubmission; }

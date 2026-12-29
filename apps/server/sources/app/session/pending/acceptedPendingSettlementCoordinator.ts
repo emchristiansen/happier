@@ -72,6 +72,7 @@ export async function coordinateAcceptedPendingSettlement(params: Readonly<{
     sessionId: string;
     localId: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
+    attemptId?: number;
     outcome?: AcceptedPendingSettlementRequestV2["outcome"];
     diagnosticCorrelationId?: string;
     publish?: PublishAcceptedPendingSettlement;
@@ -80,6 +81,7 @@ export async function coordinateAcceptedPendingSettlement(params: Readonly<{
         actorUserId: params.actorUserId,
         sessionId: params.sessionId,
         localId: params.localId,
+        ...(params.attemptId !== undefined ? { attemptId: params.attemptId } : {}),
         trustedPublisherFence: params.trustedPublisherFence,
         ...(params.outcome ? { outcome: params.outcome } : {}),
         ...(params.diagnosticCorrelationId ? { diagnosticCorrelationId: params.diagnosticCorrelationId } : {}),

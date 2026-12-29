@@ -1,3 +1,4 @@
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createPlainSessionFixture } from '@/testkit/backends/sessionFixtures';
@@ -63,12 +64,12 @@ async function createAcceptedClient(responses: Array<unknown | (() => unknown)>)
   // Seed the previously materialized claim. Acceptance still enters through the
   // production producer, and settlement uses the real transport, schemas and retry loop.
   const state = client as unknown as {
-    canonicalPendingDeliveryByLocalId: Map<string, { state: { mode: 'provider'; unresolved: true } }>;
+    canonicalPendingDeliveryByLocalId: Map<string, { custody: PendingInputCustody; state: { mode: 'provider'; unresolved: true } }>;
     hasMaterializationBlockingCanonicalPendingDelivery(): boolean;
     providerInputOutcomeProducerGeneration: number;
     sessionConnectionEpoch: number;
   };
-  state.canonicalPendingDeliveryByLocalId.set('accepted-original', { state: { mode: 'provider', unresolved: true } });
+  state.canonicalPendingDeliveryByLocalId.set('accepted-original', { custody: new PendingInputCustody('accepted-original', () => {}), state: { mode: 'provider', unresolved: true } });
   const observe = client.bindProviderInputOutcomeProducer({
     providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true,
   });

@@ -1,3 +1,4 @@
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { readFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -1254,6 +1255,39 @@ describe('claudeUnifiedTerminalLauncher', () => {
         claudeUnifiedTerminalHost: 'tmux',
       },
     });
+  });
+
+  it('fences a stale release after asynchronous startup preparation', async () => {
+    setProcessTty(false);
+    const abort = new AbortController();
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    const block = vi.fn(async () => true);
+    const original = new PendingInputCustody('first', vi.fn(), () => {});
+    const successor = new PendingInputCustody('first', block, () => {});
+    let current = original;
+    Object.assign(session.client, {
+      blockPendingMessageDelivery: block, bindProviderInputOutcomeProducer: () => vi.fn(),
+      pendingInputCustody: () => current,
+    });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('first', mode, {
+      userMessageLocalId: 'first', providerAcceptancePending: true,
+      providerPromptMeta: {
+        get happierAttachments() {
+          original.settle('runtime_disposed_before_delivery');
+          current = successor;
+          abort.abort();
+          return [];
+        },
+      },
+    });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: { nextMessage: () => Promise<unknown> }) => {
+      await opts.nextMessage();
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode, signal: abort.signal });
+    expect(current).toBe(successor);
+    expect(block).not.toHaveBeenCalled();
   });
 
   it('releases a pulled claim when the host dies before pump startup', async () => {

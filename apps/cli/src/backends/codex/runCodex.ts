@@ -356,13 +356,27 @@ type CodexPendingBoundSteerAttempt = Readonly<{
 
 export function createCodexPendingInputBoundSteerHandler(opts: Readonly<{
     turnBindings: Map<string, CodexPendingExactSteerTurnBinding>;
+    getDispatchSignal?: () => AbortSignal;
     getRuntime: () => CodexPendingExactSteerTurnBinding['runtime'] | null;
     isAdmissionOpen: () => boolean;
     steer: (message: UserMessage, info: SessionUserMessageDeliveryInfo, attempt: CodexPendingBoundSteerAttempt) => Promise<void>;
     refuse: (localId: string, seq: number | null) => Promise<void>;
 }>): (message: UserMessage, delivery: BoundCodexSteerDelivery) => Promise<void> {
     return async (message, delivery) => {
-        const binding = opts.turnBindings.get(delivery.localId);
+        let binding = opts.turnBindings.get(delivery.localId);
+        // Only relay-confirmed replays may establish a new binding. Ordinary stale
+        // commands retain the original turn constraint, regardless of ID spelling.
+        if (!binding && delivery.originalLocalId && delivery.originalLocalId !== delivery.localId
+            && message.localId === delivery.localId && delivery.isCurrentRegistration() && opts.isAdmissionOpen()) {
+            const runtime = opts.getRuntime();
+            const dispatchSignal = opts.getDispatchSignal?.() ?? new AbortController().signal;
+            const turnId = await runtime?.getActiveSteerableTurnId();
+            if (runtime && turnId && !dispatchSignal.aborted && runtime === opts.getRuntime() && opts.isAdmissionOpen()
+                && delivery.isCurrentRegistration() && !opts.turnBindings.has(delivery.localId)) {
+                binding = { runtime, turnId, bindingId: delivery.requestedAction.bindingId, dispatchSignal };
+                opts.turnBindings.set(delivery.localId, binding);
+            }
+        }
         const isCurrentBinding = (): boolean => binding !== undefined
             && !binding.dispatchSignal.aborted
             && binding.bindingId === delivery.requestedAction.bindingId
@@ -1509,6 +1523,7 @@ export async function runCodex(opts: {
     session.onUserMessage(handleUserMessage, {
         onBoundCodexSteer: createCodexPendingInputBoundSteerHandler({
             turnBindings: pendingExactSteerTurnIdByLocalId,
+            getDispatchSignal: () => boundSteerDispatchAbortController.signal,
             getRuntime: () => codexAppServerRuntime && getCodexRemoteRuntime() === codexAppServerRuntime ? codexAppServerRuntime : null,
             isAdmissionOpen: () => !providerInputAdmissionClosed && providerInputConsumer !== null && !abortController.signal.aborted,
             steer: handleUserMessage,

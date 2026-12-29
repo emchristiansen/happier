@@ -307,6 +307,11 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       },
     },
     {
+      title: 'compact response loss',
+      error: new Error('compact response lost'),
+      expectedOutcome: { kind: 'effect_may_have_occurred', localId: 'local-1' },
+    },
+    {
       title: 'effect-possible response loss',
       error: new Error('ACP prompt response was lost'),
       expectedOutcome: {
@@ -314,10 +319,10 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
         localId: 'local-1',
       },
     },
-  ] as const)('reports $title through the host outcome normalizer', async ({ error, expectedOutcome }) => {
+  ] as const)('reports $title through the host outcome normalizer', async ({ title, error, expectedOutcome }) => {
     const queue = createModeQueue();
     queue.push(
-      { text: 'hello', localId: 'local-1' },
+      { text: title === 'compact response loss' ? '/compact' : 'hello', localId: 'local-1' },
       { permissionMode: 'default' },
       { userMessageLocalId: 'local-1' },
     );
@@ -345,6 +350,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       beginTurn: vi.fn(),
       startOrLoad: vi.fn(async () => undefined),
       sendPrompt: vi.fn(async () => undefined),
+      compactContext: vi.fn(async () => { throw error; }),
       sendPromptWithMeta: vi.fn(async () => {
         throw error;
       }),
@@ -386,7 +392,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
     });
 
     expect(providerInputOutcomeObserver).toHaveBeenCalledWith(expectedOutcome);
-    expect(runtime.sendPromptWithMeta).toHaveBeenCalledTimes(1);
+    expect(title === 'compact response loss' ? runtime.compactContext : runtime.sendPromptWithMeta).toHaveBeenCalledTimes(1);
     expect(blockPendingMessageDelivery).not.toHaveBeenCalled();
   });
 });

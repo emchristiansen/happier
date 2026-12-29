@@ -594,6 +594,10 @@ export async function runPermissionModePromptLoop(opts: {
     let didBeginRuntimeTurn = false;
     let readyTurnContext: ReadyNotificationTurnContext | undefined;
     let didAttemptProviderSend = false;
+    const markSubmitted = () => {
+      didAttemptProviderSend = true;
+      owner.submitted(message.userMessageLocalIds);
+    };
     let didConfirmProviderAccepted = false;
     let appliedModelIdForPrompt: string | null = null;
     // Retiring the replay seed belongs to provider ACCEPTANCE of the prompt the seed
@@ -660,7 +664,7 @@ export async function runPermissionModePromptLoop(opts: {
       const special = parseSpecialCommand(message.message.text);
       if (special.type === 'compact' && typeof opts.runtime.compactContext === 'function') {
         const compact = async () => {
-          owner.submitted(message.userMessageLocalIds);
+          markSubmitted();
           await opts.runtime.compactContext!(special.originalMessage ?? message.message.text.trim());
         };
         if (opts.inputConsumer) {
@@ -745,8 +749,7 @@ export async function runPermissionModePromptLoop(opts: {
           ? modelState?.currentModelId ?? null
           : null;
         if (typeof opts.runtime.sendPromptWithMeta === 'function') {
-          didAttemptProviderSend = true;
-          owner.submitted(message.userMessageLocalIds);
+          markSubmitted();
           await opts.runtime.sendPromptWithMeta({
             text: providerPrompt,
             localId,
@@ -758,8 +761,7 @@ export async function runPermissionModePromptLoop(opts: {
           });
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         } else {
-          didAttemptProviderSend = true;
-          owner.submitted(message.userMessageLocalIds);
+          markSubmitted();
           await opts.runtime.sendPrompt(providerPrompt);
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         }

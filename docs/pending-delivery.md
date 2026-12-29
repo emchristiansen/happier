@@ -5,7 +5,10 @@
 A claim belongs to one producer. The input consumer hands the launcher a
 custody handle with the batch. The handle follows the carrier and its riders
 through preparation, parking and submission. A producer that accepts input
-settles it by local ID. A refusal before effect carries the provider's typed
+settles it by local ID and the server's claim time (the attempt ID). Releases
+use the captured handle. Shutdown leaves unowned claims to publisher recovery.
+The relay rejects stale attempt IDs. Older clients omit the field, so deploy
+the relay first and finish the CLI rollout to fence every writer. A refusal before effect carries the provider's typed
 reason. If the owner exits before writing, it releases the input to Pending.
 A cancelled dispatch and a terminal that dies before the pump starts are both
 unwritten releases.
@@ -15,19 +18,33 @@ later rows pass, checks again at twice and four times the initial interval,
 then waits for an event. Neither elapsed time, a failed discovery read nor a
 turn boundary proves the producer died. The relay remembers the runner's
 publisher incarnation across socket reconnects and relay restarts. Only a
-successor runner inherits claims. A Codex steer can still
+successor runner inherits runner claims. An external handoff belongs to a
+separate producer. A matching transcript retires it, and explicit transport
+uncertainty permits recovery. Neither age nor runner turnover authorizes replay. A Codex steer can still
 receive an exact echo on its original client, thread and turn.
 
 If a producer dies or the transport fails after a write without an echo, the
-outcome is uncertain. Pending automatically replays the original once. The relay
-records the original local ID, carries the requested action unchanged and
-computes the provider operation from the current foreground state. A replayed
-`steer_now` can steer the active turn. A second uncertain outcome stays visible
-as blocked and cannot create another automatic copy. Later input can proceed.
-Manual send-as-new also requires an uncertain blocked original. It cannot
-replace a live claim or spend the same replay allowance again.
+outcome is uncertain. Each identity can produce one automatic successor. The
+relay atomically tombstones the source and records its local ID on the
+successor. Duplicate reports for the same source cannot create a second copy.
+A successor needs its own new uncertainty before it can be replayed in turn.
+Neither prior replay nor a previous failure is evidence of another loss.
 
-Recovery can repeat an effect if the provider applied the input but its receipt
+Recovered rows keep their FIFO positions. If a producer holds A and B when C
+arrives, its successor recovers A and B ahead of C. A pre-write release keeps
+the same ID and position even if the releases arrive in reverse order.
+The relay carries the requested action unchanged and
+computes the provider operation from the current foreground state. A replayed
+`steer_now` can steer the active turn. For a replay of `steer_now_bound`, the relay supplies
+the original local ID. Codex binds the replay to the current steerable turn and
+checks that binding again before dispatch. Ordinary bound requests still
+require their original runtime and turn.
+
+A user can explicitly send any outstanding row as new, including a replay.
+This is a deliberate resend even when the producer might still deliver the
+old input. Repeating the same request rejoins its deterministic replacement.
+
+Each uncertain window can repeat an effect if the provider applied the input but its receipt
 was lost before recording. Use the provider's client message ID where supported.
 Once acceptance is known, retry only durable settlement. Never infer acceptance
 from a timeout or hold the rest of the queue behind a quiet claim.
@@ -101,16 +118,14 @@ marks publisher loss: it stops the originating operation while retaining
 unresolved custody. The existing recovery path can reoffer that settlement after
 a connection reclaims publisher status.
 
-The retry classifier and supported settlement retry directives select cadence,
-not permission to retry retained accepted custody. Recognized retryable failures
-or directives use exponential backoff capped at 60,000 ms; other failures use the
-existing outcome-write delay, capped at 120,000 ms. An unqualified
-`socket_not_connected` error or another definitive refusal does not by itself end
-that retained loop; `retryable: true` is not a prerequisite for its continued
-retry. An actual disconnect, stale socket or epoch, changed producer, aborted
-lifetime, missing custody or nonaccepted outcome still stops the originating
-operation through its existing guards. Capped delays do not bound total attempts
-or end-to-end recovery.
+Each operation makes at most four settlement attempts with exponential
+backoff. Typed transport retries retain the 60-second cap. Other failures
+start at the smaller of the watchdog delay and 120 seconds. After exhaustion
+the runner sends one attempt-fenced recovery write. A missing durable receipt
+after submission goes through uncertain recovery, which checks for a committed
+copy before replay. A definite pre-effect refusal retains its original reason.
+If that write fails too, the runner holds the intent for reconnect or shutdown.
+No further timer is armed.
 
 Successful settlement or exact committed replay releases that accepted input's
 retained local state. Acceptance already permits later inputs to materialize;
@@ -388,7 +403,7 @@ itself evidence of a projection defect.
 A Pending claim that conflicts with the transcript at the same `localId` is
 re-offered as new (`reofferPendingRowAsNewInTx`), and the claim then selects
 again, so delivery continues without a manual dismissal. The server preserves the
-transcript row unchanged and leaves the original Pending row as a `resent_as_new`
+transcript row unchanged, preserves the replay allowance and leaves the original Pending row as a `resent_as_new`
 tombstone. Upstream
 moves such a claim to blocked delivery, which this fork does not do.
 

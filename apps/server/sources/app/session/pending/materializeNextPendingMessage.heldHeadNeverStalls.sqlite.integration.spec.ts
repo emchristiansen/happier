@@ -82,7 +82,39 @@ describe("materialization never holds later input behind a held head (SQLite)", 
     });
 
 
-    it.each(PENDING_DELIVERY_BLOCKED_REASONS)("claims later enqueue input with a persisted %s head", async (reason) => {
+    it.each(["publisher turnover", "unwritten release"] as const)("preserves FIFO through %s after two claims", async (recovery) => {
+        const f = await fixture(randomUUID());
+        await f.enqueue("A");
+        await f.enqueue("B");
+        await expect(f.materialize()).resolves.toMatchObject({ message: { localId: "A" } });
+        await expect(f.materialize(["A"])).resolves.toMatchObject({ message: { localId: "B" } });
+        await f.enqueue("C");
+        let trustedPublisherFence = f.trustedPublisherFence;
+        if (recovery === "publisher turnover") {
+            const registered = await createSessionPublisherPresence().registerPublisher({
+                socket: {}, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+            });
+            if (registered.status !== "registered") throw new Error("expected successor registration");
+            trustedPublisherFence = { ...f.binding, committedFence: registered.committedFence };
+        } else {
+            for (const localId of ["B", "A"]) {
+                await expect(blockPendingDelivery({ ...f.common, localId, reason: "runtime_disposed_before_delivery" }))
+                    .resolves.toMatchObject({ ok: true });
+            }
+        }
+        for (const id of ["A", "B", "C"]) {
+            const claim = await materializeNextPendingMessageForCurrentPublisher({
+                ...f.common, trustedPublisherFence, foregroundState: "ready", deliveryTiming: "after_foreground_ready",
+            });
+            if (!claim.ok || !claim.didMaterialize) throw new Error("missing claim");
+            expect(claim.message.content).toEqual({ t: "encrypted", c: `cipher-${id}` });
+            await expect(resolveAcceptedPendingDelivery({
+                ...f.common, trustedPublisherFence, localId: claim.message.localId,
+            })).resolves.toMatchObject({ ok: true, didResolve: true });
+        }
+    });
+
+    it.each(PENDING_DELIVERY_BLOCKED_REASONS)("preserves FIFO for a recoverable %s head and skips a held head", async (reason) => {
         const f = await fixture();
         await f.enqueue("held");
         await f.enqueue("later");
@@ -93,24 +125,18 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         });
         await db.session.update({ where: { id: f.session.id }, data: { pendingBlockedCount: 1 } });
 
-        await expect(f.materialize()).resolves.toMatchObject({
-            ok: true, didMaterialize: true, message: { localId: "later", providerAction: "send" },
-        });
         if (immediateReasons.has(reason)) {
+            const first = await f.materialize();
+            if (!first.ok || !first.didMaterialize) throw new Error("expected recovered claim");
+            expect(first.message).toMatchObject({ content: { t: "encrypted", c: "cipher-held" }, providerAction: "send" });
             await expect(resolveAcceptedPendingDelivery({
-                ...f.common, trustedPublisherFence: f.trustedPublisherFence, localId: "later",
+                ...f.common, trustedPublisherFence: f.trustedPublisherFence, localId: first.message.localId,
             })).resolves.toMatchObject({ ok: true, didResolve: true });
-            const next = await f.materialize();
-            expect(next).toMatchObject({
-                ok: true, didMaterialize: true,
-                message: { content: { t: "encrypted", c: "cipher-held" }, requestedAction: { v: 1, kind: "enqueue" }, providerAction: "send" },
-            });
-            if (!next.ok || !next.didMaterialize) throw new Error("expected replacement claim");
-            expect(next.message.localId).not.toBe("held");
         }
+        await expect(f.materialize()).resolves.toMatchObject({ didMaterialize: true, message: { localId: "later" } });
     });
 
-    it("skips an external handoff head before its retry delay", async () => {
+    it("skips an outstanding external handoff head", async () => {
         const f = await fixture();
         await expect(enqueuePendingMessage({
             ...f.common, localId: "external", ciphertext: "external-cipher", messageRole: "user",
@@ -144,7 +170,7 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         })).resolves.toMatchObject({ status: "queued", deliveryState: "blocked", deliveryBlockedReason: "unsupported_action" });
     });
 
-    it("reoffers a transcript collision and claims later input without failing the call", async () => {
+    it("repairs a transcript collision in place before later input", async () => {
         const f = await fixture();
         await f.enqueue("collision");
         await f.enqueue("later");
@@ -153,7 +179,7 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             sessionId: f.session.id, seq: 1, localId: "collision", messageRole: "user",
             content: { t: "encrypted", c: "different-transcript-cipher" },
         } });
-        await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: "later" } });
+        const first = await f.materialize();
         await expect(db.sessionPendingMessage.findUniqueOrThrow({
             where: { sessionId_localId: { sessionId: f.session.id, localId: "collision" } },
         })).resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
@@ -162,9 +188,10 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         });
         expect(replacement).toMatchObject({ content: { t: "encrypted", c: "cipher-collision" }, requestedAction: { v: 1, kind: "enqueue" } });
         expect(replacement.localId).not.toBe("collision");
-        await expect(resolveAcceptedPendingDelivery({ ...f.common, trustedPublisherFence: f.trustedPublisherFence, localId: "later" }))
+        expect(first).toMatchObject({ message: { localId: replacement.localId } });
+        await expect(resolveAcceptedPendingDelivery({ ...f.common, trustedPublisherFence: f.trustedPublisherFence, localId: replacement.localId }))
             .resolves.toMatchObject({ ok: true, didResolve: true });
-        await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: replacement.localId } });
+        await expect(f.materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: "later" } });
     });
 
     it.each([
@@ -203,6 +230,12 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         const materialize = () => materializeNextPendingMessageForCurrentPublisher({
             ...f.common, trustedPublisherFence: fence, foregroundState: "ready", deliveryTiming: "after_foreground_ready",
         });
+        const first = await materialize();
+        if (!first.ok || !first.didMaterialize) throw new Error("expected recovered claim");
+        expect(first.message.localId).not.toBe(occupiedLocalId);
+        expect(first.message).toMatchObject({ requestedAction: { v: 1, kind: "enqueue" }, content: { t: "encrypted", c: "cipher-original" } });
+        await expect(resolveAcceptedPendingDelivery({ ...f.common, trustedPublisherFence: fence, localId: first.message.localId }))
+            .resolves.toMatchObject({ ok: true, didResolve: true });
         if (occupiedIn === "pending") {
             await expect(materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: occupiedLocalId, content: { t: "encrypted", c: `cipher-${occupiedLocalId}` } } });
             await expect(resolveAcceptedPendingDelivery({ ...f.common, trustedPublisherFence: fence, localId: occupiedLocalId }))
@@ -211,11 +244,6 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         await expect(materialize()).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: "later" } });
         await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: f.session.id, localId: "original" } } }))
             .resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
-        const replacement = await db.sessionPendingMessage.findFirstOrThrow({
-            where: { sessionId: f.session.id, status: "queued", localId: { not: "later" } },
-        });
-        expect(replacement.localId).not.toBe(occupiedLocalId);
-        expect(replacement).toMatchObject({ requestedAction: { v: 1, kind: "enqueue" }, content: { t: "encrypted", c: "cipher-original" } });
         if (occupiedIn === "discarded") {
             await expect(db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: f.session.id, localId: occupiedLocalId } } }))
                 .resolves.toMatchObject({ status: "discarded", content: { t: "encrypted", c: `cipher-${occupiedLocalId}` } });

@@ -789,7 +789,7 @@ model SessionPendingMessage {
     authorAccount    Account?                   @relation(fields: [authorAccountId], references: [id], onDelete: SetNull)
 
     localId          String
-    /// The original localId for an automatic recovery. A replay cannot generate another replay.
+    /// The immediate predecessor localId. Each uncertain identity can have one automatic successor.
     originalLocalId  String?
     messageRole      String?
     /// [SessionPendingMessageContent]

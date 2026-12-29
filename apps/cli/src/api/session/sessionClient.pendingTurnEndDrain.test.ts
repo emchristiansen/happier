@@ -4400,48 +4400,11 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     });
   });
 
-  it('blocks unresolved provider-custody rows discovered from durable state during close', async () => {
-    const { logger } = await import('@/ui/logger');
-    const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {});
-    const client = await createClient({
-      latestTurnStatus: 'completed',
-      pendingCount: 1,
-      pendingBlockedCount: 0,
-      pendingVersion: 1,
-      metadata: { deliveredUserMessageSeqV1: 0 },
-    });
-    listProviderDeliveryLocalIdsMock.mockResolvedValueOnce(['close-durable-provider-local']);
-    blockPendingDeliveryMock.mockResolvedValueOnce({
-      pendingQueueState: {
-        known: true,
-        pendingCount: 1,
-        pendingBlockedCount: 1,
-        pendingVersion: 2,
-      },
-    });
-
-    try {
-      await client.close();
-
-      expect(listProviderDeliveryLocalIdsMock).toHaveBeenCalledWith({
-        token: 'tok',
-        sessionId: 's1',
-      });
-      expect(blockPendingDeliveryMock).toHaveBeenCalledWith({
-        token: 'tok',
-        sessionId: 's1',
-        localId: 'close-durable-provider-local',
-        reason: 'runtime_disposed_before_delivery',
-      });
-      expect(debugSpy.mock.calls.some(([message, payload]) =>
-        String(message) === '[pendingQueue] provider delivery block succeeded'
-        && (payload as any)?.sessionId === 's1'
-        && (payload as any)?.localId === 'close-durable-provider-local'
-        && (payload as any)?.reason === 'runtime_disposed_before_delivery'
-      )).toBe(true);
-    } finally {
-      debugSpy.mockRestore();
-    }
+  it('does not release another attempt discovered by ID during close', async () => {
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    listProviderDeliveryLocalIdsMock.mockResolvedValueOnce(['unowned']);
+    await client.close();
+    expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
   });
 
   it('blocks delivered provider-claimed pending rows before closing when materialization omits delivery state', async () => {
@@ -6627,14 +6590,11 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult('close-original-block', 2));
       blockPendingDeliveryMock
         .mockRejectedValueOnce(new Error('first block failed'))
-        .mockRejectedValueOnce(new Error('canonical close block failed'))
         .mockResolvedValueOnce({});
-      listProviderDeliveryLocalIdsMock.mockResolvedValueOnce(['close-original-block']);
       await client.materializeNextPendingMessageSafely();
       await client.blockPendingMessageDelivery({ localIds: ['close-original-block'], reason, providerEffect: 'none' });
       await client.close();
       expect(blockPendingDeliveryMock.mock.calls.map(([request]) => request)).toEqual([
-        { token: 'tok', sessionId: 's1', localId: 'close-original-block', reason },
         { token: 'tok', sessionId: 's1', localId: 'close-original-block', reason },
         { token: 'tok', sessionId: 's1', localId: 'close-original-block', reason },
       ]);
@@ -6679,6 +6639,50 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       expect(delivered).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('dispatches a server-confirmed bound replay on a fresh Codex producer', async () => {
+    const { createCodexPendingInputBoundSteerHandler } = await import('@/backends/codex/runCodex');
+    const client = await createClient({ latestTurnStatus: 'in_progress', pendingCount: 1, pendingVersion: 1, metadata: { flavor: 'codex' } });
+    const runtime = { getActiveSteerableTurnId: async () => 'active' };
+    const steer = vi.fn(async () => {});
+    const refuse = vi.fn(async () => {});
+    client.onUserMessage(vi.fn(), { onBoundCodexSteer: createCodexPendingInputBoundSteerHandler({
+      turnBindings: new Map(), getRuntime: () => runtime, isAdmissionOpen: () => true, steer, refuse,
+    }) });
+    const claim = createProviderDeliveryMaterializeResult('replay');
+    materializeNextMock.mockResolvedValueOnce({ ...claim, message: {
+      ...claim.message, originalLocalId: 'original', requestedAction: { v: 1, kind: 'steer_now_bound', bindingId: 'B1' }, providerAction: 'steer',
+    } });
+    await client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force', activeTurnSteerability: 'steerable' });
+    expect(steer).toHaveBeenCalledWith(expect.objectContaining({ localId: 'replay' }), expect.anything(),
+      expect.objectContaining({ context: expect.objectContaining({ expectedTurnId: 'active' }) }));
+    expect(refuse).not.toHaveBeenCalled();
+  });
+
+  it.each(['block', 'accepted'] as const)('bounds failed %s writes and backs off before uncertain recovery', async (kind) => {
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    vi.useFakeTimers();
+    const localId = 'failed-write';
+    client.onUserMessage(vi.fn());
+    const claim = createProviderDeliveryMaterializeResult(localId, 2);
+    materializeNextMock.mockResolvedValueOnce({ ...claim, message: { ...claim.message, claimedAt: 123 } });
+    await client.materializeNextPendingMessageSafely();
+    client.pendingInputCustody(localId)?.markSubmitted();
+    const writes = kind === 'accepted' ? resolveAcceptedPendingDeliveryMock : blockPendingDeliveryMock;
+    writes.mockRejectedValue(new Error('offline'));
+    if (kind === 'accepted') confirmProviderInputAccepted(client, localId);
+    else await client.blockPendingMessageDelivery({ localIds: [localId], reason: 'ambiguous_terminal_delivery' });
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect.soft(writes).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(writes).toHaveBeenCalledTimes(kind === 'accepted' ? 4 : 5);
+    for (const [request] of writes.mock.calls) expect(request).toMatchObject({ localId, attemptId: 123 });
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({
+      localId, attemptId: 123, reason: 'delivery_outcome_uncertain',
+    }));
+  });
 
   it('retries a rejected-before-effect outcome after not-found while later input proceeds', async () => {
     vi.stubEnv('HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', '1000');

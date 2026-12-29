@@ -7,13 +7,19 @@ type PendingBatch = Readonly<{
   riderLocalIds?: readonly string[] | undefined;
 }>;
 
-type PendingSession = Pick<SessionClientPort, 'canDispatchPendingProviderInput' | 'blockPendingMessageDelivery' | 'bindPendingBatchRiders'>;
+type PendingSession = Pick<SessionClientPort, 'pendingInputCustody' | 'canDispatchPendingProviderInput' | 'blockPendingMessageDelivery' | 'bindPendingBatchRiders'>;
 
 function batchIds(batch: PendingBatch): string[] {
   return [...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])];
 }
 
 export async function releasePendingBatch(session: PendingSession, batch: PendingBatch): Promise<void> {
+  // Dispose the captured attempts. Looking up their IDs after preparation can target a successor.
+  if (batch.custody?.length) {
+    for (const claim of batch.custody) claim.dispose();
+    return;
+  }
+  if (session.pendingInputCustody) return;
   const carrierLocalId = batch.userMessageLocalIds?.[0];
   if (carrierLocalId && batch.riderLocalIds?.length) {
     session.bindPendingBatchRiders?.({ carrierLocalId, riderLocalIds: [] });
@@ -27,7 +33,8 @@ export async function releasePendingBatch(session: PendingSession, batch: Pendin
 /** Combined text cannot be submitted if even one member has already been recovered. */
 export function admitPendingBatch(session: PendingSession, batch: PendingBatch, requireCustody = false): boolean {
   if (!batch.providerAcceptancePending) return true;
-  if (batch.custody?.some(claim => claim.outcome)) {
+  if (batch.custody?.some(claim => claim.outcome
+    || (claim.canonical && session.pendingInputCustody?.(claim.localId) !== claim))) {
     for (const claim of batch.custody) claim.dispose();
     return false;
   }

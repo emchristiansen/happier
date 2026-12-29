@@ -94,7 +94,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date; originalLocalId?: string };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -216,6 +216,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     providerAction,
                     createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    ...(claimed.originalLocalId ? { originalLocalId: claimed.originalLocalId } : {}),
                     claimedAt,
                 },
                 participantCursorsPending: [],
@@ -761,10 +762,10 @@ async function materializeNextPendingMessageInTx(
                         if (retired) changes.push(retired);
                         return await selectAndClaim();
                     }
-                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date(), "transcript_collision"));
                     return await selectAndClaim();
                 }
-                if (localId.startsWith("send-as-new-")) {
+                if (nextPending.originalLocalId || localId.startsWith("send-as-new-")) {
                     const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
                         localId,
                         content,
@@ -783,7 +784,8 @@ async function materializeNextPendingMessageInTx(
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
                 // The claim time is recorded and reported, so a reader is told how late a message is from
                 // its send time to this claim, both on the server's clock, however the row changes later.
-                const claimedAt = new Date();
+                // A same-ID release and reclaim can share a clock tick. Advance past the prior revision.
+                const claimedAt = new Date(Math.max(Date.now(), nextPending.updatedAt.getTime() + 1));
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -795,6 +797,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        updatedAt: claimedAt,
                         claimedAt,
                     },
                 });
@@ -878,6 +881,7 @@ async function materializeNextPendingMessageInTx(
                         providerAction,
                         createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
+                        ...(nextPending.originalLocalId ? { originalLocalId: nextPending.originalLocalId } : {}),
                         claimedAt,
                     },
                     participantCursorsPending,

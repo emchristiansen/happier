@@ -1186,6 +1186,7 @@ export async function claudeUnifiedTerminalLauncher(
             return providerBatch;
           } catch (error) {
             if (!batch.providerAcceptancePending) throw error;
+            if (!admitPendingBatch(session.client, batch, true)) continue;
             // A stopped pump cannot recover a dequeued claim held by its live observer.
             providerInputOutcomes.observeRejectedBeforeEffect({
               userMessageLocalIds: ids, reason: claudePromptPreparationFailureReason(error),
