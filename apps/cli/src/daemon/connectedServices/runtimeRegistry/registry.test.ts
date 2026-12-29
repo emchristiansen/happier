@@ -61,6 +61,49 @@ function registerFullTarget(registry: ConnectedServiceRuntimeRegistry) {
 }
 
 describe('ConnectedServiceRuntimeRegistry', () => {
+  it('matches the group home scan when an unbound registration replaces PID zero', () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    const home = { serviceId: 'openai-codex', groupId: 'team', agentId: 'codex' } as const;
+    const scan = () => registry.listTargets().some((target) => (
+      target.agentId === home.agentId && target.activeBindings.some((binding) => (
+        binding.serviceId === home.serviceId && binding.groupId === home.groupId
+      ))
+    ));
+
+    registry.registerTarget({ pid: 0, agentId: home.agentId, connectedServicesBindingsRaw });
+    expect(scan()).toBe(true);
+    expect(registry.hasGroupHomeTarget(home)).toBe(scan());
+
+    registry.registerTarget({ pid: 0, agentId: home.agentId, connectedServicesBindingsRaw: {} });
+    expect(scan()).toBe(false);
+    expect(registry.hasGroupHomeTarget(home)).toBe(scan());
+  });
+
+  it('tracks shared group homes across session moves, run replacement and runner exit', () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    const home = { serviceId: 'openai-codex', groupId: 'team', agentId: 'codex' } as const;
+    const target = { pid: 42, agentId: home.agentId, connectedServicesBindingsRaw };
+    registry.registerTarget(target);
+    const run = { ...target, runKey: 'run' };
+    registry.registerRunTarget(run);
+    registry.registerRunTarget(run);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    expect(registry.hasGroupHomeTarget({ ...home, serviceId: 'claude-subscription' })).toBe(false);
+    expect(registry.hasGroupHomeTarget({ ...home, agentId: 'claude' })).toBe(false);
+    expect(registry.hasGroupHomeTarget({ ...home, groupId: 'other' })).toBe(false);
+
+    registry.unregisterSessionTargetByPid(42);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    registry.registerRunTarget({ ...run, agentId: 'claude' });
+    expect(registry.hasGroupHomeTarget(home)).toBe(false);
+    registry.registerTarget(target);
+    registry.transferPid(42, 43);
+    expect(registry.hasGroupHomeTarget({ ...home, agentId: 'claude' })).toBe(false);
+    expect(registry.hasGroupHomeTarget(home)).toBe(true);
+    registry.unregisterPid(43);
+    expect(registry.hasGroupHomeTarget(home)).toBe(false);
+  });
+
   it('publishes current registrations from both keyspaces and fences replaced registrations', () => {
     const registry = new ConnectedServiceRuntimeRegistry();
     const registrations: Array<{

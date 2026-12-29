@@ -80,6 +80,38 @@ describe('ConnectedServiceGroupHomeCleanupScheduler', () => {
     }
   });
 
+  it('protects 250 live group homes without rescanning registrations on scheduling or drain', async () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    const homes = Array.from({ length: 250 }, (_, i) => ({
+      serviceId: 'openai-codex', groupId: `pool-${i}`, agentId: 'codex',
+    } as const));
+    let bindingReads = 0;
+    for (const [i, home] of homes.entries()) {
+      const target = registry.registerTarget({
+        pid: 1000 + i, agentId: home.agentId,
+        connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+          [home.serviceId]: { source: 'connected', selection: 'group', groupId: home.groupId, profileId: 'work' },
+        } },
+      });
+      // Count work on real registrations without changing the bindings returned.
+      const bindings = target.activeBindings;
+      Object.defineProperty(target, 'activeBindings', {
+        get() { bindingReads++; return bindings; },
+      });
+    }
+    const scheduler = new ConnectedServiceGroupHomeCleanupScheduler({
+      activeServerDir: '/server', runtimeRegistry: registry,
+      hasLiveTarget: ({ groupId }) => groupId === 'tracked-only',
+      resolveCredentialLifecycleDescriptor: async (agentId) => buildDefaultConnectedServiceCredentialLifecycleDescriptor(agentId),
+      removePath: async () => { throw new Error('live home removed'); },
+    });
+    for (const home of [...homes, { ...homes[0], groupId: 'tracked-only' }]) {
+      await expect(scheduler.scheduleDeletedGroupCleanup(home)).resolves.toMatchObject({ pending: true });
+    }
+    await expect(scheduler.cleanupPendingDeletedGroupHomes()).resolves.toEqual([]);
+    expect(bindingReads).toBe(0);
+  });
+
   it('keeps a live execution Run pool home until its canonical runtime registration releases', async () => {
     const root = await createTempDir('happier-group-home-live-run-');
     try {
