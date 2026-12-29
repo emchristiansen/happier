@@ -48,9 +48,11 @@ function installSettings(extra: Record<string, unknown> = {}) {
 }
 
 function normalize(argv: string[]) {
+  const parsed = parseSessionCreateSpawnOptions(['--backend', 'claude', '--path', '/repo', ...argv]);
+  // These fixtures supply ids, as the CLI does after resolving a launch profile query.
   return normalizeSessionAgentSpawnActionRequest({
     credentials, surface: 'cli',
-    input: parseSessionCreateSpawnOptions(['--backend', 'claude', '--path', '/repo', ...argv]).actionInput,
+    input: { ...parsed.actionInput, ...(parsed.profileQuery ? { profileId: parsed.profileQuery } : {}) },
     parentMetadata: null, currentSession: { machineId: 'target-machine' },
     resolveConnectedServicesDefaults: async () => null,
   });
@@ -83,13 +85,14 @@ describe('session create launch profile environment', () => {
         profileId: result.createParams.profileId,
         environmentVariables: result.createParams.environmentVariables,
       },
+      credentials,
+      accountSettings: accountSettingsParse({ profiles: [profile] }),
       profileEnvironmentVariables: result.createParams.environmentVariables ?? {},
       // Built-in spawns are admitted only when the provider CLI resolves (upstream e628d944).
       daemonSpawnHooks: null, processEnv: { HOME: '/target-home', HAPPIER_CLAUDE_PATH: claudeCli },
       logDebug: () => {}, logInfo: () => {}, logWarn: () => {},
     });
-    expect(child.ok).toBe(true);
-    if (!child.ok) throw new Error('environment assembly failed');
+    if (!child.ok) throw new Error(child.errorMessage);
     expect(child.extraEnvForChild).toMatchObject({
       ...expected, HERMES_ROLE: 'operator', HERMES_HOME: '/target-home/hermes',
       HERMES_WORKSPACE: '/target-home/workspace', HAPPIER_SESSION_PROFILE_ID: profile.id,

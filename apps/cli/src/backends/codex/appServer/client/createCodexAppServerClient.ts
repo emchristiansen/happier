@@ -482,7 +482,7 @@ export async function createCodexAppServerClient(params: CodexAppServerClientPar
             ?? readCodexAppServerRequestTimeoutMs('initialize', params.processEnv ?? process.env);
         return await withCodexNativeStartupLock(timeoutMs ?? Number.POSITIVE_INFINITY, async (configOverrides, runtimeStore) => (
             await createOwnedCodexAppServerClient({ ...params, configOverrides, runtimeStore }, privateOwner, baseInvocation)
-        ), params.initializeRequestOptions?.signal, { processEnv, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput, runtimeStore: params.runtimeStore });
+        ), params.initializeRequestOptions?.signal, { processEnv: params.processEnv ?? process.env, cwd: params.cwd, configOverrides: params.configOverrides, versionOutput, runtimeStore: params.runtimeStore });
     } catch (error) {
         if (!privateOwner) throw error;
         const failure = privateIoFailure(privateOwner, 'construction', error);

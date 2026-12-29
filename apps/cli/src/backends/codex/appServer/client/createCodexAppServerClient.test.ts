@@ -1004,6 +1004,7 @@ describe('createCodexAppServerClient', () => {
                         cwd: root,
                         processEnv: createCodexAppServerProcessEnv(wrapper.path, {
                             CODEX_HOME: join(root, 'codex-home'), CODEX_SQLITE_HOME: sqliteHome,
+                            [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ kind: 'profile', serviceId: 'openai-codex', profileId: 'work' }]),
                         }),
                         initializeRequestOptions: { timeoutMs: 2_000 },
                     });

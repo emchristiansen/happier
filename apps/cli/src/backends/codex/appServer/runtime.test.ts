@@ -5888,6 +5888,7 @@ describe('createCodexAppServerRuntime', () => {
         });
         const session = {
             sessionId: 'sess-inline-review-invalid',
+            waitForProviderInputAdmission: creationScopeInputAdmission,
             updateMetadata: vi.fn(),
             sendAgentMessageCommitted: vi.fn(async () => {}),
             sendCodexMessage: vi.fn(),
@@ -5943,6 +5944,7 @@ describe('createCodexAppServerRuntime', () => {
             }),
             session: {
                 sessionId: 'sess-inline-overlap',
+                waitForProviderInputAdmission: creationScopeInputAdmission,
                 updateMetadata: vi.fn(),
                 sendAgentMessageCommitted: vi.fn(async () => {}),
                 sendCodexMessage: vi.fn(),

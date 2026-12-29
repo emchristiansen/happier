@@ -1,3 +1,4 @@
+import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -194,6 +195,7 @@ describe('createCodexSharedAppServer', () => {
         directory,
         processEnv: createCodexAppServerProcessEnv(wrapper.path, {
           CODEX_HOME: join(directory, 'codex-home'), CODEX_SQLITE_HOME: sqliteHome,
+          [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ kind: 'profile', serviceId: 'openai-codex', profileId: 'work' }]),
           HAPPIER_CODEX_APP_SERVER_STARTUP_RPC_TIMEOUT_MS: '2000',
         }),
         dependencies: { spawnProcess, createRuntimeDirectory: async () => await mkdtemp(join('/tmp', 'c-')) },

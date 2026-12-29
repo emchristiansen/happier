@@ -99,7 +99,7 @@ export async function createCodexSharedAppServer(params: CodexSharedAppServerPar
   // too. The returned server's ongoing session activity is not locked.
   return await withCodexNativeStartupLock(readCodexAppServerStartupRpcTimeoutMs(processEnv), async (configOverrides, runtimeStore) => (
     await createUnlockedCodexSharedAppServer({ ...params, configOverrides, runtimeStore }, dependencies, invocation)
-  ), undefined, { processEnv, cwd: params.directory, configOverrides: params.configOverrides, versionOutput });
+  ), undefined, { processEnv: params.processEnv ?? process.env, cwd: params.directory, configOverrides: params.configOverrides, versionOutput });
 }
 
 async function createUnlockedCodexSharedAppServer(

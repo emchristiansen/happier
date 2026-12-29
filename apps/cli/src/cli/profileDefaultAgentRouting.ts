@@ -24,7 +24,7 @@ export async function loadProfileRoutingAccountSettings(params: Readonly<{
 }
 
 export async function fetchCustomProfilesForProfileRouting(credentials: Credentials): Promise<ReadonlyArray<AIBackendProfile>> {
-  const snapshot = await loadProfileRoutingAccountSettings({ credentials });
+  const snapshot = await loadProfileRoutingAccountSettings({ credentials, refreshRequested: true });
   return readProfilesFromAccountSettings(snapshot.settings).customProfiles;
 }
 
