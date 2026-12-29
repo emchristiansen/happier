@@ -549,7 +549,7 @@ describe('Windows user PATH transport', () => {
         expect(await removeHappierCliPathExposure({ binDir, processEnv: { SystemRoot: 'C:\\Windows' } }))
             .toEqual({ removed: true, failure: null });
         expect(execFileMock.mock.calls[1]?.[2].env).toEqual(expect.objectContaining({
-            HAPPIER_PATH_USER_PATH: `${otherDir};C:\\Tools`,
+            HAPPIER_PATH_USER_PATH_JSON: JSON.stringify({ userPath: `${otherDir};C:\\Tools` }),
             HAPPIER_PATH_PROVENANCE_VALUE: otherDir,
             HAPPIER_PATH_MOVES_VALUE: `${otherDir}|C:\\Tools`,
         }));

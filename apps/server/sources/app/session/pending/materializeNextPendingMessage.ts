@@ -466,6 +466,15 @@ async function materializeNextPendingMessageInTx(
                 }
                 queuedPending.push(row);
             }
+            // Acceptance lets an explicit action advance while automatic delivery waits for settlement.
+            // A native steer can join other steers in the same active turn.
+            const accepted = new Set(params.acceptedCustodyLocalIds);
+            const explicitActionsOnly = queuedBeforeRecovery.some((row) =>
+                row.deliveryState === "delivering"
+                && accepted.has(row.localId)
+                && (row.providerAction === "send" || row.providerAction === "interrupt_and_send"
+                    || (row.providerAction === "steer" && foregroundState !== "active_steerable"))
+            );
             const queueHead = queuedPending[0];
             const exactActionCandidate = queuedPending.find((row) => {
                 if (requestedLocalId !== undefined && row.localId !== requestedLocalId) return false;
@@ -478,6 +487,7 @@ async function materializeNextPendingMessageInTx(
                     || action.data.kind === "steer_now_bound"
                     || (
                         action.data.kind === "steer_if_active"
+                        && !explicitActionsOnly
                         && foregroundState === "active_steerable"
                     );
             });
@@ -563,7 +573,17 @@ async function materializeNextPendingMessageInTx(
             if (selectedAction && !selectedAction.success) {
                 return { ok: false, error: "invalid-params" } as const;
             }
-            // Automatic delivery picks the first eligible row; retained claims and blocks hold nothing.
+            if (explicitActionsOnly && !exactActionCandidate) {
+                return {
+                    ok: true,
+                    didMaterialize: false,
+                    pendingCount: sessionBefore.pendingCount ?? 0,
+                    pendingBlockedCount: sessionBefore.pendingBlockedCount ?? 0,
+                    pendingVersion: sessionBefore.pendingVersion ?? 0,
+                    deferredReason: "waiting_for_predecessor",
+                    ...(noopDeliveryState ? { deliveryState: noopDeliveryState } : {}),
+                } as const;
+            }
             // Explicit actions may still bypass ordinary enqueue input.
             let selected: { row: NonNullable<typeof queueHead>; action: PendingRequestedActionV1 } | undefined;
             if (exactActionCandidate && selectedAction?.success) {

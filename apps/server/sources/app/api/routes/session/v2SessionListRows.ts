@@ -249,7 +249,7 @@ export function createV2SessionListRowSelect(params: Readonly<{ userId: string; 
 }
 
 /** The single-session read: the list projection plus the session's rollback-eligible turns. */
-export function createV2SessionRowByIdSelect(params: Readonly<{ userId: string }>) {
+export function createV2SessionRowByIdSelect(params: Parameters<typeof createV2SessionListRowSelect>[0]) {
     return {
         ...createV2SessionListRowSelect(params),
         ...V2_SESSION_ROW_BY_ID_EXTRA_SELECT,
