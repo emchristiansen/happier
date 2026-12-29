@@ -788,8 +788,10 @@ export class ConnectedServiceRuntimeRegistry {
     // Registration is not proof that credentials were adopted after a provider row.
     // Only exact adoption and provider observations establish the observation cutoff.
     this.providerObservationTimes.set(next, new Map(previous ? this.providerObservationTimes.get(previous) : undefined));
-    if (previousAtPid) {
-      this.deleteSessionIndex(previousAtPid);
+    // PID zero can hold a target even though it is ignored for composition.
+    const occupant = this.targetsByPid.get(pid);
+    if (occupant) {
+      this.deleteSessionIndex(occupant.target);
     }
     if (previousForSameSession) {
       this.targetsByPid.delete(previousForSameSession.pid);

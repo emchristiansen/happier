@@ -61,6 +61,24 @@ function registerFullTarget(registry: ConnectedServiceRuntimeRegistry) {
 }
 
 describe('ConnectedServiceRuntimeRegistry', () => {
+  it('matches the group home scan when an unbound registration replaces PID zero', () => {
+    const registry = new ConnectedServiceRuntimeRegistry();
+    const home = { serviceId: 'openai-codex', groupId: 'team', agentId: 'codex' } as const;
+    const scan = () => registry.listTargets().some((target) => (
+      target.agentId === home.agentId && target.activeBindings.some((binding) => (
+        binding.serviceId === home.serviceId && binding.groupId === home.groupId
+      ))
+    ));
+
+    registry.registerTarget({ pid: 0, agentId: home.agentId, connectedServicesBindingsRaw });
+    expect(scan()).toBe(true);
+    expect(registry.hasGroupHomeTarget(home)).toBe(scan());
+
+    registry.registerTarget({ pid: 0, agentId: home.agentId, connectedServicesBindingsRaw: {} });
+    expect(scan()).toBe(false);
+    expect(registry.hasGroupHomeTarget(home)).toBe(scan());
+  });
+
   it('tracks shared group homes across session moves, run replacement and runner exit', () => {
     const registry = new ConnectedServiceRuntimeRegistry();
     const home = { serviceId: 'openai-codex', groupId: 'team', agentId: 'codex' } as const;
