@@ -437,6 +437,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
     }
   };
 
+  // A drain and the following wait run in separate passes. Even a short relay group
+  // is complete. Only extend rows from single-row servers or other local sources.
+  let completedClaimIds: readonly string[] = [];
   const admissionTrackedSession: SessionProviderInputConsumerSession = {
     waitForProviderInputAdmission: (signal) => opts.session.waitForProviderInputAdmission(AbortSignal.any([
       signal, archiveAdmissionAbort.signal,
@@ -445,9 +448,19 @@ export function createSessionProviderInputConsumer<Mode, Message>(
       if (!providerInputAdmissionOpen || retainedBatches.some(reservesPendingDelivery)) {
         return { type: 'no_pending' };
       }
+      if (materializeOpts?.batchHeldLocalIds?.some(id => completedClaimIds.includes(id))) {
+        return { type: 'no_pending' };
+      }
       activePendingMaterializationRequests += 1;
       try {
-        const result = await opts.session.materializeNextPendingMessageSafely(materializeOpts);
+        const result = await opts.session.materializeNextPendingMessageSafely(
+          opts.session.bindPendingBatchRiders && !materializeOpts?.requestedLocalId && !materializeOpts?.batchHeldLocalIds?.length
+            ? { ...materializeOpts, claimBatch: true }
+            : materializeOpts,
+        );
+        if (result.type === 'materialized') {
+          completedClaimIds = result.riderLocalIds ? [result.localId, ...result.riderLocalIds] : [];
+        }
         if (!providerInputAdmissionOpen && result.type === 'materialized') {
           const localId = readPendingLocalId(result.localId);
           // This block is the row's one disposition: a steer held for the pass is released first.
@@ -972,9 +985,7 @@ async function materializePendingMessage<Mode, Message>(
           activeTurnSteerability,
           pendingQueueDeliveryTiming,
         ),
-        ...(opts.batchHeldLocalIds?.length
-          ? { batchHeldLocalIds: opts.batchHeldLocalIds }
-          : opts.session.bindPendingBatchRiders ? { claimBatch: true } : {}),
+        ...(opts.batchHeldLocalIds?.length ? { batchHeldLocalIds: opts.batchHeldLocalIds } : {}),
       },
       opts.abortSignal,
       (answer) => opts.noInputLog.observe({
@@ -1082,9 +1093,7 @@ async function drainPendingMessages(
     steerClaimPass?: PendingSteerClaimPass;
   },
 ): Promise<DrainPendingResult> {
-  // A materialized row has already left durable server custody and may be replaced locally by a
-  // later isolate/control prompt, so one drain claims one row; the provider loop consumes that
-  // invocation before the next drain. The server claim rule decides which row comes next.
+  // One drain takes one provider invocation. A ready send can include ordered riders.
   // Claimed steers are the exception: the backend holds them while the pass is open, and the pass
   // keeps claiming while they have room, so the one steer sent at its end takes everything waiting.
   try {
@@ -1117,12 +1126,12 @@ async function drainPendingMessages(
         opts.session,
         opts,
       );
-      if (result !== 'materialized') {
+      if (typeof result !== 'number') {
         return typeof result === 'string'
           ? { materialized: 0, stoppedReason: result }
           : { materialized: 0, ...result };
       }
-      materialized = 1;
+      materialized = result;
       const limits = opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
       while (
         steerClaimPass?.hasRoom(limits)
@@ -1130,8 +1139,8 @@ async function drainPendingMessages(
         && (opts.shouldContinue?.() ?? true)
       ) {
         const next = await materializeNextPendingForDrain(opts.session, opts);
-        if (next === 'materialized') {
-          materialized += 1;
+        if (typeof next === "number") {
+          materialized += next;
           continue;
         }
         // An answer that adds no row ends the pass; a failure is reported with the rows held.
@@ -1153,7 +1162,7 @@ async function drainPendingMessages(
 async function materializeNextPendingForDrain(
   session: SessionProviderInputConsumerSession,
   opts: DrainPendingOptions & { noInputLog: InputConsumerNoInputLog },
-): Promise<Exclude<DrainPendingResult['stoppedReason'], 'aborted' | 'drain_disallowed' | 'materialization_blocked' | 'max_pop_per_wake' | 'retryable_transport'> | 'materialized' | Readonly<{ stoppedReason: 'retryable_transport'; retryAfterMs?: number }>> {
+): Promise<Exclude<DrainPendingResult['stoppedReason'], 'aborted' | 'drain_disallowed' | 'materialization_blocked' | 'max_pop_per_wake' | 'retryable_transport'> | number | Readonly<{ stoppedReason: 'retryable_transport'; retryAfterMs?: number }>> {
   let activeTurnSteerability = readActiveTurnSteerability(opts);
   let pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
   try {
@@ -1185,7 +1194,7 @@ async function materializeNextPendingForDrain(
       result,
     });
     if (result.type === 'materialized') {
-      return 'materialized';
+      return 1 + (result.riderLocalIds?.length ?? 0);
     }
     if (result.type === 'deferred') {
       if (result.reason === 'supervisor_auth_failed') {

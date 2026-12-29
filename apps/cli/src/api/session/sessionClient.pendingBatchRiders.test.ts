@@ -239,7 +239,7 @@ describe('a claimed message delivered late', () => {
   });
 
   it('reaches the backend with one late-delivery line, and an on-time one unchanged', async () => {
-    const { client } = await createBatchClient([]);
+    const { client } = await createBatchClient(['late-0', 'fresh-0', 'cmd-0']);
     const sentAt = Date.UTC(2026, 11, 9, 18, 30);
     const claimedAt = sentAt + 12 * 60_000;
     const received: string[] = [];

@@ -14,6 +14,7 @@ import {
   SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
 } from '@happier-dev/protocol';
 
+import { createPendingClaimRelay } from '@/testkit/backends/pendingClaimRelay';
 import { createPlainSessionFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import {
   type ApiSessionSocketStub,
@@ -1531,15 +1532,22 @@ describe('ApiSessionClient durable mutation outbox', () => {
       'publisher readiness',
       'tail appends during claim',
       '35 rows including arrivals during grouped claims',
+      'relay ready drain',
+      'relay replacement before ack',
+      'relay replacement after carrier',
+      'relay quiet custody',
       'version-mismatch acknowledgement and matching hint',
       'version-mismatch acknowledgement without another hint',
       'idle revision required by fresher account settings',
       'idle revision on an attached deferred client',
     ] as const)('delivers Pending through the real consumer with %s', async (contract) => {
       const tailAppends = contract === 'tail appends during claim';
-      const grouped = contract.startsWith('35 rows');
-      const ids = Array.from({ length: 35 }, (_, index) => `row-${index}`);
+      const relay = contract.startsWith('relay');
+      const grouped = relay || contract.startsWith('35 rows');
+      const ids = Array.from({ length: relay ? 3 : 35 }, (_, index) => `row-${index}`);
       const settled: string[] = [];
+      const claim = relay ? await createPendingClaimRelay(ids) : undefined;
+      const bind = () => client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
       let claimed = 0;
       const versionMismatch = contract.startsWith('version-mismatch');
       const withoutSecondHint = contract === 'version-mismatch acknowledgement without another hint';
@@ -1592,6 +1600,11 @@ describe('ApiSessionClient durable mutation outbox', () => {
           }
           if (event === 'pending-materialize-next') {
             pendingClaims += 1;
+            if (claim) {
+              const response = await claim(payload as object);
+              if (pendingClaims === 1 && contract === 'relay replacement before ack') bind();
+              return response;
+            }
             if (grouped) {
               // 32 rows waiting, then one arrival during each transaction.
               const waiting = Math.min(32 + pendingClaims, ids.length) - claimed;
@@ -1709,12 +1722,15 @@ describe('ApiSessionClient durable mutation outbox', () => {
       const attempts = vi.spyOn(client, 'materializeNextPendingMessageSafely');
       try {
         await deferred?.attach(client as unknown as DeferredApiSessionTarget);
-        client.onUserMessage((message, info) => queue.push(message.content.text, null, {
-          userMessageLocalId: message.localId,
-          userMessageSeq: info?.seq ?? null,
-          providerAcceptancePending: info?.providerAcceptancePending,
-          ...(grouped ? { pendingProviderAction: info?.pendingProviderAction, pendingRequestedAction: info?.pendingRequestedAction } : {}),
-        }));
+        client.onUserMessage((message, info) => {
+          if (contract === 'relay replacement after carrier' && message.localId === ids[0]) bind();
+          queue.push(message.content.text, null, {
+            userMessageLocalId: message.localId,
+            userMessageSeq: info?.seq ?? null,
+            providerAcceptancePending: info?.providerAcceptancePending,
+            ...(grouped ? { pendingProviderAction: info?.pendingProviderAction, pendingRequestedAction: info?.pendingRequestedAction } : {}),
+          });
+        });
         publication = client.getRuntimeActivitySnapshotPublisher().publish({ state: 'idle', activeCount: 0 });
         await activityRequest.promise;
         if (grouped || tailAppends || versionMismatch || requiresIdleRevision) {
@@ -1729,9 +1745,37 @@ describe('ApiSessionClient durable mutation outbox', () => {
           body: { t: 'pending-changed', sid: 's1', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 1 },
         });
         if (grouped) {
-          const observe = client.bindProviderInputOutcomeProducer({
-            providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true,
-          });
+          const observe = bind();
+          if (relay) {
+            if (contract === 'relay quiet custody') vi.useFakeTimers();
+            if (contract === 'relay replacement before ack') {
+              await client.materializeNextPendingMessageSafely({ claimBatch: true });
+              expect(queue.size()).toBe(0);
+              expect(ids.some(id => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(false);
+            }
+            const drained = await consumer.drainPending();
+            if (contract === 'relay replacement after carrier') {
+              expect(queue.claimedRowLocalIds()).toEqual(ids.slice(0, 1));
+              expect(ids.slice(1).some(id => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(false);
+              // A new request excludes the held carrier and rejoins only the unhanded suffix.
+              await client.materializeNextPendingMessageSafely({ claimBatch: true, batchHeldLocalIds: [ids[0]] });
+              expect(queue.claimedRowLocalIds()).toEqual(ids);
+              expect(pendingClaims).toBe(2);
+              return;
+            }
+            expect(queue.size()).toBe(ids.length);
+            expect(drained.materialized).toBe(ids.length);
+            const batch = await consumer.waitForNextInput({ abortSignal: controller.signal });
+            expect(batch?.riderLocalIds).toEqual(ids.slice(1));
+            expect(pendingClaims).toBe(contract === 'relay replacement before ack' ? 2 : 1);
+            if (contract === 'relay quiet custody') {
+              await vi.advanceTimersByTimeAsync(120_000);
+              expect(vi.mocked(axios.post).mock.calls.filter(([url]) => url.endsWith('/delivery/block'))).toEqual([]);
+              observe({ kind: 'custody_observed', localId: ids[0] });
+              expect(ids.every(id => client.canDispatchPendingProviderInput(id, true))).toBe(true);
+            }
+            return;
+          }
           for (let start = 0; start < ids.length; start += 16) {
             const group = await consumer.waitForNextInput({ abortSignal: controller.signal });
             const expected = ids.slice(start, start + 16);
@@ -1788,6 +1832,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
         }
         expect(queue.size()).toBe(0);
       } finally {
+        if (vi.isFakeTimers()) vi.useRealTimers();
         controller.abort();
         activityAck.resolve();
         await publication;
