@@ -690,7 +690,7 @@ async function runTwoCodexAppServerPromptsWithFirstTurnAborted(params: Readonly<
   return { providerPrompts, seedAtEachSend };
 }
 
-async function runCodexAcpLiveSteersWithDelayedFirstAcceptance(): Promise<{
+async function runCodexAcpLiveSteersWithDelayedFirstAcceptance(replace = false): Promise<{
   providerPrompts: string[];
   seedAtEachSteer: any[];
 }> {
@@ -755,6 +755,19 @@ async function runCodexAcpLiveSteersWithDelayedFirstAcceptance(): Promise<{
     droveSteers = true;
     if (!lastOnUserMessageHandler) throw new Error('missing-onUserMessage-handler');
 
+    if (replace && lastSessionClient) {
+      const { PendingInputCustody } = await import('@/agent/runtime/sessionInput/pendingInputCustody');
+      const id = 'local-steer-1';
+      let current = new PendingInputCustody(id, vi.fn(), vi.fn(), 1);
+      lastSessionClient.pendingInputCustody = () => current;
+      const sending = lastOnUserMessageHandler(
+        { content: { text: 'first' }, localId: id, meta: {} },
+        { seq: 101, pendingProviderAction: 'steer', providerAcceptancePending: true },
+      );
+      current = new PendingInputCustody(id, vi.fn(), vi.fn(), 2);
+      await sending;
+      return null;
+    }
     await lastOnUserMessageHandler(
       { content: { text: 'first' }, localId: 'local-steer-1', meta: {} },
       { seq: 101, pendingProviderAction: 'steer' },
@@ -785,6 +798,10 @@ async function runCodexAcpLiveSteersWithDelayedFirstAcceptance(): Promise<{
 }
 
 describe('runCodex replay seed retirement', () => {
+  it('drops a stale live steer after custody replacement during preparation', async () => {
+    const result = await runCodexAcpLiveSteersWithDelayedFirstAcceptance(true);
+    expect(result.providerPrompts).toEqual([]);
+  });
   beforeEach(async () => {
     providerInputOutcomeObserverMock.mockReset();
     probeCodexAcpLoadSessionSupportSpy.mockReset();

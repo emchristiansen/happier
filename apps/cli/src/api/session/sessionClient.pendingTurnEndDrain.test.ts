@@ -2544,13 +2544,13 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(emissions).toEqual(['S0']);
       expect(warning).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-        localId, willRetry: true, retryAfterMs: 1250,
+        localId, willRetry: true, retryAfterMs: 60_000,
       }));
       expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(true);
       const pending = client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' });
       await vi.advanceTimersByTimeAsync(0);
       expect(emissions).toEqual(['S0', 'M']);
-      await vi.advanceTimersByTimeAsync(1250);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(emissions).toEqual(['S0', 'M', 'S1']);
       expect(materializations).toBe(2); // Initial custody acquisition, then exactly one ordinary M.
       const recovery = client as unknown as {
@@ -3436,7 +3436,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
     await waitForCurrentPendingInputContract(client);
     vi.useFakeTimers();
-    const retryAt = Date.now() + 120_000;
+    const retryAt = Date.now() + 60_000;
     const original = createProviderDeliveryMaterializeResult(localId);
     materializeNextMock.mockResolvedValue(original);
     listDeliveryStatusesMock.mockResolvedValue([{ localId, status: 'delivering' }]);
@@ -3457,7 +3457,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       producerGeneration: expect.any(Number), sessionConnectionEpoch: expect.any(Number),
     }));
     expect(warningSpy).toHaveBeenCalledWith('[pendingQueue] accepted provider settlement remains unresolved', expect.objectContaining({
-      sessionId: 's1', localId, attempt: 1, retryAfterMs: 120_000, willRetry: true,
+      sessionId: 's1', localId, attempt: 1, retryAfterMs: 60_000, willRetry: true,
       retryDisposition: 'same_operation_after_backoff', failure,
       producerGeneration: expect.any(Number), sessionConnectionEpoch: expect.any(Number),
     }));
@@ -3551,11 +3551,11 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' });
     await vi.advanceTimersByTimeAsync(0);
     expect(warningSpy).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      localId, attempt: 1, retryAfterMs: 1000, willRetry: true,
+      localId, attempt: 1, retryAfterMs: 60_000, willRetry: true,
     }));
     expect(settlementAck).not.toHaveBeenCalled();
     expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(true);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(2);
@@ -3705,10 +3705,10 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(userSocketStub?.close).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(
       '[pendingQueue] accepted provider settlement remains unresolved',
-      expect.objectContaining({ localId: 'watermark-held-local', retryAfterMs: 1_250 }),
+      expect.objectContaining({ localId: 'watermark-held-local', retryAfterMs: 60_000 }),
     );
 
-    await vi.advanceTimersByTimeAsync(1_249);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -3730,15 +3730,15 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(sessionSocketStub?.close).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(
       '[pendingQueue] accepted provider settlement remains unresolved',
-      expect.objectContaining({ localId: 'watermark-held-local', retryAfterMs: 1_250 }),
+      expect.objectContaining({ localId: 'watermark-held-local', retryAfterMs: 60_000 }),
     );
     expect(warnSpy).toHaveBeenCalledOnce();
 
   });
 
   it.each([
-    { error: new PendingQueueAcceptedSettlementError('transaction-unavailable', 1250), delayMs: 1250 },
-    { error: createSocketAckError({ code: 'socket_not_connected', event: 'pending-delivery-accepted-v1', message: 'disconnected before emit' }), delayMs: 1000 },
+    { error: new PendingQueueAcceptedSettlementError('transaction-unavailable', 1250), delayMs: 60_000 },
+    { error: createSocketAckError({ code: 'socket_not_connected', event: 'pending-delivery-accepted-v1', message: 'disconnected before emit' }), delayMs: 60_000 },
   ])('abandons the operation-local accepted settlement retry when its originating runtime is replaced %#', async ({ error, delayMs }) => {
     const warningSpy = vi.spyOn(logger, 'warn');
     const client = await createClient({
@@ -3784,7 +3784,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(1);
     client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(2);
     expect(client.hasCanonicalPendingProviderInputDelivery('rebound-settlement')).toBe(false);
     expect(delivered).toHaveBeenCalledTimes(1);
@@ -3841,7 +3841,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         pendingVersion: 3,
       },
     });
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -3886,7 +3886,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' });
     vi.useFakeTimers();
     confirmProviderInputAccepted(client, 'bounded-rejoin-local');
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(2);
 
     if (!userSocketStub) throw new Error('missing user socket');
@@ -3901,7 +3901,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         pendingVersion: 3,
       },
     });
-    await vi.advanceTimersByTimeAsync(1_999);
+    await vi.advanceTimersByTimeAsync(119_999);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(2);
     expect((client as any).canonicalPendingDeliveryByLocalId.has('bounded-rejoin-local')).toBe(true);
 
@@ -3909,7 +3909,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(3);
     expect((client as any).canonicalPendingDeliveryByLocalId.has('bounded-rejoin-local')).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(3_999);
+    await vi.advanceTimersByTimeAsync(239_999);
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(3);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -3924,7 +3924,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       sessionId: 's1',
       localId: 'bounded-rejoin-local',
       attempt: 3,
-      retryAfterMs: 4_000,
+      retryAfterMs: 240_000,
       willRetry: true,
       retryDisposition: 'same_operation_after_backoff',
       failure: { kind: 'socket', code: 'socket_ack_timeout' },
@@ -3999,7 +3999,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       type: 'materialized', localId: 'next-queued-row',
     });
 
-    await vi.advanceTimersByTimeAsync(2_999);
+    await vi.advanceTimersByTimeAsync(179_999);
     expect(settlementRequests).toBe(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(settlementRequests).toBe(3);
@@ -4052,7 +4052,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
 
     confirmProviderInputAccepted(client, 'generic-500-local');
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(60_000);
 
     expect(resolveAcceptedPendingDeliveryMock).toHaveBeenCalledTimes(2);
     expect(debugSpy).toHaveBeenCalledWith(
@@ -6632,7 +6632,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       const writes = isAccepted ? resolveAcceptedPendingDeliveryMock : blockPendingDeliveryMock;
       expect(writes).toHaveBeenCalledTimes(1);
       expect(client.shouldAttemptPendingMaterialization()).toBe(true);
-      await vi.advanceTimersByTimeAsync(119_999);
+      await vi.advanceTimersByTimeAsync(isAccepted ? 59_999 : 119_999);
       expect(writes).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(writes).toHaveBeenCalledTimes(2);
@@ -6691,22 +6691,28 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await client.materializeNextPendingMessageSafely();
     client.pendingInputCustody(localId)?.markSubmitted();
     const writes = kind === 'accepted' ? resolveAcceptedPendingDeliveryMock : blockPendingDeliveryMock;
-    writes.mockRejectedValue(new Error('offline'));
+    writes.mockRejectedValue(new PendingQueueAcceptedSettlementError("internal"));
     if (kind === 'accepted') confirmProviderInputAccepted(client, localId);
     else await client.blockPendingMessageDelivery({ localIds: [localId], reason: 'ambiguous_terminal_delivery' });
-    await vi.advanceTimersByTimeAsync(240_000);
-    expect.soft(writes).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(3_600_000);
     if (kind === 'accepted') {
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect.soft(writes).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect.soft(writes).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(3_600_000);
       expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
       expect(client.hasPendingProviderInputAcceptance(localId)).toBe(true);
-      expect(writes.mock.calls.length).toBeGreaterThan(4);
-      writes.mockResolvedValueOnce({ didResolve: true });
-      await vi.advanceTimersByTimeAsync(960_000);
-      expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(false);
+      expect(writes).toHaveBeenCalledTimes(4);
       return;
     }
+    await vi.advanceTimersByTimeAsync(1_800_000);
     expect(writes).toHaveBeenCalledTimes(5);
+    listDeliveryStatusesMock.mockResolvedValue([{ localId, status: 'delivering' }]);
+    await client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' });
+    expect.soft(materializeNextMock.mock.calls.at(-1)?.[0]).toMatchObject({ heldLocalIds: [] });
+    blockPendingDeliveryMock.mockResolvedValueOnce({});
+    await vi.advanceTimersByTimeAsync(960_000);
+    expect(writes).toHaveBeenCalledTimes(6);
     for (const [request] of writes.mock.calls) expect(request).toMatchObject({ localId, attemptId: 123 });
     expect(blockPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({
       localId, attemptId: 123, reason: 'delivery_outcome_uncertain',

@@ -4583,12 +4583,17 @@ describe('createCodexAppServerRuntime', () => {
         await started.promise;
         expect(runtime.canSteerPrompt()).toBe(true);
 
+        await expect(runtime.steerPrompt('superseded steer', {
+            localId: 'retired-attempt', isCurrentAttempt: () => false,
+        })).rejects.toThrow();
+
         await runtime.steerPrompt('correlated steer', {
             localId: 'pending-steer-287',
             userMessageSeq: 287,
         });
 
         const requestLog = await readRequestLog(requestLogPath);
+        expect(requestLog.filter(entry => entry.method === 'turn/steer')).toHaveLength(1);
         expect(requestLog).toEqual(expect.arrayContaining([
             expect.objectContaining({
                 method: 'turn/steer',

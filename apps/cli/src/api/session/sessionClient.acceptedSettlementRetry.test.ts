@@ -93,7 +93,7 @@ describe('accepted settlement through real ACK transport', () => {
     const { client, state, sent } = await createAcceptedClient([response, committed()]);
     expect(client.hasPendingProviderInputAcceptance('accepted-original')).toBe(true);
     expect(state.hasMaterializationBlockingCanonicalPendingDelivery()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(sent).toEqual([
       { v: 1, sessionId: 's1', localId: 'accepted-original' },
       { v: 1, sessionId: 's1', localId: 'accepted-original' },
@@ -107,7 +107,7 @@ describe('accepted settlement through real ACK transport', () => {
     const { client, sent } = await createAcceptedClient([
       new Error('response lost after commit'), new Error('response lost again'), committed(false),
     ]);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(180_000);
     expect(sent).toHaveLength(3);
     expect(sent.every((payload) => JSON.stringify(payload) === JSON.stringify(sent[0]))).toBe(true);
     expect(client.getCommittedUserMessageSeq('accepted-original')).toBe(7);
@@ -129,7 +129,7 @@ describe('accepted settlement through real ACK transport', () => {
       if (loss === 'producer') state.providerInputOutcomeProducerGeneration += 1;
       if (loss === 'connection') state.sessionConnectionEpoch += 1;
       if (loss === 'termination') client.beginRuntimeTermination();
-      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(sent).toHaveLength(1);
       expect(client.hasPendingProviderInputAcceptance('accepted-original')).toBe(true);
       expect(client.hasCanonicalPendingProviderInputDelivery('accepted-original')).toBe(true);

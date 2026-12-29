@@ -250,10 +250,8 @@ import {
     blockPendingQueueV2Delivery,
     PendingQueueAcceptedSettlementError,
     PendingQueueAcceptedSettlementAmbiguousError,
-    isAcceptedPendingQueueV2DeliveryRetryableError,
     PendingQueueMaterializationTransportAmbiguousError,
     isAcceptedPendingQueueV2DeliveryNotFound,
-    readAcceptedPendingQueueV2DeliveryRetryDirective,
     resolveAcceptedPendingQueueV2Delivery,
     type PendingMaterializationDeliveryState,
     type PendingQueueDeliveryBlockedReason,
@@ -742,8 +740,7 @@ export class ApiSessionClient extends EventEmitter {
     private agentStateVersion: number;
     private socket!: Socket<ServerToClientEvents, ClientToServerEvents>;
     private userSocket: Socket<ServerToClientEvents, ClientToServerEvents>;
-    private pendingMessages: UserMessage[] = [];
-    private readonly bufferedPendingMessageDeliveryInfoByLocalId = new Map<string, SessionUserMessageDeliveryInfo>();
+    private readonly pendingMessages: Array<{ message: UserMessage; deliveryInfo: SessionUserMessageDeliveryInfo; custody?: PendingInputCustody | undefined }> = [];
     private pendingMessageRegistration: Readonly<{
         ordinary: (message: UserMessage, info?: SessionUserMessageDeliveryInfo) => unknown | Promise<unknown>;
         boundCodexSteer?: (message: UserMessage, delivery: import('./sessionClientPort').BoundCodexSteerDelivery) => unknown | Promise<unknown>;
@@ -825,6 +822,7 @@ export class ApiSessionClient extends EventEmitter {
     private readonly agentQueueDeliveredLocalIds = new Set<string>();
     private readonly explicitUserRecoveryDecisionsByLocalId = new Map<string, Promise<ExplicitUserRecoveryDecision>>();
     private readonly acceptedProviderInputLocalIds = new Set<string>();
+    private readonly acceptedSettlementAttempts = new WeakMap<PendingInputCustody, number>();
     private providerInputOutcomeProducerGeneration = 0;
     private readonly providerInputTerminalOutcomeByLocalId = new Map<string, 'accepted' | 'rejected_before_effect'>();
     private readonly providerInputAcceptedTurnIdByLocalId = new Map<string, string>();
@@ -2348,11 +2346,10 @@ export class ApiSessionClient extends EventEmitter {
     ): Promise<void> {
         if (this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.has(localId)) return;
         this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.add(localId);
-        let attempt = 0;
-        let previousRetryDelayMs = 0;
         try {
             const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
             if (!claim) return;
+            let attempt = this.acceptedSettlementAttempts.get(claim.custody) ?? 0;
             const terminalHandoff = claim.acceptedDeliveryKind === 'terminal_handoff';
             if (claim.acceptedDeliveryKind === 'primary_turn') {
                 const publication = this.ensureCanonicalPendingTurnPublication(localId);
@@ -2381,20 +2378,21 @@ export class ApiSessionClient extends EventEmitter {
                 ) {
                     return;
                 }
-                if (attempt === MAX_PENDING_OUTCOME_WRITES) {
-                    // The provider receipt proves delivery even while the relay is offline.
-                    // Keep settling that receipt without inventing a committed transcript sequence.
+                if (attempt >= MAX_PENDING_OUTCOME_WRITES) {
+                    // Keep the receipt as a duplicate fence without inventing a transcript sequence.
                     this.acceptedProviderInputLocalIds.add(localId);
                     try {
-                        logger.infoFile('[pendingQueue] delivered by provider receipt, relay settlement pending', {
+                        logger.infoFile('[pendingQueue] delivered by provider receipt, relay settlement exhausted', {
                             sessionId: this.sessionId, localId, attemptId: claim.custody.attemptId,
                         });
                     } catch {
                         // Diagnostics cannot interrupt durable settlement.
                     }
+                    return;
                 }
                 try {
                     attempt += 1;
+                    this.acceptedSettlementAttempts.set(claim.custody, attempt);
                     const result = await resolveAcceptedPendingQueueV2Delivery({
                         socket: authority.socket,
                         sessionId: this.sessionId,
@@ -2415,10 +2413,11 @@ export class ApiSessionClient extends EventEmitter {
                         && result.message?.localId === localId
                         && typeof result.message.seq === 'number';
                     if (!terminalHandoff && result.didResolve !== true && !hasExactCommittedReplay) {
+                        if (attempt >= MAX_PENDING_OUTCOME_WRITES) continue;
                         logger.warn('[pendingQueue] accepted settlement lacks exact committed proof; retrying', {
-                            sessionId: this.sessionId, localId, retryAfterMs: this.pendingOutcomeWriteRetryDelayMs(attempt),
+                            sessionId: this.sessionId, localId, retryAfterMs: 60_000 * 2 ** (attempt - 1),
                         });
-                        await delayUnrefAbortable(this.pendingOutcomeWriteRetryDelayMs(attempt), authority.abortSignal);
+                        await delayUnrefAbortable(60_000 * 2 ** (attempt - 1), authority.abortSignal);
                         continue;
                     }
                     // This mutation targets one exact localId. A successful server settlement is the
@@ -2440,13 +2439,7 @@ export class ApiSessionClient extends EventEmitter {
                     await this.retireStaleCanonicalPendingDeliveryAfterTerminalMiss(localId, 'accepted', error);
                     if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) return;
                     if (this.canonicalPendingDeliveryByLocalId.has(localId)) {
-                        const retryDirective = readAcceptedPendingQueueV2DeliveryRetryDirective(error);
-                        const retryAfterMs = retryDirective || isAcceptedPendingQueueV2DeliveryRetryableError(error)
-                            ? Math.min(60_000, Math.max(
-                                retryDirective ? Math.max(250, retryDirective.retryAfterMs) : 1_000,
-                                previousRetryDelayMs * 2,
-                            ))
-                            : this.pendingOutcomeWriteRetryDelayMs(attempt);
+                        const retryAfterMs = 60_000 * 2 ** (attempt - 1);
                         // The server refuses settlement as `forbidden` only when this connection no
                         // longer publishes the session (its session binding or publisher fence), so no
                         // retry on it can succeed. A connection that reclaims publisher status re-offers it.
@@ -2457,9 +2450,9 @@ export class ApiSessionClient extends EventEmitter {
                                 sessionId: this.sessionId,
                                 localId,
                                 attempt,
-                                retryAfterMs: isPublisherLost ? null : retryAfterMs,
-                                willRetry: !isPublisherLost,
-                                retryDisposition: isPublisherLost ? 'retained_for_publisher_recovery' : 'same_operation_after_backoff',
+                                retryAfterMs: isPublisherLost || attempt >= MAX_PENDING_OUTCOME_WRITES ? null : retryAfterMs,
+                                willRetry: !isPublisherLost && attempt < MAX_PENDING_OUTCOME_WRITES,
+                                retryDisposition: attempt >= MAX_PENDING_OUTCOME_WRITES ? 'provider_receipt' : isPublisherLost ? 'retained_for_publisher_recovery' : 'same_operation_after_backoff',
                                 failure: readAcceptedPendingSettlementFailureDiagnostic(error),
                                 producerGeneration: authority.producerGeneration,
                                 sessionConnectionEpoch: authority.sessionConnectionEpoch,
@@ -2473,7 +2466,7 @@ export class ApiSessionClient extends EventEmitter {
                             this.observePendingPublisherLost(authority.sessionConnectionEpoch);
                             return;
                         }
-                        previousRetryDelayMs = retryAfterMs;
+                        if (attempt >= MAX_PENDING_OUTCOME_WRITES) continue;
                         await delayUnrefAbortable(retryAfterMs, authority.abortSignal);
                     } else {
                         return;
@@ -2518,8 +2511,8 @@ export class ApiSessionClient extends EventEmitter {
             }
             const authority = this.captureAcceptedCanonicalPendingDeliveryOperationAuthority(producerGeneration);
             if (!authority) return;
-            for (const localId of this.canonicalPendingDeliveryByLocalId.keys()) {
-                // If even the recovery write failed, retain its exact intent until reconnect or close.
+            for (const [localId, claim] of this.canonicalPendingDeliveryByLocalId) {
+                // Reconnect can expedite a release that has already backed off.
                 const block = this.canonicalPendingDeliveryBlocks.get(localId);
                 if (block?.status === 'pending' && block.failures > MAX_PENDING_OUTCOME_WRITES) {
                     void this.blockPendingQueueDeliveryLocalId(localId, block.reason, {
@@ -2528,6 +2521,7 @@ export class ApiSessionClient extends EventEmitter {
                     continue;
                 }
                 if (this.providerInputTerminalOutcomeByLocalId.get(localId) !== 'accepted') continue;
+                if (this.acceptedSettlementAttempts.get(claim.custody) === MAX_PENDING_OUTCOME_WRITES) continue;
                 this.trackAcceptedCanonicalPendingDeliveryResolution(
                     localId,
                     this.resolveAcceptedCanonicalPendingDelivery(localId, authority),
@@ -2759,7 +2753,7 @@ export class ApiSessionClient extends EventEmitter {
                 sessionId: this.sessionId,
                 localId,
                 reason: settlementReason,
-                willRetry: !!blockIntent && blockIntent.failures < MAX_PENDING_OUTCOME_WRITES,
+                willRetry: !!blockIntent,
                 error: serializeAxiosErrorForLog(error),
             });
             if (await this.retireStaleCanonicalPendingDeliveryAfterTerminalMiss(localId, 'block', error)) {
@@ -2796,7 +2790,7 @@ export class ApiSessionClient extends EventEmitter {
         if (!this.canonicalPendingDeliveryByLocalId.has(localId)
             || this.providerInputTerminalOutcomeByLocalId.get(localId) === 'accepted') return false;
         const block = this.canonicalPendingDeliveryBlocks.get(localId);
-        return block ? block.status === 'pending' && block.failures <= MAX_PENDING_OUTCOME_WRITES
+        return block ? block.status === 'pending'
             : !this.providerInputTerminalOutcomeByLocalId.has(localId)
                 && !this.serverBlockedCanonicalPendingDeliveryLocalIds.has(localId);
     }
@@ -4746,8 +4740,7 @@ export class ApiSessionClient extends EventEmitter {
             const { ordinary } = this.pendingMessageRegistration;
             await this.handOffPendingInput(opts.providerAcceptancePending ? localId : null, () => ordinary(userMessage, deliveryInfo));
         } else {
-            if (localId) this.bufferedPendingMessageDeliveryInfoByLocalId.set(localId, deliveryInfo);
-            this.pendingMessages.push(userMessage);
+            this.pendingMessages.push({ message: userMessage, deliveryInfo, custody: localId ? this.pendingInputCustody(localId) : undefined });
         }
         return true;
     }
@@ -4772,16 +4765,11 @@ export class ApiSessionClient extends EventEmitter {
             // Only live provider-claim handoffs enter this process-local buffer while no
             // callback is attached; transcript catch-up never populates it. Preserve the
             // recorded delivery info, including seq=null for an uncommitted provider claim.
-            // Publisher replacement/re-registration contracts any surviving claim to durable
-            // uncertainty server-side, so draining this buffer is not a resume/replay path.
-            const message = this.pendingMessages.shift()!;
-            const localId = typeof message.localId === 'string' ? message.localId : null;
-            const deliveryInfo = localId
-                ? this.bufferedPendingMessageDeliveryInfoByLocalId.get(localId)
-                : undefined;
-            if (localId) this.bufferedPendingMessageDeliveryInfoByLocalId.delete(localId);
-            void this.handOffPendingInput(deliveryInfo?.providerAcceptancePending ? localId : null,
-                () => callback(message, deliveryInfo ?? { seq: null })).catch((error) => {
+            const { message, deliveryInfo, custody } = this.pendingMessages.shift()!;
+            const localId = message.localId ?? null;
+            if (deliveryInfo.providerAcceptancePending && (!custody || custody.outcome || this.pendingInputCustody(custody.localId) !== custody)) continue;
+            void this.handOffPendingInput(deliveryInfo.providerAcceptancePending ? localId : null,
+                () => callback(message, deliveryInfo)).catch((error) => {
                 logger.debug('[pendingQueue] buffered provider-input callback failed', {
                     sessionId: this.sessionId,
                     localId,
@@ -7675,9 +7663,9 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private async blockUnresolvedCanonicalPendingDeliveriesBeforeClose(): Promise<void> {
-        const localIds = [...this.canonicalPendingDeliveryByLocalId.keys()];
-        for (const localId of localIds) {
-            await this.blockPendingDeliveryBeforeClose(localId, true);
+        for (const { custody } of [...this.canonicalPendingDeliveryByLocalId.values()]) {
+            if (this.pendingInputCustody(custody.localId) !== custody) continue;
+            await this.blockPendingDeliveryBeforeClose(custody.localId, true);
         }
     }
 
@@ -8042,7 +8030,10 @@ export class ApiSessionClient extends EventEmitter {
                             : opts.pendingQueueDeliveryTiming
                                 ?? resolveSessionPendingQueueDeliveryTiming(null),
                         foregroundState: opts.foregroundState ?? this.resolvePendingForegroundState(),
-                        heldLocalIds: [...this.canonicalPendingDeliveryByLocalId.keys()],
+                        heldLocalIds: [...this.canonicalPendingDeliveryByLocalId.keys()].filter(id => {
+                            const block = this.canonicalPendingDeliveryBlocks.get(id);
+                            return !block || block.status !== 'pending' || block.failures <= MAX_PENDING_OUTCOME_WRITES;
+                        }),
                     }),
                 });
             } catch (error) {

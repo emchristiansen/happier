@@ -163,7 +163,7 @@ describe("pendingMessageService (shared sessions)", () => {
         });
     };
 
-    const createCurrentPendingEvidencePublisher = async (params: { accountId: string; sessionId: string }) => {
+    const createCurrentPendingEvidencePublisher = async (params: { accountId: string; sessionId: string; incarnation?: string }) => {
         const machineId = `machine-${randomUUID()}`;
         await db.machine.create({ data: { id: machineId, accountId: params.accountId, metadata: "{}" } });
         await db.accessKey.create({
@@ -172,6 +172,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const presence = createSessionPublisherPresence();
         const socket = {};
         const binding = { accountId: params.accountId, machineId, sessionId: params.sessionId };
+        if (params.incarnation) presence.bindPublisherIncarnation({ socket, publisherIncarnationId: params.incarnation });
         const registered = await presence.registerPublisher({
             socket,
             binding,
@@ -4416,7 +4417,8 @@ describe("pendingMessageService (shared sessions)", () => {
     it("gives a replaced publisher zero accepted-settlement authority without creating transcript state", async () => {
         const owner = await createAccount("provider-replaced-settlement");
         const session = await createSession(owner.id);
-        const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
+        const incarnation = randomUUID();
+        const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id, incarnation });
         const predecessorFence = { ...predecessor.binding, committedFence: predecessor.committedFence };
         const localId = `provider-replaced-settlement-${randomUUID()}`;
         await enqueuePendingMessage({ actorUserId: owner.id, sessionId: session.id, localId, ciphertext: "cipher-replaced-settlement" });
@@ -4445,7 +4447,11 @@ describe("pendingMessageService (shared sessions)", () => {
         })).resolves.toEqual(beforeWrongMachine);
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
 
-        await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
+        const replacementSocket = {};
+        predecessor.presence.bindPublisherIncarnation({ socket: replacementSocket, publisherIncarnationId: incarnation });
+        await expect(predecessor.presence.registerPublisher({
+            socket: replacementSocket, binding: predecessor.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        })).resolves.toMatchObject({ status: "registered" });
         const before = await db.session.findUniqueOrThrow({
             where: { id: session.id },
             select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },

@@ -17,10 +17,10 @@ A quiet producer can still write or acknowledge the input. The watchdog lets
 later rows pass, checks again at twice and four times the initial interval,
 then waits for an event. Neither elapsed time, a failed discovery read nor a
 turn boundary proves the producer died. The relay remembers the runner's
-publisher incarnation across socket reconnects and relay restarts. After
-migration the first identified registration supplies the missing incarnation.
-An unidentified registration preserves any recorded value. Registration alone
-never replays a claim. The relay recovers runner claims when the machine reports
+publisher incarnation across socket reconnects and relay restarts. While a row
+is delivering, only the same identified incarnation may register again. A new
+or unidentified publisher must wait for settlement or a fenced stop. The
+relay recovers runner claims when the machine reports
 an exit or confirms a stop against the current publisher fence.
 An external handoff belongs to a
 separate producer. A matching transcript retires it, and explicit transport
@@ -129,16 +129,16 @@ marks publisher loss: it stops the originating operation while retaining
 unresolved custody. The existing recovery path can reoffer that settlement after
 a connection reclaims publisher status.
 
-After four failed settlement writes the runner records delivery from the
-provider receipt and keeps retrying the same settlement. Typed transport
-retries retain the 60-second cap. Other failures start at the smaller of the
-watchdog delay and 120 seconds and double up to eight times that initial delay.
-The runner never invents a transcript sequence or reports a confirmed delivery
-as uncertain.
+The runner makes at most four settlement writes per accepted attempt, waiting
+60, 120 and 240 seconds between them. After the fourth failure it retains the
+provider receipt as proof of delivery and stops writing. Reconnection cannot
+reset that budget. The runner never invents a transcript sequence.
 
-A failed block write has a separate budget of four attempts and one recovery
-write. A definite pre-effect refusal retains its original reason. If the
-recovery write fails, the runner holds the intent for reconnect or shutdown.
+A release has a separate budget of four writes and one recovery write. A
+definite pre-effect refusal retains its reason. After five failures the runner
+omits the claim from its held IDs so the relay can recover it. It keeps
+retrying the exact release at the capped interval until it succeeds, a new
+attempt supersedes it, or the runner exits.
 
 Successful settlement or exact committed replay releases that accepted input's
 retained local state. Acceptance already permits later inputs to materialize;

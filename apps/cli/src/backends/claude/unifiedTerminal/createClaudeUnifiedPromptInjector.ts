@@ -71,6 +71,7 @@ export type ClaudeUnifiedDraftGuardStarvationInfo = Readonly<{
   blockedReason?: string | undefined;
   isCanonicalTurnActive?: boolean | undefined;
   originKind: 'ui_pending' | 'ui_immediate' | 'goal_control';
+  custody?: import('./_types').ClaudeUnifiedPromptBatch['custody'];
   userMessageLocalIds?: readonly string[] | undefined;
 }>;
 
@@ -270,6 +271,7 @@ export function createClaudeUnifiedPromptInjector<Mode = unknown>(opts: Readonly
               isCanonicalTurnActive: readCanonicalTurnActive(),
               originKind: batch.origin.kind,
               userMessageLocalIds: batch.userMessageLocalIds ?? [],
+              ...(batch.custody ? { custody: batch.custody } : {}),
             };
             if (opts.telemetry) {
               emitClaudeUnifiedInjectionDraftGuard(opts.telemetry, {

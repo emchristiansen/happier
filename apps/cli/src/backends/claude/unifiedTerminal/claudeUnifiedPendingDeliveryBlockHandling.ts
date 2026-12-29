@@ -1,3 +1,6 @@
+import { ownsPendingAttempts } from '@/agent/runtime/sessionInput/admitPendingBatch';
+import type { SessionClientPort } from '@/api/session/sessionClientPort';
+import { isClaudeUnifiedTerminalInjectionFailureError } from './terminalInjectionFailureError';
 import type { PendingDeliveryBlocker } from '@/agent/runtime/session/pendingDelivery/undeliverableProviderPrompt';
 
 import type { ClaudeUnifiedDeliveryBlocker } from './_types';
@@ -77,6 +80,7 @@ export function resolveClaudeUnifiedDraftGuardStarvationBlocker(
 
 export type ClaudeUnifiedSustainedPendingDeliveryBlockHandler = Readonly<{
   blockForSustainedBlocker(params: Readonly<{
+    custody?: import('./_types').ClaudeUnifiedPromptBatch['custody'];
     localIds: readonly string[] | null | undefined;
     blocker: ClaudeUnifiedDeliveryBlocker | null | undefined;
     isCanonicalTurnActive?: boolean | undefined;
@@ -85,6 +89,7 @@ export type ClaudeUnifiedSustainedPendingDeliveryBlockHandler = Readonly<{
 }>;
 
 export function createClaudeUnifiedSustainedPendingDeliveryBlockHandler(params: Readonly<{
+  session?: Pick<SessionClientPort, 'pendingInputCustody'>;
   blockPendingMessageDelivery?: PendingDeliveryBlocker | undefined;
   wakePendingMaterialization?: (() => void) | undefined;
   logPrefix: string;
@@ -92,6 +97,7 @@ export function createClaudeUnifiedSustainedPendingDeliveryBlockHandler(params: 
 }>): ClaudeUnifiedSustainedPendingDeliveryBlockHandler {
   return {
     async blockForSustainedBlocker(blockParams): Promise<boolean> {
+      if (params.session && !ownsPendingAttempts(params.session, blockParams.localIds, blockParams.custody)) return false;
       if (!canDurablyBlockSustainedClaudeUnifiedBlocker(blockParams)) return false;
       return blockClaudeUnifiedPendingDeliveryForBlocker({
         localIds: blockParams.localIds,
@@ -126,6 +132,7 @@ export async function blockClaudeUnifiedPendingDeliveryForBlocker(params: Readon
 }
 
 export async function handleClaudeUnifiedTerminalRuntimeIssuePendingDeliveryBlock(params: Readonly<{
+  session?: Pick<SessionClientPort, 'pendingInputCustody'>;
   error: unknown;
   providerUnavailableWindow: ClaudeUnifiedProviderUnavailablePromptDeliveryWindow | null;
   setProviderUnavailableWindow: (window: ClaudeUnifiedProviderUnavailablePromptDeliveryWindow | null) => void;
@@ -145,7 +152,9 @@ export async function handleClaudeUnifiedTerminalRuntimeIssuePendingDeliveryBloc
 
   const pendingDeliveryBlock = resolveClaudeUnifiedPendingDeliveryBlock(params.error);
   let didBlockPendingDelivery = false;
-  if (pendingDeliveryBlock && params.blockPendingMessageDelivery) {
+  if (pendingDeliveryBlock && params.blockPendingMessageDelivery
+      && (!params.session || ownsPendingAttempts(params.session, pendingDeliveryBlock.localIds,
+        isClaudeUnifiedTerminalInjectionFailureError(params.error) ? params.error.custody : undefined))) {
     didBlockPendingDelivery = await params.blockPendingMessageDelivery(pendingDeliveryBlock).catch((error) => {
       params.logDebug(`${params.logPrefix}: failed to block Claude unified terminal pending delivery (non-fatal)`, error);
       return false;

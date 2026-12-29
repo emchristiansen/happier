@@ -94,7 +94,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date; originalLocalId?: string };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin with explicit held IDs fences the previous attempt. */ claimedAt: Date; originalLocalId?: string };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -184,12 +184,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 where: { id: params.sessionId },
                 select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },
             });
-            // A claim re-offered for being past its acceptance window starts a new window, so a claim the runner
-            // still does not hold is offered once per window, not again on every materialize call: each re-offer
-            // runs the committed-copy check inside the write turn.
-            const claimedAt = params.claimedBefore !== undefined
-                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId)
-                : claimed.claimedAt ?? claimed.updatedAt;
+            // An explicit list proves this producer no longer holds the attempt.
+            // Fence any delayed release before handing the same identity back.
+            const previous = claimed.claimedAt ?? claimed.updatedAt;
+            const claimedAt = params.heldLocalIds !== undefined
+                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId, previous)
+                : previous;
             const content = toSessionMessageContentFromPending(
                 claimed.content as PrismaJson.SessionPendingMessageContent,
             );
@@ -228,8 +228,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
             };
 }
 
-async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string): Promise<Date> {
-    const claimedAt = new Date();
+async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string, previous: Date): Promise<Date> {
+    const claimedAt = new Date(Math.max(Date.now(), previous.getTime() + 1));
     await tx.sessionPendingMessage.update({
         where: { sessionId_localId: { sessionId, localId } },
         data: { claimedAt },

@@ -187,7 +187,7 @@ describe("session publisher presence on SQLite", () => {
         });
         await db.session.update({
             where: { id: seeded.binding.sessionId },
-            data: { pendingCount: 2 },
+            data: { pendingCount: 2, pendingPublisherIncarnationId: "producer" },
         });
         const presence = createSessionPublisherPresence({
             now: () => new Date(seeded.fence.getTime() + 10),

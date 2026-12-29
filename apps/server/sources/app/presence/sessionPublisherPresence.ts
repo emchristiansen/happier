@@ -228,9 +228,6 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 return { status: "rejected", reason: "revision_overflow" };
             }
 
-            // Registration establishes authority, not producer death. In particular the
-            // first registration after migration adopts an existing live publisher.
-
             const activity = await writeSessionRuntimeActivityProjectionInTx({
                 tx,
                 sessionId: binding.sessionId,
@@ -246,10 +243,15 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     archivedAt: null,
                     lastActiveAt: session.lastActiveAt,
                     publisherGeneration: session.publisherGeneration,
+                    // Serialize the ownership check with claims made under the previous fence.
+                    // An empty held list only describes the registering runner itself.
+                    ...(incarnation && incarnation === session.pendingPublisherIncarnationId ? {} : {
+                        pendingMessages: { none: { status: "queued" as const, deliveryState: "delivering" as const } },
+                    }),
                 },
                 data: {
                     active: true,
-                    pendingPublisherIncarnationId: incarnation ?? session.pendingPublisherIncarnationId,
+                    pendingPublisherIncarnationId: incarnation ?? null,
                     lastActiveAt: committedFence,
                     publisherGeneration,
                     publisherGenerationLastActiveAt: committedFence,

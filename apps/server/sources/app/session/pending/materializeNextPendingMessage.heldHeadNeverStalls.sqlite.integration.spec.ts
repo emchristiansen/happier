@@ -56,6 +56,29 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         };
         return { session, common, binding, trustedPublisherFence, enqueue, materialize, presence };
     }
+    it("denies a live successor even when it advertises no held IDs", async () => {
+        const incarnation = randomUUID();
+        const f = await fixture(incarnation);
+        await f.enqueue("live");
+        await expect(f.materialize([])).resolves.toMatchObject({ didMaterialize: true });
+        const successor = createSessionPublisherPresence();
+        const socket = {};
+        successor.bindPublisherIncarnation({ socket, publisherIncarnationId: randomUUID() });
+        const register = () => successor.registerPublisher({
+            socket, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        const result = await register();
+        if (result.status === "registered") {
+            await expect(materializeNextPendingMessageForCurrentPublisher({
+                ...f.common, trustedPublisherFence: { ...f.binding, committedFence: result.committedFence },
+                foregroundState: "ready", deliveryTiming: "after_foreground_ready", heldLocalIds: [],
+            })).resolves.toMatchObject({ didMaterialize: false });
+        }
+        await expect(f.presence.retireExitedPublisher({ binding: f.binding, publisherIncarnationId: incarnation }))
+            .resolves.toMatchObject({ status: "closed" });
+        await expect(register()).resolves.toMatchObject({ status: "registered" });
+    });
+
     it.each(["legacy", "adopt", "missing"])("keeps live custody on %s registration across relay restart", async (mode) => {
         const incarnation = randomUUID();
         const f = await fixture(mode === "missing" ? incarnation : undefined);
@@ -67,12 +90,12 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             if (mode === "adopt") presence.bindPublisherIncarnation({ socket, publisherIncarnationId: incarnation });
             await expect(presence.registerPublisher({
                 socket, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
-            })).resolves.toMatchObject({ status: "registered" });
+            })).resolves.toMatchObject({ status: "rejected", reason: "contention" });
             expect(await db.sessionPendingMessage.findMany({ where: { sessionId: f.session.id } }))
                 .toMatchObject([{ localId: "live", deliveryState: "delivering" }]);
         }
-        if (mode !== "legacy") expect((await db.session.findUniqueOrThrow({ where: { id: f.session.id } }))
-            .pendingPublisherIncarnationId).toBe(incarnation);
+        expect((await db.session.findUniqueOrThrow({ where: { id: f.session.id } }))
+            .pendingPublisherIncarnationId).toBe(mode === "missing" ? incarnation : null);
     });
 
     it("keeps a live claim through registration and recovers only on confirmed runner exit", async () => {
@@ -277,6 +300,23 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             await expect(db.sessionMessage.findFirstOrThrow({ where: { sessionId: f.session.id, localId: occupiedLocalId } }))
                 .resolves.toMatchObject({ content: { t: "encrypted", c: "existing-transcript" } });
         }
+    });
+
+    it("fences a delayed release when the same producer rejoins an unheld claim", async () => {
+        const f = await fixture(randomUUID());
+        await f.enqueue("released");
+        const first = await f.materialize([]);
+        const retry = await f.materialize([]);
+        if (!first.ok || !first.didMaterialize || !retry.ok || !retry.didMaterialize) throw new Error("missing claim");
+        const attemptId = first.message.claimedAt.getTime();
+        expect(retry.message.claimedAt.getTime()).toBeGreaterThan(attemptId);
+        await expect(blockPendingDelivery({
+            ...f.common, localId: "released", attemptId, reason: "runtime_disposed_before_delivery",
+        })).resolves.toMatchObject({ ok: false });
+        await expect(resolveAcceptedPendingDelivery({
+            ...f.common, trustedPublisherFence: f.trustedPublisherFence, localId: "released",
+            attemptId: retry.message.claimedAt.getTime(),
+        })).resolves.toMatchObject({ ok: true, didResolve: true });
     });
 
     it("skips claims named by the runner's heldLocalIds", async () => {

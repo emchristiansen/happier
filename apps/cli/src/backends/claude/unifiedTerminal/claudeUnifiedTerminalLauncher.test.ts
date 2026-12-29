@@ -912,6 +912,28 @@ describe('claudeUnifiedTerminalLauncher', () => {
     expect(session.client.blockPendingMessageDelivery).not.toHaveBeenCalled();
   });
 
+  it.each(['return', 'pump'])('ignores a stale %s after custody replacement', async (source) => {
+    setProcessTty(false);
+    const session = createSession();
+    const id = 'same-row';
+    const old = new PendingInputCustody(id, vi.fn(), vi.fn(), 1);
+    const next = new PendingInputCustody(id, vi.fn(), vi.fn(), 2);
+    Object.assign(session.client, { pendingInputCustody: () => next });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts) => {
+      if (source === 'return') {
+        opts.returnUnconsumedMessage?.({ message: 'old', mode: {}, userMessageLocalIds: [id], custody: [old] });
+      } else {
+        const error = Object.assign(new Error('old'), { localId: id, custody: [old] });
+        await opts.onPendingQueuePumpPark?.({ error, failureCount: 3 });
+      }
+    });
+    await claudeUnifiedTerminalLauncher(session, {
+      initialMode: { permissionMode: 'default', claudeUnifiedTerminalHost: 'tmux' },
+    });
+    expect(session.client.blockPendingMessageDelivery).not.toHaveBeenCalled();
+    expect(next.outcome).toBeUndefined();
+  });
+
   it('blocks a returned server-owned pending delivery instead of hiding it in the local queue', async () => {
     setProcessTty(false);
     const session = createSession();

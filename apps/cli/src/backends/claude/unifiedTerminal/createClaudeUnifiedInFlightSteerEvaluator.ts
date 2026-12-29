@@ -172,6 +172,7 @@ export function createClaudeUnifiedInFlightSteerEvaluator<Mode extends EnhancedM
     opts.onScreenObserved?.({
       screenState,
       userMessageLocalIds: batch?.userMessageLocalIds ?? [],
+      ...(batch?.custody ? { custody: batch.custody } : {}),
     });
   }
 
