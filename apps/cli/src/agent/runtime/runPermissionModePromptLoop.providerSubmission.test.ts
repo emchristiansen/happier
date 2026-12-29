@@ -1,3 +1,5 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
+import { PendingInputCustody } from './sessionInput/pendingInputCustody';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -394,5 +396,79 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
     expect(providerInputOutcomeObserver).toHaveBeenCalledWith(expectedOutcome);
     expect(title === 'compact response loss' ? runtime.compactContext : runtime.sendPromptWithMeta).toHaveBeenCalledTimes(1);
     expect(blockPendingMessageDelivery).not.toHaveBeenCalled();
+  });
+});
+
+describe('ACP command custody', () => {
+  it.each(['/clear', '/compact'].flatMap(text => ['prepare', 'completion'].map(stage => ({ text, stage }))))(
+    'fences $text during $stage', async ({ text, stage }) => {
+      const queue = createModeQueue();
+      const localId = 'command';
+      const original = new PendingInputCustody(localId, vi.fn(), () => {});
+      const successor = new PendingInputCustody(localId, vi.fn(), () => {});
+      let current = original;
+      const stop = new AbortController();
+      const replace = () => { current = successor; setTimeout(() => stop.abort(), 0); };
+      const effect = vi.fn(async () => { if (stage === 'completion') replace(); });
+      const observe = vi.fn();
+      queue.push({ text, localId }, { permissionMode: 'default' }, {
+        providerAcceptancePending: true, pendingProviderAction: 'send', userMessageLocalId: localId,
+      });
+      const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+        waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+        pendingInputCustody: () => current,
+        canDispatchPendingProviderInput: () => true,
+        waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
+      });
+      await runPermissionModePromptLoop({
+        providerName: 'Pi', providerId: 'pi', agentMessageType: 'pi',
+        explicitPermissionMode: 'default', session, providerInputOutcomeObserver: observe, messageQueue: queue,
+        permissionHandler: new ProviderEnforcedPermissionHandler(session, { logPrefix: '[Test]' }),
+        runtime: {
+          beginTurn: () => {}, startOrLoad: async () => {}, sendPrompt: async () => {},
+          flushTurn: async () => {}, reset: effect, compactContext: effect, getSessionId: () => 'native-pi',
+        },
+        createOverrideSynchronizer: () => ({
+          syncFromMetadata: () => {},
+          flushPendingAfterStart: async () => { if (original.held && stage === 'prepare') replace(); },
+        }),
+        messageBuffer: new MessageBuffer(), shouldExit: () => stop.signal.aborted,
+        getAbortSignal: () => stop.signal, keepAlive: () => {}, setThinking: () => {}, sendReady: () => {},
+        currentPermissionModeUpdatedAt: 0, setCurrentPermissionMode: () => {},
+        setCurrentPermissionModeUpdatedAt: () => {}, formatPromptErrorMessage: String,
+      });
+      expect(effect).toHaveBeenCalledTimes(stage === 'prepare' ? 0 : 1);
+      expect(observe).not.toHaveBeenCalled();
+      expect(original.held).toBe(false);
+      expect(successor.outcome).toBeUndefined();
+    },
+  );
+});
+
+it.each(['hello', '/compact', '/clear'])('launcher custody invariant for ACP %s', async text => {
+  await checkLauncherCustody(async ({ claim, observe, stop }) => {
+    const queue = createModeQueue();
+    const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+      waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+      pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+      waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
+    });
+    queue.push({ text, localId: claim.localId }, { permissionMode: 'default' }, {
+      providerAcceptancePending: true, pendingProviderAction: 'send', userMessageLocalId: claim.localId,
+    });
+    await runPermissionModePromptLoop({
+      providerName: 'Pi', providerId: 'pi', agentMessageType: 'pi', explicitPermissionMode: 'default',
+      session, providerInputOutcomeObserver: observe, messageQueue: queue,
+      permissionHandler: new ProviderEnforcedPermissionHandler(session, { logPrefix: '[Test]' }),
+      runtime: {
+        beginTurn: () => {}, startOrLoad: async () => {}, sendPrompt: async () => {},
+        flushTurn: async () => {}, reset: async () => {}, compactContext: async () => {}, getSessionId: () => 'native-pi',
+      },
+      createOverrideSynchronizer: () => ({ syncFromMetadata: () => {}, flushPendingAfterStart: async () => {} }),
+      messageBuffer: new MessageBuffer(), shouldExit: () => stop.signal.aborted,
+      getAbortSignal: () => stop.signal, keepAlive: () => {}, setThinking: () => {}, sendReady: () => stop.abort(),
+      currentPermissionModeUpdatedAt: 0, setCurrentPermissionMode: () => {},
+      setCurrentPermissionModeUpdatedAt: () => {}, formatPromptErrorMessage: String,
+    });
   });
 });

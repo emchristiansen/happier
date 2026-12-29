@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkLauncherCustody, type CustodyProbe } from '@/testkit/backends/pendingCustodyInvariant';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SESSION_CONFIG_OPTIONS_STATE_KEY,
   SESSION_MODELS_STATE_KEY,
@@ -479,6 +480,7 @@ const SEED_TEXT = 'REPLAY SEED CARRY-OVER CONTEXT';
  */
 async function runTwoCodexAcpPromptsWithFirstTurnAborted(params: Readonly<{
   reportAcceptanceBeforeAbort: boolean;
+  probe?: CustodyProbe;
 }>): Promise<{ providerPrompts: string[]; seedAtEachSend: any[] }> {
   sessionMetadataStore.current = {
     connectedServiceMaterializationIdentityV1: {
@@ -550,6 +552,15 @@ async function runTwoCodexAcpPromptsWithFirstTurnAborted(params: Readonly<{
   sessionInputConsumerWaitForNextInputImpl = async (opts) => {
     waitCallCount += 1;
     if (waitCallCount > 2) return null;
+    if (params.probe) {
+      if (waitCallCount > 1) return null;
+      const { claim, observe } = params.probe;
+      providerInputOutcomeObserverMock.mockImplementation(observe);
+      Object.assign(opts.session, { pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true });
+      claim.transfer(opts.owner);
+      return { message: "hello", mode: { permissionMode: "default", localId: claim.localId }, hash: "mode",
+        providerAcceptancePending: true, userMessageLocalIds: [claim.localId], custody: [claim] };
+    }
     if (!lastOnUserMessageHandler) {
       throw new Error('missing-onUserMessage-handler');
     }
@@ -582,6 +593,7 @@ async function runTwoCodexAcpPromptsWithFirstTurnAborted(params: Readonly<{
  */
 async function runTwoCodexAppServerPromptsWithFirstTurnAborted(params: Readonly<{
   reportAcceptanceBeforeAbort: boolean;
+  probe?: CustodyProbe;
 }>): Promise<{ providerPrompts: string[]; seedAtEachSend: any[] }> {
   sessionMetadataStore.current = {
     connectedServiceMaterializationIdentityV1: {
@@ -665,6 +677,15 @@ async function runTwoCodexAppServerPromptsWithFirstTurnAborted(params: Readonly<
   sessionInputConsumerWaitForNextInputImpl = async (opts) => {
     waitCallCount += 1;
     if (waitCallCount > 2) return null;
+    if (params.probe) {
+      if (waitCallCount > 1) return null;
+      const { claim, observe } = params.probe;
+      providerInputOutcomeObserverMock.mockImplementation(observe);
+      Object.assign(opts.session, { pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true });
+      claim.transfer(opts.owner);
+      return { message: "hello", mode: { permissionMode: "default", localId: claim.localId }, hash: "mode",
+        providerAcceptancePending: true, userMessageLocalIds: [claim.localId], custody: [claim] };
+    }
     if (!lastOnUserMessageHandler) {
       throw new Error('missing-onUserMessage-handler');
     }
@@ -798,11 +819,17 @@ async function runCodexAcpLiveSteersWithDelayedFirstAcceptance(replace = false):
 }
 
 describe('runCodex replay seed retirement', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it.each([["ACP", runTwoCodexAcpPromptsWithFirstTurnAborted], ["app-server", runTwoCodexAppServerPromptsWithFirstTurnAborted]] as const)("launcher custody invariant %s", async (_, run) => {
+    await checkLauncherCustody(async probe => { await run({ reportAcceptanceBeforeAbort: true, probe }); });
+  });
   it('drops a stale live steer after custody replacement during preparation', async () => {
     const result = await runCodexAcpLiveSteersWithDelayedFirstAcceptance(true);
     expect(result.providerPrompts).toEqual([]);
   });
   beforeEach(async () => {
+    // The runtime is supplied by the test. Never start an ambient Codex shared process.
+    vi.stubEnv('HAPPIER_CODEX_APP_SERVER_TRANSPORT', 'daemonProxy');
     providerInputOutcomeObserverMock.mockReset();
     probeCodexAcpLoadSessionSupportSpy.mockReset();
     resolveRunnerMcpServersSpy.mockReset();

@@ -1,7 +1,9 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PENDING_DELIVERY_BLOCKED_REASONS } from "@happier-dev/protocol";
+import { MachineSessionRunnerExitedRequestSchema, PENDING_DELIVERY_BLOCKED_REASONS } from "@happier-dev/protocol";
 
 import { createSessionPublisherPresence } from "@/app/presence/sessionPublisherPresence";
 import { db } from "@/storage/db";
@@ -54,8 +56,65 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             };
             return materializeNextPendingMessageForCurrentPublisher(params);
         };
-        return { session, common, binding, trustedPublisherFence, enqueue, materialize, presence };
+        return { session, common, binding, trustedPublisherFence, enqueue, materialize, presence, socket };
     }
+    // The combined Buck lane feeds the actual runner receipts into a fresh relay.
+    // Only the generated session ID and database clock differ between the two fixtures.
+    const traces = process.env.HAPPIER_TEST_CUSTODY_TRACES;
+    if (traces) {
+        it.each(readdirSync(traces))("recovers %s after relay restart without replay", async file => {
+            const report = MachineSessionRunnerExitedRequestSchema.parse(JSON.parse(readFileSync(join(traces, file), "utf8")));
+            const f = await fixture(report.publisherIncarnationId);
+            const receipt = report.accepted![0];
+            await f.enqueue(receipt.localId);
+            await expect(f.materialize()).resolves.toMatchObject({ didMaterialize: true });
+            await db.sessionPendingMessage.update({
+                where: { sessionId_localId: { sessionId: f.session.id, localId: receipt.localId } },
+                data: { claimedAt: new Date(receipt.attemptId) },
+            });
+            if (file.endsWith("-close.json")) await f.presence.closePublisher({ socket: f.socket });
+            const restarted = createSessionPublisherPresence();
+            const exit = { binding: f.binding, publisherIncarnationId: report.publisherIncarnationId, accepted: report.accepted };
+            await restarted.retireExitedPublisher(exit);
+            await restarted.retireExitedPublisher(exit);
+            expect(await db.sessionPendingMessage.count({ where: { sessionId: f.session.id } })).toBe(0);
+            expect(await db.sessionMessage.count({ where: { sessionId: f.session.id, localId: receipt.localId } })).toBe(1);
+        });
+    }
+
+    it("accepts machine proof after relay restart before the producer reconnects", async () => {
+        const publisherIncarnationId = randomUUID();
+        const f = await fixture(publisherIncarnationId);
+        await f.enqueue("live");
+        await expect(f.materialize()).resolves.toMatchObject({ didMaterialize: true });
+        const restarted = createSessionPublisherPresence();
+        const otherMachine = { ...f.binding, machineId: randomUUID() };
+        await expect(restarted.retireExitedPublisher({ binding: otherMachine, publisherIncarnationId }))
+            .resolves.toMatchObject({ status: "rejected", reason: "machine_control_unavailable" });
+        await expect(restarted.retireExitedPublisher({ binding: f.binding, publisherIncarnationId }))
+            .resolves.toMatchObject({ status: "closed" });
+        await expect(restarted.registerPublisher({
+            socket: {}, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        })).resolves.toMatchObject({ status: "registered" });
+    });
+
+    it.each(["active", "closed"] as const)("settles exact receipts on %s publisher exit after relay restart", async state => {
+        const publisherIncarnationId = randomUUID();
+        const f = await fixture(publisherIncarnationId);
+        await f.enqueue("accepted");
+        await f.enqueue("uncertain");
+        await f.materialize();
+        await f.materialize(["accepted"]);
+        const rows = await db.sessionPendingMessage.findMany({ where: { sessionId: f.session.id } });
+        const accepted = rows.map(row => ({ localId: row.localId, attemptId: row.claimedAt!.getTime() + (row.localId === "uncertain" ? 1 : 0) }));
+        const report = { binding: f.binding, publisherIncarnationId, accepted };
+        if (state === "closed") await f.presence.closePublisher({ socket: f.socket });
+        await expect(createSessionPublisherPresence().retireExitedPublisher(report)).resolves.toMatchObject({ status: state === "closed" ? "already_inactive" : "closed" });
+        expect(await db.sessionPendingMessage.findMany({ where: { sessionId: f.session.id, status: "queued" } }))
+            .toMatchObject([{ originalLocalId: "uncertain" }]);
+        expect(await db.sessionMessage.count({ where: { sessionId: f.session.id, localId: "accepted" } })).toBe(1);
+    });
+
     it("denies a live successor even when it advertises no held IDs", async () => {
         const incarnation = randomUUID();
         const f = await fixture(incarnation);

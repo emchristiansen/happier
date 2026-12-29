@@ -1,10 +1,14 @@
+import { join } from 'node:path';
+import { readExitedPublisherReceipts, clearExitedPublisherReceipts } from './pendingAcceptanceReceipts';
+import { getRunnerPublisherIncarnationId } from './publisherIncarnation';
+import { ApiMachineClient } from '../apiMachine';
 import { createClaudeRemoteProviderInputOutcomeBridge } from '@/backends/claude/remote/claudeRemoteProviderInputOutcome';
 import { createClaudeUnifiedProviderInputOutcomeBridge } from '@/backends/claude/unifiedTerminal/claudeUnifiedProviderInputOutcome';
 import { createGeminiAcpProviderInputOutcomeBridge } from '@/backends/gemini/runtime/geminiAcpProviderInputOutcome';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from "node:fs";
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
@@ -4843,7 +4847,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
   });
 
   const launchers = [
-    ['claude', 'remote'], ['claude', 'unifiedTerminal'], ['codex', 'appServer'], ['pi', 'acp'], ['gemini', 'acp'],
+    ['claude', 'remote'], ['claude', 'unifiedTerminal'], ['codex', 'appServer'], ['codex', 'acp'], ['pi', 'acp'], ['gemini', 'acp'],
   ] as const;
 
   async function selectClaim(flavor: typeof launchers[number][0], mode: string, bindFirst: boolean) {
@@ -4863,7 +4867,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         const bridge = createClaudeUnifiedProviderInputOutcomeBridge(client, { isCurrentRuntimeMode: () => true });
         return (id: string) => { bridge.observeCustody([id]); bridge.observeAccepted({ userMessageLocalIds: [id] }); };
       }
-      if (flavor === 'codex') {
+      if (flavor === 'codex' && mode === 'appServer') {
         const bridge = createCodexAppServerProviderInputOutcomeBridge(client, { isCurrentRuntimeMode: () => true });
         return (id: string) => bridge.observeAccepted({ localIds: [id], providerTurnId: 'turn' });
       }
@@ -4883,7 +4887,8 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       queue.push('prompt', mode, { userMessageLocalId: localId, providerAcceptancePending: true, pendingProviderAction: 'send' });
     });
     vi.useFakeTimers();
-    materializeNextMock.mockResolvedValueOnce(createProviderDeliveryMaterializeResult(localId, 2));
+    const row = createProviderDeliveryMaterializeResult(localId, 2);
+    materializeNextMock.mockResolvedValueOnce({ ...row, message: { ...row.message, claimedAt: 123 } });
     await client.materializeNextPendingMessageSafely();
     const batch = await consumer.waitForNextInput({ abortSignal: stop.signal });
     expect(batch?.userMessageLocalIds).toEqual([localId]);
@@ -4918,6 +4923,32 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       localId, reason: 'delivery_outcome_uncertain',
     }));
   });
+
+  it.each(launchers.flatMap(([flavor, mode]) => (['close', 'crash'] as const).map(end => ({ flavor, mode, end }))))(
+    'retains accepted evidence across $flavor $mode $end without relay ACK', async ({ flavor, mode, end }) => {
+      const { client, localId, batch, bind } = await selectClaim(flavor, mode, false);
+      const report = { sessionId: client.sessionId, publisherIncarnationId: getRunnerPublisherIncarnationId() };
+      clearExitedPublisherReceipts(report);
+      resolveAcceptedPendingDeliveryMock.mockRejectedValue(new PendingQueueAcceptedSettlementError('internal'));
+      bind()(localId);
+      if (end === 'close') {
+        (client as any).rpcLifecycleRegistrations.splice(0);
+        const closing = client.close();
+        await vi.advanceTimersByTimeAsync(0);
+        await closing;
+      }
+      const traces = process.env.HAPPIER_TEST_CUSTODY_TRACES;
+      if (traces) {
+        writeFileSync(join(traces, `${flavor}-${mode}-${end}.json`), JSON.stringify({
+          ...report, accepted: readExitedPublisherReceipts(report),
+        }));
+      }
+      expect(readExitedPublisherReceipts(report)).toEqual([{ localId, attemptId: 123 }]);
+      expect(batch?.custody?.[0].held).toBe(false);
+      expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+      clearExitedPublisherReceipts(report);
+    },
+  );
 
   it.each(launchers)('claim owner protects %s %s startup before producer binding', async (flavor, mode) => {
     const { client, localId, bind, stop } = await selectClaim(flavor, mode, false);
@@ -6703,6 +6734,20 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
       expect(client.hasPendingProviderInputAcceptance(localId)).toBe(true);
       expect(writes).toHaveBeenCalledTimes(4);
+      (client as any).rpcLifecycleRegistrations.splice(0);
+      const close = client.close();
+      await vi.advanceTimersByTimeAsync(0);
+      await close;
+      const emitWithAck = vi.fn(async () => ({ status: "closed", sessionId: "s1" }));
+      const machine = new ApiMachineClient("token", {
+        id: "machine", encryptionKey: new Uint8Array(32), encryptionVariant: "legacy",
+        metadata: null, metadataVersion: 0, daemonState: null, daemonStateVersion: 0,
+      });
+      Reflect.set(machine, "socket", { connected: true, timeout: () => ({ emitWithAck }), emitWithAck });
+      await machine.reportSessionRunnerExited({ sessionId: "s1", publisherIncarnationId: getRunnerPublisherIncarnationId() });
+      expect(emitWithAck).toHaveBeenCalledWith("machine-session-runner-exited", expect.objectContaining({
+        accepted: expect.arrayContaining([{ localId, attemptId: 123 }]),
+      }));
       return;
     }
     await vi.advanceTimersByTimeAsync(1_800_000);

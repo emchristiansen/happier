@@ -20,6 +20,7 @@ type SentSteer = Readonly<{ text: string; localId: string | null | undefined; lo
  * client does, and the session client's rider fan-out is modelled for blocks and acceptance.
  */
 function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
+  isProviderNativeCommand?: InFlightSteerController['isProviderNativeCommand'];
   steerText?: InFlightSteerController['steerText'];
   applyConfigDeltaInFlight?: InFlightSteerController['applyConfigDeltaInFlight'];
   /** Runs after the binding received the claimed row `index`, before the claim answers. */
@@ -61,6 +62,7 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
     setCurrentPermissionMode: (mode) => { permissionMode = mode; },
     inFlightSteer: {
       isTurnInFlight: () => true,
+      ...(steerOpts?.isProviderNativeCommand ? { isProviderNativeCommand: steerOpts.isProviderNativeCommand } : {}),
       supportsInFlightSteer: () => true,
       steerText: steerOpts?.steerText ?? (async (text, options) => {
         providerCalls.push(`steer ${options?.localId}`);
@@ -364,4 +366,15 @@ describe('registerPermissionModeMessageQueueBinding (batched steers across a reb
       spy.mockRestore();
     }
   });
+});
+
+it('releases all ACP riders when combined steer preparation throws', async () => {
+  const runner = steerRunner([{ text: 'one' }, { text: 'two' }, { text: 'three' }], {
+    isProviderNativeCommand: async () => { throw new Error('catalog unavailable'); },
+  });
+  Object.assign(runner.session, { getMetadataSnapshot: () => ({}) });
+  await runner.consumer.drainPending({ reason: 'active-turn' });
+  await vi.waitFor(() => expect(runner.blocked.length).toBeGreaterThan(0));
+  expect(runner.blocked.map(row => row.localId)).toEqual(allLocalIds(3));
+  expect(runner.sent).toEqual([]);
 });

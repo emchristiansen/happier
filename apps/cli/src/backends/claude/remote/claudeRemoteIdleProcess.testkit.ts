@@ -24,6 +24,8 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
       ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     fs.writeFileSync(${JSON.stringify(processesPath)}, JSON.stringify({ provider: process.pid, mcp: mcp.pid }));
     process.on('SIGTERM', () => {
+      // Process-tree cleanup can signal the descendant first. Its exit event may already have fired.
+      if (mcp.exitCode !== null || mcp.signalCode !== null) process.exit(0);
       mcp.once('exit', () => process.exit(0));
       mcp.kill('SIGTERM');
     });

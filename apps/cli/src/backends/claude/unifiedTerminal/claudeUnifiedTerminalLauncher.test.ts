@@ -1,3 +1,4 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
 import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { readFileSync } from 'node:fs';
@@ -5293,4 +5294,27 @@ describe('claudeUnifiedTerminalLauncher', () => {
     publish(null);
     await expect(register(registration)).rejects.toThrow(/no sidechain importer/i);
   });
+});
+
+describe("unified custody", () => {
+  afterEach(() => { for (const session of createdSessions.splice(0)) session.cleanup(); restoreProcessTty(); });
+it('launcher custody invariant for Claude unified', async () => {
+  setProcessTty(false);
+  await checkLauncherCustody(async ({ claim, observe, stop }) => {
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    Object.assign(session.client, {
+      pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+      bindProviderInputOutcomeProducer: () => observe,
+    });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('hello', mode, { userMessageLocalId: claim.localId, providerAcceptancePending: true });
+    mocks.runClaudeUnifiedTerminalSession.mockReset().mockImplementationOnce(async opts => {
+      const batch = await opts.nextMessage?.();
+      if (batch) opts.onPromptAcceptedByProvider?.({ ...batch, custody: [claim] });
+      stop.abort();
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode, signal: stop.signal });
+  });
+});
 });

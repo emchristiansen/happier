@@ -427,6 +427,7 @@ model Session {
     pendingActivationStatus String?
     pendingActivationFailureCode String?
     pendingPublisherIncarnationId   String?
+    pendingPublisherMachineId       String?
     publisherGeneration             BigInt            @default(0)
     publisherGenerationLastActiveAt DateTime?
     createdAt         DateTime            @default(now())

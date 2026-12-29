@@ -13,7 +13,7 @@ import {
 } from "@/app/session/pending/resolveSessionPendingAccess";
 import type { PendingMessageRow } from "@/app/session/pending/mapPendingMessageRow";
 import { db } from "@/storage/db";
-import { inTx, isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
+import { afterTx, inTx, isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
 import { isPrismaErrorCode } from "@/storage/prisma";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import {
@@ -2050,3 +2050,33 @@ export {
     materializeNextPendingMessageForCurrentPublisher,
     materializeNextPendingMessageForCurrentPublisherInTx,
 } from "@/app/session/pending/materializeNextPendingMessage";
+
+/** The close transaction has fenced this generation and verified the reporting machine. */
+export async function settleExitedPublisherReceiptsInTx(
+    tx: PendingServiceTx,
+    { sessionId, accountId }: Readonly<{ sessionId: string; accountId: string }>,
+    receipts: NonNullable<import("@happier-dev/protocol").MachineSessionRunnerExitedRequest["accepted"]>,
+): Promise<void> {
+    const rows = await tx.sessionPendingMessage.findMany({
+        where: { sessionId, status: "queued", deliveryState: "delivering", localId: { in: receipts.map(r => r.localId) } },
+        orderBy: { position: "asc" },
+    });
+    const attempts = new Map(receipts.map(receipt => [receipt.localId, receipt]));
+    for (const existing of rows) {
+        const localId = existing.localId;
+        const receipt = attempts.get(localId);
+        if (!receipt || existing.claimedAt?.getTime() !== receipt.attemptId) continue;
+        if (receipt.handedOff) {
+            await retirePendingDelivery(tx, { sessionId, localId, existing });
+            continue;
+        }
+        const resolved = await commitResolvedPendingDelivery(tx, { actorUserId: accountId, sessionId, localId, existing });
+        if (!resolved.ok) throw new Error("Could not commit exited publisher receipt");
+        afterTx(tx, async () => {
+            const { publishAcceptedPendingSettlement } = await import("./acceptedPendingSettlementCoordinator");
+            await publishAcceptedPendingSettlement({
+                actorUserId: accountId, sessionId, result: { ...resolved, didResolve: true },
+            });
+        });
+    }
+}

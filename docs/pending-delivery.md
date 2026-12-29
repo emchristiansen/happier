@@ -17,8 +17,8 @@ A quiet producer can still write or acknowledge the input. The watchdog lets
 later rows pass, checks again at twice and four times the initial interval,
 then waits for an event. Neither elapsed time, a failed discovery read nor a
 turn boundary proves the producer died. The relay remembers the runner's
-publisher incarnation across socket reconnects and relay restarts. While a row
-is delivering, only the same identified incarnation may register again. A new
+publisher incarnation and machine ID across socket reconnects and relay restarts. While a row
+is delivering, only that incarnation on the original machine may register again. A new
 or unidentified publisher must wait for settlement or a fenced stop. The
 relay recovers runner claims when the machine reports
 an exit or confirms a stop against the current publisher fence.
@@ -85,7 +85,7 @@ Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and con
   A batch that cannot reach the turn before any provider effect is unbound and each row takes its own fallback; a batch refused after that point is blocked through its carrier, so every rider returns to Pending with it.
 - **Steers into an active Codex turn** are not batched by the runner: Codex queues each `turn/steer` as pending input on the running turn and takes all of it into history before its next model request (openai/codex `rust-v0.172.0`, `codex-rs/core/src/session/turn.rs:546-570`, `codex-rs/core/src/session/input_queue.rs:442-460`, `:481-512`), so every steer waiting at that boundary reaches the model together.
 - **Repeats.** Delivery stays at least once.
-  A crash after the provider accepted a batch and before every row settled re-offers the unsettled rows, so up to 16 messages can be delivered twice (Eric, 2026-12-09 15:44: duplicates are "completely harmless").
+  A crash between the provider effect and receipt persistence can leave some rows uncertain. The relay re-offers only those rows.
 
 ## Exact Codex steering (development)
 
@@ -133,6 +133,15 @@ The runner makes at most four settlement writes per accepted attempt, waiting
 60, 120 and 240 seconds between them. After the fourth failure it retains the
 provider receipt as proof of delivery and stops writing. Reconnection cannot
 reset that budget. The runner never invents a transcript sequence.
+
+Before starting settlement, the runner writes a private receipt under the active
+server directory for each identified attempt. It contains the local ID, claim
+time and terminal handoff flag. Successful settlement removes it. On observed
+runner exit the daemon forwards outstanding receipts and retries transport
+failures while running. The relay verifies the machine and incarnation, settles
+matching attempts and recovers remaining claims in one transaction. This also
+works when the runner closed its socket first. Upgrade the database and relay
+before the daemon and runners. Older daemons cannot forward receipts.
 
 A release has a separate budget of four writes and one recovery write. A
 definite pre-effect refusal retains its reason. After five failures the runner

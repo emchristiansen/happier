@@ -1,3 +1,4 @@
+import { forgetPendingAcceptance, recordPendingAcceptance } from './pendingAcceptanceReceipts';
 import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import type { StopReason } from '@agentclientprotocol/sdk';
 import { logger } from '@/ui/logger'
@@ -2265,6 +2266,12 @@ export class ApiSessionClient extends EventEmitter {
         this.canonicalPendingDeliveryBlocks.delete(localId);
         this.heldProviderClaimLocalIds.delete(localId);
         let didClear = false;
+        if (this.providerInputTerminalOutcomeByLocalId.get(localId) === "accepted"
+            && this.pendingInputCustody(localId)?.attemptId !== undefined) {
+            try { forgetPendingAcceptance(this.sessionId, localId); } catch {
+                // An already settled attempt cannot match a later claim.
+            }
+        }
         this.canonicalPendingDeliveryByLocalId.get(localId)?.custody?.settle('manual_user_handled');
         if (this.canonicalPendingDeliveryByLocalId.delete(localId)) didClear = true;
         this.pendingBatchRiderLocalIdsByCarrier.delete(localId);
@@ -7040,6 +7047,16 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (outcome.kind === 'accepted') {
             const claim = this.canonicalPendingDeliveryByLocalId.get(localId)!;
+            if (claim.custody.attemptId !== undefined) {
+                try {
+                    recordPendingAcceptance(this.sessionId, {
+                        localId, attemptId: claim.custody.attemptId,
+                        ...(outcome.delivery?.kind === "terminal_handoff" ? { handedOff: true as const } : {}),
+                    });
+                } catch {
+                    logger.warn("[pendingQueue] local receipt unavailable, settling through publisher");
+                }
+            }
             this.canonicalPendingDeliveryByLocalId.set(localId, { ...claim, acceptedDeliveryKind: outcome.delivery?.kind });
             if (!outcome.delivery) {
                 // Released producers report exact custody without a corresponding primary-turn witness.

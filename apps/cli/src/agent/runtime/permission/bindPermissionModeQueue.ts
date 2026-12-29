@@ -169,6 +169,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       riderLocalIds,
     };
     if (!admitPendingBatch(session, batch)) return;
+    if (carrier.localId !== null && riderLocalIds.length > 0) {
+      session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds });
+    }
     const fallBackEachBeforeEffect = async (): Promise<void> => {
       if (!admitPendingBatch(session, batch)) return;
       if (carrier.localId !== null && riderLocalIds.length > 0) {
@@ -256,9 +259,6 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         return;
       }
       if (!admitPendingBatch(session, batch)) return;
-      if (carrier.localId !== null && riderLocalIds.length > 0) {
-        session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds });
-      }
       steerReplaySeedRetirement.register(
         carrier.localId,
         settleReplaySeedOnProviderAcceptance,
@@ -309,9 +309,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         });
         if (error instanceof ResolvedMentionContextTooLargeError) {
           await carrier.blockPendingDelivery('payload_too_large', 'none');
-          return;
+          return release();
         }
         await carrier.blockPendingDelivery('steering_unavailable');
+        release();
         if (!isCurrentBinding(session, generation)) return release();
         publishSteerBounceUnavailable(session);
         return;
