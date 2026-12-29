@@ -1529,11 +1529,13 @@ describe('ApiSessionClient durable mutation outbox', () => {
 
     it.each([
       'publisher readiness',
+      'tail appends during claim',
       'version-mismatch acknowledgement and matching hint',
       'version-mismatch acknowledgement without another hint',
       'idle revision required by fresher account settings',
       'idle revision on an attached deferred client',
-    ] as const)('delivers Pending through the real consumer after %s without another queue mutation', async (contract) => {
+    ] as const)('delivers Pending through the real consumer with %s', async (contract) => {
+      const tailAppends = contract === 'tail appends during claim';
       const versionMismatch = contract.startsWith('version-mismatch');
       const withoutSecondHint = contract === 'version-mismatch acknowledgement without another hint';
       const fresherSettingsRequireIdle = contract === 'idle revision required by fresher account settings';
@@ -1581,11 +1583,15 @@ describe('ApiSessionClient durable mutation outbox', () => {
                 };
               }
             }
-            if (versionMismatch) {
-              expect(payload).toMatchObject({
-                sid: 's1',
-                expectedPendingVersion: pendingClaims === 1 ? 1 : 2,
-              });
+            // Append behind the same head before each of three transactions. A snapshot
+            // precondition would force the consumer to wait for the stream to stop.
+            const pendingCount = tailAppends ? 1 + Math.min(pendingClaims, 3) : 1;
+            const expectedVersion = (payload as { expectedPendingVersion?: number }).expectedPendingVersion;
+            if (tailAppends && expectedVersion !== undefined && expectedVersion !== pendingCount) {
+              return {
+                ok: true, didMaterialize: false, deferredReason: 'pending_version_mismatch',
+                pendingCount, pendingBlockedCount: 0, pendingVersion: pendingCount,
+              };
             }
             if (versionMismatch && pendingClaims === 1) {
               return {
@@ -1595,7 +1601,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
             }
             return {
               ok: true, didMaterialize: true, didWrite: false,
-              pendingCount: 1, pendingBlockedCount: 0, pendingVersion: versionMismatch ? 3 : 2,
+              pendingCount, pendingBlockedCount: 0, pendingVersion: versionMismatch ? 3 : pendingCount + 1,
               message: {
                 id: null, seq: null, localId: 'early-pending', messageRole: 'user',
                 providerAction: 'send', requestedAction: { v: 1, kind: 'enqueue' },
@@ -1661,6 +1667,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
         } : {}),
       });
       let publication: Promise<void> | null = null;
+      const attempts = vi.spyOn(client, 'materializeNextPendingMessageSafely');
       try {
         await deferred?.attach(client as unknown as DeferredApiSessionTarget);
         client.onUserMessage((message, info) => queue.push(message.content.text, null, {
@@ -1670,7 +1677,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
         }));
         publication = client.getRuntimeActivitySnapshotPublisher().publish({ state: 'idle', activeCount: 0 });
         await activityRequest.promise;
-        if (versionMismatch || requiresIdleRevision) {
+        if (tailAppends || versionMismatch || requiresIdleRevision) {
           activityAck.resolve();
           await publication;
           // Finish the real connection callback so its readiness wake cannot rescue a later lost ACK wake.
@@ -1684,12 +1691,11 @@ describe('ApiSessionClient durable mutation outbox', () => {
         const batch = consumer.waitForNextInput({ abortSignal: controller.signal });
         const received: Array<Awaited<typeof batch>> = [];
         void batch.then((value) => { received.push(value); });
-        if (!versionMismatch && !requiresIdleRevision) {
+        if (!tailAppends && !versionMismatch && !requiresIdleRevision) {
           // Observe the real consumer's bounded pre-readiness rejoin before releasing the OS/network ACK.
-          await expect.poll(() => decisions.mock.calls.filter(([label, detail]) => (
-            label === '[pendingQueue] input consumer materialization decision'
-            && detail !== null && typeof detail === 'object'
-            && 'resultType' in detail && detail.resultType === 'retryable_transport'
+          // Identical decisions are coalesced in the log. Count completed attempts instead.
+          await expect.poll(() => attempts.mock.settledResults.filter((result) => (
+            result.type === 'fulfilled' && result.value.type === 'retryable_transport'
           )).length).toBeGreaterThanOrEqual(2);
           expect(pendingClaims).toBe(0);
           activityAck.resolve();
@@ -1733,6 +1739,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
         await publication;
         await consumer.closeProviderInputAdmissionAndWaitForDispatches();
         await client.close();
+        attempts.mockRestore();
         decisions.mockRestore();
         if (fresherSettingsRequireIdle) resetActiveAccountSettingsSnapshotForTests();
       }

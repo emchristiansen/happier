@@ -8395,7 +8395,9 @@ export class ApiSessionClient extends EventEmitter {
         if (opts.requestedLocalId === undefined && !this.hasPendingMaterializationWork()) {
             return { type: 'no_pending' };
         }
-        opts.expectedPendingVersion ??= this.pendingQueueState.pendingVersion;
+        // The server selects and conditionally claims the current eligible row in one transaction.
+        // Treat our snapshot as a hint so tail appends cannot invalidate that selection.
+        // Preserve a version precondition only when the caller explicitly supplied one.
 
         const inner = await this.runMaterializeNextPendingMessageInner({
             requestedLocalId: opts.requestedLocalId,
