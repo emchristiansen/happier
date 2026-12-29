@@ -1,3 +1,4 @@
+import { materializeNextPendingMessage } from "./pending/materializeNextPendingMessage";
 import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +17,7 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
     let harness: LightSqliteHarness;
 
     beforeAll(async () => {
-        harness = await createLightSqliteHarness({ tempDirPrefix: "happier-publisher-heartbeat-", initAuth: true });
+        harness = await createLightSqliteHarness({ tempDirPrefix: "happier-publisher-heartbeat-", initAuth: true, env: { HAPPIER_SQLITE_READ_POOL_SIZE: "2" } });
     }, 120_000);
     beforeEach(() => { harness.resetEnv(); });
     afterAll(async () => { await harness.close(); });
@@ -98,5 +99,103 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
             trustedPublisherFence: { ...binding, publisherGeneration: current.publisherGeneration },
         });
         expect(result).toEqual({ ok: false, error: "forbidden" });
+    });
+
+    it("gives a pending claim a turn within one batch under sustained cross-session writes", async () => {
+        const { account, binding, current } = await registeredPublisher();
+        await db.sessionPendingMessage.create({ data: {
+            sessionId: binding.sessionId, localId: "claim", position: 1, messageRole: "user",
+            content: { t: "encrypted", c: "ciphertext" }, requestedAction: { v: 1, kind: "enqueue" },
+        } });
+        const sessions = await Promise.all(Array.from({ length: 8 }, () => db.session.create({
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
+        })));
+        const turns = vi.spyOn(sqliteWriteTurns, "run");
+        const statements = vi.spyOn(sqliteWriteTurns, "timeStatement");
+        try {
+            const start = performance.now();
+            const create = (i: number) => createSessionMessage({
+                actorUserId: account.id, sessionId: sessions[i % sessions.length].id,
+                ciphertext: "message", localId: String(i),
+            });
+            const writes = Array.from({ length: 48 }, (_, i) => create(i));
+            while (statements.mock.calls.length === 0 && performance.now() - start < 5000) {
+                await new Promise<void>(resolve => setImmediate(resolve));
+            }
+            const claim = materializeNextPendingMessage({
+                actorUserId: account.id, sessionId: binding.sessionId,
+                trustedPublisherFence: { ...binding, committedFence: current.committedFence },
+            });
+            for (let i = 48; i < 96; i++) {
+                writes.push(create(i));
+                await new Promise<void>(resolve => setImmediate(resolve));
+            }
+            const result = await claim;
+            const results = await Promise.all(writes);
+            const count = turns.mock.calls.filter(([turn]) => turn.bound.kind === "transaction-start").length - 1;
+            console.info("96 creates", count, "writer turns", count * 1000 / (performance.now() - start), "turns/s");
+            expect(result).toMatchObject({ ok: true, didMaterialize: true });
+            expect(results.every(r => r.ok && r.didWrite)).toBe(true);
+            const names = statements.mock.calls.map(([s]) => s.kind === "model" ? s.model + "." + s.operation : "");
+            const firstClaim = names.findIndex(n => n.startsWith("sessionPendingMessage."));
+            expect(firstClaim).toBeGreaterThan(0);
+            expect(names.slice(0, firstClaim).filter(n => n === "sessionMessage.create").length).toBeLessThanOrEqual(16);
+            expect(count).toBe(6);
+            for (const [index, session] of sessions.entries()) {
+                const rows = await db.sessionMessage.findMany({ where: { sessionId: session.id }, orderBy: { seq: "asc" } });
+                expect(rows.map(r => r.localId)).toEqual(Array.from({ length: 12 }, (_, i) => String(index + i * 8)));
+            }
+        } finally {
+            statements.mockRestore();
+            turns.mockRestore();
+        }
+    });
+
+    it("rolls back the entire batch on a late insert failure", async () => {
+        const { account, session } = await registeredPublisher();
+        await db.$executeRawUnsafe("CREATE TRIGGER abort_second BEFORE INSERT ON SessionMessage WHEN NEW.localId='abort' BEGIN SELECT RAISE(ABORT, 'injected'); END");
+        try {
+            const results = await Promise.all(["first", "abort"].map(localId => createSessionMessage({
+                actorUserId: account.id, sessionId: session.id, ciphertext: "message", localId,
+            })));
+            expect(results.map(r => r.ok)).toEqual([false, false]);
+            expect(await db.sessionMessage.count({ where: { sessionId: session.id } })).toBe(0);
+            expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ seq: session.seq });
+        } finally {
+            await db.$executeRawUnsafe("DROP TRIGGER abort_second");
+        }
+    });
+
+    it("allocates cursors in input order and keeps only each session's final change, including corrections", async () => {
+        const { account, session } = await registeredPublisher();
+        const other = await db.session.create({
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
+        });
+        const before = await db.account.findUniqueOrThrow({ where: { id: account.id } });
+        const write = (sessionId: string, ciphertext: string) => createSessionMessage({
+            actorUserId: account.id, sessionId, ciphertext, localId: "same",
+        });
+        const statements = vi.spyOn(sqliteWriteTurns, "timeStatement");
+        try {
+            const rows = await Promise.all([
+                write(session.id, "first"), write(other.id, "second"),
+                write(session.id, "first"), write(session.id, "corrected"),
+            ]);
+            expect(rows.map(r => r.ok && r.participantCursors[0]?.cursor)).toEqual([
+                before.seq + 1, before.seq + 2, undefined, before.seq + 3,
+            ]);
+            const changes = await db.accountChange.findMany({
+                where: { accountId: account.id, kind: "session" }, orderBy: { cursor: "asc" },
+            });
+            expect(changes).toMatchObject([
+                { entityId: other.id, cursor: before.seq + 2, hint: { lastMessageSeq: 1 } },
+                { entityId: session.id, cursor: before.seq + 3, hint: { updatedMessageSeq: 1 } },
+            ]);
+            const operations = statements.mock.calls.map(([s]) => s.kind === "model" ? s.model + "." + s.operation : "");
+            expect(operations.filter(n => n === "account.update")).toHaveLength(1);
+            expect(operations.filter(n => n === "accountChange.upsert")).toHaveLength(2);
+        } finally {
+            statements.mockRestore();
+        }
     });
 });
