@@ -1,6 +1,6 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { onTestFinished, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createDbMocks, installDbModuleMock } from "../../api/testkit/dbMocks";
+import { createDbMocks, installDbModuleMock, installPrismaModuleMock } from "../../api/testkit/dbMocks";
 
 const resolveSessionPendingOwnerAccess = vi.fn(async () => ({ ok: true as const }));
 vi.mock("@/app/session/pending/resolveSessionPendingAccess", () => ({
@@ -17,6 +17,7 @@ const dbMocks = createDbMocks({
     sessionPendingMessage: ["findFirst", "count"],
 } as const);
 installDbModuleMock({ db: dbMocks.db });
+installPrismaModuleMock({ prismaRuntime: {} });
 
 const txSessionFindUnique = vi.fn();
 const txSessionFindUniqueOrThrow = vi.fn();
@@ -42,6 +43,7 @@ const tx = {
     },
     sessionMessage: {
         findFirst: txSessionMessageFindFirst,
+        findMany: vi.fn(async (): Promise<{ localId: string }[]> => []),
     },
 };
 
@@ -80,7 +82,7 @@ let selectedSessionRow = sessionRow({ pendingCount: 0, pendingVersion: 8 });
 
 function installSessionFindUniqueResponses(): void {
     txSessionFindUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) => (
-        args.select?.encryptionMode
+        args.select?.shares ? null : args.select?.encryptionMode
             ? selectedSessionRow
             : {
                 accountId: trustedPublisherFence.accountId,
@@ -162,6 +164,68 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             pendingVersion: 8,
             deliveryState: { mode: "provider", unresolved: false },
         });
+    });
+
+    it("conditionally claims the oldest sixteen ordinary rows in one transaction under inflow", async () => {
+        selectedSessionRow = sessionRow({ pendingCount: 35, pendingVersion: 36 });
+        txSessionFindUniqueOrThrow.mockResolvedValue(selectedSessionRow);
+        const rows = Array.from({ length: 35 }, (_, index) => pendingRow("enqueue", { localId: `row-${index}` }));
+        setQueuedPendingRows(rows);
+        txSessionPendingMessageUpdateMany.mockResolvedValue({ count: 16 });
+        txSessionUpdateMany.mockResolvedValue({ count: 1 });
+        const result = await materializeNextPendingMessage({
+            actorUserId: "u1", sessionId: "s1", trustedPublisherFence, claimBatch: true,
+        });
+        expect(result).toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: "row-0" },
+            riders: rows.slice(1, 16).map(({ localId }) => ({ localId, providerAction: "send" })),
+        });
+        expect(inTx).toHaveBeenCalledTimes(1);
+        expect(txSessionPendingMessageUpdateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            where: expect.objectContaining({
+                localId: { in: rows.slice(0, 16).map((row) => row.localId) },
+                deliveryState: null, providerAction: null,
+            }),
+        }));
+    });
+
+    it.each(["/clear", "é".repeat(32_760)])("leaves a command or rendered byte overflow and its successors queued", async (text) => {
+        vi.stubEnv("HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY", "optional");
+        onTestFinished(() => vi.unstubAllEnvs());
+        selectedSessionRow = sessionRow({ encryptionMode: "plain", pendingCount: 3 });
+        txSessionFindUniqueOrThrow.mockResolvedValue(selectedSessionRow);
+        setQueuedPendingRows(["first", text, "last"].map((value, index) => pendingRow("enqueue", {
+            localId: `row-${index}`,
+            content: { t: "plain", v: { role: "user", content: { type: "text", text: value } } },
+        })));
+        txSessionPendingMessageUpdateMany.mockResolvedValue({ count: 1 });
+        txSessionUpdateMany.mockResolvedValue({ count: 1 });
+        const result = await materializeNextPendingMessage({
+            actorUserId: "u1", sessionId: "s1", trustedPublisherFence, claimBatch: true,
+        });
+        expect(result).toMatchObject({ ok: true, didMaterialize: true, message: { localId: "row-0" }, riders: [] });
+    });
+
+    it("rejoins an unanswered group in order without reclaiming held or committed rows", async () => {
+        const claimedAt = new Date();
+        const rows = ["held", "first", "second", "committed"].map((localId) => pendingRow("enqueue", {
+            localId, claimedAt, deliveryState: "delivering", providerAction: "send",
+        }));
+        selectedSessionRow = sessionRow({ pendingCount: 4 });
+        txSessionFindUniqueOrThrow.mockResolvedValue(selectedSessionRow);
+        txSessionPendingMessageFindFirst.mockResolvedValue(rows[1]);
+        txSessionPendingMessageFindMany.mockImplementation(async ({ where }) =>
+            where.deliveryState === "delivering"
+                ? rows.filter((row) => !where.localId?.notIn?.includes(row.localId))
+                : []);
+        tx.sessionMessage.findMany.mockResolvedValueOnce([{ localId: "committed" }]);
+        const result = await materializeNextPendingMessage({
+            actorUserId: "u1", sessionId: "s1", trustedPublisherFence, claimBatch: true, heldLocalIds: ["held"],
+        });
+        expect(result).toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: "first" }, riders: [{ localId: "second" }],
+        });
+        expect(txSessionPendingMessageUpdateMany).not.toHaveBeenCalled();
     });
 
     it("selects an urgent FIFO action without reading or validating Activity", async () => {

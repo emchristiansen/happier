@@ -40,6 +40,8 @@ import type { SessionPermissionRpcRouter } from '@/agent/permissions/sessionPerm
 export type MaterializeNextPendingResult =
   | {
     type: 'materialized';
+    /** Present, even when empty, when the server completed the whole claim. */
+    riderLocalIds?: readonly string[];
     localId: string;
     seq: number | null;
     content: unknown | null;
@@ -69,6 +71,7 @@ export type PendingMaterializationDiagnosticPhase =
   | 'materialize.delivery_settlement';
 
 export type MaterializeNextPendingOptions = {
+  claimBatch?: boolean;
   requestedLocalId?: string;
   /**
    * Claimed rows waiting in the runner's local queue, not yet handed to the provider, that the

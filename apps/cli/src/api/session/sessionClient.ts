@@ -7856,6 +7856,7 @@ export class ApiSessionClient extends EventEmitter {
      * and resolved into the transcript only when the provider proves custody.
      */
     private async runMaterializeNextPendingMessageInner(opts: {
+        claimBatch?: boolean;
         requestedLocalId?: string;
         expectedPendingVersion?: number;
         expectedRuntimeActivityRevision?: number;
@@ -7976,6 +7977,7 @@ export class ApiSessionClient extends EventEmitter {
                     requireAuth: true,
                     requireOnline: false,
                     request: async () => materializeNextPendingQueueV2Message({
+                        claimBatch: opts.claimBatch,
                         token: this.token,
                         sessionId: this.sessionId,
                         requestedLocalId: opts.requestedLocalId,
@@ -8117,6 +8119,27 @@ export class ApiSessionClient extends EventEmitter {
             );
         }
 
+        const first = await this.handoffPendingClaim(materializeResult, opts, isServerContractCurrent, serverContract.pendingInput === 'released_server_v0_2_1');
+        if (!materializeResult.riders || !first.didMaterialize) return first;
+        const riderLocalIds: string[] = [];
+        for (const message of materializeResult.riders) {
+            if (!isServerContractCurrent()) break;
+            const rider = await this.handoffPendingClaim({
+                didMaterialize: true, didWrite: false, localId: message.localId, message,
+            }, opts, isServerContractCurrent, false);
+            if (rider.result.type === 'materialized') riderLocalIds.push(rider.result.localId);
+        }
+        return first.result.type === 'materialized'
+            ? { didMaterialize: true, result: { ...first.result, riderLocalIds } }
+            : first;
+    }
+
+    private async handoffPendingClaim(
+        materializeResult: PendingQueueMaterializeNextResult,
+        opts: Pick<MaterializeNextPendingOptions, 'onDiagnosticPhase'>,
+        isServerContractCurrent: () => boolean,
+        released: boolean,
+    ): Promise<{ didMaterialize: boolean; result: MaterializeNextPendingResult }> {
         const materializedLocalId = materializeResult.message?.localId ?? materializeResult.localId ?? null;
         const materializedMessage = materializeResult.message && !materializeResult.message.localId && materializedLocalId
             ? { ...materializeResult.message, localId: materializedLocalId }
@@ -8242,7 +8265,7 @@ export class ApiSessionClient extends EventEmitter {
             return {
                 didMaterialize: false,
                 result: {
-                    type: serverContract.pendingInput === 'released_server_v0_2_1'
+                    type: released
                         ? 'no_pending'
                         : 'retryable_transport',
                 },
@@ -8401,6 +8424,7 @@ export class ApiSessionClient extends EventEmitter {
 
         const inner = await this.runMaterializeNextPendingMessageInner({
             requestedLocalId: opts.requestedLocalId,
+            claimBatch: opts.claimBatch,
             expectedPendingVersion: opts.expectedPendingVersion,
             expectedRuntimeActivityRevision: opts.expectedRuntimeActivityRevision,
             pendingQueueDeliveryTiming: opts.pendingQueueDeliveryTiming,
