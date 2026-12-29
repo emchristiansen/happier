@@ -1,3 +1,4 @@
+import { admitPendingBatch, releasePendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import {
   CLAUDE_CONTINUE_FLAGS,
   findClaudeSessionOption,
@@ -86,10 +87,10 @@ import { delay } from '@/utils/time';
 import { readClaudeActiveUnifiedTerminalHost } from '../utils/readClaudeActiveTerminalMode';
 import { prepareClaudeUnifiedStartupLifecycle } from './startupLifecycle';
 import { applyClaudeUnifiedTerminalLaunchIntent } from './launchIntent';
-import { createClaudeUnifiedProviderInputOutcomeBridge } from './claudeUnifiedProviderInputOutcome';
+import { createClaudeUnifiedProviderInputOutcomeBridge, resolveClaudePromptDeliveryState } from './claudeUnifiedProviderInputOutcome';
 import { createClaudeUnifiedTerminalSharedCallbacks } from './createClaudeUnifiedTerminalSharedCallbacks';
 import { createProviderPromptAcceptanceSettlement } from '@/agent/runtime/prompt/createProviderPromptAcceptanceSettlement';
-import { resolveClaudeQueuedPromptForDispatch } from '../runtime/resolveClaudeQueuedPromptForDispatch';
+import { claudePromptPreparationFailureReason, resolveClaudeQueuedPromptForDispatch } from '../runtime/resolveClaudeQueuedPromptForDispatch';
 import { resolveClaudeUnifiedDialogBlockedReason } from './tuiControls/dialogRegistry';
 
 function shouldForegroundAttachTerminal(): boolean {
@@ -104,6 +105,7 @@ type ParkedUnifiedTerminalMessage = Readonly<{
   mode: EnhancedMode;
   maxUserMessageSeq: number | null;
   userMessageLocalIds: readonly string[];
+  riderLocalIds?: readonly string[];
   providerAcceptancePending?: boolean;
   providerPromptMeta?: unknown;
   pendingProviderAction?: import('@/agent/runtime/modeMessageQueue').PendingProviderAction;
@@ -609,6 +611,7 @@ export async function claudeUnifiedTerminalLauncher(
         maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
         userMessageLocalIds: [localId],
         providerPromptMeta: batch.providerPromptMeta,
+        ...(batch.riderLocalIds ? { riderLocalIds: batch.riderLocalIds } : {}),
         ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
         ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
         ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
@@ -642,6 +645,9 @@ export async function claudeUnifiedTerminalLauncher(
   // waits for the next queued message, and relaunches the unified host with that message.
   let parkedMessage: ParkedUnifiedTerminalMessage | null = null;
   let inFlightStartupMessage: InFlightStartupMessage | null = null;
+  const releaseParkedClaim = async (): Promise<void> => {
+    if (parkedMessage?.providerAcceptancePending) await releasePendingBatch(session.client, parkedMessage);
+  };
   let didReplaySeedBootstrap = false;
   const replaySeedRetirement = createProviderPromptAcceptanceSettlement();
   const resolveQueuedPromptForProvider = async (
@@ -800,6 +806,10 @@ export async function claudeUnifiedTerminalLauncher(
       message: 'Claude unified terminal exited unexpectedly. Waiting for the next message to retry...',
     });
     await flushUnifiedStartupFailureSurface(session, reason);
+    // A failed successor can exit before asking for the parked batch.
+    if (parkedMessage?.providerAcceptancePending && reason !== 'pending_queue_auth_failure') return true;
+    await releaseParkedClaim();
+    parkedMessage = null;
     const batch = reason === 'host_dead'
       ? await waitForNextParkedSessionInputBatch()
       : await waitForNextSessionInputBatch();
@@ -832,12 +842,17 @@ export async function claudeUnifiedTerminalLauncher(
       initialPromptPending = true;
       return true;
     }
+    if (inFlight.batch.providerAcceptancePending) {
+      // Keep the raw carrier with its riders. Re-enqueueing the combined text
+      // would lose rider identity and allow another round of batching.
+      parkedMessage = inFlight.batch;
+      return true;
+    }
     try {
       session.queue.unshift(inFlight.batch.message, inFlight.batch.mode, {
         userMessageSeq: inFlight.batch.maxUserMessageSeq,
         userMessageLocalIds: inFlight.batch.userMessageLocalIds,
         providerPromptMeta: inFlight.batch.providerPromptMeta,
-        ...(inFlight.batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
         ...(inFlight.batch.pendingProviderAction
           ? { pendingProviderAction: inFlight.batch.pendingProviderAction }
           : {}),
@@ -862,9 +877,15 @@ export async function claudeUnifiedTerminalLauncher(
   const runUnifiedTerminalSessionOnce = async (): Promise<void> => {
     // Each terminal-host generation gets its own observer. A relaunch binds a newer generation,
     // fencing any late acceptance/rejection callback from the replaced host.
+    // This launcher always runs unified, including before the first batch supplies a mode.
     const providerInputOutcomes = createClaudeUnifiedProviderInputOutcomeBridge(session.client, {
-      isCurrentRuntimeMode: () => currentRuntimeMode?.claudeUnifiedTerminalEnabled === true,
+      isCurrentRuntimeMode: () => currentRuntimeMode?.claudeUnifiedTerminalEnabled ?? true,
     });
+    // Binding alone fences the previous observer. Transfer this exact parked claim
+    // synchronously, before host setup can outlive the previous watchdog.
+    if (parkedMessage?.providerAcceptancePending) {
+      providerInputOutcomes.observeCustody(parkedMessage.userMessageLocalIds);
+    }
     const surfaceGenerationTerminalRuntimeIssue = async (error: unknown) => {
       const effectMayHaveOccurred = isClaudeUnifiedTerminalInjectionFailureError(error)
         && error.failureState === 'failed_ambiguous';
@@ -1106,23 +1127,7 @@ export async function claudeUnifiedTerminalLauncher(
       nextMessage: async () => {
         await session.connectedServiceAuthGroupRequestFence?.waitUntilAvailable(abortController.signal);
         if (!await session.client.waitForProviderInputAdmission(abortController.signal)) return null;
-        if (parkedMessage) {
-          const parked = parkedMessage;
-          const mode = observeOutgoingBatchMode(parked.mode);
-          const rawBatch = { ...parked, mode };
-          const providerBatch = await resolveQueuedPromptForProvider(rawBatch);
-          parkedMessage = null;
-          inFlightStartupMessage = {
-            source: 'parked',
-            batch: rawBatch,
-            providerMessage: providerBatch.message,
-            launchAttempt,
-          };
-          noteStartupBatchLocalIds(parked.userMessageLocalIds);
-          binding.noteNextInjectedPromptShouldSuppressEcho({ retainUntilObserved: true });
-          return providerBatch;
-        }
-        if (initialPromptPending && initialPrompt.prompt) {
+        if (!parkedMessage && initialPromptPending && initialPrompt.prompt) {
           initialPromptPending = false;
           binding.noteNextInjectedPromptShouldImportEcho();
           const initialBatchMode = observeOutgoingBatchMode(opts.initialMode ?? {
@@ -1149,29 +1154,40 @@ export async function claudeUnifiedTerminalLauncher(
           };
         }
         initialPromptPending = false;
-        const batch = await waitForNextSessionInputBatch();
-        if (!batch) return null;
-        const mode = observeOutgoingBatchMode(batch.mode);
-        const rawBatch = {
-          message: batch.message,
-          mode,
-          maxUserMessageSeq: batch.maxUserMessageSeq,
-          userMessageLocalIds: batch.userMessageLocalIds,
-          providerPromptMeta: batch.providerPromptMeta,
-          ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
-          ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
-          ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
-        } satisfies ParkedUnifiedTerminalMessage;
-        const providerBatch = await resolveQueuedPromptForProvider(rawBatch);
-        inFlightStartupMessage = {
-          source: 'queue',
-          launchAttempt,
-          batch: rawBatch,
-          providerMessage: providerBatch.message,
-        };
-        noteStartupBatchLocalIds(batch.userMessageLocalIds);
-        binding.noteNextInjectedPromptShouldSuppressEcho({ retainUntilObserved: true });
-        return providerBatch;
+        while (!launchAttemptSettled && !abortController.signal.aborted) {
+          const source = parkedMessage ? 'parked' : 'queue';
+          const batch = parkedMessage ?? await waitForNextSessionInputBatch();
+          if (!batch) return null;
+          parkedMessage = null;
+          const ids = batch.userMessageLocalIds;
+          if (launchAttemptSettled || abortController.signal.aborted) {
+            if (batch.providerAcceptancePending) await releasePendingBatch(session.client, batch);
+            return null;
+          }
+          if (batch.providerAcceptancePending && source === 'queue') providerInputOutcomes.observeCustody(ids);
+          if (!admitPendingBatch(session.client, batch, true)) continue;
+          try {
+            const rawBatch = { ...batch, mode: observeOutgoingBatchMode(batch.mode) };
+            const providerBatch = await resolveQueuedPromptForProvider(rawBatch);
+            if (launchAttemptSettled || abortController.signal.aborted) {
+              if (batch.providerAcceptancePending) await releasePendingBatch(session.client, batch);
+              return null;
+            }
+            if (!admitPendingBatch(session.client, batch, true)) continue;
+            noteStartupBatchLocalIds(ids);
+            binding.noteNextInjectedPromptShouldSuppressEcho({ retainUntilObserved: true });
+            inFlightStartupMessage = { source, launchAttempt, batch: rawBatch, providerMessage: providerBatch.message };
+            return providerBatch;
+          } catch (error) {
+            if (!batch.providerAcceptancePending) throw error;
+            // A stopped pump cannot recover a dequeued claim held by its live observer.
+            providerInputOutcomes.observeRejectedBeforeEffect({
+              userMessageLocalIds: ids, reason: claudePromptPreparationFailureReason(error),
+            });
+            logger.debug('[unified]: rejected queued prompt before terminal handoff', error);
+          }
+        }
+        return null;
       },
       subscribeClaudeSessionHooks: (callback) => {
         session.addClaudeSessionHookCallback(callback);
@@ -1188,16 +1204,7 @@ export async function claudeUnifiedTerminalLauncher(
         waitForPendingEligibilityUpdate: session.client.waitForPendingEligibilityUpdate.bind(session.client),
         reconcilePendingQueueState: session.client.reconcilePendingQueueState?.bind(session.client),
       },
-      resolvePromptDeliveryState: (batch) => {
-        const localId = batch.userMessageLocalIds?.length === 1
-          ? batch.userMessageLocalIds[0]
-          : undefined;
-        if (!localId) return 'pending';
-        if (session.client.hasPendingProviderInputAcceptance?.(localId) === true) return 'accepted';
-        return session.client.hasCanonicalPendingProviderInputDelivery?.(localId) === false
-          ? 'retired'
-          : 'pending';
-      },
+      resolvePromptDeliveryState: (batch) => resolveClaudePromptDeliveryState(session.client, batch),
       // Persist a consumed marker for controller-command echoes the runner suppresses, so they
       // join the committed baseline and cannot replay as "new" messages after a respawn
       // (resume-replay leak, 2026-06-11).
@@ -1434,6 +1441,7 @@ export async function claudeUnifiedTerminalLauncher(
       }
     }
   } finally {
+    await releaseParkedClaim();
     // An accepted prompt may end the terminal session before its metadata write resolves. Do not
     // let the next launcher instance observe the seed as still live.
     await replaySeedRetirement.drain();

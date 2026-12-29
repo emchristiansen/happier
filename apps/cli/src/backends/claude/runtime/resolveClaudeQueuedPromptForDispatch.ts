@@ -1,5 +1,6 @@
 import {
   prepareProviderPromptForDispatch,
+  ResolvedMentionContextTooLargeError,
   type ProviderPromptDispatchSession,
 } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import type { ReplaySeedSettlementResultV1 } from '@/agent/runtime/replaySeed/replaySeedV1';
@@ -7,6 +8,11 @@ import { resolveTrustedSessionAttachmentFilePaths } from '@/session/attachments/
 import type { EnhancedMode } from '@/backends/claude/loop';
 import { parseSpecialCommand } from '@happier-dev/protocol';
 import { parseCheckpointsCommand, parseRewindCommand } from '@/backends/claude/remote/agentSdk/claudeAgentSdkSlashCommands';
+
+export function claudePromptPreparationFailureReason(error: unknown) {
+  return error instanceof ResolvedMentionContextTooLargeError
+    ? 'payload_too_large' : 'provider_unavailable_before_acceptance';
+}
 
 type ClaudeQueuedPrompt = Readonly<{
   sessionClient: ProviderPromptDispatchSession;

@@ -114,6 +114,15 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
 const allLocalIds = (count: number) => Array.from({ length: count }, (_, index) => `l${index}`);
 
 describe('registerPermissionModeMessageQueueBinding (batched steers)', () => {
+  it('releases a claimed steer when its rider was already recovered', async () => {
+    const runner = steerRunner([{ text: 'first' }, { text: 'recovered' }]);
+    Object.assign(runner.session, { canDispatchPendingProviderInput: (id: string) => id !== 'l1' });
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    await vi.waitFor(() => expect(runner.blocked.length + runner.sent.length).toBeGreaterThan(0));
+    expect(runner.sent).toEqual([]);
+    expect(runner.blocked.map(row => row.localId)).toEqual(['l0']);
+  });
+
   it('sends the steers one drain pass claims as one steer, with one carrier and the rest as riders', async () => {
     const runner = steerRunner([{ text: 'first' }, { text: 'second' }, { text: 'third' }]);
     await runner.consumer.drainPending({ reason: 'active-turn' });

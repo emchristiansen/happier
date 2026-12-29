@@ -1,3 +1,4 @@
+import type { SessionClientPort } from '@/api/session/sessionClientPort';
 import type {
   SessionProviderInputRejectedBeforeEffectReason,
   SessionProviderInputOutcomeObserver,
@@ -6,6 +7,18 @@ import type {
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { readPendingLocalId } from '@happier-dev/protocol';
 import { readClaudeActiveUnifiedTerminalHost } from '../utils/readClaudeActiveTerminalMode';
+
+export function resolveClaudePromptDeliveryState(
+  client: SessionClientPort,
+  batch: Pick<import('./_types').ClaudeUnifiedPromptBatch, 'userMessageLocalIds' | 'providerAcceptancePending'>,
+): 'accepted' | 'pending' | 'retired' {
+  const ids = batch.userMessageLocalIds;
+  const id = ids?.length === 1 ? ids[0] : undefined;
+  if (!id) return 'pending';
+  if (client.hasPendingProviderInputAcceptance?.(id)) return 'accepted';
+  return client.canDispatchPendingProviderInput?.(id, batch.providerAcceptancePending === true) === false
+    || client.hasCanonicalPendingProviderInputDelivery?.(id) === false ? 'retired' : 'pending';
+}
 
 function createClaudeUnifiedProviderInputProducer(
   isCurrentRuntimeMode?: (() => boolean) | undefined,

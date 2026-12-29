@@ -42,6 +42,7 @@ export type DeferredApiSessionTarget = Readonly<{
   bindProviderInputOutcomeProducer?: (
     producer: SessionProviderInputOutcomeProducer,
   ) => SessionProviderInputOutcomeObserver;
+  canDispatchPendingProviderInput?: SessionClientPort['canDispatchPendingProviderInput'];
   hasPendingProviderInputAcceptance?: SessionClientPort['hasPendingProviderInputAcceptance'];
   hasCanonicalPendingProviderInputDelivery?: SessionClientPort['hasCanonicalPendingProviderInputDelivery'];
   blockPendingMessageDelivery?: SessionClientPort['blockPendingMessageDelivery'];
@@ -263,6 +264,11 @@ export class DeferredApiSessionClient {
     return (outcome) => {
       if (!this.cancelled && !this.runtimeTerminationStarted) observe?.(outcome);
     };
+  }
+
+  canDispatchPendingProviderInput(localId: string, requireCustody = false): boolean {
+    if (this.cancelled || this.runtimeTerminationStarted) return false;
+    return this.target?.canDispatchPendingProviderInput?.(localId, requireCustody) ?? false;
   }
 
   hasPendingProviderInputAcceptance(localId: string): boolean {

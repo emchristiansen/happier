@@ -1,3 +1,4 @@
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import { nativeProviderSourceFromMetadata } from '@/daemon/connectedServices/connectedServiceTurnLifecycleContract';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission';
@@ -1392,6 +1393,9 @@ export async function runCodex(opts: {
                         ? () => liveSteerReplaySeedRetirement.confirmProviderAccepted(localIds)
                         : null;
                     await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, {
+                            userMessageLocalIds: localIds, providerAcceptancePending: info?.providerAcceptancePending,
+                        })) return;
                         const steerOptions = {
                             ...providerPromptIdentityOption(localIds),
                             metadata: providerPromptMetadata,
@@ -2814,6 +2818,7 @@ export async function runCodex(opts: {
                 break;
             }
 
+                if (!admitPendingBatch(session, message)) continue;
                 if (!message.mode.suppressUserEcho) {
                     messageBuffer.addMessage(message.message, 'user');
                 }
@@ -2850,6 +2855,7 @@ export async function runCodex(opts: {
             }
 
 	            let readyTurnContext: ReadyNotificationTurnContext | undefined;
+                const retiredPendingInput = Symbol('retired pending input');
                 let shouldBlockProviderDeliveryOnTurnFailure = false;
                 let didAttemptProviderSend = false;
                 let providerTurnSettledBeforeRuntimeAuthRecovery = false;
@@ -2882,6 +2888,7 @@ export async function runCodex(opts: {
                     confirmProviderAcceptedPrompt(message, appliedModelId);
                 };
                 providerDeliveryLocalIds = localIds;
+                shouldBlockProviderDeliveryOnTurnFailure = localIds.length > 0;
                 const startSeqExclusive = session.getLastObservedMessageSeq();
                 const turnToken = session.beginTurnAssistantTextSnapshot({ startSeqExclusive });
                 readyTurnContext = { turnToken, startSeqExclusive };
@@ -2914,7 +2921,6 @@ export async function runCodex(opts: {
                 const resolveProviderPromptText = async (): Promise<string> => (await resolveProviderDispatch()).text;
 
                 if (useCodexAcp || useCodexAppServer) {
-                    shouldBlockProviderDeliveryOnTurnFailure = localIds.length > 0;
                     const codexRuntime = getCodexRemoteRuntime();
                     if (!codexRuntime) {
                         throw new Error('Codex remote runtime was not initialized');
@@ -2939,8 +2945,9 @@ export async function runCodex(opts: {
                         }
                         const providerDispatch = await resolveProviderDispatch();
                         try {
-                            didAttemptProviderSend = true;
                             await dispatchProviderInputOrThrow(async () => {
+                                if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                                didAttemptProviderSend = true;
                                 await codexRuntime.steerPrompt(providerDispatch.text, {
                                     ...providerPromptIdentityOption(localIds),
                                     metadata: providerDispatch.metadata,
@@ -3108,6 +3115,7 @@ export async function runCodex(opts: {
                         if (shouldLogAcpDebug) {
                             logger.debug('[CodexACP] compactContext begin');
                         }
+                        if (!admitPendingBatch(session, message)) continue;
                         await codexRuntime.compactContext(specialCommand.originalMessage ?? message.message.trim());
                         if (shouldLogAcpDebug) {
                             logger.debug('[CodexACP] compactContext complete');
@@ -3150,7 +3158,6 @@ export async function runCodex(opts: {
                         startedFreshSession: needsSystemPrompt,
                         systemPromptText,
                     });
-                    didAttemptProviderSend = true;
                     const sessionModelState = readNewestSessionModelsMetadataStateV1(
                         session.getMetadataSnapshot(),
                     );
@@ -3174,6 +3181,8 @@ export async function runCodex(opts: {
                         };
                     }
                     await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
                         if (useCodexAcp) {
                             if (codexRuntime.sendPromptWithMeta) {
                                 await codexRuntime.sendPromptWithMeta({
@@ -3243,14 +3252,15 @@ export async function runCodex(opts: {
 
                     thinking = true;
                     session.keepAlive(thinking, codexSharedLocalControl?.resolveKeepAliveMode() ?? 'remote');
-                    didAttemptProviderSend = true;
-                    const startResponse = await dispatchProviderInputOrThrow(async () => await mcpClient.startSession(
-                        startConfig,
-                        { signal: abortController.signal },
-                    ));
+                    const startResponse = await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
+                        return await mcpClient.startSession(startConfig, { signal: abortController.signal });
+                    });
                     const startError = extractCodexToolErrorText(startResponse);
                     if (startError) {
                         forwardCodexErrorToUi(startError);
+                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3262,15 +3272,16 @@ export async function runCodex(opts: {
                 } else {
                     thinking = true;
                     session.keepAlive(thinking, codexSharedLocalControl?.resolveKeepAliveMode() ?? 'remote');
-                    didAttemptProviderSend = true;
-                    const response = await dispatchProviderInputOrThrow(async () => await mcpClient.continueSession(
-                        providerPromptText,
-                        { signal: abortController.signal },
-                    ));
+                    const response = await dispatchProviderInputOrThrow(async () => {
+                        if (!admitPendingBatch(session, message)) throw retiredPendingInput;
+                        didAttemptProviderSend = true;
+                        return await mcpClient.continueSession(providerPromptText, { signal: abortController.signal });
+                    });
                     logger.debug('[Codex] continueSession response:', response);
                     const continueError = extractCodexToolErrorText(response);
                     if (continueError) {
                         forwardCodexErrorToUi(continueError);
+                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3296,6 +3307,7 @@ export async function runCodex(opts: {
                 await awaitReplaySeedSettlement();
                 }
             } catch (error) {
+                if (error === retiredPendingInput) continue;
                 if (shouldBlockProviderDeliveryOnTurnFailure) {
                     await blockProviderPromptDeliveryBeforeAcceptance({
                         localIds: providerDeliveryLocalIds,

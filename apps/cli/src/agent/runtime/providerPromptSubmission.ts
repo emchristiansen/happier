@@ -1,3 +1,5 @@
+import { ResolvedMentionContextTooLargeError } from './prompt/resolveProviderPromptForDispatch';
+
 export class ProviderPromptSubmissionUnconfirmedError extends Error {
   constructor() {
     super('Provider prompt submission was unconfirmed');
@@ -6,6 +8,7 @@ export class ProviderPromptSubmissionUnconfirmedError extends Error {
 }
 
 export type ProviderPromptSubmissionRejectedBeforeEffectReason =
+  | 'payload_too_large'
   | 'runtime_disposed_before_delivery'
   | 'provider_rejected_before_acceptance'
   | 'provider_unavailable_before_acceptance';
@@ -29,6 +32,7 @@ export function resolveProviderPromptFailureDeliveryReason(
   error: unknown,
   didAttemptProviderSend: boolean,
 ): 'ambiguous_terminal_delivery' | ProviderPromptSubmissionRejectedBeforeEffectReason {
+  if (error instanceof ResolvedMentionContextTooLargeError) return 'payload_too_large';
   if (error instanceof ProviderPromptSubmissionRejectedBeforeEffectError) {
     return error.reason;
   }

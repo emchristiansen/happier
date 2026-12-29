@@ -1,3 +1,4 @@
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import type { ApiSessionClient, SessionProviderInputOutcomeObserver } from '@/api/session/sessionClient';
 import type { PermissionMode } from '@/api/types';
 import { parseSpecialCommand } from '@/cli/parsers/specialCommands';
@@ -67,6 +68,8 @@ type QueuedPermissionModeMessage = {
   hash: string;
   maxUserMessageSeq: number | null;
   userMessageLocalIds: readonly string[];
+  providerAcceptancePending?: boolean | undefined;
+  riderLocalIds?: readonly string[] | undefined;
   providerPromptMeta?: unknown;
 };
 
@@ -480,10 +483,12 @@ export async function runPermissionModePromptLoop(opts: {
         hash: next.hash,
         maxUserMessageSeq: next.maxUserMessageSeq ?? null,
         userMessageLocalIds: next.userMessageLocalIds ?? [],
+        providerAcceptancePending: next.providerAcceptancePending,
+        riderLocalIds: next.riderLocalIds,
         providerPromptMeta: next.providerPromptMeta,
       };
     }
-    if (!message) continue;
+    if (!message || !admitPendingBatch(opts.session, message)) continue;
 
     await liveModeApply;
     if (opts.shouldExit()) break;
@@ -722,6 +727,7 @@ export async function runPermissionModePromptLoop(opts: {
           : seedResolution.providerPrompt;
 
       const dispatchProviderPrompt = async () => {
+        if (!admitPendingBatch(opts.session, message)) return;
         const modelState = readNewestSessionModelsMetadataStateV1(opts.session.getMetadataSnapshot());
         appliedModelIdForPrompt = (
           !opts.providerId

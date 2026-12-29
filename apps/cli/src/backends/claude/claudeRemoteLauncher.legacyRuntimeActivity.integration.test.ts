@@ -1,3 +1,4 @@
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1542,7 +1543,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
     }
   });
 
-  it('reports failed first prompt preparation after the prior SDK launch exits', async () => {
+  it.each([false, true])('reports failed first prompt preparation after the prior SDK launch exits (oversized %s)', async (oversized) => {
     const { session, switchHandlerReady } = createHarness();
     const observe = vi.fn();
     Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
@@ -1555,6 +1556,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
         providerPromptMeta: {
           get happierAttachments(): never {
             failed();
+            if (oversized) throw new ResolvedMentionContextTooLargeError(101, 100);
             throw new Error('unreadable attachment metadata');
           },
         },
@@ -1566,7 +1568,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
     try {
       await vi.waitFor(() => expect(failed).toHaveBeenCalled());
       expect(observe).toHaveBeenCalledWith({
-        kind: 'rejected_before_effect', localId: 'never-submitted', reason: 'provider_unavailable_before_acceptance',
+        kind: 'rejected_before_effect', localId: 'never-submitted', reason: oversized ? 'payload_too_large' : 'provider_unavailable_before_acceptance',
       });
       expect(mockClaudeRemoteAgentSdk).toHaveBeenCalledOnce();
     } finally {
