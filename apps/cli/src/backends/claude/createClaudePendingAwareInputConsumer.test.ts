@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 
-import { createClaudePendingAwareInputConsumer } from './createClaudePendingAwareInputConsumer';
+import { createClaudePendingAwareInputConsumer, createClaudeSdkPendingInputControl } from './createClaudePendingAwareInputConsumer';
 import type { EnhancedMode } from './loop';
 import type { Session } from './session';
 
@@ -199,4 +199,39 @@ describe('createClaudePendingAwareInputConsumer', () => {
       expect.objectContaining({ message: 'local-first' }),
     );
   });
+});
+
+it('offers recovery only for the blocked SDK head and rejects a stale capability observation', async () => {
+  const { session } = createSessionHarness(null);
+  const published: Array<string | null> = [];
+  let available = true;
+  const control = createClaudeSdkPendingInputControl({
+    queue: session.queue, sessionId: 'session',
+    isAvailable: () => available,
+    publish: localId => published.push(localId),
+    readPublishedStateAt: localId => localId === published.at(-1) ? 42 : null,
+  });
+  const consumer = createClaudePendingAwareInputConsumer(session, { onLocalInputDeferred: control.refresh });
+  session.queue.pushClaimed('waiting', { permissionMode: 'default' }, {
+    userMessageLocalId: 'first', pendingProviderAction: 'send', providerAcceptancePending: true,
+  });
+  const controller = new AbortController();
+  const input = consumer.waitForNextInput({
+    abortSignal: controller.signal,
+    selection: { signal: controller.signal, accepts: action => action === 'interrupt_and_send' },
+  });
+  try {
+    await vi.waitFor(() => expect(published).toContain('first'));
+    const request = { sessionId: 'session', localId: 'first', expectedStateAtMs: 42 };
+    for (const stale of [{ sessionId: 'foreign' }, { localId: 'second' }, { expectedStateAtMs: 41 }]) {
+      expect(control.interruptPendingInputAndRun({ ...request, ...stale })).toMatchObject({ ok: false, status: 'stale_state' });
+    }
+    expect(control.interruptPendingInputAndRun(request)).toMatchObject({ ok: true, status: 'admitted_delivery_unobserved' });
+    expect(published.at(-1)).toBeNull();
+    expect(await input).toMatchObject({ message: 'waiting', pendingProviderAction: 'interrupt_and_send' });
+    available = false;
+    expect(control.interruptPendingInputAndRun(request)).toMatchObject({ ok: false });
+  } finally {
+    controller.abort();
+  }
 });

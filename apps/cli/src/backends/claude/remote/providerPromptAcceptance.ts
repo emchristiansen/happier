@@ -129,6 +129,13 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
 }>) {
     const unresolved = new Map<ClaudeRemoteProviderAcceptedPrompt, string | null>();
     const awaitingResultUuids = new Set<string>();
+    // Ingress can acknowledge later steers while the ordered consumer is still
+    // flushing an earlier result. Only echoes preceding that boundary count.
+    const legacyCoverage = new WeakMap<object, ReadonlyMap<string, boolean>>();
+    const snapshotCoverage = () => {
+        const unresolvedUuids = new Set(unresolved.values());
+        return new Map([...awaitingResultUuids].map(uuid => [uuid, !unresolvedUuids.has(uuid)] as const));
+    };
     let latestSubmittedUuid: string | null = null;
     // Prompts this runner submitted, most recent last (bounded like native result attribution). A
     // result naming only earlier ones answers earlier work; one naming an id never submitted here
@@ -142,12 +149,16 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         const hasQueuedUserTurns = hasClaudeQueuedUserTurns(message);
         const answeredUuids = readClaudeResultUserMessageUuids(message);
         if (answeredUuids.length === 0) {
-            // Older native producers lack attribution. Preserve their existing queue boundary.
-            if (!hasQueuedUserTurns) {
-                awaitingResultUuids.clear();
-                latestSubmittedUuid = null;
+            // The oldest outstanding submission has a legacy boundary. At a
+            // drained queue, include folded prompts already echoed by Claude.
+            // Never infer delivery or consume a steer submitted after the frame.
+            const snapshot = message && typeof message === 'object' ? legacyCoverage.get(message) : undefined;
+            const oldest = awaitingResultUuids.values().next().value;
+            for (const [uuid, echoed] of snapshot ?? snapshotCoverage()) {
+                const closesOldest = uuid === oldest && (!hasQueuedUserTurns || awaitingResultUuids.size > 1);
+                if (closesOldest || (echoed && !hasQueuedUserTurns)) awaitingResultUuids.delete(uuid);
             }
-            return hasQueuedUserTurns;
+            return hasQueuedUserTurns || awaitingResultUuids.size > 0;
         }
         if (awaitingResultUuids.size === 0) return hasQueuedUserTurns;
         for (const uuid of answeredUuids) awaitingResultUuids.delete(uuid);
@@ -201,7 +212,10 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
             const acknowledgedUuids = record.type === 'user' && typeof record.uuid === 'string'
                 ? [record.uuid]
                 : readClaudeResultUserMessageUuids(message);
-            if (acknowledgedUuids.length === 0) return false;
+            if (acknowledgedUuids.length === 0) {
+                if (record.type === 'result') legacyCoverage.set(record, snapshotCoverage());
+                return false;
+            }
             let accepted = false;
             for (const [prompt, uuid] of unresolved) {
                 if (uuid === null || !acknowledgedUuids.includes(uuid)) continue;
@@ -281,5 +295,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
     };
 }
 export type ClaudeRemoteProviderInput = ClaudeRemoteProviderAcceptedPrompt & Readonly<{
+    /** A promoted idle send can wake the pump but cannot interrupt subsequent work. */
+    pendingIdleRecovery?: boolean;
     prepareForProvider?: (signal: AbortSignal) => Promise<() => Promise<ClaudeRemoteProviderAcceptedPrompt | null>>;
 }>;

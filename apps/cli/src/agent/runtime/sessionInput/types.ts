@@ -14,6 +14,7 @@ export type MessageBatch<Mode, Message> = {
   userMessageLocalIds?: readonly string[];
   /** Claimed rows carried in this batch's text besides its carrier; their outcomes follow the carrier's. */
   riderLocalIds?: readonly string[];
+  pendingIdleRecovery?: boolean;
   /** Exact current-vs-old custody marker; not a selectable materialization policy. */
   providerAcceptancePending?: boolean;
   providerPromptMeta?: unknown;
@@ -63,6 +64,8 @@ export type ActiveTurnPendingPumpOptions = Omit<DrainPendingOptions, 'abortSigna
 /** Restricts an input wait for the lifetime of a provider admission state. */
 export type PendingInputSelection = Readonly<{
   signal: AbortSignal;
+  /** Re-evaluate conditional Pending sends against the live streaming turn at dequeue. */
+  steerConditionalSends?: boolean;
   accepts: (action: import('@/agent/runtime/modeMessageQueue').PendingProviderAction | undefined) => boolean;
 }>;
 

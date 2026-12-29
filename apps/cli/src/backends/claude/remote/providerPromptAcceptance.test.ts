@@ -35,6 +35,25 @@ describe('readClaudeRemoteProviderPromptAcceptance', () => {
 });
 
 describe('createClaudeRemotePromptSettlementTracker', () => {
+  it('keeps a later steer echo out of an earlier legacy result during read-ahead', () => {
+    const onAccepted = vi.fn();
+    const tracker = createClaudeRemotePromptSettlementTracker({ onAccepted });
+    const [a, b] = ['A', 'B'].map(id => {
+      const prompt = { message: id, mode: {} as never, userMessageLocalIds: [id] };
+      tracker.track(prompt);
+      return tracker.submit(prompt);
+    });
+    const earlier = { type: 'result', queued_turn_count: 0 };
+    tracker.observeProviderMessage({ type: 'user', uuid: a });
+    tracker.observeProviderMessage(earlier);
+    tracker.observeProviderMessage({ type: 'user', uuid: b });
+    expect(tracker.admitResult(earlier).retainForeground).toBe(true);
+    const later = { type: 'result', user_message_uuid: b, queued_turn_count: 0 };
+    tracker.observeProviderMessage(later);
+    expect(tracker.admitResult(later).ownsForeground).toBe(true);
+    expect(onAccepted.mock.calls.map(([prompt]) => prompt.userMessageLocalIds)).toEqual([['A'], ['B']]);
+  });
+
   it('retains unanswered steers, tolerates truncated attribution, and fences the next submission from late results', () => {
     const tracker = createClaudeRemotePromptSettlementTracker({});
     const submit = (message: string) => {

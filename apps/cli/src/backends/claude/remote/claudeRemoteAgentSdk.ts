@@ -156,10 +156,10 @@ function isLiveOwnedRootAssistantToolUseMessage(
 ): boolean {
     if (!isRecordObject(rawMessage) || !isRecordObject(emittedMessage)) return false;
     if (emittedMessage.type !== 'assistant') return false;
-    if (isReplaySdkMessage(rawMessage)) return false;
+    if (!isLivePrimaryClaudeProviderMessage(rawMessage, isOwnedSessionId)) return false;
     if (rawMessage.parent_tool_use_id !== null) return false;
     const sessionId = typeof rawMessage.session_id === 'string' ? rawMessage.session_id.trim() : '';
-    if (!sessionId || !isOwnedSessionId(sessionId)) return false;
+    if (!sessionId) return false;
     const payload = isRecordObject(emittedMessage.message) ? emittedMessage.message : null;
     const content = payload && Array.isArray(payload.content) ? payload.content : null;
     if (!content) return false;
@@ -229,6 +229,7 @@ export async function claudeRemoteAgentSdk(opts: {
     onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onPromptTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
     /** Exact availability of the SDK streaming-input boundary for the active foreground turn. */
+    onPendingInputRecoveryAvailabilityChange?: (available: boolean) => void;
     onInFlightSteerAvailabilityChange?: ((available: boolean) => void) | null;
     /**
      * Registers a best-effort interrupt handler that can stop the current turn without
@@ -1690,7 +1691,73 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
         };
 
+        // Open at ingress, close only when the ordered loop processes the tool
+        // result. Read-ahead must neither hide outstanding work nor release a
+        // waiting send before the corresponding transcript boundary.
+        const rootTools = { toolUseIds: new Set<string>(), toolResultIds: new Set<string>() };
+        // A primary start still buffered behind a result belongs to its successor.
+        // An interrupt can cancel only calls already present at its result.
+        const pendingRootStarts = new Set<object>();
+        const toolsAtResult = new WeakMap<object, string[]>();
+        let rootWork: AbortController | null = null;
+        let deferredRelease: (() => Promise<void>) | null = null;
+        const refreshPendingRecovery = () => {
+            opts.onPendingInputRecoveryAvailabilityChange?.(
+                didReleaseTurnForResult && !foregroundTurn && !abortSignal.aborted && !rootWork,
+            );
+        };
+        const removeCompletedTools = () => {
+            // A late assembled tool_use can repeat a streamed call after its result.
+            for (const id of rootTools.toolUseIds) {
+                if (rootTools.toolResultIds.has(id)) rootTools.toolUseIds.delete(id);
+            }
+        };
+        const observeRootTools = (message: unknown) => {
+            if (!isRecordObject(message) || !isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) return;
+            if (message.type === 'result') {
+                if (rootTools.toolUseIds.size) toolsAtResult.set(message, [...rootTools.toolUseIds]);
+                return;
+            }
+            if (message.type === 'stream_event' && isRecordObject(message.event) && message.event.type === 'message_start'
+                && message.parent_tool_use_id === null && typeof message.session_id === 'string' && message.session_id.trim()) {
+                pendingRootStarts.add(message);
+            } else if (message.type === 'stream_event') {
+                const start = extractToolUseStartFromStreamEvent(message);
+                if (!start || rootTools.toolResultIds.has(start.id)) return;
+                rootTools.toolUseIds.add(start.id);
+            } else if (message.type === 'assistant') {
+                recordSeenToolBlocks(message as SDKMessage, rootTools);
+                removeCompletedTools();
+            } else return;
+            if (!rootWork && (pendingRootStarts.size || rootTools.toolUseIds.size)) {
+                rootWork = new AbortController();
+                refreshPendingRecovery();
+            }
+        };
+        const clearRootWorkIfDrained = () => {
+            if (pendingRootStarts.size || rootTools.toolUseIds.size) return;
+            rootWork?.abort();
+            rootWork = null;
+        };
+        const finishRootTools = async (message: SDKMessage, streamedId?: string) => {
+            if (!rootWork || !isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) return;
+            if (streamedId) rootTools.toolResultIds.add(streamedId);
+            else recordSeenToolBlocks(message, rootTools);
+            removeCompletedTools();
+            clearRootWorkIfDrained();
+            if (rootWork) return;
+            const release = deferredRelease;
+            deferredRelease = null;
+            if (release) await release();
+            else refreshPendingRecovery();
+        };
+        const waitForCurrentWork = () => {
+            const release = foregroundTurn?.released ?? rootWork;
+            return release && waitForAbort(AbortSignal.any([abortSignal, release.signal]));
+        };
+
         const startForegroundTurn = () => {
+            opts.onPendingInputRecoveryAvailabilityChange?.(false);
             idleInput.abort();
             awaitingNextTurnStart = false;
             didFinalizeTurn = false;
@@ -1707,6 +1774,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         const waitingForTurn = foregroundTurn;
                         const selection: PendingInputSelection = {
                             signal: AbortSignal.any([abortSignal, waitingForTurn?.released.signal ?? idleInput.signal]),
+                            steerConditionalSends: Boolean(waitingForTurn && !waitingForTurn.closing),
                             accepts: (action) => !waitingForTurn || action === 'steer' || action === 'interrupt_and_send',
                         };
                         const selected = await Promise.race([
@@ -1742,7 +1810,9 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         if (finalize === ABORTED || abortSignal.aborted) return;
                         if (finalize === PREPARATION_REJECTED) continue;
 
-                        if (action === 'interrupt_and_send' && activeTurn && foregroundTurn === activeTurn
+                        // Recovery was admitted at an idle boundary. A new turn can win
+                        // during dequeue or preparation. Wait for it like an ordinary send.
+                        if (action === 'interrupt_and_send' && !selected.pendingIdleRecovery && activeTurn && foregroundTurn === activeTurn
                             && (!waitingForTurn || waitingForTurn === activeTurn)) {
                             const release = waitForForegroundRelease(activeTurn);
                             const requested = await Promise.race([
@@ -1756,8 +1826,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             await release;
                         }
                         // Replay-seed finalization and live SDK settings belong to the replacement.
-                        while (action !== 'steer' && foregroundTurn && !abortSignal.aborted) {
-                            await waitForForegroundRelease(foregroundTurn);
+                        while (action !== 'steer' && (foregroundTurn || rootWork) && !abortSignal.aborted) {
+                            await waitForCurrentWork();
                         }
                         if (abortSignal.aborted) return;
                         if (action === 'steer' && steerTargetIsUnavailable()) {
@@ -1826,8 +1896,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             // Claude can begin an autonomous reaction while this prompt's settings
                             // or credentials are being prepared. The native turn retains ownership
                             // until its own result, even if this batch was collected while idle.
-                            while (foregroundTurn && !abortSignal.aborted) {
-                                await waitForForegroundRelease(foregroundTurn);
+                            while ((foregroundTurn || rootWork) && !abortSignal.aborted) {
+                                await waitForCurrentWork();
                             }
                         }
                         if (abortSignal.aborted) return;
@@ -1836,6 +1906,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             continue;
                         }
                         lastTurnFlushSummary = null;
+                        // A new steer needs its own boundary even if an older result is deferred.
+                        deferredRelease = null;
                         if (startsTurn) startForegroundTurn();
                         if (nextSpecial.type === 'compact') {
                             isCompactCommand = true;
@@ -1947,13 +2019,24 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         const releaseCurrentTurnForResult = async (params: {
             interruptedReason?: ForegroundInterrupt['reason'];
             publishResultFallback?: () => void;
-        }) => {
+        }): Promise<void> => {
             if (didFinalizeTurn || didReleaseTurnForResult) return;
+            if (rootWork) {
+                deferredRelease = () => releaseCurrentTurnForResult(params);
+                return;
+            }
+            deferredRelease = null;
             didReleaseTurnForResult = true;
             const settledTurn = beginForegroundSettlement();
             await reconcileRuntimeActivityForResult(params.interruptedReason);
             params.publishResultFallback?.();
-            await finishForegroundSettlement(settledTurn, params.interruptedReason ? 'interrupted' : undefined);
+            const finish = async () => {
+                await finishForegroundSettlement(settledTurn, params.interruptedReason ? 'interrupted' : undefined);
+                refreshPendingRecovery();
+            };
+            // Ingress can observe the next primary start during the durable flush.
+            if (rootWork) deferredRelease = finish;
+            else await finish();
         };
 
         const finalizeSubagentTurn = async () => {
@@ -1986,7 +2069,12 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         };
 
         const reopenForegroundTurn = async (): Promise<void> => {
+            // The ordered start follows the deferred boundary. Transfer custody
+            // without publishing idle, even if the previous flush already ran.
+            const previous = foregroundTurn;
+            deferredRelease = null;
             startForegroundTurn();
+            previous?.released.abort();
             await opts.onProviderPromptStarted?.();
             updateThinking(true);
             opts.onInFlightSteerAvailabilityChange?.(true);
@@ -2036,6 +2124,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
                     acceptedPromptEchoes.add(message);
                 }
+                observeRootTools(message);
             } catch (error) {
                 // One failed observation must not drop the provider message from the ordered loop.
                 logger.debug('[claudeRemoteAgentSdk] Prompt acknowledgment observation failed (non-fatal)', { error });
@@ -2121,14 +2210,15 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 // A new live root message proves foreground work restarted; late deltas and
                 // child output alone must not reopen an already completed turn.
                 const isLiveOwnedRootStreamEvent = (
-                    !isReplaySdkMessage(message)
-                    && message.parent_tool_use_id === null
+                    message.parent_tool_use_id === null
                     && typeof message.session_id === 'string'
                     && message.session_id.trim().length > 0
-                    && providerActivityLedger.isOwnedSessionId(message.session_id)
+                    && isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)
                 );
                 const streamEventType = message.event?.type;
-                if (isLiveOwnedRootStreamEvent && !foregroundTurn && streamEventType === 'message_start') {
+                if (pendingRootStarts.delete(message)) clearRootWorkIfDrained();
+                if (isLiveOwnedRootStreamEvent && (!foregroundTurn || deferredRelease)
+                    && (streamEventType === 'message_start' || extractToolUseStartFromStreamEvent(message))) {
                     await reopenForegroundTurn();
                 }
                 const clearFinalizeGuardForNextTurnStart = () => {
@@ -2172,6 +2262,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         content: toolResultStart.content ?? '',
                         isError: toolResultStart.isError ?? false,
                     });
+                    await finishRootTools(message, toolResultStart.toolUseId);
                     continue;
                 }
 
@@ -2384,7 +2475,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     deduped,
                     (sessionId) => providerActivityLedger.isOwnedSessionId(sessionId),
                 );
-                if (isLiveOwnedRootToolUseAssistant && !foregroundTurn) {
+                if (isLiveOwnedRootToolUseAssistant && (!foregroundTurn || deferredRelease)) {
                     await reopenForegroundTurn();
                 }
 
@@ -2573,6 +2664,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                         }
                     }
                 }
+                await finishRootTools(message);
             }
 
             if (message && message.type === 'result' && resultAdmission) {
@@ -2622,6 +2714,11 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 if (interruptedReason && !retainForeground) {
                     isCompactCommand = false;
                     activeCompactionLifecycleId = null;
+                    // Claude may omit tool_result on cancellation. Treat the
+                    // interrupted calls as complete, including late assemblies.
+                    for (const id of toolsAtResult.get(message) ?? []) rootTools.toolResultIds.add(id);
+                    removeCompletedTools();
+                    clearRootWorkIfDrained();
                     await releaseCurrentTurnForResult({ interruptedReason });
                     continue;
                 }
@@ -2742,6 +2839,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         abortController.abort();
         disposeProviderMessageObservation?.();
         await opts.setPermissionModeApplier?.(null);
+        opts.onPendingInputRecoveryAvailabilityChange?.(false);
         opts.onInFlightSteerAvailabilityChange?.(false);
         opts.setUserMessageSender?.(null);
         opts.setTurnInterrupt?.(null);

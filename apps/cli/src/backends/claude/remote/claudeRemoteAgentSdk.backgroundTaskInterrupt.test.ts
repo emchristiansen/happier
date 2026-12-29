@@ -200,6 +200,10 @@ describe('claudeRemoteAgentSdk abort during Claude background tasks (#1211)', ()
                         content_block: { type: 'tool_use', id: 'toolu_after_abort', name: 'Read', input: {} },
                     },
                 } as any;
+                yield {
+                    type: 'user', session_id: 'sess_fix_d', parent_tool_use_id: null,
+                    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_after_abort', content: 'ok' }] },
+                };
                 yield { type: 'result', subtype: 'success', session_id: 'sess_fix_d', result: 'First phase done', is_error: false } as any;
 
                 await emitPostResultToolReaction.promise;
@@ -224,6 +228,10 @@ describe('claudeRemoteAgentSdk abort during Claude background tasks (#1211)', ()
                     },
                 } as any;
                 await finishAll.promise;
+                yield {
+                    type: 'user', session_id: 'sess_fix_d', parent_tool_use_id: null,
+                    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_reaction', content: 'ok' }] },
+                };
                 yield { type: 'result', subtype: 'success', session_id: 'sess_fix_d', result: 'Reaction done', is_error: false } as any;
             },
             stopTask,
@@ -321,6 +329,10 @@ describe('claudeRemoteAgentSdk abort during Claude background tasks (#1211)', ()
                 yield { type: 'assistant', session_id: 'sess_review_race', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_review', name: 'Bash', input: { command: 'echo review' } }] } };
                 const next = input.next().then((step) => { if (!step.done) dispatched = true; return step; });
                 await finishReaction.promise;
+                yield {
+                    type: 'user', session_id: 'sess_review_race', parent_tool_use_id: null,
+                    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_review', content: 'ok' }] },
+                };
                 yield { type: 'result', subtype: 'success', session_id: 'sess_review_race', result: 'reaction finished', is_error: false };
                 const followup = await next;
                 yield { type: 'result', subtype: 'success', session_id: 'sess_review_race', user_message_uuid: followup.value?.uuid, result: 'ordinary finished', is_error: false };

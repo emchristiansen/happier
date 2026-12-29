@@ -1,3 +1,4 @@
+import type { SessionPendingInputInterruptAndRunRequestV1, SessionPendingInputInterruptAndRunResultV1 } from '@happier-dev/protocol';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import type {
     PendingForegroundSteerability,
@@ -26,6 +27,7 @@ import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/act
 export function createClaudePendingAwareInputConsumer(
     session: Session,
     opts?: Readonly<{
+        onLocalInputDeferred?: () => void;
         onMetadataUpdate?: (() => void | Promise<void>) | undefined;
         resolveActiveTurnSteerability?: (() => PendingForegroundSteerability) | undefined;
         refreshActiveTurnSteerability?: (() => Promise<PendingForegroundSteerability>) | undefined;
@@ -43,6 +45,7 @@ export function createClaudePendingAwareInputConsumer(
                 const extendsBatch = (materializeOpts?.batchHeldLocalIds?.length ?? 0) > 0
                     && session.queue.claimedRowLocalIds().length === session.queue.size();
                 if (session.queue.size() > 0 && !extendsBatch) {
+                    opts?.onLocalInputDeferred?.();
                     return { type: 'deferred' as const, reason: 'local_input_queued' as const };
                 }
                 const materialize = session.client.materializeNextPendingMessageSafely;
@@ -107,4 +110,34 @@ export function createClaudePendingAwareInputConsumer(
     });
     session.registerProviderInputConsumer(consumer);
     return consumer;
+}
+
+/** The SDK owns a claimed send locally until the input pump can take it. */
+export function createClaudeSdkPendingInputControl(opts: Readonly<{
+    queue: Session['queue'];
+    sessionId: string;
+    isAvailable: () => boolean;
+    publish: (localId: string | null) => void;
+    readPublishedStateAt: (localId: string) => number | null;
+}>) {
+    const refresh = () => opts.publish(opts.isAvailable() ? opts.queue.interruptibleClaimedHead() : null);
+    return {
+        refresh,
+        interruptPendingInputAndRun(request: SessionPendingInputInterruptAndRunRequestV1): SessionPendingInputInterruptAndRunResultV1 {
+            const { sessionId, localId, expectedStateAtMs } = request;
+            const identity = { sessionId, localId };
+            if (sessionId !== opts.sessionId
+                || (expectedStateAtMs !== undefined && expectedStateAtMs !== opts.readPublishedStateAt(localId))) {
+                return { ...identity, ok: false, status: 'stale_state' };
+            }
+            if (!opts.isAvailable()) return { ...identity, ok: false, status: 'not_safe' };
+            const admitted = opts.queue.interruptAndRunClaimedHead(localId);
+            refresh();
+            // A promoted send still waits for any new foreground work to finish.
+            // Admission alone cannot establish that Claude took it.
+            return admitted
+                ? { ...identity, ok: true, status: 'admitted_delivery_unobserved' }
+                : { ...identity, ok: false, status: 'stale_state' };
+        },
+    };
 }
