@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { basename, dirname, join } from 'node:path';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
@@ -467,9 +467,14 @@ describe('claudeLocal --continue handling', () => {
         let configPath: string | undefined;
         // Only the native process boundary introduces an actual filesystem obstacle.
         mockSpawn.mockImplementation((command: string, args: readonly string[]) => {
-            configPath = args[args.indexOf('--mcp-config') + 1];
-            if (!configPath) throw new Error('Missing private native MCP argument');
-            writeFileSync(join(dirname(configPath), 'unexpected-entry'), 'retained');
+            const index = args.indexOf('--mcp-config');
+            const candidate = index < 0 ? undefined : args[index + 1];
+            if (!candidate || dirname(dirname(candidate)) !== tmpdir()
+                || !basename(dirname(candidate)).startsWith('happier-claude-mcp-config-')) {
+                throw new Error('Missing private native MCP argument');
+            }
+            writeFileSync(join(dirname(candidate), 'unexpected-entry'), 'retained', { flag: 'wx' });
+            configPath = candidate;
             return underlyingSpawn(command, args);
         });
         const sessionId = '123e4567-e89b-12d3-a456-426614174000';
@@ -481,7 +486,11 @@ describe('claudeLocal --continue handling', () => {
             expect(logger.infoFile).toHaveBeenCalledWith('[claude] Private MCP configuration cleanup incomplete (claude_mcp_config_cleanup_incomplete)');
             await expect(stat(configPath!)).rejects.toMatchObject({ code: 'ENOENT' });
         } finally {
-            if (configPath) rmSync(dirname(configPath), { recursive: true, force: true });
+            if (configPath) {
+                const directory = dirname(configPath);
+                rmSync(join(directory, 'unexpected-entry'));
+                rmdirSync(directory);
+            }
         }
     });
 
@@ -646,7 +655,6 @@ describe('claudeLocal --continue handling', () => {
             await result;
             await expect(stat(dirname(promptPath))).rejects.toMatchObject({ code: 'ENOENT' });
         } finally {
-            if (promptPath) rmSync(dirname(promptPath), { recursive: true, force: true });
             rmSync(directory, { recursive: true, force: true });
         }
     });

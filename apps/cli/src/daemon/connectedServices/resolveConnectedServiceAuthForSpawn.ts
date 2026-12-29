@@ -1936,7 +1936,7 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
       if (error instanceof ConnectedServiceSpawnCredentialRefreshError) {
         switched = await maybeSwitchGroupAfterSpawnPreflightRefreshFailure({ ...switchContext, error });
       } else if (error instanceof ConnectedServiceSpawnMaterializationError) {
-        switched = await maybeSwitchGroupAfterSpawnMaterializationFailure({ ...switchContext, error, nowMs: nowMs() });
+        switched = await maybeSwitchGroupAfterSpawnMaterializationFailure({ ...switchContext, error, nowMs });
       } else {
         throw error;
       }

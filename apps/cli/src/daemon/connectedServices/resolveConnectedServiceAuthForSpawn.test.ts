@@ -672,16 +672,17 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     });
     const encryption = { type: 'legacy', secret: new Uint8Array(32).fill(7) } as const;
     const credentials = { token: 'happy-token', encryption } satisfies Credentials;
-    const ciphertext = sealAccountScopedBlobCiphertext({
-      kind: 'connected_service_credential', material: encryption, payload: buildRecord('admitted-access'), randomBytes,
+    let revision = 'a';
+    const ciphertext = (token: string) => sealAccountScopedBlobCiphertext({
+      kind: 'connected_service_credential', material: encryption, payload: buildRecord(token), randomBytes,
     });
     const api = {
       readConnectedServiceCredentialHealth: exactProfileCredentialHealth(),
       getConnectedServiceCredentialSealed: async () => ({
-        sealed: { format: 'account_scoped_v1', ciphertext },
+        sealed: { format: 'account_scoped_v1', ciphertext: ciphertext(revision === 'a' ? 'admitted-access' : 'stored-access') },
         metadata: { kind: 'oauth', providerEmail: null, providerAccountId: 'acct', expiresAt },
         revisionSemantics: 'revisioned',
-        credentialRevision: `csr_${'a'.repeat(22)}`,
+        credentialRevision: `csr_${revision.repeat(22)}`,
       }),
     } as unknown as ApiClient;
     const input = {
@@ -693,6 +694,8 @@ describe('resolveConnectedServiceAuthForSpawn', () => {
     const admittedAuth = await admitConnectedServiceAuthForSpawn(input);
     if (!admittedAuth) throw new Error('Expected a resolved credential');
 
+    // A successful refresh publishes the new revision before the spawn reads it back.
+    if (status === 'refreshed' || status === 'not_needed') revision = 'b';
     const spawn = resolveConnectedServiceAuthForSpawn({
       ...input, nativeSource: NEW_CALLER_SPAWN_NATIVE_SOURCE, admittedAuth, materializationKey: 'session-1',
       activeServerDir: await mkdtemp(join(tmpdir(), 'happier-connected-services-server-test-')),
