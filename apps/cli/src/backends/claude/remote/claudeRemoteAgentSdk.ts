@@ -1,3 +1,5 @@
+import { completeClaudeRemoteClear } from './localCommands';
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import type { PendingInputSelection } from '@/agent/runtime/sessionInput/types';
 import type { ClaudeRemoteProviderInput } from './providerPromptAcceptance';
 import {
@@ -391,9 +393,7 @@ export async function claudeRemoteAgentSdk(opts: {
 
     const specialCommand = parseSpecialCommand(initial.message);
     if (specialCommand.type === 'clear') {
-        opts.onCompletionEvent?.('Context was reset');
-        opts.onSessionReset?.();
-        promptSettlements.accept(initial);
+        await completeClaudeRemoteClear(opts, () => promptSettlements.accept(initial));
         return;
     }
 
@@ -998,7 +998,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         return observation.process;
     };
     let nextMessagePump: Promise<void> | null = null;
-    let deferredUntilForegroundTurnEnds: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null = null;
+    let deferredUntilForegroundTurnEnds: ClaudeRemoteProviderInput | null = null;
     const swallowOptionalPromise = async (promise: Promise<void> | null): Promise<void> => {
         if (!promise) return;
         await promise.catch(() => {});
@@ -1587,132 +1587,182 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
             });
 
+        const inputAborted = waitForAbort(abortSignal);
+        const PREPARATION_REJECTED = Symbol('preparation rejected');
+        const prepareInput = async <Result>(
+            selected: ClaudeRemoteProviderInput,
+            prepare: () => Promise<Result>,
+        ) => {
+            try {
+                return await Promise.race([prepare(), inputAborted]);
+            } catch (error) {
+                if (abortSignal.aborted) return ABORTED;
+                const reason = error instanceof ResolvedMentionContextTooLargeError ? 'payload_too_large' : undefined;
+                logger.warnFile('[claudeRemoteAgentSdk] Prompt preparation failed before submission', error);
+                promptSettlements.rejectBeforeEffect(selected, reason);
+                return PREPARATION_REJECTED;
+            }
+        };
+        const endProviderInput = () => {
+            messages.end();
+            try {
+                response?.close?.();
+            } catch {
+                // Runner teardown owns process cleanup even if closing the input fails.
+            }
+        };
+        let selectionLifetime = new AbortController();
+        const retireSelection = () => {
+            selectionLifetime.abort();
+            selectionLifetime = new AbortController();
+        };
+
+        const handleFileCheckpointCommand = async (
+            next: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode>,
+            command: NonNullable<ReturnType<typeof parseCheckpointsCommand> | ReturnType<typeof parseRewindCommand>>,
+        ): Promise<void> => {
+            promptSettlements.accept(next);
+            if (command.type === 'checkpoints') {
+                if (!enableFileCheckpointing) {
+                    opts.onCompletionEvent?.('No checkpoints are available unless file checkpointing is enabled.');
+                    return;
+                }
+
+                if (checkpointIds.length === 0) {
+                    opts.onCompletionEvent?.('No checkpoints have been captured yet.');
+                    return;
+                }
+
+                opts.onCompletionEvent?.(
+                    [
+                        'Available checkpoints (newest first):',
+                        ...checkpointIds
+                            .slice()
+                            .reverse()
+                            .map((id) => `- ${id}`),
+                        '',
+                        'Note: Agent SDK rewind restores files only; it does not rewind the conversation.',
+                        'To rewind: /rewind <checkpoint-id> --confirm',
+                    ].join('\n'),
+                );
+                return;
+            }
+
+            if (!enableFileCheckpointing) {
+                opts.onCompletionEvent?.('Rewind is not available unless file checkpointing is enabled.');
+                return;
+            }
+
+            const checkpointId = command.checkpointId ?? lastCheckpointId;
+            if (!checkpointId) {
+                opts.onCompletionEvent?.('No checkpoint id is available yet. Send a normal message first, then try /rewind again.');
+                return;
+            }
+
+            if (!command.confirmed) {
+                opts.onCompletionEvent?.(
+                    [
+                        'Rewind is a destructive filesystem operation.',
+                        'It restores files to a previous checkpoint and may discard your local file edits.',
+                        '',
+                        'Important: Agent SDK rewind restores files only; it does not rewind the conversation.',
+                        '',
+                        `To confirm, re-run: /rewind ${checkpointId} --confirm`,
+                    ].join('\n'),
+                );
+                return;
+            }
+
+            const result: unknown = await response.rewindFiles?.(checkpointId, undefined);
+            if (result && typeof result === 'object' && 'canRewind' in result && result.canRewind === false) {
+                const error = 'error' in result && typeof result.error === 'string' ? result.error : 'Rewind failed';
+                opts.onCompletionEvent?.(error);
+                return;
+            }
+
+            emitMessage({
+                type: 'system',
+                subtype: 'happier',
+                happierTraceMarker: 'checkpoint-rewind',
+                checkpointId,
+            });
+            recordTraceMarker({ kind: 'checkpoint-rewind', payload: { marker: 'checkpoint-rewind', checkpointId } });
+            opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
+        };
+
         const scheduleNextMessagePump = () => {
             if (nextMessagePump) return;
 
             nextMessagePump = (async () => {
                 try {
                     while (!abortSignal.aborted) {
-                        const nextOrAbort = deferredUntilForegroundTurnEnds ?? await Promise.race([
-                            opts.nextMessage(),
-                            waitForAbort(abortSignal),
+                        const target = selectionLifetime;
+                        const active = foregroundTurnInterruptActive;
+                        const selection: PendingInputSelection = {
+                            signal: AbortSignal.any([abortSignal, target.signal]),
+                            accepts: action => !active || action === 'steer' || action === 'interrupt_and_send',
+                        };
+                        const selected = deferredUntilForegroundTurnEnds ?? await Promise.race([
+                            opts.nextMessage(selection).then(prompt => {
+                                if (prompt) {
+                                    promptSettlements.track(prompt);
+                                    if (abortSignal.aborted) promptSettlements.rejectBeforeEffect(prompt);
+                                }
+                                return prompt;
+                            }),
+                            inputAborted,
                         ]);
                         deferredUntilForegroundTurnEnds = null;
-                        if (nextOrAbort === ABORTED) {
+                        if (selected === ABORTED || abortSignal.aborted) return;
+                        if (!selected) {
+                            if (selection.signal.aborted) continue;
+                            endProviderInput();
                             return;
                         }
-
-                        const next: ClaudeRemoteProviderAcceptedPrompt<EnhancedMode> | null = nextOrAbort;
+                        if (foregroundTurnInterruptActive && selected.pendingProviderAction === undefined) {
+                            deferredUntilForegroundTurnEnds = selected;
+                            return;
+                        }
+                        const staleSteer = () => selected.pendingProviderAction === 'steer'
+                            && (!active || target.signal.aborted || !foregroundTurnInterruptActive);
+                        if (staleSteer()) {
+                            promptSettlements.rejectBeforeEffect(selected, 'steering_unavailable');
+                            continue;
+                        }
+                        const prepare = selected.prepareForProvider;
+                        const finalize = prepare
+                            ? await prepareInput(selected, () => prepare(abortSignal))
+                            : null;
+                        if (finalize === ABORTED || abortSignal.aborted) return;
+                        if (finalize === PREPARATION_REJECTED) continue;
+                        if (staleSteer()) {
+                            promptSettlements.rejectBeforeEffect(selected, 'steering_unavailable');
+                            continue;
+                        }
+                        const next = finalize ? await prepareInput(selected, finalize) : selected;
+                        if (next === ABORTED || abortSignal.aborted) return;
+                        if (next === PREPARATION_REJECTED) continue;
+                        promptSettlements.replaceUnsubmitted(selected, next);
                         if (!next) {
-                            messages.end();
-                            try {
-                                response?.close?.();
-                            } catch {
-                                // ignore
-                            }
+                            endProviderInput();
                             return;
-                        }
-                        promptSettlements.track(next);
-
-                        // The active pump exists only to consume an explicit provider action.
-                        // Preserve an ordinary queued row for the normal post-result turn rather
-                        // than silently turning it into in-flight steering input.
-                        if (foregroundTurnInterruptActive && next.pendingProviderAction === undefined) {
-                            deferredUntilForegroundTurnEnds = next;
-                            return;
-                        }
-
-                        const checkpointsCommand = parseCheckpointsCommand(next.message);
-                        if (checkpointsCommand) {
-                            if (!enableFileCheckpointing) {
-                                opts.onCompletionEvent?.('No checkpoints are available unless file checkpointing is enabled.');
-                                promptSettlements.accept(next);
-                                continue;
-                            }
-
-                            if (checkpointIds.length === 0) {
-                                opts.onCompletionEvent?.('No checkpoints have been captured yet.');
-                                promptSettlements.accept(next);
-                                continue;
-                            }
-
-                            opts.onCompletionEvent?.(
-                                [
-                                    'Available checkpoints (newest first):',
-                                    ...checkpointIds
-                                        .slice()
-                                        .reverse()
-                                        .map((id) => `- ${id}`),
-                                    '',
-                                    'Note: Agent SDK rewind restores files only; it does not rewind the conversation.',
-                                    'To rewind: /rewind <checkpoint-id> --confirm',
-                                ].join('\n'),
-                            );
-                            promptSettlements.accept(next);
-                            continue;
-                        }
-
-                        const rewindCommand = parseRewindCommand(next.message);
-                        if (rewindCommand) {
-                            if (!enableFileCheckpointing) {
-                                opts.onCompletionEvent?.('Rewind is not available unless file checkpointing is enabled.');
-                                promptSettlements.accept(next);
-                                continue;
-                            }
-
-                            const checkpointId = rewindCommand.checkpointId ?? lastCheckpointId;
-                            if (!checkpointId) {
-                                opts.onCompletionEvent?.('No checkpoint id is available yet. Send a normal message first, then try /rewind again.');
-                                promptSettlements.accept(next);
-                                continue;
-                            }
-
-                            if (!rewindCommand.confirmed) {
-                                opts.onCompletionEvent?.(
-                                    [
-                                        'Rewind is a destructive filesystem operation.',
-                                        'It restores files to a previous checkpoint and may discard your local file edits.',
-                                        '',
-                                        'Important: Agent SDK rewind restores files only; it does not rewind the conversation.',
-                                        '',
-                                        `To confirm, re-run: /rewind ${checkpointId} --confirm`,
-                                    ].join('\n'),
-                                );
-                                promptSettlements.accept(next);
-                                continue;
-                            }
-
-                            promptSettlements.accept(next);
-                            const result = await (response as any).rewindFiles?.(checkpointId, undefined);
-                            if (result && typeof result === 'object' && (result as any).canRewind === false) {
-                                const error = typeof (result as any).error === 'string' ? (result as any).error : 'Rewind failed';
-                                opts.onCompletionEvent?.(error);
-                                continue;
-                            }
-
-                            emitMessage({
-                                type: 'system',
-                                subtype: 'happier',
-                                happierTraceMarker: 'checkpoint-rewind',
-                                checkpointId,
-                            } as any);
-                            recordTraceMarker({ kind: 'checkpoint-rewind', payload: { marker: 'checkpoint-rewind', checkpointId } });
-                            opts.onCompletionEvent?.(`Rewound files to checkpoint ${checkpointId}`);
-                            continue;
                         }
 
                         const nextSpecial = parseSpecialCommand(next.message);
-                        if (nextSpecial.type === 'clear') {
-                            opts.onCompletionEvent?.('Context was reset');
-                            opts.onSessionReset?.();
-                            promptSettlements.accept(next);
-                            messages.end();
-                            try {
-                                response?.close?.();
-                            } catch {
-                                // ignore
+                        const localCommand = nextSpecial.type === 'clear' ? { type: 'clear' } as const
+                            : parseCheckpointsCommand(next.message) ?? parseRewindCommand(next.message);
+                        if (localCommand) {
+                            const completesLocalTurn = !foregroundTurnInterruptActive;
+                            if (completesLocalTurn) await opts.onProviderPromptStarted?.();
+                            if (abortSignal.aborted) return;
+                            if (localCommand.type === 'clear') {
+                                await completeClaudeRemoteClear(opts, () => promptSettlements.accept(next));
+                                endProviderInput();
+                                return;
                             }
-                            return;
+                            await handleFileCheckpointCommand(next, localCommand);
+                            if (completesLocalTurn && !foregroundTurnInterruptActive) await opts.onReady();
+                            continue;
                         }
 
                         mode = next.mode;
@@ -1729,6 +1779,11 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             continue;
                         } finally {
                             qualifyingPrompt = null;
+                        }
+                        if (abortSignal.aborted || staleSteer()) {
+                            promptSettlements.rejectBeforeEffect(next, staleSteer() ? 'steering_unavailable' : undefined);
+                            if (abortSignal.aborted) return;
+                            continue;
                         }
                         if (qualifying.cancelled) {
                             // Interrupted before it was sent: it is reported unsent, never delivered late.
@@ -1768,6 +1823,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
 
                         if (pendingProviderAction !== 'steer') {
                             await opts.onBeforeProviderPrompt?.();
+                            retireSelection();
                             resetForegroundTurn();
                         }
                         foregroundTurnInterruptActive = true;
@@ -1795,6 +1851,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             if (didFinalizeTurn) return;
             didFinalizeTurn = true;
             awaitingNextTurnStart = true;
+            retireSelection();
             foregroundTurnInterruptActive = false;
             opts.onInFlightSteerAvailabilityChange?.(false);
             foregroundTaskInterruptId = null;
@@ -1825,6 +1882,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         };
 
         const reconcileRuntimeActivityForResult = async () => {
+            retireSelection();
             foregroundTurnInterruptActive = false;
             opts.onInFlightSteerAvailabilityChange?.(false);
             foregroundTaskInterruptId = null;
@@ -2003,6 +2061,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 ) {
                     awaitingNextTurnStart = false;
                     didFinalizeTurn = false;
+                    retireSelection();
                     resetForegroundTurn();
                     foregroundTurnInterruptActive = true;
                     await opts.onProviderPromptStarted?.();
@@ -2500,7 +2559,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     // The provider answered with an error, not work. The query stays usable
                     // (usage-limit recovery owns any switch); the failed turn is released below.
                 }
-                if (failure && !isRequestedExecutionInterrupt && !isProviderApiErrorResult) opts.onCompletionEvent?.(failure);
+                if (failure && !isRequestedExecutionInterrupt && (retainForeground || !isProviderApiErrorResult)) opts.onCompletionEvent?.(failure);
                 if (!failure && !retainForeground && resultForLatestPrompt && !didFinalizeTurn && !didReleaseTurnForResult) {
                     opts.onResultBoundCompletion?.();
                 }
