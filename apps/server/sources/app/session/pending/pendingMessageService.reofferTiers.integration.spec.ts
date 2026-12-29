@@ -211,6 +211,33 @@ describe("pending delivery reoffer tiers (real SQLite)", () => {
         await expect(db.sessionPendingMessage.count({ where: { sessionId: f.session.id } })).resolves.toBe(2);
     });
 
+    it("converts an expired bound Codex steer to one new turn on release", async () => {
+        const f = await fixture();
+        await f.enqueue("original", { v: 1, kind: "steer_now_bound", bindingId: "B1" });
+        await expect(f.materialize("active_steerable")).resolves.toMatchObject({ message: { providerAction: "steer" } });
+        await f.block("original", "steering_unavailable");
+        await expect(f.materialize()).resolves.toMatchObject({
+            didMaterialize: true, message: { localId: "original", requestedAction: { v: 1, kind: "enqueue" }, providerAction: "send" },
+        });
+        await expect(f.acceptThroughSocket("original", (await f.row("original")).claimedAt!.getTime()))
+            .resolves.toMatchObject({ ok: true, didResolve: true });
+    });
+
+    it("acknowledges a repeated release after a lost response without another mutation", async () => {
+        const f = await fixture();
+        await f.enqueue("original");
+        await f.materialize();
+        const attemptId = (await f.row("original")).claimedAt!.getTime();
+        const release = () => app.inject({
+            method: "POST", url: `/v2/sessions/${f.session.id}/pending/original/delivery/block`,
+            headers: { authorization: `Bearer ${f.token}` }, payload: { reason: "runtime_disposed_before_delivery", attemptId },
+        });
+        expect((await release()).statusCode).toBe(200);
+        const version = (await f.state()).pendingVersion;
+        expect((await release()).statusCode).toBe(200);
+        expect((await f.state()).pendingVersion).toBe(version);
+    });
+
     it("rejects stale release and acceptance after same-ID redispatch", async () => {
         const f = await fixture();
         await f.enqueue("original");

@@ -17,8 +17,12 @@ A quiet producer can still write or acknowledge the input. The watchdog lets
 later rows pass, checks again at twice and four times the initial interval,
 then waits for an event. Neither elapsed time, a failed discovery read nor a
 turn boundary proves the producer died. The relay remembers the runner's
-publisher incarnation across socket reconnects and relay restarts. Only a
-successor runner inherits runner claims. An external handoff belongs to a
+publisher incarnation across socket reconnects and relay restarts. After
+migration the first identified registration supplies the missing incarnation.
+An unidentified registration preserves any recorded value. Registration alone
+never replays a claim. The relay recovers runner claims when the machine reports
+an exit or confirms a stop against the current publisher fence.
+An external handoff belongs to a
 separate producer. A matching transcript retires it, and explicit transport
 uncertainty permits recovery. Neither age nor runner turnover authorizes replay. A Codex steer can still
 receive an exact echo on its original client, thread and turn.
@@ -38,7 +42,14 @@ computes the provider operation from the current foreground state. A replayed
 `steer_now` can steer the active turn. For a replay of `steer_now_bound`, the relay supplies
 the original local ID. Codex binds the replay to the current steerable turn and
 checks that binding again before dispatch. Ordinary bound requests still
-require their original runtime and turn.
+require their original runtime and turn for steering. If Codex refuses an
+expired binding before dispatch, the relay converts that exact claim to
+`enqueue` on release. It keeps its ID and position for a new turn.
+
+A repeated release of an already released row succeeds without another
+mutation. Once the relay grants a newer attempt, the old attempt cannot release
+it. A runner that lost the release response drops its stale intent when it
+receives the newer claim timestamp.
 
 A user can explicitly send any outstanding row as new, including a replay.
 This is a deliberate resend even when the producer might still deliver the
@@ -118,14 +129,16 @@ marks publisher loss: it stops the originating operation while retaining
 unresolved custody. The existing recovery path can reoffer that settlement after
 a connection reclaims publisher status.
 
-Each operation makes at most four settlement attempts with exponential
-backoff. Typed transport retries retain the 60-second cap. Other failures
-start at the smaller of the watchdog delay and 120 seconds. After exhaustion
-the runner sends one attempt-fenced recovery write. A missing durable receipt
-after submission goes through uncertain recovery, which checks for a committed
-copy before replay. A definite pre-effect refusal retains its original reason.
-If that write fails too, the runner holds the intent for reconnect or shutdown.
-No further timer is armed.
+After four failed settlement writes the runner records delivery from the
+provider receipt and keeps retrying the same settlement. Typed transport
+retries retain the 60-second cap. Other failures start at the smaller of the
+watchdog delay and 120 seconds and double up to eight times that initial delay.
+The runner never invents a transcript sequence or reports a confirmed delivery
+as uncertain.
+
+A failed block write has a separate budget of four attempts and one recovery
+write. A definite pre-effect refusal retains its original reason. If the
+recovery write fails, the runner holds the intent for reconnect or shutdown.
 
 Successful settlement or exact committed replay releases that accepted input's
 retained local state. Acceptance already permits later inputs to materialize;
@@ -633,8 +646,8 @@ ready notification, so blocked messages do not suppress completion indefinitely.
 Claude remote capability reports register the runner with the daemon using the
 Happier session ID. The Claude session ID identifies the provider transcript and
 must not replace the daemon's Happier session identity. Otherwise a subsequent
-wake can miss the live runner and attach a second one; replacing the publisher
-turns unresolved delivery claims into `delivery_outcome_uncertain`.
+wake can miss the live runner and attach a second one. The new registration
+alone cannot establish that the previous producer died.
 
 ## Current Queue V2 activation ownership
 

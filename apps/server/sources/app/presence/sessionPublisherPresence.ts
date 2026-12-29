@@ -228,10 +228,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 return { status: "rejected", reason: "revision_overflow" };
             }
 
-            // A new socket fence can belong to the same live runner, even after relay restart.
-            if (!incarnation || incarnation !== session.pendingPublisherIncarnationId) {
-                await reofferInheritedProviderDeliveryClaims({ tx, sessionId: binding.sessionId, now: now() });
-            }
+            // Registration establishes authority, not producer death. In particular the
+            // first registration after migration adopts an existing live publisher.
 
             const activity = await writeSessionRuntimeActivityProjectionInTx({
                 tx,
@@ -251,7 +249,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 },
                 data: {
                     active: true,
-                    pendingPublisherIncarnationId: incarnation ?? null,
+                    pendingPublisherIncarnationId: incarnation ?? session.pendingPublisherIncarnationId,
                     lastActiveAt: committedFence,
                     publisherGeneration,
                     publisherGenerationLastActiveAt: committedFence,
@@ -398,6 +396,13 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         ) {
             return { status: "superseded" };
         }
+        const recoverStoppedRunner = async () => {
+            // Only a machine-confirmed exit or explicit stop proves the producer is gone.
+            // A disconnected socket, presence timeout or replacement registration does not.
+            if (params.authority.kind !== "heartbeat") {
+                await reofferInheritedProviderDeliveryClaims({ tx, sessionId: params.binding.sessionId, now: now() });
+            }
+        };
         if (!session.active) {
             if (
                 params.authority.kind !== "legacy-heartbeat"
@@ -416,6 +421,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 });
                 if (terminalized.count === 0) return { status: "superseded" };
             }
+            await recoverStoppedRunner();
             return { status: "already_inactive" };
         }
         const updated = await tx.session.updateMany({
@@ -436,6 +442,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             data: { active: false, publisherGenerationLastActiveAt: null },
         });
         if (updated.count === 0) return { status: "superseded" };
+        await recoverStoppedRunner();
         const turnResult = params.latestTurnEnd
             ? await applyLatestSessionTurnEndInTx({
                 tx,

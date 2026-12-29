@@ -1504,12 +1504,21 @@ export async function blockPendingDelivery(params: {
                 },
             });
             if (!existing) return { ok: false, error: "not-found" } as const;
+            // A committed release clears claimedAt. A repeated request can acknowledge
+            // this state, but must still pass the attempt fence after redispatch.
+            const requestedAction = PendingRequestedActionV1Schema.safeParse(existing.requestedAction);
+            if (existing.status === "queued" && existing.deliveryState === null && existing.claimedAt === null
+                && (isUnwrittenPendingRelease(reason) || (reason === "conditional_steer_unavailable"
+                    && requestedAction.success && requestedAction.data.kind === "enqueue"))) {
+                return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false } as const;
+            }
             if (params.attemptId !== undefined && existing.claimedAt?.getTime() !== params.attemptId) {
                 return { ok: false, error: "delivery-settlement-conflict" } as const;
             }
 
-            if (reason === "conditional_steer_unavailable") {
-                const requestedAction = PendingRequestedActionV1Schema.safeParse(existing.requestedAction);
+            const expiredBinding = reason === "steering_unavailable" && requestedAction.success
+                && requestedAction.data.kind === "steer_now_bound" && existing.providerAction === "steer";
+            if (reason === "conditional_steer_unavailable" || expiredBinding) {
                 if (
                     existing.status === "queued"
                     && existing.deliveryState === null
@@ -1528,10 +1537,10 @@ export async function blockPendingDelivery(params: {
                     existing.status !== "queued"
                     || existing.deliveryState !== "delivering"
                     || !requestedAction.success
-                    || !isConditionalPendingSteerClaim({
+                    || (!expiredBinding && !isConditionalPendingSteerClaim({
                         requestedAction: requestedAction.data,
                         providerAction: existing.providerAction,
-                    })
+                    }))
                 ) {
                     return { ok: false, error: "delivery-settlement-conflict" } as const;
                 }

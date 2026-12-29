@@ -2381,16 +2381,17 @@ export class ApiSessionClient extends EventEmitter {
                 ) {
                     return;
                 }
-                if (attempt >= MAX_PENDING_OUTCOME_WRITES) {
-                    // A lost durable receipt enters the same one-replay path as a lost transport
-                    // response. The relay checks committed transcript evidence before replaying.
-                    this.providerInputTerminalOutcomeByLocalId.delete(localId);
-                    this.providerInputUncertainLocalIds.add(localId);
-                    this.canonicalPendingDeliveryBlocks.set(localId, {
-                        reason: 'delivery_outcome_uncertain', status: 'pending', failures: MAX_PENDING_OUTCOME_WRITES,
-                    });
-                    await this.blockPendingQueueDeliveryLocalId(localId, 'delivery_outcome_uncertain', { canonicalOnly: true });
-                    return;
+                if (attempt === MAX_PENDING_OUTCOME_WRITES) {
+                    // The provider receipt proves delivery even while the relay is offline.
+                    // Keep settling that receipt without inventing a committed transcript sequence.
+                    this.acceptedProviderInputLocalIds.add(localId);
+                    try {
+                        logger.infoFile('[pendingQueue] delivered by provider receipt, relay settlement pending', {
+                            sessionId: this.sessionId, localId, attemptId: claim.custody.attemptId,
+                        });
+                    } catch {
+                        // Diagnostics cannot interrupt durable settlement.
+                    }
                 }
                 try {
                     attempt += 1;
@@ -2787,7 +2788,8 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private pendingOutcomeWriteRetryDelayMs(failures: number): number {
-        return Math.min(PENDING_CUSTODY_OUTCOME_TIMEOUT_MS, this.pendingCustodyOutcomeTimeoutMs()) * 2 ** Math.max(0, failures - 1);
+        const exponent = Math.max(0, Math.min(failures, MAX_PENDING_OUTCOME_WRITES) - 1);
+        return Math.min(PENDING_CUSTODY_OUTCOME_TIMEOUT_MS, this.pendingCustodyOutcomeTimeoutMs()) * 2 ** exponent;
     }
 
     private needsPendingCustodyOutcomeWrite(localId: string): boolean {
@@ -8207,8 +8209,11 @@ export class ApiSessionClient extends EventEmitter {
             // The relay has released a reversible pre-effect block and claimed the same row
             // again. Until this exact response arrives we still accept a late receipt.
             const previous = this.canonicalPendingDeliveryBlocks.get(materializedMessage.localId);
-            if (previous?.status === 'written' && isReversibleProviderInputBlockReason(previous.reason)
-                && !this.providerInputTerminalOutcomeByLocalId.has(materializedMessage.localId)) {
+            const previousAttempt = this.pendingInputCustody(materializedMessage.localId)?.attemptId;
+            const superseded = previous && previousAttempt !== undefined && materializedMessage.claimedAt != null
+                && materializedMessage.claimedAt > previousAttempt;
+            if ((superseded || (previous?.status === 'written' && isReversibleProviderInputBlockReason(previous.reason)))
+                && this.providerInputTerminalOutcomeByLocalId.get(materializedMessage.localId) !== 'accepted') {
                 this.clearCanonicalPendingDeliveryLocalState(materializedMessage.localId);
                 this.clearAgentQueueDeliveryAttempt(materializedMessage.localId);
             }

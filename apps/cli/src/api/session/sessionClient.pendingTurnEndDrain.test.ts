@@ -6659,7 +6659,27 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     expect(refuse).not.toHaveBeenCalled();
   });
 
-  it.each(['block', 'accepted'] as const)('bounds failed %s writes and backs off before uncertain recovery', async (kind) => {
+  it('dispatches a newer attempt after a release response was lost', async () => {
+    const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
+    await waitForCurrentPendingInputContract(client);
+    providerInputOutcomeObserver(client);
+    const localId = 'lost-release';
+    const delivered = vi.fn();
+    client.onUserMessage(delivered);
+    const claim = createProviderDeliveryMaterializeResult(localId, 2);
+    for (const claimedAt of [123, 124]) {
+      materializeNextMock.mockResolvedValueOnce({ ...claim, message: { ...claim.message, claimedAt } });
+    }
+    await client.materializeNextPendingMessageSafely();
+    blockPendingDeliveryMock.mockRejectedValueOnce(new Error('response lost'));
+    await client.blockPendingMessageDelivery({ localIds: [localId], reason: 'runtime_disposed_before_delivery', providerEffect: 'none' });
+    expect(blockPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({ attemptId: 123 }));
+    await client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' });
+    expect(client.pendingInputCustody(localId)?.attemptId).toBe(124);
+    expect(delivered).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['block', 'accepted'] as const)('bounds failed %s writes and preserves provider evidence', async (kind) => {
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 1, pendingVersion: 1 });
     await waitForCurrentPendingInputContract(client);
     providerInputOutcomeObserver(client);
@@ -6677,7 +6697,16 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(240_000);
     expect.soft(writes).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(3_600_000);
-    expect(writes).toHaveBeenCalledTimes(kind === 'accepted' ? 4 : 5);
+    if (kind === 'accepted') {
+      expect(blockPendingDeliveryMock).not.toHaveBeenCalled();
+      expect(client.hasPendingProviderInputAcceptance(localId)).toBe(true);
+      expect(writes.mock.calls.length).toBeGreaterThan(4);
+      writes.mockResolvedValueOnce({ didResolve: true });
+      await vi.advanceTimersByTimeAsync(960_000);
+      expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(false);
+      return;
+    }
+    expect(writes).toHaveBeenCalledTimes(5);
     for (const [request] of writes.mock.calls) expect(request).toMatchObject({ localId, attemptId: 123 });
     expect(blockPendingDeliveryMock).toHaveBeenCalledWith(expect.objectContaining({
       localId, attemptId: 123, reason: 'delivery_outcome_uncertain',

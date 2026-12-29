@@ -54,9 +54,28 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             };
             return materializeNextPendingMessageForCurrentPublisher(params);
         };
-        return { session, common, binding, trustedPublisherFence, enqueue, materialize };
+        return { session, common, binding, trustedPublisherFence, enqueue, materialize, presence };
     }
-    it("preserves a live claim across socket and relay replacement and recovers on runner turnover", async () => {
+    it.each(["legacy", "adopt", "missing"])("keeps live custody on %s registration across relay restart", async (mode) => {
+        const incarnation = randomUUID();
+        const f = await fixture(mode === "missing" ? incarnation : undefined);
+        await f.enqueue("live");
+        await expect(f.materialize()).resolves.toMatchObject({ didMaterialize: true });
+        for (let i = 0; i < 2; i++) {
+            const presence = createSessionPublisherPresence();
+            const socket = {};
+            if (mode === "adopt") presence.bindPublisherIncarnation({ socket, publisherIncarnationId: incarnation });
+            await expect(presence.registerPublisher({
+                socket, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+            })).resolves.toMatchObject({ status: "registered" });
+            expect(await db.sessionPendingMessage.findMany({ where: { sessionId: f.session.id } }))
+                .toMatchObject([{ localId: "live", deliveryState: "delivering" }]);
+        }
+        if (mode !== "legacy") expect((await db.session.findUniqueOrThrow({ where: { id: f.session.id } }))
+            .pendingPublisherIncarnationId).toBe(incarnation);
+    });
+
+    it("keeps a live claim through registration and recovers only on confirmed runner exit", async () => {
         const incarnation = randomUUID();
         const f = await fixture(incarnation);
         await f.enqueue("live");
@@ -68,13 +87,16 @@ describe("materialization never holds later input behind a held head (SQLite)", 
             await expect(presence.registerPublisher({
                 socket, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
             })).resolves.toMatchObject({ status: "registered" });
+            return presence;
         };
         const queued = () => db.sessionPendingMessage.findMany({
             where: { sessionId: f.session.id, status: "queued" },
             select: { localId: true, originalLocalId: true, deliveryState: true },
         });
-        await register(incarnation);
+        const current = await register(incarnation);
         expect(await queued()).toEqual([{ localId: "live", originalLocalId: null, deliveryState: "delivering" }]);
+        await expect(current.retireExitedPublisher({ binding: f.binding, publisherIncarnationId: incarnation }))
+            .resolves.toMatchObject({ status: "closed" });
         await register(randomUUID());
         expect(await queued()).toEqual([{
             localId: derivePendingSendAsNewLocalId(f.session.id, "live"), originalLocalId: "live", deliveryState: null,
@@ -83,7 +105,8 @@ describe("materialization never holds later input behind a held head (SQLite)", 
 
 
     it.each(["publisher turnover", "unwritten release"] as const)("preserves FIFO through %s after two claims", async (recovery) => {
-        const f = await fixture(randomUUID());
+        const incarnation = randomUUID();
+        const f = await fixture(incarnation);
         await f.enqueue("A");
         await f.enqueue("B");
         await expect(f.materialize()).resolves.toMatchObject({ message: { localId: "A" } });
@@ -91,6 +114,8 @@ describe("materialization never holds later input behind a held head (SQLite)", 
         await f.enqueue("C");
         let trustedPublisherFence = f.trustedPublisherFence;
         if (recovery === "publisher turnover") {
+            await expect(f.presence.retireExitedPublisher({ binding: f.binding, publisherIncarnationId: incarnation }))
+                .resolves.toMatchObject({ status: "closed" });
             const registered = await createSessionPublisherPresence().registerPublisher({
                 socket: {}, binding: f.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
             });
