@@ -1,3 +1,4 @@
+import { PushableAsyncIterable } from '@/utils/PushableAsyncIterable';
 import { createDeferred } from '@/testkit/async/deferred';
 import { describe, expect, it, vi } from 'vitest';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -321,8 +322,30 @@ function createInputQueue(bindPendingBatchRiders?: () => void) {
     return { queue, consumer };
 }
 
+const readResult = { type: 'user', session_id: 'native', parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read', content: 'ok' }] } };
+
+// Keep consuming SDK input while the provider emits results. In particular, a duplicate
+// submitted by the next idle selector must be visible even after the expected echoes.
+function watchPrompts(input: AsyncIterator<SDKUserMessage>, stop: Promise<void>, received: unknown[]) {
+    const pending = new PushableAsyncIterable<SDKUserMessage>();
+    void (async () => {
+        for (;;) {
+            const step = await Promise.race([input.next(), stop]);
+            if (!step || step.done) break;
+            received.push(step.value.message.content);
+            pending.push(step.value);
+        }
+        pending.end();
+    })().catch(error => pending.setError(error));
+    return async () => {
+        const step = await pending.next();
+        return step.done ? null : step.value;
+    };
+}
+
 describe('queued input after the main Claude result', () => {
-    it.each(['tool turn', 'delayed earlier result', 'background agent'])('releases ordinary input after %s', async (scenario) => {
+    it.each(['tool turn', 'delayed earlier result', 'background agent', 'folded steer'])('releases ordinary input after %s', async (scenario) => {
         const harness = createComposedHarness();
         const session_id = 'native';
         const root = { session_id, parent_tool_use_id: null };
@@ -330,7 +353,8 @@ describe('queued input after the main Claude result', () => {
         const result = { ...root, type: 'result', subtype: 'success', stop_reason: 'end_turn', queued_turn_count: 0 };
         const controller = new AbortController();
         const ready = vi.fn();
-        const delivered = vi.fn();
+        const delivered: unknown[] = [];
+        const accepted: string[] = [];
         const boundary = createDeferred<void>();
         const resume = createDeferred<void>();
         let reads = 0;
@@ -344,25 +368,34 @@ describe('queued input after the main Claude result', () => {
                 yield { type: 'system', subtype: 'init', session_id };
                 if (scenario === 'background agent') yield { type: 'system', subtype: 'task_started', task_id: 'child', session_id };
                 const latest = scenario === 'background agent' ? first : await input.next();
-                if (latest.done) throw new Error('missing prompt');
-                if (scenario !== 'background agent') {
+                if (first.done || latest.done) throw new Error('missing prompt');
+                const read = watchPrompts(input, stop.promise, delivered);
+                if (scenario === 'folded steer') {
+                    yield first.value;
+                    yield latest.value;
+                    yield result;
+                } else if (scenario !== 'background agent') {
                     // An unattributed boundary reaches the ordered loop after a steer was submitted.
                     yield result;
                     yield { type: 'system', subtype: 'status', session_id, status: null };
                     await resume.promise;
                     yield start;
                     if (scenario === 'tool turn') {
-                        yield { ...root, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tool', name: 'Read', input: {} }] } };
+                        yield readTool;
+                        yield readResult;
                     }
                 }
-                yield { ...result, user_message_uuid: latest.value.uuid };
+                if (scenario !== 'folded steer') yield { ...result, user_message_uuid: latest.value.uuid };
                 if (scenario === 'background agent') {
                     yield { ...start, parent_tool_use_id: 'child' };
                     yield { ...start, isSidechain: true };
                     yield { ...root, isSidechain: true, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'child-tool', name: 'Read', input: {} }] } };
                 }
-                const next = await Promise.race([input.next(), stop.promise]);
-                if (next && !next.done) delivered(next.value.message.content);
+                const next = await read();
+                if (!next) return;
+                yield next;
+                yield { ...result, user_message_uuid: next.uuid };
+                await stop.promise;
             },
             close() {},
         })) as unknown as CreateQuery;
@@ -371,14 +404,15 @@ describe('queued input after the main Claude result', () => {
             signal: controller.signal, createQuery, ...harness.runnerCallbacks,
             canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
             onSessionFound() {}, onReady: ready,
+            onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
             onMessage(message) {
                 if (message.type === 'system' && String(message.subtype) === 'status') {
                     boundary.resolve();
                 }
             },
             nextMessage: async (selection) => {
-                if (++reads === 1) return { message: 'initial', mode: makeMode() };
-                if (reads === 2 && scenario !== 'background agent') return { message: 'follow-up', mode: makeMode(), pendingProviderAction: 'steer' };
+                if (++reads === 1) return { message: 'initial', mode: makeMode(), userMessageLocalIds: ['A'] };
+                if (reads === 2 && scenario !== 'background agent') return { message: 'follow-up', mode: makeMode(), userMessageLocalIds: ['B'], pendingProviderAction: 'steer' };
                 if (reads === (scenario === 'background agent' ? 2 : 3)) {
                     queue.pushClaimed('ordinary', makeMode(), {
                         userMessageLocalId: 'ordinary', providerAcceptancePending: true, pendingProviderAction: 'send',
@@ -389,15 +423,16 @@ describe('queued input after the main Claude result', () => {
             },
         });
         try {
-            if (scenario !== 'background agent') {
+            if (scenario !== 'background agent' && scenario !== 'folded steer') {
                 await boundary.promise;
                 expect(ready).not.toHaveBeenCalled();
                 expect(queue.claimedRowLocalIds()).toEqual(['ordinary']);
                 resume.resolve();
             }
-            await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith([{ type: 'text', text: 'ordinary' }]));
-            expect(ready).toHaveBeenCalledTimes(1);
-            expect(delivered).toHaveBeenCalledTimes(1);
+            await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(2));
+            expect(delivered).toEqual([[{ type: 'text', text: 'ordinary' }]]);
+            expect(accepted).toEqual(scenario === 'folded steer' ? ['A', 'B', 'ordinary']
+                : scenario === 'background agent' ? ['A', 'ordinary'] : ['B', 'ordinary']);
         } finally {
             resume.resolve();
             controller.abort();
@@ -413,6 +448,7 @@ it('feeds both conditional sends claimed at idle into a live SDK turn before its
     const stop = createDeferred<void>();
     const accepted: string[] = [];
     const received: unknown[] = [];
+    const complete = createDeferred<void>();
     const ready = vi.fn();
     const mode = makeMode();
     let initial = true;
@@ -427,12 +463,17 @@ it('feeds both conditional sends claimed at idle into a live SDK turn before its
                     pendingRequestedAction: { v: 1, kind: 'steer_if_active' },
                 });
             }
+            const read = watchPrompts(input, stop.promise, received);
+            const ids: string[] = [];
             for (let i = 0; i < 2; i++) {
-                const step = await Promise.race([input.next(), stop.promise]);
-                if (!step || step.done) return;
-                received.push(step.value.message.content);
-                yield step.value;
+                const step = await read();
+                if (!step) return;
+                if (!step.uuid) throw new Error('missing submitted prompt UUID');
+                ids.push(step.uuid);
+                yield step;
             }
+            await complete.promise;
+            yield { ...terminal, user_message_uuids: ids };
             await stop.promise;
         },
         close() {},
@@ -451,8 +492,14 @@ it('feeds both conditional sends claimed at idle into a live SDK turn before its
         await vi.waitFor(() => expect(accepted).toEqual(['first', 'second']));
         expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
         expect(ready).not.toHaveBeenCalled();
+        complete.resolve();
+        const previous = ready.mock.calls.length;
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(previous + 1));
+        expect(accepted).toEqual(['first', 'second']);
+        expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
         expect(queue.size()).toBe(0);
     } finally {
+        complete.resolve();
         controller.abort();
         stop.resolve();
         await runner;
@@ -472,6 +519,7 @@ it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a
     const stop = createDeferred<void>();
     const accepted: string[] = [];
     const received: unknown[] = [];
+    const complete = createDeferred<void>();
     const mode = makeMode();
     const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
         async *[Symbol.asyncIterator]() {
@@ -481,16 +529,23 @@ it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a
             yield terminal;
             await Promise.race([reconciling.promise, stop.promise]);
             yield readTool;
+            const read = watchPrompts(input, stop.promise, received);
+            const ids: string[] = [];
             for (let i = 0; i < 2; i++) {
                 if (i === 1 && kind === 'enqueue') {
                     await finishTool.promise;
-                    yield terminal;
+                    yield readResult;
+                    yield { ...terminal, user_message_uuids: [...ids] };
                 }
-                const step = await Promise.race([input.next(), stop.promise]);
-                if (!step || step.done) return;
-                received.push(step.value.message.content);
-                yield step.value;
+                const step = await read();
+                if (!step) return;
+                if (!step.uuid) throw new Error('missing submitted prompt UUID');
+                ids.push(step.uuid);
+                yield step;
             }
+            await complete.promise;
+            if (kind !== 'enqueue') yield readResult;
+            yield { ...terminal, user_message_uuids: ids };
             await stop.promise;
         },
         close() {},
@@ -529,8 +584,14 @@ it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a
         expect(ready).toHaveBeenCalledTimes(kind === 'enqueue' ? 2 : 1);
         expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
         expect(bind).not.toHaveBeenCalled();
+        complete.resolve();
+        const previous = ready.mock.calls.length;
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(previous + 1));
+        expect(accepted).toEqual(['first', 'second']);
+        expect(received).toEqual(['first', 'second'].map(text => [{ type: 'text', text }]));
         expect(queue.size()).toBe(0);
     } finally {
+        complete.resolve();
         controller.abort();
         finishTool.resolve();
         stop.resolve();
@@ -538,7 +599,7 @@ it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a
     }
 });
 
-it.each(['before admission', 'before terminal', 'before dequeue', 'during preparation'])('protects a Read starting %s from SDK pending recovery', async timing => {
+it.each(['before admission', 'with ingress ahead', 'before terminal', 'before dequeue', 'during preparation'])('protects a Read starting %s from SDK pending recovery', async timing => {
     const { queue, consumer } = createInputQueue();
     const controller = new AbortController();
     const stop = createDeferred<void>();
@@ -548,6 +609,12 @@ it.each(['before admission', 'before terminal', 'before dequeue', 'during prepar
     const interrupt = vi.fn(async () => {});
     const accepted: string[] = [];
     const mode = makeMode();
+    const ahead = timing === 'with ingress ahead';
+    const earlyResult = timing === 'before terminal' || ahead;
+    const drained = createDeferred<void>();
+    const events: string[] = [];
+    const ready = vi.fn(() => { events.push('ready'); });
+    const received: unknown[] = [];
     const recoverFirst = timing === 'during preparation' || timing === 'before dequeue';
     const checkedTerminal = createDeferred<void>();
     let available = false;
@@ -564,16 +631,27 @@ it.each(['before admission', 'before terminal', 'before dequeue', 'during prepar
             const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
             await input.next();
             yield { type: 'system', subtype: 'init', session_id: root.session_id };
-            if (timing === 'before terminal') yield readTool;
+            const read = watchPrompts(input, stop.promise, received);
+            if (earlyResult) {
+                enqueue();
+                if (ahead) yield { ...root, type: 'stream_event', event: {
+                    type: 'content_block_start', index: 0, content_block: readTool.message.content[0],
+                } };
+                yield readTool;
+            }
             yield terminal;
             yield { ...root, type: 'system', subtype: 'status', status: null };
+            if (timing === 'before admission') await checkedTerminal.promise;
             if (recoverFirst) await Promise.race([prepare.promise, stop.promise]);
-            if (timing !== 'before terminal') yield readTool;
-            await finishTool.promise;
-            yield { ...root, type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read', content: 'ok' }] } };
-            if (timing !== 'before terminal') yield terminal;
-            const step = await Promise.race([input.next(), stop.promise]);
-            if (step && !step.done) yield step.value;
+            if (!earlyResult) yield readTool;
+            if (!ahead) await finishTool.promise;
+            yield readResult;
+            drained.resolve();
+            if (!earlyResult) yield terminal;
+            const step = await read();
+            if (!step) return;
+            yield step;
+            yield { ...terminal, user_message_uuid: step.uuid };
             await stop.promise;
         },
         interrupt, close() {},
@@ -582,8 +660,15 @@ it.each(['before admission', 'before terminal', 'before dequeue', 'during prepar
     let admitted = false;
     const runner = claudeRemoteAgentSdk({
         sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
-        signal: controller.signal, createQuery, onReady() {}, onSessionFound() {},
+        signal: controller.signal, createQuery, onReady: ready, onSessionFound() {},
+        ...(ahead ? { streamedTranscriptWriter: {
+            flushAll: async ({ reason }: { reason: string }) => {
+                if (reason === 'tool-call-boundary') await drained.promise;
+                return null;
+            },
+        } as never } : {}),
         onMessage(message) {
+            if (message.type === 'user') events.push('tool result');
             if (message.type === 'assistant') toolStarted.resolve();
             if (message.type === 'system' && String(message.subtype) === 'status') checkedTerminal.resolve();
         },
@@ -601,7 +686,7 @@ it.each(['before admission', 'before terminal', 'before dequeue', 'during prepar
                 }
             }
             const batch = await consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
-            if (!batch) return null;
+            if (!batch || earlyResult) return batch;
             return { ...batch, prepareForProvider: async () => {
                 prepare.resolve();
                 await toolStarted.promise;
@@ -613,17 +698,27 @@ it.each(['before admission', 'before terminal', 'before dequeue', 'during prepar
         await checkedTerminal.promise;
         if (recoverFirst) await vi.waitFor(() => expect(admitted).toBe(true));
         await toolStarted.promise;
-        if (!recoverFirst) {
-            enqueue();
+        if (!recoverFirst && !ahead) {
+            if (!earlyResult) enqueue();
             expect(admit()).toMatchObject({ ok: false, status: 'not_safe' });
         }
-        expect(available).toBe(false);
-        expect(accepted).toEqual([]);
+        if (earlyResult && !ahead) {
+            expect.soft(ready).not.toHaveBeenCalled();
+            expect(received).toEqual([]);
+        }
+        if (!ahead) {
+            expect(available).toBe(false);
+            expect(accepted).toEqual([]);
+        }
         finishTool.resolve();
-        await vi.waitFor(() => expect(accepted).toEqual(['waiting']));
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(earlyResult ? 2 : 3));
+        if (earlyResult) expect(events).toEqual(['tool result', 'ready', 'ready']);
+        expect(accepted).toEqual(['waiting']);
+        expect(received).toEqual([[{ type: 'text', text: 'waiting' }]]);
         expect(interrupt).not.toHaveBeenCalled();
         expect(queue.size()).toBe(0);
     } finally {
+        drained.resolve();
         controller.abort();
         toolStarted.resolve();
         finishTool.resolve();
