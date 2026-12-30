@@ -93,7 +93,13 @@ export default defineConfig({
         }
     },
     resolve: {
-        alias: [...workspacePackageAliases, { find: '@', replacement: resolve('./src') }],
+        alias: [...workspacePackageAliases, { find: '@', replacement: resolve('./src'),
+            // Contract tests import the relay materializer, whose @ paths belong to the server.
+            customResolver(source, importer, options) {
+                const server = resolve('../server/sources')
+                return this.resolve(importer?.startsWith(server + '/') ? source.replace(resolve('./src'), server) : source, importer, options)
+            },
+        }],
     },
     plugins: [workspacePackageSourcesPlugin, custodyFaults],
 })

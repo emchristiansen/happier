@@ -663,7 +663,9 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       .resolves.toEqual({ type: 'retryable_transport' });
   });
 
-  it('selects only the released adapter from the identical old-server contract result', async () => {
+  it.each([false, true])('delivers released input once with replacement during lookup: %s', async (replace) => {
+    const delivered: unknown[] = [];
+    const original: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       features: { sharing: { pendingQueueV2: { enabled: true } } },
       capabilities: {},
@@ -671,6 +673,10 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     vi.spyOn(axios, 'get').mockImplementation(async (url) => {
       if (!String(url).includes('/messages/by-local-id/released-local-1')) {
         throw new Error(`Unexpected HTTP GET in released adapter test: ${String(url)}`);
+      }
+      if (replace) {
+        client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
+        client.onUserMessage(message => delivered.push(message));
       }
       sessionSocketStub!.trigger('update', {
         id: 'released-materialization-pending-hint', seq: 1, createdAt: 1,
@@ -714,8 +720,8 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     const contract = (client as any).sessionSyncPendingInputServerContract;
     expect(contract.mode).toBe('released_server_v0_2_1');
     expect(setServerContractMock.mock.calls[0]?.[0]).toBe(contract);
-    const delivered: unknown[] = [];
-    client.onUserMessage((message) => delivered.push(message));
+    providerInputOutcomeObserver(client);
+    client.onUserMessage(message => (replace ? original : delivered).push(message));
 
     await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' }))
       .resolves.toMatchObject({
@@ -724,6 +730,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         seq: 8,
       });
     expect(materializeNextMock).not.toHaveBeenCalled();
+    expect(original).toEqual([]);
     expect(delivered).toHaveLength(1);
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
   });
@@ -5070,7 +5077,9 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
 
   it.each([
     { configured: undefined, timeoutMs: 120_000 },
-    { configured: '1000', timeoutMs: 60_000 },
+    { configured: '59999', timeoutMs: 60_000 },
+    { configured: '60000', timeoutMs: 60_000 },
+    { configured: '60001', timeoutMs: 60_001 },
   ])('expires unbound custody after $timeoutMs ms and permits a later claim', async ({ configured, timeoutMs }) => {
     vi.stubEnv('HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', configured);
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 2, pendingVersion: 1 });

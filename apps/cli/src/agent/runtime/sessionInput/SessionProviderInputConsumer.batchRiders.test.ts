@@ -30,6 +30,27 @@ function session(overrides: Partial<SessionProviderInputConsumerSession> = {}): 
 }
 
 describe('SessionProviderInputConsumer claimed-row batches', () => {
+  it('retries a stale claim without a wake before returning a short group', async () => {
+    const queue = queueWithClaimedRows(1);
+    let attempts = 0;
+    const consumer = createSessionProviderInputConsumer({
+      messageQueue: queue,
+      session: session({
+        bindPendingBatchRiders: vi.fn(),
+        materializeNextPendingMessageSafely: async () => {
+          if (++attempts <= 2) return { type: 'deferred', reason: 'pending_version_mismatch' };
+          if (attempts > 3) return { type: 'no_pending' };
+          queue.push('second', { id: 'mode' }, {
+            userMessageLocalId: 'l1', providerAcceptancePending: true,
+            pendingProviderAction: 'send', pendingRequestedAction: { v: 1, kind: 'enqueue' },
+          });
+          return { type: 'materialized', localId: 'l1', seq: null, content: null };
+        },
+      }),
+    });
+    const batch = await consumer.waitForNextInput({ abortSignal: new AbortController().signal });
+    expect(batch?.riderLocalIds).toEqual(['l1']);
+  });
   it('binds the riders to the carrier before handing the batch to the provider loop', async () => {
     const bindPendingBatchRiders = vi.fn();
     const consumer = createSessionProviderInputConsumer({

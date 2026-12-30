@@ -64,8 +64,11 @@ from a timeout or hold the rest of the queue behind a quiet claim.
 
 Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and concatenates the messages "in some sort of structure where it's clear that they're concatenated".
 
-- **Claiming.** The input consumer claims one row, then keeps claiming one row at a time while the next row could still join the batch the local queue would deliver next (`extendClaimedRowBatch`).
-  The server hands out the oldest eligible row each time, so a batch is oldest first and what is over a limit stays queued on the server.
+- **Claiming.** Ready drains and waits request an ordered group of eligible sends in one transaction.
+  A server that omits riders still supports one-row claims through `extendClaimedRowBatch`.
+  The runner captures the producer generation before reconciling custody and checks it before claiming and before each handoff.
+  Every row gets its own custody handle. If a callback fails before submission, the next claim rejoins the failed send and its unhanded suffix in FIFO order under their original IDs.
+  The v0.2.1 relay commits before returning the message. After a producer change on the same live socket, the current registration receives that committed message once.
   Rows the runner holds undispatched for the batch are named in `batchHeldLocalIds` and do not hold back the next claim; any other unaccepted claim still does.
 - **Limits.** At most 16 rows and 65,536 bytes of rendered batch text (`pendingQueueBatchConstants.ts`).
   The first row is always taken, so one row over the byte cap goes alone, whole.
@@ -84,8 +87,7 @@ Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and con
   A row that changes the permission mode starts a new batch, and its batch applies the mode once.
   A batch that cannot reach the turn before any provider effect is unbound and each row takes its own fallback; a batch refused after that point is blocked through its carrier, so every rider returns to Pending with it.
 - **Steers into an active Codex turn** are not batched by the runner: Codex queues each `turn/steer` as pending input on the running turn and takes all of it into history before its next model request (openai/codex `rust-v0.172.0`, `codex-rs/core/src/session/turn.rs:546-570`, `codex-rs/core/src/session/input_queue.rs:442-460`, `:481-512`), so every steer waiting at that boundary reaches the model together.
-- **Repeats.** Delivery stays at least once.
-  A crash between the provider effect and receipt persistence can leave some rows uncertain. The relay re-offers only those rows.
+- **Recovery.** A crash between the provider effect and receipt persistence can leave several rows uncertain. The relay re-offers only those rows, with one automatic replay per original row.
 
 ## Exact Codex steering (development)
 

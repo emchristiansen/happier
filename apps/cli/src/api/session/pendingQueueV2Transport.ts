@@ -9,6 +9,7 @@ import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBas
 import { createSocketAckError, emitSocketWithAck } from '@/session/transport/shared/socketAck';
 import {
     TIMEOUT_FLOOR_MS,
+    PENDING_QUEUE_BATCH_MAX_MESSAGES,
     ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
     AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
@@ -57,6 +58,7 @@ export type PendingQueueMaterializedMessage = {
 };
 
 export type PendingQueueMaterializeNextResult = {
+    riders?: PendingQueueMaterializedMessage[];
     didMaterialize: boolean;
     localId: string | null;
     didWrite: boolean;
@@ -163,7 +165,7 @@ export type PendingQueueWriteBody = Readonly<(
 }>>;
 
 type PendingQueueSocketMaterializeResult =
-    | { ok: true; didMaterialize: true; localId: string | null; didWrite: boolean; message: PendingQueueMaterializedMessage | null; providerDeliveryContractInvalid?: boolean; pendingQueueState?: KnownPendingQueueState; runtimeActivityNotice?: Readonly<{ id: string; message: string }> }
+    | { ok: true; didMaterialize: true; riders?: PendingQueueMaterializedMessage[]; localId: string | null; didWrite: boolean; message: PendingQueueMaterializedMessage | null; providerDeliveryContractInvalid?: boolean; pendingQueueState?: KnownPendingQueueState; runtimeActivityNotice?: Readonly<{ id: string; message: string }> }
     | { ok: true; didMaterialize: false; pendingQueueState?: KnownPendingQueueState; deferredReason?: PendingQueueMaterializeDeferredReason; retryAfterMs?: number; deliveryState?: PendingMaterializationDeliveryState | null }
     | { ok: false; error: unknown };
 
@@ -187,6 +189,7 @@ export type ReleasedServerV021MaterializeAck =
     }>;
 
 type PendingMaterializePayload = Readonly<{
+    claimBatch?: boolean;
     sid: string;
     requestedLocalId?: string;
     pendingVersion?: number;
@@ -330,6 +333,7 @@ function readPendingMaterializePayload(payload: unknown): PendingMaterializePayl
     const expectedRuntimeActivityRevision = record.expectedRuntimeActivityRevision;
     return {
         sid: record.sid,
+        ...(record.claimBatch === true ? { claimBatch: true } : {}),
         ...(record.requestedLocalId === undefined
             ? {}
             : { requestedLocalId: requirePendingLocalId(record.requestedLocalId) }),
@@ -1357,6 +1361,7 @@ async function postPendingQueueV2DeliveryAction(params: {
 }
 
 async function tryMaterializeNextViaSocket(params: {
+    claimBatch?: boolean;
     socket: Socket<ServerToClientEvents, ClientToServerEvents>;
     sessionId: string;
     requestedLocalId?: string;
@@ -1373,6 +1378,7 @@ async function tryMaterializeNextViaSocket(params: {
             socket: createPendingMaterializeAckSocket(params.socket),
             event: params.requestedLocalId ? 'pending-materialize-exact-v1' : 'pending-materialize-next',
             payload: {
+                ...(params.claimBatch && !params.requestedLocalId ? { claimBatch: true } : {}),
                 sid: params.sessionId,
                 ...(params.requestedLocalId ? { requestedLocalId: requirePendingLocalId(params.requestedLocalId) } : {}),
                 ...(typeof params.expectedPendingVersion === 'number'
@@ -1458,7 +1464,33 @@ async function tryMaterializeNextViaSocket(params: {
                 rawMessageRecord: readRawMaterializedMessageRecordFromAck(rawAck),
             });
         const runtimeActivityNotice = readRuntimeActivityNotice(rawAck);
-        return { ok: true, didMaterialize: true, localId, didWrite, message: providerDeliveryContractInvalid ? null : message, ...(providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}), ...(pendingQueueState ? { pendingQueueState } : {}), ...(runtimeActivityNotice ? { runtimeActivityNotice } : {}) };
+        let riders: PendingQueueMaterializedMessage[] | undefined;
+        if (rawAck.riders !== undefined) {
+            const malformed = () => new PendingQueueMaterializationTransportAmbiguousError(
+                new Error('Invalid pending claim batch'), 'malformed_ack',
+            );
+            if (!params.claimBatch || params.requestedLocalId || providerDeliveryContractInvalid || didWrite
+                || !Array.isArray(rawAck.riders) || rawAck.riders.length >= PENDING_QUEUE_BATCH_MAX_MESSAGES) throw malformed();
+            const seen = new Set([localId]);
+            riders = rawAck.riders.map((raw: unknown) => {
+                const ack = { message: raw, deliveryState: rawAck.deliveryState };
+                const rider = readMaterializedMessageFromAck(ack);
+                if (!rider?.localId || seen.has(rider.localId) || rider.providerAction !== message?.providerAction
+                    || !isProviderDeliveryMaterializationValid({
+                        didWrite, didWriteExplicitFalse, message: rider, localId: rider.localId,
+                        rawMessageRecord: readRawMaterializedMessageRecordFromAck(ack),
+                    })) throw malformed();
+                seen.add(rider.localId);
+                return rider;
+            });
+        }
+        return {
+            ok: true, didMaterialize: true, localId, didWrite, message: providerDeliveryContractInvalid ? null : message,
+            ...(riders ? { riders } : {}),
+            ...(providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}),
+            ...(pendingQueueState ? { pendingQueueState } : {}),
+            ...(runtimeActivityNotice ? { runtimeActivityNotice } : {}),
+        };
     } catch (error) {
         if (isAuthenticationError(error)) {
             throw error;
@@ -1594,6 +1626,7 @@ export async function materializeNextPendingQueueV2MessageOnReleasedServer(param
 }
 
 export async function materializeNextPendingQueueV2Message(params: {
+    claimBatch?: boolean;
     token: string;
     sessionId: string;
     socket?: Socket<ServerToClientEvents, ClientToServerEvents> | null;
@@ -1625,6 +1658,7 @@ export async function materializeNextPendingQueueV2Message(params: {
     }
     const socketRes = connectedSocket
         ? await tryMaterializeNextViaSocket({
+            claimBatch: params.claimBatch,
             socket: connectedSocket,
             sessionId: params.sessionId,
             requestedLocalId: params.requestedLocalId,
@@ -1679,6 +1713,7 @@ export async function materializeNextPendingQueueV2Message(params: {
         localId: res.localId,
         didWrite: res.didWrite,
         message: res.message,
+        ...('riders' in res && res.riders ? { riders: res.riders } : {}),
         ...(res.providerDeliveryContractInvalid ? { providerDeliveryContractInvalid: true } : {}),
         ...(res.pendingQueueState ? { pendingQueueState: res.pendingQueueState } : {}),
         ...(res.runtimeActivityNotice ? { runtimeActivityNotice: res.runtimeActivityNotice } : {}),
