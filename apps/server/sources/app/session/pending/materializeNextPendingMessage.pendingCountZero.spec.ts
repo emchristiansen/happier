@@ -192,7 +192,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
 
     it.each(["/clear", "é".repeat(32_760)])("leaves a command or rendered byte overflow and its successors queued", async (text) => {
         vi.stubEnv("HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY", "optional");
-        onTestFinished(() => vi.unstubAllEnvs());
+        onTestFinished(() => { vi.unstubAllEnvs(); });
         selectedSessionRow = sessionRow({ encryptionMode: "plain", pendingCount: 3 });
         txSessionFindUniqueOrThrow.mockResolvedValue(selectedSessionRow);
         setQueuedPendingRows(["first", text, "last"].map((value, index) => pendingRow("enqueue", {
