@@ -667,10 +667,56 @@ describe('sync.fetchMessages server-scoped known-session checks', () => {
             expect(storage.getState().sessionPending[sessionId]?.messages.map((message) => message.text)).toEqual(['current read']);
         } finally {
             gate.resolve();
-            await oldRead;
-            sync.encryption = originalEncryption;
+            try {
+                if (retiredOwner === 'active generation') {
+                    await expect(oldRead).rejects.toThrow('Pending queue owner scope changed');
+                } else {
+                    await oldRead;
+                }
+            } finally {
+                sync.encryption = originalEncryption;
+            }
         }
         expect(storage.getState().sessionPending[sessionId]?.messages.map((message) => message.text)).toEqual(['current read']);
+    });
+
+    it.each(['credentials', 'response'] as const)('retires a scoped pending read on reset during %s without a replacement read', async (delay) => {
+        const sessionId = `scoped_pending_reset_${delay}`;
+        const active = upsertServerProfile({ serverUrl: 'https://reset-active.example', name: 'Active' });
+        const owner = upsertServerProfile({ serverUrl: 'https://reset-owner.example', name: 'Owner' });
+        setActiveServerId(active.id, { scope: 'device' });
+        resolvePreferredServerIdForSessionIdMock.mockReturnValue(owner.id);
+        const gate = createDeferred<void>();
+        getCredentialsForServerUrlMock.mockImplementation(async () => {
+            if (delay === 'credentials') await gate.promise;
+            return { token: buildTokenWithSub('owner-account'), secret: 'owner-secret' };
+        });
+        createEncryptionFromAuthCredentialsMock.mockResolvedValue({});
+        const session = { ...createSession(sessionId), encryptionMode: 'plain', pendingVersion: 1 } as const;
+        storage.getState().applySessions([session]);
+        const transport = vi.fn(async () => {
+            await gate.promise;
+            return Response.json({ pending: [{
+                localId: 'retired-row', content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'retired read' } } },
+                requestedAction: { v: 1, kind: 'enqueue' }, status: 'queued', position: 0, createdAt: 100, updatedAt: 100,
+            }] });
+        });
+        runtimeFetchMock.mockImplementation(createServerFetchWithReachabilityProbe((input) =>
+            getServerFetchUrl(input).pathname === `/v2/sessions/${sessionId}/pending`
+                ? transport() : Promise.resolve(Response.json(buildServerFeaturesResponse()))));
+        const { sync } = await import('./sync');
+        const read = sync.fetchPendingMessages(sessionId);
+        try {
+            await vi.waitFor(() => expect(delay === 'credentials' ? getCredentialsForServerUrlMock : transport).toHaveBeenCalled());
+            sync.disconnectServer();
+            // Restore the same version so only the reset invalidates the outstanding read.
+            storage.getState().applySessions([session]);
+        } finally {
+            gate.resolve();
+            await read;
+        }
+        expect(transport).toHaveBeenCalledTimes(delay === 'credentials' ? 0 : 1);
+        expect(storage.getState().sessionPending[sessionId]).toBeUndefined();
     });
 
     it('fetches pending messages through the preferred owner server when the owner is not active', async () => {

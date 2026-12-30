@@ -3879,6 +3879,7 @@ class Sync {
         }
         const generation = this.serverScopeGeneration;
         const ownerContext = await this.resolvePendingQueueOwnerContext(sessionId);
+        if (generation !== this.serverScopeGeneration) return;
         const outboxScope = ownerContext.outboxScope;
         if (
             expectedOutboxScope
@@ -3887,6 +3888,7 @@ class Sync {
             return;
         }
         const replayLocalIds = await replayPersistedPendingOutboxForSession(sessionId, outboxScope);
+        if (generation !== this.serverScopeGeneration) return;
         for (const localId of replayLocalIds) {
             this.schedulePendingOutboxOperationRetry({ sessionId, localId, outboxScope });
         }
@@ -3897,6 +3899,7 @@ class Sync {
             outboxScope,
             isOutboxScopeCurrent: ownerContext.isCurrent,
         });
+        if (generation !== this.serverScopeGeneration) return;
         this.requestTranscriptReconciliationForUncommittedLocalOutbound(sessionId, 'pending_snapshot');
     }
 
@@ -4784,6 +4787,7 @@ class Sync {
 
         // Resolve credentials and crypto on every call; only equivalent captured owners
         // share initialization. pendingQueueV2 remains the sole snapshot freshness owner.
+        const generation = this.serverScopeGeneration;
         const owner = Promise.resolve().then(async (): Promise<ResolvedPendingQueueOwnerContext> => {
             const sessionEncryption = preparedEncryption ? await preparedEncryption.initialize() : null;
             const ownerEncryption = {
@@ -4792,7 +4796,9 @@ class Sync {
             } satisfies PendingQueueEncryption & PendingQueueReadEncryption;
             return {
                 outboxScope: route.outboxScope,
-                isCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, route.outboxScope),
+                isCurrent: async () => this.serverScopeGeneration === generation
+                    && await this.isPendingQueueOwnerScopeCurrent(sessionId, route.outboxScope)
+                    && this.serverScopeGeneration === generation,
                 request: createPendingQueueRequest({
                     writeTimeoutMs,
                     request: createSessionRequestForResolvedServerScope({
