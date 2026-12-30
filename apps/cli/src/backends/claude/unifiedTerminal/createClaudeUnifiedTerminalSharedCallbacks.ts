@@ -78,6 +78,7 @@ export function createClaudeUnifiedTerminalSharedCallbacks<Mode extends Enhanced
       }
       void params.sustainedPendingDeliveryBlockHandler.blockForSustainedBlocker({
         localIds: info.userMessageLocalIds,
+        ...(info.custody ? { custody: info.custody } : {}),
         blocker: resolveClaudeUnifiedDraftGuardStarvationBlocker(info),
         isCanonicalTurnActive:
           info.isCanonicalTurnActive
@@ -146,6 +147,7 @@ export function createClaudeUnifiedTerminalSharedCallbacks<Mode extends Enhanced
           });
           void params.sustainedPendingDeliveryBlockHandler.blockForSustainedBlocker({
             localIds: info.userMessageLocalIds,
+            ...(info.custody ? { custody: info.custody } : {}),
             blocker: {
               kind: 'runtime_config_blocked',
               source: 'runtime_control',

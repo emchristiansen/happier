@@ -10,6 +10,7 @@ export class ClaudeUnifiedTerminalInjectionFailureError extends Error {
   readonly pendingProviderAction: ClaudeUnifiedPromptInjectionFailure['batch']['pendingProviderAction'];
   readonly maxUserMessageSeq: number | null;
   readonly userMessageLocalIds: readonly string[];
+  readonly custody: ClaudeUnifiedPromptInjectionFailure["batch"]['custody'];
 
   constructor(failure: ClaudeUnifiedPromptInjectionFailure) {
     super(
@@ -26,6 +27,7 @@ export class ClaudeUnifiedTerminalInjectionFailureError extends Error {
     this.pendingProviderAction = failure.batch.pendingProviderAction;
     this.maxUserMessageSeq = failure.batch.maxUserMessageSeq ?? null;
     this.userMessageLocalIds = [...(failure.batch.userMessageLocalIds ?? [])];
+    this.custody = failure.batch.custody;
   }
 }
 

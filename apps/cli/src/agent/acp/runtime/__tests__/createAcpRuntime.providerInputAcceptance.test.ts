@@ -278,4 +278,27 @@ describe('createAcpRuntime Standard ACP provider-input acceptance contract', () 
       message: 'customAcp ACP session was not started',
     });
   });
+  it.each(['transport', 'final'])('reports lost final evidence after a written steer (%s)', async phase => {
+    const uncertain = vi.fn();
+    const accepted = vi.fn();
+    const backend = {
+      ...createFakeAcpRuntimeBackend(),
+      sendSteerPromptWithEvidence: async () => {
+        const error = new AcpPromptSubmissionPhaseError('effect_may_have_occurred', new Error('lost'));
+        if (phase === 'transport') throw error;
+        return { kind: 'effect_may_have_occurred' as const, finalResponseEvidence: Promise.reject(error) };
+      },
+    };
+    const runtime = createAcpRuntime({
+      inFlightSteer: { enabled: true }, provider: 'customAcp', directory: '/tmp', session: createBasicSessionClient(),
+      messageBuffer: new MessageBuffer(), mcpServers: {}, permissionHandler: createApprovedPermissionHandler(),
+      onThinkingChange: () => {}, ensureBackend: async () => backend,
+    });
+    await runtime.startOrLoad({ resumeId: null });
+    await runtime.steerPrompt('hello', {
+      localId: 'steer', onProviderPromptAccepted: accepted, onProviderPromptUncertain: uncertain,
+    });
+    expect(accepted).not.toHaveBeenCalled();
+    expect(uncertain).toHaveBeenCalledTimes(1);
+  });
 });

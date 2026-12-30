@@ -94,7 +94,7 @@ export type MaterializeNextPendingMessageResult =
         ok: true;
         didMaterialize: true;
         didWriteMessage: false;
-        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin reports the original claim, except a steer-pipeline rejoin past the acceptance window, which starts a new window and reports that time. */ claimedAt: Date };
+        message: { id: string | null; seq: number | null; localId: string; messageRole: SessionMessageRole | null; content: PrismaJson.SessionMessageContent; requestedAction: PendingRequestedActionV1; providerAction: PendingProviderAction; createdAt: Date; updatedAt: Date; /** When this claim was made. A rejoin with explicit held IDs fences the previous attempt. */ claimedAt: Date; originalLocalId?: string };
         participantCursorsPending: ParticipantCursor[];
         pendingCount: number;
         pendingBlockedCount: number;
@@ -147,6 +147,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     requestedAction: true,
                     providerAction: true,
                     createdAt: true,
+                    originalLocalId: true,
                     sentAt: true,
                     claimedAt: true,
                     updatedAt: true,
@@ -161,6 +162,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 content: claimed.content,
                 messageRole: claimed.messageRole,
                 deliveryState: "delivering",
+                originalLocalId: claimed.originalLocalId,
                 sentAt: claimed.sentAt,
                 createdAt: claimed.createdAt,
             });
@@ -182,12 +184,12 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 where: { id: params.sessionId },
                 select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },
             });
-            // A claim re-offered for being past its acceptance window starts a new window, so a claim the runner
-            // still does not hold is offered once per window, not again on every materialize call: each re-offer
-            // runs the committed-copy check inside the write turn.
-            const claimedAt = params.claimedBefore !== undefined
-                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId)
-                : claimed.claimedAt ?? claimed.updatedAt;
+            // An explicit list proves this producer no longer holds the attempt.
+            // Fence any delayed release before handing the same identity back.
+            const previous = claimed.claimedAt ?? claimed.updatedAt;
+            const claimedAt = params.heldLocalIds !== undefined
+                ? await restartClaimAcceptanceWindowInTx(tx, params.sessionId, claimed.localId, previous)
+                : previous;
             const content = toSessionMessageContentFromPending(
                 claimed.content as PrismaJson.SessionPendingMessageContent,
             );
@@ -214,6 +216,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     providerAction,
                     createdAt: claimed.sentAt ?? claimed.createdAt,
                     updatedAt: claimed.updatedAt,
+                    ...(claimed.originalLocalId ? { originalLocalId: claimed.originalLocalId } : {}),
                     claimedAt,
                 },
                 participantCursorsPending: [],
@@ -225,8 +228,8 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
             };
 }
 
-async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string): Promise<Date> {
-    const claimedAt = new Date();
+async function restartClaimAcceptanceWindowInTx(tx: Tx, sessionId: string, localId: string, previous: Date): Promise<Date> {
+    const claimedAt = new Date(Math.max(Date.now(), previous.getTime() + 1));
     await tx.sessionPendingMessage.update({
         where: { sessionId_localId: { sessionId, localId } },
         data: { claimedAt },
@@ -520,6 +523,7 @@ async function materializeNextPendingMessageInTx(
                     status: true,
                     deliveryState: true,
                     createdAt: true,
+                    originalLocalId: true,
                     sentAt: true,
                     updatedAt: true,
                 },
@@ -751,21 +755,23 @@ async function materializeNextPendingMessageInTx(
                             content,
                             messageRole,
                             deliveryState: null,
+                            originalLocalId: nextPending.originalLocalId,
                             sentAt: nextPending.sentAt,
                             createdAt: nextPending.createdAt,
                         });
                         if (retired) changes.push(retired);
                         return await selectAndClaim();
                     }
-                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date()));
+                    changes.push(await reofferPendingRowAsNewInTx(tx, sessionId, localId, new Date(), "transcript_collision"));
                     return await selectAndClaim();
                 }
-                if (localId.startsWith("send-as-new-")) {
+                if (nextPending.originalLocalId || localId.startsWith("send-as-new-")) {
                     const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, {
                         localId,
                         content,
                         messageRole,
                         deliveryState: null,
+                        originalLocalId: nextPending.originalLocalId,
                         sentAt: nextPending.sentAt,
                         createdAt: nextPending.createdAt,
                     });
@@ -778,7 +784,8 @@ async function materializeNextPendingMessageInTx(
                 const delivering = pendingDeliveryStatusV1ToPersistedFields({ status: "delivering" });
                 // The claim time is recorded and reported, so a reader is told how late a message is from
                 // its send time to this claim, both on the server's clock, however the row changes later.
-                const claimedAt = new Date();
+                // A same-ID release and reclaim can share a clock tick. Advance past the prior revision.
+                const claimedAt = new Date(Math.max(Date.now(), nextPending.updatedAt.getTime() + 1));
                 const claimed = await tx.sessionPendingMessage.updateMany({
                     where: {
                         sessionId,
@@ -790,6 +797,7 @@ async function materializeNextPendingMessageInTx(
                         deliveryState: delivering.deliveryState,
                         deliveryBlockedReason: delivering.deliveryBlockedReason,
                         providerAction,
+                        updatedAt: claimedAt,
                         claimedAt,
                     },
                 });
@@ -873,6 +881,7 @@ async function materializeNextPendingMessageInTx(
                         providerAction,
                         createdAt: nextPending.sentAt ?? nextPending.createdAt,
                         updatedAt: nextPending.updatedAt,
+                        ...(nextPending.originalLocalId ? { originalLocalId: nextPending.originalLocalId } : {}),
                         claimedAt,
                     },
                     participantCursorsPending,

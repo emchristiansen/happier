@@ -92,11 +92,11 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
         const past = new Date(Date.now() - 120_000);
         await db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId } },
-            data: { deliveryState: "external_handoff", updatedAt: past },
+            data: { deliveryState: "delivering", updatedAt: past },
         });
 
         await inTx(async (tx) => {
-            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+            await reofferInheritedProviderDeliveryClaims({ tx, sessionId: session.id, now: new Date() });
         });
 
         const expectedReplacement = derivePendingSendAsNewLocalId(session.id, localId);
@@ -238,14 +238,14 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
             messageRole: "user", requestedAction: { v: 1, kind: "enqueue" },
         })).resolves.toMatchObject({ ok: true });
 
-        // First re-offer: original row times out in external_handoff and becomes replacement L1.
+        // First re-offer: original row loses its producer in delivery and becomes replacement L1.
         const past = new Date(Date.now() - 120_000);
         await db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId: originalId } },
-            data: { deliveryState: "external_handoff", updatedAt: past },
+            data: { deliveryState: "delivering", updatedAt: past },
         });
         await inTx(async (tx) => {
-            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+            await reofferInheritedProviderDeliveryClaims({ tx, sessionId: session.id, now: new Date() });
         });
         const replacementId = derivePendingSendAsNewLocalId(session.id, originalId);
         await expect(db.sessionPendingMessage.findUniqueOrThrow({
@@ -297,10 +297,10 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
         const past = new Date(Date.now() - 120_000);
         await db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId: originalId } },
-            data: { deliveryState: "external_handoff", updatedAt: past },
+            data: { deliveryState: "delivering", updatedAt: past },
         });
         await inTx(async (tx) => {
-            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+            await reofferInheritedProviderDeliveryClaims({ tx, sessionId: session.id, now: new Date() });
         });
         const replacementId = derivePendingSendAsNewLocalId(session.id, originalId);
 
@@ -350,10 +350,10 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
         const past = new Date(Date.now() - 120_000);
         await db.sessionPendingMessage.update({
             where: { sessionId_localId: { sessionId: session.id, localId: originalId } },
-            data: { deliveryState: "external_handoff", updatedAt: past },
+            data: { deliveryState: "delivering", updatedAt: past },
         });
         await inTx(async (tx) => {
-            await reofferRecoverablePendingRowsInTx({ tx, sessionId: session.id, now: new Date() });
+            await reofferInheritedProviderDeliveryClaims({ tx, sessionId: session.id, now: new Date() });
         });
         const replacementId = derivePendingSendAsNewLocalId(session.id, originalId);
         await expect(db.sessionPendingMessage.findUniqueOrThrow({

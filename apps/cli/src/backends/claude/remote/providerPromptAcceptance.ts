@@ -1,3 +1,4 @@
+import type { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import type { SessionProviderInputRejectedBeforeEffectReason } from '@/api/session/sessionClient';
 import type { EnhancedMode } from '../loop';
 import { hasClaudeQueuedUserTurns, readClaudeResultUserMessageUuids } from './resultTurnBoundary';
@@ -7,22 +8,28 @@ import { readPendingLocalId } from '@happier-dev/protocol';
 import type { PendingProviderAction } from '@/agent/runtime/modeMessageQueue';
 
 export type ClaudeRemoteProviderPromptAcceptance = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
     appliedModelId?: string;
 }>;
 
 export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     message: string;
     mode: Mode;
     maxUserMessageSeq?: number | null;
     userMessageLocalIds?: readonly string[] | null;
     providerAcceptancePending?: boolean;
+    /** Recheck the exact batch after asynchronous provider qualification. */
+    canSubmit?: () => boolean;
+    onSubmitted?: () => void;
     pendingProviderAction?: PendingProviderAction;
     pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
 }>;
 
 export type ClaudeRemoteProviderPromptAttribution = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
     providerAcceptancePending: boolean;
@@ -69,6 +76,7 @@ export function readClaudeRemoteProviderPromptAcceptance(
             ? prompt.maxUserMessageSeq
             : null,
         userMessageLocalIds: localIds,
+        ...(prompt.custody ? { custody: prompt.custody } : {}),
     };
 }
 
@@ -192,13 +200,20 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
             if (next === prompt) return;
             if (remove(prompt) && next) unresolved.set(next, null);
         },
-        submit(prompt: ClaudeRemoteProviderAcceptedPrompt): string {
+        submit(prompt: ClaudeRemoteProviderAcceptedPrompt): string | null {
             if (!unresolved.has(prompt)) throw new Error('Cannot submit an untracked Claude prompt');
+            if (prompt.canSubmit?.() === false) {
+                // The owner has already retired or released this input. Teardown must
+                // not manufacture a second transport outcome for it.
+                remove(prompt);
+                return null;
+            }
             const uuid = randomUUID();
             if (options.onHostPromptSubmitted && readClaudeRemoteProviderPromptAcceptance(prompt).userMessageLocalIds.length > 0) {
                 options.onHostPromptSubmitted(uuid);
             }
             unresolved.set(prompt, uuid);
+            prompt.onSubmitted?.();
             awaitingResultUuids.add(uuid);
             latestSubmittedUuid = uuid;
             submittedUuids.push(uuid);

@@ -1,3 +1,4 @@
+import { ResolvedMentionContextTooLargeError } from './prompt/resolveProviderPromptForDispatch';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,6 +8,11 @@ import {
 } from './providerPromptSubmission';
 
 describe('provider prompt failure delivery ownership', () => {
+  it('classifies oversized context before submission as a payload rejection', () => {
+    expect(resolveProviderPromptFailureDeliveryReason(new ResolvedMentionContextTooLargeError(101, 100), false))
+      .toBe('payload_too_large');
+  });
+
   it('retains possible provider effect as ambiguous instead of manufacturing pre-effect rejection', () => {
     expect(resolveProviderPromptFailureDeliveryReason(
       new ProviderPromptSubmissionUnconfirmedError(),

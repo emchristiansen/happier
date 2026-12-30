@@ -1,3 +1,5 @@
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import type { ApiSessionClient, SessionProviderInputOutcomeObserver } from '@/api/session/sessionClient';
 import type { PermissionMode } from '@/api/types';
 import { parseSpecialCommand } from '@/cli/parsers/specialCommands';
@@ -62,11 +64,14 @@ export type ProviderStartupControls = Readonly<{
 }>;
 
 type QueuedPermissionModeMessage = {
+  custody?: readonly import('./sessionInput/pendingInputCustody').PendingInputCustody[];
   message: PermissionModeQueuedPrompt;
   mode: { permissionMode: PermissionMode; appendSystemPrompt?: string | null };
   hash: string;
   maxUserMessageSeq: number | null;
   userMessageLocalIds: readonly string[];
+  providerAcceptancePending?: boolean | undefined;
+  riderLocalIds?: readonly string[] | undefined;
   providerPromptMeta?: unknown;
 };
 
@@ -236,13 +241,18 @@ export async function runPermissionModePromptLoop(opts: {
     }
   };
 
+  // A late callback can only settle the handle selected by this iteration.
+  const stillOwns = (message: QueuedPermissionModeMessage) =>
+    !message.providerAcceptancePending || (message.custody ?? []).every(claim =>
+      !claim.outcome && (!claim.canonical || opts.session.pendingInputCustody?.(claim.localId) === claim));
+
   const confirmQueuedUserMessageDeliveredToProvider = (
     message: QueuedPermissionModeMessage,
     appliedModelId?: string | null,
     delivery?: Readonly<{ kind: 'command' | 'terminal_handoff' }>,
   ): void => {
     const localIds = normalizePendingDeliveryLocalIds(message.userMessageLocalIds);
-    if (localIds.length !== 1) return;
+    if (localIds.length !== 1 || !stillOwns(message)) return;
     const normalizedAppliedModelId = readNonBlankOpaqueIdentifier(appliedModelId);
     opts.providerInputOutcomeObserver?.({
       kind: 'accepted',
@@ -258,7 +268,7 @@ export async function runPermissionModePromptLoop(opts: {
     didAttemptProviderSend: boolean,
   ): void => {
     const localIds = normalizePendingDeliveryLocalIds(message.userMessageLocalIds);
-    if (localIds.length !== 1) return;
+    if (localIds.length !== 1 || !stillOwns(message)) return;
     const reason = resolveProviderPromptFailureDeliveryReason(error, didAttemptProviderSend);
     if (reason === 'ambiguous_terminal_delivery') {
       opts.providerInputOutcomeObserver?.({
@@ -346,7 +356,7 @@ export async function runPermissionModePromptLoop(opts: {
     return accepted;
   }
 
-  const ensureRuntimeStarted = async (): Promise<{ startedFreshSessionForTurn: boolean }> => {
+  const ensureRuntimeStarted = async (current = () => true): Promise<{ startedFreshSessionForTurn: boolean }> => {
     if (wasStarted) return { startedFreshSessionForTurn: false };
 
     const resume = storedSessionIdForResume;
@@ -361,7 +371,7 @@ export async function runPermissionModePromptLoop(opts: {
         // Avoid importing ACP replay history into Happier on normal resume; Happier transcript is the source of truth.
         await opts.runtime.startOrLoad(buildStartOrLoadOptions({ resumeId, importHistory: false }));
       } catch (error) {
-        if (opts.shouldExit()) return { startedFreshSessionForTurn };
+        if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
         // A requested native id is only disproven by the provider's typed
         // identity-mismatch fact. Ordinary startup failures (quota, overload,
         // auth, transport) retain the normal resume fallback unless this
@@ -376,6 +386,7 @@ export async function runPermissionModePromptLoop(opts: {
         if (shouldFailClosed) {
           if (strictNativeIdentityMismatch) {
             await opts.onStrictInitialResumeFailure?.({ resumeId, error });
+            if (!current()) return { startedFreshSessionForTurn };
           }
           const formatted = opts.formatPromptErrorMessage(error);
           const notice = `Resume failed; cannot continue: ${formatted}`;
@@ -391,7 +402,7 @@ export async function runPermissionModePromptLoop(opts: {
           } catch {
             // ignore cleanup failure
           }
-          if (opts.shouldExit()) return { startedFreshSessionForTurn };
+          if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
           strictAbort = strictNativeIdentityMismatch
             ? new StrictInitialResumeError('Strict initial resume failed', error)
             : new ResumeFailClosedError('Resume failed closed', error);
@@ -399,7 +410,7 @@ export async function runPermissionModePromptLoop(opts: {
           opts.messageBuffer.addMessage('Resume failed; starting a new session.', 'status');
           opts.session.sendAgentMessage(opts.agentMessageType, { type: 'message', message: 'Resume failed; starting a new session.' });
           await opts.runtime.reset();
-          if (opts.shouldExit()) return { startedFreshSessionForTurn };
+          if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
           await opts.runtime.startOrLoad(buildStartOrLoadOptions());
           startedFreshSessionForTurn = true;
         }
@@ -409,25 +420,25 @@ export async function runPermissionModePromptLoop(opts: {
       startedFreshSessionForTurn = true;
     }
 
-    if (opts.shouldExit()) return { startedFreshSessionForTurn };
+    if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
     if (strictAbort) throw strictAbort;
 
     wasStarted = true;
     const initialControlsApplied = await overrideSync.flushPendingAfterStart() === true;
-    if (opts.shouldExit()) return { startedFreshSessionForTurn };
+    if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
     // Provider startup can publish metadata after the prompt-boundary refresh, so keep one post-start catch-up.
     await refreshSessionSnapshotBeforeTurnBestEffort();
-    if (opts.shouldExit()) return { startedFreshSessionForTurn };
+    if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
     syncPermissionModeFromMetadata();
     overrideSync.syncFromMetadata();
     const catchUpControlsApplied = await overrideSync.flushPendingAfterStart() === true;
-    if (opts.shouldExit()) return { startedFreshSessionForTurn };
+    if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
     await opts.onAfterStart?.({
       // A settled/rejected command may disappear during catch-up; absence cannot erase its failure.
       initialControlsApplied: initialControlsApplied && catchUpControlsApplied,
       prepareLocalAttachment,
     });
-    if (opts.shouldExit()) return { startedFreshSessionForTurn };
+    if (opts.shouldExit() || !current()) return { startedFreshSessionForTurn };
     await opts.runtime.drainPendingAfterStartOrLoad?.();
     return { startedFreshSessionForTurn };
   };
@@ -447,6 +458,7 @@ export async function runPermissionModePromptLoop(opts: {
     pendingFreshSessionSystemPrompt = eagerStart.startedFreshSessionForTurn;
   }
 
+  using parked = new PendingInputOwner();
   while (!opts.shouldExit()) {
     // The runner owns replacement of the input signal after provider cancellation.
     // Join that operation before another input wait instead of retrying an aborted signal.
@@ -456,10 +468,13 @@ export async function runPermissionModePromptLoop(opts: {
       if (opts.shouldExit()) break;
     }
     let message: QueuedPermissionModeMessage | null = pending;
+    using owner = new PendingInputOwner();
+    if (message) parked.transfer([...(message.userMessageLocalIds ?? []), ...(message.riderLocalIds ?? [])], owner);
     pending = null;
 
     if (!message) {
       const next = await waitForNextPermissionModeMessage({
+        owner,
         messageQueue: opts.messageQueue,
         abortSignal: opts.getAbortSignal(),
         session: opts.session,
@@ -480,12 +495,17 @@ export async function runPermissionModePromptLoop(opts: {
         hash: next.hash,
         maxUserMessageSeq: next.maxUserMessageSeq ?? null,
         userMessageLocalIds: next.userMessageLocalIds ?? [],
+        providerAcceptancePending: next.providerAcceptancePending,
+        custody: next.custody,
+        riderLocalIds: next.riderLocalIds,
         providerPromptMeta: next.providerPromptMeta,
       };
     }
-    if (!message) continue;
+    if (!message || !admitPendingBatch(opts.session, message)) continue;
 
+    const current = () => admitPendingBatch(opts.session, message);
     await liveModeApply;
+    if (!current()) continue;
     if (opts.shouldExit()) break;
     const appendSystemPromptKey = resolveAppendSystemPromptQueueKeyValue(message.mode);
     if (launchPermissionMode !== null) {
@@ -504,11 +524,13 @@ export async function runPermissionModePromptLoop(opts: {
           postNotice(opts.describeUnavailableRuntimeReset('settings_change'));
         } else if (appendSystemPromptKey === previousAppendSystemPrompt
           && await opts.runtime.applyPermissionModeInPlace?.() === true) {
+          if (!current()) continue;
           if (opts.shouldExit()) break;
           currentModeHash = message.hash;
         }
       }
     }
+    if (!current()) continue;
     if (wasStarted && currentModeHash && message.hash !== currentModeHash) {
       const resumeId = opts.runtime.getSessionId();
       currentModeHash = message.hash;
@@ -524,15 +546,18 @@ export async function runPermissionModePromptLoop(opts: {
 
       opts.messageBuffer.addMessage(`Restarting ${opts.providerName} session (permission settings changed)…`, 'status');
       await opts.runtime.reset();
+      if (!current()) continue;
       if (opts.shouldExit()) break;
       wasStarted = false;
       pendingFreshSessionSystemPrompt = false;
       await opts.onAfterReset?.();
+      if (!current()) continue;
       if (opts.shouldExit()) break;
       opts.permissionHandler.reset();
       opts.setThinking(false);
       opts.keepAlive();
 
+      owner.transfer([...(message.userMessageLocalIds ?? []), ...(message.riderLocalIds ?? [])], parked);
       pending = message;
       continue;
     }
@@ -541,9 +566,11 @@ export async function runPermissionModePromptLoop(opts: {
     currentMode = message.mode;
     previousAppendSystemPrompt = appendSystemPromptKey;
     await ensureFreshSessionSnapshotBeforeTurnBestEffort();
+    if (!current()) continue;
     syncPermissionModeFromMetadata();
     overrideSync.syncFromMetadata();
     await overrideSync.flushPendingAfterStart();
+    if (!current()) continue;
     opts.messageBuffer.addMessage(message.message.text, 'user');
 
     const providerOwnsPromptTurn = opts.runtime.promptTurnOwner === 'provider';
@@ -563,7 +590,9 @@ export async function runPermissionModePromptLoop(opts: {
     }
     if (special.type === 'clear') {
       opts.messageBuffer.addMessage(`Resetting ${opts.providerName} session…`, 'status');
+      owner.submitted(message.userMessageLocalIds);
       await opts.runtime.reset();
+      if (!stillOwns(message)) continue;
       confirmQueuedUserMessageDeliveredToProvider(message, undefined, { kind: 'command' });
       wasStarted = false;
       pendingFreshSessionSystemPrompt = false;
@@ -581,6 +610,10 @@ export async function runPermissionModePromptLoop(opts: {
     let didBeginRuntimeTurn = false;
     let readyTurnContext: ReadyNotificationTurnContext | undefined;
     let didAttemptProviderSend = false;
+    const markSubmitted = () => {
+      didAttemptProviderSend = true;
+      owner.submitted(message.userMessageLocalIds);
+    };
     let didConfirmProviderAccepted = false;
     let appliedModelIdForPrompt: string | null = null;
     // Retiring the replay seed belongs to provider ACCEPTANCE of the prompt the seed
@@ -591,7 +624,7 @@ export async function runPermissionModePromptLoop(opts: {
     let pendingReplaySeedSettlement: (() => Promise<unknown>) | null = null;
     let replaySeedSettlement: Promise<unknown> | null = null;
     const confirmProviderDelivery = (delivery?: Readonly<{ kind: 'terminal_handoff' }>): void => {
-      if (didConfirmProviderAccepted) return;
+      if (didConfirmProviderAccepted || !stillOwns(message)) return;
       didConfirmProviderAccepted = true;
       const settle = pendingReplaySeedSettlement;
       pendingReplaySeedSettlement = null;
@@ -614,6 +647,7 @@ export async function runPermissionModePromptLoop(opts: {
       const committedUserMessageSeq = providerOwnsPromptTurn
         ? null
         : await waitForCommittedUserPromptBoundary(opts.session, localId);
+      if (!current()) continue;
       if (opts.shouldExit()) {
         shouldSendReady = false;
         break;
@@ -635,7 +669,8 @@ export async function runPermissionModePromptLoop(opts: {
         didBeginRuntimeTurn = true;
       }
       if (!wasStarted) {
-        const runtimeStart = await ensureRuntimeStarted();
+        const runtimeStart = await ensureRuntimeStarted(current);
+        if (!current()) continue;
         if (opts.shouldExit()) {
           shouldSendReady = false;
           break;
@@ -647,6 +682,8 @@ export async function runPermissionModePromptLoop(opts: {
       const special = parseSpecialCommand(message.message.text);
       if (special.type === 'compact' && typeof opts.runtime.compactContext === 'function') {
         const compact = async () => {
+          if (!current()) return;
+          markSubmitted();
           await opts.runtime.compactContext!(special.originalMessage ?? message.message.text.trim());
         };
         if (opts.inputConsumer) {
@@ -661,13 +698,14 @@ export async function runPermissionModePromptLoop(opts: {
         } else {
           await compact();
         }
-        confirmQueuedUserMessageDeliveredToProvider(message);
+        if (didAttemptProviderSend) confirmQueuedUserMessageDeliveredToProvider(message);
         continue;
       }
 
       const providerNativeCommand = special.type === null
         && typeof opts.runtime.isProviderNativeCommand === 'function'
         && await opts.runtime.isProviderNativeCommand(message.message.text);
+      if (!current()) continue;
       pendingFreshSessionSystemPrompt = providerNativeCommand
         ? shouldApplyFreshSessionSystemPrompt
         : false;
@@ -690,6 +728,7 @@ export async function runPermissionModePromptLoop(opts: {
             : {}),
         },
       });
+      if (!current()) continue;
       const dispatchMeta = seedResolution.meta;
       if (seedResolution.seedApplied) {
         pendingReplaySeedSettlement = seedResolution.settleReplaySeedOnProviderAcceptance;
@@ -713,6 +752,7 @@ export async function runPermissionModePromptLoop(opts: {
         shouldSendReady = false;
         break;
       }
+      if (!current()) continue;
       const effectiveAppendSystemPrompt = typeof freshSessionSystemPrompt === 'string'
         ? freshSessionSystemPrompt.trim()
         : '';
@@ -722,6 +762,7 @@ export async function runPermissionModePromptLoop(opts: {
           : seedResolution.providerPrompt;
 
       const dispatchProviderPrompt = async () => {
+        if (!admitPendingBatch(opts.session, message)) return;
         const modelState = readNewestSessionModelsMetadataStateV1(opts.session.getMetadataSnapshot());
         appliedModelIdForPrompt = (
           !opts.providerId
@@ -730,7 +771,7 @@ export async function runPermissionModePromptLoop(opts: {
           ? modelState?.currentModelId ?? null
           : null;
         if (typeof opts.runtime.sendPromptWithMeta === 'function') {
-          didAttemptProviderSend = true;
+          markSubmitted();
           await opts.runtime.sendPromptWithMeta({
             text: providerPrompt,
             localId,
@@ -742,7 +783,7 @@ export async function runPermissionModePromptLoop(opts: {
           });
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         } else {
-          didAttemptProviderSend = true;
+          markSubmitted();
           await opts.runtime.sendPrompt(providerPrompt);
           if (!providerOwnsPromptTurn) confirmProviderDelivery();
         }

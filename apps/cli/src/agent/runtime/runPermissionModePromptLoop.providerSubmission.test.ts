@@ -1,3 +1,5 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
+import { PendingInputCustody } from './sessionInput/pendingInputCustody';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
@@ -27,10 +29,15 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
   it('settles a terminal handoff and refuses /clear without emitting readiness for the active provider turn', async () => {
     const queue = createModeQueue();
     const mode = { permissionMode: 'default' } as const;
+    queue.push({ text: 'blocked', localId: 'blocked' }, mode, {
+      userMessageLocalId: 'blocked', providerAcceptancePending: true, pendingProviderAction: 'send',
+    });
     queue.push({ text: 'hello', localId: 'terminal-input' }, mode, { userMessageLocalId: 'terminal-input' });
     const events: string[] = [];
     const stop = new AbortController();
     const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+      waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+      canDispatchPendingProviderInput: (id: string) => id !== 'blocked',
       sendAgentMessage: vi.fn(),
       waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
     });
@@ -53,6 +60,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
         startOrLoad: async () => {},
         sendPrompt: async () => {},
         sendPromptWithMeta: async (prompt) => {
+          if (prompt.localId === 'blocked') events.push('blocked');
           prompt.onProviderPromptHandedOff?.();
           queue.push({ text: '/clear', localId: 'clear-input' }, mode, { userMessageLocalId: 'clear-input' });
         },
@@ -74,6 +82,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       formatPromptErrorMessage: String,
     });
 
+    expect(events).not.toContain('blocked');
     expect(events).toEqual(['terminal_handoff', 'command']);
     expect(session.sendAgentMessage).toHaveBeenCalledWith('pi', { type: 'message', message: 'Pi is open in the terminal' });
   });
@@ -300,6 +309,11 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       },
     },
     {
+      title: 'compact response loss',
+      error: new Error('compact response lost'),
+      expectedOutcome: { kind: 'effect_may_have_occurred', localId: 'local-1' },
+    },
+    {
       title: 'effect-possible response loss',
       error: new Error('ACP prompt response was lost'),
       expectedOutcome: {
@@ -307,10 +321,10 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
         localId: 'local-1',
       },
     },
-  ] as const)('reports $title through the host outcome normalizer', async ({ error, expectedOutcome }) => {
+  ] as const)('reports $title through the host outcome normalizer', async ({ title, error, expectedOutcome }) => {
     const queue = createModeQueue();
     queue.push(
-      { text: 'hello', localId: 'local-1' },
+      { text: title === 'compact response loss' ? '/compact' : 'hello', localId: 'local-1' },
       { permissionMode: 'default' },
       { userMessageLocalId: 'local-1' },
     );
@@ -338,6 +352,7 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
       beginTurn: vi.fn(),
       startOrLoad: vi.fn(async () => undefined),
       sendPrompt: vi.fn(async () => undefined),
+      compactContext: vi.fn(async () => { throw error; }),
       sendPromptWithMeta: vi.fn(async () => {
         throw error;
       }),
@@ -379,7 +394,81 @@ describe('runPermissionModePromptLoop provider submission phase ownership', () =
     });
 
     expect(providerInputOutcomeObserver).toHaveBeenCalledWith(expectedOutcome);
-    expect(runtime.sendPromptWithMeta).toHaveBeenCalledTimes(1);
+    expect(title === 'compact response loss' ? runtime.compactContext : runtime.sendPromptWithMeta).toHaveBeenCalledTimes(1);
     expect(blockPendingMessageDelivery).not.toHaveBeenCalled();
+  });
+});
+
+describe('ACP command custody', () => {
+  it.each(['/clear', '/compact'].flatMap(text => ['prepare', 'completion'].map(stage => ({ text, stage }))))(
+    'fences $text during $stage', async ({ text, stage }) => {
+      const queue = createModeQueue();
+      const localId = 'command';
+      const original = new PendingInputCustody(localId, vi.fn(), () => {});
+      const successor = new PendingInputCustody(localId, vi.fn(), () => {});
+      let current = original;
+      const stop = new AbortController();
+      const replace = () => { current = successor; setTimeout(() => stop.abort(), 0); };
+      const effect = vi.fn(async () => { if (stage === 'completion') replace(); });
+      const observe = vi.fn();
+      queue.push({ text, localId }, { permissionMode: 'default' }, {
+        providerAcceptancePending: true, pendingProviderAction: 'send', userMessageLocalId: localId,
+      });
+      const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+        waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+        pendingInputCustody: () => current,
+        canDispatchPendingProviderInput: () => true,
+        waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
+      });
+      await runPermissionModePromptLoop({
+        providerName: 'Pi', providerId: 'pi', agentMessageType: 'pi',
+        explicitPermissionMode: 'default', session, providerInputOutcomeObserver: observe, messageQueue: queue,
+        permissionHandler: new ProviderEnforcedPermissionHandler(session, { logPrefix: '[Test]' }),
+        runtime: {
+          beginTurn: () => {}, startOrLoad: async () => {}, sendPrompt: async () => {},
+          flushTurn: async () => {}, reset: effect, compactContext: effect, getSessionId: () => 'native-pi',
+        },
+        createOverrideSynchronizer: () => ({
+          syncFromMetadata: () => {},
+          flushPendingAfterStart: async () => { if (original.held && stage === 'prepare') replace(); },
+        }),
+        messageBuffer: new MessageBuffer(), shouldExit: () => stop.signal.aborted,
+        getAbortSignal: () => stop.signal, keepAlive: () => {}, setThinking: () => {}, sendReady: () => {},
+        currentPermissionModeUpdatedAt: 0, setCurrentPermissionMode: () => {},
+        setCurrentPermissionModeUpdatedAt: () => {}, formatPromptErrorMessage: String,
+      });
+      expect(effect).toHaveBeenCalledTimes(stage === 'prepare' ? 0 : 1);
+      expect(observe).not.toHaveBeenCalled();
+      expect(original.held).toBe(false);
+      expect(successor.outcome).toBeUndefined();
+    },
+  );
+});
+
+it.each(['hello', '/compact', '/clear'])('launcher custody invariant for ACP %s', async text => {
+  await checkLauncherCustody(async ({ claim, observe, stop }) => {
+    const queue = createModeQueue();
+    const session = Object.assign(createApiSessionClientFixture({ metadata: createTestMetadata() }), {
+      waitForProviderInputAdmission: async (signal: AbortSignal) => !signal.aborted,
+      pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+      waitForPendingEligibilityUpdate: () => new Promise<void>(() => {}),
+    });
+    queue.push({ text, localId: claim.localId }, { permissionMode: 'default' }, {
+      providerAcceptancePending: true, pendingProviderAction: 'send', userMessageLocalId: claim.localId,
+    });
+    await runPermissionModePromptLoop({
+      providerName: 'Pi', providerId: 'pi', agentMessageType: 'pi', explicitPermissionMode: 'default',
+      session, providerInputOutcomeObserver: observe, messageQueue: queue,
+      permissionHandler: new ProviderEnforcedPermissionHandler(session, { logPrefix: '[Test]' }),
+      runtime: {
+        beginTurn: () => {}, startOrLoad: async () => {}, sendPrompt: async () => {},
+        flushTurn: async () => {}, reset: async () => {}, compactContext: async () => {}, getSessionId: () => 'native-pi',
+      },
+      createOverrideSynchronizer: () => ({ syncFromMetadata: () => {}, flushPendingAfterStart: async () => {} }),
+      messageBuffer: new MessageBuffer(), shouldExit: () => stop.signal.aborted,
+      getAbortSignal: () => stop.signal, keepAlive: () => {}, setThinking: () => {}, sendReady: () => stop.abort(),
+      currentPermissionModeUpdatedAt: 0, setCurrentPermissionMode: () => {},
+      setCurrentPermissionModeUpdatedAt: () => {}, formatPromptErrorMessage: String,
+    });
   });
 });

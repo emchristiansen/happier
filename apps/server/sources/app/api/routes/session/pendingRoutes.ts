@@ -522,7 +522,7 @@ export function sessionPendingRoutes(app: Fastify) {
             preHandler: app.authenticate,
             schema: {
                 params: z.object({ sessionId: z.string(), localId: PendingLocalIdSchema }),
-                body: z.object({ reason: PendingDeliveryBlockedReasonSchema }),
+                body: z.object({ reason: PendingDeliveryBlockedReasonSchema, attemptId: z.number().int().nonnegative().optional() }),
             },
             config: {
                 rateLimit: resolveApiHotEndpointRateLimit(process.env, "session.pending.materialize"),
@@ -531,6 +531,7 @@ export function sessionPendingRoutes(app: Fastify) {
         async (request, reply) => {
             const { sessionId, localId } = request.params;
             const res = await blockPendingDelivery({
+                ...(request.body.attemptId !== undefined ? { attemptId: request.body.attemptId } : {}),
                 actorUserId: request.userId,
                 sessionId,
                 localId,

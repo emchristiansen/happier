@@ -1,52 +1,64 @@
 # Pending delivery architecture
 
-## Delivery is at least once, by intent
+## Live custody and recovery
 
-Eric, 2026-11-30: "The rule is every message delivered at least once ... ensuring
-exactly once delivery has been extremely difficult and always results in
-deadlocks. And so instead, the semantics are at least once." And: this should be
-written in the code "as something which is absolutely intended. It's not a
-mistake. It is the intent."
+A claim belongs to one producer. The input consumer hands the launcher a
+custody handle with the batch. The handle follows the carrier and its riders
+through preparation, parking and submission. A producer that accepts input
+settles it by local ID and the server's claim time (the attempt ID). Releases
+use the captured handle. Shutdown leaves unowned claims to publisher recovery.
+The relay rejects stale attempt IDs. Older clients omit the field, so deploy
+the relay first and finish the CLI rollout to fence every writer. A refusal before effect carries the provider's typed
+reason. If the owner exits before writing, it releases the input to Pending.
+A cancelled dispatch and a terminal that dies before the pump starts are both
+unwritten releases.
 
-- **The rule.** Every message is delivered at least once. A message may be
-  delivered more than once. When the first copy did land (a late acceptance, a
-  busy provider that queued it, a handoff that went through), the re-offered copy
-  lands too, about 60-130 s later. Receivers must tolerate copies; the relay is
-  never the deduper.
-- **What the re-offer is for.** No message whose delivery outcome is unknown is
-  lost: a runner dying mid-claim, a publisher replaced, an account hop, a relay or
-  daemon restart, an unechoed steer, a refused or unavailable provider. Without it
-  such a row holds custody forever and blocks every message queued behind it.
-- **How it works.** Held rows are skipped. A retryable row is re-offered as a
-  fresh `enqueue` row (`send-as-new-<hash>`, placed at the queue tail) and the old
-  row becomes a hidden `resent_as_new` tombstone. Failures after an attempt are
-  re-offered immediately; pre-acceptance refusals and `external_handoff` rows
-  after 60 s. A late acceptance of the tombstone is settled and the replacement is
-  kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
-  releases its holds and re-wakes every 60 s while rows remain.
-- **Bounds on the runner's uncertainty report** (2026-12-10).
-  The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
-  While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.
-  A turn without visible progress still counts, because one long tool call shows none for many minutes.
-  A re-offered copy (`send-as-new-…`) is never reported uncertain while the provider it went to is still bound: one message gets at most one re-offer per live provider.
-  The claim records the producer generation it was made under, and only that generation holds the copy.
-  A held copy stays in custody but holds back no later row, so later messages keep flowing.
-  A replaced or stopped provider still releases both: the next timeout under a new generation reports the copy uncertain, and turnover re-offers what a stopped runner held.
-- **Why not exactly once.** It was tried twice and deadlocked. Upstream's
-  `attempt_v1` kernel ("post-authorization uncertainty terminates as ambiguous")
-  was never switched on and was retired in July 2026. Queue V2 strict custody,
-  which this fork reinforced in October (fork PRs 9, 19, 24 and 25: an uncertain
-  input blocks every later materialization), stranded 24 messages behind one held
-  message (fork PR 32); upstream issues #589, #346, #318, #758 and #1049 are the
-  same shape.
-- **The choice.** At least once was chosen on 2026-10-24 in fork PRs 59 (server,
-  "keep held messages from stalling delivery") and 60 (CLI, "release local custody
-  holds").
-- **Do not "fix" duplicates here.** Do not consume, drop or skip a re-offer (for
-  example by marking due rows `already_delivered`, or by skipping `external_handoff`
-  re-offers while the session looks active) to avoid a duplicate. That trades a
-  visible copy for the deadlock above, and a runner activity state is not reset when
-  a runner dies. Tolerate copies at the receiver instead.
+A quiet producer can still write or acknowledge the input. The watchdog lets
+later rows pass, checks again at twice and four times the initial interval,
+then waits for an event. Neither elapsed time, a failed discovery read nor a
+turn boundary proves the producer died. The relay remembers the runner's
+publisher incarnation and machine ID across socket reconnects and relay restarts. While a row
+is delivering, only that incarnation on the original machine may register again. A new
+or unidentified publisher must wait for settlement or a fenced stop. The
+relay recovers runner claims when the machine reports
+an exit or confirms a stop against the current publisher fence.
+An external handoff belongs to a
+separate producer. A matching transcript retires it, and explicit transport
+uncertainty permits recovery. Neither age nor runner turnover authorizes replay. A Codex steer can still
+receive an exact echo on its original client, thread and turn.
+
+If a producer dies or the transport fails after a write without an echo, the
+outcome is uncertain. Each identity can produce one automatic successor. The
+relay atomically tombstones the source and records its local ID on the
+successor. Duplicate reports for the same source cannot create a second copy.
+A successor needs its own new uncertainty before it can be replayed in turn.
+Neither prior replay nor a previous failure is evidence of another loss.
+
+Recovered rows keep their FIFO positions. If a producer holds A and B when C
+arrives, its successor recovers A and B ahead of C. A pre-write release keeps
+the same ID and position even if the releases arrive in reverse order.
+The relay carries the requested action unchanged and
+computes the provider operation from the current foreground state. A replayed
+`steer_now` can steer the active turn. For a replay of `steer_now_bound`, the relay supplies
+the original local ID. Codex binds the replay to the current steerable turn and
+checks that binding again before dispatch. Ordinary bound requests still
+require their original runtime and turn for steering. If Codex refuses an
+expired binding before dispatch, the relay converts that exact claim to
+`enqueue` on release. It keeps its ID and position for a new turn.
+
+A repeated release of an already released row succeeds without another
+mutation. Once the relay grants a newer attempt, the old attempt cannot release
+it. A runner that lost the release response drops its stale intent when it
+receives the newer claim timestamp.
+
+A user can explicitly send any outstanding row as new, including a replay.
+This is a deliberate resend even when the producer might still deliver the
+old input. Repeating the same request rejoins its deterministic replacement.
+
+Each uncertain window can repeat an effect if the provider applied the input but its receipt
+was lost before recording. Use the provider's client message ID where supported.
+Once acceptance is known, retry only durable settlement. Never infer acceptance
+from a timeout or hold the rest of the queue behind a quiet claim.
 
 ## Batched delivery (development)
 
@@ -73,7 +85,7 @@ Eric, 2026-12-09: every delivery takes everything waiting, up to limits, and con
   A batch that cannot reach the turn before any provider effect is unbound and each row takes its own fallback; a batch refused after that point is blocked through its carrier, so every rider returns to Pending with it.
 - **Steers into an active Codex turn** are not batched by the runner: Codex queues each `turn/steer` as pending input on the running turn and takes all of it into history before its next model request (openai/codex `rust-v0.172.0`, `codex-rs/core/src/session/turn.rs:546-570`, `codex-rs/core/src/session/input_queue.rs:442-460`, `:481-512`), so every steer waiting at that boundary reaches the model together.
 - **Repeats.** Delivery stays at least once.
-  A crash after the provider accepted a batch and before every row settled re-offers the unsettled rows, so up to 16 messages can be delivered twice (Eric, 2026-12-09 15:44: duplicates are "completely harmless").
+  A crash between the provider effect and receipt persistence can leave some rows uncertain. The relay re-offers only those rows.
 
 ## Exact Codex steering (development)
 
@@ -117,16 +129,25 @@ marks publisher loss: it stops the originating operation while retaining
 unresolved custody. The existing recovery path can reoffer that settlement after
 a connection reclaims publisher status.
 
-The retry classifier and supported settlement retry directives select cadence,
-not permission to retry retained accepted custody. Recognized retryable failures
-or directives use exponential backoff capped at 60,000 ms; other failures use the
-existing outcome-write delay, capped at 120,000 ms. An unqualified
-`socket_not_connected` error or another definitive refusal does not by itself end
-that retained loop; `retryable: true` is not a prerequisite for its continued
-retry. An actual disconnect, stale socket or epoch, changed producer, aborted
-lifetime, missing custody or nonaccepted outcome still stops the originating
-operation through its existing guards. Capped delays do not bound total attempts
-or end-to-end recovery.
+The runner makes at most four settlement writes per accepted attempt, waiting
+60, 120 and 240 seconds between them. After the fourth failure it retains the
+provider receipt as proof of delivery and stops writing. Reconnection cannot
+reset that budget. The runner never invents a transcript sequence.
+
+Before starting settlement, the runner writes a private receipt under the active
+server directory for each identified attempt. It contains the local ID, claim
+time and terminal handoff flag. Successful settlement removes it. On observed
+runner exit the daemon forwards outstanding receipts and retries transport
+failures while running. The relay verifies the machine and incarnation, settles
+matching attempts and recovers remaining claims in one transaction. This also
+works when the runner closed its socket first. Upgrade the database and relay
+before the daemon and runners. Older daemons cannot forward receipts.
+
+A release has a separate budget of four writes and one recovery write. A
+definite pre-effect refusal retains its reason. After five failures the runner
+omits the claim from its held IDs so the relay can recover it. It keeps
+retrying the exact release at the capped interval until it succeeds, a new
+attempt supersedes it, or the runner exits.
 
 Successful settlement or exact committed replay releases that accepted input's
 retained local state. Acceptance already permits later inputs to materialize;
@@ -298,8 +319,8 @@ with the exact submitted Pending prompt. Native results that identify an answere
 prompt through `user_message_uuids` (or the older `user_message_uuid`) also settle
 that prompt; their result output remains visible. Local enqueue, SDK iterable
 consumption, and stdin writes do not settle Pending or retire its replay handoff.
-A submitted prompt without acknowledgment has an uncertain delivery outcome; its handoff
-remains available and Pending does not automatically resend it. Inputs rejected
+A submitted prompt awaiting acknowledgment stays with its live producer. Its handoff
+remains available until acceptance or failure. Inputs rejected
 before submission remain retryable. Matching acknowledgment echoes carry
 provider-only context and are excluded from the visible transcript. Locally
 handled commands retain their explicit local settlement.
@@ -404,8 +425,8 @@ itself evidence of a projection defect.
 A Pending claim that conflicts with the transcript at the same `localId` is
 re-offered as new (`reofferPendingRowAsNewInTx`), and the claim then selects
 again, so delivery continues without a manual dismissal. The server preserves the
-transcript row unchanged and leaves the original Pending row as a `resent_as_new`
-tombstone. This follows "Delivery is at least once, by intent" above: upstream
+transcript row unchanged, preserves the replay allowance and leaves the original Pending row as a `resent_as_new`
+tombstone. Upstream
 moves such a claim to blocked delivery, which this fork does not do.
 
 Accepted settlement retries transient server `internal` errors, transaction
@@ -634,8 +655,8 @@ ready notification, so blocked messages do not suppress completion indefinitely.
 Claude remote capability reports register the runner with the daemon using the
 Happier session ID. The Claude session ID identifies the provider transcript and
 must not replace the daemon's Happier session identity. Otherwise a subsequent
-wake can miss the live runner and attach a second one; replacing the publisher
-turns unresolved delivery claims into `delivery_outcome_uncertain`.
+wake can miss the live runner and attach a second one. The new registration
+alone cannot establish that the previous producer died.
 
 ## Current Queue V2 activation ownership
 

@@ -1131,10 +1131,15 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             messages.end();
             return;
         }
+        const initialUuid = promptSettlements.submit(initial);
+        if (!initialUuid) {
+            messages.end();
+            return;
+        }
         opts.setUserMessageSender?.((message: SDKUserMessage) => messages.push(message));
         messages.push({
             type: 'user',
-            uuid: promptSettlements.submit(initial),
+            uuid: initialUuid,
             session_id: '',
             parent_tool_use_id: null,
             message: {
@@ -1905,6 +1910,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                             promptSettlements.rejectBeforeEffect(next, 'steering_unavailable');
                             continue;
                         }
+                        const nextUuid = promptSettlements.submit(next);
+                        if (!nextUuid) continue;
                         lastTurnFlushSummary = null;
                         // A new steer needs its own boundary even if an older result is deferred.
                         deferredRelease = null;
@@ -1916,7 +1923,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
 
                         messages.push({
                             type: 'user',
-                            uuid: promptSettlements.submit(next),
+                            uuid: nextUuid,
                             session_id: '',
                             parent_tool_use_id: null,
                             message: {

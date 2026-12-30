@@ -1,3 +1,4 @@
+import { steerSubmissionCallbacks } from './providerPromptSubmission';
 import type { RequestArchivedSessionCleanup } from '@/api/session/sessionArchiveInputAdmission';
 import { randomUUID } from 'node:crypto';
 
@@ -81,6 +82,7 @@ type RuntimeForLoop = {
     identity?: InFlightSteerPromptOptions & Readonly<{
       onProviderPromptAccepted?: () => void;
       onProviderPromptRejected?: () => void;
+      onProviderPromptUncertain?: () => void;
     }>,
   ) => Promise<void>;
   flushTurn: () => void | ProviderTurnCompletionResult | Promise<void | ProviderTurnCompletionResult>;
@@ -409,27 +411,11 @@ export async function runStandardAcpProvider(
             ...(identity?.localId === undefined ? [] : [identity.localId]),
             ...(identity?.localIds ?? []),
           ].map(readPendingLocalId).filter((value): value is string => value !== null))];
-          const onProviderPromptAccepted = (): void => {
-            callbacks?.onProviderPromptAccepted?.();
-            if (localIds.length === 1) {
-              providerInputOutcomeObserver?.({ kind: 'accepted', localId: localIds[0] });
-            }
-          };
-          // A refused steer returns to the pending queue, which redelivers it once steering is safe
-          // again or as the next turn.
-          const onProviderPromptRejected = (): void => {
-            if (localIds.length === 1) {
-              providerInputOutcomeObserver?.({
-                kind: 'rejected_before_effect',
-                localId: localIds[0],
-                reason: 'steering_unavailable',
-              });
-            }
-          };
+          const custody = localIds.length === 1 ? session.pendingInputCustody?.(localIds[0]) : undefined;
+          custody?.markSubmitted();
           await runtime.steerPrompt!(text, {
             ...(identity ?? {}),
-            onProviderPromptAccepted,
-            onProviderPromptRejected,
+            ...steerSubmissionCallbacks(providerInputOutcomeObserver, localIds, callbacks?.onProviderPromptAccepted),
           });
         },
       });

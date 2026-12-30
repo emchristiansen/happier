@@ -4583,12 +4583,17 @@ describe('createCodexAppServerRuntime', () => {
         await started.promise;
         expect(runtime.canSteerPrompt()).toBe(true);
 
+        await expect(runtime.steerPrompt('superseded steer', {
+            localId: 'retired-attempt', isCurrentAttempt: () => false,
+        })).rejects.toThrow();
+
         await runtime.steerPrompt('correlated steer', {
             localId: 'pending-steer-287',
             userMessageSeq: 287,
         });
 
         const requestLog = await readRequestLog(requestLogPath);
+        expect(requestLog.filter(entry => entry.method === 'turn/steer')).toHaveLength(1);
         expect(requestLog).toEqual(expect.arrayContaining([
             expect.objectContaining({
                 method: 'turn/steer',
@@ -4609,7 +4614,7 @@ describe('createCodexAppServerRuntime', () => {
         await activeTurn;
     });
 
-    it('reports an unconfirmed steer as uncertain when its provider turn ends without a user-message echo', async () => {
+    it('retains an unechoed steer past turn end and reports uncertainty only on client loss', async () => {
         const { root } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-steer-without-user-echo-',
             { omitSteerUserMessageEcho: true },
@@ -4642,6 +4647,9 @@ describe('createCodexAppServerRuntime', () => {
         });
         await activeTurn;
 
+        expect(uncertainPrompts).toEqual([]);
+        expect(undeliverablePrompts).toEqual([]);
+        await runtime.reset();
         expect(uncertainPrompts).toEqual([{
             localIds: ['pending-steer-without-echo'],
             userMessageSeq: 288,

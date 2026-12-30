@@ -1092,6 +1092,7 @@ export function sessionUpdateHandler(
                         actorUserId: userId,
                         sessionId,
                         localId,
+                        ...(request.attemptId !== undefined ? { attemptId: request.attemptId } : {}),
                         ...(request.v === 2 ? { outcome: request.outcome } : {}),
                         trustedPublisherFence: {
                             ...trusted.binding,

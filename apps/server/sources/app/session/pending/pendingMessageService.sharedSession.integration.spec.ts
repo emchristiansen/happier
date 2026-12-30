@@ -163,7 +163,7 @@ describe("pendingMessageService (shared sessions)", () => {
         });
     };
 
-    const createCurrentPendingEvidencePublisher = async (params: { accountId: string; sessionId: string }) => {
+    const createCurrentPendingEvidencePublisher = async (params: { accountId: string; sessionId: string; incarnation?: string }) => {
         const machineId = `machine-${randomUUID()}`;
         await db.machine.create({ data: { id: machineId, accountId: params.accountId, metadata: "{}" } });
         await db.accessKey.create({
@@ -172,6 +172,7 @@ describe("pendingMessageService (shared sessions)", () => {
         const presence = createSessionPublisherPresence();
         const socket = {};
         const binding = { accountId: params.accountId, machineId, sessionId: params.sessionId };
+        if (params.incarnation) presence.bindPublisherIncarnation({ socket, publisherIncarnationId: params.incarnation });
         const registered = await presence.registerPublisher({
             socket,
             binding,
@@ -1779,7 +1780,7 @@ describe("pendingMessageService (shared sessions)", () => {
         })).resolves.toEqual({ deliveryState: null, providerAction: null });
     });
 
-    it.each(["missing action", "transcript conflict"] as const)("keeps exact B unavailable after %s reoffers a new ordinary ID", async (cause) => {
+    it.each(["missing action", "transcript conflict"] as const)("keeps exact B unavailable after %s reoffers a new ID", async (cause) => {
         const owner = await createAccount("exact-reoffer-owner");
         const session = await createSession(owner.id);
         await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
@@ -1804,7 +1805,7 @@ describe("pendingMessageService (shared sessions)", () => {
             .resolves.toMatchObject({ status: "discarded", discardedReason: "resent_as_new" });
         const replacement = await db.sessionPendingMessage.findFirstOrThrow({ where: { sessionId: session.id, status: "queued" } });
         expect(replacement.localId).not.toBe(localId);
-        expect(replacement).toMatchObject({ requestedAction: { v: 1, kind: "enqueue" }, providerAction: null });
+        expect(replacement).toMatchObject({ requestedAction: { v: 1, kind: "steer_now" }, providerAction: null });
     });
 
     it('publishes counter repair while an empty exact selection stays unavailable', async () => {
@@ -2777,7 +2778,7 @@ describe("pendingMessageService (shared sessions)", () => {
         });
     });
 
-    it("rejects conditional fallback for an explicit steer and reoffers its actual failure as enqueue", async () => {
+    it("rejects conditional fallback for an explicit steer and releases it under the same ID and action", async () => {
         const owner = await createAccount("explicit-steer-unavailable-owner");
         const session = await createSession(owner.id);
         const localId = `explicit-steer-unavailable-${randomUUID()}`;
@@ -2818,11 +2819,11 @@ describe("pendingMessageService (shared sessions)", () => {
         await expect(db.sessionPendingMessage.findUniqueOrThrow({
             where: { sessionId_localId: { sessionId: session.id, localId } },
             select: { status: true, discardedReason: true },
-        })).resolves.toEqual({ status: "discarded", discardedReason: "resent_as_new" });
+        })).resolves.toEqual({ status: "queued", discardedReason: null });
         await expect(db.sessionPendingMessage.findFirstOrThrow({
             where: { sessionId: session.id, status: "queued" },
             select: { deliveryState: true, providerAction: true, requestedAction: true },
-        })).resolves.toEqual({ deliveryState: null, providerAction: null, requestedAction: { v: 1, kind: "enqueue" } });
+        })).resolves.toEqual({ deliveryState: null, providerAction: null, requestedAction: { v: 1, kind: "steer_now" } });
     });
 
     it.each([
@@ -3195,7 +3196,7 @@ describe("pendingMessageService (shared sessions)", () => {
             status: "queued",
             deliveryState: null,
             content: { t: "encrypted", c: "cipher-provider-delivery-resent" },
-            requestedAction: { v: 1, kind: "enqueue" },
+            requestedAction: { v: 1, kind: "steer_now" },
         });
         await expect(listPendingMessages({
             actorUserId: owner.id,
@@ -4416,7 +4417,8 @@ describe("pendingMessageService (shared sessions)", () => {
     it("gives a replaced publisher zero accepted-settlement authority without creating transcript state", async () => {
         const owner = await createAccount("provider-replaced-settlement");
         const session = await createSession(owner.id);
-        const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
+        const incarnation = randomUUID();
+        const predecessor = await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id, incarnation });
         const predecessorFence = { ...predecessor.binding, committedFence: predecessor.committedFence };
         const localId = `provider-replaced-settlement-${randomUUID()}`;
         await enqueuePendingMessage({ actorUserId: owner.id, sessionId: session.id, localId, ciphertext: "cipher-replaced-settlement" });
@@ -4445,7 +4447,11 @@ describe("pendingMessageService (shared sessions)", () => {
         })).resolves.toEqual(beforeWrongMachine);
         await expect(db.sessionMessage.count({ where: { sessionId: session.id, localId } })).resolves.toBe(0);
 
-        await createCurrentPendingEvidencePublisher({ accountId: owner.id, sessionId: session.id });
+        const replacementSocket = {};
+        predecessor.presence.bindPublisherIncarnation({ socket: replacementSocket, publisherIncarnationId: incarnation });
+        await expect(predecessor.presence.registerPublisher({
+            socket: replacementSocket, binding: predecessor.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        })).resolves.toMatchObject({ status: "registered" });
         const before = await db.session.findUniqueOrThrow({
             where: { id: session.id },
             select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },

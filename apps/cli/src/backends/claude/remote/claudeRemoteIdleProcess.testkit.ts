@@ -14,7 +14,7 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
   backgroundTask?: boolean;
 }> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'claude-idle-process-'));
-  const executablePath = join(directory, 'provider.cjs');
+  const executablePath = join(directory, 'provider.js');
   const transcriptPath = join(directory, `${sessionId}.jsonl`);
   const processesPath = join(directory, 'processes.json');
   await writeFile(transcriptPath, '{"type":"summary"}\n');
@@ -24,6 +24,8 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
       ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     fs.writeFileSync(${JSON.stringify(processesPath)}, JSON.stringify({ provider: process.pid, mcp: mcp.pid }));
     process.on('SIGTERM', () => {
+      // Process-tree cleanup can signal the descendant first. Its exit event may already have fired.
+      if (mcp.exitCode !== null || mcp.signalCode !== null) process.exit(0);
       mcp.once('exit', () => process.exit(0));
       mcp.kill('SIGTERM');
     });
@@ -52,6 +54,9 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
           send({ type: 'assistant', session_id: ${JSON.stringify(sessionId)}, parent_tool_use_id: null,
             uuid: 'resident-tool-message', message: { id: 'resident-tool-message', role: 'assistant',
               content: [{ type: 'tool_use', id: 'resident-tool', name: toolName, input: {} }] } });
+          send({ type: "user", session_id: ${JSON.stringify(sessionId)}, parent_tool_use_id: null,
+            uuid: "resident-tool-result", message: { role: "user",
+              content: [{ type: "tool_result", tool_use_id: "resident-tool", content: "created" }] } });
         }
         const finishTurn = () => send({ type: 'result', subtype: 'success', session_id: ${JSON.stringify(sessionId)} });
         if (${options.turnDurationMs ?? 0} > 0) setTimeout(finishTurn, ${options.turnDurationMs ?? 0});
@@ -73,8 +78,8 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
   const stop = async () => {
     const processes = await readProcesses().catch(() => null);
     if (processes) {
-      await killProcessTree({ pid: processes.provider });
-      await killProcessTree({ pid: processes.mcp });
+      if (isPidAlive(processes.provider)) await killProcessTree({ pid: processes.provider });
+      if (isPidAlive(processes.mcp)) await killProcessTree({ pid: processes.mcp });
     }
   };
 
@@ -82,11 +87,9 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
     directory,
     executablePath,
     transcriptPath,
-    // The test environment's JS runtime resolver is stubbed. Execute its requested SDK arguments
-    // with this test process's actual runtime, preserving the real SDK transport and child owner.
+    // Preserve the exact SDK invocation so cleanup can identify its owned provider child.
     spawnClaudeCodeProcess: (options: SpawnOptions) => {
-      const args = options.args[0] === executablePath ? options.args : [executablePath, ...options.args];
-      return spawn(process.execPath, args, {
+      return spawn(options.command, options.args, {
         cwd: options.cwd,
         env: options.env,
         stdio: ['pipe', 'pipe', 'pipe'],
