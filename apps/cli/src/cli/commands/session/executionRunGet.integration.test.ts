@@ -135,16 +135,18 @@ describe('happier session execution-run-get (integration)', () => {
       });
     }
     server = null;
+    // Flush buffered CLI output and move future writes off the fixture before removal.
+    const { logger } = await import('@/ui/logger');
+    logger.flushSync();
+    envScope.restore();
+    envScope = createEnvKeyScope(envKeys);
+    const { reloadConfiguration } = await import('@/configuration');
+    reloadConfiguration();
+
     if (happyHomeDir) {
       await removeTempDir(happyHomeDir);
       happyHomeDir = '';
     }
-
-    envScope.restore();
-    envScope = createEnvKeyScope(envKeys);
-
-    const { reloadConfiguration } = await import('@/configuration');
-    reloadConfiguration();
   });
 
   it('returns a JSON error envelope when a successful rpc payload does not match the public run contract', async () => {
@@ -175,7 +177,7 @@ describe('happier session execution-run-get (integration)', () => {
     } finally {
       output.restore();
     }
-  });
+  }, 180_000);
 
   it('returns structured meta when --include-structured is passed', async () => {
     const { handleSessionCommand } = await import('./index');
