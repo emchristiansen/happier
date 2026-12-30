@@ -75,27 +75,30 @@ function createMessageBatch() {
             }
         }
 
-        const accounts = new Map<string, { change: Change; slot: SessionParticipantCursor }[]>();
+        const accounts = new Map<string, SessionParticipantCursor[]>();
+        const lastChanges = new Map<string, Change>();
         for (const change of changes) {
+            // Each session has one participant snapshot for the entire transaction.
+            lastChanges.delete(change.sessionId);
+            lastChanges.set(change.sessionId, change);
             for (const accountId of participants.get(change.sessionId)!) {
-                const list = accounts.get(accountId) ?? [];
+                const slots = accounts.get(accountId) ?? [];
                 const slot = { accountId, cursor: 0 };
                 change.cursors.push(slot);
-                list.push({ change, slot });
-                accounts.set(accountId, list);
+                slots.push(slot);
+                // Reserving cursors timestamps the account at its final logical write.
+                accounts.delete(accountId);
+                accounts.set(accountId, slots);
             }
         }
-        for (const [accountId, list] of accounts) {
-            let cursor = await reserveAccountCursors(tx, accountId, list.length) - list.length;
-            const last = new Map<string, { hint: unknown; reservedCursor: number }>();
-            for (const { change, slot } of list) {
-                slot.cursor = ++cursor;
-                // Map iteration must timestamp the final changes in cursor order.
-                last.delete(change.sessionId);
-                last.set(change.sessionId, { hint: change.hint, reservedCursor: cursor });
-            }
-            for (const [entityId, change] of last) {
-                await markAccountChanged(tx, { accountId, kind: "session", entityId, ...change });
+        for (const [accountId, slots] of accounts) {
+            let cursor = await reserveAccountCursors(tx, accountId, slots.length) - slots.length;
+            for (const slot of slots) slot.cursor = ++cursor;
+        }
+        // Grouping by account would reorder changes from interleaved sessions.
+        for (const { sessionId, hint, cursors } of lastChanges.values()) {
+            for (const { accountId, cursor } of cursors) {
+                await markAccountChanged(tx, { accountId, kind: "session", entityId: sessionId, hint, reservedCursor: cursor });
             }
         }
     }

@@ -153,25 +153,33 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         }
     });
 
-    it("timestamps interleaved sessions and changes in final append order", async () => {
-        const account = await db.account.create({ data: { publicKey: randomUUID() } });
-        const [a, b] = await Promise.all([1, 2].map(() => db.session.create({
-            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
-        })));
+    it.each(["same account", "different accounts", "three sessions across two accounts"])("timestamps interleaved writes in final order (%s)", async (scenario) => {
+        const account = () => db.account.create({ data: { publicKey: randomUUID() } });
+        const session = (accountId: string) => db.session.create({
+            data: { accountId, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
+        });
+        const x = await account();
+        const y = scenario === "same account" ? x : await account();
+        const a = await session(x.id);
+        const b = await session(y.id);
+        const c = scenario === "three sessions across two accounts" ? await session(x.id) : a;
         // Observe timestamp-producing writes directly, even when the clock ties within a millisecond.
         await db.$executeRawUnsafe("CREATE TABLE Recency (entity TEXT, id TEXT)");
         try {
+            await db.$executeRawUnsafe("CREATE TRIGGER account_stamp AFTER UPDATE OF seq ON Account BEGIN INSERT INTO Recency VALUES ('account', NEW.id); END");
             await db.$executeRawUnsafe("CREATE TRIGGER session_stamp AFTER UPDATE OF seq ON Session BEGIN INSERT INTO Recency VALUES ('session', NEW.id); END");
             await db.$executeRawUnsafe("CREATE TRIGGER change_stamp AFTER INSERT ON AccountChange BEGIN INSERT INTO Recency VALUES ('change', NEW.entityId); END");
-            const results = await Promise.all([a, b, a].map(session => createSessionMessage({
-                actorUserId: account.id, sessionId: session.id, ciphertext: "message",
+            const results = await Promise.all([a, b, c].map(session => createSessionMessage({
+                actorUserId: session.accountId, sessionId: session.id, ciphertext: "message",
             })));
-            expect(results.map(r => r.ok && r.message.seq)).toEqual([1, 1, 2]);
+            expect(results.map(r => r.ok && r.message.seq)).toEqual([1, 1, c === a ? 2 : 1]);
             const stamps = await db.$queryRawUnsafe<{ entity: string; id: string }[]>("SELECT * FROM Recency ORDER BY rowid");
+            expect.soft(stamps.filter(s => s.entity === "account").map(s => s.id)).toEqual(x === y ? [x.id] : [y.id, x.id]);
             for (const entity of ["session", "change"]) {
-                expect.soft(stamps.filter(s => s.entity === entity).map(s => s.id)).toEqual([b.id, a.id]);
+                expect.soft(stamps.filter(s => s.entity === entity).map(s => s.id)).toEqual(c === a ? [b.id, a.id] : [a.id, b.id, c.id]);
             }
         } finally {
+            await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS account_stamp");
             await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS session_stamp");
             await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS change_stamp");
             await db.$executeRawUnsafe("DROP TABLE Recency");
