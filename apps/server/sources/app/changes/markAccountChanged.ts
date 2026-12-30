@@ -37,6 +37,7 @@ export async function markAccountChanged(
         hint?: unknown;
         /** Allocated together by reserveAccountCursors in this same transaction. */
         reservedCursor?: number;
+        changedAt?: Date;
     },
 ): Promise<number> {
     const accountId = typeof params.accountId === 'string' ? params.accountId : '';
@@ -49,7 +50,7 @@ export async function markAccountChanged(
     if (!kind) throw new Error('markAccountChanged: kind is required');
     if (!entityId) throw new Error('markAccountChanged: entityId is required');
 
-    const now = new Date();
+    const now = params.changedAt ?? new Date();
     const fk = (() => {
         if (kind === "session" || kind === "share") {
             return { sessionId: entityId };
@@ -100,10 +101,10 @@ export async function markAccountChanged(
 }
 
 /** Returns the inclusive last cursor in a contiguous range. */
-export async function reserveAccountCursors(tx: Tx, accountId: string, count: number): Promise<number> {
+export async function reserveAccountCursors(tx: Tx, accountId: string, count: number, updatedAt?: Date): Promise<number> {
     const next = await tx.account.update({
         where: { id: accountId },
-        data: { seq: { increment: count } },
+        data: { seq: { increment: count }, ...(updatedAt ? { updatedAt } : {}) },
         select: { seq: true },
     });
     return next.seq;

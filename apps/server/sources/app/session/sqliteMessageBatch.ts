@@ -13,6 +13,7 @@ const MAX_MESSAGES_PER_TURN = 16;
 const MAX_BATCH_BYTES = 1024 * 1024; // Avoid combining large transcripts. A larger single message runs alone.
 
 type Projection = {
+    updatedAt: Date;
     seq: number;
     unreadSince?: Date | null;
     lastViewedSessionSeq?: number | null;
@@ -25,7 +26,7 @@ type SessionState = {
     guards: Prisma.SessionWhereInput[];
     projection?: Projection;
 };
-type Change = { sessionId: string; hint: unknown; cursors: SessionParticipantCursor[] };
+type Change = { changedAt: Date; sessionId: string; hint: unknown; cursors: SessionParticipantCursor[] };
 class StaleSnapshot extends Error {}
 
 function createMessageBatch() {
@@ -44,16 +45,16 @@ function createMessageBatch() {
 
     // Only appends update Session.updatedAt. Replays and corrections still need guards,
     // but must not move a previous append past another session.
-    function project(sessionId: string, projection: Projection) {
+    function project(sessionId: string, projection: Omit<Projection, "updatedAt">, updatedAt: Date) {
         const state = sessions.get(sessionId)!;
-        state.projection = projection;
+        state.projection = { ...projection, updatedAt };
         sessions.delete(sessionId);
         sessions.set(sessionId, state);
     }
 
-    function changed(sessionId: string, hint: unknown): SessionParticipantCursor[] {
+    function changed(sessionId: string, hint: unknown, changedAt: Date): SessionParticipantCursor[] {
         const cursors: SessionParticipantCursor[] = [];
-        changes.push({ sessionId, hint, cursors });
+        changes.push({ sessionId, hint, cursors, changedAt });
         return cursors;
     }
 
@@ -75,37 +76,45 @@ function createMessageBatch() {
             }
         }
 
-        const accounts = new Map<string, SessionParticipantCursor[]>();
+        const accounts = new Map<string, { slots: SessionParticipantCursor[]; updatedAt: Date }>();
         const lastChanges = new Map<string, Change>();
         for (const change of changes) {
             // Each session has one participant snapshot for the entire transaction.
             lastChanges.delete(change.sessionId);
             lastChanges.set(change.sessionId, change);
             for (const accountId of participants.get(change.sessionId)!) {
-                const slots = accounts.get(accountId) ?? [];
+                const slots = accounts.get(accountId)?.slots ?? [];
                 const slot = { accountId, cursor: 0 };
                 change.cursors.push(slot);
                 slots.push(slot);
                 // Reserving cursors timestamps the account at its final logical write.
                 accounts.delete(accountId);
-                accounts.set(accountId, slots);
+                accounts.set(accountId, { slots, updatedAt: change.changedAt });
             }
         }
-        for (const [accountId, slots] of accounts) {
-            let cursor = await reserveAccountCursors(tx, accountId, slots.length) - slots.length;
+        for (const [accountId, { slots, updatedAt }] of accounts) {
+            let cursor = await reserveAccountCursors(tx, accountId, slots.length, updatedAt) - slots.length;
             for (const slot of slots) slot.cursor = ++cursor;
         }
         // Grouping by account would reorder changes from interleaved sessions.
-        for (const { sessionId, hint, cursors } of lastChanges.values()) {
+        for (const { sessionId, hint, cursors, changedAt } of lastChanges.values()) {
             for (const { accountId, cursor } of cursors) {
-                await markAccountChanged(tx, { accountId, kind: "session", entityId: sessionId, hint, reservedCursor: cursor });
+                await markAccountChanged(tx, { accountId, kind: "session", entityId: sessionId, hint, reservedCursor: cursor, changedAt });
             }
         }
     }
-    return { guard, project, changed, flush };
+    function forMessage(timestamp: Date) {
+        return {
+            timestamp,
+            guard,
+            project: (id: string, projection: Omit<Projection, "updatedAt">) => project(id, projection, timestamp),
+            changed: (id: string, hint: unknown) => changed(id, hint, timestamp),
+        };
+    }
+    return { forMessage, flush };
 }
 
-export type MessageBatch = ReturnType<typeof createMessageBatch>;
+export type MessageBatch = ReturnType<ReturnType<typeof createMessageBatch>["forMessage"]>;
 type Write = (tx: Tx, batch: MessageBatch) => Promise<CreateSessionMessageResult>;
 type Request = {
     sessionId: string;
@@ -114,6 +123,7 @@ type Request = {
 };
 type Entry = Request & {
     queuedAtMs: number;
+    timestamp: Date;
     resolve: (result: CreateSessionMessageResult) => void;
     reject: (error: unknown) => void;
 };
@@ -123,7 +133,11 @@ let draining = false;
 
 export function enqueueMessage(request: Request): Promise<CreateSessionMessageResult> {
     return new Promise((resolve, reject) => {
-        queue.push({ ...request, queuedAtMs: Date.now(), resolve, reject });
+        // Keep the arrival clock for wait metrics and the logical clock for writes, including retries.
+        const queuedAtMs = Date.now();
+        const previous = queue.at(-1)?.timestamp.getTime();
+        const timestamp = new Date(previous === undefined ? queuedAtMs : Math.max(queuedAtMs, previous + 1));
+        queue.push({ ...request, queuedAtMs, timestamp, resolve, reject });
         if (!draining) {
             draining = true;
             setImmediate(() => void drain());
@@ -148,7 +162,9 @@ async function drain() {
                 // inTx may replay its body. Nothing mutable survives a rolled back attempt.
                 const batch = createMessageBatch();
                 const results = [];
-                for (const write of writes) results.push(await write(tx, batch));
+                for (const [index, write] of writes.entries()) {
+                    results.push(await write(tx, batch.forMessage(entries[index].timestamp)));
+                }
                 await batch.flush(tx);
                 return results;
             }, {

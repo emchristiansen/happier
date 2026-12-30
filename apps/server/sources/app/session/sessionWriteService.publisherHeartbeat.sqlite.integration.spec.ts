@@ -153,6 +153,41 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         }
     });
 
+    it.each(["serial", "batched"])("uses one timestamp across tables for each interleaved append (%s)", async mode => {
+        const a = await registeredPublisher();
+        const b = await registeredPublisher();
+        const start = Date.now();
+        const writes = [];
+        for (const [index, { account, session }] of [a, b, a].entries()) {
+            // Batched arrivals tie on the wall clock. Serial arrivals supply the expected logical times.
+            const clock = vi.spyOn(Date, "now").mockReturnValue(mode === "serial" ? start + index : start);
+            try {
+                writes.push(createSessionMessage({
+                    actorUserId: account.id, sessionId: session.id, ciphertext: "message", localId: String(index),
+                }));
+            } finally {
+                clock.mockRestore();
+            }
+            if (mode === "serial") await writes[index];
+        }
+        const results = await Promise.all(writes);
+        expect(results.every(result => result.ok && result.didWrite)).toBe(true);
+        for (const [index, { account, session }] of [a, b, a].entries()) {
+            const stamp = new Date(start + index);
+            const message = await db.sessionMessage.findUniqueOrThrow({
+                where: { sessionId_localId: { sessionId: session.id, localId: String(index) } },
+            });
+            expect.soft(message).toMatchObject({ createdAt: stamp, updatedAt: stamp });
+            if (index === 0) continue; // A's final projection belongs to its second append.
+            const current = await db.session.findUniqueOrThrow({ where: { id: session.id } });
+            const owner = await db.account.findUniqueOrThrow({ where: { id: account.id } });
+            const change = await db.accountChange.findUniqueOrThrow({
+                where: { accountId_kind_entityId: { accountId: account.id, kind: "session", entityId: session.id } },
+            });
+            expect.soft([current.updatedAt, owner.updatedAt, change.changedAt]).toEqual([stamp, stamp, stamp]);
+        }
+    });
+
     it.each(["same account", "different accounts", "three sessions across two accounts"])("timestamps interleaved writes in final order (%s)", async (scenario) => {
         const account = () => db.account.create({ data: { publicKey: randomUUID() } });
         const session = (accountId: string) => db.session.create({

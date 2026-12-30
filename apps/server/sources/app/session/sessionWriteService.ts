@@ -1188,6 +1188,7 @@ export async function createSessionMessage(
                     data: {
                         ...(shouldBackfillRole ? { messageRole: resolvedRole } : {}),
                         ...(shouldAdvanceSourceUpdatedAt ? { sourceUpdatedAt } : {}),
+                        ...(args.batch ? { updatedAt: args.batch.timestamp } : {}),
                         rowRevision: { increment: 1 },
                     },
                     select: SESSION_MESSAGE_WRITE_SELECT,
@@ -1204,6 +1205,7 @@ export async function createSessionMessage(
                 sidechainId,
                 messageRole: resolvedRole,
                 ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
+                ...(args.batch ? { updatedAt: args.batch.timestamp } : {}),
                 rowRevision: { increment: 1 },
             },
             select: SESSION_MESSAGE_WRITE_SELECT,
@@ -1298,7 +1300,7 @@ export async function createSessionMessage(
             && (storedLastViewedSessionSeq === null || storedLastViewedSessionSeq < nextSeq)
             ? nextSeq
             : storedLastViewedSessionSeq;
-        const messageCreatedAt = new Date();
+        const messageCreatedAt = batch?.timestamp ?? new Date();
         const activityProjection = resolveSessionMessageActivityProjection({
             stored: { latestReadyEventSeq: beforeBadgeInputs?.latestReadyEventSeq ?? null },
             created: { seq: nextSeq, createdAt: messageCreatedAt },
@@ -1321,7 +1323,7 @@ export async function createSessionMessage(
                         ? nextSeq
                         : normalizedBeforeBadgeInputs.lastViewedSessionSeq,
                 }),
-                now: new Date(),
+                now: messageCreatedAt,
             }),
             ...activityProjection.data,
             ...(nextLastViewedSessionSeq !== storedLastViewedSessionSeq
@@ -1344,6 +1346,7 @@ export async function createSessionMessage(
                 sidechainId,
                 messageRole: resolvedRole,
                 createdAt: messageCreatedAt,
+                ...(batch ? { updatedAt: messageCreatedAt } : {}),
                 ...(sourceCreatedAt ? { sourceCreatedAt } : {}),
                 ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
                 ...(params.trustedTranscriptObservationProvenance
