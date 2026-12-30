@@ -681,6 +681,8 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     wrongModeObserve({ kind: 'accepted', localId: 'wrong-mode' });
     missingValidationObserve({ kind: 'accepted', localId: 'missing-validation' });
     validBeforeInvalidObserve({ kind: 'accepted', localId: 'valid-before-invalid' });
+    // Termination cancels queued writes, so observe admission through the ordered outbox first.
+    await vi.waitFor(() => expect(resolveAcceptedPendingQueueV2DeliveryMock).toHaveBeenCalledTimes(3), { timeout: 60_000 });
     client.beginRuntimeTermination();
     validBeforeInvalidObserve({ kind: 'accepted', localId: 'terminating-generation' });
 

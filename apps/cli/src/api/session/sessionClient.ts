@@ -2376,6 +2376,7 @@ export class ApiSessionClient extends EventEmitter {
         const signal = this.acceptedCanonicalPendingDeliveryOperationAbortController.signal;
         const retry = { attempt: 0, previousRetryDelayMs: 0 };
         let refusedEpoch: number | null = null;
+        let priorAttempt: AcceptedCanonicalPendingDeliveryOperationAuthority | null = null;
         if (this.canonicalPendingDeliveryByLocalId.get(localId)?.acceptedDeliveryKind === 'primary_turn') {
             this.ensureCanonicalPendingTurnPublication(localId);
         }
@@ -2396,6 +2397,13 @@ export class ApiSessionClient extends EventEmitter {
                     || this.pendingPublisherRecovery.state === 'reconnect_requested'
                     || this.pendingPublisherRecovery.state === 'publisher_lost')) return 'connection';
                 if (!this.socket.connected || this.acceptedPendingSettlementConnectionAbortController.signal.aborted) return 'connection';
+                // A generation change alone cannot authorize another attempt.
+                // Reconnect retires the old signal and a replacement producer must bind first.
+                if (priorAttempt && (
+                    (priorAttempt.sessionConnectionEpoch !== this.sessionConnectionEpoch && !priorAttempt.abortSignal.aborted)
+                    || (priorAttempt.producerGeneration !== this.providerInputOutcomeProducerGeneration
+                        && !this.isPendingDiscoveryProducerCurrent())
+                )) return 'connection';
                 if (claim.acceptedDeliveryKind === 'primary_turn' && !claim.turnPublication?.published) {
                     return { turnId: claim.turnPublication?.turnId ?? null };
                 }
@@ -2408,6 +2416,7 @@ export class ApiSessionClient extends EventEmitter {
                         ? { status: 'finished' }
                         : { status: 'retryable', reason: 'settlement_connection_changed' };
                 }
+                priorAttempt = authority;
                 // A stale socket can leave the old ACK pending while setup of its successor
                 // flushes this outbox. Detach the wait and fence any late reply by authority.
                 let onAbort: () => void;

@@ -105,9 +105,8 @@ async function admitCodexNativeSource(params: Readonly<{
     const callerHome = resolve(resolveConfiguredCodexHome(params.processEnv));
     for (const record of [destination, previous]) {
       if (record?.kind === 'recorded' && record.source.CODEX_HOME !== callerHome) {
-        throw new ConnectedServiceNativeSourceProvenanceError(
-          'connected_service_native_source_conflict', params.destinationCodexHome,
-          `The recorded Codex home ${record.source.CODEX_HOME} differs from the requested home ${callerHome}`,
+        throw new CodexConnectedServiceNativeSourceConflictError(
+          params.destinationCodexHome, record.source, { CODEX_HOME: callerHome },
         );
       }
     }
@@ -161,14 +160,14 @@ export class CodexConnectedServiceNativeSourceConflictError extends ConnectedSer
   constructor(
     readonly destinationCodexHome: string,
     readonly recorded: CodexAdmittedNativeSource,
-    readonly requested: CodexAdmittedNativeSource,
+    readonly requested: Readonly<{ CODEX_HOME: string; CODEX_SQLITE_HOME?: string }>,
   ) {
     super(
       'connected_service_native_source_conflict',
       destinationCodexHome,
       `Codex connected-service home ${destinationCodexHome} was produced from native source `
         + `${recorded.CODEX_HOME} (SQLite ${recorded.CODEX_SQLITE_HOME}); refusing to materialize it from `
-        + `${requested.CODEX_HOME} (SQLite ${requested.CODEX_SQLITE_HOME})`,
+        + `${requested.CODEX_HOME}` + (requested.CODEX_SQLITE_HOME ? ` (SQLite ${requested.CODEX_SQLITE_HOME})` : ''),
     );
     this.name = 'CodexConnectedServiceNativeSourceConflictError';
   }

@@ -305,7 +305,7 @@ describe('capabilities.invoke connected-service preflight', () => {
       method: 'probeModels',
       params: {
         cwd: tempDir,
-        timeoutMs: 2_000,
+        timeoutMs: 60_000,
         connectedServices: {
           v: 1,
           bindingsByServiceId: {

@@ -398,10 +398,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
     const deferred = probeResult?.deferredProfiles ?? [];
     if (probeResult?.status === 'incomplete' || (probeResult?.completedProfileCount === 0 && deferred.length > 0)) {
       const retryAtMs = resolveEarliestRetryAtMs(deferred) ?? probeResult?.retryAtMs;
-      // A completed probe with explicit backoff for every candidate owns the retry deadline.
-      // An incomplete probe can still leave usable evidence for hard-limit recovery.
-      if (probeResult.status === 'incomplete'
-        && input.trigger === 'classified_failure'
+      if (input.trigger === 'classified_failure'
         && input.loaded.members.some((member) => member.profileId !== (input.activeProfileId ?? input.loaded.activeProfileId))
         && (input.request.reason === 'usage_limit' || input.loaded.lastSwitchReason === 'manual')) {
         logger.infoFile('[ConnectedServices] Pool recovery using last-known quota evidence', {

@@ -747,7 +747,18 @@ describe('runGemini input consumer migration', () => {
 
   it('delivers a first prompt that arrives before the idle activity state is known', async () => {
     const { runGemini } = await import('./runGemini');
-    await runGemini({ credentials });
+    const { accountSettingsParse } = await import('@happier-dev/protocol');
+    await runGemini({
+      credentials,
+      accountSettingsContext: {
+        source: 'network',
+        settings: accountSettingsParse({ sessionPendingQueueDeliveryTiming: 'after_runtime_idle' }),
+        settingsVersion: 1,
+        loadedAtMs: Date.now(),
+        settingsSecretsReadKeys: [],
+        whenRefreshed: null,
+      },
+    });
     const [consumerOptions] = createSessionProviderInputConsumerMock.mock.calls[0]!;
     const committedIdle: RuntimeActivitySnapshotTail = {
       sequence: 1,

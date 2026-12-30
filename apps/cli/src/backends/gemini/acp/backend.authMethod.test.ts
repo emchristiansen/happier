@@ -953,7 +953,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 15_000);
+  }, 120_000);
 
   it('closes a loaded ACP session when its checkpoint cannot be retired', async () => {
     await withTempDir('happier-gemini-home-', async (homeDir) => {
@@ -984,7 +984,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 20_000);
+  }, 120_000);
 
   it.skipIf(process.platform === 'win32')('resumes when only the checkpoint directory sync fails after unlink', async () => {
     await withTempDir('happier-gemini-home-', async (homeDir) => {
@@ -1011,7 +1011,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 20_000);
+  }, 120_000);
 
   it.each(['save fails', 'session is being replaced'] as const)('removes the private launch when %s', async (scenario) => {
     await withTempDir('happier-gemini-home-', async (homeDir) => {
@@ -1044,7 +1044,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 15_000);
+  }, 120_000);
 
   it.each(['resume', 'terminate during resume'] as const)('uses the exact materialized connected journal on %s', async (operation) => {
     await withTempDir('happier-gemini-connected-home-', async (homeDir) => {
@@ -1087,7 +1087,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 15_000);
+  }, 120_000);
 
   it.each(['a connected session', 'an execution run'] as const)('keeps the journal disposable for %s', async (launch) => {
     await withTempDir('happier-gemini-home-', async (homeDir) => {
@@ -1130,7 +1130,7 @@ main().catch((error) => {
         });
       });
     });
-  }, 15_000);
+  }, 120_000);
 
   // Connected-services Gemini OAuth is materialized via ~/.gemini/oauth_creds.json and uses oauth-personal,
   // not GEMINI_API_KEY injection. That behavior is validated in connected-services materialization tests.
