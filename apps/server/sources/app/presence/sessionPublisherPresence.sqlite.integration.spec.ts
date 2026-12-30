@@ -187,12 +187,17 @@ describe("session publisher presence on SQLite", () => {
         });
         await db.session.update({
             where: { id: seeded.binding.sessionId },
-            data: { pendingCount: 2 },
+            data: { pendingCount: 2, pendingPublisherIncarnationId: "producer", pendingPublisherMachineId: seeded.binding.machineId },
         });
         const presence = createSessionPublisherPresence({
             now: () => new Date(seeded.fence.getTime() + 10),
         });
 
+        const socket = {};
+        presence.bindPublisherIncarnation({ socket, publisherIncarnationId: "producer" });
+        await presence.registerPublisher({ socket, binding: seeded.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 } });
+        await expect(presence.retireExitedPublisher({ binding: seeded.binding, publisherIncarnationId: "producer" }))
+            .resolves.toMatchObject({ status: "closed" });
         const registered = await presence.registerPublisher({
             socket: {},
             binding: seeded.binding,
@@ -205,13 +210,14 @@ describe("session publisher presence on SQLite", () => {
             orderBy: { position: "asc" },
         });
         expect(rows).toHaveLength(4);
-        expect(rows.slice(0, 2)).toEqual([
+        expect(rows.filter(row => row.status === "discarded")).toEqual([
             expect.objectContaining({ status: "discarded", discardedReason: "resent_as_new" }),
             expect.objectContaining({ status: "discarded", discardedReason: "resent_as_new" }),
         ]);
-        for (const row of rows.slice(2)) {
+        const queued = rows.filter(row => row.status === "queued");
+        expect(queued.map(row => row.position)).toEqual([1, 2]);
+        for (const row of queued) {
             expect(row).toMatchObject({ status: "queued", deliveryState: null, providerAction: null, requestedAction: { v: 1, kind: "enqueue" } });
-            expect(row.position).toBeGreaterThan(2);
         }
         await expect(db.session.findUniqueOrThrow({
             where: { id: seeded.binding.sessionId },
@@ -224,10 +230,10 @@ describe("session publisher presence on SQLite", () => {
             trustedPublisherFence: { ...seeded.binding, committedFence: registered.committedFence },
             deliveryTiming: "after_foreground_ready",
             foregroundState: "ready",
-        })).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: rows[2].localId, providerAction: "send" } });
+        })).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: queued[0].localId, providerAction: "send" } });
     });
 
-    it("recovers due blocked and external-handoff rows at turnover without resending terminal or fresh refusals", async () => {
+    it("recovers due blocks on exit and preserves live external handoffs and terminal or fresh refusals", async () => {
         const seeded = await seed();
         const now = new Date(seeded.fence.getTime() + 120_000);
         const dueAt = new Date(now.getTime() - 60_000);
@@ -250,14 +256,19 @@ describe("session publisher presence on SQLite", () => {
                 position: 14, status: "queued" as const, deliveryState: "blocked", deliveryBlockedReason: "runtime_config_blocked", updatedAt: now },
         ] });
         await db.session.update({ where: { id: seeded.binding.sessionId }, data: { pendingCount: 14, pendingBlockedCount: 13 } });
-        const result = await createSessionPublisherPresence({ now: () => now }).registerPublisher({
-            socket: {}, binding: seeded.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        const presence = createSessionPublisherPresence({ now: () => now });
+        const socket = {};
+        presence.bindPublisherIncarnation({ socket, publisherIncarnationId: "producer" });
+        const result = await presence.registerPublisher({
+            socket, binding: seeded.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
         expect(result.status).toBe("registered");
-        await expect(db.sessionPendingMessage.count({ where: { sessionId: seeded.binding.sessionId, discardedReason: "resent_as_new" } })).resolves.toBe(12);
+        await expect(presence.retireExitedPublisher({ binding: seeded.binding, publisherIncarnationId: "producer" }))
+            .resolves.toMatchObject({ status: "closed" });
+        await expect(db.sessionPendingMessage.count({ where: { sessionId: seeded.binding.sessionId, discardedReason: "resent_as_new" } })).resolves.toBe(3);
         const replacements = await db.sessionPendingMessage.findMany({ where: { sessionId: seeded.binding.sessionId, status: "queued" as const, deliveryState: null } });
-        expect(replacements).toHaveLength(12);
-        for (const row of replacements) expect(row).toMatchObject({ requestedAction: { v: 1, kind: "enqueue" }, providerAction: null });
+        expect(replacements).toHaveLength(11);
+        for (const row of replacements) expect(row).toMatchObject({ requestedAction: { v: 1, kind: "send_now" }, providerAction: null });
         await expect(db.sessionPendingMessage.findMany({ where: { sessionId: seeded.binding.sessionId, deliveryState: "blocked" }, orderBy: { position: "asc" }, select: { localId: true } }))
             .resolves.toEqual([{ localId: "terminal" }, { localId: "fresh" }]);
         await expect(db.session.findUniqueOrThrow({ where: { id: seeded.binding.sessionId }, select: { pendingCount: true, pendingBlockedCount: true } }))

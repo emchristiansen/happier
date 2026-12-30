@@ -36,6 +36,7 @@ export function createClaudePendingAwareInputConsumer(
     const consumer = createSessionProviderInputConsumer<EnhancedMode, string>({
         messageQueue: session.queue,
         session: {
+            pendingInputCustody: id => session.client.pendingInputCustody?.(id),
             waitForProviderInputAdmission: (signal) => session.client.waitForProviderInputAdmission(signal),
             materializeNextPendingMessageSafely: async (materializeOpts) => {
                 // Committed transcript messages queued locally must be processed before

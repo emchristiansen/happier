@@ -1,3 +1,4 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import type { AcpTurnOutcome } from '@/agent/acp/backend/turn/_types';
@@ -769,6 +770,27 @@ describe('runGemini input consumer migration', () => {
       mode: 'acp',
       matchesCurrentSession: expect.any(Function),
     }));
+  });
+
+  it("launcher custody invariant for Gemini", async () => {
+    const { runGemini } = await import("./runGemini");
+    await checkLauncherCustody(async ({ claim, observe }) => {
+      const session = createFakeSession();
+      setFakeSession(session);
+      Object.assign(session, { pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+        bindProviderInputOutcomeProducer: () => observe });
+      waitForNextInputMock.mockReset().mockResolvedValue(null).mockImplementationOnce(async opts => {
+        claim.transfer((opts as typeof opts & { owner: import("@/agent/runtime/sessionInput/pendingInputCustody").PendingInputOwner }).owner);
+        return { message: "hello", mode: { permissionMode: "safe-yolo" as const, model: "gemini-2.5-pro",
+          originalUserMessage: "hello", appendSystemPrompt: null, localId: claim.localId, replaySeedAllowed: true },
+          isolate: false, hash: "mode", userMessageLocalIds: [claim.localId], providerAcceptancePending: true, custody: [claim] };
+      });
+      sendGeminiPromptWithRetryMock.mockReset().mockImplementationOnce(async params => {
+        params.onProviderPromptAccepted?.();
+        return { kind: "completed" as const, stopReason: "end_turn" as const };
+      });
+      await runGemini({ credentials });
+    });
   });
 
   it('confirms consumed pending rows when Gemini reports provider prompt acceptance', async () => {

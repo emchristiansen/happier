@@ -1,6 +1,8 @@
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import axios, { AxiosError } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { configuration } from '@/configuration';
 import { initializeBackendRunSession } from '@/agent/runtime/initializeBackendRunSession';
 import { HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY, createPendingFirstInputCommitter } from '@/daemon/spawn/pendingFirstInput';
 import {
@@ -459,10 +461,10 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
     const client = new ApiSessionClient('tok', createPlainClaudeSessionFixture('s1'));
     (client as any).sessionConnectionSupervisor = null;
-    (client as any).canonicalPendingDeliveryByLocalId.set('accepted-local', { mode: 'provider', unresolved: true });
-    (client as any).canonicalPendingDeliveryByLocalId.set('rejected-local', { mode: 'provider', unresolved: true });
-    (client as any).canonicalPendingDeliveryByLocalId.set('custody-local', { mode: 'provider', unresolved: true });
-    (client as any).canonicalPendingDeliveryByLocalId.set('uncertain-local', { mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('accepted-local', { custody: new PendingInputCustody('accepted-local', () => {}), mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('rejected-local', { custody: new PendingInputCustody('rejected-local', () => {}), mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('custody-local', { custody: new PendingInputCustody('custody-local', () => {}), mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('uncertain-local', { custody: new PendingInputCustody('uncertain-local', () => {}), mode: 'provider', unresolved: true });
 
     const observe = client.bindProviderInputOutcomeProducer(createProviderInputOutcomeProducer());
     observe({ kind: 'custody_observed', localId: 'custody-local' });
@@ -560,7 +562,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       metadata: { ...fixture.metadata, flavor: 'acp:configured-backend' },
     });
     (client as any).sessionConnectionSupervisor = null;
-    (client as any).canonicalPendingDeliveryByLocalId.set('configured-acp-local', { mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('configured-acp-local', { custody: new PendingInputCustody('configured-acp-local', () => {}), mode: 'provider', unresolved: true });
 
     const observe = client.bindProviderInputOutcomeProducer(createProviderInputOutcomeProducer({
       providerId: 'customAcp',
@@ -585,7 +587,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
     const client = new ApiSessionClient('tok', createPlainClaudeSessionFixture('s1'));
     (client as any).sessionConnectionSupervisor = null;
-    (client as any).canonicalPendingDeliveryByLocalId.set('ambiguous-local', { mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('ambiguous-local', { custody: new PendingInputCustody('ambiguous-local', () => {}), mode: 'provider', unresolved: true });
 
     const observe = client.bindProviderInputOutcomeProducer(
       createProviderInputOutcomeProducer(),
@@ -609,7 +611,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
     const client = new ApiSessionClient('tok', createPlainClaudeSessionFixture('s1'));
     (client as any).sessionConnectionSupervisor = null;
-    (client as any).canonicalPendingDeliveryByLocalId.set('uncertain-shutdown', { mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('uncertain-shutdown', { custody: new PendingInputCustody('uncertain-shutdown', () => {}), mode: 'provider', unresolved: true });
     const observe = client.bindProviderInputOutcomeProducer(createProviderInputOutcomeProducer());
 
     observe({ kind: 'effect_may_have_occurred', localId: 'uncertain-shutdown' });
@@ -641,7 +643,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       'valid-before-invalid',
       'terminating-generation',
     ]) {
-      (client as any).canonicalPendingDeliveryByLocalId.set(localId, { mode: 'provider', unresolved: true });
+      (client as any).canonicalPendingDeliveryByLocalId.set(localId, { custody: new PendingInputCustody(localId, () => {}), mode: 'provider', unresolved: true });
     }
 
     const wrongProviderObserve = client.bindProviderInputOutcomeProducer(createProviderInputOutcomeProducer({
@@ -713,7 +715,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     resolveAcceptedPendingQueueV2DeliveryMock.mockRejectedValue(timeoutError);
     const client = new ApiSessionClient('tok', createPlainClaudeSessionFixture('s1'));
     (client as any).sessionConnectionSupervisor = null;
-    (client as any).canonicalPendingDeliveryByLocalId.set('stale-connection', { mode: 'provider', unresolved: true });
+    (client as any).canonicalPendingDeliveryByLocalId.set('stale-connection', { custody: new PendingInputCustody('stale-connection', () => {}), mode: 'provider', unresolved: true });
     const observe = client.bindProviderInputOutcomeProducer(createProviderInputOutcomeProducer());
 
     vi.useFakeTimers();
@@ -1054,7 +1056,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       localId: 'request-stalled-recovery',
       meta: { source: 'ui' },
     });
-    await vi.advanceTimersByTimeAsync(7_500);
+    await vi.advanceTimersByTimeAsync(configuration.transcriptRecoveryMaxWaitMs);
     await expect(delivery).resolves.toEqual({
       recoveryBlocked: {
         status: 'unavailable',
@@ -1497,6 +1499,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       { localId: 'earlier-local', status: 'delivering' },
     ]);
     (client as any).canonicalPendingDeliveryByLocalId.set('earlier-local', {
+      custody: new PendingInputCustody('earlier-local', () => {}),
       mode: 'provider',
       unresolved: true,
     });

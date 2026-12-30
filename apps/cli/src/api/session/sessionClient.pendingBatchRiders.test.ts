@@ -1,3 +1,4 @@
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createPlainSessionFixture } from '@/testkit/backends/sessionFixtures';
@@ -78,10 +79,10 @@ async function createBatchClient(localIds: readonly string[]) {
   const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
   // Seed claims as materialization leaves them; outcomes enter through the production producer.
   const state = client as unknown as {
-    canonicalPendingDeliveryByLocalId: Map<string, { state: { mode: 'provider'; unresolved: true } }>;
+    canonicalPendingDeliveryByLocalId: Map<string, { custody: PendingInputCustody; state: { mode: 'provider'; unresolved: true } }>;
   };
   for (const localId of localIds) {
-    state.canonicalPendingDeliveryByLocalId.set(localId, { state: { mode: 'provider', unresolved: true } });
+    state.canonicalPendingDeliveryByLocalId.set(localId, { custody: new PendingInputCustody(localId, () => {}), state: { mode: 'provider', unresolved: true } });
   }
   const observe = client.bindProviderInputOutcomeProducer({
     providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true,
@@ -213,13 +214,13 @@ describe('claims held for a batch and outstanding steers', () => {
   it('hold back the next claim while an unrelated steer awaits acceptance', async () => {
     const { client, observe } = await createBatchClient(['held-0']);
     const internals = client as unknown as {
-      canonicalPendingDeliveryByLocalId: Map<string, { state: { mode: 'provider'; unresolved: true }; providerAction?: 'steer' }>;
+      canonicalPendingDeliveryByLocalId: Map<string, { custody: PendingInputCustody; state: { mode: 'provider'; unresolved: true }; providerAction?: 'steer' }>;
       reconcileCanonicalPendingDeliveriesBeforeMaterialization(
         requestedLocalId?: string, batchHeldLocalIds?: readonly string[],
       ): Promise<boolean>;
     };
     await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(true);
-    internals.canonicalPendingDeliveryByLocalId.set('steer-0', { state: { mode: 'provider', unresolved: true }, providerAction: 'steer' });
+    internals.canonicalPendingDeliveryByLocalId.set('steer-0', { custody: new PendingInputCustody('steer-0', () => {}), state: { mode: 'provider', unresolved: true }, providerAction: 'steer' });
     await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(false);
     observe({ kind: 'accepted', localId: 'steer-0' });
     await expect(internals.reconcileCanonicalPendingDeliveriesBeforeMaterialization(undefined, ['held-0'])).resolves.toBe(true);
@@ -239,7 +240,7 @@ describe('a claimed message delivered late', () => {
   });
 
   it('reaches the backend with one late-delivery line, and an on-time one unchanged', async () => {
-    const { client } = await createBatchClient([]);
+    const { client } = await createBatchClient(['late-0', 'fresh-0', 'cmd-0']);
     const sentAt = Date.UTC(2026, 11, 9, 18, 30);
     const claimedAt = sentAt + 12 * 60_000;
     const received: string[] = [];

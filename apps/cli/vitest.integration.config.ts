@@ -1,3 +1,4 @@
+import { custodyFaults } from './scripts/vitestCustodyFaults'
 import { configDefaults, defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
 
@@ -79,5 +80,5 @@ export default defineConfig({
     resolve: {
         alias: [...workspacePackageAliases, { find: '@', replacement: resolve('./src') }],
     },
-    plugins: [workspacePackageSourcesPlugin],
+    plugins: [workspacePackageSourcesPlugin, custodyFaults],
 })

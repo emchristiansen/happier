@@ -15,6 +15,7 @@ export function serializePendingMaterializedMessage(
         id: message.id,
         seq: message.seq,
         localId: message.localId,
+        ...(message.originalLocalId ? { originalLocalId: message.originalLocalId } : {}),
         ...(typeof message.messageRole === "string" ? { messageRole: message.messageRole } : {}),
         content: message.content,
         ...(message.requestedAction ? { requestedAction: message.requestedAction } : {}),

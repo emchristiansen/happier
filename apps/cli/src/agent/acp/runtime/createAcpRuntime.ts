@@ -351,6 +351,7 @@ export type AcpRuntimeSteerPromptOptions = InFlightSteerPromptOptions & Readonly
   onProviderPromptAccepted?: () => void;
   /** The provider refused this steer before it took effect; the running turn continues without it. */
   onProviderPromptRejected?: () => void;
+  onProviderPromptUncertain?: () => void;
 }>;
 
 export type AcpRuntimeBackend = Omit<AgentBackend, 'waitForResponseComplete' | 'dispose'> & {
@@ -3070,18 +3071,24 @@ export function createAcpRuntime(params: {
       }).catch((error) => {
         logger.infoFile(`[${params.provider}] Failed to close the assistant row before a steer`, error);
       });
-      const { onProviderPromptAccepted, onProviderPromptRejected, ...deliveryIdentity } = options ?? {};
+      const { onProviderPromptAccepted, onProviderPromptRejected, onProviderPromptUncertain, ...deliveryIdentity } = options ?? {};
       let submissionEvidence: AcpPromptSubmissionEvidence | null = null;
-      if (b.sendSteerPromptWithEvidence) {
-        submissionEvidence = await b.sendSteerPromptWithEvidence(
-          sessionId,
-          prompt,
-          options === undefined ? undefined : deliveryIdentity,
-        );
-      } else if (options === undefined) {
-        await b.sendSteerPrompt!(sessionId, prompt);
-      } else {
-        await b.sendSteerPrompt!(sessionId, prompt, deliveryIdentity);
+      try {
+        if (b.sendSteerPromptWithEvidence) {
+          submissionEvidence = await b.sendSteerPromptWithEvidence(
+            sessionId,
+            prompt,
+            options === undefined ? undefined : deliveryIdentity,
+          );
+        } else if (options === undefined) {
+          await b.sendSteerPrompt!(sessionId, prompt);
+        } else {
+          await b.sendSteerPrompt!(sessionId, prompt, deliveryIdentity);
+        }
+      } catch (error) {
+        if (!(error instanceof AcpPromptSubmissionPhaseError) || error.phase !== 'effect_may_have_occurred' || !onProviderPromptUncertain) throw error;
+        onProviderPromptUncertain();
+        return;
       }
       if (submissionEvidence?.kind === 'effect_may_have_occurred') {
         void submissionEvidence.finalResponseEvidence.then(
@@ -3089,6 +3096,8 @@ export function createAcpRuntime(params: {
           (error: unknown) => {
             if (error instanceof AcpPromptSubmissionPhaseError && error.phase === 'rejected_before_effect') {
               onProviderPromptRejected?.();
+            } else {
+              onProviderPromptUncertain?.();
             }
           },
         );

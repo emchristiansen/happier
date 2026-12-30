@@ -1,3 +1,6 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
+import { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { readFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -910,6 +913,28 @@ describe('claudeUnifiedTerminalLauncher', () => {
     expect(session.client.blockPendingMessageDelivery).not.toHaveBeenCalled();
   });
 
+  it.each(['return', 'pump'])('ignores a stale %s after custody replacement', async (source) => {
+    setProcessTty(false);
+    const session = createSession();
+    const id = 'same-row';
+    const old = new PendingInputCustody(id, vi.fn(), vi.fn(), 1);
+    const next = new PendingInputCustody(id, vi.fn(), vi.fn(), 2);
+    Object.assign(session.client, { pendingInputCustody: () => next });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts) => {
+      if (source === 'return') {
+        opts.returnUnconsumedMessage?.({ message: 'old', mode: {}, userMessageLocalIds: [id], custody: [old] });
+      } else {
+        const error = Object.assign(new Error('old'), { localId: id, custody: [old] });
+        await opts.onPendingQueuePumpPark?.({ error, failureCount: 3 });
+      }
+    });
+    await claudeUnifiedTerminalLauncher(session, {
+      initialMode: { permissionMode: 'default', claudeUnifiedTerminalHost: 'tmux' },
+    });
+    expect(session.client.blockPendingMessageDelivery).not.toHaveBeenCalled();
+    expect(next.outcome).toBeUndefined();
+  });
+
   it('blocks a returned server-owned pending delivery instead of hiding it in the local queue', async () => {
     setProcessTty(false);
     const session = createSession();
@@ -1253,6 +1278,99 @@ describe('claudeUnifiedTerminalLauncher', () => {
         claudeUnifiedTerminalHost: 'tmux',
       },
     });
+  });
+
+  it('fences a stale release after asynchronous startup preparation', async () => {
+    setProcessTty(false);
+    const abort = new AbortController();
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    const block = vi.fn(async () => true);
+    const original = new PendingInputCustody('first', vi.fn(), () => {});
+    const successor = new PendingInputCustody('first', block, () => {});
+    let current = original;
+    Object.assign(session.client, {
+      blockPendingMessageDelivery: block, bindProviderInputOutcomeProducer: () => vi.fn(),
+      pendingInputCustody: () => current,
+    });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('first', mode, {
+      userMessageLocalId: 'first', providerAcceptancePending: true,
+      providerPromptMeta: {
+        get happierAttachments() {
+          original.settle('runtime_disposed_before_delivery');
+          current = successor;
+          abort.abort();
+          return [];
+        },
+      },
+    });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: { nextMessage: () => Promise<unknown> }) => {
+      await opts.nextMessage();
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode, signal: abort.signal });
+    expect(current).toBe(successor);
+    expect(block).not.toHaveBeenCalled();
+  });
+
+  it('releases a pulled claim when the host dies before pump startup', async () => {
+    setProcessTty(false);
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    const block = vi.fn(async () => true);
+    Object.assign(session.client, { blockPendingMessageDelivery: block, bindProviderInputOutcomeProducer: () => vi.fn() });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('first', mode, { userMessageLocalId: 'first', providerAcceptancePending: true });
+    queue.push('next', mode, { userMessageLocalId: 'next', providerAcceptancePending: true });
+    mocks.runClaudeUnifiedTerminalSession
+      .mockImplementationOnce(async (opts: { nextMessage: () => Promise<unknown> }) => {
+        await expect(opts.nextMessage()).resolves.toMatchObject({ message: 'first' });
+        throw Object.assign(new Error('dead'), { code: 'claude_unified_terminal_host_dead' });
+      })
+      .mockImplementationOnce(async () => {
+        expect(block).toHaveBeenCalledWith(expect.objectContaining({
+          localIds: ['first'], reason: 'runtime_disposed_before_delivery',
+        }));
+      });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode });
+    expect(block).toHaveBeenCalledWith(expect.objectContaining({ localIds: ['first'] }));
+  });
+
+  it('settles oversized pending input and continues pumping the next row', async () => {
+    setProcessTty(false);
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    const observe = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: () => observe });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('too large', mode, {
+      userMessageLocalId: 'oversized', providerAcceptancePending: true,
+      providerPromptMeta: {
+        get happierAttachments(): never { throw new ResolvedMentionContextTooLargeError(101, 100); },
+      },
+    });
+    queue.push('next', mode, { userMessageLocalId: 'next', providerAcceptancePending: true });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: {
+      nextMessage: () => Promise<unknown>;
+    }) => {
+      await expect(opts.nextMessage()).resolves.toMatchObject({ message: 'next' });
+      expect(observe).toHaveBeenCalledWith({
+        kind: 'rejected_before_effect', localId: 'oversized', reason: 'payload_too_large',
+      });
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode });
+  });
+
+  it('retires blocked pending input even while the canonical row still exists', async () => {
+    setProcessTty(false);
+    const session = createSession();
+    Object.assign(session.client, { canDispatchPendingProviderInput: () => false });
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: {
+      resolvePromptDeliveryState: (batch: { userMessageLocalIds: string[] }) => string;
+    }) => {
+      expect(opts.resolvePromptDeliveryState({ userMessageLocalIds: ['blocked'] })).toBe('retired');
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: { permissionMode: 'default' } });
   });
 
   it('passes canonical Pending delivery state to the unified terminal runner', async () => {
@@ -2104,9 +2222,26 @@ describe('claudeUnifiedTerminalLauncher', () => {
     }));
   });
 
+  it('releases parked input when the successor exits before its first pull', async () => {
+    setProcessTty(false);
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('parked', mode, { userMessageLocalId: 'parked', providerAcceptancePending: true });
+    mocks.runClaudeUnifiedTerminalSession
+      .mockRejectedValueOnce(Object.assign(new Error('host dead'), { code: 'claude_unified_terminal_host_dead' }))
+      .mockResolvedValueOnce(undefined);
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode });
+    expect(session.client.blockPendingMessageDelivery).toHaveBeenCalledWith(expect.objectContaining({
+      localIds: ['parked'], reason: 'runtime_disposed_before_delivery',
+    }));
+  });
+
   it('attempts pending materialization while parked after host death (queued messages must not require a manual Send now)', async () => {
     setProcessTty(false);
     const session = createSession();
+    const successor = vi.fn();
+    Object.assign(session.client, { bindProviderInputOutcomeProducer: vi.fn().mockReturnValueOnce(vi.fn()).mockReturnValue(successor) });
     const hostDeadError = Object.assign(new Error('Claude unified terminal host is not alive'), {
       code: 'claude_unified_terminal_host_dead',
     });
@@ -2126,6 +2261,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
         hash: 'h1',
         maxUserMessageSeq: 1,
         userMessageLocalIds: ['pending-host-recovery'],
+        providerAcceptancePending: true,
       } as never;
     });
     mocks.runClaudeUnifiedTerminalSession
@@ -2135,6 +2271,8 @@ describe('claudeUnifiedTerminalLauncher', () => {
         nextMessage: () => Promise<{ message: string; mode: unknown } | null>;
       }) => {
         expect(runOpts.claudeArgs).toEqual(['--resume', 'claude-session-id']);
+        // A watchdog can fire during startup before the terminal requests its first input.
+        expect(successor).toHaveBeenCalledWith({ kind: 'custody_observed', localId: 'pending-host-recovery' });
         await expect(runOpts.nextMessage()).resolves.toEqual(expect.objectContaining({ message: 'try again' }));
       });
 
@@ -5156,4 +5294,27 @@ describe('claudeUnifiedTerminalLauncher', () => {
     publish(null);
     await expect(register(registration)).rejects.toThrow(/no sidechain importer/i);
   });
+});
+
+describe("unified custody", () => {
+  afterEach(() => { for (const session of createdSessions.splice(0)) session.cleanup(); restoreProcessTty(); });
+it('launcher custody invariant for Claude unified', async () => {
+  setProcessTty(false);
+  await checkLauncherCustody(async ({ claim, observe, stop }) => {
+    const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
+    const session = createSession({ messageQueue: queue });
+    Object.assign(session.client, {
+      pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+      bindProviderInputOutcomeProducer: () => observe,
+    });
+    const mode = { permissionMode: 'default', claudeUnifiedTerminalEnabled: true } as const;
+    queue.push('hello', mode, { userMessageLocalId: claim.localId, providerAcceptancePending: true });
+    mocks.runClaudeUnifiedTerminalSession.mockReset().mockImplementationOnce(async opts => {
+      const batch = await opts.nextMessage?.();
+      if (batch) opts.onPromptAcceptedByProvider?.({ ...batch, custody: [claim] });
+      stop.abort();
+    });
+    await claudeUnifiedTerminalLauncher(session, { initialMode: mode, signal: stop.signal });
+  });
+});
 });

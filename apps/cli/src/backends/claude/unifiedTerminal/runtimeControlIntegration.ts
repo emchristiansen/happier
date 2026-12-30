@@ -466,6 +466,7 @@ export type BlockedApplyStarvationInfo = Readonly<{
   consecutiveBlockedApplies: number;
   blockedReason?: string | null;
   isCanonicalTurnActive?: boolean | undefined;
+  custody?: import('./_types').ClaudeUnifiedPromptBatch['custody'];
   userMessageLocalIds?: readonly string[] | undefined;
 }>;
 

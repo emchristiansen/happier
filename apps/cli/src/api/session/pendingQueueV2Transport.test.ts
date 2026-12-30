@@ -251,9 +251,9 @@ describe('pendingQueueV2Transport', () => {
         const claim = (extra: Record<string, unknown>) => ({ ok: true, didMaterialize: true, didWrite: false, localId: 'L', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 4, deliveryState: { mode: 'provider', unresolved: true }, message: {
             id: null, seq: null, localId: 'L', messageRole: 'user', content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'input' } } }, requestedAction: { v: 1, kind: 'enqueue' }, providerAction: 'send', createdAt: 1_000, updatedAt: 1_000, ...extra,
         } });
-        mockPost.mockResolvedValueOnce({ data: claim({ claimedAt: 721_000 }) });
+        mockPost.mockResolvedValueOnce({ data: claim({ claimedAt: 721_000, originalLocalId: 'original' }) });
         await expect(materializeNextPendingQueueV2MessageViaHttp({ token: 'token', sessionId: 's1', deliveryStateOptIn: true }))
-            .resolves.toMatchObject({ message: { createdAt: 1_000, claimedAt: 721_000 } });
+            .resolves.toMatchObject({ message: { createdAt: 1_000, claimedAt: 721_000, originalLocalId: 'original' } });
         mockPost.mockResolvedValueOnce({ data: claim({}) });
         const unreported = await materializeNextPendingQueueV2MessageViaHttp({ token: 'token', sessionId: 's1', deliveryStateOptIn: true });
         expect(unreported).toMatchObject({ message: { createdAt: 1_000 } });
@@ -1587,6 +1587,7 @@ describe('pendingQueueV2Transport', () => {
             socket: socket as any,
             sessionId: 'session-1',
             localId: 'local/with spaces',
+            attemptId: 721_000,
         })).resolves.toEqual({
             didResolve: true,
             pendingQueueState: {
@@ -1618,6 +1619,7 @@ describe('pendingQueueV2Transport', () => {
             v: 1,
             sessionId: 'session-1',
             localId: 'local/with spaces',
+            attemptId: 721_000,
         });
         expect(mockPost).not.toHaveBeenCalled();
     });
@@ -1879,6 +1881,7 @@ describe('pendingQueueV2Transport', () => {
             token: 'token',
             sessionId: 'session-1',
             localId: 'local/with spaces',
+            attemptId: 721_000,
             reason: 'payload_too_large',
         })).resolves.toEqual({
             pendingQueueState: {
@@ -1891,7 +1894,7 @@ describe('pendingQueueV2Transport', () => {
 
         expect(mockPost).toHaveBeenCalledWith(
             expect.stringContaining('/v2/sessions/session-1/pending/local%2Fwith%20spaces/delivery/block'),
-            { reason: 'payload_too_large' },
+            { reason: 'payload_too_large', attemptId: 721_000 },
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer token' }),
             }),

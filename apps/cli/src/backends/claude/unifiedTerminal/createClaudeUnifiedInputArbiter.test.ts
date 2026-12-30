@@ -6,6 +6,27 @@ import { createClaudeUnifiedPromptInjector } from './createClaudeUnifiedPromptIn
 import { runTerminalPromptSubmission, resolveTerminalPromptSubmissionFailureReason } from '@/integrations/terminalHost/promptSubmitVerification';
 
 describe('createClaudeUnifiedInputArbiter', () => {
+  it('skips a retired queued prompt before terminal injection', async () => {
+    const injectPrompt = vi.fn(async () => ({ status: 'injected' as const, at: Date.now(), bytesWritten: 7 }));
+    const arbiter = createClaudeUnifiedInputArbiter({
+      quietPeriodMs: 0,
+      injectPrompt,
+      resolvePromptDeliveryState: () => 'retired',
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      arbiter.observeLifecycle({ type: 'output' });
+      await arbiter.enqueueUiMessage({
+        message: 'blocked', origin: { kind: 'ui_pending' }, userMessageLocalIds: ['blocked'],
+      });
+      await arbiter.drainWhenSafe();
+      expect(injectPrompt).not.toHaveBeenCalled();
+      expect(arbiter.snapshot().queuedCount).toBe(0);
+    } finally {
+      await arbiter.dispose();
+    }
+  });
+
   it.each(['accepted', 'retired'] as const)('releases a waiting terminal submission when its canonical delivery is %s', async settledState => {
     let state: 'pending' | 'accepted' | 'retired' = 'pending';
     const acceptedTexts: string[] = [];

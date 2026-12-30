@@ -1,3 +1,6 @@
+import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
+import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
+import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 /**
  * Gemini CLI Entry Point
  * 
@@ -411,6 +414,7 @@ export async function runGemini(opts: {
       replaySeedAllowed: parseSpecialCommand(originalUserMessage).type === null,
     };
     const pendingProviderAction = deliveryInfo?.pendingProviderAction;
+    const custody = deliveryInfo?.providerAcceptancePending && message.localId ? session.pendingInputCustody?.(message.localId) : undefined;
     const rejectPendingQueueInputBeforeProviderEffect = (
       reason: 'provider_rejected_before_acceptance' | 'steering_unavailable',
     ): boolean => {
@@ -449,6 +453,8 @@ export async function runGemini(opts: {
         } catch {
           interrupted = false;
         }
+        if (!admitPendingBatch(session, { userMessageLocalIds: localIds, custody: custody ? [custody] : [],
+          providerAcceptancePending: deliveryInfo?.providerAcceptancePending })) return;
         if (!interrupted) {
           if (!rejectPendingQueueInputBeforeProviderEffect('provider_rejected_before_acceptance') && deliveryInfo?.providerAcceptancePending !== true) {
             await session.blockPendingMessageDelivery?.({
@@ -831,6 +837,8 @@ export async function runGemini(opts: {
 	    const inputConsumer = createSessionProviderInputConsumer<GeminiMode, string>({
 	      messageQueue,
 	      session: {
+            pendingInputCustody: id => session.pendingInputCustody?.(id),
+            blockPendingMessageDelivery: params => session.blockPendingMessageDelivery?.(params) ?? Promise.resolve(false),
 	        waitForProviderInputAdmission: (signal) => session.waitForProviderInputAdmission(signal),
 	        materializeNextPendingMessageSafely: (materializeOpts) =>
 	          session.materializeNextPendingMessageSafely(materializeOpts),
@@ -868,13 +876,14 @@ export async function runGemini(opts: {
       // runner-owned abort to reset its signal before admitting another input or turn.
       if (explicitAbortPromise) await explicitAbortPromise;
       if (shouldExit) break;
+      using owner = new PendingInputOwner();
       let message: MessageBatch<GeminiMode, string> | null = pending;
       pending = null;
 
       if (!message) {
         logger.debug('[gemini] Main loop: waiting for messages from queue...');
         const waitSignal = abortController.signal;
-        const batch = await inputConsumer.waitForNextInput({ abortSignal: waitSignal });
+        const batch = await inputConsumer.waitForNextInput({ owner, abortSignal: waitSignal });
         if (!batch) {
           if (waitSignal.aborted && !shouldExit) {
             logger.debug('[gemini] Main loop: wait aborted, continuing...');
@@ -890,6 +899,8 @@ export async function runGemini(opts: {
       if (!message) {
         break;
       }
+
+      if (!admitPendingBatch(session, message)) continue;
 
       // Track if we need to inject conversation history (after model change)
       let injectHistoryContext = false;
@@ -1006,7 +1017,7 @@ export async function runGemini(opts: {
         }) === true;
       };
       const observeRejectedBeforeProviderEffect = (
-        reason: Extract<PendingQueueDeliveryBlockedReason, 'runtime_disposed_before_delivery' | 'provider_rejected_before_acceptance'>,
+        reason: Extract<PendingQueueDeliveryBlockedReason, 'payload_too_large' | 'runtime_disposed_before_delivery' | 'provider_rejected_before_acceptance'>,
       ): void => {
         if (didConfirmProviderAccepted) return;
         if (!providerOutcomeIdentity) return;
@@ -1155,6 +1166,7 @@ export async function runGemini(opts: {
         const dispatchOutcome = await inputConsumer.runProviderInputDispatch({
           abortSignal: abortController.signal,
           dispatch: async () => {
+            if (!admitPendingBatch(session, message)) return null;
             const modelState = readNewestSessionModelsMetadataStateV1(session.getMetadataSnapshot());
             appliedModelIdForPrompt = message.mode.model
               ?? (modelState?.provider === 'gemini' ? modelState.currentModelId : null);
@@ -1177,6 +1189,7 @@ export async function runGemini(opts: {
               onProviderPromptAccepted: confirmProviderAccepted,
               onProviderPromptAttemptStarted: () => {
                 didBeginProviderPromptAttempt = true;
+                owner.submitted(message.userMessageLocalIds);
               },
               onProviderPromptEffectMayHaveOccurred: observeEffectMayHaveOccurred,
             });
@@ -1191,6 +1204,7 @@ export async function runGemini(opts: {
         // an ordinary turn's ordering unchanged. An accepted prompt whose turn then fails
         // skips this line, so the `finally` below awaits it instead.
         await awaitReplaySeedSettlement();
+        if (dispatchOutcome.value === null) continue;
         promptTurnOutcome = dispatchOutcome.value;
         
         // Mark as not first message after sending prompt
@@ -1203,7 +1217,8 @@ export async function runGemini(opts: {
           observeEffectMayHaveOccurred();
         } else {
           observeRejectedBeforeProviderEffect(
-            didAttemptProviderSend ? 'provider_rejected_before_acceptance' : 'runtime_disposed_before_delivery',
+            error instanceof ResolvedMentionContextTooLargeError ? 'payload_too_large'
+              : didAttemptProviderSend ? 'provider_rejected_before_acceptance' : 'runtime_disposed_before_delivery',
           );
         }
         logger.debug('[gemini] Error in gemini session:', error);
