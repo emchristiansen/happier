@@ -42,6 +42,15 @@ function createMessageBatch() {
         return state;
     }
 
+    // Only appends update Session.updatedAt. Replays and corrections still need guards,
+    // but must not move a previous append past another session.
+    function project(sessionId: string, projection: Projection) {
+        const state = sessions.get(sessionId)!;
+        state.projection = projection;
+        sessions.delete(sessionId);
+        sessions.set(sessionId, state);
+    }
+
     function changed(sessionId: string, hint: unknown): SessionParticipantCursor[] {
         const cursors: SessionParticipantCursor[] = [];
         changes.push({ sessionId, hint, cursors });
@@ -81,6 +90,8 @@ function createMessageBatch() {
             const last = new Map<string, { hint: unknown; reservedCursor: number }>();
             for (const { change, slot } of list) {
                 slot.cursor = ++cursor;
+                // Map iteration must timestamp the final changes in cursor order.
+                last.delete(change.sessionId);
                 last.set(change.sessionId, { hint: change.hint, reservedCursor: cursor });
             }
             for (const [entityId, change] of last) {
@@ -88,7 +99,7 @@ function createMessageBatch() {
             }
         }
     }
-    return { guard, changed, flush };
+    return { guard, project, changed, flush };
 }
 
 export type MessageBatch = ReturnType<typeof createMessageBatch>;
@@ -120,10 +131,11 @@ export function enqueueMessage(request: Request): Promise<CreateSessionMessageRe
 async function drain() {
     // Never put a second batch in sqliteWriteTurns. Any other writer already waiting
     // gets the connection first, including when we have to refresh stale reads.
+    let isolated = 0;
     while (queue.length) {
         let size = 1;
         let bytes = queue[0].bytes;
-        while (size < queue.length && size < MAX_MESSAGES_PER_TURN && bytes + queue[size].bytes <= MAX_BATCH_BYTES) {
+        while (!isolated && size < queue.length && size < MAX_MESSAGES_PER_TURN && bytes + queue[size].bytes <= MAX_BATCH_BYTES) {
             bytes += queue[size++].bytes;
         }
         const entries = queue.splice(0, size);
@@ -142,9 +154,19 @@ async function drain() {
                 queuedAtMs: entries[0].queuedAtMs,
             });
             entries.forEach((entry, index) => entry.resolve(results[index]));
+            if (isolated) isolated--;
         } catch (error) {
-            if (error instanceof StaleSnapshot) queue.unshift(...entries);
-            else entries.forEach(entry => entry.reject(error));
+            if (entries.length > 1) {
+                // The transaction rolled back. Retry this prefix one at a time with fresh
+                // snapshots so a failed write cannot reject its neighbors or reorder them.
+                isolated = entries.length;
+                queue.unshift(...entries);
+            } else if (error instanceof StaleSnapshot) {
+                queue.unshift(...entries);
+            } else {
+                entries[0].reject(error);
+                if (isolated) isolated--;
+            }
         }
     }
     draining = false;

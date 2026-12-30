@@ -1270,7 +1270,7 @@ export async function createSessionMessage(
                 } },
             } : {}),
         });
-        if (localId) {
+        if (localId !== null) {
             const existing = await tx.sessionMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: SESSION_MESSAGE_WRITE_SELECT,
@@ -1328,7 +1328,7 @@ export async function createSessionMessage(
                 ? { lastViewedSessionSeq: nextLastViewedSessionSeq }
                 : {}),
         };
-        if (state) state.projection = { ...state.projection, ...data, seq: nextSeq };
+        batch?.project(sessionId, { ...state?.projection, ...data, seq: nextSeq });
         const next = state ? { seq: nextSeq } : await tx.session.update({
             where: { id: sessionId },
             select: { seq: true },
@@ -1400,7 +1400,7 @@ export async function createSessionMessage(
             );
             return { ok: false, error: "transaction-unavailable" };
         }
-        if (localId && getDbProviderFromEnv(process.env, "postgres") !== "sqlite" && isPrismaErrorCode(e, "P2002")) {
+        if (localId !== null && getDbProviderFromEnv(process.env, "postgres") !== "sqlite" && isPrismaErrorCode(e, "P2002")) {
             const target = (e as any)?.meta?.target;
             const isLocalIdConstraint =
                 Array.isArray(target)

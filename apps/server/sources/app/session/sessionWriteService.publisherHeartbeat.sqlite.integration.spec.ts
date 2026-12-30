@@ -153,16 +153,83 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         }
     });
 
-    it("rolls back the entire batch on a late insert failure", async () => {
+    it("timestamps interleaved sessions and changes in final append order", async () => {
+        const account = await db.account.create({ data: { publicKey: randomUUID() } });
+        const [a, b] = await Promise.all([1, 2].map(() => db.session.create({
+            data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
+        })));
+        // Observe timestamp-producing writes directly, even when the clock ties within a millisecond.
+        await db.$executeRawUnsafe("CREATE TABLE Recency (entity TEXT, id TEXT)");
+        try {
+            await db.$executeRawUnsafe("CREATE TRIGGER session_stamp AFTER UPDATE OF seq ON Session BEGIN INSERT INTO Recency VALUES ('session', NEW.id); END");
+            await db.$executeRawUnsafe("CREATE TRIGGER change_stamp AFTER INSERT ON AccountChange BEGIN INSERT INTO Recency VALUES ('change', NEW.entityId); END");
+            const results = await Promise.all([a, b, a].map(session => createSessionMessage({
+                actorUserId: account.id, sessionId: session.id, ciphertext: "message",
+            })));
+            expect(results.map(r => r.ok && r.message.seq)).toEqual([1, 1, 2]);
+            const stamps = await db.$queryRawUnsafe<{ entity: string; id: string }[]>("SELECT * FROM Recency ORDER BY rowid");
+            for (const entity of ["session", "change"]) {
+                expect.soft(stamps.filter(s => s.entity === entity).map(s => s.id)).toEqual([b.id, a.id]);
+            }
+        } finally {
+            await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS session_stamp");
+            await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS change_stamp");
+            await db.$executeRawUnsafe("DROP TABLE Recency");
+        }
+    });
+
+    it("reconciles repeated empty local IDs alongside another session", async () => {
+        const { account, session } = await registeredPublisher();
+        const other = await registeredPublisher();
+        const common = { actorUserId: account.id, sessionId: session.id, ciphertext: "message", localId: "" };
+        const [first, replay, unrelated] = await Promise.all([
+            createSessionMessage(common), createSessionMessage(common),
+            createSessionMessage({ actorUserId: other.account.id, sessionId: other.session.id, ciphertext: "other" }),
+        ]);
+        expect(first).toMatchObject({ ok: true, didWrite: true });
+        expect(replay).toMatchObject({ ok: true, didWrite: false, message: { id: first.ok && first.message.id } });
+        expect(unrelated).toMatchObject({ ok: true, didWrite: true });
+    });
+
+    it("preserves unrelated appends when a session disappears after preflight", async () => {
+        const { account, session } = await registeredPublisher();
+        const other = await registeredPublisher();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const turns = vi.spyOn(sqliteWriteTurns, "run");
+        const deletion = inTx(async tx => {
+            await gate;
+            await tx.accessKey.deleteMany({ where: { sessionId: session.id } });
+            await tx.session.delete({ where: { id: session.id } });
+        });
+        const writes = Promise.all([
+            createSessionMessage({ actorUserId: account.id, sessionId: session.id, ciphertext: "gone" }),
+            createSessionMessage({ actorUserId: other.account.id, sessionId: other.session.id, ciphertext: "valid" }),
+        ]);
+        try {
+            await vi.waitFor(() => {
+                expect(turns.mock.calls.filter(([turn]) => turn.bound.kind === "transaction-start")).toHaveLength(2);
+            });
+        } finally {
+            release();
+            turns.mockRestore();
+        }
+        await deletion;
+        const [gone, valid] = await writes;
+        expect(gone.ok).toBe(false);
+        expect(valid).toMatchObject({ ok: true, didWrite: true, message: { seq: 1 } });
+    });
+
+    it("isolates a late insert failure without duplicating or skipping adjacent appends", async () => {
         const { account, session } = await registeredPublisher();
         await db.$executeRawUnsafe("CREATE TRIGGER abort_second BEFORE INSERT ON SessionMessage WHEN NEW.localId='abort' BEGIN SELECT RAISE(ABORT, 'injected'); END");
         try {
-            const results = await Promise.all(["first", "abort"].map(localId => createSessionMessage({
+            const results = await Promise.all(["first", "abort", "last"].map(localId => createSessionMessage({
                 actorUserId: account.id, sessionId: session.id, ciphertext: "message", localId,
             })));
-            expect(results.map(r => r.ok)).toEqual([false, false]);
-            expect(await db.sessionMessage.count({ where: { sessionId: session.id } })).toBe(0);
-            expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ seq: session.seq });
+            expect(results.map(r => r.ok && r.message.seq)).toEqual([1, false, 2]);
+            expect(await db.sessionMessage.count({ where: { sessionId: session.id } })).toBe(2);
+            expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ seq: session.seq + 2 });
         } finally {
             await db.$executeRawUnsafe("DROP TRIGGER abort_second");
         }
