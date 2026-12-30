@@ -221,6 +221,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   # Speed up CI: UI postinstall vendors large web-only assets (Monaco/Kokoro/Skia web).
   # Tests and native builds do not require these assets.
   HAPPIER_UI_VENDOR_WEB_ASSETS: "0"
@@ -495,6 +497,12 @@ jobs:
             "CLASSIFIED_PATHS_SERVER": ${{ toJSON(steps.changes.outputs.server_files) }},
             "CLASSIFIED_PATHS_CLI": ${{ toJSON(steps.changes.outputs.cli_files) }},
             "CLASSIFIED_PATHS_STACK": ${{ toJSON(steps.changes.outputs.stack_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_SHARED": ${{ toJSON(steps.changes.outputs.build_smoke_shared_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_HSTACK": ${{ toJSON(steps.changes.outputs.build_smoke_hstack_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_UI_WEB": ${{ toJSON(steps.changes.outputs.build_smoke_ui_web_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_BINARY_TOOLS": ${{ toJSON(steps.changes.outputs.build_smoke_binary_tools_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_WEBSITE": ${{ toJSON(steps.changes.outputs.build_smoke_website_files) }},
+            "CLASSIFIED_PATHS_BUILD_SMOKE_DOCS": ${{ toJSON(steps.changes.outputs.build_smoke_docs_files) }},
             "CLASSIFIED_PATHS_UI_E2E": ${{ toJSON(steps.changes.outputs.ui_e2e_files) }},
             "CLASSIFIED_PATHS_NETWORK_TRANSFER": ${{ toJSON(steps.changes.outputs.network_transfer_files) }},
             "CLASSIFIED_PATHS_SERVER_DB_CONTRACT": ${{ toJSON(steps.changes.outputs.server_db_contract_files) }},

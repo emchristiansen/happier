@@ -413,7 +413,7 @@ test('the source-CI classifier fail-closes shared tooling and reaches direct roo
   const unmatchedStep = workflow.jobs.ci_plan.steps.find((step) => step.id === 'unmatched');
   assert.equal(unmatchedStep.if, '${{ !inputs.select_jobs_explicitly }}');
   assert.match(unmatchedStep.run, /classify-source-ci-paths\.mjs/);
-  assert.equal(unmatchedStep.env, undefined, 'integration-sized path lists must not enter the process environment');
+  assert.deepEqual(Object.keys(unmatchedStep.env), ['CI_PUSH_BRANCH'], 'integration-sized path lists must not enter the process environment');
   for (const [name, output] of Object.entries(workflow.jobs.ci_plan.outputs)) {
     if (!name.startsWith('run_') || name === 'run_build_smoke' || output.includes('steps.pre_release.outputs.')) continue;
     assert.match(output, /steps\.unmatched\.outputs\.all == 'true'/);
@@ -458,6 +458,9 @@ test('ordinary protected pushes without ancestor proof cover complete source whi
 });
 
 
+const expandPathOutputs = (source, outputs) => source.replace(/\$\{\{\s*(toJSON\()?steps\.changes\.outputs\.(\w+)\)?\s*\}\}/gu,
+    (_match, encoded, key) => encoded ? JSON.stringify(outputs[key]) : outputs[key]);
+
 test('source-CI path transfer accepts the complete integration range without environment overflow', async (t) => {
   const workflow = YAML.parse(await readFile(join(repoRoot, '.github/workflows/tests.yml'), 'utf8'));
   const step = workflow.jobs.ci_plan.steps.find((candidate) => candidate.id === 'unmatched');
@@ -471,8 +474,7 @@ test('source-CI path transfer accepts the complete integration range without env
   outputs.changed_files = JSON.stringify(allPaths);
   outputs.ui_files = JSON.stringify(paths);
   outputs.typecheck_files = JSON.stringify(paths);
-  const expand = (source) => source.replace(/\$\{\{\s*(toJSON\()?steps\.changes\.outputs\.(\w+)\)?\s*\}\}/gu,
-    (_match, encoded, key) => encoded ? JSON.stringify(outputs[key]) : outputs[key]);
+  const expand = (source) => expandPathOutputs(source, outputs);
   const scriptPath = join(scratch, 'classify.sh');
   writeFileSync(scriptPath, expand(step.run));
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', scriptPath], {
@@ -502,7 +504,7 @@ test('production smoke follows product inputs and preserves full builds for shar
   const runStep = (step, env, inputs, event, steps) => {
     const outputFile = join(scratch, 'github-output');
     writeFileSync(outputFile, '');
-    const result = spawnSync('bash', ['-e', '-c', step.run], {
+    const result = spawnSync('bash', ['-e', '-c', expandPathOutputs(step.run, steps.changes.outputs)], {
       cwd: repoRoot,
       env: {
         ...process.env,
@@ -510,6 +512,7 @@ test('production smoke follows product inputs and preserves full builds for shar
           key, String(evaluate(value, inputs, {}, event, steps)),
         ])),
         ...env,
+        RUNNER_TEMP: scratch,
         GITHUB_OUTPUT: outputFile,
       },
       encoding: 'utf8',
