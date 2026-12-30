@@ -17,7 +17,7 @@ import {
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { decodeBase64, decrypt } from '../encryption';
 import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
-import { FeaturesResponseSchema } from '@happier-dev/protocol';
+import { FeaturesResponseSchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 import * as persistence from '@/persistence';
 import * as machineRpc from '@/session/transport/rpc/machineRpc';
 
@@ -1054,7 +1054,7 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
       localId: 'request-stalled-recovery',
       meta: { source: 'ui' },
     });
-    await vi.advanceTimersByTimeAsync(7_500);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
     await expect(delivery).resolves.toEqual({
       recoveryBlocked: {
         status: 'unavailable',
@@ -1769,14 +1769,13 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     const originalArgv = process.argv.slice();
     try {
       process.argv = [...originalArgv, '--started-by', 'daemon'];
-      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
+      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 1 }));
       await waitForReleasedServerPendingInputContract(client);
       const received: any[] = [];
       client.onUserMessage((message) => received.push(message));
 
-      await expect((client as any).runMaterializeNextPendingMessageInner()).resolves.toMatchObject({
-        didMaterialize: true,
-        result: { type: 'materialized', localId: 'released-local', seq: 9 },
+      await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({
+        type: 'materialized', localId: 'released-local', seq: 9,
       });
       expect(received).toHaveLength(1);
       expect(received[0]?.content?.text).toBe('released prompt');
@@ -1814,14 +1813,13 @@ describe('ApiSessionClient session.userMessage.send delivery', () => {
     const originalArgv = process.argv.slice();
     try {
       process.argv = [...originalArgv, '--started-by', 'daemon'];
-      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
+      const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 1 }));
       await waitForCurrentPendingInputContract(client);
       const received: any[] = [];
       client.onUserMessage((message) => received.push(message));
 
-      await expect((client as any).runMaterializeNextPendingMessageInner()).resolves.toEqual({
-        didMaterialize: false,
-        result: { type: 'no_pending' },
+      await expect(client.materializeNextPendingMessageSafely()).resolves.toEqual({
+        type: 'no_pending',
       });
       expect(notifyDaemonConnectedServiceTurnLifecycleMock).not.toHaveBeenCalled();
       expect(received).toHaveLength(0);

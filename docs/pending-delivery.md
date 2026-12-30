@@ -24,6 +24,11 @@ mistake. It is the intent."
   after 60 s. A late acceptance of the tombstone is settled and the replacement is
   kept. The code is `reofferRecoverablePendingRowsInTx` on the server; the CLI
   releases its holds and re-wakes every 60 s while rows remain.
+- **Grouped claims.** Ready drains and waits request up to 16 ordered sends in one transaction, with a 65,536-byte envelope budget. Single-row servers still work.
+  The runner captures the producer generation before reconciliation and checks it before claiming and before each handoff.
+  If a queue callback fails, the next claim rejoins the failed send and its unhanded suffix in order under their original IDs.
+  The v0.2.1 relay commits before returning the message. After a producer change on the same live socket, the current registration receives that message once.
+  Riders use the same watchdog as single messages (120 s by default, 60 s minimum).
 - **Bounds on the runner's uncertainty report** (2026-12-10).
   The runner's custody timeout reports `delivery_outcome_uncertain` only while the provider could have taken the input.
   While the bound provider is in a turn, queued input waits for its next input boundary, so the clock starts again.

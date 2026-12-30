@@ -1261,6 +1261,7 @@ export function sessionUpdateHandler(
                     return;
                 }
                 const commonMaterializeParams = {
+                    ...(data?.claimBatch === true && !requestedLocalId ? { claimBatch: true } : {}),
                     ...(heldLocalIds.data !== undefined ? { heldLocalIds: heldLocalIds.data } : {}),
                     actorUserId: userId,
                     sessionId: sid,
@@ -1388,6 +1389,7 @@ export function sessionUpdateHandler(
                     pendingVersion: result.pendingVersion,
                     ...(result.deliveryState ? { deliveryState: result.deliveryState } : {}),
                     message: serializePendingMaterializedMessage(result.message),
+                    ...(result.riders ? { riders: result.riders.map(serializePendingMaterializedMessage) } : {}),
                 });
 
                 await Promise.all(

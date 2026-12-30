@@ -14,6 +14,7 @@ import {
   SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
 } from '@happier-dev/protocol';
 
+import { createPendingClaimRelay } from '@/testkit/backends/pendingClaimRelay';
 import { createPlainSessionFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import {
   type ApiSessionSocketStub,
@@ -1529,11 +1530,27 @@ describe('ApiSessionClient durable mutation outbox', () => {
 
     it.each([
       'publisher readiness',
+      'tail appends during claim',
+      '35 rows including arrivals during grouped claims',
+      'relay ready drain',
+      'relay replacement during reconciliation',
+      'relay failed carrier',
+      'relay replacement before ack',
+      'relay replacement after carrier',
+      'relay quiet custody',
       'version-mismatch acknowledgement and matching hint',
       'version-mismatch acknowledgement without another hint',
       'idle revision required by fresher account settings',
       'idle revision on an attached deferred client',
-    ] as const)('delivers Pending through the real consumer after %s without another queue mutation', async (contract) => {
+    ] as const)('delivers Pending through the real consumer with %s', async (contract) => {
+      const tailAppends = contract === 'tail appends during claim';
+      const relay = contract.startsWith('relay');
+      const grouped = relay || contract.startsWith('35 rows');
+      const ids = Array.from({ length: relay ? 3 : 35 }, (_, index) => `row-${index}`);
+      const settled: string[] = [];
+      const claim = relay ? await createPendingClaimRelay(ids) : undefined;
+      const bind = () => client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
+      let claimed = 0;
       const versionMismatch = contract.startsWith('version-mismatch');
       const withoutSecondHint = contract === 'version-mismatch acknowledgement without another hint';
       const fresherSettingsRequireIdle = contract === 'idle revision required by fresher account settings';
@@ -1570,8 +1587,48 @@ describe('ApiSessionClient durable mutation outbox', () => {
               projection: { ...request.snapshot, observedAt: 1, revision: 1 },
             };
           }
+          if (grouped && event === ACCEPTED_PENDING_SETTLEMENT_EVENT_V1) {
+            const { localId } = payload as { localId: string };
+            settled.push(localId);
+            return {
+              ok: true, didResolve: true,
+              pendingCount: ids.length - settled.length, pendingBlockedCount: 0, pendingVersion: 1 + pendingClaims * 2 + settled.length,
+              message: {
+                id: `committed-${localId}`, seq: settled.length, localId, messageRole: 'user',
+                content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: localId } } },
+                createdAt: 1, updatedAt: 1,
+              },
+            };
+          }
           if (event === 'pending-materialize-next') {
             pendingClaims += 1;
+            if (claim) {
+              const response = await claim(payload as object);
+              if (pendingClaims === 1 && contract === 'relay replacement before ack') bind();
+              return response;
+            }
+            if (grouped) {
+              // 32 rows waiting, then one arrival during each transaction.
+              const waiting = Math.min(32 + pendingClaims, ids.length) - claimed;
+              const batch = (payload as { claimBatch?: boolean }).claimBatch;
+              const rows = ids.slice(claimed, claimed + Math.min(waiting, batch ? 16 : 1));
+              if (!rows.length) return { ok: true, didMaterialize: false };
+              claimed += rows.length;
+              const messages = rows.map((localId) => ({
+                id: null, seq: null, localId, messageRole: 'user',
+                providerAction: 'send', requestedAction: { v: 1, kind: 'enqueue' },
+                content: { t: 'plain', v: {
+                  role: 'user', localId, content: { type: 'text', text: localId }, meta: { source: 'ui', sentFrom: 'e2e' },
+                } },
+                createdAt: 1, updatedAt: 1,
+              }));
+              return {
+                ok: true, didMaterialize: true, didWrite: false, message: messages[0],
+                ...(batch ? { riders: messages.slice(1) } : {}),
+                deliveryState: { mode: 'provider', unresolved: true },
+                pendingCount: waiting, pendingBlockedCount: 0, pendingVersion: 1 + pendingClaims * 2 + settled.length,
+              };
+            }
             if (requiresIdleRevision) {
               idleClaims.push(payload);
               if ((payload as { expectedRuntimeActivityRevision?: number }).expectedRuntimeActivityRevision !== 1) {
@@ -1581,11 +1638,15 @@ describe('ApiSessionClient durable mutation outbox', () => {
                 };
               }
             }
-            if (versionMismatch) {
-              expect(payload).toMatchObject({
-                sid: 's1',
-                expectedPendingVersion: pendingClaims === 1 ? 1 : 2,
-              });
+            // Append behind the same head before each of three transactions. A snapshot
+            // precondition would force the consumer to wait for the stream to stop.
+            const pendingCount = tailAppends ? 1 + Math.min(pendingClaims, 3) : 1;
+            const expectedVersion = (payload as { expectedPendingVersion?: number }).expectedPendingVersion;
+            if (tailAppends && expectedVersion !== undefined && expectedVersion !== pendingCount) {
+              return {
+                ok: true, didMaterialize: false, deferredReason: 'pending_version_mismatch',
+                pendingCount, pendingBlockedCount: 0, pendingVersion: pendingCount,
+              };
             }
             if (versionMismatch && pendingClaims === 1) {
               return {
@@ -1595,7 +1656,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
             }
             return {
               ok: true, didMaterialize: true, didWrite: false,
-              pendingCount: 1, pendingBlockedCount: 0, pendingVersion: versionMismatch ? 3 : 2,
+              pendingCount, pendingBlockedCount: 0, pendingVersion: versionMismatch ? 3 : pendingCount + 1,
               message: {
                 id: null, seq: null, localId: 'early-pending', messageRole: 'user',
                 providerAction: 'send', requestedAction: { v: 1, kind: 'enqueue' },
@@ -1623,10 +1684,9 @@ describe('ApiSessionClient durable mutation outbox', () => {
 
       if (!pendingConsumerModules) throw new Error('Missing real Pending consumer test preparation');
       const {
-        ApiSessionClient, MessageQueue2, createSessionProviderInputConsumer, logger,
+        ApiSessionClient, MessageQueue2, createSessionProviderInputConsumer,
         getActiveAccountSettingsSnapshot, setActiveAccountSettingsSnapshot, resetActiveAccountSettingsSnapshotForTests,
       } = pendingConsumerModules;
-      const decisions = vi.spyOn(logger, 'infoFile');
       const client = new ApiSessionClient('tok', createPlainSessionFixture({
         id: 's1', pendingCount: 0, pendingBlockedCount: 0, pendingVersion: 0,
         metadata,
@@ -1661,16 +1721,26 @@ describe('ApiSessionClient durable mutation outbox', () => {
         } : {}),
       });
       let publication: Promise<void> | null = null;
+      const attempts = vi.spyOn(client, 'materializeNextPendingMessageSafely');
       try {
         await deferred?.attach(client as unknown as DeferredApiSessionTarget);
-        client.onUserMessage((message, info) => queue.push(message.content.text, null, {
-          userMessageLocalId: message.localId,
-          userMessageSeq: info?.seq ?? null,
-          providerAcceptancePending: info?.providerAcceptancePending,
-        }));
+        let failCarrier = contract === 'relay failed carrier';
+        client.onUserMessage((message, info) => {
+          if (failCarrier && message.localId === ids[0]) {
+            failCarrier = false;
+            throw new Error('queue unavailable');
+          }
+          if (contract === 'relay replacement after carrier' && message.localId === ids[0]) bind();
+          queue.push(message.content.text, null, {
+            userMessageLocalId: message.localId,
+            userMessageSeq: info?.seq ?? null,
+            providerAcceptancePending: info?.providerAcceptancePending,
+            ...(grouped ? { pendingProviderAction: info?.pendingProviderAction, pendingRequestedAction: info?.pendingRequestedAction } : {}),
+          });
+        });
         publication = client.getRuntimeActivitySnapshotPublisher().publish({ state: 'idle', activeCount: 0 });
         await activityRequest.promise;
-        if (versionMismatch || requiresIdleRevision) {
+        if (grouped || tailAppends || versionMismatch || requiresIdleRevision) {
           activityAck.resolve();
           await publication;
           // Finish the real connection callback so its readiness wake cannot rescue a later lost ACK wake.
@@ -1681,23 +1751,80 @@ describe('ApiSessionClient durable mutation outbox', () => {
           id: 'early-pending-hint', seq: 1, createdAt: 1,
           body: { t: 'pending-changed', sid: 's1', pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 1 },
         });
+        if (grouped) {
+          const observe = bind();
+          if (relay) {
+            if (contract === 'relay quiet custody') vi.useFakeTimers();
+            if (contract === 'relay replacement before ack') {
+              await client.materializeNextPendingMessageSafely({ claimBatch: true });
+              expect(queue.size()).toBe(0);
+              expect(ids.some(id => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(false);
+            }
+            if (contract === 'relay replacement during reconciliation') {
+              const stale = client.materializeNextPendingMessageSafely({ claimBatch: true });
+              bind();
+              await stale;
+              expect(pendingClaims).toBe(0);
+            }
+            if (contract === 'relay failed carrier') {
+              const failed = await client.materializeNextPendingMessageSafely({ claimBatch: true });
+              expect(queue.claimedRowLocalIds()).toEqual([]);
+              expect(failed.type).not.toBe('materialized');
+              await consumer.drainPending();
+              expect(queue.claimedRowLocalIds()).toEqual(ids);
+              return;
+            }
+            const drained = await consumer.drainPending();
+            if (contract === 'relay replacement after carrier') {
+              expect(queue.claimedRowLocalIds()).toEqual(ids.slice(0, 1));
+              expect(ids.slice(1).some(id => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(false);
+              // A new request excludes the held carrier and rejoins only the unhanded suffix.
+              await client.materializeNextPendingMessageSafely({ claimBatch: true, batchHeldLocalIds: [ids[0]] });
+              expect(queue.claimedRowLocalIds()).toEqual(ids);
+              expect(pendingClaims).toBe(2);
+              return;
+            }
+            expect(queue.size()).toBe(ids.length);
+            expect(drained.materialized).toBe(ids.length);
+            for (const id of ids) expect(client.hasCanonicalPendingProviderInputDelivery(id)).toBe(true);
+            const batch = await consumer.waitForNextInput({ abortSignal: controller.signal });
+            expect(batch?.riderLocalIds).toEqual(ids.slice(1));
+            expect(pendingClaims).toBe(contract === 'relay replacement before ack' ? 2 : 1);
+            if (contract === 'relay quiet custody') {
+              await client.sessionTurnLifecycle.beginTurn({ provider: 'claude' });
+              await vi.advanceTimersByTimeAsync(120_000);
+              expect(vi.mocked(axios.post).mock.calls.filter(([url]) => url.endsWith('/delivery/block'))).toEqual([]);
+              expect(ids.every(id => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(true);
+              await client.sessionTurnLifecycle.cancelTurn({ provider: 'claude' });
+            }
+            return;
+          }
+          for (let start = 0; start < ids.length; start += 16) {
+            const group = await consumer.waitForNextInput({ abortSignal: controller.signal });
+            const expected = ids.slice(start, start + 16);
+            expect([...(group?.userMessageLocalIds ?? []), ...(group?.riderLocalIds ?? [])]).toEqual(expected);
+            observe({ kind: 'accepted', localId: expected[0] });
+            await expect.poll(() => expected.some((id) => client.hasCanonicalPendingProviderInputDelivery(id))).toBe(false);
+          }
+          expect(settled).toEqual(ids);
+          expect(queue.size()).toBe(0);
+          expect(pendingClaims).toBe(Math.ceil(ids.length / 16));
+          return;
+        }
         const batch = consumer.waitForNextInput({ abortSignal: controller.signal });
         const received: Array<Awaited<typeof batch>> = [];
         void batch.then((value) => { received.push(value); });
-        if (!versionMismatch && !requiresIdleRevision) {
+        if (!tailAppends && !versionMismatch && !requiresIdleRevision) {
           // Observe the real consumer's bounded pre-readiness rejoin before releasing the OS/network ACK.
-          await expect.poll(() => decisions.mock.calls.filter(([label, detail]) => (
-            label === '[pendingQueue] input consumer materialization decision'
-            && detail !== null && typeof detail === 'object'
-            && 'resultType' in detail && detail.resultType === 'retryable_transport'
+          // Identical decisions are coalesced in the log. Count completed attempts instead.
+          await expect.poll(() => attempts.mock.settledResults.filter((result) => (
+            result.type === 'fulfilled' && result.value.type === 'retryable_transport'
           )).length).toBeGreaterThanOrEqual(2);
           expect(pendingClaims).toBe(0);
           activityAck.resolve();
         } else if (versionMismatch) {
-          await expect.poll(() => decisions.mock.calls.filter(([label, detail]) => (
-            label === '[pendingQueue] input consumer materialization decision'
-            && detail !== null && typeof detail === 'object'
-            && 'deferredReason' in detail && detail.deferredReason === 'pending_version_mismatch'
+          await expect.poll(() => attempts.mock.settledResults.filter((result) => (
+            result.type === 'fulfilled' && result.value.type === 'deferred' && result.value.reason === 'pending_version_mismatch'
           )).length).toBe(1);
           expect(pendingClaims).toBeGreaterThanOrEqual(1);
           if (!withoutSecondHint) {
@@ -1728,12 +1855,13 @@ describe('ApiSessionClient durable mutation outbox', () => {
         }
         expect(queue.size()).toBe(0);
       } finally {
+        if (vi.isFakeTimers()) vi.useRealTimers();
         controller.abort();
         activityAck.resolve();
         await publication;
         await consumer.closeProviderInputAdmissionAndWaitForDispatches();
         await client.close();
-        decisions.mockRestore();
+        attempts.mockRestore();
         if (fresherSettingsRequireIdle) resetActiveAccountSettingsSnapshotForTests();
       }
     });

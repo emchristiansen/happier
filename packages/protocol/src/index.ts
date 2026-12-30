@@ -56,6 +56,8 @@ export {
   PendingMaterializeHeldLocalIdsSchema,
   type PendingLocalId,
 } from './sessionMessages/pendingLocalId.js';
+export * from './sessionMessages/pendingQueueBatchConstants.js';
+export * from './sessionMessages/pendingQueueBatchEnvelope.js';
 
 export {
   SessionMessagePresenceRequestSchema,

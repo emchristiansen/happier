@@ -15,7 +15,7 @@ import {
   resolveApiSessionSocketDefaultAck,
 } from '@/testkit/backends/apiSessionSocketHarness';
 import { encodeBase64, encrypt } from '../encryption';
-import { accountSettingsParse, type AcceptedPendingSettlementResponseV1 } from '@happier-dev/protocol';
+import { accountSettingsParse, TIMEOUT_FLOOR_MS, type AcceptedPendingSettlementResponseV1 } from '@happier-dev/protocol';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 import { configuration } from '@/configuration';
@@ -656,7 +656,9 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
       .resolves.toEqual({ type: 'retryable_transport' });
   });
 
-  it('selects only the released adapter from the identical old-server contract result', async () => {
+  it.each([false, true])('delivers released input once with replacement during lookup: %s', async (replace) => {
+    const delivered: unknown[] = [];
+    const original: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       features: { sharing: { pendingQueueV2: { enabled: true } } },
       capabilities: {},
@@ -664,6 +666,10 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     vi.spyOn(axios, 'get').mockImplementation(async (url) => {
       if (!String(url).includes('/messages/by-local-id/released-local-1')) {
         throw new Error(`Unexpected HTTP GET in released adapter test: ${String(url)}`);
+      }
+      if (replace) {
+        client.bindProviderInputOutcomeProducer({ providerId: 'codex', mode: 'unifiedTerminal', matchesCurrentSession: () => true });
+        client.onUserMessage(message => delivered.push(message));
       }
       sessionSocketStub!.trigger('update', {
         id: 'released-materialization-pending-hint', seq: 1, createdAt: 1,
@@ -707,8 +713,8 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     const contract = (client as any).sessionSyncPendingInputServerContract;
     expect(contract.mode).toBe('released_server_v0_2_1');
     expect(setServerContractMock.mock.calls[0]?.[0]).toBe(contract);
-    const delivered: unknown[] = [];
-    client.onUserMessage((message) => delivered.push(message));
+    providerInputOutcomeObserver(client);
+    client.onUserMessage(message => (replace ? original : delivered).push(message));
 
     await expect(client.materializeNextPendingMessageSafely({ reconcileWhenEmpty: 'force' }))
       .resolves.toMatchObject({
@@ -717,6 +723,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         seq: 8,
       });
     expect(materializeNextMock).not.toHaveBeenCalled();
+    expect(original).toEqual([]);
     expect(delivered).toHaveLength(1);
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
   });
@@ -1882,7 +1889,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     vi.useFakeTimers();
     const result = control({ sessionId: original.sessionId, localId });
     await vi.waitFor(() => expect(durableAction).toBeDefined());
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
     await expect(result).resolves.toMatchObject({ ok: true, status: 'admitted_delivery_unobserved' });
     await inputConsumer.closeProviderInputAdmissionAndWaitForDispatches();
     turnBindings.clear();
@@ -2228,7 +2235,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     vi.useFakeTimers();
     const result = control({ sessionId: client.sessionId, localId: 'uncertain-control-local' });
     await vi.waitFor(() => expect(materializeNextMock).toHaveBeenCalled());
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
     await expect(result).resolves.toMatchObject(acknowledged
       ? { ok: true, status: 'admitted_delivery_unobserved' }
       : { ok: false, status: 'interrupt_failed', errorCode: 'pending_input_steer_admission_uncertain' });
@@ -4830,7 +4837,9 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
 
   it.each([
     { configured: undefined, timeoutMs: 120_000 },
-    { configured: '1000', timeoutMs: 1_000 },
+    { configured: '59999', timeoutMs: 60_000 },
+    { configured: '60000', timeoutMs: 60_000 },
+    { configured: '60001', timeoutMs: 60_001 },
   ])('expires unresolved custody after $timeoutMs ms and permits a later claim', async ({ configured, timeoutMs }) => {
     vi.stubEnv('HAPPIER_PENDING_CUSTODY_OUTCOME_TIMEOUT_MS', configured);
     const client = await createClient({ latestTurnStatus: 'completed', pendingCount: 2, pendingVersion: 1 });
@@ -6312,7 +6321,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
         pendingQueueState: { known: true, pendingCount: 2, pendingBlockedCount: 1, pendingVersion: 4 },
       });
     await client.materializeNextPendingMessageSafely();
-    if (source === 'watchdog') await vi.advanceTimersByTimeAsync(1_000);
+    if (source === 'watchdog') await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
     else await client.blockPendingMessageDelivery({ localIds: [localId], reason, providerEffect: 'none' });
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
     await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({
@@ -6321,7 +6330,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     confirmProviderInputAccepted(client, 'later-after-failed-block');
     expect(client.hasCanonicalPendingProviderInputDelivery(localId)).toBe(true);
     expect(blockPendingDeliveryMock).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS - 1);
     expect(blockPendingDeliveryMock).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(blockPendingDeliveryMock.mock.calls.map(([request]) => request)).toEqual([
@@ -6450,7 +6459,7 @@ describe('ApiSessionClient pending-queue turn-end drain', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(client.shouldAttemptPendingMaterialization()).toBe(true);
     await expect(client.materializeNextPendingMessageSafely()).resolves.toMatchObject({ type: 'materialized', localId: 'later-after-rejection' });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_FLOOR_MS);
     const originalWrites = blockPendingDeliveryMock.mock.calls.map(([request]) => request).filter((request) => request.localId === 'rejected-block-not-found');
     expect(originalWrites).toEqual([
       { token: 'tok', sessionId: 's1', localId: 'rejected-block-not-found', reason: 'provider_rejected_before_acceptance' },

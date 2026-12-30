@@ -137,17 +137,29 @@ async function materializeWithRuntimeActivityTail(
   options: ReturnType<typeof buildMaterializeOptions>,
   abortSignal: AbortSignal,
   observeAnswer: (result: PendingMaterializationResult) => void,
-  /** False for a claim that only extends a batch: its rows are already admitted, so it never waits. */
+  /** False for a claim that only extends a batch: its rows need no runtime tail. */
   waitForRuntimeActivityTail = true,
+  hasPendingWake?: () => boolean,
 ): Promise<PendingMaterializationResult> {
-  const first = await observePendingInputPhase(
-    'materialize',
-    async (onDiagnosticPhase) => await session.materializeNextPendingMessageSafely({
-      ...options,
-      onDiagnosticPhase,
-    }),
-  );
-  observeAnswer(first);
+  // A mismatch did not take custody. The client already adopted the returned projection.
+  // Retry once immediately even when a concurrent hint made that projection a no-op.
+  const claim = async (request: MaterializeNextPendingOptions, phase: 'materialize' | 'materialize_runtime_tail_retry') => {
+    for (let attempt = 0; ; attempt++) {
+      const answer = await observePendingInputPhase(
+        phase,
+        async (onDiagnosticPhase) => await session.materializeNextPendingMessageSafely({ ...request, onDiagnosticPhase }),
+      );
+      observeAnswer(answer);
+      // An armed idle wake already schedules a fresh pass. Do not spend it twice.
+      if (answer.type !== 'deferred' || answer.reason !== 'pending_version_mismatch'
+        || request.expectedPendingVersion !== undefined || abortSignal.aborted || hasPendingWake?.() || attempt >= 2) return answer;
+      if (attempt > 0) {
+        await waitForSessionMetadataRetryBackoff({ abortSignal });
+        if (abortSignal.aborted || hasPendingWake?.()) return answer;
+      }
+    }
+  };
+  const first = await claim(options, 'materialize');
   if (!waitForRuntimeActivityTail) return first;
   if (first.type !== 'deferred' || first.reason !== 'runtime_activity_unknown') return first;
 
@@ -156,16 +168,7 @@ async function materializeWithRuntimeActivityTail(
     if (!tail) return first;
     const expectedRuntimeActivityRevision = readCommittedIdleRuntimeActivityRevision(tail);
     if (expectedRuntimeActivityRevision !== undefined) {
-      const retried = await observePendingInputPhase(
-        'materialize_runtime_tail_retry',
-        async (onDiagnosticPhase) => await session.materializeNextPendingMessageSafely({
-          ...options,
-          expectedRuntimeActivityRevision,
-          onDiagnosticPhase,
-        }),
-      );
-      observeAnswer(retried);
-      return retried;
+      return await claim({ ...options, expectedRuntimeActivityRevision }, 'materialize_runtime_tail_retry');
     }
     if (tail.custody === null || !session.waitForRuntimeActivitySnapshotTailChange) return first;
     if (!await session.waitForRuntimeActivitySnapshotTailChange(tail.sequence, abortSignal)) return first;
@@ -434,6 +437,9 @@ export function createSessionProviderInputConsumer<Mode, Message>(
     }
   };
 
+  // A drain and the following wait run in separate passes. Even a short relay group
+  // is complete. Only extend rows from single-row servers or other local sources.
+  let completedClaimIds: readonly string[] = [];
   const admissionTrackedSession: SessionProviderInputConsumerSession = {
     waitForProviderInputAdmission: (signal) => opts.session.waitForProviderInputAdmission(AbortSignal.any([
       signal, archiveAdmissionAbort.signal,
@@ -442,16 +448,26 @@ export function createSessionProviderInputConsumer<Mode, Message>(
       if (!providerInputAdmissionOpen || retainedBatches.some(reservesPendingDelivery)) {
         return { type: 'no_pending' };
       }
+      if (materializeOpts?.batchHeldLocalIds?.some(id => completedClaimIds.includes(id))) {
+        return { type: 'no_pending' };
+      }
       activePendingMaterializationRequests += 1;
       try {
-        const result = await opts.session.materializeNextPendingMessageSafely(materializeOpts);
+        const result = await opts.session.materializeNextPendingMessageSafely(
+          opts.session.bindPendingBatchRiders && !materializeOpts?.requestedLocalId && !materializeOpts?.batchHeldLocalIds?.length
+            ? { ...materializeOpts, claimBatch: true }
+            : materializeOpts,
+        );
+        if (result.type === 'materialized') {
+          completedClaimIds = result.riderLocalIds ? [result.localId, ...result.riderLocalIds] : [];
+        }
         if (!providerInputAdmissionOpen && result.type === 'materialized') {
           const localId = readPendingLocalId(result.localId);
           // This block is the row's one disposition: a steer held for the pass is released first.
           if (localId && opts.session.blockPendingMessageDelivery) {
             opts.steerClaimPass?.release(localId);
             await opts.session.blockPendingMessageDelivery({
-              localIds: [localId],
+              localIds: [localId, ...(result.riderLocalIds ?? [])],
               reason: 'unknown',
             });
           }
@@ -750,6 +766,7 @@ async function waitForSerializedWaitTurn(previousTurn: Promise<void>, abortSigna
  * episode), `recheck` a server deferral that names when to ask again, and null anything else.
  */
 type MaterializationPassOutcome =
+  | Readonly<{ kind: 'batch' }>
   | Readonly<{ kind: 'retry'; retryAfterMs?: number }>
   | Readonly<{ kind: 'recheck'; afterMs: number }>
   | null;
@@ -823,10 +840,10 @@ async function waitForNextInput<Mode, Message>(
       let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts), opts.accepts);
       let recheckAfterMs: number | undefined;
       if (!batch) {
-        const outcome = await opts.materialize(() => materializePendingMessage(opts));
+        const outcome = await opts.materialize(() => materializePendingMessage({ ...opts, hasPendingWake: () => passDirty }));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
-        await extendClaimedRowBatch(opts);
+        if (outcome?.kind !== 'batch') await extendClaimedRowBatch(opts);
         if (!opts.isProviderInputAdmissionOpen()) return null;
         batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.session, resolveClaimedRowBatchLimits(opts), opts.accepts);
       }
@@ -913,6 +930,7 @@ function resolveClaimedRowBatchLimits(
 }
 
 /**
+ * Compatibility path for single-row servers and rows already queued locally.
  * Claim further Pending rows, one server claim at a time, while each could still join the batch
  * the local queue would deliver next. The server hands out the oldest eligible row each time, so
  * the batch stays oldest first and what is over a limit stays queued on the server. Claiming
@@ -948,6 +966,7 @@ async function materializePendingMessage<Mode, Message>(
     noInputLog: InputConsumerNoInputLog;
     /** Claimed rows already in the local queue that this claim would join in one batch. */
     batchHeldLocalIds?: readonly string[];
+    hasPendingWake?: () => boolean;
   },
 ): Promise<MaterializationPassOutcome> {
   const reconcileWhenEmpty = opts.reconcileWhenEmpty ?? 'skip';
@@ -976,6 +995,7 @@ async function materializePendingMessage<Mode, Message>(
         observation: { kind: 'answer', result: answer },
       }),
       !opts.batchHeldLocalIds?.length,
+      opts.hasPendingWake,
     );
   } catch (error) {
     if (
@@ -1016,7 +1036,7 @@ async function materializePendingMessage<Mode, Message>(
   });
   if (result.type === 'materialized') {
     // The transcript update path owns queue delivery; do not synthesize a provider batch from the pending payload.
-    return null;
+    return result.riderLocalIds ? { kind: 'batch' } : null;
   }
   if (result.type === 'auth_failure') {
     throw new PendingQueueMaterializationAuthError();
@@ -1073,9 +1093,7 @@ async function drainPendingMessages(
     steerClaimPass?: PendingSteerClaimPass;
   },
 ): Promise<DrainPendingResult> {
-  // A materialized row has already left durable server custody and may be replaced locally by a
-  // later isolate/control prompt, so one drain claims one row; the provider loop consumes that
-  // invocation before the next drain. The server claim rule decides which row comes next.
+  // One drain takes one provider invocation. A ready send can include ordered riders.
   // Claimed steers are the exception: the backend holds them while the pass is open, and the pass
   // keeps claiming while they have room, so the one steer sent at its end takes everything waiting.
   try {
@@ -1108,12 +1126,12 @@ async function drainPendingMessages(
         opts.session,
         opts,
       );
-      if (result !== 'materialized') {
+      if (typeof result !== 'number') {
         return typeof result === 'string'
           ? { materialized: 0, stoppedReason: result }
           : { materialized: 0, ...result };
       }
-      materialized = 1;
+      materialized = result;
       const limits = opts.claimedRowBatchLimits ?? PENDING_QUEUE_BATCH_LIMITS;
       while (
         steerClaimPass?.hasRoom(limits)
@@ -1121,8 +1139,8 @@ async function drainPendingMessages(
         && (opts.shouldContinue?.() ?? true)
       ) {
         const next = await materializeNextPendingForDrain(opts.session, opts);
-        if (next === 'materialized') {
-          materialized += 1;
+        if (typeof next === "number") {
+          materialized += next;
           continue;
         }
         // An answer that adds no row ends the pass; a failure is reported with the rows held.
@@ -1144,7 +1162,7 @@ async function drainPendingMessages(
 async function materializeNextPendingForDrain(
   session: SessionProviderInputConsumerSession,
   opts: DrainPendingOptions & { noInputLog: InputConsumerNoInputLog },
-): Promise<Exclude<DrainPendingResult['stoppedReason'], 'aborted' | 'drain_disallowed' | 'materialization_blocked' | 'max_pop_per_wake' | 'retryable_transport'> | 'materialized' | Readonly<{ stoppedReason: 'retryable_transport'; retryAfterMs?: number }>> {
+): Promise<Exclude<DrainPendingResult['stoppedReason'], 'aborted' | 'drain_disallowed' | 'materialization_blocked' | 'max_pop_per_wake' | 'retryable_transport'> | number | Readonly<{ stoppedReason: 'retryable_transport'; retryAfterMs?: number }>> {
   let activeTurnSteerability = readActiveTurnSteerability(opts);
   let pendingQueueDeliveryTiming = readPendingQueueDeliveryTiming(opts);
   try {
@@ -1176,7 +1194,7 @@ async function materializeNextPendingForDrain(
       result,
     });
     if (result.type === 'materialized') {
-      return 'materialized';
+      return 1 + (result.riderLocalIds?.length ?? 0);
     }
     if (result.type === 'deferred') {
       if (result.reason === 'supervisor_auth_failed') {
